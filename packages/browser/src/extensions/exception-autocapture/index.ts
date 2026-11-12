@@ -1,5 +1,5 @@
 import { window } from '@posthog/browser-common/utils/globals'
-import { assignableWindow } from '../../utils/globals'
+import { createErrorWrappingFunctions, type ErrorWrappingFunctions } from '@posthog/browser-common/exception-autocapture'
 import { PostHog } from '../../posthog-core'
 import { RemoteConfigResult } from '../../types'
 
@@ -7,14 +7,23 @@ import { createLogger } from '@posthog/browser-common/utils/logger'
 import { EXCEPTION_CAPTURE_ENABLED_SERVER_SIDE } from '../../constants'
 import { BucketedRateLimiter, ErrorTracking } from '@posthog/core'
 import {
+    buildErrorPropertiesBuilder,
     createExceptionRateLimiter,
     exceptionRateLimitKey,
     resolveExceptionAutocaptureConfig,
 } from '@posthog/browser-common/error-tracking'
 import { ExceptionAutoCaptureConfig } from '../../types'
-import { getExtensionLoader } from '../../utils/extension-loader'
 
 const logger = /* @__PURE__ */ createLogger('[ExceptionAutocapture]')
+let errorWrappingFunctions: ErrorWrappingFunctions | undefined
+
+const getErrorWrappingFunctions = (): ErrorWrappingFunctions =>
+    (errorWrappingFunctions ??= createErrorWrappingFunctions({
+        builder: buildErrorPropertiesBuilder(),
+        window,
+        diagnosticPrefix: /^\[PostHog\.js\](?: |$)/,
+        logger,
+    }))
 
 export class ExceptionObserver {
     private _instance: PostHog
@@ -53,36 +62,18 @@ export class ExceptionObserver {
         if (this.isEnabled) {
             logger.info('enabled')
             this._stopCapturing()
-            this._loadScript(this._startCapturing)
+            this._startCapturing()
         } else {
             this._stopCapturing()
         }
     }
 
-    private _loadScript(cb: () => void): void {
-        if (assignableWindow.__PosthogExtensions__?.errorWrappingFunctions) {
-            // already loaded
-            cb()
-            return
-        }
-
-        getExtensionLoader(this._instance)?.(this._instance, 'exception-autocapture', (err) => {
-            if (err) {
-                return logger.error('failed to load script', err)
-            }
-            cb()
-        })
-    }
-
     private _startCapturing = () => {
-        if (!window || !this.isEnabled || !assignableWindow.__PosthogExtensions__?.errorWrappingFunctions) {
+        if (!window || !this.isEnabled) {
             return
         }
 
-        const wrapOnError = assignableWindow.__PosthogExtensions__.errorWrappingFunctions.wrapOnError
-        const wrapUnhandledRejection =
-            assignableWindow.__PosthogExtensions__.errorWrappingFunctions.wrapUnhandledRejection
-        const wrapConsoleError = assignableWindow.__PosthogExtensions__.errorWrappingFunctions.wrapConsoleError
+        const { wrapOnError, wrapUnhandledRejection, wrapConsoleError } = getErrorWrappingFunctions()
 
         try {
             if (!this._unwrapOnError && this._config.capture_unhandled_errors) {
