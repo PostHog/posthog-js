@@ -15,10 +15,10 @@ export type TracingHeadersHostnames = string[] | boolean | undefined
  */
 export type TracingHeadersDistinctIdProvider = () => string | undefined
 
-/** The session and window ids sent with tracing headers. */
+/** The session and window ids sent with tracing headers. Without a window id, only the session header is sent. */
 export interface TracingHeadersSession {
     readonly sessionId: string
-    readonly windowId: string
+    readonly windowId?: string
 }
 
 /** Reads the current session at request time; `undefined` omits the session and window headers. */
@@ -202,7 +202,12 @@ const addTracingHeaders = (
     const session = getSession?.()
     if (session) {
         headers.set(SESSION_ID_HEADER, session.sessionId)
-        headers.set(WINDOW_ID_HEADER, session.windowId)
+        if (session.windowId) {
+            headers.set(WINDOW_ID_HEADER, session.windowId)
+        } else {
+            // A caller's window id belongs to some other session, so it must not be paired with this one.
+            removeHeader(WINDOW_ID_HEADER)
+        }
         changed = true
     } else {
         removeHeader(SESSION_ID_HEADER)
