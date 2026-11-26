@@ -12,6 +12,7 @@ export const TracingExtensions = bundles.TracingExtensions as typeof BundleTypes
 export const ToolbarExtensions = bundles.ToolbarExtensions as typeof BundleTypes.ToolbarExtensions
 export const ExperimentsExtensions = bundles.ExperimentsExtensions as typeof BundleTypes.ExperimentsExtensions
 export const ConversationsExtensions = bundles.ConversationsExtensions as typeof BundleTypes.ConversationsExtensions
+export const InAppMessagesExtensions = bundles.InAppMessagesExtensions as typeof BundleTypes.InAppMessagesExtensions
 export const LogsExtensions = bundles.LogsExtensions as typeof BundleTypes.LogsExtensions
 export const MetricsExtensions = bundles.MetricsExtensions as typeof BundleTypes.MetricsExtensions
 export const WebMCPExtensions = bundles.WebMCPExtensions as typeof BundleTypes.WebMCPExtensions

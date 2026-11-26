@@ -576,6 +576,7 @@ void exact`
                 'featureFlags',
                 'heatmaps',
                 'historyAutocapture',
+                'inAppMessages',
                 'logs',
                 'metrics',
                 'productTours',

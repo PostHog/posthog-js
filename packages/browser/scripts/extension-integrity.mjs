@@ -9,6 +9,7 @@ export const EXTENSION_FILES = [
     'crisp-chat-integration.js',
     'dead-clicks-autocapture.js',
     'exception-autocapture.js',
+    'in-app-messages.js',
     'intercom-integration.js',
     'lazy-recorder.js',
     'logs.js',

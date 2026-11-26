@@ -35,6 +35,7 @@ const PINNED_KINDS = {
     logs: true,
     conversations: true,
     'product-tours': true,
+    'in-app-messages': true,
     'dead-clicks-autocapture': true,
     'intercom-integration': true,
     'crisp-chat-integration': true,

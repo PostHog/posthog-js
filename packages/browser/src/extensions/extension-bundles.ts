@@ -39,6 +39,7 @@ import { PostHogFeatureFlags } from '../posthog-featureflags'
 import { PostHogExceptions } from '../posthog-exceptions'
 import { WebExperiments } from '../web-experiments'
 import { PostHogConversations } from './conversations/posthog-conversations'
+import { PostHogInAppMessages } from '../posthog-in-app-messages'
 import { PostHogLogs } from '../posthog-logs'
 import { PostHogMetrics } from '../posthog-metrics'
 import { WebMCP } from './webmcp'
@@ -110,6 +111,11 @@ export const ConversationsExtensions = {
     conversations: PostHogConversations,
 } as const satisfies ExtensionClasses
 
+/** In-app messages sent from workflows. */
+export const InAppMessagesExtensions = {
+    inAppMessages: PostHogInAppMessages,
+} as const satisfies ExtensionClasses
+
 /** Console log capture. */
 export const LogsExtensions = {
     logs: PostHogLogs,
@@ -143,6 +149,7 @@ export const AllExtensions = {
     toolbar: Toolbar,
     experiments: WebExperiments,
     conversations: PostHogConversations,
+    inAppMessages: PostHogInAppMessages,
     logs: PostHogLogs,
     metrics: PostHogMetrics,
     webMCP: WebMCP,

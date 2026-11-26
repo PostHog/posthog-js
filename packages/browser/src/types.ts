@@ -30,6 +30,7 @@ import type { Toolbar } from './extensions/toolbar'
 import type { PostHogExceptions } from './posthog-exceptions'
 import type { WebExperiments } from './web-experiments'
 import type { PostHogConversations } from './extensions/conversations/posthog-conversations'
+import type { PostHogInAppMessages } from './posthog-in-app-messages'
 import type { PostHogFeatureFlags } from './posthog-featureflags'
 import type { PostHogLogs } from './posthog-logs'
 import type { PostHogMetrics } from './posthog-metrics'
@@ -232,6 +233,7 @@ export type PostHogConfig = Omit<BasePostHogConfig, 'loaded'> & {
         toolbar?: ExtensionConstructor<Toolbar>
         experiments?: ExtensionConstructor<WebExperiments>
         conversations?: ExtensionConstructor<PostHogConversations>
+        inAppMessages?: ExtensionConstructor<PostHogInAppMessages>
         featureFlags?: ExtensionConstructor<PostHogFeatureFlags>
         logs?: ExtensionConstructor<PostHogLogs>
         metrics?: ExtensionConstructor<PostHogMetrics>

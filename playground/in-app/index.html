@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>In-app messages demo</title>
+        <style>
+            :root {
+                color-scheme: light;
+                --bg: #ffffff;
+                --fg: #1f2328;
+            }
+            :root[data-scheme='dark'] {
+                color-scheme: dark;
+                --bg: #0d1117;
+                --fg: #e6edf3;
+            }
+            body {
+                margin: 0;
+                padding: 24px;
+                font-family: system-ui, sans-serif;
+                background: var(--bg);
+                color: var(--fg);
+            }
+            nav a,
+            button {
+                margin-right: 8px;
+            }
+            pre {
+                max-height: 50vh;
+                overflow: auto;
+                padding: 12px;
+                border: 1px solid currentColor;
+                font-size: 12px;
+            }
+        </style>
+    </head>
+    <body>
+        <h1>In-app messages demo</h1>
+        <p>
+            Query params: <code>token</code>, <code>distinct_id</code>, <code>identity_token</code>,
+            <code>scheme=light|dark</code>, <code>render=false</code>. Page: <code id="path"></code>
+        </p>
+        <nav>
+            <a href="#" data-path="/playground/in-app/">Home</a>
+            <a href="#" data-path="/playground/in-app/pricing">Pricing (SPA)</a>
+            <a href="#" data-path="/playground/in-app/settings">Settings (SPA)</a>
+        </nav>
+        <p>
+            <button id="reload">Reload messages</button>
+            <input id="new-id" placeholder="distinct id" />
+            <button id="identify">Identify</button>
+            <button id="reset">Reset</button>
+        </p>
+        <h2>Messages (<span id="count">0</span>)</h2>
+        <pre id="messages">[]</pre>
+        <h2>onMessage calls</h2>
+        <pre id="offered">[]</pre>
+
+        <script src="../../packages/browser/dist/array.full.js"></script>
+        <script>
+            const params = new URLSearchParams(window.location.search)
+            const query = window.location.search
+            document.documentElement.dataset.scheme = params.get('scheme') === 'dark' ? 'dark' : 'light'
+            const offered = []
+
+            const show = () => {
+                const messages = posthog.inAppMessages.getMessages()
+                document.getElementById('count').textContent = String(messages.length)
+                document.getElementById('messages').textContent = JSON.stringify(messages, null, 2)
+                document.getElementById('offered').textContent = JSON.stringify(offered, null, 2)
+                document.getElementById('path').textContent = window.location.pathname
+            }
+
+            posthog.init(params.get('token') || 'phc_demo_token', {
+                api_host: 'http://localhost:8010',
+                debug: true,
+                capture_pageview: 'history_change',
+                bootstrap: params.get('distinct_id') ? { distinctID: params.get('distinct_id') } : undefined,
+                in_app_messages_identity_token: params.get('identity_token') || undefined,
+                in_app_messages_render: params.get('render') !== 'false',
+                loaded: (ph) => {
+                    ph.inAppMessages.onMessage((message) => {
+                        offered.push({ id: message.id, format: message.format, at: new Date().toISOString() })
+                        setTimeout(show)
+                    })
+                    show()
+                },
+            })
+
+            document.querySelectorAll('nav a').forEach((link) =>
+                link.addEventListener('click', (event) => {
+                    event.preventDefault()
+                    window.history.pushState({}, '', link.dataset.path + query)
+                    show()
+                })
+            )
+            document.getElementById('reload').addEventListener('click', () => posthog.inAppMessages.reload().then(show))
+            document.getElementById('identify').addEventListener('click', () => {
+                posthog.identify(document.getElementById('new-id').value)
+                setTimeout(show, 1000)
+            })
+            document.getElementById('reset').addEventListener('click', () => {
+                posthog.reset()
+                setTimeout(show, 1000)
+            })
+            setInterval(show, 2000)
+        </script>
+    </body>
+</html>

@@ -482,6 +482,7 @@ const mainModuleTypesEntries = new Set([
     'conversations.ts',
     'customizations.es.ts',
     'dead-clicks-autocapture.ts',
+    'in-app-messages.ts',
     'main.cjs.ts',
     'product-tours-preview.es.ts',
     'product-tours.ts',

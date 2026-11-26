@@ -179,6 +179,9 @@ export interface RemoteConfig {
     /** Whether product tours are enabled. */
     productTours?: boolean
 
+    /** Whether in-app messages are enabled. Absent means disabled. */
+    inAppMessages?: boolean
+
     /** Parameters for the toolbar. */
     toolbarParams: ToolbarParams
 

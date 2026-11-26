@@ -1784,6 +1784,29 @@ export interface PostHogConfig {
     disable_product_tours: boolean
 
     /**
+     * Disables in-app messages. When true, the SDK never fetches or shows them.
+     *
+     * @default false
+     */
+    disable_in_app_messages?: boolean
+
+    /**
+     * Set to `false` to stop the SDK from drawing popup in-app messages. Messages are still fetched,
+     * and `posthog.inAppMessages.onMessage` still fires, so the app can draw them itself.
+     *
+     * @default true
+     */
+    in_app_messages_render?: boolean
+
+    /**
+     * Signed identity token sent with in-app message requests, for projects that require one.
+     * Change it after init with `posthog.inAppMessages.setIdentityToken()`.
+     *
+     * @default undefined
+     */
+    in_app_messages_identity_token?: string
+
+    /**
      * Survey-specific configuration options.
      *
      * @default undefined

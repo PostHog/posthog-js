@@ -42,5 +42,6 @@ export type {
 } from '@posthog/browser-common'
 export * from '../posthog-product-tours-types'
 export * from '../posthog-conversations-types'
+export * from '../posthog-in-app-messages-types'
 export const posthog = init_as_module()
 export default posthog

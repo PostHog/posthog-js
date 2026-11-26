@@ -26,6 +26,7 @@ import type {
     SendMessageResponse,
     UserProvidedTraits,
 } from '../posthog-conversations-types'
+import type { InAppMessage, InAppMessageRenderHandlers, RenderedInAppMessage } from '../posthog-in-app-messages-types'
 // only importing types here, so won't affect the bundle
 // oxlint-disable-next-line posthog-js/no-external-replay-imports
 import type { SessionRecordingStatus, TriggerType } from '../extensions/replay/external/triggerMatching'
@@ -221,6 +222,7 @@ export type PostHogExtensionKind =
     | 'logs'
     | 'conversations'
     | 'product-tours'
+    | 'in-app-messages'
     | 'dead-clicks-autocapture'
     | 'remote-config'
     | ExternalExtensionKind
@@ -346,6 +348,11 @@ interface PostHogExtensions {
         supportsSelectMasking?: boolean
     }
     initConversations?: (config: ConversationsRemoteConfig, posthog: PostHog) => LazyLoadedConversationsInterface
+    renderInAppMessage?: (
+        posthog: PostHog,
+        message: InAppMessage,
+        handlers: InAppMessageRenderHandlers
+    ) => RenderedInAppMessage
 }
 
 const globalObject: typeof globalThis | undefined = typeof globalThis !== 'undefined' ? globalThis : commonWindow

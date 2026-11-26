@@ -141,6 +141,7 @@ import type { TracingHeaders } from './extensions/tracing-headers'
 import type { WebVitalsAutocapture } from './extensions/web-vitals'
 import type { Heatmaps } from './heatmaps'
 import type { PostHogConversations } from './extensions/conversations/posthog-conversations'
+import type { PostHogInAppMessages } from './posthog-in-app-messages'
 import type { PostHogExceptions } from './posthog-exceptions'
 import type { PostHogLogs } from './posthog-logs'
 import type { PostHogMetrics } from './posthog-metrics'
@@ -495,6 +496,7 @@ export class PostHog implements PostHogInterface {
     featureFlags: TreeShakeable<PostHogFeatureFlags>
     surveys: TreeShakeable<BrowserSurveys>
     conversations: TreeShakeable<PostHogConversations>
+    inAppMessages: TreeShakeable<PostHogInAppMessages>
     logs: TreeShakeable<PostHogLogs>
     metrics: TreeShakeable<PostHogMetrics>
     experiments: TreeShakeable<WebExperiments>
@@ -801,6 +803,7 @@ export class PostHog implements PostHogInterface {
         this.toolbar = ext.toolbar && new ext.toolbar(this)
         this.surveys = ext.surveys && new ext.surveys(this)
         this.conversations = ext.conversations && new ext.conversations(this)
+        this.inAppMessages = ext.inAppMessages && new ext.inAppMessages(this)
         this.logs = ext.logs && new ext.logs(this)
         this.metrics = ext.metrics && new ext.metrics(this)
         this.experiments = ext.experiments && new ext.experiments(this)
@@ -1300,6 +1303,9 @@ export class PostHog implements PostHogInterface {
         }
         if (ext.conversations) {
             this._extensions.push((this.conversations = this.conversations ?? new ext.conversations(this)))
+        }
+        if (ext.inAppMessages) {
+            this._extensions.push((this.inAppMessages = this.inAppMessages ?? new ext.inAppMessages(this)))
         }
         if (ext.productTours) {
             this._extensions.push((this.productTours = new ext.productTours(this)))
@@ -4042,6 +4048,7 @@ export class PostHog implements PostHogInterface {
             this.surveys?.reset()
             this.featureFlags?.reset()
             this.conversations?.reset()
+            this.inAppMessages?.reset()
             this.logs?.reset()
             this.metrics?.reset()
             this.persistence?.set_property(USER_STATE, USER_STATE_ANONYMOUS)

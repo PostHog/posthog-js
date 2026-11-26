@@ -5,6 +5,7 @@ export const EXTENSION_INTEGRITY: Record<string, string> = {
     'crisp-chat-integration.js': 'sha384-~crisp-chat-integration.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'dead-clicks-autocapture.js': 'sha384-~dead-clicks-autocapture.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'exception-autocapture.js': 'sha384-~exception-autocapture.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+    'in-app-messages.js': 'sha384-~in-app-messages.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'intercom-integration.js': 'sha384-~intercom-integration.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'lazy-recorder.js': 'sha384-~lazy-recorder.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'logs.js': 'sha384-~logs.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
