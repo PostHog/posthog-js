@@ -87,10 +87,12 @@ function PageContent({
     page,
     titleId,
     handlers,
+    buttonAlignment,
 }: {
     page: InAppMessagePage
     titleId: string
     handlers: InAppMessageRenderHandlers
+    buttonAlignment: InAppMessage['button_alignment']
 }): h.JSX.Element {
     const buttons = (page.buttons || []).slice(0, 2)
     return (
@@ -102,7 +104,7 @@ function PageContent({
             )}
             {page.body && <Body text={page.body} />}
             {buttons.length > 0 && (
-                <div class="ph-iam-buttons">
+                <div class={`ph-iam-buttons ph-iam-buttons--${buttonAlignment || 'full'}`}>
                     {buttons.map((button, index) => (
                         <button
                             key={button.id}
@@ -200,7 +202,12 @@ function TooltipView({
                 aria-labelledby={page.title ? titleId : undefined}
                 style={{ top: `${position.top}px`, left: `${position.left}px`, width: `${TOOLTIP_WIDTH}px` }}
             >
-                <PageContent page={page} titleId={titleId} handlers={handlers} />
+                <PageContent
+                    page={page}
+                    titleId={titleId}
+                    handlers={handlers}
+                    buttonAlignment={message.button_alignment}
+                />
                 {message.dismissible !== false && <CloseButton onClick={handlers.onDismiss} />}
             </div>
         </div>
@@ -257,7 +264,12 @@ export function InAppMessageView({
         return (
             <div class="ph-iam-root" style={style}>
                 <div class="ph-iam-inline" role="region" aria-labelledby={page.title ? titleId : undefined}>
-                    <PageContent page={pages[0]} titleId={titleId} handlers={handlers} />
+                    <PageContent
+                        page={pages[0]}
+                        titleId={titleId}
+                        handlers={handlers}
+                        buttonAlignment={message.button_alignment}
+                    />
                     {dismissible && <CloseButton onClick={handlers.onDismiss} />}
                 </div>
             </div>
@@ -272,7 +284,12 @@ export function InAppMessageView({
                     role="region"
                     aria-labelledby={page.title ? titleId : undefined}
                 >
-                    <PageContent page={pages[0]} titleId={titleId} handlers={handlers} />
+                    <PageContent
+                        page={pages[0]}
+                        titleId={titleId}
+                        handlers={handlers}
+                        buttonAlignment={message.button_alignment}
+                    />
                     {dismissible && <CloseButton onClick={handlers.onDismiss} />}
                 </div>
             </div>
@@ -299,7 +316,12 @@ export function InAppMessageView({
                 >
                     {isHttpUrl(page.image_url) && <img class="ph-iam-image" src={page.image_url} alt="" />}
                     <div class="ph-iam-content">
-                        <PageContent page={page} titleId={titleId} handlers={handlers} />
+                        <PageContent
+                            page={page}
+                            titleId={titleId}
+                            handlers={handlers}
+                            buttonAlignment={message.button_alignment}
+                        />
                         {pages.length > 1 && (
                             <div class="ph-iam-nav">
                                 <button

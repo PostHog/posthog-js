@@ -72,6 +72,18 @@
     margin-top: 16px;
 }
 
+.ph-iam-buttons--left {
+    justify-content: flex-start;
+}
+
+.ph-iam-buttons--center {
+    justify-content: center;
+}
+
+.ph-iam-buttons--right {
+    justify-content: flex-end;
+}
+
 .ph-iam-button {
     flex: 1 1 auto;
     padding: 10px 16px;
@@ -80,6 +92,10 @@
     font: inherit;
     font-weight: 600;
     cursor: pointer;
+}
+
+.ph-iam-buttons:not(.ph-iam-buttons--full) .ph-iam-button {
+    flex: 0 0 auto;
 }
 
 .ph-iam-button--primary {

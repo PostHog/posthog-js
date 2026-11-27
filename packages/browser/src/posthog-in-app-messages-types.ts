@@ -60,6 +60,8 @@ export interface InAppMessage {
     slot_id?: string
     anchor?: string
     pages: InAppMessagePage[]
+    /** Absent means full width. */
+    button_alignment?: 'full' | 'left' | 'center' | 'right'
     dismissible?: boolean
     placement?: 'popup' | 'inbox' | 'both'
     theme?: InAppMessageTheme
