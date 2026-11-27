@@ -13,7 +13,7 @@ import {
 } from 'react-native'
 import { createSafeStyleSheet } from '../../surveys/safeStyleSheet'
 import type { InAppMessage, InAppMessageButton, InAppMessagePage } from '../types'
-import { isHttpUrl, parseSimpleMarkdown, resolveTheme, type ResolvedTheme } from '../utils'
+import { isHttpUrl, parseInAppBodyHtml, resolveTheme, type ResolvedTheme } from '../utils'
 
 export function useMessageTheme(message: InAppMessage | undefined): ResolvedTheme {
   return resolveTheme(message?.theme, useColorScheme())
@@ -33,37 +33,23 @@ export function MessageBody({
   const textStyle = [styles.body, { color: theme.colors.text }, fontStyle(theme)]
   return (
     <View>
-      {text.split('\n').map((line, lineIndex) => (
+      {parseInAppBodyHtml(text).map((line, lineIndex) => (
         <Text key={lineIndex} style={textStyle} numberOfLines={numberOfLines}>
-          {parseSimpleMarkdown(line).map((token, index) => {
-            switch (token.type) {
-              case 'bold':
-                return (
-                  <Text key={index} style={styles.bold}>
-                    {token.text}
-                  </Text>
-                )
-              case 'italic':
-                return (
-                  <Text key={index} style={styles.italic}>
-                    {token.text}
-                  </Text>
-                )
-              case 'link':
-                return (
-                  <Text
-                    key={index}
-                    style={styles.link}
-                    accessibilityRole="link"
-                    onPress={() => void Linking.openURL(token.href).catch(() => undefined)}
-                  >
-                    {token.text}
-                  </Text>
-                )
-              default:
-                return token.text
-            }
+          {line.map((run, index) => {
+            const href = run.href
+            return (
+              <Text
+                key={index}
+                style={[run.bold && styles.bold, run.italic && styles.italic, href ? styles.link : undefined]}
+                accessibilityRole={href ? 'link' : undefined}
+                onPress={href ? () => void Linking.openURL(href).catch(() => undefined) : undefined}
+              >
+                {run.text}
+              </Text>
+            )
           })}
+          {/* An empty line keeps its height, like a blank paragraph. */}
+          {line.length ? null : ' '}
         </Text>
       ))}
     </View>

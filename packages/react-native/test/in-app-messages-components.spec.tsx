@@ -6,7 +6,7 @@ import { PostHogInAppMessages } from '../src/in-app-messages/components/PostHogI
 import { PostHogInAppSlot } from '../src/in-app-messages/components/PostHogInAppSlot'
 import { PostHogInAppInbox } from '../src/in-app-messages/components/PostHogInAppInbox'
 import { useInAppMessages } from '../src/in-app-messages/hooks'
-import { parseSimpleMarkdown, resolveTheme } from '../src/in-app-messages/utils'
+import { parseInAppBodyHtml, resolveTheme } from '../src/in-app-messages/utils'
 import type { InAppMessage } from '../src/in-app-messages/types'
 
 vi.mock('react-native', async () => {
@@ -53,7 +53,7 @@ const message = (id: string, overrides: Partial<InAppMessage> = {}): InAppMessag
   read_at: null,
   clicked_at: null,
   format: 'modal',
-  pages: [{ title: `Title ${id}`, body: 'Hello **there**' }],
+  pages: [{ title: `Title ${id}`, body: '<p>Hello <strong>there</strong></p>' }],
   attribution: { workflow_id: 'wf-1', action_id: 'act-1', invocation_id: 'inv-1', parent_run_id: 'run-1' },
   ...overrides,
 })
@@ -220,16 +220,21 @@ describe('in-app message utils', () => {
     })
   })
 
-  it('parses bold, italic and http links only, leaving snake_case alone', () => {
+  it('reads bold, italic, http links and lines from body HTML, and the text of other tags', () => {
     expect(
-      parseSimpleMarkdown('**Hi** _you_ see [docs](https://example.com) and [x](javascript:alert(1)) my_var')
+      parseInAppBodyHtml(
+        '<p><strong>Hi</strong> <em>you</em> see <a href="https://example.com">docs</a> and <a href="javascript:alert(1)">x</a></p><p><u>new</u> &amp; more</p>'
+      )
     ).toEqual([
-      { type: 'bold', text: 'Hi' },
-      { type: 'text', text: ' ' },
-      { type: 'italic', text: 'you' },
-      { type: 'text', text: ' see ' },
-      { type: 'link', text: 'docs', href: 'https://example.com' },
-      { type: 'text', text: ' and [x](javascript:alert(1)) my_var' },
+      [
+        { text: 'Hi', bold: true },
+        { text: ' ' },
+        { text: 'you', italic: true },
+        { text: ' see ' },
+        { text: 'docs', href: 'https://example.com' },
+        { text: ' and x' },
+      ],
+      [{ text: 'new & more' }],
     ])
   })
 })

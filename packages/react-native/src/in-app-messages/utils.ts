@@ -1,3 +1,4 @@
+import { isUndefined } from '@posthog/core'
 import type { InAppMessage, InAppMessageColors, InAppMessageTheme } from './types'
 
 export type ColorScheme = 'light' | 'dark'
@@ -124,40 +125,127 @@ export function resolveTheme(
   }
 }
 
-export type MarkdownToken =
-  | { type: 'text' | 'bold' | 'italic'; text: string }
-  | { type: 'link'; text: string; href: string }
+/** A run of body text in one style. */
+export interface InAppBodyRun {
+  text: string
+  bold?: boolean
+  italic?: boolean
+  href?: string
+}
 
-// Same pattern as the browser SDK, so a body renders the same on both.
-const MARKDOWN_PATTERN =
-  /\*\*([^*]+)\*\*|(^|[^A-Za-z0-9_])_([^_]+)_(?![A-Za-z0-9_])|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g
+// Kept in step with the browser and Flutter SDKs and the PostHog editor preview, so a body looks the same everywhere.
+// It draws bold, italic, http(s) links and line breaks, shows the text of any other tag, and drops the content of
+// tags that hold no text for people.
+const TOKEN_PATTERN = /<!--[\s\S]*?(?:-->|$)|<(\/?)([A-Za-z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>|([^<]+|<)/g
+const HREF_PATTERN = /\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i
+const BLOCK_TAGS = new Set(['p', 'div', 'li', 'ul', 'ol', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre'])
+const HIDDEN_TAGS = new Set(['script', 'style', 'template', 'title', 'head'])
+const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0' }
 
-/** Splits one line of body text into plain, bold, italic and http(s) link runs. */
-export function parseSimpleMarkdown(line: string): MarkdownToken[] {
-  const tokens: MarkdownToken[] = []
-  const pushText = (text: string): void => {
-    const last = tokens[tokens.length - 1]
-    if (last?.type === 'text') {
-      last.text += text
-    } else if (text) {
-      tokens.push({ type: 'text', text })
+function decodeEntities(text: string): string {
+  return text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (entity, name: string) => {
+    const lower = name.toLowerCase()
+    const code = lower.startsWith('#x')
+      ? parseInt(lower.slice(2), 16)
+      : lower.startsWith('#')
+        ? parseInt(lower.slice(1), 10)
+        : NaN
+    if (!Number.isNaN(code)) {
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ''
     }
+    return NAMED_ENTITIES[lower] ?? entity
+  })
+}
+
+function webHref(attributes: string): string | undefined {
+  const match = HREF_PATTERN.exec(attributes)
+  const href = decodeEntities(match?.[1] ?? match?.[2] ?? match?.[3] ?? '').trim()
+  return /^https?:\/\/\S+$/i.test(href) ? href : undefined
+}
+
+/** Splits body HTML into lines of styled runs. It never builds DOM from the body, so no markup can run. */
+export function parseInAppBodyHtml(html: string): InAppBodyRun[][] {
+  const lines: InAppBodyRun[][] = [[]]
+  const blockStarts: number[] = []
+  const links: (string | undefined)[] = []
+  let bold = 0
+  let italic = 0
+  let endsWithBlockBreak = false
+  const line = (): InAppBodyRun[] => lines[lines.length - 1]
+  const newLine = (): void => {
+    lines.push([])
   }
-  let lastIndex = 0
+
+  const tokens = new RegExp(TOKEN_PATTERN.source, 'g')
   let match: RegExpExecArray | null
-  MARKDOWN_PATTERN.lastIndex = 0
-  while ((match = MARKDOWN_PATTERN.exec(line))) {
-    pushText(line.slice(lastIndex, match.index))
-    if (match[1]) {
-      tokens.push({ type: 'bold', text: match[1] })
-    } else if (match[3]) {
-      pushText(match[2])
-      tokens.push({ type: 'italic', text: match[3] })
-    } else {
-      tokens.push({ type: 'link', text: match[4], href: match[5] })
+  while ((match = tokens.exec(html))) {
+    const [token, closing, rawName, attributes, text] = match
+    if (!isUndefined(text)) {
+      const value = decodeEntities(text).replace(/[\t\n\r ]+/g, ' ')
+      // Whitespace between blocks is layout in the source, not text.
+      if (!value || (value === ' ' && !line().length)) {
+        continue
+      }
+      const run: InAppBodyRun = { text: value }
+      if (bold) {
+        run.bold = true
+      }
+      if (italic) {
+        run.italic = true
+      }
+      const href = links[links.length - 1]
+      if (href) {
+        run.href = href
+      }
+      const last = line()[line().length - 1]
+      if (last && last.bold === run.bold && last.italic === run.italic && last.href === run.href) {
+        last.text += run.text
+      } else {
+        line().push(run)
+      }
+      endsWithBlockBreak = false
+      continue
     }
-    lastIndex = MARKDOWN_PATTERN.lastIndex
+    if (isUndefined(rawName)) {
+      continue
+    }
+    const name = rawName.toLowerCase()
+    if (HIDDEN_TAGS.has(name) && !closing) {
+      const end = html.toLowerCase().indexOf(`</${name}`, match.index + token.length)
+      tokens.lastIndex = end < 0 ? html.length : end
+      continue
+    }
+    if (name === 'br') {
+      newLine()
+      endsWithBlockBreak = false
+    } else if (name === 'strong' || name === 'b') {
+      bold = Math.max(0, bold + (closing ? -1 : 1))
+    } else if (name === 'em' || name === 'i') {
+      italic = Math.max(0, italic + (closing ? -1 : 1))
+    } else if (name === 'a') {
+      if (closing) {
+        links.pop()
+      } else {
+        links.push(webHref(attributes))
+      }
+    } else if (BLOCK_TAGS.has(name)) {
+      if (!closing) {
+        if (line().length) {
+          newLine()
+        }
+        blockStarts.push(lines.length - 1)
+      } else {
+        const start = blockStarts.pop()
+        // An empty paragraph is a blank line; a list that already ended its last line adds none.
+        if (line().length || start === lines.length - 1) {
+          newLine()
+          endsWithBlockBreak = true
+        }
+      }
+    }
   }
-  pushText(line.slice(lastIndex))
-  return tokens
+  if (endsWithBlockBreak && lines.length > 1 && !line().length) {
+    lines.pop()
+  }
+  return lines
 }
