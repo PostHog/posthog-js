@@ -75,6 +75,8 @@ export type InAppMessageCallback = (message: InAppMessage) => boolean | void
 export interface InAppMessageRenderHandlers {
     onButtonClick: (button: InAppMessageButton) => void
     onDismiss: () => void
+    /** A tooltip's anchor left the page, so the tooltip closed without the person dismissing it. */
+    onAnchorLost?: () => void
 }
 
 export interface RenderedInAppMessage {

@@ -1,10 +1,12 @@
 import { h, render } from 'preact'
-import { isNumber } from '@posthog/core'
+import { isNumber, isUndefined } from '@posthog/core'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { document, window } from '@posthog/browser-common/utils/globals'
 import { addEventListener } from '@posthog/browser-common/utils/general-utils'
 import { prepareStylesheet } from '@posthog/browser-common/utils/stylesheet-loader'
 import { cancelSVG } from '@posthog/browser-common/surveys/icons'
+import { getNativeMutationObserverImplementation } from '@posthog/browser-common/utils/prototype-utils'
+import { assignableWindow } from '../../utils/globals'
 import type { PostHog } from '../../posthog-core'
 import type {
     InAppMessage,
@@ -154,14 +156,38 @@ function TooltipView({
     }
     const [position, setPosition] = useState(() => tooltipPosition(findAnchor()))
     useEffect(() => {
+        let frame: number | undefined
         const update = () => setPosition(tooltipPosition(findAnchor()))
+        // Route changes and layout shifts move or remove the anchor without a scroll or resize.
+        const onMutation = () => {
+            if (isUndefined(frame)) {
+                frame = requestAnimationFrame(() => {
+                    frame = undefined
+                    update()
+                })
+            }
+        }
         addEventListener(window, 'scroll', update, { capture: true, passive: true })
         addEventListener(window, 'resize', update, { passive: true })
+        const NativeMutationObserver = getNativeMutationObserverImplementation(assignableWindow)
+        const observer = NativeMutationObserver ? new NativeMutationObserver(onMutation) : undefined
+        if (document?.body) {
+            observer?.observe(document.body, { childList: true, subtree: true })
+        }
         return () => {
             window?.removeEventListener('scroll', update, true)
             window?.removeEventListener('resize', update)
+            observer?.disconnect()
+            if (!isUndefined(frame)) {
+                cancelAnimationFrame(frame)
+            }
         }
     }, [])
+    useEffect(() => {
+        if (!position) {
+            handlers.onAnchorLost?.()
+        }
+    }, [!position])
     if (!position) {
         return null
     }
@@ -208,7 +234,8 @@ export function InAppMessageView({
 
     useEffect(() => {
         dialogRef.current?.focus()
-        if (!dismissible) {
+        // An inline card sits in the page, so Escape belongs to the app around it.
+        if (!dismissible || message.format === 'inline') {
             return
         }
         const onKeyDown = (event: Event) => {

@@ -8,6 +8,7 @@ import { document, window } from '@posthog/browser-common/utils/globals'
 import { isArray, isFunction, isNumber, isString, isUndefined } from '@posthog/core'
 import { assignableWindow } from './utils/globals'
 import { getExtensionLoader } from './utils/extension-loader'
+import { getNativeMutationObserverImplementation } from '@posthog/browser-common/utils/prototype-utils'
 import {
     isHttpUrl,
     isPopupCandidate,
@@ -30,6 +31,7 @@ const EVENTS_PATH = '/api/in_app_messages/events/'
 const REFETCH_AFTER_HIDDEN_MS = 60 * 1000
 // Routers can push several history entries for one navigation, so navigation fetches are spaced out.
 const NAVIGATION_FETCH_INTERVAL_MS = 5 * 1000
+const PAGE_CHANGE_DEBOUNCE_MS = 100
 const MAX_SEEN_IDS = 200
 
 const EVENT_NAMES: Record<InAppMessageServerEvent, string> = {
@@ -111,8 +113,7 @@ export class PostHogInAppMessages implements Extension {
     /** Called by `posthog.reset()`: the cached inbox belongs to the previous user. */
     reset(): void {
         this._closeActive()
-        this._slots.forEach((slot) => slot.view.close())
-        this._slots = []
+        this._closeSlots()
         this._dismissedIds = {}
         this._messages = []
         this._distinctId = undefined
@@ -221,13 +222,47 @@ export class PostHogInAppMessages implements Extension {
             window?.removeEventListener('hashchange', onNavigation)
             document?.removeEventListener('visibilitychange', onVisibilityChange)
         })
+        this._observePage()
         this._showNext()
+    }
+
+    /** Fills slots and shows tooltips whose element the app renders after a navigation or a fetch. */
+    private _observePage(): void {
+        const NativeMutationObserver = getNativeMutationObserverImplementation(assignableWindow)
+        if (!NativeMutationObserver || !document?.body) {
+            return
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const observer = new NativeMutationObserver(() => {
+            const waitsForElement = this._messages.some(
+                (message) => message.format === 'inline' || message.format === 'tooltip'
+            )
+            if (!waitsForElement || !isUndefined(timer)) {
+                return
+            }
+            timer = setTimeout(() => {
+                timer = undefined
+                this._showNext()
+                this.renderSlots()
+            }, PAGE_CHANGE_DEBOUNCE_MS)
+        })
+        observer.observe(document.body, { childList: true, subtree: true })
+        this._stopListening.push(() => {
+            observer.disconnect()
+            clearTimeout(timer)
+        })
     }
 
     private _stop(): void {
         this._stopListening.forEach((stop) => stop())
         this._stopListening = []
         this._closeActive()
+        this._closeSlots()
+    }
+
+    private _closeSlots(): void {
+        this._slots.forEach((slot) => slot.view.close())
+        this._slots = []
     }
 
     private _checkDistinctId(): void {
@@ -236,6 +271,7 @@ export class PostHogInAppMessages implements Extension {
             return
         }
         this._closeActive()
+        this._closeSlots()
         this._messages = []
         this._distinctId = undefined
         this._offeredIds = {}
@@ -251,6 +287,7 @@ export class PostHogInAppMessages implements Extension {
         if (!this._canRun() || !document) {
             return
         }
+        const url = getTargetingUrl(this._instance)
         // Drop slots that left the page or whose message was dismissed or replaced.
         const live = Array.from(document.querySelectorAll('[data-ph-in-app-slot]'))
         this._slots = this._slots.filter((slot) => {
@@ -258,7 +295,8 @@ export class PostHogInAppMessages implements Extension {
                 this._messages,
                 slot.element.getAttribute('data-ph-in-app-slot') || '',
                 this._dismissedIds,
-                Date.now()
+                Date.now(),
+                url
             )
             if (live.indexOf(slot.element) > -1 && wanted?.id === slot.messageId) {
                 return true
@@ -283,7 +321,8 @@ export class PostHogInAppMessages implements Extension {
                     this._messages,
                     element.getAttribute('data-ph-in-app-slot') || '',
                     this._dismissedIds,
-                    Date.now()
+                    Date.now(),
+                    url
                 )
                 if (!message) {
                     return
@@ -479,6 +518,12 @@ export class PostHogInAppMessages implements Extension {
                 active.view = render(this._instance, message, {
                     onButtonClick: (button) => this._onButtonClick(message, button),
                     onDismiss: () => this.dismiss(message.id),
+                    onAnchorLost: () => {
+                        if (this._active === active) {
+                            this._closeActive()
+                            this._showNext()
+                        }
+                    },
                 })
             } catch (e) {
                 logger.error('Could not show in-app message', e)

@@ -78,12 +78,13 @@ export function isPopupCandidate(
     )
 }
 
-/** The newest inline message for a slot, if it is still live and was not dismissed on this device. */
+/** The newest inline message for a slot, if it is still live, meant for this page and not dismissed on this device. */
 export function selectSlotMessage(
     messages: InAppMessage[],
     slotId: string,
     dismissedIds: Record<string, true>,
-    now: number
+    now: number,
+    currentUrl: string | undefined
 ): InAppMessage | undefined {
     return messages
         .filter(
@@ -91,8 +92,10 @@ export function selectSlotMessage(
                 message.format === 'inline' &&
                 message.slot_id === slotId &&
                 !dismissedIds[message.id] &&
+                message.placement !== 'inbox' &&
                 !!message.pages?.length &&
-                !isExpired(message, now)
+                !isExpired(message, now) &&
+                doesMessageUrlMatch(message, currentUrl)
         )
         .sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0))[0]
 }

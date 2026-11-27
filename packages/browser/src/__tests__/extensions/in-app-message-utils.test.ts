@@ -85,9 +85,25 @@ describe('selectSlotMessage', () => {
             message({ id: 'other-slot', format: 'inline', slot_id: 'sidebar', created_at: '2026-11-04T10:00:00Z' }),
             message({ id: 'expired', format: 'inline', slot_id: 'home_top', expires_at: '2026-11-19T00:00:00Z' }),
             message({ id: 'modal', slot_id: 'home_top', created_at: '2026-11-05T10:00:00Z' }),
+            message({
+                id: 'inbox-only',
+                format: 'inline',
+                slot_id: 'home_top',
+                placement: 'inbox',
+                created_at: '2026-11-06T10:00:00Z',
+            }),
+            message({
+                id: 'other-page',
+                format: 'inline',
+                slot_id: 'home_top',
+                display: { trigger: 'url', url: '/pricing', url_match: 'contains' },
+                created_at: '2026-11-07T10:00:00Z',
+            }),
         ]
 
-        expect(selectSlotMessage(messages, 'home_top', { dismissed: true }, NOW)?.id).toBe('newer')
+        expect(selectSlotMessage(messages, 'home_top', { dismissed: true }, NOW, 'https://example.com/home')?.id).toBe(
+            'newer'
+        )
     })
 })
 
