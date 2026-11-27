@@ -12,6 +12,7 @@ export * from './PostHogProvider'
 export * from './PostHogErrorBoundary'
 export * from './types'
 export * from './surveys'
+export * from './in-app-messages'
 
 // Re-export logs public types so consumers can type their own wrappers
 // (e.g. hooks, HOCs, custom loggers) without pulling in @posthog/core.

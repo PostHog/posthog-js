@@ -63,6 +63,8 @@ import { withReactNativeNavigation } from './frameworks/wix-navigation'
 import { OptionalReactNativePlugin, OptionalReactNativePluginVersion } from './optional/OptionalPlugin'
 import { ErrorTracking, ErrorTrackingOptions } from './error-tracking'
 import { getExceptionContext } from './error-tracking/exception-context'
+import { InAppMessages } from './in-app-messages/InAppMessages'
+import type { InAppMessageActionCallback } from './in-app-messages/types'
 
 export { PostHogPersistedProperty }
 
@@ -360,6 +362,27 @@ export interface PostHogOptions extends PostHogCoreOptions {
    * throwing implementation does the same after 10 seconds.
    */
   pushIdentityProvider?: PostHogPushIdentityProvider
+
+  /**
+   * Turns off in-app messages from workflows: nothing is fetched or shown.
+   * When `false`, messages load only if in-app messages are enabled for the project.
+   *
+   * @default false
+   */
+  disableInAppMessages?: boolean
+
+  /**
+   * Signed identity token for projects that require one to read in-app messages.
+   * Mint it on your backend. You can also set it later with `posthog.inAppMessages.setIdentityToken()`.
+   */
+  inAppMessagesIdentityToken?: string
+
+  /**
+   * Called when someone presses an in-app message button that opens a URL or deep link.
+   * Return `false` to open it yourself, for example through your navigation library.
+   * Otherwise the SDK opens http(s) URLs and deep links with `Linking.openURL`.
+   */
+  onInAppMessageAction?: InAppMessageActionCallback
 }
 
 export class PostHog extends PostHogCore {
@@ -418,6 +441,11 @@ export class PostHog extends PostHogCore {
     nativeCapture?: () => Promise<void>
   }
   private _disableSurveys: boolean
+  /**
+   * In-app messages sent to this person by workflows: read the inbox, mark messages, or draw popups yourself.
+   * `PostHogProvider` mounts `<PostHogInAppMessages />`, which draws popups.
+   */
+  readonly inAppMessages: InAppMessages
   private _errorTracking: ErrorTracking
   private _logs: PostHogLogs
   // Resolved logs config — kept around so lifecycle handlers (AppState
@@ -518,6 +546,14 @@ export class PostHog extends PostHogCore {
     this._setDefaultPersonProperties = options?.setDefaultPersonProperties ?? true
     this._overrideDisplayLanguage = options?.overrideDisplayLanguage?.trim() || null
     this._requestHeaders = options?.requestHeaders ?? {}
+    this.inAppMessages = new InAppMessages(this, {
+      disabled: options?.disableInAppMessages ?? false,
+      identityToken: options?.inAppMessagesIdentityToken,
+      onAction: options?.onInAppMessageAction,
+      getScreenName: () => (this.sessionProps?.$screen_name as string | undefined) || undefined,
+      getHeaders: () => this.getCustomHeaders(),
+      logger: this._logger.createLogger('[In-app messages]'),
+    })
 
     // Either build the app properties from the existing ones
     this._appProperties =
@@ -688,6 +724,7 @@ export class PostHog extends PostHogCore {
       if (cachedRemoteConfig) {
         this._errorTracking.onRemoteConfig(cachedRemoteConfig.errorTracking)
       }
+      this.inAppMessages._initialize(cachedRemoteConfig?.inAppMessages === true)
 
       this.reloadRemoteConfigAsync()
         .then((response) => {
@@ -759,6 +796,11 @@ export class PostHog extends PostHogCore {
    */
   protected onRemoteConfig(response: PostHogRemoteConfig): void {
     this._errorTracking.onRemoteConfig(response.errorTracking)
+    // A flags response can omit config fields; the remote config response was cached first.
+    const inAppMessages =
+      response.inAppMessages ??
+      this.getPersistedProperty<PostHogRemoteConfig>(PostHogPersistedProperty.RemoteConfig)?.inAppMessages
+    this.inAppMessages._onRemoteConfig(inAppMessages === true)
   }
 
   /**
@@ -1258,6 +1300,8 @@ export class PostHog extends PostHogCore {
       PostHogPersistedProperty.PushRegistered,
       ...effectivePropertiesToKeep,
     ])
+
+    this.inAppMessages._reset()
 
     if (this._setDefaultPersonProperties) {
       // Reset reloads flags asyncrhonously, but doesn't wait for it.

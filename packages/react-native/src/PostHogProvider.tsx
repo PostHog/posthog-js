@@ -4,6 +4,7 @@ import { PostHog, PostHogOptions } from './posthog-rn'
 import { autocaptureFromTouchEvent, findOwningNode } from './autocapture'
 import { useNavigationTracker } from './hooks/useNavigationTracker'
 import { PostHogContext } from './PostHogContext'
+import { PostHogInAppMessages } from './in-app-messages/components/PostHogInAppMessages'
 import { PostHogAutocaptureOptions } from './types'
 import { isWeb } from './utils'
 import { defaultPostHogLabelProp } from './autocapture'
@@ -268,6 +269,7 @@ export const PostHogProvider = ({
       <PostHogContext.Provider value={{ client: posthog }}>
         {captureScreens && <PostHogNavigationHook options={autocaptureOptions} client={posthog} />}
         {children}
+        <PostHogInAppMessages client={posthog} />
       </PostHogContext.Provider>
     </View>
   )

@@ -305,6 +305,7 @@ export enum PostHogPersistedProperty {
   RemoteConfig = 'remote_config',
   FlagsEndpointWasHit = 'flags_endpoint_was_hit', // only used by posthog-react-native
   DeviceId = 'device_id', // only used by posthog-react-native
+  InAppMessages = 'in_app_messages', // only used by posthog-react-native
 }
 
 export type PostHogFetchBodyBytes = Uint8Array & { buffer: ArrayBuffer }
@@ -388,6 +389,11 @@ export type PostHogRemoteConfig = {
    * Whether surveys are enabled
    */
   surveys?: boolean | Survey[]
+
+  /**
+   * Whether in-app messages from workflows are enabled for the project
+   */
+  inAppMessages?: boolean
 
   /**
    * Indicates if the team has any flags enabled (if not we don't need to load them)
