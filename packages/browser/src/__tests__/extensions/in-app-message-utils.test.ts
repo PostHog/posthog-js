@@ -1,6 +1,6 @@
 import {
     doesMessageUrlMatch,
-    parseSimpleMarkdown,
+    parseInAppBodyHtml,
     selectPopupMessages,
     selectSlotMessage,
 } from '../../extensions/in-app-messages/in-app-message-utils'
@@ -107,20 +107,42 @@ describe('selectSlotMessage', () => {
     })
 })
 
-describe('parseSimpleMarkdown', () => {
-    it('parses bold, italic and http(s) links, and leaves everything else as text', () => {
-        expect(
-            parseSimpleMarkdown(
-                'Hi **there**, _really_ see [docs](https://example.com/docs) not [this](javascript:alert(1)) or snake_case_name'
-            )
-        ).toEqual([
-            { type: 'text', text: 'Hi ' },
-            { type: 'bold', text: 'there' },
-            { type: 'text', text: ', ' },
-            { type: 'italic', text: 'really' },
-            { type: 'text', text: ' see ' },
-            { type: 'link', text: 'docs', href: 'https://example.com/docs' },
-            { type: 'text', text: ' not [this](javascript:alert(1)) or snake_case_name' },
-        ])
+describe('parseInAppBodyHtml', () => {
+    it.each([
+        [
+            'bold, italic and an http link, nested',
+            '<p>Hi <strong>there <em>you</em></strong>, <a href="https://example.com/a?x=1&amp;y=2">docs</a></p>',
+            [
+                [
+                    { text: 'Hi ' },
+                    { text: 'there ', bold: true },
+                    { text: 'you', bold: true, italic: true },
+                    { text: ', ' },
+                    { text: 'docs', href: 'https://example.com/a?x=1&y=2' },
+                ],
+            ],
+        ],
+        [
+            'paragraphs, a blank paragraph and a line break',
+            '<p>One</p>\n<p></p><p>Two<br>Three</p>',
+            [[{ text: 'One' }], [], [{ text: 'Two' }], [{ text: 'Three' }]],
+        ],
+        [
+            'escaped text as written',
+            '<p>Sam &lt;b&gt;O&#39;Brien&lt;/b&gt; &amp; Co &#x1F44B;</p>',
+            [[{ text: "Sam <b>O'Brien</b> & Co \u{1F44B}" }]],
+        ],
+        [
+            'the text of tags added after this version',
+            '<p>A <u>new</u> <span style="color: red">style</span></p><ul><li>one</li><li>two</li></ul>',
+            [[{ text: 'A new style' }], [{ text: 'one' }], [{ text: 'two' }]],
+        ],
+        [
+            'no link for a script URL and nothing from a script tag',
+            '<a href="javascript:alert(1)">x</a><script>alert(1)</script><!-- note -->y',
+            [[{ text: 'xy' }]],
+        ],
+    ])('reads %s', (_name, html, expected) => {
+        expect(parseInAppBodyHtml(html)).toEqual(expected)
     })
 })

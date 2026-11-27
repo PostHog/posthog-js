@@ -15,7 +15,7 @@ import type {
     InAppMessageRenderHandlers,
     RenderedInAppMessage,
 } from '../../posthog-in-app-messages-types'
-import { isHttpUrl, parseSimpleMarkdown } from './in-app-message-utils'
+import { isHttpUrl, parseInAppBodyHtml } from './in-app-message-utils'
 import styles from './in-app-messages.css'
 
 const DEFAULT_COLORS: Record<'light' | 'dark', Required<InAppMessageColors>> = {
@@ -59,23 +59,23 @@ function themeStyle(message: InAppMessage, prefersDark: boolean): Record<string,
 function Body({ text }: { text: string }): h.JSX.Element {
     return (
         <div class="ph-iam-body">
-            {text.split('\n').map((line, lineIndex) => (
+            {parseInAppBodyHtml(text).map((line, lineIndex) => (
                 <p key={lineIndex}>
-                    {parseSimpleMarkdown(line).map((token, index) => {
-                        switch (token.type) {
-                            case 'bold':
-                                return <strong key={index}>{token.text}</strong>
-                            case 'italic':
-                                return <em key={index}>{token.text}</em>
-                            case 'link':
-                                return (
-                                    <a key={index} href={token.href} target="_blank" rel="noopener noreferrer">
-                                        {token.text}
-                                    </a>
-                                )
-                            default:
-                                return token.text
+                    {line.map((run, index) => {
+                        let content: h.JSX.Element | string = run.text
+                        if (run.italic) {
+                            content = <em>{content}</em>
                         }
+                        if (run.bold) {
+                            content = <strong>{content}</strong>
+                        }
+                        return run.href ? (
+                            <a key={index} href={run.href} target="_blank" rel="noopener noreferrer">
+                                {content}
+                            </a>
+                        ) : (
+                            <span key={index}>{content}</span>
+                        )
                     })}
                 </p>
             ))}

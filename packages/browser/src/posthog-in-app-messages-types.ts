@@ -12,7 +12,7 @@ export interface InAppMessageButton {
 
 export interface InAppMessagePage {
     title?: string
-    /** Plain text with `**bold**`, `_italic_` and `[link](https://...)`. */
+    /** HTML using only p, br, strong, b, em, i and a tags, with http or https links. */
     body?: string
     image_url?: string
     buttons?: InAppMessageButton[]
