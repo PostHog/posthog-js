@@ -353,6 +353,12 @@ interface PostHogExtensions {
         message: InAppMessage,
         handlers: InAppMessageRenderHandlers
     ) => RenderedInAppMessage
+    renderInAppSlot?: (
+        posthog: PostHog,
+        slot: Element,
+        message: InAppMessage,
+        handlers: InAppMessageRenderHandlers
+    ) => RenderedInAppMessage
 }
 
 const globalObject: typeof globalThis | undefined = typeof globalThis !== 'undefined' ? globalThis : commonWindow

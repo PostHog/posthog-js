@@ -2,6 +2,7 @@ import {
     doesMessageUrlMatch,
     parseSimpleMarkdown,
     selectPopupMessages,
+    selectSlotMessage,
 } from '../../extensions/in-app-messages/in-app-message-utils'
 import type { InAppMessage } from '../../posthog-in-app-messages-types'
 
@@ -46,7 +47,7 @@ describe('selectPopupMessages', () => {
             message({ id: 'newer-banner', format: 'banner', created_at: '2026-11-03T10:00:00Z', placement: 'both' }),
             message({ id: 'full-screen', format: 'full_screen', created_at: '2026-11-02T10:00:00Z' }),
             message({ id: 'inbox-only', placement: 'inbox' }),
-            message({ id: 'tooltip', format: 'tooltip' }),
+            message({ id: 'tooltip-without-anchor', format: 'tooltip', anchor: '#not-on-this-page' }),
             message({ id: 'inline', format: 'inline' }),
             message({ id: 'expired', expires_at: '2026-11-19T00:00:00Z' }),
             message({ id: 'shown-elsewhere', shown_at: '2026-11-02T00:00:00Z' }),
@@ -58,6 +59,35 @@ describe('selectPopupMessages', () => {
         const selected = selectPopupMessages(messages, { 'shown-here': true }, NOW, 'https://app.example.com/')
 
         expect(selected.map((m) => m.id)).toEqual(['newer-banner', 'full-screen', 'older-modal'])
+    })
+
+    it('pops up a tooltip only while its anchor is on the page', () => {
+        const tooltip = message({ id: 'tooltip', format: 'tooltip', anchor: '#upgrade' })
+        expect(selectPopupMessages([tooltip], {}, NOW, undefined)).toEqual([])
+
+        const anchor = document.createElement('button')
+        anchor.id = 'upgrade'
+        document.body.appendChild(anchor)
+        try {
+            expect(selectPopupMessages([tooltip], {}, NOW, undefined)).toEqual([tooltip])
+        } finally {
+            anchor.remove()
+        }
+    })
+})
+
+describe('selectSlotMessage', () => {
+    it('picks the newest live inline message for the slot that was not dismissed here', () => {
+        const messages = [
+            message({ id: 'older', format: 'inline', slot_id: 'home_top', created_at: '2026-11-01T10:00:00Z' }),
+            message({ id: 'newer', format: 'inline', slot_id: 'home_top', created_at: '2026-11-02T10:00:00Z' }),
+            message({ id: 'dismissed', format: 'inline', slot_id: 'home_top', created_at: '2026-11-03T10:00:00Z' }),
+            message({ id: 'other-slot', format: 'inline', slot_id: 'sidebar', created_at: '2026-11-04T10:00:00Z' }),
+            message({ id: 'expired', format: 'inline', slot_id: 'home_top', expires_at: '2026-11-19T00:00:00Z' }),
+            message({ id: 'modal', slot_id: 'home_top', created_at: '2026-11-05T10:00:00Z' }),
+        ]
+
+        expect(selectSlotMessage(messages, 'home_top', { dismissed: true }, NOW)?.id).toBe('newer')
     })
 })
 

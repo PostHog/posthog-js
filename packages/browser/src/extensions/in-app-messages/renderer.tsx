@@ -117,10 +117,75 @@ function PageContent({
     )
 }
 
+const TOOLTIP_GAP = 10
+const TOOLTIP_WIDTH = 320
+
+/** Where the tooltip goes: below the anchor, or above it when the anchor sits low in the window. */
+function tooltipPosition(anchor: Element | null): { top: number; left: number; above: boolean } | null {
+    if (!anchor || !window) {
+        return null
+    }
+    const rect = anchor.getBoundingClientRect()
+    const above = rect.bottom + 200 > window.innerHeight && rect.top > 200
+    const left = Math.max(
+        8,
+        Math.min(rect.left + rect.width / 2 - TOOLTIP_WIDTH / 2, window.innerWidth - TOOLTIP_WIDTH - 8)
+    )
+    return { top: above ? rect.top - TOOLTIP_GAP : rect.bottom + TOOLTIP_GAP, left, above }
+}
+
+function TooltipView({
+    message,
+    handlers,
+    style,
+    titleId,
+}: {
+    message: InAppMessage
+    handlers: InAppMessageRenderHandlers
+    style: Record<string, string>
+    titleId: string
+}): h.JSX.Element | null {
+    const findAnchor = (): Element | null => {
+        try {
+            return message.anchor ? document?.querySelector(message.anchor) || null : null
+        } catch {
+            return null
+        }
+    }
+    const [position, setPosition] = useState(() => tooltipPosition(findAnchor()))
+    useEffect(() => {
+        const update = () => setPosition(tooltipPosition(findAnchor()))
+        addEventListener(window, 'scroll', update, { capture: true, passive: true })
+        addEventListener(window, 'resize', update, { passive: true })
+        return () => {
+            window?.removeEventListener('scroll', update, true)
+            window?.removeEventListener('resize', update)
+        }
+    }, [])
+    if (!position) {
+        return null
+    }
+    const page = message.pages[0]
+    return (
+        <div class="ph-iam-root" style={style}>
+            <div
+                class={`ph-iam-tooltip ph-iam-tooltip--${position.above ? 'above' : 'below'}`}
+                role="dialog"
+                aria-labelledby={page.title ? titleId : undefined}
+                style={{ top: `${position.top}px`, left: `${position.left}px`, width: `${TOOLTIP_WIDTH}px` }}
+            >
+                <PageContent page={page} titleId={titleId} handlers={handlers} />
+                {message.dismissible !== false && <CloseButton onClick={handlers.onDismiss} />}
+            </div>
+        </div>
+    )
+}
+
 function CloseButton({ onClick }: { onClick: () => void }): h.JSX.Element {
     return (
         <button type="button" class="ph-iam-close" aria-label="Close" onClick={onClick}>
-            {cancelSVG()}
+            {/* The shared icon carries its own "Close survey" label, which screen readers would read instead. */}
+            <span aria-hidden="true">{cancelSVG()}</span>
         </button>
     )
 }
@@ -156,6 +221,21 @@ export function InAppMessageView({
     }, [])
 
     const style = themeStyle(message, prefersDark)
+
+    if (message.format === 'tooltip') {
+        return <TooltipView message={message} handlers={handlers} style={style} titleId={titleId} />
+    }
+
+    if (message.format === 'inline') {
+        return (
+            <div class="ph-iam-root" style={style}>
+                <div class="ph-iam-inline" role="region" aria-labelledby={page.title ? titleId : undefined}>
+                    <PageContent page={pages[0]} titleId={titleId} handlers={handlers} />
+                    {dismissible && <CloseButton onClick={handlers.onDismiss} />}
+                </div>
+            </div>
+        )
+    }
 
     if (isBanner) {
         return (
@@ -235,6 +315,42 @@ export function InAppMessageView({
     )
 }
 
+function mountInShadow(
+    posthog: PostHog,
+    parent: Element,
+    message: InAppMessage,
+    handlers: InAppMessageRenderHandlers
+): RenderedInAppMessage {
+    const host = document!.createElement('div')
+    host.className = 'ph-in-app-message'
+    host.setAttribute('data-message-id', message.id)
+    const shadow = host.attachShadow({ mode: 'open' })
+    const stylesheet = prepareStylesheet(document!, typeof styles === 'string' ? styles : '', posthog)
+    if (stylesheet) {
+        shadow.appendChild(stylesheet)
+    }
+    const mount = document!.createElement('div')
+    shadow.appendChild(mount)
+    parent.appendChild(host)
+    render(<InAppMessageView message={message} handlers={handlers} />, mount)
+    return {
+        close: () => {
+            render(null, mount)
+            host.parentNode?.removeChild(host)
+        },
+    }
+}
+
+/** Draws an inline message inside a slot element the app placed, such as `<div data-ph-in-app-slot="home_top">`. */
+export function renderInAppSlot(
+    posthog: PostHog,
+    slot: Element,
+    message: InAppMessage,
+    handlers: InAppMessageRenderHandlers
+): RenderedInAppMessage {
+    return mountInShadow(posthog, slot, message, handlers)
+}
+
 /** Draws one popup message in its own shadow root so page styles can't reach it. */
 export function renderInAppMessage(
     posthog: PostHog,
@@ -244,23 +360,5 @@ export function renderInAppMessage(
     if (!document?.body) {
         throw new Error('document.body is not available')
     }
-    const host = document.createElement('div')
-    host.className = 'ph-in-app-message'
-    host.setAttribute('data-message-id', message.id)
-    const shadow = host.attachShadow({ mode: 'open' })
-    const stylesheet = prepareStylesheet(document, typeof styles === 'string' ? styles : '', posthog)
-    if (stylesheet) {
-        shadow.appendChild(stylesheet)
-    }
-    const mount = document.createElement('div')
-    shadow.appendChild(mount)
-    document.body.appendChild(host)
-    render(<InAppMessageView message={message} handlers={handlers} />, mount)
-
-    return {
-        close: () => {
-            render(null, mount)
-            host.parentNode?.removeChild(host)
-        },
-    }
+    return mountInShadow(posthog, document.body, message, handlers)
 }

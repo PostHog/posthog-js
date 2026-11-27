@@ -8,7 +8,12 @@ import { document, window } from '@posthog/browser-common/utils/globals'
 import { isArray, isFunction, isNumber, isString, isUndefined } from '@posthog/core'
 import { assignableWindow } from './utils/globals'
 import { getExtensionLoader } from './utils/extension-loader'
-import { isHttpUrl, isPopupCandidate, selectPopupMessages } from './extensions/in-app-messages/in-app-message-utils'
+import {
+    isHttpUrl,
+    isPopupCandidate,
+    selectPopupMessages,
+    selectSlotMessage,
+} from './extensions/in-app-messages/in-app-message-utils'
 import type {
     InAppMessage,
     InAppMessageButton,
@@ -46,6 +51,9 @@ export class PostHogInAppMessages implements Extension {
     private _messages: InAppMessage[] = []
     private _distinctId: string | undefined
     private _seenIds: Record<string, true> = {}
+    private _dismissedIds: Record<string, true> = {}
+    // The inline message drawn in each slot element the app placed.
+    private _slots: { element: Element; messageId: string; view: RenderedInAppMessage }[] = []
     // Messages handed to an onMessage callback that drew them itself, so they are offered once per page load.
     private _offeredIds: Record<string, true> = {}
     private _callbacks: InAppMessageCallback[] = []
@@ -103,6 +111,9 @@ export class PostHogInAppMessages implements Extension {
     /** Called by `posthog.reset()`: the cached inbox belongs to the previous user. */
     reset(): void {
         this._closeActive()
+        this._slots.forEach((slot) => slot.view.close())
+        this._slots = []
+        this._dismissedIds = {}
         this._messages = []
         this._distinctId = undefined
         this._offeredIds = {}
@@ -155,7 +166,9 @@ export class PostHogInAppMessages implements Extension {
 
     dismiss(messageId: string): void {
         this._markSeen(messageId)
+        this._dismissedIds[messageId] = true
         this._report(messageId, 'dismissed')
+        this.renderSlots()
         if (this._active?.id === messageId) {
             this._closeActive()
             this._showNext()
@@ -230,6 +243,80 @@ export class PostHogInAppMessages implements Extension {
         void this._fetch()
     }
 
+    /**
+     * Draws inline messages into the slot elements on the page, `<div data-ph-in-app-slot="home_top">`.
+     * Runs after every fetch and navigation. Call it after your app renders a slot outside of a navigation.
+     */
+    renderSlots(): void {
+        if (!this._canRun() || !document) {
+            return
+        }
+        // Drop slots that left the page or whose message was dismissed or replaced.
+        const live = Array.from(document.querySelectorAll('[data-ph-in-app-slot]'))
+        this._slots = this._slots.filter((slot) => {
+            const wanted = selectSlotMessage(
+                this._messages,
+                slot.element.getAttribute('data-ph-in-app-slot') || '',
+                this._dismissedIds,
+                Date.now()
+            )
+            if (live.indexOf(slot.element) > -1 && wanted?.id === slot.messageId) {
+                return true
+            }
+            slot.view.close()
+            return false
+        })
+        const slotsToFill = live.filter((element) => !this._slots.some((slot) => slot.element === element))
+        if (!slotsToFill.length) {
+            return
+        }
+        this._loadRenderer((error) => {
+            const render = assignableWindow.__PosthogExtensions__?.renderInAppSlot
+            if (error || !render) {
+                return
+            }
+            slotsToFill.forEach((element) => {
+                if (this._slots.some((slot) => slot.element === element)) {
+                    return
+                }
+                const message = selectSlotMessage(
+                    this._messages,
+                    element.getAttribute('data-ph-in-app-slot') || '',
+                    this._dismissedIds,
+                    Date.now()
+                )
+                if (!message) {
+                    return
+                }
+                try {
+                    const view = render(this._instance, element, message, {
+                        onButtonClick: (button) => this._onSlotButtonClick(message, button),
+                        onDismiss: () => this.dismiss(message.id),
+                    })
+                    this._slots.push({ element, messageId: message.id, view })
+                } catch (e) {
+                    logger.error('Could not show in-app message in slot', e)
+                    return
+                }
+                if (!message.shown_at && !this._seenIds[message.id]) {
+                    this.markShown(message.id)
+                }
+            })
+        })
+    }
+
+    private _onSlotButtonClick(message: InAppMessage, button: InAppMessageButton): void {
+        this.markClicked(message.id, button.id)
+        if (button.action === 'dismiss') {
+            this.dismiss(message.id)
+            return
+        }
+        const url = button.url
+        if (isHttpUrl(url) && window) {
+            window.location.href = url
+        }
+    }
+
     private _onNavigation(): void {
         const url = getTargetingUrl(this._instance)
         if (url === this._lastUrl) {
@@ -245,6 +332,7 @@ export class PostHogInAppMessages implements Extension {
             }
         }
         this._showNext()
+        this.renderSlots()
         if (Date.now() - this._lastNavigationFetchAt >= NAVIGATION_FETCH_INTERVAL_MS) {
             void this._fetch()
         }
@@ -321,6 +409,7 @@ export class PostHogInAppMessages implements Extension {
             this._distinctId = distinctId
             this._writeStorage()
             this._showNext()
+            this.renderSlots()
             return
         }
         if (statusCode === 400 || statusCode === 401) {

@@ -110,6 +110,10 @@
     opacity: 0.7;
     cursor: pointer;
 
+    & > span {
+        display: flex;
+    }
+
     &:hover {
         opacity: 1;
     }
@@ -206,4 +210,27 @@
     .ph-iam-banner {
         flex-wrap: wrap;
     }
+}
+
+.ph-iam-tooltip {
+    position: fixed;
+    z-index: 2147483646;
+    box-sizing: border-box;
+    padding: 14px 40px 14px 14px;
+    border-radius: var(--ph-iam-radius);
+    background: var(--ph-iam-bg);
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
+}
+
+.ph-iam-tooltip--above {
+    transform: translateY(-100%);
+}
+
+.ph-iam-inline {
+    position: relative;
+    box-sizing: border-box;
+    padding: 14px 40px 14px 14px;
+    border-radius: var(--ph-iam-radius);
+    background: var(--ph-iam-bg);
+    border: 1px solid rgba(127, 127, 127, 0.25);
 }

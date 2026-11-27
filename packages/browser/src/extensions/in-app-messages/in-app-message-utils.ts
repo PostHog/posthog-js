@@ -1,8 +1,28 @@
 import { isString } from '@posthog/core'
+import { document } from '@posthog/browser-common/utils/globals'
 import type { InAppMessage } from '../../posthog-in-app-messages-types'
 
-/** Formats the built-in renderer can draw. Full screen and bottom sheet are drawn as a modal on web. */
-const POPUP_FORMATS: Record<string, true> = { modal: true, banner: true, bottom_sheet: true, full_screen: true }
+/** Formats the built-in renderer pops up. Full screen and bottom sheet are drawn as a modal on web. Inline
+ * messages are drawn in the app's slots instead. */
+const POPUP_FORMATS: Record<string, true> = {
+    modal: true,
+    banner: true,
+    bottom_sheet: true,
+    full_screen: true,
+    tooltip: true,
+}
+
+/** Whether a CSS selector matches an element on the page. An invalid selector matches nothing. */
+export function anchorExists(selector: string | undefined): boolean {
+    if (!selector || !document) {
+        return false
+    }
+    try {
+        return !!document.querySelector(selector)
+    } catch {
+        return false
+    }
+}
 
 export const isHttpUrl = (url: unknown): url is string => isString(url) && /^https?:\/\//i.test(url)
 
@@ -52,9 +72,29 @@ export function isPopupCandidate(
         !!POPUP_FORMATS[message.format] &&
         !!message.pages?.length &&
         message.display?.trigger !== 'screen' &&
+        (message.format !== 'tooltip' || anchorExists(message.anchor)) &&
         !isExpired(message, now) &&
         doesMessageUrlMatch(message, currentUrl)
     )
+}
+
+/** The newest inline message for a slot, if it is still live and was not dismissed on this device. */
+export function selectSlotMessage(
+    messages: InAppMessage[],
+    slotId: string,
+    dismissedIds: Record<string, true>,
+    now: number
+): InAppMessage | undefined {
+    return messages
+        .filter(
+            (message) =>
+                message.format === 'inline' &&
+                message.slot_id === slotId &&
+                !dismissedIds[message.id] &&
+                !!message.pages?.length &&
+                !isExpired(message, now)
+        )
+        .sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0))[0]
 }
 
 /** Popup messages to show, newest first. */
