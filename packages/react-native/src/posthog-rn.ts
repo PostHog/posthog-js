@@ -2532,6 +2532,7 @@ export class PostHog extends PostHogCore {
     this._checkTriggerGroupsScreen(sessionId, explicitStart)
     const decision = this._triggerGroupsEvaluator.evaluate(sessionId, this.getKnownFeatureFlags())
     this._registerTriggerGroupsDebugProperties(sessionId, decision)
+    this._reportTriggerGroupFlagsCalled(triggerGroups)
     return decision
   }
 
@@ -2592,6 +2593,27 @@ export class PostHog extends PostHogCore {
       this._parseEventTriggers(cachedSessionReplayConfig['eventTriggers']).length === 0 ||
       this._isEventTriggerActivatedForSession(super.getSessionId())
     )
+  }
+
+  // Evaluating a group's flag counts as a flag call: one per distinct key, however many groups name it.
+  private _reportTriggerGroupFlagsCalled(triggerGroups: SessionReplayTriggerGroup[]): void {
+    const keys = new Set<string>()
+    for (const group of triggerGroups) {
+      const key = group.conditions.flag?.flag
+      if (key) {
+        keys.add(key)
+      }
+    }
+    keys.forEach((key) => this._reportFlagCalled(key))
+  }
+
+  // A key with no value is not reported. getFeatureFlag applies the switch, dedupe and opt-out queue.
+  private _reportFlagCalled(key: string): void {
+    const value = this.getFeatureFlags()?.[key]
+    if (typeof value !== 'boolean' && typeof value !== 'string') {
+      return
+    }
+    this.getFeatureFlag(key)
   }
 
   private _isReplayConfigUnknown(
