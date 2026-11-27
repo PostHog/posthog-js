@@ -2097,8 +2097,9 @@ export class PostHogFeatureFlags implements Extension {
         } else if (errorsLoading) {
             this._fallBackToPersistedFlags()
         }
-        // Reset stale refresh flag when we successfully receive fresh flags
-        if (!errorsLoading) {
+        // A load that leaves the cache stale (no evaluatedAt, or skewed clocks) keeps the flag set, so a read in
+        // a flags callback cannot start another load and loop.
+        if (!errorsLoading && !this._isCacheStale()) {
             this._staleCacheRefreshTriggered = false
         }
         this._fireFeatureFlagsCallbacks(errorsLoading)
