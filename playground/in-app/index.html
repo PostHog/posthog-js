@@ -97,6 +97,11 @@
                 })
             )
             document.getElementById('reload').addEventListener('click', () => posthog.inAppMessages.reload().then(show))
+            // ?poll=3 fetches every 3 seconds, so a demo can wait for a message that is still being queued.
+            const pollSeconds = Number(params.get('poll'))
+            if (pollSeconds > 0) {
+                setInterval(() => posthog.inAppMessages.reload().then(show), pollSeconds * 1000)
+            }
             document.getElementById('identify').addEventListener('click', () => {
                 posthog.identify(document.getElementById('new-id').value)
                 setTimeout(show, 1000)
