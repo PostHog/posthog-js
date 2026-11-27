@@ -444,15 +444,20 @@ export class PostHogInAppMessages implements Extension {
     private _report(messageId: string, event: InAppMessageServerEvent, extra?: Record<string, unknown>): void {
         const message = this._findMessage(messageId)
         const attribution = message?.attribution
-        this._instance.capture(EVENT_NAMES[event], {
-            $in_app_message_id: messageId,
-            $in_app_message_format: message?.format,
-            $in_app_workflow_id: attribution?.workflow_id,
-            $in_app_action_id: attribution?.action_id,
-            $in_app_invocation_id: attribution?.invocation_id,
-            $in_app_parent_run_id: attribution?.parent_run_id,
-            ...extra,
-        })
+        // Sent at once, because a button can navigate the page and drop events still waiting in the batch.
+        this._instance.capture(
+            EVENT_NAMES[event],
+            {
+                $in_app_message_id: messageId,
+                $in_app_message_format: message?.format,
+                $in_app_workflow_id: attribution?.workflow_id,
+                $in_app_action_id: attribution?.action_id,
+                $in_app_invocation_id: attribution?.invocation_id,
+                $in_app_parent_run_id: attribution?.parent_run_id,
+                ...extra,
+            },
+            { send_instantly: true }
+        )
         void this._postEvent(messageId, event)
     }
 

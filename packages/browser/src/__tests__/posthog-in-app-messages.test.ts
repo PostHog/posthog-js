@@ -137,12 +137,16 @@ describe('PostHogInAppMessages', () => {
             $in_app_invocation_id: 'invocation-1',
             $in_app_parent_run_id: 'run-1',
         }
-        expect(instance.capture).toHaveBeenCalledWith('$in_app_message_shown', attribution)
-        expect(instance.capture).toHaveBeenCalledWith('$in_app_message_clicked', {
-            ...attribution,
-            $in_app_button_id: 'got-it',
-            $in_app_button_action: 'dismiss',
-        })
+        expect(instance.capture).toHaveBeenCalledWith('$in_app_message_shown', attribution, { send_instantly: true })
+        expect(instance.capture).toHaveBeenCalledWith(
+            '$in_app_message_clicked',
+            {
+                ...attribution,
+                $in_app_button_id: 'got-it',
+                $in_app_button_action: 'dismiss',
+            },
+            { send_instantly: true }
+        )
         expect(close).toHaveBeenCalled()
 
         expect(eventCalls()[0][0]).toBe('https://test.com/api/in_app_messages/events/')
