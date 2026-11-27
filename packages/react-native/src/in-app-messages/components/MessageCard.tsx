@@ -70,21 +70,26 @@ export function MessageBody({
   )
 }
 
+const ROW_ALIGNMENT = { left: 'flex-start', center: 'center', right: 'flex-end' } as const
+
 export function MessageButtons({
   buttons,
   theme,
   onPress,
+  alignment,
 }: {
   buttons: InAppMessageButton[] | undefined
   theme: ResolvedTheme
   onPress: (button: InAppMessageButton) => void
+  alignment?: InAppMessage['button_alignment']
 }): JSX.Element | null {
+  const aligned = alignment === 'left' || alignment === 'center' || alignment === 'right'
   const visible = (buttons || []).slice(0, 2)
   if (!visible.length) {
     return null
   }
   return (
-    <View style={styles.buttons}>
+    <View style={[styles.buttons, aligned && { justifyContent: ROW_ALIGNMENT[alignment] }]}>
       {visible.map((button, index) => {
         const primary = (button.style || (index === 0 ? 'primary' : 'secondary')) === 'primary'
         return (
@@ -95,6 +100,7 @@ export function MessageButtons({
             onPress={() => onPress(button)}
             style={[
               styles.button,
+              aligned && styles.buttonFitted,
               { borderRadius: Math.min(theme.cornerRadius, 24) },
               primary
                 ? {
@@ -125,11 +131,13 @@ function PageView({
   theme,
   showImage,
   onButtonPress,
+  alignment,
 }: {
   page: InAppMessagePage
   theme: ResolvedTheme
   showImage: boolean
   onButtonPress: (button: InAppMessageButton) => void
+  alignment?: InAppMessage['button_alignment']
 }): JSX.Element {
   return (
     <View>
@@ -147,7 +155,7 @@ function PageView({
         </Text>
       )}
       {!!page.body && <MessageBody text={page.body} theme={theme} />}
-      <MessageButtons buttons={page.buttons} theme={theme} onPress={onButtonPress} />
+      <MessageButtons buttons={page.buttons} theme={theme} onPress={onButtonPress} alignment={alignment} />
     </View>
   )
 }
@@ -156,10 +164,12 @@ function Carousel({
   pages,
   theme,
   onButtonPress,
+  alignment,
 }: {
   pages: InAppMessagePage[]
   theme: ResolvedTheme
   onButtonPress: (button: InAppMessageButton) => void
+  alignment?: InAppMessage['button_alignment']
 }): JSX.Element {
   const [width, setWidth] = useState(0)
   const [index, setIndex] = useState(0)
@@ -173,7 +183,7 @@ function Carousel({
       >
         {pages.map((page, pageIndex) => (
           <View key={pageIndex} style={{ width }}>
-            <PageView page={page} theme={theme} showImage onButtonPress={onButtonPress} />
+            <PageView page={page} theme={theme} showImage onButtonPress={onButtonPress} alignment={alignment} />
           </View>
         ))}
       </ScrollView>
@@ -234,9 +244,15 @@ export function MessageCard({
       ]}
     >
       {pages.length > 1 && !compact ? (
-        <Carousel pages={pages} theme={theme} onButtonPress={onButtonPress} />
+        <Carousel pages={pages} theme={theme} onButtonPress={onButtonPress} alignment={message.button_alignment} />
       ) : pages[0] ? (
-        <PageView page={pages[0]} theme={theme} showImage={!compact} onButtonPress={onButtonPress} />
+        <PageView
+          page={pages[0]}
+          theme={theme}
+          showImage={!compact}
+          onButtonPress={onButtonPress}
+          alignment={message.button_alignment}
+        />
       ) : null}
       {dismissible && <CloseButton theme={theme} onPress={onDismiss} />}
     </View>
@@ -269,6 +285,7 @@ const styles = createSafeStyleSheet({
     marginHorizontal: 4,
     marginTop: 4,
   },
+  buttonFitted: { flexGrow: 0 },
   buttonLabel: { fontSize: 15, fontWeight: '600' },
   dots: { flexDirection: 'row', justifyContent: 'center', marginTop: 12 },
   dot: { width: 7, height: 7, borderRadius: 4, marginHorizontal: 3 },

@@ -11,8 +11,19 @@ import type { InAppMessage } from '../src/in-app-messages/types'
 
 vi.mock('react-native', async () => {
   const R = await vi.importActual<typeof import('react')>('react')
-  const Box = R.forwardRef(({ children, testID, onPress, accessibilityLabel }: any, ref: any) =>
-    R.createElement('div', { ref, 'data-testid': testID, 'aria-label': accessibilityLabel, onClick: onPress }, children)
+  // Styles are kept as JSON so a test can check layout the way the app would draw it.
+  const Box = R.forwardRef(({ children, testID, onPress, accessibilityLabel, style }: any, ref: any) =>
+    R.createElement(
+      'div',
+      {
+        ref,
+        'data-testid': testID,
+        'aria-label': accessibilityLabel,
+        'data-style': JSON.stringify([style].flat(Infinity).filter(Boolean)),
+        onClick: onPress,
+      },
+      children
+    )
   )
   return {
     View: Box,
@@ -119,6 +130,24 @@ describe('PostHogInAppMessages', () => {
     render(<PostHogInAppMessages client={client} />)
     expect(screen.getByText('Title m1')).toBeTruthy()
     expect(screen.queryByTestId('ph-in-app-close')).toBeNull()
+  })
+
+  it.each([
+    [undefined, 'stretched'],
+    ['right', 'flex-end'],
+  ] as const)('lays out buttons for button_alignment %s', async (alignment, expected) => {
+    const buttons = [{ id: 'ok', label: 'OK', action: 'dismiss' as const }]
+    const { client } = await setup([message('m1', { button_alignment: alignment, pages: [{ title: 'T', buttons }] })])
+    render(<PostHogInAppMessages client={client} />)
+    const row = screen.getByTestId('ph-in-app-button-ok').parentElement!
+    const buttonStyle = screen.getByTestId('ph-in-app-button-ok').getAttribute('data-style')!
+    if (expected === 'stretched') {
+      expect(row.getAttribute('data-style')).not.toContain('justifyContent')
+      expect(buttonStyle).not.toContain('"flexGrow":0')
+    } else {
+      expect(row.getAttribute('data-style')).toContain(`"justifyContent":"${expected}"`)
+      expect(buttonStyle).toContain('"flexGrow":0')
+    }
   })
 
   it('draws every page of a carousel with a dot per page', async () => {

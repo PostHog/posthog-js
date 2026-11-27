@@ -72,6 +72,7 @@ export function PostHogInAppInbox({
                   buttons={page?.buttons}
                   theme={theme}
                   onPress={(button) => manager._onButtonPress(message, button)}
+                  alignment={message.button_alignment}
                 />
               )}
               <Text style={[styles.date, { color: theme.colors.text }]}>
