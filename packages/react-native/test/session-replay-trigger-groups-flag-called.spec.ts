@@ -85,6 +85,13 @@ describe('PostHog RN session replay trigger group flags as called', () => {
 
   const callsFor = (key: string): Record<string, any>[] => flagCalls.filter((p) => p.$feature_flag === key)
 
+  // The groups registered their debug properties, so an absent event is not just an evaluation that never ran.
+  const waitForGroupsEvaluated = async (): Promise<void> => {
+    await waitForExpect(2000, () =>
+      expect((posthog as any).sessionProps.$sdk_debug_replay_trigger_groups_count).toBeGreaterThan(0)
+    )
+  }
+
   it('reports a flag that several groups name once', async () => {
     currentSessionRecording = v2Config([
       flagGroup('g1', { flag: 'replay-flag', variant: null }),
@@ -142,6 +149,7 @@ describe('PostHog RN session replay trigger group flags as called', () => {
     currentSessionRecording = v2Config([flagGroup('g1', { flag: 'replay-flag', variant: null })])
     currentFlags = { other: true }
     await start()
+    await waitForGroupsEvaluated()
 
     expect(callsFor('replay-flag')).toHaveLength(0)
   })
@@ -150,6 +158,7 @@ describe('PostHog RN session replay trigger group flags as called', () => {
     currentSessionRecording = v2Config([flagGroup('g1', { variant: 'beta' })])
     currentFlags = { 'replay-flag': true }
     await start()
+    await waitForGroupsEvaluated()
 
     expect(flagCalls).toHaveLength(0)
   })
@@ -169,6 +178,7 @@ describe('PostHog RN session replay trigger group flags as called', () => {
     currentSessionRecording = v2Config([flagGroup('g1', { flag: 'replay-flag', variant: null })])
     currentFlags = { 'replay-flag': true }
     await start({ sendFeatureFlagEvent: false })
+    await waitForGroupsEvaluated()
 
     expect(flagCalls).toHaveLength(0)
   })
@@ -182,6 +192,7 @@ describe('PostHog RN session replay trigger group flags as called', () => {
     await posthog.shutdown()
 
     await start()
+    await waitForGroupsEvaluated()
 
     expect(callsFor('replay-flag')).toHaveLength(0)
   })
