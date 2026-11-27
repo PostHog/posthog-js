@@ -120,6 +120,18 @@ describe('PostHog RN session replay trigger group flags as called', () => {
     expect(callsFor('flag-b')[0].$feature_flag_response).toBe('control')
   })
 
+  it('reports the group flags on an explicit start while replay is off', async () => {
+    currentSessionRecording = v2Config([flagGroup('g1', { flag: 'replay-flag', variant: null })])
+    currentFlags = { 'replay-flag': true }
+    await start({ enableSessionReplay: false })
+    expect(callsFor('replay-flag')).toHaveLength(0)
+
+    await posthog.startSessionRecording()
+
+    await waitForExpect(2000, () => expect(callsFor('replay-flag')).toHaveLength(1))
+    expect(callsFor('replay-flag')[0].$feature_flag_response).toBe(true)
+  })
+
   it('reports a false flag', async () => {
     currentSessionRecording = v2Config([flagGroup('g1', { flag: 'replay-flag', variant: null })])
     currentFlags = { 'replay-flag': false }
