@@ -17,8 +17,8 @@ import { isHttpUrl, parseSimpleMarkdown } from './in-app-message-utils'
 import styles from './in-app-messages.css'
 
 const DEFAULT_COLORS: Record<'light' | 'dark', Required<InAppMessageColors>> = {
-    light: { background: '#ffffff', text: '#1f2328', button_background: '#1f2328', button_text: '#ffffff' },
-    dark: { background: '#1f2328', text: '#f0f3f6', button_background: '#f0f3f6', button_text: '#1f2328' },
+    light: { background: '#ffffff', text: '#151515', button_background: '#151515', button_text: '#ffffff' },
+    dark: { background: '#1f2024', text: '#f3f4f6', button_background: '#f3f4f6', button_text: '#151515' },
 }
 const DEFAULT_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif'
 const DEFAULT_CORNER_RADIUS = 12

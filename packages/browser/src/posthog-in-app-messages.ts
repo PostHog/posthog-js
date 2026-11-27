@@ -269,35 +269,42 @@ export class PostHogInAppMessages implements Extension {
         if (this._inFlight && this._inFlight.distinctId === distinctId) {
             return this._inFlight.promise
         }
+        const fetchFn = window?.fetch
+        if (!isFunction(fetchFn)) {
+            return Promise.resolve(this.getMessages())
+        }
         this._lastNavigationFetchAt = Date.now()
-        const query = this._identityQuery(distinctId)
-        // oxlint-disable-next-line compat/compat
-        const promise = new Promise<InAppMessage[]>((resolve) => {
-            this._instance._send_request({
-                url: this._instance.requestRouter.endpointFor('api', `${MESSAGES_PATH}?${query}`),
-                method: 'GET',
-                callback: (response) => {
-                    if (this._inFlight?.promise === promise) {
-                        this._inFlight = null
-                    }
-                    // A newer fetch for another user replaced this one, or in-app messages were turned off meanwhile.
-                    if (distinctId !== this._instance.get_distinct_id() || !this._canRun()) {
-                        resolve(this.getMessages())
-                        return
-                    }
-                    this._handleResponse(distinctId, response.statusCode, response.json)
-                    resolve(this.getMessages())
-                },
+        // A POST with a text/plain body is a simple request, so the browser sends it without a CORS preflight,
+        // and the identity token stays out of the URL.
+        const promise: Promise<InAppMessage[]> = fetchFn(
+            this._instance.requestRouter.endpointFor('api', MESSAGES_PATH),
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain' },
+                body: JSON.stringify(this._callerBody(distinctId)),
+            }
+        )
+            .then(async (response) => ({ statusCode: response.status, json: await response.json().catch(() => null) }))
+            .catch((e) => {
+                logger.warn('Could not load in-app messages', e)
+                return { statusCode: 0, json: null }
             })
-        })
+            .then(({ statusCode, json }) => {
+                if (this._inFlight?.promise === promise) {
+                    this._inFlight = null
+                }
+                // A newer fetch for another user replaced this one, or in-app messages were turned off meanwhile.
+                if (distinctId !== this._instance.get_distinct_id() || !this._canRun()) {
+                    return this.getMessages()
+                }
+                this._handleResponse(distinctId, statusCode, json)
+                return this.getMessages()
+            })
         this._inFlight = { distinctId, promise }
         return promise
     }
 
     private _handleResponse(distinctId: string, statusCode: number, json: any): void {
-        if (statusCode === 304) {
-            return
-        }
         if (statusCode === 200 && json) {
             if (json.identity_required) {
                 this._blocked = true
@@ -454,16 +461,7 @@ export class PostHogInAppMessages implements Extension {
         if (!isFunction(fetchFn) || this._instance.consent.isOptedOut()) {
             return Promise.resolve()
         }
-        const body: Record<string, string> = {
-            token: this._instance.config.token,
-            distinct_id: this._instance.get_distinct_id(),
-            message_id: messageId,
-            event,
-        }
-        const identityToken = this._getIdentityToken()
-        if (identityToken) {
-            body.identity_token = identityToken
-        }
+        const body = { ...this._callerBody(this._instance.get_distinct_id()), message_id: messageId, event }
         // text/plain keeps this a simple request, so the browser sends it without a CORS preflight.
         return fetchFn(this._instance.requestRouter.endpointFor('api', EVENTS_PATH), {
             method: 'POST',
@@ -475,23 +473,21 @@ export class PostHogInAppMessages implements Extension {
                 if (response.status === 404) {
                     this._messages = this._messages.filter((message) => message.id !== messageId)
                     this._writeStorage()
-                } else if (!response.ok) {
+                } else if (!response.ok && response.status !== 401) {
+                    // 401 means the project requires an identity token and the app has not set one.
                     logger.warn(`Could not record in-app message ${event}, status: ${response.status}`)
                 }
             })
             .catch((e) => logger.warn(`Could not record in-app message ${event}`, e))
     }
 
-    private _identityQuery(distinctId: string): string {
-        const params: string[] = [
-            `token=${encodeURIComponent(this._instance.config.token)}`,
-            `distinct_id=${encodeURIComponent(distinctId)}`,
-        ]
+    private _callerBody(distinctId: string): Record<string, string> {
+        const body: Record<string, string> = { token: this._instance.config.token, distinct_id: distinctId }
         const identityToken = this._getIdentityToken()
         if (identityToken) {
-            params.push(`identity_token=${encodeURIComponent(identityToken)}`)
+            body.identity_token = identityToken
         }
-        return params.join('&')
+        return body
     }
 
     private _getIdentityToken(): string | null {

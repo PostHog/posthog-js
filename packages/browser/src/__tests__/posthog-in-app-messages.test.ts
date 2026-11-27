@@ -26,24 +26,41 @@ const message = (overrides: Partial<InAppMessage> = {}): InAppMessage => ({
 
 describe('PostHogInAppMessages', () => {
     let instance: PostHog
-    let sendRequest: Mock
     let fetchMock: Mock
+    let listCalls: { body: Record<string, string>; resolve: (statusCode: number, json: unknown) => void }[]
     let render: Mock
     let close: Mock
 
     const enable = () =>
         instance.inAppMessages.onRemoteConfig({ ok: true, config: { inAppMessages: true } as RemoteConfig })
-    const respond = (callIndex: number, json: unknown, statusCode = 200) =>
-        sendRequest.mock.calls[callIndex][0].callback({ statusCode, json })
-    const handlersForRender = (callIndex: number): InAppMessageRenderHandlers => render.mock.calls[callIndex][2]
-    const postedBodies = () => fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body))
     const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+    const respond = async (callIndex: number, json: unknown, statusCode = 200) => {
+        listCalls[callIndex].resolve(statusCode, json)
+        await flush()
+    }
+    const handlersForRender = (callIndex: number): InAppMessageRenderHandlers => render.mock.calls[callIndex][2]
+    const eventCalls = () => fetchMock.mock.calls.filter(([url]) => url.endsWith('/events/'))
+    const postedBodies = () => eventCalls().map(([, init]) => JSON.parse(init.body))
 
     beforeEach(async () => {
         instance = await createPosthogInstance(uuidv7(), { api_host: 'https://test.com' })
-        sendRequest = vi.spyOn(instance, '_send_request').mockImplementation(() => {}) as unknown as Mock
         vi.spyOn(instance, 'capture')
-        fetchMock = vi.fn().mockResolvedValue({ status: 200, ok: true })
+        listCalls = []
+        fetchMock = vi.fn((url: string, init: RequestInit) => {
+            if (url.endsWith('/events/')) {
+                return Promise.resolve({ status: 200, ok: true })
+            }
+            // Instances from earlier tests still listen for navigation on the shared window.
+            if (JSON.parse(init.body as string).token !== instance.config.token) {
+                return new Promise(() => {})
+            }
+            return new Promise((resolve) =>
+                listCalls.push({
+                    body: JSON.parse(init.body as string),
+                    resolve: (status, json) => resolve({ status, ok: status < 300, json: () => Promise.resolve(json) }),
+                })
+            )
+        })
         window.fetch = fetchMock
         close = vi.fn()
         render = vi.fn(() => ({ close }))
@@ -60,37 +77,36 @@ describe('PostHogInAppMessages', () => {
 
     it('fetches only after remote config turns it on, and shares a fetch that is in flight', async () => {
         instance.inAppMessages.onRemoteConfig({ ok: true, config: {} as RemoteConfig })
-        expect(sendRequest).not.toHaveBeenCalled()
+        expect(fetchMock).not.toHaveBeenCalled()
 
         enable()
         const reloaded = instance.inAppMessages.reload()
 
-        expect(sendRequest).toHaveBeenCalledTimes(1)
-        expect(sendRequest.mock.calls[0][0]).toMatchObject({
-            method: 'GET',
-            url: `https://test.com/api/in_app_messages/?token=${instance.config.token}&distinct_id=${encodeURIComponent(instance.get_distinct_id())}`,
-        })
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+        expect(fetchMock.mock.calls[0][0]).toBe('https://test.com/api/in_app_messages/')
+        expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', headers: { 'Content-Type': 'text/plain' } })
+        expect(listCalls[0].body).toEqual({ token: instance.config.token, distinct_id: instance.get_distinct_id() })
 
-        respond(0, { messages: [message({ placement: 'inbox' })] })
+        await respond(0, { messages: [message({ placement: 'inbox' })] })
 
         await expect(reloaded).resolves.toEqual([message({ placement: 'inbox' })])
         expect(instance.inAppMessages.getMessages()).toEqual([message({ placement: 'inbox' })])
     })
 
-    it('pops up one message at a time, newest first, and never the same one twice', () => {
+    it('pops up one message at a time, newest first, and never the same one twice', async () => {
         const messages = [
             message({ id: 'newer', created_at: '2026-11-02T10:00:00Z' }),
             message({ id: 'older', format: 'banner' }),
         ]
         enable()
-        respond(0, { messages })
+        await respond(0, { messages })
 
         expect(render).toHaveBeenCalledTimes(1)
         expect(render.mock.calls[0][1].id).toBe('newer')
 
         // A fetch while a popup is open queues the rest instead of stacking them.
         void instance.inAppMessages.reload()
-        respond(1, { messages })
+        await respond(1, { messages })
         expect(render).toHaveBeenCalledTimes(1)
 
         handlersForRender(0).onDismiss()
@@ -102,14 +118,14 @@ describe('PostHogInAppMessages', () => {
         handlersForRender(1).onDismiss()
         // The server has not recorded either as shown yet, but this device already showed both.
         void instance.inAppMessages.reload()
-        respond(2, { messages })
+        await respond(2, { messages })
 
         expect(render).toHaveBeenCalledTimes(2)
     })
 
     it('captures and posts shown, clicked and dismissed with the message attribution', async () => {
         enable()
-        respond(0, { messages: [message()] })
+        await respond(0, { messages: [message()] })
         handlersForRender(0).onButtonClick({ id: 'got-it', label: 'Got it', action: 'dismiss' })
         await flush()
 
@@ -129,8 +145,8 @@ describe('PostHogInAppMessages', () => {
         })
         expect(close).toHaveBeenCalled()
 
-        expect(fetchMock.mock.calls[0][0]).toBe('https://test.com/api/in_app_messages/events/')
-        expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', headers: { 'Content-Type': 'text/plain' } })
+        expect(eventCalls()[0][0]).toBe('https://test.com/api/in_app_messages/events/')
+        expect(eventCalls()[0][1]).toMatchObject({ method: 'POST', headers: { 'Content-Type': 'text/plain' } })
         const base = { token: instance.config.token, distinct_id: instance.get_distinct_id(), message_id: 'message-1' }
         expect(postedBodies()).toEqual([
             { ...base, event: 'shown' },
@@ -139,30 +155,30 @@ describe('PostHogInAppMessages', () => {
         ])
     })
 
-    it('lets an onMessage callback draw the message instead of the built-in renderer', () => {
+    it('lets an onMessage callback draw the message instead of the built-in renderer', async () => {
         const onMessage = vi.fn(() => false)
         instance.inAppMessages.onMessage(onMessage)
         enable()
-        respond(0, { messages: [message()] })
+        await respond(0, { messages: [message()] })
 
         expect(onMessage).toHaveBeenCalledWith(message())
         expect(render).not.toHaveBeenCalled()
-        expect(fetchMock).not.toHaveBeenCalled()
+        expect(eventCalls()).toEqual([])
     })
 
-    it('stops asking after the server requires an identity token, and sends one once it is set', () => {
+    it('stops asking after the server requires an identity token, and sends one once it is set', async () => {
         enable()
-        respond(0, { messages: [], identity_required: true })
+        await respond(0, { messages: [], identity_required: true })
 
         // A navigation well after the last fetch would normally fetch again.
         vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60 * 1000)
         window.history.pushState({}, '', '/another-page')
         window.dispatchEvent(new Event('popstate'))
-        expect(sendRequest).toHaveBeenCalledTimes(1)
+        expect(listCalls).toHaveLength(1)
 
         instance.inAppMessages.setIdentityToken('header.payload.signature')
 
-        expect(sendRequest).toHaveBeenCalledTimes(2)
-        expect(sendRequest.mock.calls[1][0].url).toContain('&identity_token=header.payload.signature')
+        expect(listCalls).toHaveLength(2)
+        expect(listCalls[1].body.identity_token).toBe('header.payload.signature')
     })
 })
