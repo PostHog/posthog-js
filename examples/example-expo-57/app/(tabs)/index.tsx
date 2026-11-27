@@ -67,7 +67,10 @@ export default function HomeScreen() {
     return (
         <ParallaxScrollView
             headerBackgroundColor={{ light: '#A1CEDC', dark: '#1D3D47' }}
-            headerImage={<Image source={require('@/assets/images/partial-react-logo.png')} style={styles.reactLogo} />}
+            headerImage={
+                // oxlint-disable-next-line typescript/no-require-imports -- Metro loads image assets through static require calls.
+                <Image source={require('@/assets/images/partial-react-logo.png')} style={styles.reactLogo} />
+            }
         >
             <ThemedView style={styles.titleContainer}>
                 <ThemedText type="title">Welcome!</ThemedText>
@@ -105,6 +108,9 @@ export default function HomeScreen() {
                 <ThemedText type="subtitle">Surveys</ThemedText>
                 <Link href="/surveys" asChild>
                     <Button title="Open survey demo" />
+                </Link>
+                <Link href="/in-app-messages" asChild>
+                    <Button title="Open in-app messages demo" />
                 </Link>
             </ThemedView>
             <ThemedView style={styles.stepContainer}>

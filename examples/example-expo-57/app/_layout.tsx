@@ -55,6 +55,7 @@ export default function RootLayout() {
                     <Stack>
                         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
                         <Stack.Screen name="surveys" options={{ title: 'Surveys' }} />
+                        <Stack.Screen name="in-app-messages" options={{ title: 'In-app messages' }} />
                         <Stack.Screen name="+not-found" />
                     </Stack>
                     <StatusBar style="auto" />
