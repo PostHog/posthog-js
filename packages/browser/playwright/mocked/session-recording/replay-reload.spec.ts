@@ -1,17 +1,18 @@
 import { createServer, type IncomingMessage } from 'node:http'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
-import { expect, test, type WindowWithPostHog } from '../utils/posthog-playwright-test-base'
-import { start, waitForSessionRecordingToStart } from '../utils/setup'
+import { expect, test } from '@playwright/test'
+import type { WindowWithPostHog } from '../utils/posthog-playwright-test-base'
+import { waitForSessionRecordingToStart } from '../utils/setup'
 
-for (const scenario of ['same session', 'logout', 'logout with pageleave']) {
-    const reset = scenario !== 'same session'
+for (const scenario of ['same session', 'beacon accepted', 'logout', 'logout with pageleave']) {
+    const reset = scenario.startsWith('logout')
     const capturePageleave = scenario === 'logout with pageleave'
     test(
         reset
             ? 'keeps the pre-logout page under its original identity on reload: ' + scenario
-            : 'recovers the failed full snapshot after a same-tab reload',
-        async ({ page, context }) => {
+            : 'recovers the failed full snapshot after a same-tab reload: ' + scenario,
+        async ({ page }) => {
             await page.goto('/')
             test.skip(!(await page.evaluate(() => 'onpageswap' in window)), 'Browser does not signal same-tab reloads')
             const sdkURL = new URL('/dist/array.full.js', page.url()).href
@@ -25,6 +26,7 @@ for (const scenario of ['same session', 'logout', 'logout with pageleave']) {
             let documentNumber = 0
             let originalUuid: string | undefined
             const recovered: string[] = []
+            const unloadBeacons: string[] = []
             const firstPageIdentities: string[] = []
             let secondPageIdentity: string | undefined
             let unavailable = true
@@ -35,7 +37,8 @@ for (const scenario of ['same session', 'logout', 'logout with pageleave']) {
                 let raw = ''
                 for await (const part of request) raw += part
                 const url = new URL(request.url!, 'http://localhost')
-                if (url.searchParams.get('compression') === 'base64') {
+                const isBeacon = url.searchParams.get('compression') === 'base64'
+                if (isBeacon) {
                     const encoded = raw.startsWith('data=') ? new URLSearchParams(raw).get('data') : raw
                     raw = Buffer.from(encoded ?? '', 'base64').toString('utf8')
                 }
@@ -49,22 +52,35 @@ for (const scenario of ['same session', 'logout', 'logout with pageleave']) {
                         const dom = JSON.stringify(snapshot.data)
                         if (dom.includes('document-1')) {
                             firstPageIdentities.push(event.properties.distinct_id)
-                            if (unavailable) originalUuid ??= event.uuid
+                            if (isBeacon) unloadBeacons.push(event.uuid)
+                            else if (unavailable) originalUuid ??= event.uuid
                             else recovered.push(event.uuid)
                         }
                         if (!unavailable && dom.includes('document-2'))
                             secondPageIdentity = event.properties.distinct_id
                     }
                 }
+                if (isBeacon) return scenario === 'beacon accepted' ? 200 : 503
+                return unavailable ? 503 : 200
             }
             // WebKit can omit beacon bodies from intercepted requests. Read the bytes delivered on the wire.
             const server = createServer((request, response) => {
                 if (request.url === '/replay-fixture') {
                     response.setHeader('content-type', 'text/html')
-                    response.end(`<button>document-${++documentNumber}</button><script src="${sdkURL}"></script>`)
+                    response.end(`<button>document-${++documentNumber}</button><script src="${sdkURL}"></script>
+                        <script>posthog.init('test token', {
+                            api_host: location.origin,
+                            opt_out_useragent_filter: true,
+                            capture_pageleave: ${capturePageleave},
+                            disable_compression: true,
+                            session_recording: { compress_events: false }
+                        })</script>`)
+                } else if (request.url?.startsWith('/array/')) {
+                    response.setHeader('content-type', 'application/json')
+                    response.end(JSON.stringify({ sessionRecording: { endpoint: '/replay-upload/' } }))
                 } else if (request.url?.startsWith('/replay-upload/')) {
                     void receive(request)
-                        .then(() => response.writeHead(unavailable ? 503 : 200).end('{}'))
+                        .then((status) => response.writeHead(status).end('{}'))
                         .catch((error) => {
                             if (closing) return
                             decodeErrors.push(String(error))
@@ -79,20 +95,7 @@ for (const scenario of ['same session', 'logout', 'logout with pageleave']) {
             try {
                 const origin = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
 
-                const options = {
-                    url: origin + '/replay-fixture',
-                    waitForFlags: false,
-                    options: {
-                        api_host: origin,
-                        before_send: undefined,
-                        capture_pageleave: capturePageleave,
-                        disable_compression: true,
-                        session_recording: { compress_events: false },
-                    },
-                    flagsResponseOverrides: { sessionRecording: { endpoint: '/replay-upload/' } },
-                }
-
-                await start(options, page, context)
+                await page.goto(origin + '/replay-fixture')
                 await waitForSessionRecordingToStart(page)
                 const rejected = page.waitForResponse(
                     (response) =>
@@ -112,7 +115,7 @@ for (const scenario of ['same session', 'logout', 'logout with pageleave']) {
                     }
                     return { before, after: ph.get_distinct_id() }
                 }, reset)
-                await start({ ...options, type: 'reload' }, page, context)
+                await page.reload()
                 unavailable = false
                 await waitForSessionRecordingToStart(page)
                 await page.getByRole('button').click()
@@ -124,6 +127,7 @@ for (const scenario of ['same session', 'logout', 'logout with pageleave']) {
                         expect(await page.evaluate(() => sessionStorage.getItem('fixture-session-change'))).toBeNull()
                     }
                 } else {
+                    await expect.poll(() => unloadBeacons).toContain(originalUuid)
                     await expect.poll(() => recovered, { timeout: 15000 }).toEqual([originalUuid])
                 }
                 expect(new Set(firstPageIdentities)).toEqual(new Set([identities.before]))

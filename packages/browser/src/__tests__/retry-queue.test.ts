@@ -78,7 +78,7 @@ describe('RetryQueue', () => {
     }
 
     describe('replay retry across a reload', () => {
-        function sendSnapshot(uuid: string, windowId = 'tab', snapshotData?: unknown[]) {
+        function sendSnapshot(uuid: string, windowId = 'tab', snapshotData: unknown[] = [{ type: 2, data: {} }]) {
             retryQueue.retriableRequest({
                 batchKey: 'recordings',
                 batchGroup: 'session-' + windowId,
@@ -114,17 +114,53 @@ describe('RetryQueue', () => {
 
         afterEach(() => window.sessionStorage.clear())
 
-        it('delivers the original UUID once from the next recording, respecting backoff', () => {
+        it('attempts the unload beacon and retries the same UUID after reload respecting backoff', () => {
             failAndLeave('reload')
-            expect(mockTransport).toHaveBeenCalledTimes(1)
+            expect(mockTransport.mock.lastCall?.[0]).toMatchObject({
+                transport: 'sendBeacon',
+                data: [{ uuid: 'first' }],
+            })
+            expect(mockTransport).toHaveBeenCalledTimes(2)
             retryQueue = new RetryQueue(mockPosthog as unknown as PostHog)
             sendSnapshot('next')
-            expect(mockTransport).toHaveBeenCalledTimes(2)
+            expect(mockTransport).toHaveBeenCalledTimes(3)
             fastForwardTimeAndRunTimer(60_000)
-            expect(mockTransport.mock.calls.map(([req]) => req.data[0].uuid)).toEqual(['first', 'next', 'first'])
+            expect(mockTransport.mock.calls.map(([req]) => req.data[0].uuid)).toEqual([
+                'first',
+                'first',
+                'next',
+                'first',
+            ])
             expect(mockTransport.mock.lastCall?.[0].url).toBe('/s/?retry_count=1')
             loadNextPage()
-            expect(mockTransport).toHaveBeenCalledTimes(4)
+            expect(mockTransport).toHaveBeenCalledTimes(5)
+        })
+
+        it('saves the full snapshot even when an incremental batch is ahead of it', () => {
+            mockTransport.mockImplementationOnce(({ callback }) => callback({ statusCode: 503 }))
+            sendSnapshot('incremental', 'tab', [{ type: 3, data: {} }])
+            mockTransport.mockImplementationOnce(({ callback }) => callback({ statusCode: 503 }))
+            sendSnapshot('full', 'tab', [{ type: 4 }, { type: 2, data: 'compressed snapshot' }])
+            window.dispatchEvent(Object.assign(new Event('pageswap'), { activation: { navigationType: 'reload' } }))
+            const key = 'ph_replay_retry_' + JSON.stringify([mockPosthog.config.token, mockPosthog.config.token])
+            expect(JSON.parse(window.sessionStorage.getItem(key)!).data[0].uuid).toBe('full')
+            retryQueue.unload()
+            const beacons = mockTransport.mock.calls.filter(([req]) => req.transport === 'sendBeacon')
+            expect(beacons.map(([req]) => req.data[0].uuid)).toEqual(['incremental', 'full'])
+            loadNextPage()
+            expect(mockTransport.mock.lastCall?.[0].data[0].uuid).toBe('full')
+        })
+
+        it('leaves an incremental-only batch on the beacon path without storing it', () => {
+            mockTransport.mockImplementationOnce(({ callback }) => callback({ statusCode: 503 }))
+            sendSnapshot('incremental', 'tab', [{ type: 3, data: {} }])
+            window.dispatchEvent(Object.assign(new Event('pageswap'), { activation: { navigationType: 'reload' } }))
+            retryQueue.unload()
+            expect(window.sessionStorage.length).toBe(0)
+            expect(mockTransport.mock.lastCall?.[0]).toMatchObject({
+                transport: 'sendBeacon',
+                data: [{ uuid: 'incremental' }],
+            })
         })
 
         it('uses the beacon for other navigations', () => {
@@ -137,14 +173,14 @@ describe('RetryQueue', () => {
         it('discards the batch in a different window', () => {
             failAndLeave('reload')
             loadNextPage('duplicate-tab')
-            expect(mockTransport).toHaveBeenCalledTimes(2)
+            expect(mockTransport).toHaveBeenCalledTimes(3)
         })
 
         it('discards a handoff when replay retries are cleared', () => {
             failAndLeave('reload')
             retryQueue.clearReplayRetries()
             loadNextPage()
-            expect(mockTransport).toHaveBeenCalledTimes(2)
+            expect(mockTransport).toHaveBeenCalledTimes(3)
         })
 
         it.each(['queued batch', 'in-flight direct upload'])(
@@ -204,6 +240,7 @@ describe('RetryQueue', () => {
                     const properties = {
                         token: ph.config.token,
                         distinct_id: ph.get_distinct_id(),
+                        $snapshot_data: [{ type: 2, data: {} }],
                         $session_id: sessionId,
                         $window_id: windowId,
                     }
@@ -335,7 +372,7 @@ describe('RetryQueue', () => {
             failAndLeave('reload')
             fastForwardTimeAndRunTimer(31 * 60_000)
             loadNextPage()
-            expect(mockTransport).toHaveBeenCalledTimes(2)
+            expect(mockTransport).toHaveBeenCalledTimes(3)
         })
 
         it('discards stored data when the next page opts out', () => {
@@ -343,7 +380,7 @@ describe('RetryQueue', () => {
             const consent = vi.spyOn(mockPosthog.consent, 'isOptedOut').mockReturnValue(true)
             try {
                 loadNextPage()
-                expect(mockTransport).toHaveBeenCalledTimes(2)
+                expect(mockTransport).toHaveBeenCalledTimes(3)
                 expect(window.sessionStorage.length).toBe(0)
             } finally {
                 consent.mockRestore()

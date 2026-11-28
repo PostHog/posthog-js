@@ -8,6 +8,7 @@ import { sendRequest } from './request-dispatch'
 import { extendURLParams, removeURLParam } from './request'
 import { COOKIELESS_ALWAYS } from './constants'
 import { isReloadPageSwap } from './sessionid'
+import { EventType } from './extensions/replay/types/rrweb-types'
 import { sessionStore, setSessionStorageItem } from './storage'
 import { addEventListener } from '@posthog/browser-common/utils/general-utils'
 
@@ -72,7 +73,6 @@ export class RetryQueue {
     }
 
     // pageswap precedes pagehide and distinguishes a confirmed reload from a tab close.
-    // Only remove a batch from the beacon path once its same-tab handoff succeeds.
     private _onPageSwap = (event: Event): void => {
         if (!isReloadPageSwap(event) || !this._queue.length || !this._canHandOffReplay()) {
             return
@@ -80,8 +80,7 @@ export class RetryQueue {
         const session = this._instance.sessionManager?.peekSessionAndWindowId()
         if (!session) return
         const distinctId = this._instance.get_distinct_id()
-        for (let i = 0; i < this._queue.length; i++) {
-            const { retryAt, requestOptions } = this._queue[i]
+        for (const { retryAt, requestOptions } of this._queue) {
             const { batchKey, batchGroup, url, data, retriesPerformedSoFar, callback } = requestOptions
             if (batchKey !== 'recordings' || !batchGroup || !isArray(data) || !data.length || callback) {
                 continue
@@ -89,6 +88,7 @@ export class RetryQueue {
             if (
                 !data.every(
                     (item) =>
+                        item.event === '$snapshot' &&
                         item.properties?.distinct_id === distinctId &&
                         item.properties?.$session_id === session.sessionId &&
                         item.properties?.$window_id === session.windowId
@@ -96,24 +96,27 @@ export class RetryQueue {
             ) {
                 continue
             }
-            // Bound retained replay independently of the origin's storage quota.
             if (
-                setSessionStorageItem(
-                    this._replayHandoffKey,
-                    {
-                        batchGroup,
-                        url: removeURLParam(url, 'retry_count'),
-                        data,
-                        retriesPerformedSoFar,
-                        retryAt,
-                        savedAt: Date.now(),
-                    },
-                    MAX_REPLAY_HANDOFF_CHARS
-                )
+                !data.some(({ properties }) => {
+                    const snapshots = properties.$snapshot_data
+                    return isArray(snapshots) && snapshots.some((snapshot) => snapshot?.type === EventType.FullSnapshot)
+                })
             ) {
-                this._queue.splice(i, 1)
+                continue
             }
-            // Later batches can depend on a full snapshot in this batch.
+            // The beacon has no delivery acknowledgement. Keep its queued copy even if the handoff succeeds.
+            setSessionStorageItem(
+                this._replayHandoffKey,
+                {
+                    batchGroup,
+                    url: removeURLParam(url, 'retry_count'),
+                    data,
+                    retriesPerformedSoFar,
+                    retryAt,
+                    savedAt: Date.now(),
+                },
+                MAX_REPLAY_HANDOFF_CHARS
+            )
             return
         }
     }
