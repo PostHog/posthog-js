@@ -76,6 +76,15 @@ function persistedTriggerStatus(
     return currentTriggerSession === sessionId ? TRIGGER_ACTIVATED : TRIGGER_PENDING
 }
 
+// The recorder reads the trigger status for every rrweb event, so write the debug property only when it changes:
+// each register_for_session is a storage write.
+function registerTriggerStatusForSession(instance: PostHog, key: string, status: TriggerStatus): void {
+    if (instance.sessionPersistence?.get_property(key) === status) {
+        return
+    }
+    instance.register_for_session({ [key]: status })
+}
+
 /**
  * Session recording starts in buffering mode while waiting for "flags response".
  * Once the response is received, it might be disabled, active or sampled.
@@ -300,9 +309,7 @@ export class URLTriggerMatching implements TriggerStatusMatching {
 
     triggerStatus(sessionId: string): TriggerStatus {
         const result = this.triggerStatusNoSideEffects(sessionId)
-        this._instance.register_for_session({
-            [SDK_DEBUG_REPLAY_URL_TRIGGER_STATUS]: result,
-        })
+        registerTriggerStatusForSession(this._instance, SDK_DEBUG_REPLAY_URL_TRIGGER_STATUS, result)
         return result
     }
 
@@ -412,9 +419,7 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
 
     triggerStatus(): TriggerStatus {
         const result = this.triggerStatusNoSideEffects()
-        this._instance.register_for_session({
-            [SDK_DEBUG_REPLAY_LINKED_FLAG_TRIGGER_STATUS]: result,
-        })
+        registerTriggerStatusForSession(this._instance, SDK_DEBUG_REPLAY_LINKED_FLAG_TRIGGER_STATUS, result)
         return result
     }
 
@@ -526,9 +531,7 @@ export class EventTriggerMatching implements TriggerStatusMatching {
 
     triggerStatus(sessionId: string): TriggerStatus {
         const result = this.triggerStatusNoSideEffects(sessionId)
-        this._instance.register_for_session({
-            [SDK_DEBUG_REPLAY_EVENT_TRIGGER_STATUS]: result,
-        })
+        registerTriggerStatusForSession(this._instance, SDK_DEBUG_REPLAY_EVENT_TRIGGER_STATUS, result)
         return result
     }
 

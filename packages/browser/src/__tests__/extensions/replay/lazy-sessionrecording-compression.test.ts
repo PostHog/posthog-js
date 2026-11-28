@@ -721,4 +721,40 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         await lazyLoadedSessionRecording['_compressionQueue']
         expect(takeFullSnapshot).toHaveBeenCalledTimes(1)
     })
+
+    it('requests at most one healing full snapshot per interval when the session id churns', async () => {
+        const { emit, posthog, lazyLoadedSessionRecording, assignableWindow } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+        })
+        const takeFullSnapshot = assignableWindow.__PosthogExtensions__.rrweb.record.takeFullSnapshot
+        let now = Date.now()
+        vi.spyOn(Date, 'now').mockImplementation(() => now)
+
+        emit(createFullSnapshot({ content: 'initial' }))
+        await lazyLoadedSessionRecording['_compressionQueue']
+
+        const rotateAndEmitIncremental = async (sessionId: string) => {
+            posthog.sessionManager['_setSessionId'](sessionId, now, now)
+            lazyLoadedSessionRecording['_isIdle'] = 'unknown'
+            lazyLoadedSessionRecording['_sessionId'] = sessionId
+            emit(createIncrementalSnapshot(now))
+            await lazyLoadedSessionRecording['_compressionQueue']
+        }
+
+        await rotateAndEmitIncremental('churned-1')
+        expect(takeFullSnapshot).toHaveBeenCalledTimes(1)
+
+        // each new session id would otherwise request another full snapshot
+        now += 300
+        await rotateAndEmitIncremental('churned-2')
+        now += 300
+        await rotateAndEmitIncremental('churned-3')
+        expect(takeFullSnapshot).toHaveBeenCalledTimes(1)
+
+        // a session skipped by the rate limit still heals once the interval has passed
+        now += 10_000
+        emit(createIncrementalSnapshot(now))
+        await lazyLoadedSessionRecording['_compressionQueue']
+        expect(takeFullSnapshot).toHaveBeenCalledTimes(2)
+    })
 })

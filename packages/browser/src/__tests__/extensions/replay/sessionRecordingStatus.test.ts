@@ -17,6 +17,7 @@ import {
     URLTriggerMatching,
 } from '../../../extensions/replay/external/triggerMatching'
 import { createMockPostHog } from '../../helpers/posthog-instance'
+import { SESSION_RECORDING_URL_TRIGGER_ACTIVATED_SESSION } from '../../../constants'
 
 type TestConfig = {
     name: string
@@ -340,5 +341,35 @@ describe('sessionRecordingStatus', () => {
                 expect(status).toBe(allMatchExpected)
             })
         })
+    })
+})
+
+describe('trigger status debug properties', () => {
+    it('writes the trigger status for the session only when it changes', () => {
+        const persistedProps: Record<string, unknown> = {}
+        const sessionProps: Record<string, unknown> = {}
+        const registerForSession = vi.fn((props: Record<string, unknown>) => Object.assign(sessionProps, props))
+        const instance = createMockPostHog({
+            get_property: (key: string) => persistedProps[key],
+            sessionPersistence: { get_property: (key: string) => sessionProps[key] } as any,
+            register_for_session: registerForSession,
+        })
+        const matcher = new URLTriggerMatching(instance)
+        matcher.onConfig({ urlTriggers: [{ url: 'example', matching: 'regex' }] } as any)
+
+        expect(matcher.triggerStatus('session-1')).toBe(TRIGGER_PENDING)
+        expect(matcher.triggerStatus('session-1')).toBe(TRIGGER_PENDING)
+        expect(registerForSession).toHaveBeenCalledTimes(1)
+
+        persistedProps[SESSION_RECORDING_URL_TRIGGER_ACTIVATED_SESSION] = 'session-1'
+        expect(matcher.triggerStatus('session-1')).toBe(TRIGGER_ACTIVATED)
+        expect(matcher.triggerStatus('session-1')).toBe(TRIGGER_ACTIVATED)
+        expect(registerForSession).toHaveBeenCalledTimes(2)
+
+        // session properties are cleared when the session rotates, so the status is written again
+        Object.keys(sessionProps).forEach((key) => delete sessionProps[key])
+        expect(matcher.triggerStatus('session-1')).toBe(TRIGGER_ACTIVATED)
+        expect(registerForSession).toHaveBeenCalledTimes(3)
+        expect(registerForSession).toHaveBeenLastCalledWith({ $sdk_debug_replay_url_trigger_status: TRIGGER_ACTIVATED })
     })
 })
