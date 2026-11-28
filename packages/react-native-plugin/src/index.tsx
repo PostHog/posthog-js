@@ -92,14 +92,25 @@ export function isEnabled(): Promise<boolean> {
  * Sets how long a recording must last before the native recorder sends it, overriding the
  * project's minimum duration. Pass `null` to go back to the project's minimum.
  *
+ * Resolves `true` once the native method was called. That does not mean a recorder applied it:
+ * native resolves all the same when it has no replay integration to apply it to, when applying it
+ * failed (Android logs the error), and on macOS.
+ * Resolves `false` without calling native when the native build lacks the method (an OTA-updated
+ * JS bundle can run on a native build that predates it) or the plugin is not linked.
+ *
  * @internal Used by `posthog-react-native`'s session replay trigger groups. Not part of the public API.
  */
-export function setSessionReplayMinimumDuration(minimumDurationMs: number | null): Promise<void> {
-  // An OTA-updated JS bundle can run on a native build that predates this method.
-  if (typeof PosthogReactNativePlugin.setSessionReplayMinimumDuration !== 'function') {
-    return Promise.resolve()
+export async function setSessionReplayMinimumDuration(minimumDurationMs: number | null): Promise<boolean> {
+  try {
+    if (!PosthogReactNativePlugin.setSessionReplayMinimumDuration) {
+      return false
+    }
+  } catch {
+    // An unlinked plugin throws on every property read.
+    return false
   }
-  return PosthogReactNativePlugin.setSessionReplayMinimumDuration(minimumDurationMs)
+  await PosthogReactNativePlugin.setSessionReplayMinimumDuration(minimumDurationMs)
+  return true
 }
 
 export function identify(distinctId: string, anonymousId: string): Promise<void> {
@@ -276,7 +287,7 @@ export interface PostHogReactNativePluginModule {
 
   isEnabled: () => Promise<boolean>
 
-  setSessionReplayMinimumDuration: (minimumDurationMs: number | null) => Promise<void>
+  setSessionReplayMinimumDuration: (minimumDurationMs: number | null) => Promise<boolean>
 
   identify: (distinctId: string, anonymousId: string) => Promise<void>
 

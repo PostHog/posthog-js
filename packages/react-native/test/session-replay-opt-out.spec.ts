@@ -358,6 +358,39 @@ describe('PostHog RN session replay follows consent', () => {
     await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
   })
 
+  it.each([
+    ['accepts it', false],
+    ['refuses it once', true],
+  ])(
+    'records an app start made right after an unawaited optIn() without waiting for the event trigger when native %s',
+    async (_, refuseOnce) => {
+      currentSessionRecording = { eventTriggers: ['purchase'], endpoint: '/s/' }
+      await warmCache()
+
+      posthog = newPostHog({ enableSessionReplay: false })
+      await posthog.ready()
+      await posthog.startSessionRecording()
+      await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
+      await posthog.optOut()
+      expect(nativeRecording).toBe(false)
+
+      let refusalsLeft = refuseOnce ? 1 : 0
+      replay.startRecording.mockImplementation(async () => {
+        if (refusalsLeft > 0) {
+          refusalsLeft--
+          return
+        }
+        if (!nativeOptedOut) {
+          nativeRecording = true
+        }
+      })
+      void posthog.optIn()
+      void posthog.startSessionRecording()
+
+      await waitForExpect(3000, () => expect(nativeRecording).toBe(true))
+    }
+  )
+
   it('restarts replay on opt-in when an evaluation queued before optOut() stopped it', async () => {
     await warmCache()
     let releaseStart: () => void = () => {}

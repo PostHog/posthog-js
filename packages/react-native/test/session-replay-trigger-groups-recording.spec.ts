@@ -1430,7 +1430,7 @@ describe('PostHog RN session replay v2 trigger groups', () => {
       nativeRecording = pluginConfig.sessionReplay.enabled && nativeAccepts
     })
     const replayEnabledAtSetup = (): boolean[] => setup.mock.calls.map(([, , config]) => config.sessionReplay.enabled)
-    const setMinimumDuration = vi.fn(async (_minimumDurationMs: number | null) => {})
+    const setMinimumDuration = vi.fn(async (_minimumDurationMs: number | null): Promise<boolean> => true)
 
     beforeEach(() => {
       nativeAccepts = true
@@ -1439,6 +1439,7 @@ describe('PostHog RN session replay v2 trigger groups', () => {
       ;(replay as any).setup = setup
       ;(replay as any).setOptOut = vi.fn(async () => {})
       setMinimumDuration.mockReset()
+      setMinimumDuration.mockResolvedValue(true)
       ;(replay as any).setSessionReplayMinimumDuration = setMinimumDuration
       replay.isEnabled.mockImplementation(async () => nativeRecording)
       replay.startRecording.mockImplementation(async () => {
@@ -1524,6 +1525,44 @@ describe('PostHog RN session replay v2 trigger groups', () => {
       expect(replayEnabledAtSetup()).toEqual([true])
       expect(replay.startRecording).not.toHaveBeenCalled()
     })
+
+    it.each([
+      ['', false],
+      [', with a flags load while stopped', true],
+    ])(
+      'keeps a v1 new-session start the event trigger has not opened for that session over the next flags load%s',
+      async (_, reloadWhileStopped) => {
+        currentSessionRecording = { version: 1, eventTriggers: ['$pageview'], endpoint: '/s/' }
+        await warmup()
+        posthog = newPostHog(replayOnlyOptions)
+        await posthog.ready()
+        await settle()
+        expect(nativeRecording).toBe(false)
+
+        posthog.capture('$pageview')
+        await wait(150)
+        await settle()
+        expect(nativeRecording).toBe(true)
+        const triggeredSession = posthog.getSessionId()
+
+        await posthog.stopSessionRecording()
+        await settle()
+        if (reloadWhileStopped) {
+          await posthog.reloadFeatureFlagsAsync()
+          await settle()
+        }
+        await posthog.startSessionRecording(false)
+        await settle()
+        expect(nativeRecording).toBe(true)
+        expect(posthog.getSessionId()).not.toBe(triggeredSession)
+
+        currentFlags = { 'some-flag': true }
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+
+        expect(nativeRecording).toBe(true)
+      }
+    )
 
     it('retries a refused start on a timer and on flags reloads, and stops once started', async () => {
       currentSessionRecording = v2Config([flagGroup])
@@ -1695,9 +1734,304 @@ describe('PostHog RN session replay v2 trigger groups', () => {
       await posthog.stopSessionRecording()
       await vi.advanceTimersByTimeAsync(0)
       const attempts = replay.startRecording.mock.calls.length
-      expect((posthog as any)._triggerGroupsStartRetry?.timer).toBeUndefined()
+      expect((posthog as any)._automaticStartRetry?.timer).toBeUndefined()
       await vi.advanceTimersByTimeAsync(60000)
       expect(replay.startRecording).toHaveBeenCalledTimes(attempts)
+    })
+
+    describe('a v1 automatic start native refused', () => {
+      // Push brings native up with replay off, so the linked flag turning on resumes that instance.
+      const refuseV1Start = async (): Promise<void> => {
+        currentSessionRecording = { endpoint: '/s/', linkedFlag: 'replay-flag' }
+        currentFlags = { 'replay-flag': false }
+        await warmup()
+        posthog = newPostHog()
+        await posthog.ready()
+        await settle()
+        expect(replay.startRecording).not.toHaveBeenCalled()
+
+        vi.useFakeTimers()
+        nativeAccepts = false
+        currentFlags = { 'replay-flag': true }
+        await posthog.reloadFeatureFlagsAsync()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(replay.startRecording).toHaveBeenCalledTimes(1)
+        expect((posthog as any)._automaticStartRetry?.timer).toBeDefined()
+      }
+
+      it('gives up retrying on the timer after the bounded delays', async () => {
+        await refuseV1Start()
+
+        await vi.advanceTimersByTimeAsync(120000)
+
+        expect(replay.startRecording).toHaveBeenCalledTimes(6)
+        expect((posthog as any)._automaticStartRetry?.timer).toBeUndefined()
+      })
+
+      it('is cancelled by optOut()', async () => {
+        await refuseV1Start()
+
+        const optOut = posthog.optOut()
+        expect((posthog as any)._automaticStartRetry).toBeUndefined()
+        await optOut
+        nativeAccepts = true
+        await vi.advanceTimersByTimeAsync(60000)
+
+        expect(replay.startRecording).toHaveBeenCalledTimes(1)
+        expect(nativeRecording).toBe(false)
+      })
+
+      it('is cancelled by reset()', async () => {
+        await refuseV1Start()
+
+        currentFlags = { 'replay-flag': false }
+        posthog.reset()
+        expect((posthog as any)._automaticStartRetry).toBeUndefined()
+        nativeAccepts = true
+        await vi.advanceTimersByTimeAsync(60000)
+
+        expect(replay.startRecording).toHaveBeenCalledTimes(1)
+        expect(nativeRecording).toBe(false)
+      })
+    })
+
+    it('restarts native when a group activates in the session a held new-session start rotated into', async () => {
+      currentSessionRecording = v2Config([
+        { id: 'g1', name: 'Taps', sampleRate: 1, conditions: { matchType: 'any', events: [{ name: 'tap' }] } },
+      ])
+      await warmup()
+      posthog = newPostHog(replayOnlyOptions)
+      await posthog.ready()
+      await settle()
+      posthog.capture('tap')
+      await settle()
+      expect(nativeRecording).toBe(true)
+
+      await posthog.startSessionRecording(false)
+      await settle()
+      expect(nativeRecording).toBe(false)
+      replay.startRecording.mockClear()
+
+      posthog.capture('tap')
+      await settle()
+
+      expect(replay.startRecording).toHaveBeenCalled()
+      expect(nativeRecording).toBe(true)
+    })
+
+    it('stops a recording the app started with replay off when its group turns ineligible, and resumes it once eligible again', async () => {
+      currentFlags = { 'replay-flag': true }
+      currentSessionRecording = v2Config([flagGroup])
+      await warmup()
+      posthog = newPostHog({ ...replayOnlyOptions, enableSessionReplay: false })
+      await posthog.ready()
+      await posthog.startSessionRecording()
+      await settle()
+      expect(nativeRecording).toBe(true)
+      replay.stopRecording.mockClear()
+
+      currentFlags = { 'replay-flag': false }
+      await posthog.reloadFeatureFlagsAsync()
+      await settle()
+
+      expect(replay.stopRecording).toHaveBeenCalled()
+      expect(nativeRecording).toBe(false)
+
+      currentFlags = { 'replay-flag': true }
+      await posthog.reloadFeatureFlagsAsync()
+      await settle()
+
+      expect(nativeRecording).toBe(true)
+    })
+
+    describe('a recording the app started with replay off that its group turns ineligible', () => {
+      const startByApp = async (group: any = flagGroup): Promise<void> => {
+        currentFlags = { 'replay-flag': true }
+        currentSessionRecording = v2Config([group])
+        await warmup()
+        posthog = newPostHog({ ...replayOnlyOptions, enableSessionReplay: false })
+        await posthog.ready()
+        await posthog.startSessionRecording()
+        await settle()
+        expect(nativeRecording).toBe(true)
+      }
+
+      it('still starts a new session for a startSessionRecording(false) queued behind the evaluation', async () => {
+        await startByApp()
+        const sessionBefore = posthog.getSessionId()
+
+        let release!: () => void
+        const held = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        ;(posthog as any)._sessionReplayEvalChain = (posthog as any)._sessionReplayEvalChain.then(() => held)
+        currentFlags = { 'replay-flag': false }
+        const reload = posthog.reloadFeatureFlagsAsync()
+        await wait(50)
+        const start = posthog.startSessionRecording(false)
+        release()
+        await reload
+        await start
+        await settle()
+
+        expect(posthog.getSessionId()).not.toBe(sessionBefore)
+      })
+
+      it('resumes it after reset() once the group is eligible again', async () => {
+        await startByApp()
+        currentFlags = { 'replay-flag': false }
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+        expect(nativeRecording).toBe(false)
+
+        posthog.reset()
+        await settle()
+        currentFlags = { 'replay-flag': true }
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+
+        expect(nativeRecording).toBe(true)
+      })
+
+      it('keeps its groups armed across reset(), so native never gets the flat minimum in between', async () => {
+        await startByApp()
+        currentFlags = { 'replay-flag': false }
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+        expect(nativeRecording).toBe(false)
+        setMinimumDuration.mockClear()
+
+        posthog.reset()
+        await settle()
+        currentFlags = { 'replay-flag': true }
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+
+        expect(nativeRecording).toBe(true)
+        expect(setMinimumDuration.mock.calls.map(([ms]) => ms)).not.toContain(null)
+      })
+
+      it('keeps its groups armed through a later evaluation, so an event matched during it resumes the recording', async () => {
+        await startByApp({ ...flagGroup, conditions: { ...flagGroup.conditions, events: [{ name: 'purchase' }] } })
+        currentFlags = { 'replay-flag': false }
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+        expect(nativeRecording).toBe(false)
+        setMinimumDuration.mockClear()
+
+        let release!: () => void
+        const held = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        setMinimumDuration.mockImplementation(async () => {
+          await held
+          return true
+        })
+        await posthog.reloadFeatureFlagsAsync()
+        await wait(50)
+        posthog.capture('purchase')
+        release()
+        await settle()
+
+        expect(nativeRecording).toBe(true)
+        expect(setMinimumDuration.mock.calls.map(([ms]) => ms)).not.toContain(null)
+      })
+    })
+
+    describe('a startSessionRecording() its groups hold with replay off', () => {
+      const purchaseGroup = {
+        id: 'g1',
+        name: 'Purchase',
+        sampleRate: 1,
+        conditions: { matchType: 'any', events: [{ name: 'purchase' }] },
+      }
+
+      const startHeld = async (resumeCurrent = true): Promise<void> => {
+        currentSessionRecording = v2Config([purchaseGroup])
+        await warmup()
+        posthog = newPostHog({ ...replayOnlyOptions, enableSessionReplay: false })
+        await posthog.ready()
+        await posthog.startSessionRecording(resumeCurrent)
+        await settle()
+        expect(nativeRecording).toBe(false)
+        replay.startRecording.mockClear()
+      }
+
+      it('survives reset() and starts once a matching event fires for the next user', async () => {
+        await startHeld()
+
+        posthog.reset()
+        await settle()
+        posthog.capture('purchase')
+        await settle()
+
+        expect(replay.startRecording).toHaveBeenCalled()
+        expect(nativeRecording).toBe(true)
+      })
+
+      it.each([true, false])(
+        'stays held in the session reset() starts until its groups pass (resumeCurrent=%s)',
+        async (resumeCurrent) => {
+          await startHeld(resumeCurrent)
+
+          posthog.reset()
+          const resetSession = posthog.getSessionId()
+          await settle()
+
+          expect(posthog.getSessionId()).toBe(resetSession)
+          expect(replay.startRecording).not.toHaveBeenCalled()
+          expect(nativeRecording).toBe(false)
+        }
+      )
+
+      it('is ended by stopSessionRecording() after reset()', async () => {
+        await startHeld()
+
+        posthog.reset()
+        await settle()
+        await posthog.stopSessionRecording()
+        posthog.capture('purchase')
+        await settle()
+
+        expect(replay.startRecording).not.toHaveBeenCalled()
+        expect(nativeRecording).toBe(false)
+      })
+    })
+
+    it('does not carry a start native refused across reset() into the next user session', async () => {
+      currentSessionRecording = v2Config([
+        {
+          id: 'g1',
+          name: 'Flag or purchase',
+          sampleRate: 1,
+          conditions: { matchType: 'any', flag: { flag: 'replay-flag' }, events: [{ name: 'purchase' }] },
+        },
+      ])
+      currentFlags = { 'replay-flag': true }
+      await warmup()
+      posthog = newPostHog({ ...replayOnlyOptions, enableSessionReplay: false })
+      await posthog.ready()
+      await settle()
+
+      nativeAccepts = false
+      await posthog.startSessionRecording()
+      await settle()
+      expect(replay.startRecording).toHaveBeenCalled()
+      expect(nativeRecording).toBe(false)
+
+      nativeAccepts = true
+      currentFlags = {}
+      posthog.reset()
+      await settle()
+      await wait(100)
+      replay.startRecording.mockClear()
+      posthog.capture('purchase')
+      await settle()
+      await wait(100)
+      await settle()
+
+      expect(replay.startRecording).not.toHaveBeenCalled()
+      expect(nativeRecording).toBe(false)
     })
 
     describe('the sampleRate sent to native', () => {
@@ -1894,6 +2228,55 @@ describe('PostHog RN session replay v2 trigger groups', () => {
         )
       })
 
+      it('does not let a start resumed after its send undo a stop the app made during the send', async () => {
+        currentFlags = { 'replay-flag': true }
+        await launch(
+          v2Config([
+            slowGroup,
+            {
+              id: 'g2',
+              name: 'Taps',
+              sampleRate: 1,
+              minDurationMs: 2000,
+              conditions: { matchType: 'any', events: [{ name: 'tap' }] },
+            },
+          ])
+        )
+        posthog.capture('tap')
+        await settle()
+        expect(minimumDurations()).toEqual([5000, 2000])
+        await posthog.stopSessionRecording()
+        await settle()
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+        expect(nativeRecording).toBe(false)
+
+        let release!: () => void
+        const held = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        setMinimumDuration.mockImplementationOnce(async () => {
+          await held
+          return true
+        })
+        const start = posthog.startSessionRecording(false)
+        await wait(50)
+        expect(minimumDurations()).toEqual([5000, 2000, 5000])
+        const stop = posthog.stopSessionRecording()
+        release()
+        await start
+        await stop
+        await settle()
+        expect(nativeRecording).toBe(false)
+
+        replay.startRecording.mockClear()
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+
+        expect(replay.startRecording).not.toHaveBeenCalled()
+        expect(nativeRecording).toBe(false)
+      })
+
       describe('for a recording the app started with replay off', () => {
         const everyone = { id: 'g1', name: 'Everyone', sampleRate: 1, minDurationMs: 60000, conditions: {} }
 
@@ -1940,6 +2323,38 @@ describe('PostHog RN session replay v2 trigger groups', () => {
           expect(nativeRecording).toBe(true)
         })
 
+        it('lowers to the minimum of a group a flags load activates while the native start is confirming', async () => {
+          currentSessionRecording = v2Config([everyone, fastGroup])
+          await warmup()
+          setMinimumDuration.mockClear()
+          posthog = newPostHog({ ...replayOnlyOptions, enableSessionReplay: false })
+          await posthog.ready()
+          await settle()
+          replay.startRecording.mockClear()
+          let release: () => void = () => {}
+          let held = false
+          replay.isEnabled.mockImplementation(() => {
+            if (held || replay.startRecording.mock.calls.length === 0) {
+              return Promise.resolve(nativeRecording)
+            }
+            held = true
+            return new Promise((resolve) => {
+              release = () => resolve(nativeRecording)
+            })
+          })
+
+          const start = posthog.startSessionRecording()
+          await waitForExpect(1000, () => expect(held).toBe(true))
+          currentFlags = { 'other-flag': true }
+          await posthog.reloadFeatureFlagsAsync()
+          release()
+          await start
+          await settle()
+
+          expect(nativeRecording).toBe(true)
+          expect(minimumDurations()).toEqual([60000, 2000])
+        })
+
         it('is cleared only once the app stops the recording', async () => {
           await startByApp(v2Config([everyone]))
 
@@ -1963,6 +2378,27 @@ describe('PostHog RN session replay v2 trigger groups', () => {
         expect(minimumDurations()).toEqual([5000, null])
       })
 
+      it('is lowered after reset() only once the post-reset evaluation stops the recorder', async () => {
+        currentFlags = { 'replay-flag': true }
+        await launch(v2Config([{ ...slowGroup, minDurationMs: 30000 }]))
+        expect(nativeRecording).toBe(true)
+        const recordingAtSend: Array<[number | null, boolean]> = []
+        setMinimumDuration.mockImplementation(async (ms) => {
+          recordingAtSend.push([ms, nativeRecording])
+          return true
+        })
+
+        currentFlags = { 'replay-flag': false }
+        posthog.reset()
+        await settle()
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+
+        expect(nativeRecording).toBe(false)
+        expect(recordingAtSend.filter(([ms, recording]) => recording && (ms === null || ms < 30000))).toEqual([])
+        expect(recordingAtSend.map(([ms]) => ms)).toEqual([0])
+      })
+
       // Holds the flags reload reset() starts, so its evaluation can't send a minimum of its own.
       const holdFlagsReload = (): (() => void) => {
         let release!: () => void
@@ -1977,19 +2413,7 @@ describe('PostHog RN session replay v2 trigger groups', () => {
         return release
       }
 
-      it('is cleared on reset()', async () => {
-        currentFlags = { 'replay-flag': true }
-        await launch(v2Config([slowGroup]))
-
-        const releaseFlags = holdFlagsReload()
-        posthog.reset()
-        await waitForNativeChain(posthog)
-
-        expect(minimumDurations()).toEqual([5000, null])
-        releaseFlags()
-      })
-
-      it('is cleared on reset() only after native resets', async () => {
+      it('is not sent by reset() itself, only by the evaluation after it', async () => {
         const nativeReset = vi.fn(async () => {})
         ;(replay as any).reset = nativeReset
         try {
@@ -1998,21 +2422,34 @@ describe('PostHog RN session replay v2 trigger groups', () => {
 
           const releaseFlags = holdFlagsReload()
           posthog.reset()
-          expect(minimumDurations()).toEqual([5000])
           await waitForNativeChain(posthog)
 
-          expect(minimumDurations()).toEqual([5000, null])
-          expect(nativeReset.mock.invocationCallOrder[0]).toBeLessThan(
-            setMinimumDuration.mock.invocationCallOrder.at(-1)!
-          )
+          expect(nativeReset).toHaveBeenCalled()
+          expect(minimumDurations()).toEqual([5000])
           releaseFlags()
         } finally {
           delete (replay as any).reset
         }
       })
 
-      it('is skipped with one warning when the plugin lacks the method', async () => {
-        delete (replay as any).setSessionReplayMinimumDuration
+      it.each([
+        [
+          'the plugin',
+          () => {
+            delete (replay as any).setSessionReplayMinimumDuration
+          },
+          false,
+        ],
+        [
+          'the native build behind the plugin',
+          () => {
+            setMinimumDuration.mockResolvedValue(false)
+          },
+          // Not recorded as sent, so a later evaluation asks again.
+          true,
+        ],
+      ])('is skipped with one warning when %s lacks the method', async (_, removeMethod, askedAgain) => {
+        removeMethod()
         currentFlags = { 'replay-flag': true }
         currentSessionRecording = v2Config([slowGroup])
         await warmup()
@@ -2023,12 +2460,42 @@ describe('PostHog RN session replay v2 trigger groups', () => {
           warn.mock.calls.filter(([message]) => String(message).includes('minimum duration')).length
         await posthog.ready()
         await settle()
+        setMinimumDuration.mockClear()
         await posthog.reloadFeatureFlagsAsync()
         await settle()
 
         expect(replay.startRecording).toHaveBeenCalled()
-        expect(setMinimumDuration).not.toHaveBeenCalled()
+        expect(setMinimumDuration.mock.calls.length > 0).toBe(askedAgain)
         expect(minimumDurationWarnings()).toBe(1)
+      })
+
+      it('logs a rejected send, still starts replay, and sends the same minimum on the next evaluation', async () => {
+        currentFlags = { 'replay-flag': true }
+        currentSessionRecording = v2Config([slowGroup])
+        await warmup()
+        setMinimumDuration.mockClear()
+        setMinimumDuration.mockRejectedValue(new Error('native rejected'))
+
+        posthog = newPostHog(replayOnlyOptions)
+        const error = vi.spyOn((posthog as any)._logger, 'error').mockImplementation(() => {})
+        await posthog.ready()
+        await settle()
+
+        expect(
+          error.mock.calls.some(([message]) =>
+            String(message).includes('Failed to set the session replay minimum duration')
+          )
+        ).toBe(true)
+        expect(replay.startRecording).toHaveBeenCalled()
+        const [[rejectedMs]] = setMinimumDuration.mock.calls
+        expect(rejectedMs).toEqual(expect.any(Number))
+
+        setMinimumDuration.mockReset()
+        setMinimumDuration.mockResolvedValue(true)
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+
+        expect(setMinimumDuration.mock.calls.map(([ms]) => ms)).toEqual([rejectedMs])
       })
     })
 
@@ -2046,6 +2513,51 @@ describe('PostHog RN session replay v2 trigger groups', () => {
           return respond(url)
         })
       }
+
+      // Holds the config and the flags separately, to observe the flags round trip that follows the config.
+      const holdConfigAndFlags = (): { releaseConfig: () => void; releaseFlags: () => void } => {
+        const gates = { releaseConfig: () => {}, releaseFlags: () => {} }
+        const configGate = new Promise<void>((resolve) => {
+          gates.releaseConfig = resolve
+        })
+        const flagsGate = new Promise<void>((resolve) => {
+          gates.releaseFlags = resolve
+        })
+        const respond = (window.fetch as any).getMockImplementation() as (url: string) => Promise<unknown>
+        ;(globalThis as any).window.fetch = vi.fn(async (url: string) => {
+          await (String(url).includes('flags') ? flagsGate : configGate)
+          return respond(url)
+        })
+        return gates
+      }
+
+      it.each([
+        ['across a reset() in the flags round trip', true],
+        ['with no reset()', false],
+      ])('records a start still waiting on the first config once the flags load, %s', async (_, resetInRoundTrip) => {
+        currentSessionRecording = { endpoint: '/s/' }
+        const { releaseConfig: releaseRemoteConfig, releaseFlags } = holdConfigAndFlags()
+
+        posthog = newPostHog({ ...replayOnlyOptions, enableSessionReplay: false })
+        await posthog.ready()
+        void posthog.startSessionRecording()
+        await settle()
+        expect(nativeRecording).toBe(false)
+
+        releaseRemoteConfig()
+        await waitForExpect(2000, () =>
+          expect(posthog.getPersistedProperty(PostHogPersistedProperty.RemoteConfig)).toBeTruthy()
+        )
+        await settle()
+        expect(nativeRecording).toBe(false)
+
+        if (resetInRoundTrip) {
+          posthog.reset()
+        }
+        releaseFlags()
+        await posthog.reloadFeatureFlagsAsync()
+        await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
+      })
 
       it('never sets native up to record when the only v2 group is ineligible', async () => {
         currentSessionRecording = v2Config([flagGroup])
@@ -2083,6 +2595,178 @@ describe('PostHog RN session replay v2 trigger groups', () => {
         expect(replay.startRecording.mock.calls).toEqual([[true]])
       })
 
+      it('starts native once for a v1 startSessionRecording() made before the config, with replay on', async () => {
+        currentSessionRecording = { endpoint: '/s/', linkedFlag: 'replay-flag' }
+        currentFlags = { 'replay-flag': true }
+        holdConfig()
+
+        posthog = newPostHog(replayOnlyOptions)
+        await posthog.ready()
+        const start = posthog.startSessionRecording()
+        await settle()
+        expect(setup).not.toHaveBeenCalled()
+
+        releaseConfig()
+        await start
+        await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
+        await settle()
+
+        // The manual start's own resume after setup(); the evaluation behind it must not start it again.
+        expect(replayEnabledAtSetup()).toEqual([true])
+        expect(replay.startRecording.mock.calls).toEqual([[true]])
+      })
+
+      it.each([
+        ['v1', { endpoint: '/s/' }],
+        ['v2', v2Config([{ id: 'g1', name: 'Everyone', sampleRate: 1, conditions: {} }])],
+      ])(
+        'keeps a %s startSessionRecording() waiting on the config across reset(), with replay off',
+        async (_version, sessionRecording) => {
+          currentSessionRecording = sessionRecording
+          holdConfig()
+
+          posthog = newPostHog({ ...replayOnlyOptions, enableSessionReplay: false })
+          await posthog.ready()
+          await posthog.startSessionRecording()
+          await settle()
+          expect(replay.startRecording).not.toHaveBeenCalled()
+
+          posthog.reset()
+          const sessionIdAfterReset = posthog.getSessionId()
+          releaseConfig()
+          await posthog.reloadFeatureFlagsAsync()
+
+          await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
+          // Resumes the session reset() started rather than rotating again.
+          expect(replay.startRecording.mock.calls).toEqual([[true]])
+          expect(posthog.getSessionId()).toBe(sessionIdAfterReset)
+        }
+      )
+
+      it.each([
+        ['with', true],
+        ['without', false],
+      ])(
+        'keeps a restored v1 recording waiting on the config waiting for its event trigger %s reset()',
+        async (_label, doReset) => {
+          currentSessionRecording = { endpoint: '/s/', eventTriggers: ['purchase'] }
+          holdConfig()
+          posthog = newPostHog({ ...replayOnlyOptions, enableSessionReplay: false })
+          await posthog.ready()
+          void posthog.startSessionRecording()
+          await settle()
+          await posthog.optOut()
+          await settle()
+          await posthog.optIn()
+          await settle()
+          if (doReset) {
+            posthog.reset()
+            await settle()
+          }
+
+          releaseConfig()
+          await posthog.reloadFeatureFlagsAsync()
+          await settle()
+          expect(nativeRecording).toBe(false)
+
+          posthog.capture('purchase')
+          await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
+        }
+      )
+
+      it.each([
+        ['loaded before the restore', false],
+        ['loaded after the restore', true],
+      ])(
+        'drops a restored v1 recording waiting on its event trigger on reset() when the config %s',
+        async (_label, configLoadsAfterRestore) => {
+          currentSessionRecording = { endpoint: '/s/', eventTriggers: ['purchase'] }
+          holdConfig()
+          posthog = newPostHog({ ...replayOnlyOptions, enableSessionReplay: false })
+          await posthog.ready()
+          if (!configLoadsAfterRestore) {
+            releaseConfig()
+            await posthog.reloadFeatureFlagsAsync()
+            await settle()
+          }
+          void posthog.startSessionRecording()
+          await settle()
+          await posthog.optOut()
+          await settle()
+          await posthog.optIn()
+          await settle()
+          if (configLoadsAfterRestore) {
+            releaseConfig()
+            await posthog.reloadFeatureFlagsAsync()
+            await settle()
+          }
+          expect(nativeRecording).toBe(false)
+
+          posthog.reset()
+          await settle()
+          await posthog.reloadFeatureFlagsAsync()
+          await settle()
+          posthog.capture('purchase')
+          await settle()
+          await wait(300)
+
+          expect(nativeRecording).toBe(false)
+        }
+      )
+
+      it.each([
+        ['loaded before the restore', false],
+        ['loaded after the restore', true],
+      ])(
+        'records a restored v1 recording waiting on its event trigger without reset() when the config %s',
+        async (_label, configLoadsAfterRestore) => {
+          currentSessionRecording = { endpoint: '/s/', eventTriggers: ['purchase'] }
+          holdConfig()
+          posthog = newPostHog({ ...replayOnlyOptions, enableSessionReplay: false })
+          await posthog.ready()
+          if (!configLoadsAfterRestore) {
+            releaseConfig()
+            await posthog.reloadFeatureFlagsAsync()
+            await settle()
+          }
+          void posthog.startSessionRecording()
+          await settle()
+          await posthog.optOut()
+          await settle()
+          await posthog.optIn()
+          await settle()
+          if (configLoadsAfterRestore) {
+            releaseConfig()
+            await posthog.reloadFeatureFlagsAsync()
+            await settle()
+          }
+          expect(nativeRecording).toBe(false)
+
+          posthog.capture('purchase')
+          await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
+        }
+      )
+
+      it('keeps a v1 startSessionRecording() made before the config recording under unfired event triggers', async () => {
+        currentSessionRecording = { endpoint: '/s/', eventTriggers: ['purchase'] }
+        holdConfig()
+
+        posthog = newPostHog(replayOnlyOptions)
+        await posthog.ready()
+        const start = posthog.startSessionRecording()
+        await settle()
+        expect(setup).not.toHaveBeenCalled()
+
+        releaseConfig()
+        await start
+        await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+
+        expect(nativeRecording).toBe(true)
+        expect(replay.stopRecording).not.toHaveBeenCalled()
+      })
+
       it('sets native up with automatic replay only once a v1 config arrives', async () => {
         currentSessionRecording = { endpoint: '/s/' }
         holdConfig()
@@ -2117,6 +2801,167 @@ describe('PostHog RN session replay v2 trigger groups', () => {
         await waitForExpect(3000, () => expect(replay.startRecording.mock.calls.length).toBeGreaterThan(refusedStarts))
         expect(nativeRecording).toBe(true)
         expect(setup).toHaveBeenCalledTimes(1)
+      })
+
+      it('retries a v1 start native refused on the instance push brought up when no flags load follows', async () => {
+        const respond = (window.fetch as any).getMockImplementation() as (url: string) => Promise<unknown>
+        ;(globalThis as any).window.fetch = vi.fn(async (url: string) =>
+          url.includes('/config')
+            ? { status: 200, json: () => Promise.resolve({ sessionRecording: { endpoint: '/s/' } }) }
+            : respond(url)
+        )
+        nativeAccepts = false
+        holdConfig()
+
+        posthog = newPostHog({ preloadFeatureFlags: false })
+        await posthog.ready()
+        await waitForExpect(2000, () => expect(setup).toHaveBeenCalled())
+
+        releaseConfig()
+        await waitForExpect(2000, () => expect(replay.startRecording).toHaveBeenCalled())
+        await settle()
+        expect(nativeRecording).toBe(false)
+
+        const refusedStarts = replay.startRecording.mock.calls.length
+        nativeAccepts = true
+        await waitForExpect(3000, () => expect(replay.startRecording.mock.calls.length).toBeGreaterThan(refusedStarts))
+        expect(nativeRecording).toBe(true)
+        expect(setup).toHaveBeenCalledTimes(1)
+      })
+
+      it('retries a failed config load and starts replay once it succeeds', async () => {
+        currentSessionRecording = { endpoint: '/s/' }
+        let configFails = true
+        const respond = (window.fetch as any).getMockImplementation() as (url: string) => Promise<unknown>
+        ;(globalThis as any).window.fetch = vi.fn(async (url: string) => {
+          if (configFails && url.includes('/config')) {
+            throw new Error('offline')
+          }
+          return respond(url)
+        })
+
+        posthog = newPostHog(replayOnlyOptions)
+        await posthog.ready()
+        await settle()
+        expect(setup).not.toHaveBeenCalled()
+
+        configFails = false
+        await waitForExpect(3000, () => expect(replayEnabledAtSetup()).toEqual([true]))
+        expect(nativeRecording).toBe(true)
+      })
+
+      it('retries a failed config load for a startSessionRecording() made after it failed', async () => {
+        currentSessionRecording = { endpoint: '/s/' }
+        let configFails = true
+        const respond = (window.fetch as any).getMockImplementation() as (url: string) => Promise<unknown>
+        ;(globalThis as any).window.fetch = vi.fn(async (url: string) => {
+          if (configFails && url.includes('/config')) {
+            throw new Error('offline')
+          }
+          return respond(url)
+        })
+
+        posthog = newPostHog({ ...replayOnlyOptions, enableSessionReplay: false })
+        await posthog.ready()
+        await settle()
+        await posthog.startSessionRecording()
+        await settle()
+        expect(setup).not.toHaveBeenCalled()
+
+        configFails = false
+        await waitForExpect(3000, () => expect(nativeRecording).toBe(true))
+      })
+
+      it('gives a startSessionRecording() made after the config load retries ran out a fresh retry budget', async () => {
+        currentSessionRecording = { endpoint: '/s/' }
+        let offline = true
+        const respond = (window.fetch as any).getMockImplementation() as (url: string) => Promise<unknown>
+        ;(globalThis as any).window.fetch = vi.fn(async (url: string) => {
+          if (offline) {
+            throw new Error('offline')
+          }
+          return respond(url)
+        })
+
+        vi.useFakeTimers()
+        posthog = newPostHog(replayOnlyOptions)
+        await vi.advanceTimersByTimeAsync(35_000)
+        expect(setup).not.toHaveBeenCalled()
+
+        offline = false
+        await posthog.startSessionRecording()
+        await vi.advanceTimersByTimeAsync(5_000)
+
+        expect(nativeRecording).toBe(true)
+      })
+
+      describe('the config load retry', () => {
+        const configLoads = (): number =>
+          (window.fetch as any).mock.calls.filter(([url]: [string]) => url.includes('/config')).length
+
+        const launchOffline = async (): Promise<void> => {
+          currentSessionRecording = { endpoint: '/s/' }
+          ;(globalThis as any).window.fetch = vi.fn(async (url: string) => {
+            if (url.includes('/config') || url.includes('flags')) {
+              throw new Error('offline')
+            }
+            return { status: 200, json: () => Promise.resolve({ status: 'ok' }) }
+          })
+          vi.useFakeTimers()
+          posthog = newPostHog(replayOnlyOptions)
+          await vi.advanceTimersByTimeAsync(10)
+          expect(configLoads()).toBe(1)
+        }
+
+        it('stops after the bounded delays', async () => {
+          await launchOffline()
+
+          await vi.advanceTimersByTimeAsync(120_000)
+
+          expect(configLoads()).toBe(6)
+        })
+
+        it('does not schedule a second timer while one is armed', async () => {
+          await launchOffline()
+
+          await posthog.startSessionRecording()
+          await posthog.startSessionRecording()
+          await vi.advanceTimersByTimeAsync(1_000)
+
+          expect(configLoads()).toBe(2)
+        })
+
+        it('does not refresh a spent budget when a flags load re-evaluates a start already waiting on the config', async () => {
+          // A flags load that carries no replay config leaves it unknown.
+          currentSessionRecording = undefined
+          const respond = (window.fetch as any).getMockImplementation() as (url: string) => Promise<unknown>
+          ;(globalThis as any).window.fetch = vi.fn(async (url: string) => {
+            if (url.includes('/config')) {
+              throw new Error('offline')
+            }
+            return respond(url)
+          })
+          vi.useFakeTimers()
+          posthog = newPostHog({ ...replayOnlyOptions, enableSessionReplay: false })
+          await vi.advanceTimersByTimeAsync(10)
+          await posthog.startSessionRecording()
+          await vi.advanceTimersByTimeAsync(60_000)
+          const spent = configLoads()
+
+          void posthog.reloadFeatureFlags()
+          await vi.advanceTimersByTimeAsync(60_000)
+
+          expect(configLoads()).toBe(spent)
+        })
+
+        it('does not fire after shutdown', async () => {
+          await launchOffline()
+
+          await posthog.shutdown()
+          await vi.advanceTimersByTimeAsync(60_000)
+
+          expect(configLoads()).toBe(1)
+        })
       })
 
       it('does not set native up or start it when the config arrives after shutdown', async () => {

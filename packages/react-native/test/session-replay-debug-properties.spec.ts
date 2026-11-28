@@ -731,6 +731,35 @@ describe('PostHog RN session replay debug properties', () => {
         { id: 'g1', name: 'Everyone', matched: true, sampled: true },
       ])
     })
+
+    it('leaves the previous session trigger group keys off the first event of a new session', async () => {
+      currentSessionRecording = {
+        version: 2,
+        triggerGroups: [
+          {
+            id: 'g1',
+            name: 'Purchases',
+            sampleRate: 1,
+            conditions: { matchType: 'all', events: [{ name: 'purchase' }] },
+          },
+        ],
+        endpoint: '/s/',
+      }
+      await warmup()
+
+      const client = await readyClient({ enableSessionReplay: true })
+      client.capture('purchase')
+      await waitForNativePluginEvaluation(client)
+      await waitForNativeChain(client)
+      const previousSessionId = client.getSessionId()
+
+      advanceClock(WINDOW_MS)
+      client.setPersistedProperty(PostHogPersistedProperty.SessionLastTimestamp, Date.now() - 3600 * 1000)
+      const { properties } = captureOne(client, '$screen')
+
+      expect(properties.$session_id).not.toBe(previousSessionId)
+      expect(V2_KEYS.filter((key) => properties[key] !== undefined)).toEqual([])
+    })
   })
 
   // The flags-driven pause is the stop path that owns the JS recording flag; the manual

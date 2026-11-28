@@ -226,6 +226,32 @@ describe('PostHog RN manual session recording controls', () => {
     await waitForExpect(2000, async () => expect(await posthog.isSessionReplayActive()).toBe(true))
   })
 
+  it('retries a refused new-session start in a new session when push brought native up first', async () => {
+    // Only the unified plugin's setup() brings native up for push, with replay off.
+    const plugin = replay as unknown as { setup?: vi.Mock; setOptOut?: vi.Mock }
+    plugin.setup = vi.fn(async () => {})
+    plugin.setOptOut = vi.fn(async () => {})
+    try {
+      posthog = newPostHog()
+      await posthog.ready()
+      await waitForRemoteConfig(posthog)
+      await waitForExpect(2000, () => expect(plugin.setup).toHaveBeenCalled())
+      const sessionId = posthog.getSessionId()
+
+      nativeAccepts = false
+      await posthog.startSessionRecording(false)
+      expect(nativeRecording).toBe(false)
+
+      nativeAccepts = true
+      await waitForExpect(3000, () => expect(nativeRecording).toBe(true))
+      expect(replay.startRecording.mock.calls.map(([resume]) => resume)).toEqual([true, false])
+      expect(posthog.getSessionId()).not.toBe(sessionId)
+    } finally {
+      delete plugin.setup
+      delete plugin.setOptOut
+    }
+  })
+
   it('does not retry a refused start once the app stops recording', async () => {
     nativeAccepts = false
     posthog = newPostHog()
@@ -292,10 +318,13 @@ describe('PostHog RN manual session recording controls', () => {
     nativeAccepts = false
     posthog = newPostHog()
     await posthog.ready()
+    await posthog.reloadFeatureFlagsAsync()
+    await wait(50)
 
     await posthog.startSessionRecording()
     expect(await posthog.isSessionReplayActive()).toBe(false)
     const attempts = replay.startRecording.mock.calls.length
+    expect(attempts).toBeGreaterThan(0)
 
     // Native has had its remote config for a while by logout, so a leaked pending start
     // would succeed here and record a session the new, anonymous user never asked for.
@@ -332,6 +361,38 @@ describe('PostHog RN manual session recording controls', () => {
     await reloadFlags({ 'replay-flag': false })
     await reloadFlags({ 'replay-flag': true })
     expect(starts()).toBe(1)
+  })
+
+  it('pauses a recording the app restarted after a stop once the linked flag turns off', async () => {
+    let flags: Record<string, boolean> = { 'replay-flag': true }
+    vi.mocked(window.fetch).mockImplementation(async (url: any) => {
+      const res: any = { status: 'ok', sessionRecording: { endpoint: '/s/', linkedFlag: 'replay-flag' } }
+      if (String(url).includes('flags')) {
+        res.featureFlags = flags
+      }
+      return { status: 200, json: () => Promise.resolve(res) } as any
+    })
+    const reloadFlags = async (next: Record<string, boolean>): Promise<void> => {
+      flags = next
+      await posthog.reloadFeatureFlagsAsync()
+      await wait(50)
+    }
+
+    posthog = new PostHog('test-token', { customStorage: mockStorage, enableSessionReplay: true, flushInterval: 0 })
+    await posthog.ready()
+    await reloadFlags({ 'replay-flag': true })
+    await waitForExpect(2000, () => expect(replay.start).toHaveBeenCalledTimes(1))
+
+    await posthog.stopSessionRecording()
+    await reloadFlags({ 'replay-flag': true })
+    await posthog.startSessionRecording()
+    expect(nativeRecording).toBe(true)
+    replay.stopRecording.mockClear()
+
+    await reloadFlags({ 'replay-flag': false })
+
+    expect(replay.stopRecording).toHaveBeenCalled()
+    expect(nativeRecording).toBe(false)
   })
 
   describe('automatic manual-start retries', () => {
