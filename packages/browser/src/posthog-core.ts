@@ -543,6 +543,7 @@ export class PostHog implements PostHogInterface {
     _initialPersonProfilesConfig: 'always' | 'never' | 'identified_only' | null
     // Keys registered via register_for_session — cleared when the PostHog session rotates
     _sessionRegisteredPropKeys: Set<string> = new Set()
+    _sessionRegisteredPropKeysUnsaved: boolean = false
     _sessionRegisteredPropertiesStorageKey: string = ''
     _cachedPersonProperties: string | null
 
@@ -2651,8 +2652,12 @@ export class PostHog implements PostHogInterface {
         const propsSaved = this.sessionPersistence?.register(properties)
         const trackedKeyCount = this._sessionRegisteredPropKeys.size
         Object.keys(properties).forEach((key) => this._sessionRegisteredPropKeys.add(key))
-        // rewritten with every props save, so a key list removed outside the SDK is restored, and skipped otherwise
-        if (propsSaved || this._sessionRegisteredPropKeys.size !== trackedKeyCount) {
+        // rewritten with every props save or after a failed write, so a lost key list is restored, and skipped otherwise
+        if (
+            propsSaved ||
+            this._sessionRegisteredPropKeysUnsaved ||
+            this._sessionRegisteredPropKeys.size !== trackedKeyCount
+        ) {
             this._persistSessionRegisteredPropKeys()
         }
     }
@@ -2718,6 +2723,7 @@ export class PostHog implements PostHogInterface {
     }
 
     _persistSessionRegisteredPropKeys(): void {
+        this._sessionRegisteredPropKeysUnsaved = false
         if (!this._sessionRegisteredPropertiesStorageKey) {
             return
         }
@@ -2734,7 +2740,10 @@ export class PostHog implements PostHogInterface {
         const registeredProperties: string[] = []
         this._sessionRegisteredPropKeys.forEach((property) => registeredProperties.push(property))
         if (registeredProperties.length > 0) {
-            sessionStore._set(this._sessionRegisteredPropertiesStorageKey, registeredProperties)
+            this._sessionRegisteredPropKeysUnsaved = !sessionStore._set(
+                this._sessionRegisteredPropertiesStorageKey,
+                registeredProperties
+            )
         } else {
             sessionStore._remove(this._sessionRegisteredPropertiesStorageKey)
         }

@@ -7,6 +7,7 @@ import { ProductTourEventName, ProductTourEventProperties } from '../posthog-pro
 import { SURVEY_SEEN_PREFIX } from '@posthog/browser-common/utils/survey-utils'
 import { beforeEach } from 'vitest'
 import { RateLimiter } from '../rate-limiter'
+import { sessionStore } from '../storage'
 import { normalizeCaptureResult } from './helpers/normalize-capture-result'
 import * as mockedGlobals from '@posthog/browser-common/utils/globals'
 
@@ -1607,6 +1608,18 @@ describe('posthog core', () => {
             sessionStorage.removeItem(keyListStorageKey)
             posthog.register_for_session({ link_id: 'def456' })
             expect(trackedKeys()).toContain('link_id')
+
+            // a failed write is retried by the next registration, even an unchanged one
+            sessionStorage.removeItem(keyListStorageKey)
+            const realSet = sessionStore._set
+            const quotaExceeded = vi
+                .spyOn(sessionStore, '_set')
+                .mockImplementation((name, value) => name !== keyListStorageKey && realSet(name, value))
+            posthog.register_for_session({ flow: 'signup' })
+            quotaExceeded.mockRestore()
+            expect(sessionStorage.getItem(keyListStorageKey)).toBeNull()
+            posthog.register_for_session({ flow: 'signup' })
+            expect(trackedKeys()).toEqual(expect.arrayContaining(['link_id', 'flow']))
         })
 
         it('removes keys from the tracked set when unregister_for_session is called', async () => {
