@@ -1592,6 +1592,22 @@ describe('posthog core', () => {
             expect(posthog.sessionPersistence?.props['$referring_domain']).toBe('google.com')
         })
 
+        it('writes the tracked key list only when a new key is registered', async () => {
+            const token = uuidv7()
+            const posthog = await createPosthogInstance(token, { persistence: 'localStorage' })
+            const keyListStorageKey = `ph_${token}_session_registered_properties`
+
+            posthog.register_for_session({ link_id: 'abc123' })
+            sessionStorage.setItem(keyListStorageKey, '"untouched"')
+            posthog.register_for_session({ link_id: 'def456' })
+            expect(sessionStorage.getItem(keyListStorageKey)).toBe('"untouched"')
+
+            posthog.register_for_session({ flow: 'signup' })
+            expect(JSON.parse(sessionStorage.getItem(keyListStorageKey)!)).toEqual(
+                expect.arrayContaining(['link_id', 'flow'])
+            )
+        })
+
         it('removes keys from the tracked set when unregister_for_session is called', async () => {
             const posthog = await createPosthogInstance(uuidv7(), { persistence: 'localStorage' })
 
