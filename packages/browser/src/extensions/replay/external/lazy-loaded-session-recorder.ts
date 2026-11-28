@@ -119,8 +119,6 @@ const MAX_TRIGGER_PENDING_BUFFER_INTERVAL_MILLIS = ONE_HOUR
 // A full snapshot runs as one uninterruptible task, so anything at this scale is a
 // visible freeze - no rendering, scrolling, or cursor movement - and worth a warning.
 const SLOW_FULL_SNAPSHOT_THRESHOLD_MS = 500
-// a heal takes a whole full snapshot, so session id churn must not turn it into one snapshot per event
-const FULL_SNAPSHOT_HEAL_MIN_INTERVAL_MS = 10_000
 
 // why a flush is held. `status` still reads "active" for a held epoch, so the reason is
 // reported on captured events and logged, or a held recording looks like a shipping one.
@@ -597,7 +595,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // the marker-only flush guard. Capture-time, not ship-time: a buffer cleared before it flushed leaves this set.
     private _lastFullSnapshotSessionId: string | undefined = undefined
     private _fullSnapshotHealAttemptedFor: string | undefined = undefined
-    private _lastFullSnapshotHealAt: number | undefined = undefined
 
     private _windowId: string
     private _sessionId: string
@@ -1951,16 +1948,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
-        // not marked as attempted, so a later incremental for this session can still heal it
-        const now = Date.now()
-        if (
-            !isUndefined(this._lastFullSnapshotHealAt) &&
-            now - this._lastFullSnapshotHealAt < FULL_SNAPSHOT_HEAL_MIN_INTERVAL_MS
-        ) {
-            return
-        }
-
-        this._lastFullSnapshotHealAt = now
         this._fullSnapshotHealAttemptedFor = targetSessionId
         logger.info('incremental snapshot for a session with no full snapshot - requesting one', {
             sessionId: targetSessionId,
