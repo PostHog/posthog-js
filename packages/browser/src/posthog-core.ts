@@ -2648,11 +2648,11 @@ export class PostHog implements PostHogInterface {
     register_for_session(properties: Properties): void {
         this.persistence?.syncCookieProperties()
         this._processCookieIdentityChange()
-        this.sessionPersistence?.register(properties)
+        const propsSaved = this.sessionPersistence?.register(properties)
         const trackedKeyCount = this._sessionRegisteredPropKeys.size
         Object.keys(properties).forEach((key) => this._sessionRegisteredPropKeys.add(key))
-        // replay registers its debug status on every recorded event, so only a new key is worth a storage write
-        if (this._sessionRegisteredPropKeys.size !== trackedKeyCount) {
+        // rewritten with every props save, so a key list removed outside the SDK is restored, and skipped otherwise
+        if (propsSaved || this._sessionRegisteredPropKeys.size !== trackedKeyCount) {
             this._persistSessionRegisteredPropKeys()
         }
     }
