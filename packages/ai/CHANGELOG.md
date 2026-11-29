@@ -1,5 +1,31 @@
 # posthog-ai
 
+## 8.23.0
+
+### Minor Changes
+
+- [#5906](https://github.com/PostHog/posthog-js/pull/5906) [`d64cdee`](https://github.com/PostHog/posthog-js/commit/d64cdeeca207e1e13c2d78fc54448fc9ebd75eb7) Thanks [@Radu-Raicea](https://github.com/Radu-Raicea)! - Select experiment scorer versions and manage experiment formulas and suite defaults for offline evaluations.
+  (2026-11-27)
+
+## 8.22.5
+
+### Patch Changes
+
+- [#5890](https://github.com/PostHog/posthog-js/pull/5890) [`50b5b2e`](https://github.com/PostHog/posthog-js/commit/50b5b2e290d282b0fa66817018fa37c7785b75d3) Thanks [@bernatixer](https://github.com/bernatixer)! - Genkit telemetry now masks any key ending in a credential word, such as `refresh_token`, `SecretAccessKey`, `oauth_token_secret` or `cookies`, in tool output and model messages, including tool output returned as JSON text. String values in Gemini tool definitions are scanned the same way on every integration, so a URL with `?api_key=` is masked there too.
+  (2026-11-26)
+
+## 8.22.4
+
+### Patch Changes
+
+- [#5900](https://github.com/PostHog/posthog-js/pull/5900) [`b96c919`](https://github.com/PostHog/posthog-js/commit/b96c91946a997efc32f6043e354356274db4f89e) Thanks [@marandaneto](https://github.com/marandaneto)! - Stop the LangChain callback handler from double-billing cached tokens for Claude models served through OpenAI-compatible providers.
+  (2026-11-26)
+
+- [#5900](https://github.com/PostHog/posthog-js/pull/5900) [`b96c919`](https://github.com/PostHog/posthog-js/commit/b96c91946a997efc32f6043e354356274db4f89e) Thanks [@marandaneto](https://github.com/marandaneto)! - Report input and output tokens for LangChain providers that return snake_case token usage, such as ChatOpenRouter, instead of 0.
+  (2026-11-26)
+- Updated dependencies [[`53a87b0`](https://github.com/PostHog/posthog-js/commit/53a87b09a3ccce9090e7b366d349fdab5706c729)]:
+  - posthog-node@6.2.0
+
 ## 8.22.3
 
 ### Patch Changes
