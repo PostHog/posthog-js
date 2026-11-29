@@ -146,6 +146,16 @@ describe('event property order', () => {
     expect(client.getPersistedProperty(PostHogPersistedProperty.PersonMode)).toBeUndefined()
   })
 
+  it('does not keep a $groups passed to identify() for later events', () => {
+    const client = newPostHog()
+    client.group('company', 'acme')
+
+    client.identify('user-1', { $groups: { project: 'p1' } })
+    client.capture('Viewed Dashboard')
+
+    expect(queued(client, 'Viewed Dashboard').properties.$groups).toEqual({ company: 'acme' })
+  })
+
   it('records session activity when a registered $session_id wins', () => {
     const client = newPostHog()
     const sessionId = client.getSessionId()
