@@ -307,14 +307,17 @@ const buildExpoFileStorage = (directory: ExpoDirectory, subdirectory?: string): 
   return undefined
 }
 
+/** A project token that names exactly one folder: no separators, dots or other characters a path could resolve. */
+const FOLDER_SAFE_TOKEN = /^[A-Za-z0-9_-]+$/
+
 /**
  * Storage for a project's `captureAi()` queue: its own folder, `posthog-ai/<projectToken>`, in Expo's cache
  * directory, which neither iCloud nor Android Auto Backup copies, so megabytes of unsent AI events never count
  * against the app's backup. The OS may clear it when the device is low on space. Undefined where
- * expo-file-system isn't available.
+ * expo-file-system isn't available, or when the token is not a single folder name, so the folder stays in the cache.
  */
 export const buildAiEventStorage = (projectToken: string): ExpoFileStorage | undefined =>
-  buildExpoFileStorage('cache', `posthog-ai/${projectToken}`)
+  FOLDER_SAFE_TOKEN.test(projectToken) ? buildExpoFileStorage('cache', `posthog-ai/${projectToken}`) : undefined
 
 export const buildOptimisticAsyncStorage = (): PostHogCustomStorage | undefined => {
   // On web platform during SSR (no window), skip file storage

@@ -104,6 +104,13 @@ describe('PostHog React Native', () => {
       expect(await storage.keys()).toEqual([])
     })
 
+    it.each(['../../../Documents', 'a/b', '..', 'tok.json', ''])(
+      'has no AI event storage for a token that is not one folder name: %s',
+      (token) => {
+        expect(buildAiEventStorage(token)).toBeUndefined()
+      }
+    )
+
     it('has no AI event storage when the legacy cache directory is null', () => {
       const filesystem = mockedOptionalFileSystem as any
       filesystem.cacheDirectory = null
