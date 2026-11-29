@@ -300,12 +300,22 @@ On fresh low-level instances, tools with an `outputSchema` deliver new handles t
 
 A valid echoed conversation handle takes precedence over transport sessions. A request that already carries a transport session or a PostHog session token does not mint a new handle or append a prompt-back block. Requests carrying neither use the conversation fallback.
 
-Some MCP clients name the conversation in each tool call's `params._meta`: ChatGPT's
-`openai/session`, Codex's `sessionId`, and VS Code's `vscode.conversationId`. The SDK reads each key
+Some MCP clients name the conversation in each tool call's `params._meta`. The SDK reads each key
 only from a request whose `User-Agent` or client name identifies that client, and derives
-`$session_id` from it ahead of any conversation handle or transport session. ChatGPT sends its id on
-every call, so its `tools/list` has no `conversation_id` argument and its results get no handle, even
-with `enableConversationId` on. Each event records which source grouped it in `$mcp_session_source`:
+`$session_id` from it ahead of any conversation handle or transport session:
+
+| Client               | `_meta` key              | Recognized by                                                                                       |
+| -------------------- | ------------------------ | --------------------------------------------------------------------------------------------------- |
+| ChatGPT              | `openai/session`         | `User-Agent` `openai-mcp/<version> (ChatGPT…)`                                                      |
+| Other OpenAI clients | `openai/session`         | `User-Agent` starting `openai-mcp/`                                                                 |
+| Codex                | `sessionId`              | `User-Agent` `codex-mcp-client/…` or client name `codex-mcp-client`                                 |
+| VS Code              | `vscode.conversationId`  | `User-Agent` `Visual Studio Code/…` or that client name                                             |
+| Claude               | `com.anthropic/session`  | `User-Agent` `Claude-User` or `claude-code/…`, or client name `Anthropic/ClaudeAI` or `claude-code` |
+| Cursor               | `gen_ai.conversation.id` | `User-Agent` `Cursor/…`, or client name `Cursor` or `cursor-vscode`                                 |
+
+The first row that recognizes a request wins. ChatGPT sends its id on every call, so its
+`tools/list` has no `conversation_id` argument and its results get no handle, even with
+`enableConversationId` on. The other clients keep the handle for calls that carry no id. Each event records which source grouped it in `$mcp_session_source`:
 `host` (your `sessionId` option), `client_metadata`, `conversation`, `transport`, or `generated`.
 
 Intent, model capture, conversation correlation, exception capture, and `$mcp_initialize` are
