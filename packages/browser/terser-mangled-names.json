@@ -900,6 +900,7 @@
         "_sessionManager",
         "_sessionRecordingDisposed",
         "_sessionRegisteredPropKeys",
+        "_sessionRegisteredPropKeysUnsaved",
         "_sessionRegisteredPropertiesStorageKey",
         "_sessionSourceParamGenerator",
         "_set",
