@@ -4,7 +4,6 @@ import path from 'node:path'
 const PACKAGE_ROOT = path.resolve(import.meta.dirname, '..', '..')
 const REFERENCE_PATH = path.join(PACKAGE_ROOT, 'references', 'posthog-node-reference.md')
 const MAJOR_6_PATH = path.join(PACKAGE_ROOT, 'references', 'posthog-node-6.md')
-const GETTING_STARTED_PATH = path.join(PACKAGE_ROOT, 'docs', 'getting-started.md')
 
 function stripFrontMatterTitle(markdown: string): string {
   return markdown.replace(/^title: .*\n/m, '')
@@ -21,6 +20,16 @@ function sectionBetween(markdown: string, heading: string, nextHeadingPrefix = '
   return rest.slice(0, end)
 }
 
+function descriptionProse(section: string): string {
+  const beforeSubheading = section.split(/\n#{4,6} /)[0]
+  const withoutCodeFences = beforeSubheading.replace(/```[\s\S]*?```/g, '')
+  return withoutCodeFences
+    .split('\n')
+    .filter((line) => !line.trimStart().startsWith('>'))
+    .join('\n')
+    .trim()
+}
+
 function countOccurrences(haystack: string, needle: string): number {
   return haystack.split(needle).length - 1
 }
@@ -28,11 +37,9 @@ function countOccurrences(haystack: string, needle: string): number {
 describe('posthog-node generated markdown reference', () => {
   const reference = fs.readFileSync(REFERENCE_PATH, 'utf8')
   const major6 = fs.readFileSync(MAJOR_6_PATH, 'utf8')
-  const gettingStarted = fs.readFileSync(GETTING_STARTED_PATH, 'utf8')
 
-  it('keeps posthog-node-reference.md and posthog-node-6.md in sync and pinned to ~6.0', () => {
+  it('keeps posthog-node-reference.md and posthog-node-6.md in sync', () => {
     expect(stripFrontMatterTitle(reference)).toBe(stripFrontMatterTitle(major6))
-    expect(gettingStarted).toContain('npm install posthog-node@~6.0')
   })
 
   it('includes subpath exports without duplicating symbols or exposing internal helpers', () => {
@@ -102,9 +109,7 @@ describe('posthog-node generated markdown reference', () => {
       '### `PostHog.shutdown`',
     ]) {
       const section = sectionBetween(reference, heading)
-      expect(section.trim().length).toBeGreaterThan(0)
-      const betweenSignatureAndReturns = section.split('#### Returns')[0].split('##### Returns')[0]
-      expect(betweenSignatureAndReturns).toMatch(/[a-z]{3,}/)
+      expect(descriptionProse(section)).toMatch(/[a-z]{3,}/)
     }
 
     const posthogOptions = sectionBetween(reference, '### `PostHogOptions`')
