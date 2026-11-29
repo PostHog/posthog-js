@@ -131,6 +131,19 @@ describe('PostHog Core', () => {
       expect(reloadFeatureFlags).not.toHaveBeenCalled()
     })
 
+    it.each([
+      [true, { company: 'acme', project: 'p1' }],
+      [false, { company: 'acme' }],
+    ])('identify() registers a caller $groups only in the legacy order (legacy: %s)', (legacy, registered) => {
+      vi.spyOn(posthog as any, 'usesLegacyEventPropertyOrder').mockReturnValue(legacy)
+      posthog.group('company', 'acme')
+
+      posthog.identify('user-1', { $groups: { project: 'p1' } })
+
+      expect(posthog.getPersistedProperty<any>(PostHogPersistedProperty.Props).$groups).toEqual(registered)
+      expect(captured().$groups).toEqual(registered)
+    })
+
     it('reads the SDK session unless the caller sets a session id', () => {
       useNativePropertyOrder()
       const getSessionId = vi.spyOn(posthog, 'getSessionId')

@@ -388,7 +388,8 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
    * Whether events use the posthog-js-lite / React Native 4.x property order: the SDK's own properties, such as
    * `$lib`, `$os` and `$feature/<key>`, replace registered ones, the SDK's `$session_id` replaces a registered or
    * caller one, the client-level `disableGeoip` setting replaces a registered or caller `$geoip_disable`, and
-   * `capture()` registers a caller `$groups`, whose map then replaces the registered groups on that event.
+   * `capture()` and `identify()` register a caller `$groups`, which on `capture()` then replaces the registered
+   * groups for that event.
    * {@link PostHogCore} keeps it for posthog-js-lite and `@posthog/electron`.
    */
   protected usesLegacyEventPropertyOrder(): boolean {
@@ -606,7 +607,8 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
       const idWasSupplied = !!distinctId
       distinctId = distinctId || previousDistinctId
 
-      if (properties?.$groups) {
+      // The legacy property order registers a caller `$groups`, as `capture()` does there.
+      if (this.usesLegacyEventPropertyOrder() && properties?.$groups) {
         this.groups(properties.$groups as PostHogGroupProperties)
       }
 
