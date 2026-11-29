@@ -7,6 +7,7 @@ import { ProductTourEventName, ProductTourEventProperties } from '../posthog-pro
 import { SURVEY_SEEN_PREFIX } from '@posthog/browser-common/utils/survey-utils'
 import { beforeEach } from 'vitest'
 import { RateLimiter } from '../rate-limiter'
+import { sessionStore } from '../storage'
 import { normalizeCaptureResult } from './helpers/normalize-capture-result'
 import * as mockedGlobals from '@posthog/browser-common/utils/globals'
 
@@ -1590,6 +1591,35 @@ describe('posthog core', () => {
 
             expect(posthog.sessionPersistence?.props['my_prop']).toBeUndefined()
             expect(posthog.sessionPersistence?.props['$referring_domain']).toBe('google.com')
+        })
+
+        it('writes the tracked key list only when a registration changes something', async () => {
+            const token = uuidv7()
+            const posthog = await createPosthogInstance(token, { persistence: 'localStorage' })
+            const keyListStorageKey = `ph_${token}_session_registered_properties`
+            const trackedKeys = () => JSON.parse(sessionStorage.getItem(keyListStorageKey) ?? '[]')
+
+            posthog.register_for_session({ link_id: 'abc123' })
+            sessionStorage.setItem(keyListStorageKey, '"untouched"')
+            posthog.register_for_session({ link_id: 'abc123' })
+            expect(sessionStorage.getItem(keyListStorageKey)).toBe('"untouched"')
+
+            // a list removed outside the SDK comes back with the next changed value
+            sessionStorage.removeItem(keyListStorageKey)
+            posthog.register_for_session({ link_id: 'def456' })
+            expect(trackedKeys()).toContain('link_id')
+
+            // a failed write is retried by the next registration, even an unchanged one
+            sessionStorage.removeItem(keyListStorageKey)
+            const realSet = sessionStore._set
+            const quotaExceeded = vi
+                .spyOn(sessionStore, '_set')
+                .mockImplementation((name, value) => name !== keyListStorageKey && realSet(name, value))
+            posthog.register_for_session({ flow: 'signup' })
+            quotaExceeded.mockRestore()
+            expect(sessionStorage.getItem(keyListStorageKey)).toBeNull()
+            posthog.register_for_session({ flow: 'signup' })
+            expect(trackedKeys()).toEqual(expect.arrayContaining(['link_id', 'flow']))
         })
 
         it('removes keys from the tracked set when unregister_for_session is called', async () => {
