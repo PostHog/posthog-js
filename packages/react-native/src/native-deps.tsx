@@ -171,11 +171,16 @@ export type ExpoFileStorage = PostHogCustomStorage & {
   keys: () => Promise<string[]>
 }
 
-const buildLegacyStorage = (filesystem: any, directory: ExpoDirectory): ExpoFileStorage | undefined => {
-  const directoryUri = directory === 'document' ? filesystem.documentDirectory : filesystem.cacheDirectory
-  if (directory === 'cache' && !directoryUri) {
+const buildLegacyStorage = (
+  filesystem: any,
+  directory: ExpoDirectory,
+  subdirectory?: string
+): ExpoFileStorage | undefined => {
+  const baseUri = directory === 'document' ? filesystem.documentDirectory : filesystem.cacheDirectory
+  if ((directory === 'cache' || subdirectory) && !baseUri) {
     return undefined
   }
+  const directoryUri = subdirectory ? `${baseUri}${subdirectory}/` : baseUri
   return {
     async getItem(key: string) {
       try {
@@ -189,7 +194,16 @@ const buildLegacyStorage = (filesystem: any, directory: ExpoDirectory): ExpoFile
 
     async setItem(key: string, value: string) {
       const uri = (directoryUri || '') + key
-      await filesystem.writeAsStringAsync(uri, value)
+      try {
+        await filesystem.writeAsStringAsync(uri, value)
+      } catch (e) {
+        if (!subdirectory) {
+          throw e
+        }
+        // The subdirectory is missing: not yet created, or cleared since. A failed create fails this write.
+        await filesystem.makeDirectoryAsync(directoryUri, { intermediates: true })
+        await filesystem.writeAsStringAsync(uri, value)
+      }
     },
 
     async removeItem(key: string) {
@@ -197,13 +211,19 @@ const buildLegacyStorage = (filesystem: any, directory: ExpoDirectory): ExpoFile
     },
 
     async keys() {
+      if (subdirectory && !(await filesystem.getInfoAsync(directoryUri)).exists) {
+        return []
+      }
       return await filesystem.readDirectoryAsync(directoryUri || '')
     },
   }
 }
 
-/** Storage in one of Expo's app directories, or undefined where expo-file-system isn't available. */
-const buildExpoFileStorage = (directory: ExpoDirectory): ExpoFileStorage | undefined => {
+/**
+ * Storage in one of Expo's app directories, or in `subdirectory` of it, which a write creates when it is
+ * missing. Undefined where expo-file-system isn't available.
+ */
+const buildExpoFileStorage = (directory: ExpoDirectory, subdirectory?: string): ExpoFileStorage | undefined => {
   // expo-file-system is not supported on web and macos, so we need to use the react-native-async-storage package instead
   // see https://github.com/PostHog/posthog-js-lite/blob/5fb7bee96f739b243dfea5589e2027f16629e8cd/posthog-react-native/src/optional/OptionalExpoFileSystem.ts#L7-L11
   const supportedPlatform = !isWeb() && !isMacOS()
@@ -220,10 +240,13 @@ const buildExpoFileStorage = (directory: ExpoDirectory): ExpoFileStorage | undef
     if (OptionalExpoFileSystem) {
       const filesystem = OptionalExpoFileSystem as any
 
-      if (filesystem.Paths && filesystem.File) {
-        let directoryPath: unknown
+      if (filesystem.Paths && filesystem.File && (!subdirectory || filesystem.Directory)) {
+        let directoryPath: any
         try {
           directoryPath = filesystem.Paths[directory]
+          if (directoryPath && subdirectory) {
+            directoryPath = new filesystem.Directory(directoryPath, subdirectory)
+          }
         } catch {
           return undefined
         }
@@ -244,6 +267,11 @@ const buildExpoFileStorage = (directory: ExpoDirectory): ExpoFileStorage | undef
           },
 
           async setItem(key: string, value: string) {
+            // Checked on each write, so a subdirectory cleared while the app runs is created again.
+            // A failed create fails this write.
+            if (subdirectory && !directoryPath.exists) {
+              directoryPath.create({ intermediates: true, idempotent: true })
+            }
             const file = new filesystem.File(directoryPath, key)
             await file.write(value)
           },
@@ -256,7 +284,10 @@ const buildExpoFileStorage = (directory: ExpoDirectory): ExpoFileStorage | undef
           },
 
           async keys() {
-            return (directoryPath as { list: () => { name: string }[] }).list().map((entry) => entry.name)
+            if (subdirectory && !directoryPath.exists) {
+              return []
+            }
+            return (directoryPath.list() as { name: string }[]).map((entry) => entry.name)
           },
         }
       }
@@ -269,7 +300,7 @@ const buildExpoFileStorage = (directory: ExpoDirectory): ExpoFileStorage | undef
     const legacyModule = (OptionalExpoFileSystemLegacy || OptionalExpoFileSystem) as any
     try {
       if (legacyModule && typeof legacyModule.readAsStringAsync === 'function') {
-        return buildLegacyStorage(legacyModule, directory)
+        return buildLegacyStorage(legacyModule, directory, subdirectory)
       }
     } catch (e) {}
   }
@@ -277,11 +308,13 @@ const buildExpoFileStorage = (directory: ExpoDirectory): ExpoFileStorage | undef
 }
 
 /**
- * Storage for the `captureAi()` queue: Expo's cache directory, which neither iCloud nor Android Auto Backup
- * copies, so megabytes of unsent AI events never count against the app's backup. The OS may clear it when
- * the device is low on space. Undefined where expo-file-system isn't available.
+ * Storage for a project's `captureAi()` queue: its own folder, `posthog-ai/<projectToken>`, in Expo's cache
+ * directory, which neither iCloud nor Android Auto Backup copies, so megabytes of unsent AI events never count
+ * against the app's backup. The OS may clear it when the device is low on space. Undefined where
+ * expo-file-system isn't available.
  */
-export const buildAiEventStorage = (): ExpoFileStorage | undefined => buildExpoFileStorage('cache')
+export const buildAiEventStorage = (projectToken: string): ExpoFileStorage | undefined =>
+  buildExpoFileStorage('cache', `posthog-ai/${projectToken}`)
 
 export const buildOptimisticAsyncStorage = (): PostHogCustomStorage | undefined => {
   // On web platform during SSR (no window), skip file storage

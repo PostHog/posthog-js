@@ -4,6 +4,12 @@ const { expoFiles } = vi.hoisted(() => ({
     files: {} as Record<string, string>,
     readDelayMs: 0,
     failingReads: new Set<string>(),
+    // Folders created; a folder holding a file also exists. A file written outside one fails, as on a device.
+    directories: new Set<string>(['', 'cache/']),
+    failingDirectoryCreates: 0,
+    hasDirectory(uri: string): boolean {
+      return this.directories.has(uri) || Object.keys(this.files).some((path) => path.startsWith(uri))
+    },
     read: vi.fn(),
     write: vi.fn(),
     remove: vi.fn(),
@@ -22,6 +28,27 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
             .map((path) => ({ name: path.slice('cache/'.length) })),
       },
     },
+    Directory: class {
+      readonly uri: string
+      constructor(parent: { uri: string }, name: string) {
+        this.uri = `${parent.uri}${name}/`
+      }
+      get exists(): boolean {
+        return expoFiles.hasDirectory(this.uri)
+      }
+      create(): void {
+        if (expoFiles.failingDirectoryCreates > 0) {
+          expoFiles.failingDirectoryCreates--
+          throw new Error('cannot create directory')
+        }
+        expoFiles.directories.add(this.uri)
+      }
+      list(): { name: string }[] {
+        return Object.keys(expoFiles.files)
+          .filter((path) => path.startsWith(this.uri) && !path.slice(this.uri.length).includes('/'))
+          .map((path) => ({ name: path.slice(this.uri.length) }))
+      }
+    },
     File: class {
       private readonly path: string
       constructor(directory: { uri: string }, name: string) {
@@ -39,6 +66,9 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
         return content
       }
       async write(content: string): Promise<void> {
+        if (!expoFiles.hasDirectory(this.path.slice(0, this.path.lastIndexOf('/') + 1))) {
+          throw new Error('missing directory')
+        }
         expoFiles.write(this.path, content)
         expoFiles.files[this.path] = content
       }
@@ -57,8 +87,9 @@ vi.mock('../src/optional/OptionalAsyncStorage', () => ({ OptionalAsyncStorage: u
 
 import { PostHog, PostHogCustomStorage, PostHogOptions } from '../src'
 
-const AI_INDEX = 'cache/.posthog-rn-ai-test-token.json'
-const aiFile = (file: number): string => `cache/.posthog-rn-ai-test-token.event-${file}`
+const AI_DIR = 'cache/posthog-ai/test-token/'
+const AI_INDEX = `${AI_DIR}queue.json`
+const aiFile = (file: number): string => `${AI_DIR}event-${file}`
 
 type CaptureRequest = {
   path: string
@@ -91,6 +122,8 @@ describe('React Native captureAi', () => {
     cache = expoFiles.files = {}
     expoFiles.readDelayMs = 0
     expoFiles.failingReads.clear()
+    expoFiles.directories = new Set(['', 'cache/'])
+    expoFiles.failingDirectoryCreates = 0
     expoFiles.read.mockClear()
     expoFiles.write.mockClear()
     expoFiles.remove.mockClear()
@@ -381,7 +414,7 @@ describe('React Native captureAi', () => {
     endResendWait(client)
     await client.flush()
     const fileWrites = (): string[] =>
-      expoFiles.write.mock.calls.map(([key]) => key).filter((key: string) => key.includes('.event-'))
+      expoFiles.write.mock.calls.map(([key]) => key).filter((key: string) => key.includes('/event-'))
 
     expect(fileWrites()).toEqual([aiFile(0), aiFile(1)])
     expect(expoFiles.remove).not.toHaveBeenCalled()
@@ -392,7 +425,7 @@ describe('React Native captureAi', () => {
 
     expect(fileWrites()).toEqual([aiFile(0), aiFile(1)])
     expect(expoFiles.remove.mock.calls.map(([key]) => key)).toEqual([aiFile(0), aiFile(1)])
-    expect(Object.keys(cache).filter((key) => key.includes('.event-'))).toEqual([])
+    expect(Object.keys(cache).filter((key) => key.includes('/event-'))).toEqual([])
     expect(JSON.parse(cache[AI_INDEX]).content.ai_queue).toBeUndefined()
   })
 
@@ -456,17 +489,67 @@ describe('React Native captureAi', () => {
     expect(requests.flatMap((request) => request.body.batch.map((event) => event.properties?.index))).toEqual([0, 1])
   })
 
+  it('stores AI events in a folder of their own per project', async () => {
+    respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
+    const client = await newPostHog({ flushAt: 10 })
+    client.captureAi('$ai_generation')
+    await (client as any)._aiLane.waitForPersist()
+
+    expect(
+      Object.keys(cache)
+        .filter((path) => path.startsWith('cache/posthog-ai/'))
+        .sort()
+    ).toEqual([aiFile(0), AI_INDEX])
+  })
+
+  it('sends AI events from memory when their folder cannot be created, and creates it on a later write', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expoFiles.failingDirectoryCreates = 2
+      const client = await newPostHog({ flushAt: 10 })
+      client.captureAi('$ai_generation', { index: 0 })
+      await (client as any)._aiLane.waitForPersist()
+      expect(Object.keys(cache).filter((path) => path.startsWith(AI_DIR))).toEqual([])
+
+      await client.flush()
+      expect(requests.flatMap((request) => request.body.batch.map((event) => event.properties?.index))).toEqual([0])
+
+      respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
+      client.captureAi('$ai_generation', { index: 1 })
+      await (client as any)._aiLane.waitForPersist()
+      expect(cache[aiFile(1)]).toBeDefined()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('creates the folder again when it is cleared while the app runs', async () => {
+    respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
+    const client = await newPostHog({ flushAt: 10 })
+    client.captureAi('$ai_generation')
+    await (client as any)._aiLane.waitForPersist()
+    for (const path of Object.keys(cache).filter((key) => key.startsWith(AI_DIR))) {
+      delete cache[path]
+    }
+    expoFiles.directories.delete(AI_DIR)
+
+    client.captureAi('$ai_generation')
+    await (client as any)._aiLane.waitForPersist()
+    expect(cache[aiFile(1)]).toBeDefined()
+    expect(JSON.parse(cache[AI_INDEX]).content.ai_queue).toHaveLength(2)
+  })
+
   it("deletes this project's AI event files that the stored index does not list at launch", async () => {
     cache[AI_INDEX] = JSON.stringify({ version: 'v1', content: {} })
     cache[aiFile(7)] = '{"orphan":true}'
-    cache['cache/.posthog-rn-ai-other-token.event-3'] = '{}'
+    cache['cache/posthog-ai/other-token/event-3'] = '{}'
     cache['cache/app-file'] = 'kept'
 
     const client = await newPostHog({ flushAt: 10 })
     await (client as any)._aiLane.waitForPersist()
 
     expect(cache[aiFile(7)]).toBeUndefined()
-    expect(cache['cache/.posthog-rn-ai-other-token.event-3']).toBe('{}')
+    expect(cache['cache/posthog-ai/other-token/event-3']).toBe('{}')
     expect(cache['cache/app-file']).toBe('kept')
 
     respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
@@ -559,10 +642,10 @@ describe('React Native captureAi', () => {
     respond = () => ({ status: 200, body: { results: {} } })
     requests = []
     const next = await newPostHog()
-    expect(expoFiles.read.mock.calls.filter(([path]) => path.includes('.event-'))).toEqual([])
+    expect(expoFiles.read.mock.calls.filter(([path]) => path.includes('/event-'))).toEqual([])
     await next.flush()
 
-    expect(expoFiles.read.mock.calls.map(([path]) => path).filter((path) => path.includes('.event-'))).toEqual([
+    expect(expoFiles.read.mock.calls.map(([path]) => path).filter((path) => path.includes('/event-'))).toEqual([
       aiFile(0),
     ])
     expect(sent(AI_PATH)).toEqual([['$ai_generation']])
@@ -576,7 +659,7 @@ describe('React Native captureAi', () => {
     }
     await (client as any)._aiLane.waitForPersist()
 
-    expect(expoFiles.write.mock.calls.map(([key]) => key).filter((key: string) => key.includes('.event-'))).toEqual([
+    expect(expoFiles.write.mock.calls.map(([key]) => key).filter((key: string) => key.includes('/event-'))).toEqual([
       aiFile(18),
       aiFile(19),
     ])
