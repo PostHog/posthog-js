@@ -729,7 +729,7 @@ export async function evaluateConfigV2WithHash(
     // Every relative date of one evaluation counts back from the same time.
     context = { ...context, now: new Date() }
   }
-  const draws = new Draws(truncateIdentifier(context.identifier), draw)
+  const draws = new Draws(context.identifier, draw)
   try {
     for (let index = 0; index < config.rules.length; index++) {
       const rule = config.rules[index]
@@ -809,10 +809,6 @@ export async function hash01(prefix: string, identifier: string, salt: string): 
 }
 
 function drawHash(use: HashUse, seed: string, subject: string): Promise<number> {
-  if (!isText(subject)) {
-    // UTF-8 has no encoding for a lone surrogate, so the flags service never hashes one.
-    throw unusableContext('The identifier is not valid Unicode, so it cannot be hashed')
-  }
   if (use === 'holdout') {
     // No ".": the seed is the whole prefix.
     return hash01(seed, subject, '')
@@ -852,15 +848,35 @@ function codePointLength(value: string): number {
   return length
 }
 
-/** The hashes one evaluation draws for its subject. */
+/**
+ * The hashes one evaluation draws for its identifier. The subject of a hash is the truncated
+ * identifier, and a use and seed drawn again share the hash drawn first.
+ */
 class Draws {
-  constructor(
-    private readonly subject: string,
-    private readonly drawHash: ConfigV2Draw
-  ) {}
+  private readonly subject: string
+  private hashes?: Map<string, number>
 
-  draw(use: HashUse, seed: string): number | Promise<number> {
-    return this.drawHash(use, seed, this.subject)
+  constructor(
+    private readonly identifier: string,
+    private readonly drawHash: ConfigV2Draw
+  ) {
+    this.subject = truncateIdentifier(identifier)
+  }
+
+  async draw(use: HashUse, seed: string): Promise<number> {
+    const key = `${use}\0${seed}`
+    let hash = this.hashes?.get(key)
+    if (hash === undefined) {
+      // UTF-8 has no encoding for a lone surrogate, so the flags service rejects a request whose
+      // identifier has one anywhere, before it truncates the identifier, and never hashes it.
+      if (!isText(this.identifier)) {
+        throw unusableContext('The identifier is not valid Unicode, so it cannot be hashed')
+      }
+      hash = await this.drawHash(use, seed, this.subject)
+      this.hashes ??= new Map()
+      this.hashes.set(key, hash)
+    }
+    return hash
   }
 
   // An empty subject never enters a rollout or a holdout, so it is never hashed.
@@ -1731,7 +1747,7 @@ function relativeWallClock(date: RelativeDate, context: ConfigV2Context): [WallC
   } else {
     const hours = date.number * HOURS_PER_INTERVAL[date.interval]
     moved = fromWallClockSeconds(wallClockSeconds(local) - hours * 3600)
-    if (moved.year < 1) {
+    if (moved.year < 1 || moved.year > 9999) {
       moved = null
     }
   }
