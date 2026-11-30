@@ -1943,11 +1943,25 @@ function configFor(
   return entry !== undefined && entry.definition === flag ? entry.config : parseConfigV2(flag.filters)
 }
 
+/**
+ * The `filters.version` of a definition. A definition that is not config version 1 is unsupported
+ * unless this is 2, whether or not its flag is active: another config version can give `active` a
+ * meaning this release does not know.
+ */
+function configVersionOf(flag: PostHogFeatureFlag): unknown {
+  const filters: unknown = flag.filters
+  return isJsonObject(filters) ? filters.version : undefined
+}
+
 /** The reason the definition alone leaves the flag unresolved, known on load. */
 export function configV2UnresolvedReason(
   flag: PostHogFeatureFlag,
   parsed: ReadonlyMap<string, ParsedConfigV2Definition>
 ): UnresolvedFlagReason | undefined {
+  if (configVersionOf(flag) !== CONFIG_VERSION) {
+    return 'unsupported_definition'
+  }
+  // An inactive config version 2 flag is disabled whatever its document holds.
   return flag.active && isConfigV2Unsupported(configFor(flag, parsed)) ? 'unsupported_definition' : undefined
 }
 
@@ -1957,7 +1971,8 @@ export function configV2UnresolvedReason(
  * Returns the record a `/flags?v=4` response gives for the same result, so the client reads it and
  * sends its flag events as for a remote record. Throws `InconclusiveMatchError` with the
  * unresolved reason when the evaluator gives no value; the caller then falls back as for a
- * version 1 flag.
+ * version 1 flag. A definition of another config version is unsupported, also when the flag is
+ * inactive.
  *
  * The flags service evaluates these flags with the distinct ID only, so experience continuity and
  * device bucketing do not apply. The caller never knows that its properties are complete, and
@@ -1968,6 +1983,13 @@ export async function evaluateConfigV2Definition(
   parsed: ReadonlyMap<string, ParsedConfigV2Definition>,
   context: { distinctId: string; properties: Record<string, unknown>; propertyMatchingVersion: number | undefined }
 ): Promise<ConfigV2LocalResult> {
+  const version = configVersionOf(flag)
+  if (version !== CONFIG_VERSION) {
+    throw new InconclusiveMatchError(
+      `Config version ${JSON.stringify(version)} is not supported`,
+      'unsupported_definition'
+    )
+  }
   let outcome: ConfigV2Outcome = await evaluateConfigV2(
     configFor(flag, parsed),
     {
