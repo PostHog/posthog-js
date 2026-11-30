@@ -28,6 +28,7 @@ import {
   isObject,
   PostHogFeatureFlagDetails,
   uuidv7,
+  type PostHogFetchBodyBytes,
   type SendBatchOutcome,
   withoutNullMembers,
 } from '@posthog/core'
@@ -90,6 +91,7 @@ import {
 } from './utils'
 import { withReactNativeNavigation } from './frameworks/wix-navigation'
 import { OptionalReactNativePlugin, OptionalReactNativePluginVersion } from './optional/OptionalPlugin'
+import { compressCaptureBody, isCaptureGzipAvailable } from './compression'
 import { ErrorTracking, ErrorTrackingOptions } from './error-tracking'
 import { getExceptionContext } from './error-tracking/exception-context'
 
@@ -390,8 +392,8 @@ export interface PostHogOptions extends Omit<PostHogCoreOptions, 'evaluationEnvi
 
   /**
    * How {@link PostHog.captureAi} request bodies are compressed, separately from
-   * `disableCompression`. `'gzip'` is used only where the runtime provides `CompressionStream`;
-   * elsewhere bodies are sent uncompressed.
+   * `disableCompression`. On iOS and Android, `'gzip'` needs `@posthog/react-native-plugin` 3.0 or newer,
+   * which gzips natively; without it, bodies are sent uncompressed.
    *
    * @default 'gzip'
    */
@@ -414,7 +416,8 @@ export interface PostHogOptions extends Omit<PostHogCoreOptions, 'evaluationEnvi
 
   /**
    * Timeout, in milliseconds, of a {@link PostHog.captureAi} request. AI requests can carry several
-   * MB, so this is longer than `requestTimeout`. A value of `0` or less uses the default.
+   * MB, so this is longer than `requestTimeout`. A value of `0` or less uses the default. After a
+   * request times out, its events are sent again in batches half the size.
    *
    * @default 60000
    */
@@ -514,6 +517,8 @@ export class PostHog extends PostHogCoreBase {
   private _shuttingDown = false
   private _captureAiSender?: V1CaptureSender
   private _captureAiCompression: 'gzip' | 'none' = 'gzip'
+  private _analyticsCompression: 'gzip' | 'none' = 'gzip'
+  private _loggedNoGzip = false
   private _captureAiTimeoutMs = CAPTURE_AI_DEFAULT_TIMEOUT_MS
   private _appProperties: PostHogCustomAppProperties = {}
   private _appLanguage: string | undefined
@@ -759,6 +764,7 @@ export class PostHog extends PostHogCoreBase {
       this._logsStorage = createLogsMemoryStorage()
       this._aiStorage = createAiMemoryStorage()
     }
+    this._analyticsCompression = options?.disableCompression ? 'none' : 'gzip'
     this._aiLane = this._createCaptureAiLane(options)
     if (this.isDisabled) {
       this._aiLane.stop()
@@ -1104,8 +1110,39 @@ export class PostHog extends PostHogCoreBase {
     return super.describeDebugPayload(payload)
   }
 
+  debug(enabled: boolean = true): void {
+    super.debug(enabled)
+    // Once per client: requests going out uncompressed is otherwise invisible.
+    if (
+      enabled &&
+      !this._loggedNoGzip &&
+      this._analyticsCompression === 'gzip' &&
+      Platform.OS !== 'web' &&
+      !isCaptureGzipAvailable()
+    ) {
+      this._loggedNoGzip = true
+      this._logger.info(
+        'Requests are sent uncompressed: gzip on iOS and Android needs @posthog/react-native-plugin 3.0 or later. See https://posthog.com/docs/libraries/react-native'
+      )
+    }
+  }
+
   protected getCustomHeaders(): { [key: string]: string } {
     return { ...super.getCustomHeaders(), ...this._requestHeaders }
+  }
+
+  // CompressionStream is missing on iOS and Android, where the plugin gzips natively instead.
+  protected isCompressionAvailable(): boolean {
+    return isCaptureGzipAvailable()
+  }
+
+  /** Gzips the requests core sends itself, such as OTLP logs, with the same compressor as capture v1. */
+  protected async compressPayload(payload: string): Promise<PostHogFetchBodyBytes | null> {
+    try {
+      return (await compressCaptureBody(payload, 'gzip')) as PostHogFetchBodyBytes | null
+    } catch {
+      return null
+    }
   }
 
   /**
@@ -1273,7 +1310,7 @@ export class PostHog extends PostHogCoreBase {
   private _getCaptureV1Sender(): V1CaptureSender {
     this._captureV1Sender ??= this._newCaptureV1Sender(
       ANALYTICS_CAPTURE_ENDPOINT,
-      this.disableCompression ? 'none' : 'gzip',
+      this._analyticsCompression,
       this.requestTimeout
     )
     return this._captureV1Sender
@@ -1313,6 +1350,7 @@ export class PostHog extends PostHogCoreBase {
         // The platform follows redirects. On react-native-web, `redirect: 'manual'` would hide a 307/308
         // behind status 0 and the batch would be dropped.
         fetch: (url, { redirect: _redirect, ...fetchOptions }) => this.fetch(url, fetchOptions),
+        compress: compressCaptureBody,
         onError: (error, summary) => {
           this._logger.warn(summary)
           this._emitCaptureError(error)
