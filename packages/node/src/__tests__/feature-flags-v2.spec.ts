@@ -1166,6 +1166,40 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
     }
   )
 
+  it.each(
+    ['-1h', '-1d', '-1w', '-1m', '-1y'].flatMap((relative) => [
+      [relative, 'UTC', new Date('+010001-02-02T12:00:00Z')] as const,
+      // The latest time a Date holds.
+      [relative, OSLO, new Date(8.64e15)] as const,
+    ])
+  )('leaves %s to the server when it counts back to a year after 9999, in %s', async (relative, timeZone, now) => {
+    const config = v2.parseConfigV2(filters([targeted([person('seen', 'is_date_after', relative)])]))
+    const outcome = await v2.evaluateConfigV2(config, {
+      identifier: 'visitor-42',
+      properties: { seen: '2025-06-15T12:00:00Z' },
+      propertiesComplete: true,
+      explicitExactMatching: true,
+      timeZone,
+      now,
+    })
+
+    expect(outcome).toMatchObject({ outcome: 'inconclusive', reason: 'missing_context' })
+  })
+
+  it.each(['-1h', '-1y'])('evaluates %s that counts back from year 10000 into year 9999', async (relative) => {
+    const config = v2.parseConfigV2(filters([targeted([person('seen', 'is_date_after', relative)])]))
+    const outcome = await v2.evaluateConfigV2(config, {
+      identifier: 'visitor-42',
+      properties: { seen: '2025-06-15T12:00:00Z' },
+      propertiesComplete: true,
+      explicitExactMatching: true,
+      timeZone: 'UTC',
+      now: new Date('+010000-01-01T00:30:00Z'),
+    })
+
+    expect(outcome).toEqual({ outcome: 'evaluated', value: false, reason: 'no_rule_match' })
+  })
+
   /** The hashes an evaluation draws, when every hash is 0.25. */
   async function hashesDrawn(document: Case, identifier: string): Promise<[string, string, string][]> {
     const drawn: [string, string, string][] = []

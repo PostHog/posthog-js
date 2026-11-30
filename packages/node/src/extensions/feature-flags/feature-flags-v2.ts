@@ -1726,7 +1726,7 @@ function relativeWallClock(date: RelativeDate, context: ConfigV2Context): [WallC
   } else {
     const hours = date.number * HOURS_PER_INTERVAL[date.interval]
     moved = fromWallClockSeconds(wallClockSeconds(local) - hours * 3600)
-    if (moved.year < 1) {
+    if (moved.year < 1 || moved.year > 9999) {
       moved = null
     }
   }
