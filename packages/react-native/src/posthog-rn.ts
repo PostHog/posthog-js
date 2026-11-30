@@ -518,6 +518,7 @@ export class PostHog extends PostHogCoreBase {
   private _captureAiSender?: V1CaptureSender
   private _captureAiCompression: 'gzip' | 'none' = 'gzip'
   private _analyticsCompression: 'gzip' | 'none' = 'gzip'
+  private _loggedNoGzip = false
   private _captureAiTimeoutMs = CAPTURE_AI_DEFAULT_TIMEOUT_MS
   private _appProperties: PostHogCustomAppProperties = {}
   private _appLanguage: string | undefined
@@ -1107,6 +1108,23 @@ export class PostHog extends PostHogCoreBase {
       return { event: payload.event, uuid: payload.uuid }
     }
     return super.describeDebugPayload(payload)
+  }
+
+  debug(enabled: boolean = true): void {
+    super.debug(enabled)
+    // Once per client: requests going out uncompressed is otherwise invisible.
+    if (
+      enabled &&
+      !this._loggedNoGzip &&
+      this._analyticsCompression === 'gzip' &&
+      Platform.OS !== 'web' &&
+      !isCaptureGzipAvailable()
+    ) {
+      this._loggedNoGzip = true
+      this._logger.info(
+        'Requests are sent uncompressed: gzip on iOS and Android needs @posthog/react-native-plugin 3.0 or later. See https://posthog.com/docs/libraries/react-native'
+      )
+    }
   }
 
   protected getCustomHeaders(): { [key: string]: string } {

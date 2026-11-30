@@ -122,6 +122,32 @@ describe('React Native capture compression without CompressionStream', () => {
     }
   })
 
+  it('logs once when debug mode turns on and the plugin has no gzip', async () => {
+    const plugin = OptionalReactNativePlugin as { gzip?: unknown }
+    delete plugin.gzip
+    try {
+      const client = await newPostHog()
+      const info = vi.spyOn((client as any)._logger, 'info').mockImplementation(() => {})
+
+      client.debug(true)
+      client.debug(false)
+      client.debug(true)
+
+      expect(info.mock.calls.filter(([message]) => String(message).includes('sent uncompressed'))).toHaveLength(1)
+    } finally {
+      plugin.gzip = pluginGzip
+    }
+  })
+
+  it('does not log when the plugin can gzip', async () => {
+    const client = await newPostHog()
+    const info = vi.spyOn((client as any)._logger, 'info').mockImplementation(() => {})
+
+    client.debug(true)
+
+    expect(info.mock.calls.some(([message]) => String(message).includes('sent uncompressed'))).toBe(false)
+  })
+
   it('sends uncompressed when the plugin cannot gzip', async () => {
     pluginGzip.mockResolvedValue(null)
     const client = await newPostHog()
