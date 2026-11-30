@@ -15,6 +15,14 @@ export interface PostHogPageViewProps {
     captureRouteTemplate?: boolean
 }
 
+function hasNextTrailingSlash(): boolean {
+    try {
+        return String(process.env.__NEXT_TRAILING_SLASH) === 'true'
+    } catch {
+        return false
+    }
+}
+
 /**
  * Tracks pageviews on route change in Next.js Pages Router.
  *
@@ -43,7 +51,7 @@ export function PostHogPageView({ captureRouteTemplate = false }: PostHogPageVie
     const posthog = usePostHog()
 
     useEffect(() => {
-        const currentUrl = getCurrentUrl(router.asPath, router.basePath)
+        const currentUrl = getCurrentUrl(router.asPath, router.basePath, hasNextTrailingSlash())
         const currentUrlWithoutHash =
             posthog?.config?.disable_capture_url_hashes === true && currentUrl ? stripUrlHash(currentUrl) : currentUrl
         if (!posthog || !router.isReady || !currentUrlWithoutHash) {

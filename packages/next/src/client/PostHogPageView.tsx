@@ -138,6 +138,22 @@ interface PageViewTrackerProps {
     params?: RouteParams
 }
 
+function getNextBasePath(): string | undefined {
+    try {
+        return process.env.__NEXT_ROUTER_BASEPATH
+    } catch {
+        return undefined
+    }
+}
+
+function hasNextTrailingSlash(): boolean {
+    try {
+        return String(process.env.__NEXT_TRAILING_SLASH) === 'true'
+    } catch {
+        return false
+    }
+}
+
 function PageViewTracker({ params }: PageViewTrackerProps = {}) {
     const pathname = usePathname()
     const searchParams = useSearchParams()
@@ -149,8 +165,11 @@ function PageViewTracker({ params }: PageViewTrackerProps = {}) {
             return
         }
         const search = searchParams?.toString() ?? ''
-        const basePath = typeof process !== 'undefined' ? process.env.__NEXT_ROUTER_BASEPATH : undefined
-        const currentUrl = getCurrentUrl(search ? `${pathname}?${search}` : pathname, basePath)
+        const currentUrl = getCurrentUrl(
+            search ? `${pathname}?${search}` : pathname,
+            getNextBasePath(),
+            hasNextTrailingSlash()
+        )
         if (!currentUrl) {
             return
         }

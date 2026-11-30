@@ -9,24 +9,24 @@ function normalizeBasePath(basePath?: string): string {
     return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
 }
 
-function withBasePath(path: string, basePath?: string): string {
+function withBasePath(path: string, basePath?: string, trailingSlash?: boolean): string {
     const normalizedBase = normalizeBasePath(basePath)
     if (!normalizedBase) {
         return path
     }
     if (path === '/') {
-        return normalizedBase
+        return trailingSlash ? `${normalizedBase}/` : normalizedBase
     }
     if (path.startsWith('/?') || path.startsWith('/#')) {
-        return `${normalizedBase}${path.slice(1)}`
+        return trailingSlash ? `${normalizedBase}${path}` : `${normalizedBase}${path.slice(1)}`
     }
     return `${normalizedBase}${path.startsWith('/') ? path : `/${path}`}`
 }
 
-export function getCurrentUrl(path: string, basePath?: string): string | undefined {
+export function getCurrentUrl(path: string, basePath?: string, trailingSlash?: boolean): string | undefined {
     if (typeof window === 'undefined') {
         return undefined
     }
 
-    return `${window.location.origin}${withBasePath(path, basePath)}`
+    return `${window.location.origin}${withBasePath(path, basePath, trailingSlash)}`
 }

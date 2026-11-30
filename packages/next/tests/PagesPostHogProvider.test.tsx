@@ -173,9 +173,42 @@ describe('Pages PostHogProvider', () => {
 
             expect(screen.getByTestId('child')).toBeInTheDocument()
             expect(mockClientPostHogProvider).not.toHaveBeenCalled()
-            for (const call of warnSpy.mock.calls) {
-                expect(String(call[0])).not.toContain(secret)
-            }
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+            expect(String(warnSpy.mock.calls[0][0])).toContain('phx_')
+            expect(String(warnSpy.mock.calls[0][0])).not.toContain(secret)
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('still warns and refuses a phx_ secret key after a prior non-phc_ token warning', () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+        const secret = 'phx_after_non_phc_secret'
+
+        try {
+            const { rerender } = render(
+                <PostHogProvider projectToken="custom_token">
+                    <div data-testid="child">Child</div>
+                </PostHogProvider>
+            )
+
+            expect(mockClientPostHogProvider).toHaveBeenCalledTimes(1)
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+
+            mockClientPostHogProvider.mockClear()
+            warnSpy.mockClear()
+
+            rerender(
+                <PostHogProvider projectToken={secret}>
+                    <div data-testid="child">Child</div>
+                </PostHogProvider>
+            )
+
+            expect(screen.getByTestId('child')).toBeInTheDocument()
+            expect(mockClientPostHogProvider).not.toHaveBeenCalled()
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+            expect(String(warnSpy.mock.calls[0][0])).toContain('phx_')
+            expect(String(warnSpy.mock.calls[0][0])).not.toContain(secret)
         } finally {
             warnSpy.mockRestore()
         }

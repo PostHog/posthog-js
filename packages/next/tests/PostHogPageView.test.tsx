@@ -127,10 +127,21 @@ describe('PostHogPageView', () => {
     })
 
     it.each([
-        ['a regular route', '/getting-started', 'tab=app', 'http://localhost/docs/getting-started?tab=app'],
-        ['a route whose path starts with basePath', '/docs/intro', '', 'http://localhost/docs/docs/intro'],
-    ])('prepends Next.js basePath for %s', (_label, pathname, search, expectedUrl) => {
-        process.env.__NEXT_ROUTER_BASEPATH = '/docs'
+        ['a regular route', '/docs', '/getting-started', 'tab=app', 'http://localhost/docs/getting-started?tab=app'],
+        ['a route whose path starts with basePath', '/docs', '/docs/intro', '', 'http://localhost/docs/docs/intro'],
+        ['the root route', '/docs', '/', '', 'http://localhost/docs'],
+        ['the root route with search params', '/docs', '/', 'tab=1', 'http://localhost/docs?tab=1'],
+        ['the root route with hash', '/docs', '/#top', '', 'http://localhost/docs#top'],
+        ['a trailing-slash basePath at root', '/docs/', '/', '', 'http://localhost/docs'],
+        [
+            'a trailing-slash basePath on a nested route',
+            '/docs/',
+            '/getting-started',
+            '',
+            'http://localhost/docs/getting-started',
+        ],
+    ])('prepends Next.js basePath for %s', (_label, basePath, pathname, search, expectedUrl) => {
+        process.env.__NEXT_ROUTER_BASEPATH = basePath
         mockNavigation.pathname = pathname
         mockNavigation.searchParams = new URLSearchParams(search)
 
@@ -141,6 +152,44 @@ describe('PostHogPageView', () => {
             })
         } finally {
             delete process.env.__NEXT_ROUTER_BASEPATH
+        }
+    })
+
+    it.each([
+        ['the root route', '/docs', '/', '', 'http://localhost/docs/'],
+        ['the root route with search params', '/docs', '/', 'tab=1', 'http://localhost/docs/?tab=1'],
+        ['the root route with hash', '/docs', '/#top', '', 'http://localhost/docs/#top'],
+        ['a trailing-slash basePath at root', '/docs/', '/', '', 'http://localhost/docs/'],
+    ])(
+        'preserves trailing slash at basePath root when __NEXT_TRAILING_SLASH is true for %s',
+        (_label, basePath, pathname, search, expectedUrl) => {
+            process.env.__NEXT_ROUTER_BASEPATH = basePath
+            process.env.__NEXT_TRAILING_SLASH = 'true'
+            mockNavigation.pathname = pathname
+            mockNavigation.searchParams = new URLSearchParams(search)
+
+            try {
+                render(<PostHogPageView />)
+                expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+                    $current_url: expectedUrl,
+                })
+            } finally {
+                delete process.env.__NEXT_ROUTER_BASEPATH
+                delete process.env.__NEXT_TRAILING_SLASH
+            }
+        }
+    )
+
+    it('captures $pageview without throwing when global process is undefined', () => {
+        vi.stubGlobal('process', undefined)
+
+        try {
+            render(<PostHogPageView />)
+            expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+                $current_url: 'http://localhost/initial',
+            })
+        } finally {
+            vi.unstubAllGlobals()
         }
     })
 

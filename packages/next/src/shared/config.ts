@@ -66,15 +66,15 @@ export function resolveProjectToken(projectToken?: unknown): string | undefined 
     return resolved
 }
 
-const POSTHOG_CLOUD_UI_HOSTS: Record<string, string> = {
-    'us.i.posthog.com': 'https://us.posthog.com',
-    'us-assets.i.posthog.com': 'https://us.posthog.com',
-    'app.posthog.com': 'https://us.posthog.com',
-    'us.posthog.com': 'https://us.posthog.com',
-    'eu.i.posthog.com': 'https://eu.posthog.com',
-    'eu-assets.i.posthog.com': 'https://eu.posthog.com',
-    'eu.posthog.com': 'https://eu.posthog.com',
-}
+const POSTHOG_CLOUD_UI_HOSTS = new Map<string, string>([
+    ['us.i.posthog.com', 'https://us.posthog.com'],
+    ['us-assets.i.posthog.com', 'https://us.posthog.com'],
+    ['app.posthog.com', 'https://us.posthog.com'],
+    ['us.posthog.com', 'https://us.posthog.com'],
+    ['eu.i.posthog.com', 'https://eu.posthog.com'],
+    ['eu-assets.i.posthog.com', 'https://eu.posthog.com'],
+    ['eu.posthog.com', 'https://eu.posthog.com'],
+])
 
 export function resolveHost(host?: unknown): string | undefined {
     return normalizeConfigValue(host) ?? normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_HOST)
@@ -97,7 +97,7 @@ export function resolveUiHost(apiHost: string, explicitUiHost?: string | null): 
         return normalizedExplicit
     }
 
-    if (!apiHost.startsWith('/')) {
+    if (!apiHost.startsWith('/') || apiHost.startsWith('//')) {
         return undefined
     }
 
@@ -112,24 +112,30 @@ export function resolveUiHost(apiHost: string, explicitUiHost?: string | null): 
         if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
             return undefined
         }
-        return POSTHOG_CLOUD_UI_HOSTS[parsed.hostname.toLowerCase()] ?? parsed.origin
+        return POSTHOG_CLOUD_UI_HOSTS.get(parsed.hostname.toLowerCase()) ?? parsed.origin
     } catch {
         return undefined
     }
 }
 
+const SECRET_KEY_PREFIXES = ['phx_', 'phs_', 'pha_', 'phr_', 'phh_', 'phe_'] as const
+
+export function isSecretClientProjectToken(projectToken: string): boolean {
+    return SECRET_KEY_PREFIXES.some((prefix) => projectToken.startsWith(prefix))
+}
+
 /**
  * Validates a resolved client project token without logging its raw value.
- * Returns `false` for secret keys (`phx_` personal API keys and `phs_` project
- * secret keys), which must never be sent to browsers.
+ * Returns `false` for secret/backend keys (`phx_`, `phs_`, `pha_`, `phr_`, `phh_`, `phe_`),
+ * which must never be sent to browsers.
  */
 export function isUsableClientProjectToken(projectToken: string, shouldWarn: boolean = true): boolean {
-    if (projectToken.startsWith('phx_') || projectToken.startsWith('phs_')) {
+    if (isSecretClientProjectToken(projectToken)) {
         if (shouldWarn) {
             const prefix = projectToken.slice(0, 4)
             // oxlint-disable-next-line no-console
             console.warn(
-                `[PostHog Next.js] projectToken starts with "${prefix}", which is a secret API key and must not be used in the browser — PostHog will not be initialized. Use your project token ("phc_") instead.`
+                `[PostHog Next.js] projectToken starts with "${prefix}", which is a secret key and must not be used in the browser — PostHog will not be initialized. Use your project token ("phc_") instead.`
             )
         }
         return false

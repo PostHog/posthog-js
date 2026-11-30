@@ -4,6 +4,7 @@ import { ClientPostHogProvider } from '../client/ClientPostHogProvider.js'
 import {
     NEXTJS_CLIENT_DEFAULTS,
     getProjectTokenOption,
+    isSecretClientProjectToken,
     isUsableClientProjectToken,
     resolveHostOrDefault,
     resolveProjectToken,
@@ -35,17 +36,21 @@ export interface PagesPostHogProviderProps extends ProjectTokenOptions {
  * }
  * ```
  */
-let projectTokenWarned = false
-
 export function PostHogProvider({ clientOptions, children, ...tokenOptions }: PagesPostHogProviderProps) {
+    const warnedRef = React.useRef<{ secret?: boolean; nonPhc?: boolean }>({})
     const projectToken = resolveProjectToken(getProjectTokenOption(tokenOptions))
     if (!projectToken) {
         return <>{children}</>
     }
 
-    const shouldWarn = !projectTokenWarned
-    if (!projectToken.startsWith('phc_')) {
-        projectTokenWarned = true
+    const isSecret = isSecretClientProjectToken(projectToken)
+    const shouldWarn = isSecret
+        ? !warnedRef.current.secret
+        : !projectToken.startsWith('phc_') && !warnedRef.current.nonPhc
+    if (isSecret) {
+        warnedRef.current.secret = true
+    } else if (!projectToken.startsWith('phc_')) {
+        warnedRef.current.nonPhc = true
     }
     if (!isUsableClientProjectToken(projectToken, shouldWarn)) {
         return <>{children}</>
