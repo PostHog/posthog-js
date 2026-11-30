@@ -28,6 +28,7 @@ import {
   isObject,
   PostHogFeatureFlagDetails,
   uuidv7,
+  type PostHogFetchBodyBytes,
   type SendBatchOutcome,
   withoutNullMembers,
 } from '@posthog/core'
@@ -90,7 +91,7 @@ import {
 } from './utils'
 import { withReactNativeNavigation } from './frameworks/wix-navigation'
 import { OptionalReactNativePlugin, OptionalReactNativePluginVersion } from './optional/OptionalPlugin'
-import { compressCaptureBody } from './compression'
+import { compressCaptureBody, isCaptureGzipAvailable } from './compression'
 import { ErrorTracking, ErrorTrackingOptions } from './error-tracking'
 import { getExceptionContext } from './error-tracking/exception-context'
 
@@ -762,7 +763,6 @@ export class PostHog extends PostHogCoreBase {
       this._logsStorage = createLogsMemoryStorage()
       this._aiStorage = createAiMemoryStorage()
     }
-    // Core turns compression off where CompressionStream is missing; capture v1 gzips through the plugin there.
     this._analyticsCompression = options?.disableCompression ? 'none' : 'gzip'
     this._aiLane = this._createCaptureAiLane(options)
     if (this.isDisabled) {
@@ -1111,6 +1111,20 @@ export class PostHog extends PostHogCoreBase {
 
   protected getCustomHeaders(): { [key: string]: string } {
     return { ...super.getCustomHeaders(), ...this._requestHeaders }
+  }
+
+  // CompressionStream is missing on iOS and Android, where the plugin gzips natively instead.
+  protected isCompressionAvailable(): boolean {
+    return isCaptureGzipAvailable()
+  }
+
+  /** Gzips the requests core sends itself, such as OTLP logs, with the same compressor as capture v1. */
+  protected async compressPayload(payload: string): Promise<PostHogFetchBodyBytes | null> {
+    try {
+      return (await compressCaptureBody(payload, 'gzip')) as PostHogFetchBodyBytes | null
+    } catch {
+      return null
+    }
   }
 
   /**

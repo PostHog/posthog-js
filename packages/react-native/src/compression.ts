@@ -22,6 +22,11 @@ export function base64ToBytes(base64: string): Uint8Array {
   return bytes
 }
 
+/** Whether `compressCaptureBody` can gzip here: through `CompressionStream`, or the plugin's native `gzip`. */
+export function isCaptureGzipAvailable(): boolean {
+  return webCompressor.supports('gzip') || typeof OptionalReactNativePlugin?.gzip === 'function'
+}
+
 /**
  * Compresses a capture request body with `CompressionStream` where the runtime has one (react-native-web),
  * and otherwise gzips it natively with `@posthog/react-native-plugin`. Resolves to null, and the body is sent
