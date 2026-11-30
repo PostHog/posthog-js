@@ -1070,6 +1070,18 @@ describe('the definition cache', () => {
     expect(remoteCalls()).toBe(0)
   })
 
+  it('counts the flags it reads from `flags_v2` in the debug log', async () => {
+    const stored = { ...definitionsBody([v1Definition('legacy-banner')]), flags_v2: [BOOLEAN, UNKNOWN_VERSION] }
+    const cache = new MemoryCache(stored, false)
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+    const { client } = setUp({ options: { flagDefinitionCacheProvider: cache as any } })
+    client.debug(true)
+
+    await client.evaluateFlags(DISTINCT_ID, { onlyEvaluateLocally: true })
+
+    expect(debug).toHaveBeenCalledWith('[FEATURE FLAGS] Loaded flags from cache (skipped fetch) (3 flags)')
+  })
+
   it('has no config version 2 flags in data without `flags_v2`', async () => {
     const cache = new MemoryCache(definitionsBody([v1Definition('legacy-banner')]), false)
     const remote = remoteResponse({ 'reading-mode': { value: 'from-remote', reason: { code: 'targeting_match' } } })

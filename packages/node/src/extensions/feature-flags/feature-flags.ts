@@ -1072,7 +1072,7 @@ class FeatureFlagsPoller {
       const cached = await this.cacheProvider.getFlagDefinitions()
       if (cached) {
         this.updateFlagState(cached)
-        this.logMsgIfDebug(() => console.debug(`[FEATURE FLAGS] ${debugMessage} (${cached.flags.length} flags)`))
+        this.logMsgIfDebug(() => console.debug(`[FEATURE FLAGS] ${debugMessage} (${this.featureFlags.length} flags)`))
         this.onLoad?.(this.featureFlags.length)
         // Warn only about flags this instance actually evaluates locally; context-filtered flags
         // are absent from the kept set and never take the server-fallback path.
