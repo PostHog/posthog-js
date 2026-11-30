@@ -159,7 +159,7 @@ describe('event property order', () => {
   it('records session activity when a registered $session_id wins', () => {
     const client = newPostHog()
     const sessionId = client.getSessionId()
-    const lastActivity = Date.now() - 1000
+    const lastActivity = Date.now() - 10_000
     client.setPersistedProperty(PostHogPersistedProperty.SessionLastTimestamp, lastActivity)
     client.register({ $session_id: 'registered-session' })
 

@@ -800,10 +800,12 @@ export class Mirror implements IMirror<Node> {
         this.removeNodeFromMap(shadowRootEl as unknown as Node);
       }
 
-      if (n.nodeName === 'IFRAME' && (n as HTMLIFrameElement).contentDocument) {
-        this.removeNodeFromMap(
-          (n as HTMLIFrameElement).contentDocument as unknown as Node,
-        );
+      const iframeDoc =
+        n.nodeName === 'IFRAME'
+          ? dom.iframeDocument(n as HTMLIFrameElement)
+          : null;
+      if (iframeDoc) {
+        this.removeNodeFromMap(iframeDoc as unknown as Node);
       }
     }
   }

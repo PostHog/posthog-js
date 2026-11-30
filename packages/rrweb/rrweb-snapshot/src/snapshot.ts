@@ -1309,7 +1309,7 @@ function serializeElementNode(
   }
   // iframe
   if (tagName === 'iframe' && !keepIframeSrcFn(attributes.src as string)) {
-    if (!(n as HTMLIFrameElement).contentDocument) {
+    if (!dom.iframeDocument(n as HTMLIFrameElement)) {
       // we can't record it directly as we can't see into it
       // preserve the src attribute so a decision can be taken at replay time
       attributes.rr_src = attributes.src;
@@ -1758,7 +1758,7 @@ export function serializeNodeWithId(
         // The iframe may have become blocked since this listener was added.
         if (isBlockedIncludingAncestors(n as Element, blockClass, blockSelector))
           return;
-        const iframeDoc = (n as HTMLIFrameElement).contentDocument;
+        const iframeDoc = dom.iframeDocument(n as HTMLIFrameElement);
         if (iframeDoc && onIframeLoad) {
           const serializedIframeNode = serializeNodeWithId(iframeDoc, {
             doc: iframeDoc,

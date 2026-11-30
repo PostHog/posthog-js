@@ -53,7 +53,7 @@ import {
   createEventsMemoryStorage,
   createLogsMemoryStorage,
   createAiStorage,
-  aiEventKeyPrefix,
+  AI_EVENT_FILE_SUFFIX,
   createAiMemoryStorage,
 } from './storage'
 import {
@@ -733,11 +733,11 @@ export class PostHog extends PostHogCoreBase {
       // AI events can be megabytes, so they are stored only in Expo's cache directory, outside the
       // app's backups. Custom storage and AsyncStorage (whose Android rows and database are
       // size-limited) keep them in memory. A disabled client leaves stored AI events for a later enabled launch.
-      const aiEventStorage = this.isDisabled || options?.customStorage ? undefined : buildAiEventStorage()
+      const aiEventStorage =
+        this.isDisabled || options?.customStorage ? undefined : buildAiEventStorage(this.projectToken)
       if (aiEventStorage) {
-        const projectToken = this.projectToken
-        this._aiStorage = createAiStorage(aiEventStorage, projectToken)
-        this._aiEventFiles = { storage: aiEventStorage, prefix: aiEventKeyPrefix(projectToken) }
+        this._aiStorage = createAiStorage(aiEventStorage)
+        this._aiEventFiles = { storage: aiEventStorage, suffix: AI_EVENT_FILE_SUFFIX }
       } else {
         this._aiStorage = createAiMemoryStorage()
       }

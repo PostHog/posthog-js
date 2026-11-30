@@ -36,7 +36,7 @@ describe('CaptureAiLane', () => {
         },
         keys: async () => Object.keys(files),
       },
-      prefix: 'event-',
+      suffix: '.event',
     }
     const lane = new CaptureAiLane(
       storage as any,
@@ -70,7 +70,8 @@ describe('CaptureAiLane', () => {
     loaded()
     await wait
 
-    expect(values[PostHogPersistedProperty.AiQueue]).toEqual([expect.objectContaining({ uuid, file: 0 })])
-    expect(JSON.parse(files['event-0']).uuid).toBe(uuid)
+    const [stored] = values[PostHogPersistedProperty.AiQueue]
+    expect(stored.uuid).toBe(uuid)
+    expect(JSON.parse(files[`${stored.file}.event`]).uuid).toBe(uuid)
   })
 })
