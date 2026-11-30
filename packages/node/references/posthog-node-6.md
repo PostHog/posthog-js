@@ -2585,7 +2585,7 @@ periodically. Configure via the `metrics` client option.
 The `posthog.push` API: sends transactional push notifications from PostHog push templates, and
 reads what happened to a sent one.
 
-Needs `secretKey`, a project secret API key with the `transactional_push:write` scope. Sends go
+Needs `secretKey`, a project secret API key with the `hog_flow:write` scope. Sends go
 where `emails` sends go, `appHost` or the PostHog Cloud app host of `host`, and use
 `emailRequestTimeoutMs` and `emailRequestMaxRetries`. `send` and `get` resolve to `{ data, error }`
 and do not reject. A disabled client sends nothing and returns the error `client_disabled`. After
@@ -2613,7 +2613,7 @@ if (error) {
 #### Description
 
 The `posthog.push` API: sends transactional push notifications from PostHog push templates.
-Needs `secretKey`, a project secret API key with the `transactional_push:write` scope.
+Needs `secretKey`, a project secret API key with the `hog_flow:write` scope.
 
 ### `PostHog.getContext`
 
@@ -4234,7 +4234,7 @@ The slice of a Hono `Context` the middleware uses, so `hono` is not a dependency
 | ------ | ------ | ------ | ------ |
 | <a id="property-emails"></a> `emails` | `readonly` | `Emails` | **Description** The `posthog.emails` API: sends transactional email from PostHog email templates. Needs `secretKey`, a project secret API key with the `transactional_email:write` scope. |
 | <a id="property-metrics"></a> `metrics` | `readonly` | `Metrics` | **Description** The `posthog.metrics` API: a statsd-style pre-aggregating metrics client (count, gauge, histogram) — alpha. Samples are folded into per-series aggregates in memory and flushed periodically. Configure via the `metrics` client option. |
-| <a id="property-push"></a> `push` | `readonly` | `Push` | **Description** The `posthog.push` API: sends transactional push notifications from PostHog push templates. Needs `secretKey`, a project secret API key with the `transactional_push:write` scope. |
+| <a id="property-push"></a> `push` | `readonly` | `Push` | **Description** The `posthog.push` API: sends transactional push notifications from PostHog push templates. Needs `secretKey`, a project secret API key with the `hog_flow:write` scope. |
 
 #### Methods
 

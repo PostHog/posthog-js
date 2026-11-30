@@ -1199,7 +1199,7 @@ export interface IPostHog {
 
   /**
    * @description The `posthog.push` API: sends transactional push notifications from PostHog push templates.
-   * Needs `secretKey`, a project secret API key with the `transactional_push:write` scope.
+   * Needs `secretKey`, a project secret API key with the `hog_flow:write` scope.
    */
   readonly push: Push
 

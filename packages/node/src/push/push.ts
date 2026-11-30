@@ -37,7 +37,7 @@ export class PushSender implements Push {
         sends: 'push notifications',
         nothingDone: 'no push notification was sent',
         missingSecretKey:
-          'Sending push notifications needs secretKey, a project secret API key with the transactional_push:write scope.',
+          'Sending push notifications needs secretKey, a project secret API key with the hog_flow:write scope.',
         read: ({ message_id: id, replayed }) => (isText(id) ? { id, replayed: replayed === true } : undefined),
         unreadable: 'PostHog answered without a message ID.',
         unexpected: 'Sending the push notification failed unexpectedly.',
@@ -61,7 +61,7 @@ export class PushSender implements Push {
       sends: 'push notifications',
       nothingDone: 'no push notification status was read',
       missingSecretKey:
-        'Reading a push notification status needs secretKey, a project secret API key with the transactional_push:read or transactional_push:write scope.',
+        'Reading a push notification status needs secretKey, a project secret API key with the hog_flow:read or hog_flow:write scope.',
       read: ({ id: messageId, status, created_at: createdAt, reason }) =>
         isText(messageId) && isText(status) && isText(createdAt)
           ? { id: messageId, status, createdAt, reason: isText(reason) ? reason : null }
