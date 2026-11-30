@@ -1,3 +1,4 @@
+import { isFunction } from '@posthog/core'
 import { NextResponse } from 'next/server.js'
 import type { NextRequest } from 'next/server.js'
 import { getPostHogCookieName, readPostHogCookie, serializePostHogCookie, isOptedOut } from '../shared/cookie.js'
@@ -5,17 +6,24 @@ import { generateAnonymousId } from '../shared/identity.js'
 import {
     getProjectTokenOption,
     isUsableClientProjectToken,
-    resolveHostOrDefault,
+    normalizeConfigValue,
+    resolveHost,
     resolveProjectToken,
     type ProjectTokenOptions,
 } from '../shared/config.js'
-import { COOKIE_MAX_AGE_SECONDS, DEFAULT_INGEST_PATH } from '../shared/constants.js'
+import { COOKIE_MAX_AGE_SECONDS, DEFAULT_API_HOST, DEFAULT_INGEST_PATH } from '../shared/constants.js'
 
 export interface PostHogProxyOptions {
     /** Path prefix to intercept. Default: '/ingest'. */
     pathPrefix?: string
     /** PostHog ingest host to rewrite to. Default: 'https://us.i.posthog.com' */
     host?: string
+    /**
+     * PostHog static assets host for `/static/*` and `/array/*` requests.
+     * Derived automatically for PostHog Cloud hosts (e.g. `us.i.posthog.com` -> `us-assets.i.posthog.com`).
+     * Defaults to `host` for self-hosted or custom hosts.
+     */
+    assetsHost?: string
 }
 
 /**
@@ -82,7 +90,89 @@ export interface PostHogMiddlewareOptions extends ProjectTokenOptions {
 
 interface ResolvedRewriteConfig {
     pathPrefix: string
-    host: string
+    apiTarget: URL | null
+    assetsTarget: URL | null
+}
+
+const ALLOWED_PROXY_METHODS = new Set(['GET', 'POST', 'OPTIONS', 'HEAD'])
+
+const POSTHOG_CLOUD_ASSETS_HOSTS: Record<string, string> = {
+    'us.i.posthog.com': 'us-assets.i.posthog.com',
+    'eu.i.posthog.com': 'eu-assets.i.posthog.com',
+    'app.posthog.com': 'us-assets.i.posthog.com',
+    'us.posthog.com': 'us-assets.i.posthog.com',
+    'eu.posthog.com': 'eu-assets.i.posthog.com',
+}
+
+const ALLOWED_PROXY_REQUEST_HEADERS = new Set([
+    'accept',
+    'accept-encoding',
+    'accept-language',
+    'cache-control',
+    'cf-connecting-ip',
+    'content-encoding',
+    'content-length',
+    'content-type',
+    'dnt',
+    'fastly-client-ip',
+    'fly-client-ip',
+    'forwarded',
+    'if-modified-since',
+    'if-none-match',
+    'origin',
+    'referer',
+    'sec-gpc',
+    'true-client-ip',
+    'user-agent',
+    'x-forwarded-for',
+    'x-real-ip',
+    'x-vercel-forwarded-for',
+])
+
+const POSTHOG_AUTH_HEADER_REGEX = /^Bearer ph[csx]_/
+
+function parseProxyTargetUrl(rawHost: string): URL | null {
+    try {
+        // oxlint-disable-next-line compat/compat
+        const parsed = new URL(rawHost)
+        if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
+            return null
+        }
+        return parsed
+    } catch {
+        return null
+    }
+}
+
+function deriveAssetsTarget(apiTarget: URL, explicitAssetsHost?: string): URL {
+    const normalizedAssetsHost = normalizeConfigValue(explicitAssetsHost)
+    if (normalizedAssetsHost) {
+        const parsed = parseProxyTargetUrl(normalizedAssetsHost)
+        if (parsed) {
+            return parsed
+        }
+        // oxlint-disable-next-line no-console
+        console.warn('[PostHog Next.js] Invalid proxy.assetsHost — falling back to derived assets host')
+    }
+
+    const cloudAssetsHost = POSTHOG_CLOUD_ASSETS_HOSTS[apiTarget.hostname.toLowerCase()]
+    if (cloudAssetsHost) {
+        const derived = new URL(apiTarget.toString())
+        derived.hostname = cloudAssetsHost
+        return derived
+    }
+
+    return apiTarget
+}
+
+function normalizePathPrefix(rawPrefix?: string): string {
+    const normalized = normalizeConfigValue(rawPrefix)
+    if (!normalized) {
+        return DEFAULT_INGEST_PATH
+    }
+    const withLeadingSlash = normalized.startsWith('/') ? normalized : `/${normalized}`
+    const withoutTrailingSlash = withLeadingSlash.replace(/\/+$/, '')
+    return withoutTrailingSlash || DEFAULT_INGEST_PATH
 }
 
 function resolveProxyConfig(proxy: boolean | PostHogProxyOptions | undefined): ResolvedRewriteConfig | null {
@@ -90,30 +180,128 @@ function resolveProxyConfig(proxy: boolean | PostHogProxyOptions | undefined): R
         return null
     }
     const options = typeof proxy === 'object' ? proxy : {}
-    const prefix = options.pathPrefix ?? DEFAULT_INGEST_PATH
-    return {
-        pathPrefix: prefix.startsWith('/') ? prefix : `/${prefix}`,
-        host: resolveHostOrDefault(options.host),
+    const pathPrefix = normalizePathPrefix(options.pathPrefix)
+
+    const explicitHost = normalizeConfigValue(options.host)
+    let apiTarget: URL | null
+    if (explicitHost) {
+        apiTarget = parseProxyTargetUrl(explicitHost)
+        if (!apiTarget) {
+            // oxlint-disable-next-line no-console
+            console.warn('[PostHog Next.js] Invalid proxy.host — proxy requests will be rejected')
+        }
+    } else {
+        const envHost = resolveHost()
+        if (envHost) {
+            apiTarget = parseProxyTargetUrl(envHost)
+            if (!apiTarget) {
+                // oxlint-disable-next-line no-console
+                console.warn(
+                    '[PostHog Next.js] NEXT_PUBLIC_POSTHOG_HOST is not an absolute http(s) URL — using default PostHog host for proxy'
+                )
+                apiTarget = parseProxyTargetUrl(DEFAULT_API_HOST)
+            }
+        } else {
+            apiTarget = parseProxyTargetUrl(DEFAULT_API_HOST)
+        }
     }
+
+    const assetsTarget = apiTarget ? deriveAssetsTarget(apiTarget, options.assetsHost) : null
+    return { pathPrefix, apiTarget, assetsTarget }
+}
+
+function isAssetPath(pathname: string): boolean {
+    return (
+        pathname === '/static' ||
+        pathname.startsWith('/static/') ||
+        pathname === '/array' ||
+        pathname.startsWith('/array/')
+    )
+}
+
+function isAllowedProxyHeader(name: string, value: string): boolean {
+    const lower = name.toLowerCase()
+    if (ALLOWED_PROXY_REQUEST_HEADERS.has(lower)) {
+        return true
+    }
+    if (lower.startsWith('posthog-') || lower.startsWith('sec-ch-ua') || lower.startsWith('sec-fetch-')) {
+        return true
+    }
+    if (lower === 'authorization') {
+        return POSTHOG_AUTH_HEADER_REGEX.test(value)
+    }
+    return false
+}
+
+function buildSanitizedProxyHeaders(request: NextRequest, target: URL): Headers {
+    const sanitized = new Headers()
+    const rawHeaders = request.headers
+    if (rawHeaders && isFunction(rawHeaders.forEach)) {
+        rawHeaders.forEach((value, name) => {
+            if (isAllowedProxyHeader(name, value)) {
+                sanitized.set(name, value)
+            }
+        })
+    }
+    sanitized.set('host', target.host)
+    return sanitized
 }
 
 function rewriteToPostHog(request: NextRequest, config: ResolvedRewriteConfig): NextResponse {
-    const pathname = request.nextUrl.pathname.slice(config.pathPrefix.length) || '/'
-    // oxlint-disable-next-line compat/compat
-    const url = new URL(pathname, config.host)
-    // oxlint-disable-next-line compat/compat
-    const hostOrigin = new URL('/', config.host).origin
+    if (request.method && !ALLOWED_PROXY_METHODS.has(request.method.toUpperCase())) {
+        return new NextResponse('Method Not Allowed', { status: 405 })
+    }
 
-    if (url.origin !== hostOrigin) {
+    if (!config.apiTarget) {
+        return new NextResponse('Invalid rewrite destination', { status: 400 })
+    }
+
+    const prefixSliceLength = config.pathPrefix === '/' ? 0 : config.pathPrefix.length
+    const pathname = request.nextUrl.pathname.slice(prefixSliceLength) || '/'
+
+    if (pathname.startsWith('//') || pathname.includes('\\')) {
+        return new NextResponse('Invalid rewrite destination', { status: 400 })
+    }
+
+    let normalizedPathname: string
+    try {
+        // oxlint-disable-next-line compat/compat
+        const parsedPath = new URL(pathname, 'https://posthog.invalid')
+        if (parsedPath.origin !== 'https://posthog.invalid' || parsedPath.username || parsedPath.password) {
+            return new NextResponse('Invalid rewrite destination', { status: 400 })
+        }
+        normalizedPathname = parsedPath.pathname
+    } catch {
+        return new NextResponse('Invalid rewrite destination', { status: 400 })
+    }
+
+    const target = isAssetPath(normalizedPathname) ? (config.assetsTarget ?? config.apiTarget) : config.apiTarget
+    const basePath = target.pathname.replace(/\/+$/, '')
+    const joinedPath = `${basePath}${pathname.startsWith('/') ? pathname : `/${pathname}`}`
+
+    let url: URL
+    try {
+        // oxlint-disable-next-line compat/compat
+        url = new URL(joinedPath, target.origin)
+    } catch {
+        return new NextResponse('Invalid rewrite destination', { status: 400 })
+    }
+
+    const escapesBasePath = basePath !== '' && url.pathname !== basePath && !url.pathname.startsWith(`${basePath}/`)
+    if (url.origin !== target.origin || url.username || url.password || escapesBasePath) {
         return new NextResponse('Invalid rewrite destination', { status: 400 })
     }
 
     url.search = request.nextUrl.search
-    return NextResponse.rewrite(url)
+    const headers = buildSanitizedProxyHeaders(request, target)
+    return NextResponse.rewrite(url, { request: { headers } })
 }
 
 function matchesPathPrefix(pathname: string, pathPrefix: string): boolean {
-    return pathname === pathPrefix || pathname.startsWith(pathPrefix.endsWith('/') ? pathPrefix : `${pathPrefix}/`)
+    if (pathPrefix === '/') {
+        return pathname.startsWith('/')
+    }
+    return pathname === pathPrefix || pathname.startsWith(`${pathPrefix}/`)
 }
 
 /**
@@ -169,7 +357,7 @@ export function postHogMiddleware(config: PostHogMiddlewareOptions = {}) {
         })
 
         if (optedOut) {
-            if (state) {
+            if (state || request.cookies.get(cookieName)) {
                 response.cookies.delete(cookieName)
             }
             return response
