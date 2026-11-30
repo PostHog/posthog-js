@@ -7,7 +7,7 @@ beforeEach(async () => {
   ;({ resolveOptionalPlugin } = await import('../src/optional/OptionalPlugin'))
 })
 
-const PRIMARY = { __plugin: 'primary' }
+const PRIMARY = { __plugin: 'primary', setAppLanguage: () => {}, gzip: () => {} }
 
 type LoadedOptionalPlugin = {
   plugin: unknown
@@ -71,11 +71,26 @@ describe('OptionalPlugin loader', () => {
     warn.mockRestore()
   })
 
-  it('keeps a plugin whose version cannot be read', () => {
+  it('keeps a plugin whose version cannot be read when it has the 3.0 methods', () => {
     const loaded = loadOptionalPlugin('ios', { primaryMetadataAvailable: false })
 
     expect(loaded.plugin).toBe(PRIMARY)
     expect(loaded.version).toBeUndefined()
+  })
+
+  it('ignores a plugin whose version cannot be read and that lacks the 3.0 methods', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const loaders: OptionalPluginLoaders = {
+      loadPrimary: () => ({ __plugin: 'old' }) as unknown as ReturnType<OptionalPluginLoaders['loadPrimary']>,
+      loadPrimaryVersion: () => {
+        throw new Error('not exported')
+      },
+    }
+
+    expect(resolveOptionalPlugin('ios', loaders)).toEqual({ plugin: undefined, version: undefined })
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0][0]).toContain('older than 3.0')
+    warn.mockRestore()
   })
 
   it.each(['ios', 'android', 'macos'])('loads no plugin on %s when the plugin is not installed', (os) => {

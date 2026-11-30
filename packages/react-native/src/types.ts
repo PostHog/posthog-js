@@ -261,11 +261,11 @@ export type PostHogSessionReplayConfig = {
    * Experimental. Multiplier for the physical width and height of screenshots, clamped to 0.1–1.0.
    * For example, 0.5 captures half the width and height, or one quarter of the pixels.
    * The logical replay viewport is unchanged. Non-finite values use the native default.
-   * Android only. Requires `@posthog/react-native-plugin` 2.8.0 or later.
+   * Android only. Requires `@posthog/react-native-plugin`.
    * Does not enable session replay or change compression quality or color mode.
    *
    * @experimental
-   * @default undefined, which uses the native default: one pixel per dp with posthog-android 3.74.0 or later, native resolution with older versions.
+   * @default undefined, which uses the native default of one pixel per dp.
    */
   screenshotScale?: number
   /**
@@ -273,7 +273,7 @@ export type PostHogSessionReplayConfig = {
    * Higher values generally retain more detail and produce larger payloads.
    * Compression is lossy, except at quality 100 on Android 10, which uses lossless WebP.
    * Non-finite values use the native default. Does not change screenshot resolution.
-   * Android only. Requires `@posthog/react-native-plugin` 2.8.0 or later.
+   * Android only. Requires `@posthog/react-native-plugin`.
    *
    * @experimental
    * @default 30
@@ -283,7 +283,7 @@ export type PostHogSessionReplayConfig = {
    * Experimental. Screenshot bitmap pixel format. ARGB_8888 preserves transparency and color precision.
    * RGB_565 uses half the bitmap memory but reduces color precision and removes alpha,
    * making transparent window regions appear black. Unsupported devices fall back to ARGB_8888.
-   * Android only. Requires `@posthog/react-native-plugin` 2.8.0 or later.
+   * Android only. Requires `@posthog/react-native-plugin`.
    *
    * @experimental
    * @default 'ARGB_8888'
@@ -299,7 +299,7 @@ export type PostHogSessionReplayConfig = {
    *   Recording keeps roughly 25 to 30 MB more memory resident on average.
    *   Falls back to `'standard'` when a capture can't be made this way.
    *
-   * iOS only. Requires `@posthog/react-native-plugin` 3.0.0 or later; older plugins capture with `'standard'`.
+   * iOS only. Requires `@posthog/react-native-plugin`.
    *
    * @default 'standard'
    */
