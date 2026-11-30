@@ -280,6 +280,17 @@ jobs:
               nm -g "$binary"
             fi
           done | grep '_OBJC_CLASS_.*PosthogReactNativePlugin'
+
+      - name: Verify the plugin was compiled as a TurboModule
+        run: |
+          app="ios/build/DerivedData/Build/Products/Debug-iphonesimulator/PosthogReactNativeSpmExample.app"
+          for binary in \
+            "$app/PosthogReactNativeSpmExample" \
+            "$app/PosthogReactNativeSpmExample.debug.dylib"; do
+            if [ -f "$binary" ]; then
+              nm "$binary"
+            fi
+          done | grep -F '[PosthogReactNativePlugin(TurboModule) getTurboModule:]'
         working-directory: ${{ env.SPM_EXAMPLE_DIR }}
 
       - name: Build Release with SwiftPM
