@@ -2880,6 +2880,10 @@ posthog.init('<ph_project_token>', { before_send: sampleBySessionId(0.25) })
 
 > `const` **DEFAULT\_PRODUCT\_TOUR\_APPEARANCE**: `Required`\<`ProductTourAppearance`\>
 
+#### Deprecated
+
+Product tours has been removed.
+
 ### `ProductTourEventName`
 
 > `const` **ProductTourEventName**: `object`
@@ -2897,6 +2901,10 @@ posthog.init('<ph_project_token>', { before_send: sampleBySessionId(0.25) })
 | <a id="property-step_completed"></a> `STEP_COMPLETED` | `"product tour step completed"` | `'product tour step completed'` |
 | <a id="property-step_selector_failed"></a> `STEP_SELECTOR_FAILED` | `"product tour step selector failed"` | `'product tour step selector failed'` |
 | <a id="property-step_shown"></a> `STEP_SHOWN` | `"product tour step shown"` | `'product tour step shown'` |
+
+#### Deprecated
+
+Product tours has been removed.
 
 ### `ProductTourEventProperties`
 
@@ -2936,6 +2944,10 @@ posthog.init('<ph_project_token>', { before_send: sampleBySessionId(0.25) })
 | <a id="property-tour_wait_duration_ms"></a> `TOUR_WAIT_DURATION_MS` | `"$product_tour_wait_duration_ms"` | `'$product_tour_wait_duration_ms'` |
 | <a id="property-tour_waited_for_element"></a> `TOUR_WAITED_FOR_ELEMENT` | `"$product_tour_waited_for_element"` | `'$product_tour_waited_for_element'` |
 | <a id="property-use_manual_selector"></a> `USE_MANUAL_SELECTOR` | `"$use_manual_selector"` | `'$use_manual_selector'` |
+
+#### Deprecated
+
+Product tours has been removed.
 
 ### `severityLevels`
 
@@ -4166,12 +4178,16 @@ Options accepted by `posthog.metrics.histogram`.
 
 ### `InferredSelector`
 
+Product tours has been removed.
+
+#### Properties
+
 | Property | Type |
 | ------ | ------ |
-| <a id="property-autodata"></a> `autoData` | `string` |
-| <a id="property-excludetext"></a> `excludeText?` | `boolean` |
-| <a id="property-precision"></a> `precision?` | `number` |
-| <a id="property-text-1"></a> `text` | `string` \| `null` |
+| <a id="property-autodata"></a> ~~`autoData`~~ | `string` |
+| <a id="property-excludetext"></a> ~~`excludeText?`~~ | `boolean` |
+| <a id="property-precision"></a> ~~`precision?`~~ | `number` |
+| <a id="property-text-3"></a> ~~`text`~~ | `string` \| `null` |
 
 ### `InitiatorType`
 
@@ -4191,13 +4207,17 @@ Options for isFeatureEnabled.
 
 ### `JSONContent`
 
+Product tours has been removed.
+
+#### Properties
+
 | Property | Type |
 | ------ | ------ |
-| <a id="property-attrs"></a> `attrs?` | `Record`\<`string`, `any`\> |
-| <a id="property-content"></a> `content?` | `JSONContent`[] |
-| <a id="property-marks"></a> `marks?` | `object`[] |
-| <a id="property-text-3"></a> `text?` | `string` |
-| <a id="property-type-4"></a> `type?` | `string` |
+| <a id="property-attrs"></a> ~~`attrs?`~~ | `Record`\<`string`, `any`\> |
+| <a id="property-content"></a> ~~`content?`~~ | `JSONContent`[] |
+| <a id="property-marks"></a> ~~`marks?`~~ | `object`[] |
+| <a id="property-text-4"></a> ~~`text?`~~ | `string` |
+| <a id="property-type-4"></a> ~~`type?`~~ | `string` |
 
 ### `JsonRecord`
 
@@ -4648,7 +4668,7 @@ Mask input options for session recording
 | <a id="property-search-1"></a> `search?` | `boolean` |
 | <a id="property-select"></a> `select?` | `boolean` |
 | <a id="property-tel"></a> `tel?` | `boolean` |
-| <a id="property-text-4"></a> `text?` | `boolean` |
+| <a id="property-text-5"></a> `text?` | `boolean` |
 | <a id="property-textarea"></a> `textarea?` | `boolean` |
 | <a id="property-time"></a> `time?` | `boolean` |
 | <a id="property-url-1"></a> `url?` | `boolean` |
@@ -4957,7 +4977,7 @@ A sampled measurement linked to the span it was recorded in. IDs are lowercase h
 | Property | Type |
 | ------ | ------ |
 | <a id="property-number-1"></a> `number` | `number` |
-| <a id="property-text-5"></a> `text` | `OtlpSeverityText` |
+| <a id="property-text-6"></a> `text` | `OtlpSeverityText` |
 
 ### `OtlpSeverityText`
 
@@ -6226,7 +6246,7 @@ https://posthog.com/docs/libraries/js#config
 | <a id="property-disable_cookie"></a> ~~`disable_cookie?`~~ | `boolean` | **Deprecated** - use `disable_persistence` instead |
 | <a id="property-disable_external_dependency_loading"></a> `disable_external_dependency_loading` | `boolean` | Determines whether PostHog should disable any external dependency loading. This will prevent PostHog from requesting any external scripts such as those needed for Session Replay, Surveys or Site Apps. **Default** `false` |
 | <a id="property-disable_persistence"></a> `disable_persistence` | `boolean` | Determines whether PostHog should disable persistence. If set to `true`, the library will not save any data to the browser. It will also delete any data previously saved to the browser. **Default** `false` |
-| <a id="property-disable_product_tours"></a> `disable_product_tours` | `boolean` | Determines whether PostHog should disable all product tours functionality. **Default** `false` |
+| <a id="property-disable_product_tours"></a> ~~`disable_product_tours`~~ | `boolean` | **Deprecated** Product tours has been removed. This option has no effect. **Default** `false` |
 | <a id="property-disable_scroll_properties"></a> `disable_scroll_properties?` | `boolean` | Determines whether to disable scroll properties. These allow you to keep track of how far down someone scrolled in your website. **Default** `false` |
 | <a id="property-disable_session_recording"></a> `disable_session_recording` | `boolean` | Determines whether PostHog should disable session recording. Recording starts only when this option and the project setting both allow it. **Default** `false` |
 | <a id="property-disable_surveys"></a> `disable_surveys` | `boolean` | Determines whether PostHog should disable all surveys functionality. **Default** `false` |
@@ -6246,7 +6266,7 @@ https://posthog.com/docs/libraries/js#config
 | `fetch_options.next_options?` | `NextOptions` | - |
 | <a id="property-flag_keys"></a> `flag_keys?` | readonly `string`[] | List of feature flag keys to remotely evaluate for this SDK instance. When set, only these flags are evaluated by `/flags`; omitted flags are not remotely evaluated. Dependencies of the requested flags may still be evaluated internally by PostHog. If unset, all eligible flags are evaluated. Examples: ['checkout-redesign', 'new-onboarding'] **Default** `undefined` |
 | <a id="property-flags_api_host"></a> `flags_api_host?` | `string` \| `null` | URL to use for feature flag requests specifically. If not set, feature flag requests will use the URL derived from `api_host`. This is useful when you want to route feature flag requests to a different endpoint than other analytic APIs. **Default** `null` |
-| <a id="property-get_current_url"></a> `get_current_url?` | (`defaultUrl`) => `string` | Overrides the URL used for client-side URL targeting: session replay URL triggers, the session replay URL blocklist, survey URL display conditions, product tour URL conditions, web experiment URL conditions, and autocapture URL allow/ignore lists. These features match against `window.location.href` directly, which does not reflect any `$current_url` you rewrite in `before_send`. In environments where the browser URL is not meaningful for targeting — e.g. Electron/desktop apps served from a generated host — return the logical URL you want these features to match against. This does not change the `$current_url` property captured on events (use `before_send` for that). **Default** undefined (uses `window.location.href`) |
+| <a id="property-get_current_url"></a> `get_current_url?` | (`defaultUrl`) => `string` | Overrides the URL used for client-side URL targeting: session replay URL triggers, the session replay URL blocklist, survey URL display conditions, web experiment URL conditions, and autocapture URL allow/ignore lists. These features match against `window.location.href` directly, which does not reflect any `$current_url` you rewrite in `before_send`. In environments where the browser URL is not meaningful for targeting — e.g. Electron/desktop apps served from a generated host — return the logical URL you want these features to match against. This does not change the `$current_url` property captured on events (use `before_send` for that). **Default** undefined (uses `window.location.href`) |
 | <a id="property-get_device_id"></a> `get_device_id` | (`uuid`) => `string` | Function to get the device ID. This doesn't usually need to be set, but can be useful if you want to use a custom device ID. **Default** `(uuid) => uuid` |
 | <a id="property-identity_claims"></a> `identity_claims?` | `Record`\<`string`, \{ `hash`: `string`; `value`: `string`; \}\> | Additional server-signed identity claims. Claims are forwarded to products such as conversations only when `identity_distinct_id` and `identity_hash` are also present. Claim verification and consumption happen server-side. |
 | <a id="property-identity_distinct_id"></a> `identity_distinct_id?` | `string` | Verified distinct_id for HMAC-based identity verification. When both `identity_distinct_id` and `identity_hash` are provided, products like conversations use server-verified identity instead of anonymous session identifiers. Can be set at init time or later via `posthog.setIdentity()`. **Example** `posthog.init('phc_...', { identity_distinct_id: 'user_123', identity_hash: 'a1b2c3d4e5f6...', })` |
@@ -6271,7 +6291,7 @@ https://posthog.com/docs/libraries/js#config
 | <a id="property-opt_out_capturing_persistence_type"></a> `opt_out_capturing_persistence_type` | `"localStorage"` \| `"cookie"` | Determines where we'll save the information about whether users are opted out of capturing. **Default** `'localStorage'` |
 | <a id="property-opt_out_persistence_by_default"></a> `opt_out_persistence_by_default?` | `boolean` | Determines if users should be opted out of browser data storage by this PostHog instance by default, requiring additional logic to opt them into capturing by calling `posthog.opt_in_capturing()`. **Default** `false` |
 | <a id="property-opt_out_useragent_filter"></a> `opt_out_useragent_filter` | `boolean` | Determines if users should be opted out of user agent filtering such as googlebot or other bots. If this is set to `true`, PostHog will set `$browser_type` to either `bot` or `browser` for all events, but will process all events as if they were from a browser. When the filter drops events, a one-time warning is written to the console (even without debug mode). The filter applies to events only; logs sent with `captureLog` bypass it. Set this to `true` behind a test flag for end-to-end tests (Playwright, Puppeteer). **Default** `false` |
-| <a id="property-override_display_language"></a> `override_display_language?` | `string` \| `null` | Display language override for Product Tours. Must be a valid BCP 47 language code. In the future this will be used for Surveys and other products that deliver in-app experiences to end-users. |
+| <a id="property-override_display_language"></a> `override_display_language?` | `string` \| `null` | Display language override for surveys. Must be a valid BCP 47 language code. |
 | <a id="property-persistence"></a> `persistence` | `"localStorage"` \| `"cookie"` \| `"memory"` \| `"localStorage+cookie"` \| `"sessionStorage"` | Determines how PostHog stores information about the user. See [persistence](https://posthog.com/docs/libraries/js#persistence) for details. PostHog stores the distinct ID, session ID, device ID, feature flags, super properties, and some config in the browser. - `'localStorage+cookie'` stores essential state, such as the distinct ID, device ID and session ID, in a cookie, and other data in `localStorage`. `cookie_persisted_properties` adds custom properties to the cookie. - `'cookie'` stores everything in a cookie. Cookies hold about 4KB, so many feature flags can cause `431 Request Header Fields Too Large` errors. - `'localStorage'` stores everything in `localStorage`. - `'sessionStorage'` stores everything in `sessionStorage`. - `'memory'` stores everything in page memory, so it lasts for one pageview. Call `set_config` to change the mode after `init`, for example when a user accepts cookies. **Default** `'localStorage+cookie'` |
 | <a id="property-persistence_name"></a> `persistence_name` | `string` | The name for the super properties persistent store **Default** `''` |
 | <a id="property-persistence_save_debounce_ms"></a> `persistence_save_debounce_ms?` | `number` | Coalesce rapid `Persistence.save()` calls into a single write. Set to a positive number (milliseconds) to debounce writes to localStorage / cookie by that window. The in-memory `props` object is always updated synchronously so within-tab reads see the latest values immediately. Cross-tab `storage` events (which carry the full persistence value as a payload) are reduced proportionally to the debounce window. Pending writes are flushed on `beforeunload` and `pagehide` so no state is lost on tab close. The cross-tab visibility delay is bounded by the configured window. Defaults to `0` (no debouncing, write synchronously) for backwards compatibility. On pages that capture many events per second, `250` is a reasonable starting point to reduce localStorage write pressure and cross-tab IPC traffic. The `2026-05-30` config default opts into `250` automatically. **Default** `0` |
@@ -7793,59 +7813,73 @@ are unset so flags re-evaluate without the removed values.
 
 ### `ProductTour`
 
+Product tours has been removed.
+
+#### Properties
+
 | Property | Type |
 | ------ | ------ |
-| <a id="property-appearance"></a> `appearance?` | `ProductTourAppearance` |
-| <a id="property-auto_launch"></a> `auto_launch?` | `boolean` |
-| <a id="property-conditions"></a> `conditions?` | `ProductTourConditions` |
-| <a id="property-current_iteration"></a> `current_iteration?` | `number` |
-| <a id="property-description-4"></a> `description?` | `string` |
-| <a id="property-disable_image_preload"></a> `disable_image_preload?` | `boolean` |
-| <a id="property-display_frequency"></a> `display_frequency?` | `ProductTourDisplayFrequency` |
-| <a id="property-end_date"></a> `end_date` | `string` \| `null` |
-| <a id="property-id-4"></a> `id` | `string` |
-| <a id="property-internal_targeting_flag_key"></a> `internal_targeting_flag_key?` | `string` |
-| <a id="property-linked_flag_key"></a> `linked_flag_key?` | `string` |
-| <a id="property-name-4"></a> `name` | `string` |
-| <a id="property-start_date"></a> `start_date` | `string` \| `null` |
-| <a id="property-steps"></a> `steps` | `ProductTourStep`[] |
-| <a id="property-tour_type"></a> `tour_type` | `ProductTourType` |
+| <a id="property-appearance"></a> ~~`appearance?`~~ | `ProductTourAppearance` |
+| <a id="property-auto_launch"></a> ~~`auto_launch?`~~ | `boolean` |
+| <a id="property-conditions"></a> ~~`conditions?`~~ | `ProductTourConditions` |
+| <a id="property-current_iteration"></a> ~~`current_iteration?`~~ | `number` |
+| <a id="property-description-4"></a> ~~`description?`~~ | `string` |
+| <a id="property-disable_image_preload"></a> ~~`disable_image_preload?`~~ | `boolean` |
+| <a id="property-display_frequency"></a> ~~`display_frequency?`~~ | `ProductTourDisplayFrequency` |
+| <a id="property-end_date"></a> ~~`end_date`~~ | `string` \| `null` |
+| <a id="property-id-4"></a> ~~`id`~~ | `string` |
+| <a id="property-internal_targeting_flag_key"></a> ~~`internal_targeting_flag_key?`~~ | `string` |
+| <a id="property-linked_flag_key"></a> ~~`linked_flag_key?`~~ | `string` |
+| <a id="property-name-4"></a> ~~`name`~~ | `string` |
+| <a id="property-start_date"></a> ~~`start_date`~~ | `string` \| `null` |
+| <a id="property-steps"></a> ~~`steps`~~ | `ProductTourStep`[] |
+| <a id="property-tour_type"></a> ~~`tour_type`~~ | `ProductTourType` |
 
 ### `ProductTourAppearance`
 
+Product tours has been removed.
+
+#### Properties
+
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-backgroundcolor"></a> `backgroundColor?` | `string` | - |
-| <a id="property-bordercolor"></a> `borderColor?` | `string` | - |
-| <a id="property-borderradius-1"></a> `borderRadius?` | `number` | - |
-| <a id="property-boxshadow"></a> `boxShadow?` | `string` | - |
-| <a id="property-buttonborderradius"></a> `buttonBorderRadius?` | `number` | - |
-| <a id="property-buttoncolor"></a> `buttonColor?` | `string` | - |
-| <a id="property-dismissonclickoutside"></a> `dismissOnClickOutside?` | `boolean` | defaults to true, auto-set to false for announcements/banners |
-| <a id="property-fontfamily-1"></a> `fontFamily?` | `string` | - |
-| <a id="property-showoverlay"></a> `showOverlay?` | `boolean` | - |
-| <a id="property-textcolor"></a> `textColor?` | `string` | - |
-| <a id="property-whitelabel"></a> `whiteLabel?` | `boolean` | - |
-| <a id="property-zindex"></a> `zIndex?` | `number` | - |
+| <a id="property-backgroundcolor"></a> ~~`backgroundColor?`~~ | `string` | - |
+| <a id="property-bordercolor"></a> ~~`borderColor?`~~ | `string` | - |
+| <a id="property-borderradius-1"></a> ~~`borderRadius?`~~ | `number` | - |
+| <a id="property-boxshadow"></a> ~~`boxShadow?`~~ | `string` | - |
+| <a id="property-buttonborderradius"></a> ~~`buttonBorderRadius?`~~ | `number` | - |
+| <a id="property-buttoncolor"></a> ~~`buttonColor?`~~ | `string` | - |
+| <a id="property-dismissonclickoutside"></a> ~~`dismissOnClickOutside?`~~ | `boolean` | defaults to true, auto-set to false for announcements/banners |
+| <a id="property-fontfamily-1"></a> ~~`fontFamily?`~~ | `string` | - |
+| <a id="property-showoverlay"></a> ~~`showOverlay?`~~ | `boolean` | - |
+| <a id="property-textcolor"></a> ~~`textColor?`~~ | `string` | - |
+| <a id="property-whitelabel"></a> ~~`whiteLabel?`~~ | `boolean` | - |
+| <a id="property-zindex"></a> ~~`zIndex?`~~ | `number` | - |
 
 ### `ProductTourBannerConfig`
 
+Product tours has been removed.
+
+#### Properties
+
 | Property | Type |
 | ------ | ------ |
-| <a id="property-action"></a> `action?` | `object` |
+| <a id="property-action"></a> ~~`action?`~~ | `object` |
 | `action.link?` | `string` |
 | `action.tourId?` | `string` |
 | `action.type` | `"none"` \| `"link"` \| `"trigger_tour"` |
-| <a id="property-animation"></a> `animation?` | `object` |
+| <a id="property-animation"></a> ~~`animation?`~~ | `object` |
 | `animation.duration?` | `number` |
-| <a id="property-behavior"></a> `behavior` | `"sticky"` \| `"static"` \| `"custom"` |
-| <a id="property-selector-2"></a> `selector?` | `string` |
+| <a id="property-behavior"></a> ~~`behavior`~~ | `"sticky"` \| `"static"` \| `"custom"` |
+| <a id="property-selector-2"></a> ~~`selector?`~~ | `string` |
 
 ### `ProductTourButtonAction`
 
 > **ProductTourButtonAction** = `"dismiss"` \| `"link"` \| `"next_step"` \| `"previous_step"` \| `"trigger_tour"`
 
-Button actions available on modal steps
+#### Deprecated
+
+Product tours has been removed.
 
 ### `ProductTourCallback`
 
@@ -7864,130 +7898,192 @@ Button actions available on modal steps
 
 `void`
 
+#### Deprecated
+
+Product tours has been removed.
+
 ### `ProductTourConditions`
 
-| Property | Type |
-| ------ | ------ |
-| <a id="property-actions"></a> `actions?` | \{ `values`: `SurveyActionType`[]; \} \| `null` |
-| <a id="property-autoshowdelayseconds"></a> `autoShowDelaySeconds?` | `number` |
-| <a id="property-cancelevents"></a> `cancelEvents?` | \{ `values`: `SurveyEventWithFilters`[]; \} \| `null` |
-| <a id="property-devicetypes"></a> `deviceTypes?` | `string`[] |
-| <a id="property-events"></a> `events?` | \{ `values`: `SurveyEventWithFilters`[]; \} \| `null` |
-| <a id="property-linkedflagvariant"></a> `linkedFlagVariant?` | `string` |
-| <a id="property-seentourwaitperiod"></a> `seenTourWaitPeriod?` | `ProductTourWaitPeriod` |
-| <a id="property-selector-3"></a> `selector?` | `string` |
-| <a id="property-url-3"></a> `url?` | `string` |
-| <a id="property-urlmatchtype"></a> `urlMatchType?` | `SurveyMatchType` |
-
-### `ProductTourDismissReason`
-
-> **ProductTourDismissReason** = `"user_clicked_skip"` \| `"user_clicked_outside"` \| `"escape_key"` \| `"element_unavailable"` \| `"container_unavailable"`
-
-### `ProductTourDisplayFrequency`
-
-> **ProductTourDisplayFrequency** = `"show_once"` \| `"until_interacted"` \| `"always"`
-
-### `ProductTourEventName`
-
-> **ProductTourEventName** = *typeof* `ProductTourEventName`\[keyof *typeof* `ProductTourEventName`\]
-
-### `ProductTourEventProperties`
-
-> **ProductTourEventProperties** = *typeof* `ProductTourEventProperties`\[keyof *typeof* `ProductTourEventProperties`\]
-
-### `ProductTourRenderReason`
-
-> **ProductTourRenderReason** = `"auto"` \| `"api"` \| `"trigger"` \| `"event"`
-
-### `ProductTourSelectorError`
-
-> **ProductTourSelectorError** = `"not_found"` \| `"multiple_matches"` \| `"not_visible"`
-
-### `ProductTourStep`
-
-| Property | Type | Description |
-| ------ | ------ | ------ |
-| <a id="property-bannerconfig"></a> `bannerConfig?` | `ProductTourBannerConfig` | Banner configuration (only for banner steps) |
-| <a id="property-buttons"></a> `buttons?` | `ProductTourStepButtons` | Button configuration for modal steps |
-| <a id="property-content-2"></a> `content` | `JSONContent` \| `null` | - |
-| <a id="property-contenthtml"></a> `contentHtml?` | `string` | Pre-rendered HTML content from the editor. If present, SDK should use this instead of rendering from JSONContent. |
-| <a id="property-id-5"></a> `id` | `string` | - |
-| <a id="property-inferencedata"></a> `inferenceData?` | `InferredSelector` | Enhanced element data for more reliable lookup at runtime |
-| <a id="property-linkedsurveyid"></a> `linkedSurveyId?` | `string` | ID of the auto-created survey for this step (set by backend) |
-| <a id="property-linkedsurveyquestionid"></a> `linkedSurveyQuestionId?` | `string` | ID of the survey question (set by backend, used for event tracking) |
-| <a id="property-maxwidth"></a> `maxWidth?` | `number` | Maximum tooltip width in pixels (defaults to 320px) |
-| <a id="property-modalposition"></a> `modalPosition?` | `SurveyPosition` | Position for modal/survey steps (defaults to middle_center) |
-| <a id="property-progressiontrigger"></a> `progressionTrigger` | `"button"` \| `"click"` | - |
-| <a id="property-selector-4"></a> `selector?` | `string` | - |
-| <a id="property-survey"></a> `survey?` | `ProductTourSurveyQuestion` | Inline survey question config - if present, this is a survey step |
-| <a id="property-translations-3"></a> `translations?` | `Record`\<`string`, `ProductTourStepTranslation`\> | translation data for this tour step |
-| <a id="property-type-8"></a> `type` | `ProductTourStepType` | - |
-| <a id="property-usemanualselector"></a> `useManualSelector?` | `boolean` | Use CSS selector instead of inference. Defaults to false (use inference). |
-
-### `ProductTourStepButton`
-
-| Property | Type | Description |
-| ------ | ------ | ------ |
-| <a id="property-action-1"></a> `action` | `ProductTourButtonAction` | - |
-| <a id="property-link-1"></a> `link?` | `string` | URL to open when action is 'link' |
-| <a id="property-text-6"></a> `text` | `string` | - |
-| <a id="property-tourid"></a> `tourId?` | `string` | Tour ID to trigger when action is 'trigger_tour' |
-
-### `ProductTourStepButtons`
-
-| Property | Type |
-| ------ | ------ |
-| <a id="property-primary-2"></a> `primary?` | `ProductTourStepButton` |
-| <a id="property-secondary"></a> `secondary?` | `ProductTourStepButton` |
-
-### `ProductTourStepTranslation`
-
-all translatable content for a given tour step
+Product tours has been removed.
 
 #### Properties
 
 | Property | Type |
 | ------ | ------ |
-| <a id="property-buttons-1"></a> `buttons?` | `object` |
+| <a id="property-actions"></a> ~~`actions?`~~ | \{ `values`: `SurveyActionType`[]; \} \| `null` |
+| <a id="property-autoshowdelayseconds"></a> ~~`autoShowDelaySeconds?`~~ | `number` |
+| <a id="property-cancelevents"></a> ~~`cancelEvents?`~~ | \{ `values`: `SurveyEventWithFilters`[]; \} \| `null` |
+| <a id="property-devicetypes"></a> ~~`deviceTypes?`~~ | `string`[] |
+| <a id="property-events"></a> ~~`events?`~~ | \{ `values`: `SurveyEventWithFilters`[]; \} \| `null` |
+| <a id="property-linkedflagvariant"></a> ~~`linkedFlagVariant?`~~ | `string` |
+| <a id="property-seentourwaitperiod"></a> ~~`seenTourWaitPeriod?`~~ | `ProductTourWaitPeriod` |
+| <a id="property-selector-3"></a> ~~`selector?`~~ | `string` |
+| <a id="property-url-3"></a> ~~`url?`~~ | `string` |
+| <a id="property-urlmatchtype"></a> ~~`urlMatchType?`~~ | `SurveyMatchType` |
+
+### `ProductTourDismissReason`
+
+> **ProductTourDismissReason** = `"user_clicked_skip"` \| `"user_clicked_outside"` \| `"escape_key"` \| `"element_unavailable"` \| `"container_unavailable"`
+
+#### Deprecated
+
+Product tours has been removed.
+
+### `ProductTourDisplayFrequency`
+
+> **ProductTourDisplayFrequency** = `"show_once"` \| `"until_interacted"` \| `"always"`
+
+#### Deprecated
+
+Product tours has been removed.
+
+### `ProductTourEventName`
+
+> **ProductTourEventName** = *typeof* `ProductTourEventName`\[keyof *typeof* `ProductTourEventName`\]
+
+#### Deprecated
+
+Product tours has been removed.
+
+### `ProductTourEventProperties`
+
+> **ProductTourEventProperties** = *typeof* `ProductTourEventProperties`\[keyof *typeof* `ProductTourEventProperties`\]
+
+#### Deprecated
+
+Product tours has been removed.
+
+### `ProductTourRenderReason`
+
+> **ProductTourRenderReason** = `"auto"` \| `"api"` \| `"trigger"` \| `"event"`
+
+#### Deprecated
+
+Product tours has been removed.
+
+### `ProductTourSelectorError`
+
+> **ProductTourSelectorError** = `"not_found"` \| `"multiple_matches"` \| `"not_visible"`
+
+#### Deprecated
+
+Product tours has been removed.
+
+### `ProductTourStep`
+
+Product tours has been removed.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-bannerconfig"></a> ~~`bannerConfig?`~~ | `ProductTourBannerConfig` | Banner configuration (only for banner steps) |
+| <a id="property-buttons"></a> ~~`buttons?`~~ | `ProductTourStepButtons` | Button configuration for modal steps |
+| <a id="property-content-2"></a> ~~`content`~~ | `JSONContent` \| `null` | - |
+| <a id="property-contenthtml"></a> ~~`contentHtml?`~~ | `string` | Pre-rendered HTML content from the editor. If present, SDK should use this instead of rendering from JSONContent. |
+| <a id="property-id-5"></a> ~~`id`~~ | `string` | - |
+| <a id="property-inferencedata"></a> ~~`inferenceData?`~~ | `InferredSelector` | Enhanced element data for more reliable lookup at runtime |
+| <a id="property-linkedsurveyid"></a> ~~`linkedSurveyId?`~~ | `string` | ID of the auto-created survey for this step (set by backend) |
+| <a id="property-linkedsurveyquestionid"></a> ~~`linkedSurveyQuestionId?`~~ | `string` | ID of the survey question (set by backend, used for event tracking) |
+| <a id="property-maxwidth"></a> ~~`maxWidth?`~~ | `number` | Maximum tooltip width in pixels (defaults to 320px) |
+| <a id="property-modalposition"></a> ~~`modalPosition?`~~ | `SurveyPosition` | Position for modal/survey steps (defaults to middle_center) |
+| <a id="property-progressiontrigger"></a> ~~`progressionTrigger`~~ | `"button"` \| `"click"` | - |
+| <a id="property-selector-4"></a> ~~`selector?`~~ | `string` | - |
+| <a id="property-survey"></a> ~~`survey?`~~ | `ProductTourSurveyQuestion` | Inline survey question config - if present, this is a survey step |
+| <a id="property-translations-3"></a> ~~`translations?`~~ | `Record`\<`string`, `ProductTourStepTranslation`\> | translation data for this tour step |
+| <a id="property-type-8"></a> ~~`type`~~ | `ProductTourStepType` | - |
+| <a id="property-usemanualselector"></a> ~~`useManualSelector?`~~ | `boolean` | Use CSS selector instead of inference. Defaults to false (use inference). |
+
+### `ProductTourStepButton`
+
+Product tours has been removed.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-action-1"></a> ~~`action`~~ | `ProductTourButtonAction` | - |
+| <a id="property-link-1"></a> ~~`link?`~~ | `string` | URL to open when action is 'link' |
+| <a id="property-text-7"></a> ~~`text`~~ | `string` | - |
+| <a id="property-tourid"></a> ~~`tourId?`~~ | `string` | Tour ID to trigger when action is 'trigger_tour' |
+
+### `ProductTourStepButtons`
+
+Product tours has been removed.
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-primary-2"></a> ~~`primary?`~~ | `ProductTourStepButton` |
+| <a id="property-secondary"></a> ~~`secondary?`~~ | `ProductTourStepButton` |
+
+### `ProductTourStepTranslation`
+
+Product tours has been removed.
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-buttons-1"></a> ~~`buttons?`~~ | `object` |
 | `buttons.primary?` | `Pick`\<`ProductTourStepButton`, `"text"`\> |
 | `buttons.secondary?` | `Pick`\<`ProductTourStepButton`, `"text"`\> |
-| <a id="property-content-3"></a> `content?` | `JSONContent` \| `null` |
-| <a id="property-contenthtml-1"></a> `contentHtml?` | `string` |
-| <a id="property-survey-1"></a> `survey?` | `Pick`\<`ProductTourSurveyQuestion`, `"questionText"` \| `"lowerBoundLabel"` \| `"upperBoundLabel"` \| `"submitButtonText"` \| `"backButtonText"`\> |
+| <a id="property-content-3"></a> ~~`content?`~~ | `JSONContent` \| `null` |
+| <a id="property-contenthtml-1"></a> ~~`contentHtml?`~~ | `string` |
+| <a id="property-survey-1"></a> ~~`survey?`~~ | `Pick`\<`ProductTourSurveyQuestion`, `"questionText"` \| `"lowerBoundLabel"` \| `"upperBoundLabel"` \| `"submitButtonText"` \| `"backButtonText"`\> |
 
 ### `ProductTourStepType`
 
 > **ProductTourStepType** = `"element"` \| `"modal"` \| `"survey"` \| `"banner"`
 
+#### Deprecated
+
+Product tours has been removed.
+
 ### `ProductTourSurveyQuestion`
+
+Product tours has been removed.
+
+#### Properties
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-backbuttontext"></a> `backButtonText?` | `string` | - |
-| <a id="property-display"></a> `display?` | `"number"` \| `"emoji"` | Rating display type - emoji or number |
-| <a id="property-lowerboundlabel"></a> `lowerBoundLabel?` | `string` | Label for low end of rating scale (e.g., "Not likely") |
-| <a id="property-questiontext"></a> `questionText` | `string` | - |
-| <a id="property-scale"></a> `scale?` | `3` \| `5` \| `10` | Rating scale - 3 or 5 for emoji, 5 or 10 for number |
-| <a id="property-submitbuttontext"></a> `submitButtonText?` | `string` | - |
-| <a id="property-type-9"></a> `type` | `ProductTourSurveyQuestionType` | - |
-| <a id="property-upperboundlabel"></a> `upperBoundLabel?` | `string` | Label for high end of rating scale (e.g., "Very likely") |
+| <a id="property-backbuttontext"></a> ~~`backButtonText?`~~ | `string` | - |
+| <a id="property-display"></a> ~~`display?`~~ | `"number"` \| `"emoji"` | Rating display type - emoji or number |
+| <a id="property-lowerboundlabel"></a> ~~`lowerBoundLabel?`~~ | `string` | Label for low end of rating scale (e.g., "Not likely") |
+| <a id="property-questiontext"></a> ~~`questionText`~~ | `string` | - |
+| <a id="property-scale"></a> ~~`scale?`~~ | `3` \| `5` \| `10` | Rating scale - 3 or 5 for emoji, 5 or 10 for number |
+| <a id="property-submitbuttontext"></a> ~~`submitButtonText?`~~ | `string` | - |
+| <a id="property-type-9"></a> ~~`type`~~ | `ProductTourSurveyQuestionType` | - |
+| <a id="property-upperboundlabel"></a> ~~`upperBoundLabel?`~~ | `string` | Label for high end of rating scale (e.g., "Very likely") |
 
 ### `ProductTourSurveyQuestionType`
 
 > **ProductTourSurveyQuestionType** = `"open"` \| `"rating"`
 
+#### Deprecated
+
+Product tours has been removed.
+
 ### `ProductTourType`
 
 > **ProductTourType** = `"tour"` \| `"announcement"` \| `"banner"`
 
-maps to main repo EffectiveProductTourType
+#### Deprecated
+
+Product tours has been removed.
 
 ### `ProductTourWaitPeriod`
 
+Product tours has been removed.
+
+#### Properties
+
 | Property | Type |
 | ------ | ------ |
-| <a id="property-days"></a> `days` | `number` |
-| <a id="property-types"></a> `types` | `ProductTourType`[] |
+| <a id="property-days"></a> ~~`days`~~ | `number` |
+| <a id="property-types"></a> ~~`types`~~ | `ProductTourType`[] |
 
 ### `Properties`
 
@@ -8165,7 +8261,7 @@ the client takes precedence over values from the server.
 | <a id="property-error"></a> `error?` | `unknown` |
 | <a id="property-json"></a> `json?` | `any` |
 | <a id="property-statuscode"></a> `statusCode` | `number` |
-| <a id="property-text-7"></a> `text?` | `string` |
+| <a id="property-text-8"></a> `text?` | `string` |
 
 ### `RequestRestoreLinkPayload`
 
@@ -8636,10 +8732,14 @@ V2 Trigger Group - represents a single trigger group with its own conditions and
 
 ### `ShowTourOptions`
 
+Product tours has been removed.
+
+#### Properties
+
 | Property | Type |
 | ------ | ------ |
-| <a id="property-enablestrictvalidation"></a> `enableStrictValidation?` | `boolean` |
-| <a id="property-reason"></a> `reason?` | `ProductTourRenderReason` |
+| <a id="property-enablestrictvalidation"></a> ~~`enableStrictValidation?`~~ | `boolean` |
+| <a id="property-reason"></a> ~~`reason?`~~ | `ProductTourRenderReason` |
 
 ### `SiteApp`
 
@@ -8904,7 +9004,7 @@ Survey configuration options
 | <a id="property-nth_of_type"></a> `nth_of_type?` | `number` |
 | <a id="property-order"></a> `order?` | `number` |
 | <a id="property-tag_name-1"></a> `tag_name?` | `string` |
-| <a id="property-text-8"></a> `text?` | `string` |
+| <a id="property-text-9"></a> `text?` | `string` |
 
 ### `SurveyEventName`
 
@@ -9117,7 +9217,7 @@ TipTap node representing content in the document tree
 | <a id="property-attrs-2"></a> `attrs?` | `Record`\<`string`, `unknown`\> |
 | <a id="property-content-5"></a> `content?` | `TipTapNode`[] |
 | <a id="property-marks-1"></a> `marks?` | `TipTapMark`[] |
-| <a id="property-text-9"></a> `text?` | `string` |
+| <a id="property-text-10"></a> `text?` | `string` |
 | <a id="property-type-15"></a> `type` | `string` |
 
 ### `ToolbarParams`

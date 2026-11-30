@@ -223,6 +223,7 @@ export type PostHogConfig = Omit<BasePostHogConfig, 'loaded'> & {
         siteApps?: ExtensionConstructor<SiteApps>
         sessionRecording?: ExtensionConstructor<SessionRecording>
         autocapture?: ExtensionConstructor<Autocapture>
+        /** @deprecated Product tours has been removed. */
         productTours?: ExtensionConstructor<PostHogProductTours>
         heatmaps?: ExtensionConstructor<Heatmaps>
         webVitalsAutocapture?: ExtensionConstructor<WebVitalsAutocapture>

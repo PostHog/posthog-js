@@ -47,7 +47,6 @@ import {
     SurveyEventProperties,
     type SurveyRenderReason,
 } from '@posthog/browser-common'
-import { ProductTourEventName, ProductTourEventProperties } from './posthog-product-tours-types'
 import { RateLimiter } from './rate-limiter'
 import { RemoteConfigLoader } from './remote-config'
 import { sendRequest, enableRequestSending } from './request-dispatch'
@@ -516,6 +515,7 @@ export class PostHog implements PostHogInterface {
     exceptionObserver?: ExceptionObserver
     deadClicksAutocapture?: DeadClicksAutocapture
     historyAutocapture?: HistoryAutocapture
+    /** @deprecated Product tours has been removed. Every method is a no-op. */
     productTours?: PostHogProductTours
     webMCP?: WebMCP
 
@@ -2095,16 +2095,6 @@ export class PostHog implements PostHogInterface {
             data.$set = {
                 ...data.$set,
                 [SurveyEventProperties.SURVEY_LAST_SEEN_DATE]: new Date().toISOString(),
-            }
-        }
-
-        if (event_name === ProductTourEventName.SHOWN) {
-            const tourType = properties?.[ProductTourEventProperties.TOUR_TYPE]
-            if (tourType) {
-                data.$set = {
-                    ...data.$set,
-                    [`${ProductTourEventProperties.TOUR_LAST_SEEN_DATE}/${tourType}`]: new Date().toISOString(),
-                }
             }
         }
 

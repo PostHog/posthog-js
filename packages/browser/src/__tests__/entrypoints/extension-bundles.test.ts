@@ -32,7 +32,6 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
             '[Dead Clicks]',
             '[ExceptionAutocapture]',
             '[Heatmaps]',
-            '[Product Tours]',
             '[SiteApps]',
             '[Surveys]',
             '[Toolbar]',
