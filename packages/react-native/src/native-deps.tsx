@@ -174,6 +174,64 @@ export type ExpoFileStorage = PostHogCustomStorage & {
 /** Where a store is written in full before it replaces the store, so a write cut off mid-way leaves the store intact. */
 const TEMP_SUFFIX = '.tmp'
 
+/** The file operations a store replaced whole needs, by file name within its directory. */
+interface WholeFileOps {
+  read(name: string): Promise<string | null>
+  write(name: string, value: string): Promise<void>
+  remove(name: string): Promise<void>
+  move(from: string, to: string): Promise<void>
+}
+
+/** Runs operations on one store file one at a time, so two never share its temporary file; one starts at once when none is pending. */
+type StoreQueue = <T>(name: string, op: () => Promise<T>) => Promise<T>
+
+const createStoreQueue = (): StoreQueue => {
+  const pending = new Map<string, Promise<void>>()
+  return (name, op) => {
+    const previous = pending.get(name)
+    const result = previous ? previous.then(op) : op()
+    const settled = result.then(
+      () => {},
+      () => {}
+    )
+    pending.set(name, settled)
+    void settled.then(() => {
+      if (pending.get(name) === settled) {
+        pending.delete(name)
+      }
+    })
+    return result
+  }
+}
+
+const readWhole = async (ops: WholeFileOps, queue: StoreQueue, name: string): Promise<string | null> => {
+  const stored = await ops.read(name)
+  if (stored !== null) {
+    return stored
+  }
+  // Missing only when the app was killed between deleting the store and moving its replacement in. The replacement
+  // is moved back into place, in the queue so no write is using it, and so the next write can't overwrite the only copy.
+  return queue(name, async () => {
+    const current = await ops.read(name)
+    if (current !== null) {
+      return current
+    }
+    const replacement = await ops.read(name + TEMP_SUFFIX)
+    if (replacement !== null) {
+      await ops.move(name + TEMP_SUFFIX, name).catch(() => {})
+    }
+    return replacement
+  })
+}
+
+const writeWhole = (ops: WholeFileOps, queue: StoreQueue, name: string, value: string): Promise<void> =>
+  queue(name, async () => {
+    await ops.write(name + TEMP_SUFFIX, value)
+    // Deleted first: older expo-file-system versions have no option to move over an existing file.
+    await ops.remove(name)
+    await ops.move(name + TEMP_SUFFIX, name)
+  })
+
 const buildLegacyStorage = (
   filesystem: any,
   directory: ExpoDirectory,
@@ -185,27 +243,29 @@ const buildLegacyStorage = (
     return undefined
   }
   const directoryUri = subdirectory ? `${baseUri}${subdirectory}/` : baseUri
+  const at = (name: string): string => (directoryUri || '') + name
+  const ops: WholeFileOps = {
+    async read(name) {
+      try {
+        return await filesystem.readAsStringAsync(at(name))
+      } catch (e) {
+        return null
+      }
+    },
+    write: (name, value) => filesystem.writeAsStringAsync(at(name), value),
+    remove: (name) => filesystem.deleteAsync(at(name), { idempotent: true }),
+    move: (from, to) => filesystem.moveAsync({ from: at(from), to: at(to) }),
+  }
+  const queue = createStoreQueue()
   return {
     async getItem(key: string) {
-      const read = async (uri: string): Promise<string | null> => {
-        try {
-          return await filesystem.readAsStringAsync(uri)
-        } catch (e) {
-          return null
-        }
-      }
-      const uri = (directoryUri || '') + key
-      // Missing only when the app was killed between deleting the store and moving its replacement in.
-      return (await read(uri)) ?? (replaceWhole ? await read(uri + TEMP_SUFFIX) : null)
+      return replaceWhole ? readWhole(ops, queue, key) : ops.read(key)
     },
 
     async setItem(key: string, value: string) {
-      const uri = (directoryUri || '') + key
+      const uri = at(key)
       if (replaceWhole) {
-        await filesystem.writeAsStringAsync(uri + TEMP_SUFFIX, value)
-        await filesystem.deleteAsync(uri, { idempotent: true })
-        await filesystem.moveAsync({ from: uri + TEMP_SUFFIX, to: uri })
-        return
+        return writeWhole(ops, queue, key, value)
       }
       try {
         await filesystem.writeAsStringAsync(uri, value)
@@ -272,19 +332,33 @@ const buildExpoFileStorage = (
         if (!directoryPath) {
           return undefined
         }
+        const ops: WholeFileOps = {
+          async read(name) {
+            try {
+              // File constructor accepts Directory instances and joins path segments
+              // See https://docs.expo.dev/versions/latest/sdk/filesystem/
+              return await new filesystem.File(directoryPath, name).text()
+            } catch (e) {
+              return null
+            }
+          },
+          write: async (name, value) => {
+            await new filesystem.File(directoryPath, name).write(value)
+          },
+          remove: async (name) => {
+            const file = new filesystem.File(directoryPath, name)
+            if (file.exists) {
+              file.delete()
+            }
+          },
+          move: async (from, to) => {
+            await new filesystem.File(directoryPath, from).move(new filesystem.File(directoryPath, to))
+          },
+        }
+        const queue = createStoreQueue()
         return {
           async getItem(key: string) {
-            const read = async (name: string): Promise<string | null> => {
-              try {
-                // File constructor accepts Directory instances and joins path segments
-                // See https://docs.expo.dev/versions/latest/sdk/filesystem/
-                return await new filesystem.File(directoryPath, name).text()
-              } catch (e) {
-                return null
-              }
-            }
-            // Missing only when the app was killed between deleting the store and moving its replacement in.
-            return (await read(key)) ?? (replaceWhole ? await read(key + TEMP_SUFFIX) : null)
+            return replaceWhole ? readWhole(ops, queue, key) : ops.read(key)
           },
 
           async setItem(key: string, value: string) {
@@ -293,18 +367,10 @@ const buildExpoFileStorage = (
             if (subdirectory && !directoryPath.exists) {
               directoryPath.create({ intermediates: true, idempotent: true })
             }
-            const file = new filesystem.File(directoryPath, key)
-            if (!replaceWhole) {
-              await file.write(value)
-              return
+            if (replaceWhole) {
+              return writeWhole(ops, queue, key, value)
             }
-            const temp = new filesystem.File(directoryPath, key + TEMP_SUFFIX)
-            await temp.write(value)
-            // Deleted first: older expo-file-system versions have no option to move over an existing file.
-            if (file.exists) {
-              file.delete()
-            }
-            await temp.move(file)
+            await ops.write(key, value)
           },
 
           async removeItem(key: string) {

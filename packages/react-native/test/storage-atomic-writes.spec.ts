@@ -16,7 +16,11 @@ const { fs } = vi.hoisted(() => ({
       }
       this.files[path] = content
     },
-    move(from: string, to: string): void {
+    // Lands on a later tick, as a native move does, so moves of one file can interleave.
+    async move(from: string, to: string): Promise<void> {
+      for (let hop = 0; hop < 5; hop++) {
+        await Promise.resolve()
+      }
       if (this.failNextMove) {
         this.failNextMove = false
         throw new Error('killed before the move')
@@ -55,7 +59,7 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => {
       if (destination.exists) {
         throw new Error('destination exists')
       }
-      fs.move(this.path, destination.path)
+      await fs.move(this.path, destination.path)
       this.path = destination.path
     }
   }
@@ -95,7 +99,7 @@ vi.mock('../src/optional/OptionalExpoFileSystemLegacy', () => ({
                   if (to in fs.files) {
                     throw new Error('destination exists')
                   }
-                  fs.move(from, to)
+                  await fs.move(from, to)
                 },
               } as Record<string | symbol, unknown>
             )[key]
@@ -146,6 +150,42 @@ describe.each([
 
     expect(fs.files).toEqual({ 'doc/.posthog-rn.json': '{"distinct_id":"second"}' })
     expect(await storage.getItem('.posthog-rn.json')).toBe('{"distinct_id":"second"}')
+  })
+
+  it('puts the recovered store back in place, so the next write cut off mid-way keeps it', async () => {
+    const storage = buildOptimisticAsyncStorage()!
+    await storage.setItem('.posthog-rn.json', '{"distinct_id":"first"}')
+    fs.failNextMove = true
+    await expect(storage.setItem('.posthog-rn.json', '{"distinct_id":"second"}')).rejects.toThrow()
+
+    expect(await storage.getItem('.posthog-rn.json')).toBe('{"distinct_id":"second"}')
+    expect(fs.files).toEqual({ 'doc/.posthog-rn.json': '{"distinct_id":"second"}' })
+
+    fs.cutNextWriteAt = 5
+    await expect(storage.setItem('.posthog-rn.json', '{"distinct_id":"third"}')).rejects.toThrow()
+    expect(await storage.getItem('.posthog-rn.json')).toBe('{"distinct_id":"second"}')
+  })
+
+  it('keeps the last of two writes started together, as two forced persists start them', async () => {
+    const storage = buildOptimisticAsyncStorage()!
+    await storage.setItem('.posthog-rn.json', '{"distinct_id":"first"}')
+
+    await Promise.all([
+      storage.setItem('.posthog-rn.json', '{"distinct_id":"second"}'),
+      storage.setItem('.posthog-rn.json', '{"distinct_id":"third"}'),
+    ])
+
+    expect(fs.files).toEqual({ 'doc/.posthog-rn.json': '{"distinct_id":"third"}' })
+  })
+
+  it('keeps writes to two stores independent', async () => {
+    const storage = buildOptimisticAsyncStorage()!
+    await Promise.all([
+      storage.setItem('.posthog-rn.json', '{"a":1}'),
+      storage.setItem('.posthog-rn-logs.json', '{"b":2}'),
+    ])
+
+    expect(fs.files).toEqual({ 'doc/.posthog-rn.json': '{"a":1}', 'doc/.posthog-rn-logs.json': '{"b":2}' })
   })
 
   it('reads nothing for a store never written', async () => {
