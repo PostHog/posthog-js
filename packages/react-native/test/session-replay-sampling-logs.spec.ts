@@ -12,6 +12,9 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
     identify: vi.fn(async () => {}),
     startRecording: vi.fn(async () => {}),
     stopRecording: vi.fn(async () => {}),
+    setOptOut: vi.fn(async () => {}),
+    reset: vi.fn(async () => {}),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
   OptionalReactNativePluginVersion: '1.4.0',
 }))

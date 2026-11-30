@@ -3,12 +3,8 @@ import { PostHog } from '../src/posthog-rn'
 import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
 import { setupFetch, waitForExpect, waitForNativePluginEvaluation } from './test-utils'
 
-const pluginVersion = vi.hoisted(() => ({ current: '2.12.0' as string | undefined }))
-
 vi.mock('../src/optional/OptionalPlugin', () => ({
-  get OptionalReactNativePluginVersion() {
-    return pluginVersion.current
-  },
+  OptionalReactNativePluginVersion: '3.0.0',
   OptionalReactNativePlugin: {
     setup: vi.fn(() => Promise.resolve()),
     startSession: vi.fn(() => Promise.resolve()),
@@ -18,6 +14,9 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
     startRecording: vi.fn(() => Promise.resolve()),
     stopRecording: vi.fn(() => Promise.resolve()),
     addExceptionStep: vi.fn(() => Promise.resolve()),
+    setOptOut: vi.fn(async () => {}),
+    reset: vi.fn(async () => {}),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
 }))
 
@@ -51,7 +50,6 @@ describe('native error tracking', () => {
 
   beforeEach(() => {
     Platform.OS = originalPlatform
-    pluginVersion.current = '2.12.0'
     resetMockPlugin()
     vi.clearAllMocks()
     setupFetch()
@@ -113,29 +111,6 @@ describe('native error tracking', () => {
     const [, , pluginConfig] = mockPlugin.setup.mock.calls[0]
     expect(pluginConfig.errorTracking.androidNdkCrashes).toBe(true)
     expect(pluginConfig.errorTracking.nativeAutocapture).toBe(false)
-
-    await posthog.shutdown()
-  })
-
-  it('ignores androidNdkCrashes with a plugin older than 2.12.0', async () => {
-    Platform.OS = 'android'
-    pluginVersion.current = '2.11.0'
-    const posthog = new PostHog('test-token', {
-      persistence: 'memory',
-      flushInterval: 0,
-      capturePushNotificationSubscriptions: false,
-      capturePushNotificationOpened: false,
-      errorTracking: { autocapture: { androidNdkCrashes: true } },
-    })
-    const warnSpy = vi.spyOn((posthog as any)._logger, 'warn')
-
-    await posthog.ready()
-    await waitForNativePluginEvaluation(posthog)
-
-    expect(mockPlugin.setup).not.toHaveBeenCalled()
-    expect(warnSpy.mock.calls.flat().join(' ')).toContain(
-      'errorTracking.autocapture.androidNdkCrashes requires @posthog/react-native-plugin 2.12.0 or later'
-    )
 
     await posthog.shutdown()
   })

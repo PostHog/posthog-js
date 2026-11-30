@@ -22,6 +22,8 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
     startRecording: vi.fn(async () => {}),
     stopRecording: vi.fn(async () => {}),
     setOptOut: vi.fn(async () => {}),
+    reset: vi.fn(async () => {}),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
 }))
 
