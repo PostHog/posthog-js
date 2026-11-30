@@ -549,7 +549,7 @@ const UNDECIDED: Record<string, [PostHogFeatureFlag, Json, string]> = {
     { joined: '15/06/2025' },
     'missing_context',
   ],
-  'a filter number that may be 7 or 7.0': [
+  'a number in a filter that compares text': [
     definition('future-format', filters([targeted(true, [person('shelf', 'exact', 7)])])),
     { shelf: '7' },
     'unsupported_definition',
@@ -615,8 +615,10 @@ describe('a flag the evaluator cannot decide', () => {
 
 // One whole definitions feed: version 1 and config version 2 flags, active and inactive, a cohort
 // flag, a group flag, and three entries that the parser does not support, each between supported
-// ones. For each entry the contract states the evaluator that reads it, what the reader does with
-// it in each mode, and the result of a config version 2 entry for the fixture's context.
+// ones. An inactive flag with a rule type the parser does not support is disabled, and an entry
+// field the reader does not know is ignored. For each entry the contract states the evaluator that
+// reads it, what the reader does with it in each mode, and the result of a config version 2 entry
+// for the fixture's context.
 const FEED_ENTRIES: [Json, Json][] = FEED.feed.flags.map((entry: Json, index: number) => [
   entry,
   FEED.expectations[index],
@@ -1079,13 +1081,6 @@ const REPLAYABLE = REPLAYED.filter((testCase) => testCase.context.timezone === '
 
 const RULE_REASONS = new Set(['targeting_match', 'experiment_split', 'rollout_miss', 'experiment_paused', 'holdout'])
 
-// Contract 12.0.0 (PostHog/posthog-sdk-test-harness#125) makes a number in a filter that compares
-// text malformed, and the parser reads that rule. The vendored contract is older: its
-// `exact_scalar` case still holds the number 7, so the client leaves the flag to the server.
-// Contract 12.0.0 changes the value to the string "7", which the client reads. Remove this when
-// the contract copy is updated.
-const MALFORMED_SINCE_CONTRACT_12 = 'v2_boolean.property.exact_scalar'
-
 // A white-box case draws its hash through the SHA-1 digest the client hashes with. A hash that no
 // 60-bit digest gives, such as the smallest subnormal number, cannot be drawn this way and is
 // replayed only by the evaluator's own tests.
@@ -1224,9 +1219,7 @@ describe('the corpora through the client', () => {
     }
 
     let reason: string
-    if (testCase.id === MALFORMED_SINCE_CONTRACT_12) {
-      reason = 'unsupported_definition'
-    } else if (expected.status === 'success') {
+    if (expected.status === 'success') {
       // A complete property map with a key the read never passed: the client cannot know the key
       // is absent, so the rule is undecided.
       expect(testCase.context.properties_complete).toBe(true)
@@ -1259,10 +1252,7 @@ describe('the corpora through the client', () => {
       succeeding.length - reached.length,
       REPLAYABLE.length - succeeding.length,
       REPLAYED.length - REPLAYABLE.length,
-    ]).toEqual([209, 9, 36, 8])
-    expect(succeeding.filter((testCase) => !reached.includes(testCase)).map((testCase) => testCase.id)).toContain(
-      MALFORMED_SINCE_CONTRACT_12
-    )
+    ]).toEqual([210, 8, 43, 8])
     const throughClient = new Set(THROUGH_CLIENT())
     expect(REPLAYABLE.filter((testCase) => !throughClient.has(testCase)).map((testCase) => testCase.id)).toEqual([
       'v2_boolean.threshold.p0_above',
