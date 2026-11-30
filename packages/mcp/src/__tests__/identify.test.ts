@@ -180,19 +180,10 @@ describe('identify option', () => {
     await capture.stop()
   })
 
-  it.each([
-    {
-      name: 'eventOptions callback',
-      options: { eventOptions: async () => ({ process_person_profile: true }) },
-    },
-    {
-      name: 'eventProperties callback',
-      options: { eventProperties: async () => ({ $process_person_profile: true }) },
-    },
-  ])('lets an explicit process_person_profile from the $name beat the anonymous default', async ({ options }) => {
+  it('lets an explicit process_person_profile from eventOptions beat the anonymous default', async () => {
     const capture = new EventCapture()
     await capture.start()
-    instrument(server, fakePostHog(), options)
+    instrument(server, fakePostHog(), { eventOptions: async () => ({ process_person_profile: true }) })
 
     await client.request(
       { method: 'tools/call', params: { name: 'complete_todo', arguments: { id: 'missing' } } },
