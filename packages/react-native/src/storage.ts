@@ -241,15 +241,8 @@ export function createLogsStorage(customStorage: PostHogCustomStorage): PostHogR
   return new PostHogRNStorage(customStorage, LOGS_STORAGE_FILE)
 }
 
-/** The AI queue's index, in the project's own AI folder, so AI events queued for one project are never sent with another's token. */
-export const AI_INDEX_FILE = 'queue.json'
-
-/** Ends the name of each file holding one queued AI event's JSON, after its UUIDv7, as in the native Android SDK. */
+/** Ends the name of each file holding one queued AI event's JSON, as in the native Android SDK. */
 export const AI_EVENT_FILE_SUFFIX = '.event'
-
-export function createAiStorage(aiEventStorage: PostHogCustomStorage): PostHogRNStorage {
-  return new PostHogRNStorage(aiEventStorage, AI_INDEX_FILE)
-}
 
 export function createEventsMemoryStorage(): PostHogRNStorage {
   return new PostHogRNSyncMemoryStorage(EVENTS_STORAGE_FILE)
@@ -257,8 +250,4 @@ export function createEventsMemoryStorage(): PostHogRNStorage {
 
 export function createLogsMemoryStorage(): PostHogRNStorage {
   return new PostHogRNSyncMemoryStorage(LOGS_STORAGE_FILE)
-}
-
-export function createAiMemoryStorage(): PostHogRNStorage {
-  return new PostHogRNSyncMemoryStorage('.posthog-rn-ai.json')
 }
