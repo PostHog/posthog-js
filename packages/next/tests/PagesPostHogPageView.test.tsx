@@ -120,4 +120,18 @@ describe('Pages PostHogPageView', () => {
             $current_url: 'http://localhost/initial',
         })
     })
+
+    it('prepends router.basePath to $current_url', () => {
+        mockRouterState.current = {
+            asPath: '/pricing?plan=pro',
+            pathname: '/pricing',
+            basePath: '/docs',
+            isReady: true,
+        } as any
+        render(<PostHogPageView />)
+
+        expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+            $current_url: 'http://localhost/docs/pricing?plan=pro',
+        })
+    })
 })

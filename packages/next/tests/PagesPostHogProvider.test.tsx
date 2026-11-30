@@ -160,6 +160,51 @@ describe('Pages PostHogProvider', () => {
         expect(mockClientPostHogProvider).toHaveBeenCalledWith(expect.objectContaining({ projectToken: expected }))
     })
 
+    it('refuses phx_ personal API keys without rendering ClientPostHogProvider', () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+        const secret = 'phx_pages_secret_key'
+
+        try {
+            render(
+                <PostHogProvider projectToken={secret}>
+                    <div data-testid="child">Child</div>
+                </PostHogProvider>
+            )
+
+            expect(screen.getByTestId('child')).toBeInTheDocument()
+            expect(mockClientPostHogProvider).not.toHaveBeenCalled()
+            for (const call of warnSpy.mock.calls) {
+                expect(String(call[0])).not.toContain(secret)
+            }
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('derives EU ui_host when clientOptions.api_host is a relative proxy path', () => {
+        process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://eu.i.posthog.com'
+
+        try {
+            render(
+                <PostHogProvider projectToken="phc_test123" clientOptions={{ api_host: '/ingest' }}>
+                    <div>Child</div>
+                </PostHogProvider>
+            )
+
+            expect(mockClientPostHogProvider).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    options: expect.objectContaining({
+                        api_host: '/ingest',
+                        ui_host: 'https://eu.posthog.com',
+                        capture_pageleave: true,
+                    }),
+                })
+            )
+        } finally {
+            delete process.env.NEXT_PUBLIC_POSTHOG_HOST
+        }
+    })
+
     it('passes clientOptions.bootstrap to ClientPostHogProvider', () => {
         const bootstrap = { featureFlags: { 'flag-a': true } }
         render(

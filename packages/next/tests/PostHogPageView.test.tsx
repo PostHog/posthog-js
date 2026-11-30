@@ -125,4 +125,35 @@ describe('PostHogPageView', () => {
         render(<PostHogPageView />)
         expect(mockCapture).not.toHaveBeenCalled()
     })
+
+    it.each([
+        ['a regular route', '/getting-started', 'tab=app', 'http://localhost/docs/getting-started?tab=app'],
+        ['a route whose path starts with basePath', '/docs/intro', '', 'http://localhost/docs/docs/intro'],
+    ])('prepends Next.js basePath for %s', (_label, pathname, search, expectedUrl) => {
+        process.env.__NEXT_ROUTER_BASEPATH = '/docs'
+        mockNavigation.pathname = pathname
+        mockNavigation.searchParams = new URLSearchParams(search)
+
+        try {
+            render(<PostHogPageView />)
+            expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+                $current_url: expectedUrl,
+            })
+        } finally {
+            delete process.env.__NEXT_ROUTER_BASEPATH
+        }
+    })
+
+    it('handles null searchParams and skips capture when pathname is null', () => {
+        mockNavigation.searchParams = null as unknown as URLSearchParams
+        render(<PostHogPageView />)
+        expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+            $current_url: 'http://localhost/initial',
+        })
+
+        mockCapture.mockClear()
+        mockNavigation.pathname = null as unknown as string
+        render(<PostHogPageView />)
+        expect(mockCapture).not.toHaveBeenCalled()
+    })
 })

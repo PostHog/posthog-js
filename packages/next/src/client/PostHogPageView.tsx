@@ -142,12 +142,16 @@ function PageViewTracker({ params }: PageViewTrackerProps = {}) {
     const pathname = usePathname()
     const searchParams = useSearchParams()
     const posthog = usePostHog()
-    const routeTemplate = params ? computeRouteTemplate(pathname, params) : undefined
+    const routeTemplate = params && pathname ? computeRouteTemplate(pathname, params) : undefined
 
     useEffect(() => {
-        const search = searchParams.toString()
-        const currentUrl = getCurrentUrl(search ? `${pathname}?${search}` : pathname)
-        if (!posthog || !currentUrl) {
+        if (!posthog || pathname == null) {
+            return
+        }
+        const search = searchParams?.toString() ?? ''
+        const basePath = typeof process !== 'undefined' ? process.env.__NEXT_ROUTER_BASEPATH : undefined
+        const currentUrl = getCurrentUrl(search ? `${pathname}?${search}` : pathname, basePath)
+        if (!currentUrl) {
             return
         }
 

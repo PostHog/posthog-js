@@ -167,7 +167,7 @@ describe('PostHogProvider', () => {
         warnSpy.mockRestore()
     })
 
-    it('warns when projectToken does not start with phc_', async () => {
+    it('warns without echoing the token when projectToken does not start with phc_', async () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
         const element = await PostHogProvider({
             projectToken: 'not_a_valid_key',
@@ -175,7 +175,46 @@ describe('PostHogProvider', () => {
         })
         render(element)
         expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('does not start with "phc_"'))
+        expect(warnSpy.mock.calls[0][0]).not.toContain('not_a_valid_key')
         warnSpy.mockRestore()
+    })
+
+    it('refuses phx_ personal API keys without logging the raw key or rendering ClientPostHogProvider', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+        const secret = 'phx_secret_personal_api_key'
+        const element = await PostHogProvider({
+            projectToken: secret,
+            bootstrapFlags: true,
+            children: <div data-testid="child">Child</div>,
+        })
+        render(element)
+
+        expect(screen.getByTestId('child')).toBeInTheDocument()
+        expect(mockClientProvider).not.toHaveBeenCalled()
+        expect(cookies).not.toHaveBeenCalled()
+        expect(warnSpy).toHaveBeenCalledTimes(1)
+        expect(warnSpy.mock.calls[0][0]).not.toContain(secret)
+        warnSpy.mockRestore()
+    })
+
+    it('derives EU ui_host when clientOptions.api_host is a relative proxy path', async () => {
+        process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://eu.i.posthog.com'
+        const element = await PostHogProvider({
+            projectToken: 'phc_test123',
+            clientOptions: { api_host: '/ingest' },
+            children: <div>Child</div>,
+        })
+        render(element)
+
+        expect(mockClientProvider).toHaveBeenCalledWith(
+            expect.objectContaining({
+                options: expect.objectContaining({
+                    api_host: '/ingest',
+                    ui_host: 'https://eu.posthog.com',
+                    capture_pageleave: true,
+                }),
+            })
+        )
     })
 
     it('does not warn when projectToken starts with phc_', async () => {

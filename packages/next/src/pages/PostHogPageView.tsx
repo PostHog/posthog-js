@@ -43,7 +43,7 @@ export function PostHogPageView({ captureRouteTemplate = false }: PostHogPageVie
     const posthog = usePostHog()
 
     useEffect(() => {
-        const currentUrl = getCurrentUrl(router.asPath)
+        const currentUrl = getCurrentUrl(router.asPath, router.basePath)
         const currentUrlWithoutHash =
             posthog?.config?.disable_capture_url_hashes === true && currentUrl ? stripUrlHash(currentUrl) : currentUrl
         if (!posthog || !router.isReady || !currentUrlWithoutHash) {
@@ -54,7 +54,7 @@ export function PostHogPageView({ captureRouteTemplate = false }: PostHogPageVie
             $current_url: currentUrlWithoutHash,
             ...(captureRouteTemplate ? { $route: router.pathname.replace(/\[\[\.\.\.([^\]]+)\]\]/g, '[...$1]') } : {}),
         })
-    }, [router.asPath, router.pathname, router.isReady, posthog, captureRouteTemplate])
+    }, [router.asPath, router.basePath, router.pathname, router.isReady, posthog, captureRouteTemplate])
 
     return null
 }

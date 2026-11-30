@@ -1,9 +1,12 @@
 import { DEFAULT_API_HOST } from '../src/shared/constants'
 import {
+    NEXTJS_CLIENT_DEFAULTS,
     getProjectTokenOption,
+    isUsableClientProjectToken,
     normalizeConfigValue,
     resolveHostOrDefault,
     resolveProjectToken,
+    resolveUiHost,
 } from '../src/shared/config'
 
 describe('shared config', () => {
@@ -87,5 +90,63 @@ describe('shared config', () => {
         process.env.NEXT_PUBLIC_POSTHOG_HOST = ''
 
         expect(resolveHostOrDefault({ value: 'https://custom.posthog.com' })).toBe(DEFAULT_API_HOST)
+    })
+
+    it('enables capture_pageleave in NEXTJS_CLIENT_DEFAULTS alongside capture_pageview: false', () => {
+        expect(NEXTJS_CLIENT_DEFAULTS.capture_pageview).toBe(false)
+        expect(NEXTJS_CLIENT_DEFAULTS.capture_pageleave).toBe(true)
+    })
+
+    it.each([
+        ['EU ingest host', '/ingest', undefined, 'https://eu.i.posthog.com', 'https://eu.posthog.com'],
+        ['US ingest host', '/ingest', undefined, 'https://us.i.posthog.com', 'https://us.posthog.com'],
+        [
+            'self-hosted host',
+            '/ingest',
+            undefined,
+            'https://analytics.example.com/sub',
+            'https://analytics.example.com',
+        ],
+        [
+            'explicit ui_host override',
+            '/ingest',
+            'https://custom-ui.example.com',
+            'https://eu.i.posthog.com',
+            'https://custom-ui.example.com',
+        ],
+        ['non-relative api_host', 'https://eu.i.posthog.com', undefined, 'https://eu.i.posthog.com', undefined],
+        ['relative env host', '/ingest', undefined, '/ingest', undefined],
+    ])('resolves ui_host for %s', (_label, apiHost, explicitUiHost, envHost, expected) => {
+        process.env.NEXT_PUBLIC_POSTHOG_HOST = envHost
+
+        expect(resolveUiHost(apiHost, explicitUiHost)).toBe(expected)
+    })
+
+    it.each([
+        ['phx_ personal API key', 'phx_super_secret_personal_key'],
+        ['phs_ project secret API key', 'phs_super_secret_project_key'],
+    ])('rejects %s without logging the raw secret', (_label, secret) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+
+        try {
+            expect(isUsableClientProjectToken(secret)).toBe(false)
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+            expect(warnSpy.mock.calls[0][0]).not.toContain(secret)
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('warns without echoing non-phc_ tokens while keeping them usable', () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+        const customToken = 'custom_secret_token_value'
+
+        try {
+            expect(isUsableClientProjectToken(customToken)).toBe(true)
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+            expect(warnSpy.mock.calls[0][0]).not.toContain(customToken)
+        } finally {
+            warnSpy.mockRestore()
+        }
     })
 })

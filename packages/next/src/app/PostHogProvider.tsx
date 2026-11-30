@@ -8,8 +8,10 @@ import { getOrCreateNodeClient } from '../server/clientCache.node.js'
 import {
     NEXTJS_CLIENT_DEFAULTS,
     getProjectTokenOption,
+    isUsableClientProjectToken,
     resolveHostOrDefault,
     resolveProjectToken,
+    resolveUiHost,
     type ProjectTokenOptions,
 } from '../shared/config.js'
 import { readPostHogCookie, isOptedOut } from '../shared/cookie.js'
@@ -76,22 +78,17 @@ export async function PostHogProvider({
     ...tokenOptions
 }: PostHogProviderProps) {
     const projectToken = resolveProjectToken(getProjectTokenOption(tokenOptions))
-    if (!projectToken) {
+    if (!projectToken || !isUsableClientProjectToken(projectToken)) {
         return <>{children}</>
     }
 
-    if (!projectToken.startsWith('phc_')) {
-        // oxlint-disable-next-line no-console
-        console.warn(
-            `[PostHog Next.js] projectToken "${projectToken}" does not start with "phc_". This may not be a valid PostHog project token.`
-        )
-    }
-
     const host = resolveHostOrDefault(clientOptions?.api_host)
+    const uiHost = resolveUiHost(host, clientOptions?.ui_host)
     const resolvedOptions: Partial<PostHogConfig> = {
         ...NEXTJS_CLIENT_DEFAULTS,
         ...clientOptions,
         ...(host ? { api_host: host } : {}),
+        ...(uiHost ? { ui_host: uiHost } : {}),
     }
 
     let bootstrap: BootstrapConfig | undefined
