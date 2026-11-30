@@ -28,7 +28,7 @@ import com.posthog.internal.PostHogPreferences
 import com.posthog.internal.PostHogPreferences.Companion.ANONYMOUS_ID
 import com.posthog.internal.PostHogPreferences.Companion.DISTINCT_ID
 import com.posthog.internal.PostHogSessionManager
-import java.io.ByteArrayOutputStream
+import com.posthog.internal.gzip
 import java.text.ParseException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -36,7 +36,6 @@ import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.Executors
-import java.util.zip.GZIPOutputStream
 
 class PosthogReactNativePluginModule(
   reactContext: ReactApplicationContext,
@@ -360,9 +359,8 @@ class PosthogReactNativePluginModule(
     // Capture request bodies can be megabytes, so keep compression off the shared native modules thread.
     gzipExecutor.execute {
       try {
-        val bytes = ByteArrayOutputStream()
-        GZIPOutputStream(bytes).use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-        promise.resolve(Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
+        val bytes = gzip(payload.toByteArray(Charsets.UTF_8))
+        promise.resolve(Base64.encodeToString(bytes, Base64.NO_WRAP))
       } catch (e: Throwable) {
         logError("gzip", e)
         promise.resolve(null)
