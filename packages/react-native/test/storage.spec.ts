@@ -5,6 +5,8 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
     writeAsStringAsync: vi.fn(),
     deleteAsync: vi.fn(),
     readDirectoryAsync: vi.fn().mockResolvedValue(['a', 'b']),
+    makeDirectoryAsync: vi.fn(),
+    getInfoAsync: vi.fn().mockResolvedValue({ exists: true }),
     documentDirectory: '/mock-doc-dir/',
     cacheDirectory: '/mock-cache-dir/',
   },
@@ -66,26 +68,54 @@ describe('PostHog React Native', () => {
       expect(storage.getItem('foo')).toEqual('bar')
     })
 
-    it('stores AI events in the legacy cache directory, which is not backed up', async () => {
-      await buildAiEventStorage()!.setItem('ai-key', 'ai-value')
+    it("stores AI events in the project's folder in the legacy cache directory, which is not backed up", async () => {
+      mockedOptionalFileSystem!.makeDirectoryAsync.mockClear()
+      await buildAiEventStorage('tok')!.setItem('ai-key', 'ai-value')
 
-      expect(mockedOptionalFileSystem!.writeAsStringAsync).toHaveBeenCalledWith('/mock-cache-dir/ai-key', 'ai-value')
+      expect(mockedOptionalFileSystem!.writeAsStringAsync).toHaveBeenCalledWith(
+        '/mock-cache-dir/posthog-ai/tok/ai-key',
+        'ai-value'
+      )
+      expect(mockedOptionalFileSystem!.makeDirectoryAsync).not.toHaveBeenCalled()
     })
 
-    it('deletes AI event files and lists the legacy cache directory', async () => {
-      const storage = buildAiEventStorage()!
+    it('creates the legacy AI folder and writes again when a write finds it missing', async () => {
+      mockedOptionalFileSystem!.writeAsStringAsync.mockClear()
+      mockedOptionalFileSystem!.writeAsStringAsync.mockRejectedValueOnce(new Error('missing directory'))
+      await buildAiEventStorage('tok')!.setItem('ai-key', 'ai-value')
+
+      expect(mockedOptionalFileSystem!.makeDirectoryAsync).toHaveBeenCalledWith('/mock-cache-dir/posthog-ai/tok/', {
+        intermediates: true,
+      })
+      expect(mockedOptionalFileSystem!.writeAsStringAsync).toHaveBeenCalledTimes(2)
+    })
+
+    it('deletes AI event files and lists the legacy AI folder, which is empty until created', async () => {
+      const storage = buildAiEventStorage('tok')!
       await storage.removeItem('ai-key')
 
-      expect(mockedOptionalFileSystem!.deleteAsync).toHaveBeenCalledWith('/mock-cache-dir/ai-key', { idempotent: true })
+      expect(mockedOptionalFileSystem!.deleteAsync).toHaveBeenCalledWith('/mock-cache-dir/posthog-ai/tok/ai-key', {
+        idempotent: true,
+      })
       expect(await storage.keys()).toEqual(['a', 'b'])
-      expect(mockedOptionalFileSystem!.readDirectoryAsync).toHaveBeenCalledWith('/mock-cache-dir/')
+      expect(mockedOptionalFileSystem!.readDirectoryAsync).toHaveBeenCalledWith('/mock-cache-dir/posthog-ai/tok/')
+
+      mockedOptionalFileSystem!.getInfoAsync.mockResolvedValueOnce({ exists: false })
+      expect(await storage.keys()).toEqual([])
     })
+
+    it.each(['../../../Documents', 'a/b', '..', 'tok.json', ''])(
+      'has no AI event storage for a token that is not one folder name: %s',
+      (token) => {
+        expect(buildAiEventStorage(token)).toBeUndefined()
+      }
+    )
 
     it('has no AI event storage when the legacy cache directory is null', () => {
       const filesystem = mockedOptionalFileSystem as any
       filesystem.cacheDirectory = null
       try {
-        expect(buildAiEventStorage()).toBeUndefined()
+        expect(buildAiEventStorage('tok')).toBeUndefined()
       } finally {
         filesystem.cacheDirectory = '/mock-cache-dir/'
       }
