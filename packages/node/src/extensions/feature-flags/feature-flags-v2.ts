@@ -843,9 +843,13 @@ function codePointLength(value: string): number {
   return length
 }
 
-/** The hashes one evaluation draws for its identifier. The subject of a hash is the truncated identifier. */
+/**
+ * The hashes one evaluation draws for its identifier. The subject of a hash is the truncated
+ * identifier, and a use and seed drawn again share the hash drawn first.
+ */
 class Draws {
   private readonly subject: string
+  private hashes?: Map<string, number>
 
   constructor(
     private readonly identifier: string,
@@ -854,13 +858,20 @@ class Draws {
     this.subject = truncateIdentifier(identifier)
   }
 
-  draw(use: HashUse, seed: string): number | Promise<number> {
-    // UTF-8 has no encoding for a lone surrogate, so the flags service rejects a request whose
-    // identifier has one anywhere, before it truncates the identifier, and never hashes it.
-    if (!isText(this.identifier)) {
-      throw unusableContext('The identifier is not valid Unicode, so it cannot be hashed')
+  async draw(use: HashUse, seed: string): Promise<number> {
+    const key = `${use}\0${seed}`
+    let hash = this.hashes?.get(key)
+    if (hash === undefined) {
+      // UTF-8 has no encoding for a lone surrogate, so the flags service rejects a request whose
+      // identifier has one anywhere, before it truncates the identifier, and never hashes it.
+      if (!isText(this.identifier)) {
+        throw unusableContext('The identifier is not valid Unicode, so it cannot be hashed')
+      }
+      hash = await this.drawHash(use, seed, this.subject)
+      this.hashes ??= new Map()
+      this.hashes.set(key, hash)
     }
-    return this.drawHash(use, seed, this.subject)
+    return hash
   }
 
   // An empty subject never enters a rollout or a holdout, so it is never hashed.

@@ -172,13 +172,17 @@ describe('the config version 2 evaluator', () => {
 
       const evidence = testCase.hash_evidence
       if (Array.isArray(evidence)) {
-        // The experiment corpus lists every hash an evaluation draws, in draw order.
+        // The experiment corpus lists every hash an evaluation uses, in order. The evaluator draws
+        // the hash of a use and input once and uses it again.
+        const used: Drawn[] = evidence.map((entry: Case) => [
+          entry.use,
+          entry.prefix + entry.identifier + entry.salt,
+          entry.hash01_binary64_hex,
+        ])
         expect(drawn).toEqual(
-          evidence.map((entry: Case) => [
-            entry.use,
-            entry.prefix + entry.identifier + entry.salt,
-            entry.hash01_binary64_hex,
-          ])
+          used.filter(
+            ([use, input], index) => used.findIndex((other) => other[0] === use && other[1] === input) === index
+          )
         )
       } else if (evidence !== undefined && drawn.length > 0) {
         // The boolean corpus records one rollout hash, also for a case that draws none.
@@ -1242,6 +1246,22 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
     expect(await hashesDrawn(filters([experiment({ holdout })]), 'visitor-42')).toEqual([])
     expect(await hashesDrawn(filters([experiment({ rollout_percentage: 50 })]), '')).toEqual([])
     expect(await hashesDrawn(filters([experiment()]), 'visitor-42')).toEqual([['variant', 'layout-test', 'visitor-42']])
+  })
+
+  it('draws the hash of a use and seed once in one evaluation', async () => {
+    const rollout = (id: string, rollout_percentage: number): Case => ({
+      id,
+      rule_type: 'percentage_rollout',
+      targeting: { properties: [] },
+      value: true,
+      rollout_percentage,
+      on_rollout_miss: 'continue',
+      assignment_algorithm: 'sha1_60_v1',
+      seed: 'shared-seed',
+    })
+    const document = filters([rollout(RULE_ID, 10), rollout(OTHER_RULE_ID, 50)])
+
+    expect(await hashesDrawn(document, 'visitor-42')).toEqual([['rollout', 'shared-seed', 'visitor-42']])
   })
 
   it('writes a decimal as the flags service writes it', () => {
