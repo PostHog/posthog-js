@@ -46,12 +46,17 @@ test('does not log cross-origin frame access errors while recording a page with 
     )
     await waitForSessionRecordingToStart(page)
 
-    await page.evaluate((src) => {
-        const iframe = document.createElement('iframe')
-        iframe.src = src
-        document.body.appendChild(iframe)
-    }, IFRAME_URL)
-    await (await page.waitForSelector('iframe')).contentFrame()
+    await page.evaluate(
+        (src) =>
+            new Promise<void>((resolve) => {
+                const iframe = document.createElement('iframe')
+                // oxlint-disable-next-line posthog-js/no-add-event-listener -- Serialized browser code cannot import helpers.
+                iframe.addEventListener('load', () => resolve(), { once: true })
+                iframe.src = src
+                document.body.appendChild(iframe)
+            }),
+        IFRAME_URL
+    )
     await page.evaluate(() => (window as any).__PosthogExtensions__.rrweb.record.takeFullSnapshot())
     await page.locator('[data-cy-input]').fill('activity')
 
