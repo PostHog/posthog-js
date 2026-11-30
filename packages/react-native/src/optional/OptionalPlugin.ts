@@ -2,31 +2,13 @@ import { Platform } from 'react-native'
 
 // Optional native dependency; resolved at runtime via require()/try-catch below.
 import type PostHogReactNativePlugin from '@posthog/react-native-plugin'
-import type { PostHogPushIdentityProvider } from '../types'
 
 /**
- * Optional methods are absent on older `@posthog/react-native-plugin` versions,
- * so callers check availability at runtime.
- *
- * `captureFatalException` is part of `PostHogReactNativePlugin` since the version that
- * moved fatal JavaScript exceptions onto the native SDK's own queue. Older plugins do not
- * expose it, so callers check existence before use and fall back to the JS event queue.
+ * The `@posthog/react-native-plugin` 3.x API: `setAppLanguage` and `gzip` are 3.0 methods.
  */
 export type PostHogReactNativePluginExtended = typeof PostHogReactNativePlugin & {
-  startRecording?: (resumeCurrent: boolean) => Promise<void>
-  stopRecording?: () => Promise<void>
-  addExceptionStep?: (message: string, properties?: { [key: string]: any }) => Promise<void>
-  registerPushNotificationToken?: (deviceToken: string, appId: string | null) => Promise<void>
-  unregisterPushNotificationToken?: () => Promise<void>
-  setOptOut?: (optOut: boolean) => Promise<void>
-  capturePushNotificationOpened?: (properties: { [key: string]: any }) => Promise<void>
-  setPushIdentityProvider?: (provider: PostHogPushIdentityProvider) => void
-  reset?: (distinctId: string, anonymousId: string) => Promise<void>
-  captureFatalException?: (distinctId: string, timestamp: string, properties: { [key: string]: any }) => Promise<void>
-  getSessionReplayDebugProperties?: () => Promise<{ [key: string]: any }>
-  markFatalExceptionHandled?: (message: string) => Promise<void>
-  setAppLanguage?: (language: string | null) => Promise<void>
-  gzip?: (payload: string) => Promise<string | null>
+  setAppLanguage: (language: string | null) => Promise<void>
+  gzip: (payload: string) => Promise<string | null>
 }
 
 export type OptionalPluginLoaders = {

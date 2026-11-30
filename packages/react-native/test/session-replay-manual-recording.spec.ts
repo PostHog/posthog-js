@@ -18,6 +18,9 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
     identify: vi.fn(async () => {}),
     startRecording: vi.fn(async () => {}),
     stopRecording: vi.fn(async () => {}),
+    setOptOut: vi.fn(async () => {}),
+    reset: vi.fn(async () => {}),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
 }))
 
@@ -475,20 +478,5 @@ describe('PostHog RN manual session recording controls', () => {
       await vi.advanceTimersByTimeAsync(60000)
       expect(replay.startRecording).not.toHaveBeenCalled()
     })
-  })
-
-  it('warns without returning a result when the plugin is too old to control recording', async () => {
-    const startRecording = replay.startRecording
-    delete (replay as any).startRecording
-    try {
-      posthog = newPostHog()
-      await posthog.ready()
-
-      expect(await posthog.startSessionRecording()).toBeUndefined()
-      expect(await posthog.isSessionReplayActive()).toBe(false)
-      expect(warnings().some((line) => line.includes('startRecording is not available'))).toBe(true)
-    } finally {
-      ;(replay as any).startRecording = startRecording
-    }
   })
 })

@@ -13,6 +13,11 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
     endSession: vi.fn(async () => {}),
     isEnabled: vi.fn(async () => false),
     gzip: pluginGzip,
+    setOptOut: vi.fn(async () => {}),
+    reset: vi.fn(async () => {}),
+    startRecording: vi.fn(async () => {}),
+    stopRecording: vi.fn(async () => {}),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
 }))
 

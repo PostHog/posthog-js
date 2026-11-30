@@ -19,6 +19,8 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
     setOptOut: vi.fn(() => Promise.resolve()),
     captureFatalException: vi.fn(() => Promise.resolve()),
     markFatalExceptionHandled: vi.fn(() => Promise.resolve()),
+    reset: vi.fn(async () => {}),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
 }))
 

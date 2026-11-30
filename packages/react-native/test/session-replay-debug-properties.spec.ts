@@ -27,6 +27,8 @@ const pluginMock = {
   startRecording: vi.fn(async () => {}),
   stopRecording: vi.fn(async () => {}),
   getSessionReplayDebugProperties: vi.fn(async () => nativeDebugMap),
+  setOptOut: vi.fn(async () => {}),
+  reset: vi.fn(async () => {}),
 }
 
 Linking.getInitialURL = vi.fn(() => Promise.resolve(null))
@@ -888,18 +890,6 @@ describe('PostHog RN session replay debug properties', () => {
     await waitForNativeChain(client)
 
     expect(pluginMock.getSessionReplayDebugProperties).toHaveBeenCalled()
-  })
-
-  it('Old-plugin fallback: no getSessionReplayDebugProperties leaves JS values standing', async () => {
-    const { getSessionReplayDebugProperties: _omit, ...legacyPlugin } = pluginMock
-    modules.plugin = legacyPlugin
-    const client = await readyClient({ enableSessionReplay: true })
-    await waitForNativeChain(client)
-
-    const { properties } = captureOne(client)
-    expect(properties.$recording_status).toBe('active')
-    expect(properties.$sdk_debug_replay_flush_hold_reason).toBeUndefined()
-    expect(properties.$sdk_debug_replay_internal_buffer_length).toBeUndefined()
   })
 
   it('Empty native map (no integration) leaves JS status standing', async () => {
