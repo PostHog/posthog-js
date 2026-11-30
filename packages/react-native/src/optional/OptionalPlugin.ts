@@ -35,10 +35,14 @@ export const resolveOptionalPlugin = (
     } catch {}
   }
 
+  // An unreadable version falls back to checking for the 3.0 methods.
   const major = Number(version?.match(/^(\d+)\./)?.[1])
-  if (plugin && major < 3) {
+  const tooOld = Number.isNaN(major)
+    ? typeof plugin?.setAppLanguage !== 'function' || typeof plugin?.gzip !== 'function'
+    : major < 3
+  if (plugin && tooOld) {
     console.warn(
-      `[PostHog] posthog-react-native ignores the installed @posthog/react-native-plugin ${version}, so session replay ` +
+      `[PostHog] posthog-react-native ignores the installed @posthog/react-native-plugin ${version ?? 'older than 3.0'}, so session replay ` +
         'and other native features are off. Upgrade to @posthog/react-native-plugin 3.0.0 or later and rebuild your app.'
     )
     return { plugin: undefined, version: undefined }
