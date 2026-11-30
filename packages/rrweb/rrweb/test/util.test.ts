@@ -10,6 +10,8 @@ import {
   on,
   hookSetter,
   callAllSafely,
+  getWindowWidth,
+  getWindowHeight,
 } from '../src/utils';
 
 describe('Utilities for other modules', () => {
@@ -541,6 +543,93 @@ describe('Utilities for other modules', () => {
         ]),
       ).not.toThrow();
       expect(calls).toEqual(['last']);
+    });
+  });
+
+  describe('getWindowWidth() / getWindowHeight()', () => {
+    const docEl = document.documentElement;
+
+    function setViewport({
+      innerWidth,
+      innerHeight,
+      clientWidth,
+      clientHeight,
+      scale,
+    }: {
+      innerWidth: number;
+      innerHeight: number;
+      clientWidth: number;
+      clientHeight: number;
+      scale?: number;
+    }) {
+      vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(innerWidth);
+      vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(innerHeight);
+      vi.spyOn(docEl, 'clientWidth', 'get').mockReturnValue(clientWidth);
+      vi.spyOn(docEl, 'clientHeight', 'get').mockReturnValue(clientHeight);
+      Object.defineProperty(window, 'visualViewport', {
+        configurable: true,
+        value: scale === undefined ? undefined : { scale },
+      });
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      Object.defineProperty(window, 'visualViewport', {
+        configurable: true,
+        value: undefined,
+      });
+    });
+
+    it('records the layout viewport while pinch-zoomed on iOS', () => {
+      setViewport({
+        innerWidth: 80,
+        innerHeight: 143,
+        clientWidth: 402,
+        clientHeight: 714,
+        scale: 5,
+      });
+
+      expect(getWindowWidth()).toBe(402);
+      expect(getWindowHeight()).toBe(714);
+    });
+
+    it('keeps using innerWidth/innerHeight when not zoomed', () => {
+      setViewport({
+        innerWidth: 1280,
+        innerHeight: 800,
+        clientWidth: 1265,
+        clientHeight: 785,
+        scale: 1,
+      });
+
+      expect(getWindowWidth()).toBe(1280);
+      expect(getWindowHeight()).toBe(800);
+    });
+
+    it('keeps using innerWidth/innerHeight without visualViewport', () => {
+      setViewport({
+        innerWidth: 1280,
+        innerHeight: 800,
+        clientWidth: 1265,
+        clientHeight: 785,
+      });
+
+      expect(getWindowWidth()).toBe(1280);
+      expect(getWindowHeight()).toBe(800);
+    });
+
+    it('ignores documentElement size in quirks mode', () => {
+      vi.spyOn(document, 'compatMode', 'get').mockReturnValue('BackCompat');
+      setViewport({
+        innerWidth: 80,
+        innerHeight: 143,
+        clientWidth: 402,
+        clientHeight: 5000,
+        scale: 5,
+      });
+
+      expect(getWindowWidth()).toBe(80);
+      expect(getWindowHeight()).toBe(143);
     });
   });
 });

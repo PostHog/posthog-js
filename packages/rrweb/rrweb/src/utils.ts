@@ -298,7 +298,23 @@ export function getWindowScroll(win: Window): { left: number; top: number } {
   };
 }
 
+// iOS WebKit shrinks innerWidth/innerHeight to the visual viewport while pinch-zoomed,
+// which would replay the page in a tiny layout viewport.
+function getZoomedLayoutViewportSize(): { width: number; height: number } | null {
+  const scale = window.visualViewport?.scale;
+  const docEl = document.documentElement;
+  if (!scale || scale <= 1 || !docEl || document.compatMode !== 'CSS1Compat') {
+    return null;
+  }
+  return {
+    width: Math.max(window.innerWidth, docEl.clientWidth),
+    height: Math.max(window.innerHeight, docEl.clientHeight),
+  };
+}
+
 export function getWindowHeight(): number {
+  const zoomed = getZoomedLayoutViewportSize();
+  if (zoomed) return zoomed.height;
   return (
     window.innerHeight ||
     (document.documentElement && document.documentElement.clientHeight) ||
@@ -307,6 +323,8 @@ export function getWindowHeight(): number {
 }
 
 export function getWindowWidth(): number {
+  const zoomed = getZoomedLayoutViewportSize();
+  if (zoomed) return zoomed.width;
   return (
     window.innerWidth ||
     (document.documentElement && document.documentElement.clientWidth) ||
