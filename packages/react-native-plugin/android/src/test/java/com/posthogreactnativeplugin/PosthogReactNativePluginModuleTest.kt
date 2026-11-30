@@ -434,6 +434,22 @@ class PosthogReactNativePluginModuleTest {
   }
 
   @Test
+  fun `an app hook can clear event options after an earlier copying app hook`() {
+    PosthogReactNativePlugin.addBeforeSend { event -> event.copy(properties = mutableMapOf("allowed" to true)) }
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      event.options = null
+      event
+    }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    val event = nativeExceptionEvent().also { it.options = mutableMapOf("process_person_profile" to false) }
+    val result = config.runBeforeSend(event)
+
+    assertNull(result?.options)
+  }
+
+  @Test
   fun `an app hook that drops or throws stops later app hooks`() {
     var laterCalls = 0
     var mode = "drop"
