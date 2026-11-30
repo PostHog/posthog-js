@@ -830,6 +830,40 @@ describe('flag events of a local config version 2 result', () => {
       $feature_flag_rule_id: SPLIT_RULE,
       locally_evaluated: true,
     })
+    // The exposure copies the time the definitions were loaded from the flag-called event.
+    expect(called.properties.$feature_flag_definitions_loaded_at).toEqual(expect.any(Number))
+    expect(exposure.properties.$feature_flag_definitions_loaded_at).toBe(
+      called.properties.$feature_flag_definitions_loaded_at
+    )
+  })
+
+  it.each(Object.keys(READS))('send no definitions time on the events of a remote split (%s read)', async (name) => {
+    const remote = remoteResponse({
+      'shelf-order': {
+        value: 'date',
+        reason: { code: 'experiment_split', condition_index: 0 },
+        metadata: {
+          id: 42,
+          version: 7,
+          config_version: 2,
+          has_experiment: true,
+          rule_type: 'experiment',
+          rule_id: SPLIT_RULE,
+          variant_key: 'by-date',
+        },
+      },
+    })
+    const { client, events, remoteCalls } = setUp({ remote })
+
+    await READS[name](client)
+    await client.shutdown()
+
+    const [called] = named(events, FLAG_CALLED, 'shelf-order')
+    const [exposure] = named(events, EXPOSURE, 'shelf-order')
+    expect(remoteCalls()).toBe(1)
+    expect(exposure.properties.locally_evaluated).toBe(false)
+    expect(called.properties).not.toHaveProperty('$feature_flag_definitions_loaded_at')
+    expect(exposure.properties).not.toHaveProperty('$feature_flag_definitions_loaded_at')
   })
 
   // The events carry what the record holds, as for a remote record: the reader leaves out an id or
