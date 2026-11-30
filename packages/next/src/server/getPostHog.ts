@@ -47,13 +47,6 @@ const OPTED_OUT_ASYNC_VOID_NOOPS = new Set<string | symbol>([
     ...ASYNC_SINGLETON_MUTATORS,
 ])
 
-const OPTED_OUT_ASYNC_UNDEFINED_NOOPS = new Set<string | symbol>([
-    'isFeatureEnabled',
-    'getFeatureFlag',
-    'getFeatureFlagPayload',
-    'getFeatureFlagResult',
-])
-
 const INERT_LOGGER = {
     trace: () => {},
     debug: () => {},
@@ -81,6 +74,37 @@ function createEmptyFlagEvaluations(): FeatureFlagEvaluations {
         host: INERT_FLAG_EVALUATIONS_HOST,
         distinctId: '',
         flags: {},
+    })
+}
+
+function withFlagEventsDisabled(options: unknown): Record<string, unknown> {
+    return options && typeof options === 'object'
+        ? { ...(options as Record<string, unknown>), sendFeatureFlagEvents: false }
+        : { sendFeatureFlagEvents: false }
+}
+
+function runWithoutContext<T>(target: IPostHog, fn: () => T): T {
+    return isFunction(target.withContext) ? target.withContext({}, fn, { fresh: true }) : fn()
+}
+
+function wrapOptedOutFlagEvaluations(evaluations: FeatureFlagEvaluations): FeatureFlagEvaluations {
+    return new Proxy(evaluations, {
+        get(target, prop) {
+            if (prop === 'isEnabled' || prop === 'getFlag') {
+                const fn = Reflect.get(target, prop, target) as (
+                    key: string,
+                    options?: Record<string, unknown>
+                ) => unknown
+                return (key: string, options?: Record<string, unknown>) =>
+                    fn.call(target, key, withFlagEventsDisabled(options))
+            }
+            if (prop === 'only' || prop === 'onlyAccessed') {
+                const fn = Reflect.get(target, prop, target) as (...args: unknown[]) => FeatureFlagEvaluations
+                return (...args: unknown[]) => wrapOptedOutFlagEvaluations(fn.apply(target, args))
+            }
+            const value = Reflect.get(target, prop, target)
+            return isFunction(value) ? value.bind(target) : value
+        },
     })
 }
 
@@ -135,8 +159,9 @@ export function guardSingletonMutators(client: IPostHog): IPostHog {
 }
 
 /**
- * Returns a request-scoped opted-out `IPostHog` wrapper that drops captures,
- * skips flag evaluation, and never mutates the shared singleton client.
+ * Returns a request-scoped opted-out `IPostHog` wrapper that drops captures
+ * and telemetry, suppresses `$feature_flag_called` events while still allowing
+ * explicit-`distinctId` flag evaluation, and never mutates the shared singleton.
  */
 export function createOptedOutPostHogProxy(client: IPostHog): IPostHog {
     const activePassThrough = new AsyncLocalStorage<Span | undefined>()
@@ -152,17 +177,77 @@ export function createOptedOutPostHogProxy(client: IPostHog): IPostHog {
             if (OPTED_OUT_SYNC_NOOPS.has(prop)) {
                 return () => undefined
             }
-            if (OPTED_OUT_ASYNC_VOID_NOOPS.has(prop) || OPTED_OUT_ASYNC_UNDEFINED_NOOPS.has(prop)) {
+            if (OPTED_OUT_ASYNC_VOID_NOOPS.has(prop)) {
                 return async () => undefined
             }
+            if (prop === 'isFeatureEnabled' || prop === 'getFeatureFlag') {
+                const fn = Reflect.get(target, prop, target) as (...args: unknown[]) => Promise<unknown>
+                return async (key: string, distinctId?: string, options?: unknown, ...rest: unknown[]) => {
+                    if (typeof distinctId !== 'string' || !distinctId) {
+                        return undefined
+                    }
+                    return runWithoutContext(target, () =>
+                        fn.call(target, key, distinctId, withFlagEventsDisabled(options), ...rest)
+                    )
+                }
+            }
+            if (prop === 'getFeatureFlagPayload') {
+                const fn = Reflect.get(target, prop, target) as (...args: unknown[]) => Promise<unknown>
+                return async (
+                    key: string,
+                    distinctId?: string,
+                    matchValue?: unknown,
+                    options?: unknown,
+                    ...rest: unknown[]
+                ) => {
+                    if (typeof distinctId !== 'string' || !distinctId) {
+                        return undefined
+                    }
+                    return runWithoutContext(target, () =>
+                        fn.call(target, key, distinctId, matchValue, withFlagEventsDisabled(options), ...rest)
+                    )
+                }
+            }
+            if (prop === 'getFeatureFlagResult') {
+                const fn = Reflect.get(target, prop, target) as (...args: unknown[]) => Promise<unknown>
+                return async (key: string, distinctIdOrOptions?: unknown, options?: unknown, ...rest: unknown[]) => {
+                    if (typeof distinctIdOrOptions !== 'string' || !distinctIdOrOptions) {
+                        return undefined
+                    }
+                    return runWithoutContext(target, () =>
+                        fn.call(target, key, distinctIdOrOptions, withFlagEventsDisabled(options), ...rest)
+                    )
+                }
+            }
             if (prop === 'getAllFlags') {
-                return async () => ({})
+                const fn = Reflect.get(target, prop, target) as (...args: unknown[]) => Promise<unknown>
+                return async (distinctIdOrOptions?: unknown, ...rest: unknown[]) => {
+                    if (typeof distinctIdOrOptions !== 'string' || !distinctIdOrOptions) {
+                        return {}
+                    }
+                    return runWithoutContext(target, () => fn.call(target, distinctIdOrOptions, ...rest))
+                }
             }
             if (prop === 'getAllFlagsAndPayloads') {
-                return async () => ({ featureFlags: {}, featureFlagPayloads: {} })
+                const fn = Reflect.get(target, prop, target) as (...args: unknown[]) => Promise<unknown>
+                return async (distinctIdOrOptions?: unknown, ...rest: unknown[]) => {
+                    if (typeof distinctIdOrOptions !== 'string' || !distinctIdOrOptions) {
+                        return { featureFlags: {}, featureFlagPayloads: {} }
+                    }
+                    return runWithoutContext(target, () => fn.call(target, distinctIdOrOptions, ...rest))
+                }
             }
             if (prop === 'evaluateFlags') {
-                return async () => createEmptyFlagEvaluations()
+                const fn = Reflect.get(target, prop, target) as (...args: unknown[]) => Promise<FeatureFlagEvaluations>
+                return async (distinctIdOrOptions?: unknown, ...rest: unknown[]) => {
+                    if (typeof distinctIdOrOptions !== 'string' || !distinctIdOrOptions) {
+                        return createEmptyFlagEvaluations()
+                    }
+                    const evaluated = await runWithoutContext(target, () =>
+                        fn.call(target, distinctIdOrOptions, ...rest)
+                    )
+                    return wrapOptedOutFlagEvaluations(evaluated)
+                }
             }
             if (prop === 'getContext') {
                 return () => undefined
@@ -199,12 +284,6 @@ export function createOptedOutPostHogProxy(client: IPostHog): IPostHog {
             }
             if (prop === 'metrics') {
                 return INERT_METRICS
-            }
-            if (prop === 'isLocalEvaluationReady') {
-                return () => false
-            }
-            if (prop === 'waitForLocalEvaluationReady') {
-                return async () => false
             }
             const value = Reflect.get(target, prop, target)
             return isFunction(value) ? value.bind(target) : value

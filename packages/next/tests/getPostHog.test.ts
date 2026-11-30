@@ -425,6 +425,93 @@ describe('createPostHog().getPostHog', () => {
             expect(mockWithContext).not.toHaveBeenCalled()
         })
 
+        it('evaluates flags for explicit distinctId on opted-out proxy without sending $feature_flag_called events', async () => {
+            const { createOptedOutPostHogProxy } = await import('../src/server/getPostHog')
+            const { PostHog } = await vi.importActual<typeof import('posthog-node')>('posthog-node')
+            const capturedEvents: Array<Record<string, unknown>> = []
+            const flagsResponse = {
+                flags: {
+                    'kill-switch': {
+                        key: 'kill-switch',
+                        enabled: true,
+                        metadata: { id: 1, version: 1, payload: JSON.stringify({ limit: 10 }) },
+                    },
+                    'variant-flag': {
+                        key: 'variant-flag',
+                        enabled: true,
+                        variant: 'control',
+                        metadata: { id: 2, version: 1 },
+                    },
+                },
+                requestId: 'req-opted-out-test',
+            }
+            const singleton = new PostHog('phc_test123', {
+                host: 'https://us.i.posthog.com',
+                disableCompression: true,
+                fetch: async (url) => {
+                    const body = url.includes('/flags') ? flagsResponse : { status: 1 }
+                    return {
+                        status: 200,
+                        text: async () => JSON.stringify(body),
+                        json: async () => body,
+                    }
+                },
+            })
+            singleton.on('capture', (event) => capturedEvents.push(event as Record<string, unknown>))
+
+            try {
+                const optedOut = createOptedOutPostHogProxy(singleton)
+
+                expect(await optedOut.isFeatureEnabled('kill-switch', 'user-1', { sendFeatureFlagEvents: true })).toBe(
+                    true
+                )
+                expect(await optedOut.getFeatureFlag('variant-flag', 'user-1', { sendFeatureFlagEvents: true })).toBe(
+                    'control'
+                )
+                expect(await optedOut.getFeatureFlagPayload('kill-switch', 'user-1')).toEqual({ limit: 10 })
+                expect(
+                    await optedOut.getFeatureFlagResult('kill-switch', 'user-1', { sendFeatureFlagEvents: true })
+                ).toMatchObject({ enabled: true, payload: { limit: 10 } })
+                expect(await optedOut.getAllFlags('user-1')).toEqual({
+                    'kill-switch': true,
+                    'variant-flag': 'control',
+                })
+                expect(await optedOut.getAllFlagsAndPayloads('user-1')).toMatchObject({
+                    featureFlags: { 'kill-switch': true, 'variant-flag': 'control' },
+                    featureFlagPayloads: { 'kill-switch': { limit: 10 } },
+                })
+
+                const evaluated = await optedOut.evaluateFlags('user-1')
+                expect(evaluated.isEnabled('kill-switch', { sendFeatureFlagEvents: true })).toBe(true)
+                expect(evaluated.getFlag('variant-flag', { sendFeatureFlagEvents: true })).toBe('control')
+                expect(evaluated.getFlagPayload('kill-switch')).toEqual({ limit: 10 })
+                expect(evaluated.only(['kill-switch']).isEnabled('kill-switch', { sendFeatureFlagEvents: true })).toBe(
+                    true
+                )
+                expect(evaluated.onlyAccessed().isEnabled('kill-switch', { sendFeatureFlagEvents: true })).toBe(true)
+
+                // Even inside an ambient outer context, calls without an explicit distinctId return empty
+                await singleton.withContext({ distinctId: 'ambient-user' }, async () => {
+                    expect(await optedOut.getFeatureFlagResult('kill-switch')).toBeUndefined()
+                    expect(await optedOut.getAllFlags()).toEqual({})
+                    const empty = await optedOut.evaluateFlags()
+                    expect(empty.keys).toEqual([])
+                })
+
+                await singleton.flush()
+                expect(capturedEvents).toEqual([])
+
+                // Control: the unwrapped singleton emits $feature_flag_called for the same remote flags
+                expect(await singleton.isFeatureEnabled('kill-switch', 'user-1', { sendFeatureFlagEvents: true })).toBe(
+                    true
+                )
+                await singleton.flush()
+                expect(capturedEvents.some((e) => e.event === '$feature_flag_called')).toBe(true)
+            } finally {
+                await singleton.shutdown()
+            }
+        })
+
         it('preserves inbound traceparent/tracestate pass-through on opted-out proxies without recording', async () => {
             const { createOptedOutPostHogProxy } = await import('../src/server/getPostHog')
             const singletonStartSpan = vi.fn()
