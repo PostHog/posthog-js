@@ -30,6 +30,7 @@ You need to change code or configuration if your app does any of these:
 - calls `identify()` without a distinct ID (see [`identify()`](#identify))
 - filters insights on `$used_bootstrap_value` (see [Event properties](#event-properties))
 - sends distinct IDs or event names over 200 UTF-8 bytes, such as a JWT as the distinct ID (see [Event delivery](#event-delivery))
+- uses `Application Became Active` or `Application Backgrounded` events in insights, cohorts or actions (see [App lifecycle events](#app-lifecycle-events))
 
 ## Reverse proxies and self-hosted PostHog
 
@@ -270,6 +271,16 @@ posthog.capture('signed_up', {}, { options: { process_person_profile: false } })
 | `product_tour_id`         | `$product_tour_id`        |
 
 The legacy properties still work, and an option wins over its property. `before_send` reads and changes options through `event.options`. A hook that returns a new event keeps them unless it sets `options`, and `options: {}` removes the ones passed on the call.
+
+## App lifecycle events
+
+5.0 captures app lifecycle events the way posthog-ios and posthog-android do:
+
+- A return from the background captures `Application Opened` with `from_background: true`. In 4.x it captured `Application Became Active`, which 5.0 no longer sends. The `Application Opened` captured at launch carries `from_background: false`.
+- `Application Backgrounded` is captured once each time the app goes to the background. In 4.x a repeated `background` AppState callback captured it again.
+- Returning to `active` from `inactive` without going to the background, such as closing Control Center or a system dialog on iOS, captures nothing. In 4.x it captured `Application Became Active`.
+
+Replace `Application Became Active` in insights, cohorts and actions with `Application Opened` where `from_background` is `true`. Data captured by 4.x keeps its `Application Became Active` events, so cover both events for date ranges that span the upgrade.
 
 ## AI events
 

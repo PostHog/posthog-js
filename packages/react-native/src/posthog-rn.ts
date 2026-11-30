@@ -278,7 +278,7 @@ export interface PostHogOptions extends Omit<PostHogCoreOptions, 'evaluationEnvi
   requestHeaders?: { [header_name: string]: string }
 
   /**
-   * Captures app lifecycle events such as Application Installed, Application Updated, Application Opened, Application Became Active and Application Backgrounded.
+   * Captures app lifecycle events such as Application Installed, Application Updated, Application Opened and Application Backgrounded. Application Opened carries `from_background`: `false` at launch, `true` when the app returns from the background.
    * Application Installed and Application Updated events are not supported with persistence set to 'memory'.
    * On by default from 4.39.0.
    *
@@ -4911,13 +4911,18 @@ export class PostHog extends PostHogCoreBase {
 
     this.capture('Application Opened', {
       ...properties,
+      from_background: false,
       ...maybeAdd('url', initialUrl),
     })
 
+    // Repeated callbacks for the state the app is already in emit nothing, like posthog-ios.
+    let isBackgrounded = false
     AppState.addEventListener('change', (state) => {
-      if (state === 'active') {
-        this.capture('Application Became Active')
-      } else if (state === 'background') {
+      if (state === 'active' && isBackgrounded) {
+        isBackgrounded = false
+        this.capture('Application Opened', { from_background: true })
+      } else if (state === 'background' && !isBackgrounded) {
+        isBackgrounded = true
         this.capture('Application Backgrounded')
       }
     })

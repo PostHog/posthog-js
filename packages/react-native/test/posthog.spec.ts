@@ -523,8 +523,15 @@ describe('PostHog React Native', () => {
 
       const cb: (state: AppStateStatus) => void = (AppState.addEventListener as vi.Mock).mock.calls[1][1]
 
-      // act
+      expect(onCapture.mock.calls[1][0].properties).toMatchObject({ from_background: false })
+
+      // act: inactive and repeated states emit nothing
+      cb('inactive')
+      cb('active')
       cb('background')
+      cb('background')
+      cb('inactive')
+      cb('active')
       cb('active')
 
       // assert
@@ -538,10 +545,11 @@ describe('PostHog React Native', () => {
           },
         })
         expect(onCapture.mock.calls[3][0]).toMatchObject({
-          event: 'Application Became Active',
+          event: 'Application Opened',
           properties: {
             $app_build: '1',
             $app_version: '1.0.0',
+            from_background: true,
           },
         })
       })
