@@ -152,6 +152,20 @@ describe('shared property matching contract', () => {
       expect(warnSpy).toHaveBeenCalledWith('[PostHog]', expect.stringContaining('^(warn+)+$'))
     })
 
+    it('keeps warning suppression independent of cache eviction and bounded to 100 warnings', async () => {
+      vi.resetModules()
+      const { propertyComparisons: fresh } = await import('./property-matching')
+      const patterns = Array.from({ length: 101 }, (_, i) => `^https://customer\\.example/(?:segment${i}+)+$`)
+      const cumulativeWarnings: number[] = []
+
+      for (let sweep = 0; sweep < 3; sweep++) {
+        patterns.forEach((pattern) => fresh.regex([pattern], ['https://customer.example/x']))
+        cumulativeWarnings.push(warnSpy.mock.calls.length)
+      }
+
+      expect(cumulativeWarnings).toEqual([100, 100, 100])
+    })
+
     it('does not warn for invalid or safe patterns', async () => {
       const isMatching = await freshIsMatchingRegex()
 

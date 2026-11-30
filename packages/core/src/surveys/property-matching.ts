@@ -97,6 +97,7 @@ const INVALID = 'invalid'
 const UNSAFE = 'unsafe'
 type CompiledPattern = RegExp | typeof INVALID | typeof UNSAFE
 const compiledPatterns = new Map<string, CompiledPattern>()
+const warnedPatterns = new Set<string>()
 let regexLogger: Logger | undefined
 
 const compilePattern = (pattern: string): CompiledPattern => {
@@ -113,10 +114,13 @@ const compilePattern = (pattern: string): CompiledPattern => {
   }
   if (compiled !== INVALID && hasNestedQuantifier(pattern)) {
     compiled = UNSAFE
-    regexLogger ??= createLogger('[PostHog]')
-    regexLogger.warn(
-      `Ignoring regex "${pattern}": a repeated group containing repetition can stall matching, so filters using it never match.`
-    )
+    if (!warnedPatterns.has(pattern) && warnedPatterns.size < MAX_COMPILED_PATTERNS) {
+      warnedPatterns.add(pattern)
+      regexLogger ??= createLogger('[PostHog]')
+      regexLogger.warn(
+        `Ignoring regex "${pattern}": a repeated group containing repetition can stall matching, so filters using it never match.`
+      )
+    }
   }
 
   // Map.prototype.keys is unavailable in IE11, so drop the whole cache instead of the oldest entry.
