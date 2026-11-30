@@ -1,5 +1,12 @@
 # posthog-ai
 
+## 8.23.1
+
+### Patch Changes
+
+- [#5899](https://github.com/PostHog/posthog-js/pull/5899) [`470b06c`](https://github.com/PostHog/posthog-js/commit/470b06c7224398c526a3bf8d917f9152e5e73bbb) Thanks [@jurajmajerik](https://github.com/jurajmajerik)! - The prompt fetch error for a 403 now names the `llm_prompt:read` scope, and the `personalApiKey` option documents that a project secret API key (`phs_`) works as well as a personal API key.
+  (2026-11-30)
+
 ## 8.23.0
 
 ### Minor Changes
