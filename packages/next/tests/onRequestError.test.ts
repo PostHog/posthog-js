@@ -32,7 +32,8 @@ describe('Next.js onRequestError', () => {
         vi.clearAllMocks()
         process.env = { ...originalEnv }
         process.env.NEXT_RUNTIME = 'nodejs'
-        process.env.NEXT_PUBLIC_POSTHOG_KEY = 'phc_test123'
+        process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = 'phc_test123'
+        delete process.env.NEXT_PUBLIC_POSTHOG_KEY
         delete process.env.NEXT_PUBLIC_POSTHOG_HOST
         delete process.env.__NEXT_ROUTER_BASEPATH
     })
@@ -41,8 +42,8 @@ describe('Next.js onRequestError', () => {
         process.env = originalEnv
     })
 
-    function postHogCookie(apiKey: string, value: Record<string, unknown>): string {
-        return `ph_${apiKey}_posthog=${encodeURIComponent(JSON.stringify(value))}`
+    function postHogCookie(projectToken: string, value: Record<string, unknown>): string {
+        return `ph_${projectToken}_posthog=${encodeURIComponent(JSON.stringify(value))}`
     }
 
     const MINUTE_MS = 60 * 1000
@@ -114,6 +115,26 @@ describe('Next.js onRequestError', () => {
         })
     })
 
+    it.each([
+        ['deprecated apiKey', { apiKey: 'phc_legacy' }, 'phc_legacy'],
+        ['projectToken over apiKey', { projectToken: 'phc_custom', apiKey: 'phc_legacy' }, 'phc_custom'],
+    ])('createOnRequestError accepts %s', async (_case, options, expected) => {
+        const handler = createOnRequestError(options)
+
+        await handler(new Error('failed'), { method: 'GET', path: '/', headers: {} }, {})
+
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(expected, expect.any(Object))
+    })
+
+    it('reads the legacy NEXT_PUBLIC_POSTHOG_KEY env var when NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN is unset', async () => {
+        delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
+        process.env.NEXT_PUBLIC_POSTHOG_KEY = 'phc_legacy'
+
+        await onRequestError(new Error('failed'), { method: 'GET', path: '/', headers: {} }, {})
+
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_legacy', expect.any(Object))
+    })
+
     it('sends a route error through captureExceptionImmediate, without an exception source', async () => {
         await onRequestError(
             new Error('route handler failed'),
@@ -129,7 +150,7 @@ describe('Next.js onRequestError', () => {
 
     it('supports explicit options, Headers-like request headers, and beforeCapture properties', async () => {
         const handler = createOnRequestError({
-            apiKey: 'phc_custom',
+            projectToken: 'phc_custom',
             host: 'https://custom.posthog.com',
             serverOptions: { flushAt: 1 },
             beforeCapture: () => ({ custom_property: 'custom-value' }),
@@ -828,7 +849,7 @@ describe('Next.js onRequestError', () => {
             const handler = vi.fn((_request: NextRequest, _event: NextFetchEvent) => {
                 throw new Error('sync proxy failure')
             })
-            const proxy = withPostHogProxy(handler, { apiKey: 'phc_proxy', beforeCapture })
+            const proxy = withPostHogProxy(handler, { projectToken: 'phc_proxy', beforeCapture })
             const request = proxyRequest()
             const event = fetchEvent()
 
@@ -1090,7 +1111,14 @@ describe('Next.js onRequestError', () => {
         it.each([
             { name: 'beforeCapture returns false', options: { beforeCapture: () => false as const } },
             { name: 'capture is disabled', options: { disabled: true } },
-            { name: 'there is no API key', options: {}, setup: () => delete process.env.NEXT_PUBLIC_POSTHOG_KEY },
+            {
+                name: 'there is no project token',
+                options: {},
+                setup: () => {
+                    delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
+                    delete process.env.NEXT_PUBLIC_POSTHOG_KEY
+                },
+            },
             {
                 name: 'the client cannot be created',
                 options: {},

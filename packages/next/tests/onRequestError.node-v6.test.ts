@@ -53,7 +53,7 @@ describe('captureNextRequestError with real posthog-node v6 client', () => {
                     },
                     context,
                     {
-                        apiKey: 'phc_real_v6',
+                        projectToken: 'phc_real_v6',
                         serverOptions: { disableCaptureUrlHashes: true },
                     },
                     async (apiKey, serverOptions) => {
