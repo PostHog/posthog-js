@@ -954,7 +954,7 @@ describe('Web Experimentation', () => {
 })
 
 describe('webExperimentUrlValidationMap', () => {
-    const unsafePattern = '^https://example\\.com/admin(?:/[^/]+)*$'
+    const unsafePattern = '^https://example\\.com/admin(?:/.+)*$'
 
     beforeEach(() => {
         vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -963,6 +963,13 @@ describe('webExperimentUrlValidationMap', () => {
     it('never passes regex or not_regex for a pattern rejected as unsafe', () => {
         expect(webExperimentUrlValidationMap.regex(unsafePattern, 'https://example.com/admin/customer')).toBe(false)
         expect(webExperimentUrlValidationMap.not_regex(unsafePattern, 'https://example.com/admin/customer')).toBe(false)
+    })
+
+    it('evaluates a delimiter-split pattern normally', () => {
+        const pattern = '^https://example\\.com/admin(?:/[^/]+)*$'
+        expect(webExperimentUrlValidationMap.not_regex(pattern, 'https://example.com/pricing')).toBe(true)
+        expect(webExperimentUrlValidationMap.not_regex(pattern, 'https://example.com/admin/users')).toBe(false)
+        expect(webExperimentUrlValidationMap.regex(pattern, 'https://example.com/admin/users')).toBe(true)
     })
 
     it('still passes not_regex for a pattern that fails to compile', () => {

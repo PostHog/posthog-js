@@ -1,7 +1,6 @@
 import type { Properties } from '@posthog/types'
 
-import type { Logger, PropertyFilters, PropertyOperator } from '../types'
-import { createLogger } from '../utils/logger'
+import type { PropertyFilters, PropertyOperator } from '../types'
 
 export const isValidRegex = (pattern: string): boolean => {
   try {
@@ -14,17 +13,20 @@ export const isValidRegex = (pattern: string): boolean => {
 
 interface Quantifier {
   length: number
-  variable: boolean
-  repeating: boolean
+  min: number
+  max: number
 }
 
 const quantifierAt = (pattern: string, index: number): Quantifier | null => {
   const character = pattern[index]
-  if (character === '*' || character === '+') {
-    return { length: 1, variable: true, repeating: true }
+  if (character === '*') {
+    return { length: 1, min: 0, max: Infinity }
+  }
+  if (character === '+') {
+    return { length: 1, min: 1, max: Infinity }
   }
   if (character === '?') {
-    return { length: 1, variable: true, repeating: false }
+    return { length: 1, min: 0, max: 1 }
   }
   if (character !== '{') {
     return null
@@ -35,58 +37,167 @@ const quantifierAt = (pattern: string, index: number): Quantifier | null => {
   }
   const min = Number(repetition[1])
   const max = repetition[2] ? (repetition[3] === '' ? Infinity : Number(repetition[3])) : min
-  return { length: repetition[0].length, variable: max > min, repeating: max > 1 }
+  return { length: repetition[0].length, min, max }
+}
+
+interface Atom {
+  source: string
+  literal?: string
+  zeroWidth?: boolean
+  min: number
+  max: number
+}
+
+interface Group {
+  atoms: Atom[]
+  variable: boolean
+  // Alternation, nested groups and escapes we can't evaluate rule out the delimiter exemption.
+  complex: boolean
+}
+
+const newGroup = (): Group => ({ atoms: [], variable: false, complex: false })
+
+const ESCAPED_CONTROL_CHARACTERS: Record<string, string> = { n: '\n', r: '\r', t: '\t', f: '\f', v: '\v' }
+
+const atomCanMatch = (atom: Atom, character: string): boolean => {
+  if (atom.zeroWidth) {
+    return false
+  }
+  try {
+    return new RegExp(`^(?:${atom.source})$`).test(character)
+  } catch {
+    return true
+  }
+}
+
+const isRequiredLiteral = (atom: Atom): boolean => atom.literal !== undefined && atom.min === atom.max && atom.min > 0
+
+/**
+ * A repeated group is linear when one required literal splits every iteration and no other term can
+ * match it, with at most one variable term between consecutive occurrences, as in `(?:/[^/]+)*`.
+ */
+const isDelimiterSplit = (group: Group): boolean => {
+  if (group.complex) {
+    return false
+  }
+  const delimiters = group.atoms.filter(isRequiredLiteral).map((atom) => atom.literal as string)
+  return delimiters.some((delimiter) => {
+    const isDelimiter = (atom: Atom): boolean => isRequiredLiteral(atom) && atom.literal === delimiter
+    if (!group.atoms.every((atom) => isDelimiter(atom) || !atomCanMatch(atom, delimiter))) {
+      return false
+    }
+    const first = group.atoms.findIndex(isDelimiter)
+    let variableTerms = 0
+    for (let offset = 1; offset <= group.atoms.length; offset++) {
+      const atom = group.atoms[(first + offset) % group.atoms.length]
+      if (isDelimiter(atom)) {
+        variableTerms = 0
+      } else if (atom.max > atom.min && ++variableTerms > 1) {
+        return false
+      }
+    }
+    return true
+  })
 }
 
 /**
- * Detects a repeated group containing a variable-length term, such as `(a+)+`, `(?:x*y)*` or `(a?a?)+`.
- * JavaScript's backtracking engine can take exponential time on these, which would stall the
- * synchronous capture path. Overlapping alternation such as `(a|a)*` is not detected.
+ * Detects repeated groups that can backtrack exponentially or polynomially, which would stall the
+ * synchronous capture path. A group repeated more than once that contains a variable-length term, as in
+ * `(a+)+` or `(a{1,3}){20}`, is flagged unless a required delimiter that no other term can match splits
+ * every iteration, as in `(?:/[^/]+)*` or `([0-9]{1,3}\.){3}`.
+ * Overlapping alternation such as `(a|a)*` is not detected.
  */
 export const hasNestedQuantifier = (pattern: string): boolean => {
-  const groupIsVariable: boolean[] = [false]
-  let previousWasVariableGroup = false
+  const groups: Group[] = [newGroup()]
+  let closedGroup: Group | undefined
+  let lastAtom: Atom | undefined
   let previousWasQuantifier = false
 
   for (let index = 0; index < pattern.length; index++) {
     const character = pattern[index]
-    const closedVariableGroup = previousWasVariableGroup
+    const justClosed = closedGroup
+    const atomBefore = lastAtom
     const isLazyModifier = previousWasQuantifier && character === '?'
-    previousWasVariableGroup = false
+    closedGroup = undefined
+    lastAtom = undefined
     previousWasQuantifier = false
+    const current = groups[groups.length - 1]
 
     if (isLazyModifier) {
       continue
     }
+
+    const quantifier = justClosed || atomBefore ? quantifierAt(pattern, index) : null
+    if (quantifier) {
+      if (justClosed && quantifier.max > 1 && justClosed.variable && !isDelimiterSplit(justClosed)) {
+        return true
+      }
+      if (atomBefore) {
+        atomBefore.min *= quantifier.min
+        atomBefore.max *= quantifier.max
+      }
+      current.variable ||= quantifier.max > quantifier.min
+      index += quantifier.length - 1
+      previousWasQuantifier = true
+      continue
+    }
+
+    let atom: Atom | undefined
     if (character === '\\') {
+      const escaped = pattern[index + 1] ?? ''
       index++
+      if (/[uxckpP0-9]/.test(escaped)) {
+        current.complex = true
+        atom = { source: '[^]', min: 1, max: 1 }
+      } else if (escaped === 'b' || escaped === 'B') {
+        atom = { source: '', zeroWidth: true, min: 1, max: 1 }
+      } else if (/[dDwWsS]/.test(escaped)) {
+        atom = { source: `\\${escaped}`, min: 1, max: 1 }
+      } else {
+        atom = { source: `\\${escaped}`, literal: ESCAPED_CONTROL_CHARACTERS[escaped] ?? escaped, min: 1, max: 1 }
+      }
     } else if (character === '[') {
+      const start = index
       for (index++; index < pattern.length && pattern[index] !== ']'; index++) {
         if (pattern[index] === '\\') {
           index++
         }
       }
+      atom = { source: pattern.slice(start, index + 1), min: 1, max: 1 }
     } else if (character === '(') {
-      groupIsVariable.push(false)
+      const group = newGroup()
       if (pattern[index + 1] === '?') {
-        index++
+        const prefix = /^\(\?(?::|=|!|<=|<!|<[^>]*>)/.exec(pattern.slice(index))
+        if (prefix) {
+          index += prefix[0].length - 1
+          group.complex = /^\(\?<?[=!]/.test(prefix[0])
+        } else {
+          index++
+          group.complex = true
+        }
       }
+      groups.push(group)
     } else if (character === ')') {
-      const isVariable = groupIsVariable.length > 1 && !!groupIsVariable.pop()
-      groupIsVariable[groupIsVariable.length - 1] ||= isVariable
-      previousWasVariableGroup = isVariable
-    } else {
-      const quantifier = quantifierAt(pattern, index)
-      if (quantifier) {
-        if (closedVariableGroup && quantifier.repeating) {
-          return true
-        }
-        if (quantifier.variable) {
-          groupIsVariable[groupIsVariable.length - 1] = true
-        }
-        index += quantifier.length - 1
-        previousWasQuantifier = true
+      if (groups.length > 1) {
+        const group = groups.pop() as Group
+        const parent = groups[groups.length - 1]
+        parent.variable ||= group.variable
+        parent.complex = true
+        closedGroup = group
       }
+    } else if (character === '|') {
+      current.complex = true
+    } else if (character === '^' || character === '$') {
+      atom = { source: '', zeroWidth: true, min: 1, max: 1 }
+    } else if (character === '.') {
+      atom = { source: '.', min: 1, max: 1 }
+    } else {
+      atom = { source: character, literal: character, min: 1, max: 1 }
+    }
+
+    if (atom) {
+      current.atoms.push(atom)
+      lastAtom = atom
     }
   }
   return false
@@ -98,9 +209,31 @@ const UNSAFE = 'unsafe'
 type CompiledPattern = RegExp | typeof INVALID | typeof UNSAFE
 const compiledPatterns = new Map<string, CompiledPattern>()
 const warnedPatterns = new Set<string>()
-let regexLogger: Logger | undefined
+
+// Reads console.warn at call time and skips console plugins (session replay, logs capture) that
+// mark their wrappers with `__rrweb_original__`, so the warning never becomes a captured customer log.
+const warnRejectedPattern = (pattern: string): void => {
+  try {
+    let warn: unknown = typeof console !== 'undefined' ? console.warn : undefined
+    while (typeof warn === 'function' && '__rrweb_original__' in warn) {
+      warn = (warn as { __rrweb_original__?: unknown }).__rrweb_original__
+    }
+    if (typeof warn === 'function') {
+      warn.call(
+        console,
+        '[PostHog]',
+        `Ignoring regex "${pattern}": a repeated group containing repetition can stall matching, so filters using it never match.`
+      )
+    }
+  } catch {
+    // Logging must never interrupt matching.
+  }
+}
 
 const compilePattern = (pattern: string): CompiledPattern => {
+  if (typeof pattern !== 'string') {
+    return INVALID
+  }
   const cached = compiledPatterns.get(pattern)
   if (cached !== undefined) {
     return cached
@@ -116,10 +249,7 @@ const compilePattern = (pattern: string): CompiledPattern => {
     compiled = UNSAFE
     if (!warnedPatterns.has(pattern) && warnedPatterns.size < MAX_COMPILED_PATTERNS) {
       warnedPatterns.add(pattern)
-      regexLogger ??= createLogger('[PostHog]')
-      regexLogger.warn(
-        `Ignoring regex "${pattern}": a repeated group containing repetition can stall matching, so filters using it never match.`
-      )
+      warnRejectedPattern(pattern)
     }
   }
 
@@ -153,7 +283,8 @@ export const propertyComparisons: Record<PropertyOperator, (targets: string[], v
   is_not: (targets, values) => values.every((value) => targets.every((target) => value !== target)),
   regex: (targets, values) => values.some((value) => targets.some((target) => isMatchingRegex(value, target))),
   not_regex: (targets, values) =>
-    values.every((value) => targets.every((target) => !isUnsafePattern(target) && !isMatchingRegex(value, target))),
+    !targets.some(isUnsafePattern) &&
+    values.every((value) => targets.every((target) => !isMatchingRegex(value, target))),
   icontains: (targets, values) =>
     values.map(toLowerCase).some((value) => targets.map(toLowerCase).some((target) => value.includes(target))),
   not_icontains: (targets, values) =>

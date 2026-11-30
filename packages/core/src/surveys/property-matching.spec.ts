@@ -56,6 +56,15 @@ describe('shared property matching contract', () => {
   describe('nested quantifier guard', () => {
     let warnSpy: MockInstance<Parameters<typeof console.warn>, void>
 
+    // The shared setup fakes timers, which freezes Date.now and would make the timing checks vacuous.
+    beforeAll(() => {
+      vi.useRealTimers()
+    })
+
+    afterAll(() => {
+      vi.useFakeTimers()
+    })
+
     beforeEach(() => {
       warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     })
@@ -71,14 +80,33 @@ describe('shared property matching contract', () => {
       '((ab)+)+',
       '(a+){2,}',
       '(a+){2}',
-      '(\\d+\\.)+',
-      '(a[)]+)+',
       '^(a?a?)+$',
       '^(a{0,1}a{0,1})+$',
       '(a{2,3})+',
       '(a+?)+',
       '(a{2,3}?)+',
-      '^https://example\\.com/admin(?:/[^/]+)*$',
+      '^(a+){3}$',
+      '^(a+){0,3}$',
+      '(?:.+/)+',
+      '([^/]+/?)+',
+      '(a|b+)+',
+      '(x+x+)+',
+      '(?:[^:]+)+',
+      '(?:a[^/]*/[^/]*)+',
+      '(?:/[^/]+.)+',
+      '(\\u0041[A-Z]+)+',
+      '(?=a+)+',
+      '(a{1,2})+',
+      '^(a?){26}a{26}$',
+      '^(a{1,10}){10}$',
+      '^(?:a{1,3}){20}$',
+      '^(\\w{1,8}){10}$',
+      '^(a{1,10}){1,10}$',
+      '^(\\d{1,3}\\d{1,3}){1,5}$',
+      '(?:a?){24}b',
+      '(?:a{1,2}){30}b',
+      '(?:a{0,2}){20}b',
+      '(?:[a-z]{1,3}){15}!',
     ])('flags %s', (pattern) => {
       expect(hasNestedQuantifier(pattern)).toBe(true)
     })
@@ -99,6 +127,14 @@ describe('shared property matching contract', () => {
       '(a{2})+',
       '(a{2,2})+',
       '(a)+?',
+      '(\\d+\\.)+',
+      '(a[)]+)+',
+      '^https://example\\.com/admin(?:/[^/]+)*$',
+      '^https?://([a-z0-9-]+\\.)+example\\.com$',
+      '^([0-9]{1,3}\\.){3}[0-9]{1,3}$',
+      '^(\\d{1,2}/){2}\\d{4}$',
+      '^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$',
+      '(?<seg>/[^/]+)*',
     ])('does not flag %s', (pattern) => {
       expect(hasNestedQuantifier(pattern)).toBe(false)
     })
@@ -117,6 +153,45 @@ describe('shared property matching contract', () => {
       expect(Date.now() - start).toBeLessThan(500)
     })
 
+    it.each([
+      ['^([0-9]{1,3}\\.){3}[0-9]{1,3}$', '192.168.1.10', true],
+      ['^([0-9]{1,3}\\.){3}[0-9]{1,3}$', '1'.repeat(5000) + '.', false],
+      ['^https://example\\.com/admin(?:/[^/]+)*$', 'https://example.com/admin/users/42', true],
+      ['^https://example\\.com/admin(?:/[^/]+)*$', 'https://example.com/admin' + '/aaaa'.repeat(5000) + '/', false],
+      ['^https?://([a-z0-9-]+\\.)+example\\.com$', 'https://app.eu.example.com', true],
+      ['^https?://([a-z0-9-]+\\.)+example\\.com$', 'https://' + 'a.'.repeat(5000) + 'example.co', false],
+      ['^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$', 'en-US', true],
+      ['^(\\d{1,2}/){2}\\d{4}$', '12/31/2026', true],
+    ])('matches bounded or delimiter-split pattern %s quickly', (pattern, value, expected) => {
+      const start = Date.now()
+      expect(isMatchingRegex(value, pattern)).toBe(expected)
+      expect(Date.now() - start).toBeLessThan(500)
+    })
+
+    it('returns no match quickly for a bounded repeat of a variable-length group', () => {
+      const start = Date.now()
+      expect(isMatchingRegex('a'.repeat(30) + '!', '^(\\w{1,8}){10}$')).toBe(false)
+      expect(Date.now() - start).toBeLessThan(500)
+    })
+
+    it('lets not_regex pass for a delimiter-split pattern that does not match', () => {
+      expect(
+        propertyComparisons.not_regex(['^https://example\\.com/admin(?:/[^/]+)*$'], ['https://example.com/pricing'])
+      ).toBe(true)
+    })
+
+    it('never lets an unsafe not_regex target pass, even with no values', () => {
+      expect(propertyComparisons.not_regex(['^(a+)+$'], [])).toBe(false)
+      expect(propertyComparisons.not_regex([], [])).toBe(true)
+      expect(propertyComparisons.not_regex([], ['value'])).toBe(true)
+    })
+
+    it.each([null, undefined, 42, /^(a+)+$/])('treats a non-string pattern %s as invalid', (pattern) => {
+      expect(() => isMatchingRegex('aa', pattern as unknown as string)).not.toThrow()
+      expect(isMatchingRegex('aa', pattern as unknown as string)).toBe(false)
+      expect(isMatchingRegex('Desktop', pattern as unknown as string)).toBe(false)
+    })
+
     it('never lets a rejected pattern pass a regex or not_regex filter', () => {
       expect(isMatchingRegex('dd', '^(d+)+$')).toBe(false)
       expect(propertyComparisons.regex(['^(d+)+$'], ['dd'])).toBe(false)
@@ -125,7 +200,7 @@ describe('shared property matching contract', () => {
     })
 
     it('does not let a rejected pattern pass not_regex on a protected URL', () => {
-      const pattern = '^https://example\\.com/admin(?:/[^/]+)*$'
+      const pattern = '^https://example\\.com/admin(?:/.+)*$'
       expect(new RegExp(pattern).test('https://example.com/admin/customer')).toBe(true)
       expect(propertyComparisons.not_regex([pattern], ['https://example.com/admin/customer'])).toBe(false)
     })
@@ -135,7 +210,7 @@ describe('shared property matching contract', () => {
       expect(propertyComparisons.not_regex(['('], ['value'])).toBe(true)
     })
 
-    // The logger binds console.warn when first created, so each test needs a fresh module.
+    // Warning suppression is module state, so each test needs a fresh module.
     const freshIsMatchingRegex = async (): Promise<typeof isMatchingRegex> => {
       vi.resetModules()
       return (await import('./property-matching')).isMatchingRegex
@@ -144,18 +219,18 @@ describe('shared property matching contract', () => {
     it('warns once per rejected pattern', async () => {
       const isMatching = await freshIsMatchingRegex()
 
-      isMatching('x', '^(warn+)+$')
-      isMatching('y', '^(warn+)+$')
-      isMatching('z', '^(other+)+$')
+      isMatching('x', '^(warn\\w+)+$')
+      isMatching('y', '^(warn\\w+)+$')
+      isMatching('z', '^(other\\w+)+$')
 
       expect(warnSpy).toHaveBeenCalledTimes(2)
-      expect(warnSpy).toHaveBeenCalledWith('[PostHog]', expect.stringContaining('^(warn+)+$'))
+      expect(warnSpy).toHaveBeenCalledWith('[PostHog]', expect.stringContaining('^(warn\\w+)+$'))
     })
 
     it('keeps warning suppression independent of cache eviction and bounded to 100 warnings', async () => {
       vi.resetModules()
       const { propertyComparisons: fresh } = await import('./property-matching')
-      const patterns = Array.from({ length: 101 }, (_, i) => `^https://customer\\.example/(?:segment${i}+)+$`)
+      const patterns = Array.from({ length: 101 }, (_, i) => `^https://customer\\.example/(?:segment${i}\\w+)+$`)
       const cumulativeWarnings: number[] = []
 
       for (let sweep = 0; sweep < 3; sweep++) {
@@ -164,6 +239,36 @@ describe('shared property matching contract', () => {
       }
 
       expect(cumulativeWarnings).toEqual([100, 100, 100])
+    })
+
+    it('does not throw when console methods are missing', async () => {
+      const originalDebug = console.debug
+      const originalWarn = console.warn
+      try {
+        ;(console as { debug?: unknown }).debug = undefined
+        ;(console as { warn?: unknown }).warn = undefined
+        const isMatching = await freshIsMatchingRegex()
+        expect(() => isMatching('x', '^(nodebug\\w+)+$')).not.toThrow()
+        expect(isMatching('x', '^(nodebug\\w+)+$')).toBe(false)
+      } finally {
+        console.debug = originalDebug
+        console.warn = originalWarn
+      }
+    })
+
+    it('warns through the original console method behind __rrweb_original__ wrappers', async () => {
+      const wrapper = Object.assign(vi.fn(), { __rrweb_original__: warnSpy })
+      const originalWarn = console.warn
+      console.warn = wrapper as unknown as typeof console.warn
+      try {
+        const isMatching = await freshIsMatchingRegex()
+        isMatching('x', '^(wrapped\\w+)+$')
+      } finally {
+        console.warn = originalWarn
+      }
+
+      expect(wrapper).not.toHaveBeenCalled()
+      expect(warnSpy).toHaveBeenCalledWith('[PostHog]', expect.stringContaining('^(wrapped\\w+)+$'))
     })
 
     it('does not warn for invalid or safe patterns', async () => {
