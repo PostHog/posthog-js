@@ -220,10 +220,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     /// also see the crash reported from the previous launch.
     ///
     /// ```swift
-    /// // AppDelegate.swift, in application(_:didFinishLaunchingWithOptions:),
-    /// // before React Native starts
     /// import posthog_react_native_plugin // `import PosthogReactNativePlugin` with full SwiftPM
     ///
+    /// // AppDelegate.swift, in application(_:didFinishLaunchingWithOptions:),
+    /// // before React Native starts
     /// PosthogReactNativePlugin.addBeforeSend { event in
     ///     event.event == "$exception" ? nil : event
     /// }

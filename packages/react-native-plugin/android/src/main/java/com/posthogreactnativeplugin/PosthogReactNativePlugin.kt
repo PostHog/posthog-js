@@ -22,9 +22,9 @@ object PosthogReactNativePlugin {
    * bundle loads, so they also see the crash reported from the previous launch.
    *
    * ```kotlin
-   * // MainApplication.onCreate
    * import com.posthogreactnativeplugin.PosthogReactNativePlugin
    *
+   * // MainApplication.onCreate
    * PosthogReactNativePlugin.addBeforeSend { event ->
    *     if (event.event == "\$exception") null else event
    * }
