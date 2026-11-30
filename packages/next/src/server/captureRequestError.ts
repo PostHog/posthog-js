@@ -14,8 +14,10 @@ import type { NextRequestErrorContext, NextRequestErrorRequest, OnRequestErrorOp
 interface PostHogExceptionCaptureClient {
     captureExceptionImmediate(
         error: unknown,
-        distinctId?: string,
-        additionalProperties?: Record<string, unknown>
+        options?: {
+            distinctId?: string
+            properties?: Record<string, unknown>
+        }
     ): Promise<void>
     captureImmediate(message: {
         event: string
@@ -96,7 +98,8 @@ export async function sendNextRequestError(
 
     const identity = resolveRequestIdentity(request.headers, readPostHogCookie(cookieStore, apiKey))
     const distinctId = identity.distinctId
-    const shouldStripUrlHash = options.serverOptions?.disable_capture_url_hashes === true
+    const shouldStripUrlHash =
+        (options.serverOptions?.disableCaptureUrlHashes ?? options.serverOptions?.disable_capture_url_hashes) === true
     let properties = buildExceptionProperties(error, request, context, identity.properties, shouldStripUrlHash)
 
     let beforeCaptureResult: Awaited<ReturnType<NonNullable<OnRequestErrorOptions['beforeCapture']>>> | undefined
@@ -130,7 +133,7 @@ export async function sendNextRequestError(
     try {
         await (isProxyContext(context)
             ? captureUnhandledMiddlewareError(client, error, distinctId, properties)
-            : client.captureExceptionImmediate(error, distinctId, properties))
+            : client.captureExceptionImmediate(error, { distinctId, properties }))
     } catch (captureError) {
         // oxlint-disable-next-line no-console
         console.warn('[PostHog Next.js] Failed to capture server-side exception:', captureError)
