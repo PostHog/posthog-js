@@ -493,7 +493,7 @@ export abstract class PostHogCoreStateless {
         'evaluationEnvironments is deprecated. Use evaluationContexts instead. This property will be removed in a future version.'
       )
     }
-    this.disableCompression = !isGzipSupported() || (options?.disableCompression ?? false)
+    this.disableCompression = !this.isCompressionAvailable() || (options?.disableCompression ?? false)
   }
 
   protected logMsgIfDebug(fn: () => void): void {
@@ -1659,6 +1659,14 @@ export abstract class PostHogCoreStateless {
       headers['User-Agent'] = customUserAgent
     }
     return headers
+  }
+
+  /**
+   * Whether `compressPayload` can gzip in this runtime. Called from the constructor, so overrides must not read
+   * instance fields. Clients that override `compressPayload` with another compressor override this too.
+   */
+  protected isCompressionAvailable(): boolean {
+    return isGzipSupported()
   }
 
   /**

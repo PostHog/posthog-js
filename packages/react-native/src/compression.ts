@@ -8,6 +8,9 @@ for (let i = 0; i < BASE64_ALPHABET.length; i++) {
   BASE64_LOOKUP[BASE64_ALPHABET.charCodeAt(i)] = i
 }
 
+// Below this, the bridge round trip and base64 cost more than gzip saves, so small bodies go uncompressed.
+const MIN_NATIVE_GZIP_LENGTH = 1024
+
 /** Decodes padded, unwrapped base64, as the plugin's `gzip` returns it. */
 export function base64ToBytes(base64: string): Uint8Array {
   const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0
@@ -22,17 +25,22 @@ export function base64ToBytes(base64: string): Uint8Array {
   return bytes
 }
 
+/** Whether `compressCaptureBody` can gzip here: through `CompressionStream`, or the plugin's native `gzip`. */
+export function isCaptureGzipAvailable(): boolean {
+  return webCompressor.supports('gzip') || typeof OptionalReactNativePlugin?.gzip === 'function'
+}
+
 /**
  * Compresses a capture request body with `CompressionStream` where the runtime has one (react-native-web),
  * and otherwise gzips it natively with `@posthog/react-native-plugin`. Resolves to null, and the body is sent
- * uncompressed, when neither is available.
+ * uncompressed, when neither is available or the body is too small for native gzip to pay off.
  */
 export async function compressCaptureBody(payload: string, codec: CaptureCodec): Promise<Uint8Array | null> {
   if (webCompressor.supports(codec)) {
     return webCompressor.compress(payload, codec)
   }
   const gzip = OptionalReactNativePlugin?.gzip
-  if (codec !== 'gzip' || typeof gzip !== 'function') {
+  if (codec !== 'gzip' || typeof gzip !== 'function' || payload.length < MIN_NATIVE_GZIP_LENGTH) {
     return null
   }
   const base64 = await gzip(payload)

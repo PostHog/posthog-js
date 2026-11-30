@@ -1,6 +1,7 @@
 import { gunzipSync, gzipSync } from 'zlib'
 import { PostHog, PostHogOptions } from '../src'
 import { base64ToBytes } from '../src/compression'
+import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
 
 const { pluginGzip } = vi.hoisted(() => ({ pluginGzip: vi.fn<(payload: string) => Promise<string | null>>() }))
 
@@ -17,6 +18,9 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
 
 const AI_PATH = '/i/v1/ai/events'
 const ANALYTICS_PATH = '/i/v1/analytics/events'
+const LOGS_PATH = '/i/v1/logs'
+// Past the 1 KB floor below which bodies skip native gzip.
+const LARGE = 'x'.repeat(2048)
 
 describe('React Native capture compression without CompressionStream', () => {
   const originalFetch = (globalThis as any).window.fetch
@@ -41,7 +45,7 @@ describe('React Native capture compression without CompressionStream', () => {
     pluginGzip.mockImplementation(async (payload) => gzipSync(payload).toString('base64'))
     ;(globalThis as any).window.fetch = vi.fn(async (url: string, options: any) => {
       const path = new URL(String(url)).pathname
-      if (path === AI_PATH || path === ANALYTICS_PATH) {
+      if (path === AI_PATH || path === ANALYTICS_PATH || path === LOGS_PATH) {
         requests.push({ path, headers: options.headers, body: options.body })
       }
       return {
@@ -77,8 +81,8 @@ describe('React Native capture compression without CompressionStream', () => {
   it('gzips analytics and AI requests with the plugin', async () => {
     const client = await newPostHog()
 
-    client.capture('signed_up')
-    client.captureAi('$ai_generation', { $ai_model: 'gpt-4o' })
+    client.capture('signed_up', { large: LARGE })
+    client.captureAi('$ai_generation', { $ai_model: 'gpt-4o', large: LARGE })
     await client.flush()
 
     expect(requests.map((r) => [r.path, r.headers['Content-Encoding'], r.body instanceof Uint8Array])).toEqual(
@@ -90,6 +94,71 @@ describe('React Native capture compression without CompressionStream', () => {
     expect(requests).toHaveLength(2)
     const events = requests.flatMap((r) => decoded(r.body).batch.map((event: any) => event.event))
     expect(events.sort()).toEqual(['$ai_generation', 'signed_up'])
+  })
+
+  it('sends a body under 1 KB uncompressed without calling the plugin', async () => {
+    const client = await newPostHog()
+
+    client.capture('signed_up')
+    await client.flush()
+
+    const request = requests.find((r) => r.path === ANALYTICS_PATH)!
+    expect(request.headers['Content-Encoding']).toBeUndefined()
+    expect(pluginGzip).not.toHaveBeenCalled()
+  })
+
+  it('gzips OTLP logs with the plugin', async () => {
+    const client = await newPostHog()
+
+    client.captureLog({ body: 'hello', attributes: { large: LARGE } })
+    await client.flushLogs()
+
+    const request = requests.find((r) => r.path === LOGS_PATH)!
+    expect(request.headers['Content-Encoding']).toBe('gzip')
+    expect(decoded(request.body).resourceLogs[0].scopeLogs[0].logRecords[0].body.stringValue).toBe('hello')
+  })
+
+  it('sends OTLP logs uncompressed with a plugin that has no gzip', async () => {
+    const plugin = OptionalReactNativePlugin as { gzip?: unknown }
+    delete plugin.gzip
+    try {
+      const client = await newPostHog()
+
+      client.captureLog({ body: 'hello' })
+      await client.flushLogs()
+
+      const request = requests.find((r) => r.path === LOGS_PATH)!
+      expect(request.headers['Content-Encoding']).toBeUndefined()
+      expect(typeof request.body).toBe('string')
+    } finally {
+      plugin.gzip = pluginGzip
+    }
+  })
+
+  it('logs once when debug mode turns on and the plugin has no gzip', async () => {
+    const plugin = OptionalReactNativePlugin as { gzip?: unknown }
+    delete plugin.gzip
+    try {
+      const client = await newPostHog()
+      const info = vi.spyOn((client as any)._logger, 'info').mockImplementation(() => {})
+
+      client.debug(true)
+      client.debug(false)
+      client.debug(true)
+
+      expect(info.mock.calls.filter(([message]) => String(message).includes('sent uncompressed'))).toHaveLength(1)
+    } finally {
+      plugin.gzip = pluginGzip
+    }
+  })
+
+  it('does not log when the plugin can gzip', async () => {
+    const client = await newPostHog()
+    const info = vi.spyOn((client as any)._logger, 'info').mockImplementation(() => {})
+
+    client.debug(true)
+
+    expect(info.mock.calls.some(([message]) => String(message).includes('sent uncompressed'))).toBe(false)
   })
 
   it('sends uncompressed when the plugin cannot gzip', async () => {
@@ -131,7 +200,7 @@ describe('React Native capture compression without CompressionStream', () => {
     const client = await newPostHog()
 
     try {
-      client.captureAi('$ai_generation')
+      client.captureAi('$ai_generation', { large: LARGE })
       await client.shutdown(30)
       await new Promise((resolve) => setTimeout(resolve, 300))
 
