@@ -132,12 +132,20 @@ export async function sendNextRequestError(
 
     try {
         await (isProxyContext(context)
-            ? captureUnhandledMiddlewareError(client, error, distinctId, properties)
+            ? captureUnhandledMiddlewareError(client, error, distinctId, properties, `nextjs.${context.routeType}`)
             : client.captureExceptionImmediate(error, { distinctId, properties }))
     } catch (captureError) {
         // oxlint-disable-next-line no-console
         console.warn('[PostHog Next.js] Failed to capture server-side exception:', captureError)
     }
+}
+
+function isReservedExceptionProperty(key: string): boolean {
+    return (
+        (key.startsWith('$exception_') && key !== '$exception_fingerprint') ||
+        key === '$debug_images' ||
+        key === '$cymbal_errors'
+    )
 }
 
 /**
@@ -149,8 +157,12 @@ async function captureUnhandledMiddlewareError(
     client: PostHogExceptionCaptureClient,
     error: unknown,
     distinctId: string | undefined,
-    properties: Record<string, unknown>
+    properties: Record<string, unknown>,
+    exceptionSource: string
 ): Promise<void> {
+    const userProperties = Object.fromEntries(
+        Object.entries(properties).filter(([key]) => !isReservedExceptionProperty(key))
+    )
     const builder = client.getErrorPropertiesBuilder()
     const exceptionProperties = builder.buildFromUnknown(error, {
         mechanism: { type: 'middleware', handled: false },
@@ -161,7 +173,12 @@ async function captureUnhandledMiddlewareError(
     await client.captureImmediate({
         event: '$exception',
         distinctId,
-        properties: { ...exceptionProperties, ...properties, ...(releaseId ? { $release_id: releaseId } : {}) },
+        properties: {
+            ...exceptionProperties,
+            ...userProperties,
+            $exception_source: exceptionSource,
+            ...(releaseId ? { $release_id: releaseId } : {}),
+        },
         _originatedFromCaptureException: true,
     })
 }
@@ -312,7 +329,9 @@ function normalizeRequestPath(
     }
 }
 
-function isProxyContext(context: NextRequestErrorContext): boolean {
+function isProxyContext(
+    context: NextRequestErrorContext
+): context is NextRequestErrorContext & { routeType: 'middleware' | 'proxy' } {
     return context.routeType === 'middleware' || context.routeType === 'proxy'
 }
 
