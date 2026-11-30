@@ -17,8 +17,9 @@ import type { PostHogFeatureFlag } from '../../types'
  * posthog-python's local evaluator.
  *
  * {@link parseConfigV2} reads a `filters` document. The parser is closed: an unknown config
- * version, rule type, property type, operator or field rejects the whole document, so a document
- * is never partly evaluated. {@link evaluateConfigV2} returns exactly one of:
+ * version, rule type, property type, operator or field rejects the whole document, as does a
+ * filter value of a shape its operator does not read, so a document is never partly evaluated.
+ * {@link evaluateConfigV2} returns exactly one of:
  *
  * - `evaluated`: the value, its reason code and the rule that produced it.
  * - `inconclusive`: a rule's targeting needs something the evaluator does not have, such as a
@@ -34,11 +35,10 @@ import type { PostHogFeatureFlag } from '../../types'
  *
  * Regular expressions use the matcher of the version 1 evaluator, which runs a pattern locally
  * only in the subset where JavaScript and the flags service agree. Text comparisons read a value
- * as the JSON text the flags service compares. JavaScript reads the JSON numbers `7` and `7.0` as
- * one number, but the flags service compares their text, so an integral number in a filter that
- * compares text is undecided here. A number the caller passes is sent as JSON, so it is read as
- * an integer when it is one. Where JavaScript cannot reproduce the flags service, such as a date
- * in a form only the service reads, the result is inconclusive.
+ * as the JSON text the flags service compares. A filter that compares text holds strings and
+ * booleans, which JSON spells one way. A number the caller passes is sent as JSON, so it is read
+ * as an integer when it is one. Where JavaScript cannot reproduce the flags service, such as a
+ * date in a form only the service reads, the result is inconclusive.
  */
 
 const CONFIG_VERSION = 2
@@ -672,11 +672,17 @@ function readOperand(operator: string, value: unknown): Operand {
       return readDateFilter(value)
     }
   } else if (MULTI_TEXT_OPERATORS.has(operator)) {
-    if (Array.isArray(value)) {
+    if (Array.isArray(value) && value.every((item) => typeof item === 'string')) {
       return null
     }
   } else if (REGEX_OPERATORS.has(operator) || TEXT_OPERATORS.has(operator)) {
     if (typeof value === 'string') {
+      return null
+    }
+  } else if (EXACT_OPERATORS.has(operator)) {
+    // The text of a number depends on how the document spells it, `7` or `7.0`, which JavaScript
+    // reads as one number. JSON spells a string and a boolean one way.
+    if (isStringOrBoolean(value) || (Array.isArray(value) && value.length > 0 && value.every(isStringOrBoolean))) {
       return null
     }
   } else {
@@ -684,6 +690,9 @@ function readOperand(operator: string, value: unknown): Operand {
   }
   throw malformed('property.value')
 }
+
+const isStringOrBoolean = (value: unknown): value is string | boolean =>
+  typeof value === 'string' || typeof value === 'boolean'
 
 // --- Evaluation ------------------------------------------------------------------------------
 
@@ -895,9 +904,6 @@ function matchOperator(predicate: Predicate, present: boolean, value: unknown, c
   if (PRESENCE_OPERATORS.has(operator)) {
     return operator === 'is_set' ? present : !present
   }
-  if (predicate.value === null) {
-    return false
-  }
   if (!present) {
     return OPERATORS_MATCHING_ABSENCE.has(operator)
   }
@@ -912,7 +918,7 @@ function matchOperator(predicate: Predicate, present: boolean, value: unknown, c
     return matchAnySubstring(predicate, value)
   }
   if (REGEX_OPERATORS.has(operator)) {
-    const found = matchPattern(predicate.value as string, jsonText(value, 'missing_context'))
+    const found = matchPattern(predicate.value as string, jsonText(value))
     return operator === 'regex' ? found : !found
   }
   if (NUMBER_OPERATORS.has(operator)) {
@@ -925,20 +931,15 @@ function matchOperator(predicate: Predicate, present: boolean, value: unknown, c
 }
 
 function matchExact(filterValue: unknown, value: unknown, explicitExactMatching: boolean): boolean {
-  const valueText = jsonText(value, 'missing_context').toLowerCase()
-  // An empty filter keeps recursive truthiness in both matching modes.
-  if (Array.isArray(filterValue) && filterValue.length === 0) {
-    return isTruthy(value)
-  }
+  const valueText = jsonText(value).toLowerCase()
   if (!explicitExactMatching && isTruthyOrFalsy(filterValue)) {
     return isTruthy(filterValue) === isTruthy(value)
   }
+  // The parser reads only strings and booleans here, and `String` gives their JSON text.
   if (Array.isArray(filterValue)) {
-    return filterValue
-      .map((candidate) => jsonText(candidate, 'unsupported_definition').toLowerCase())
-      .includes(valueText)
+    return filterValue.map((candidate) => String(candidate).toLowerCase()).includes(valueText)
   }
-  return jsonText(filterValue, 'unsupported_definition').toLowerCase() === valueText
+  return String(filterValue).toLowerCase() === valueText
 }
 
 function isTruthyOrFalsy(value: unknown): boolean {
@@ -963,7 +964,7 @@ function isTruthy(value: unknown): boolean {
 }
 
 function matchText(operator: string, filterValue: string, value: unknown): boolean {
-  const valueText = asciiLower(jsonText(value, 'missing_context'))
+  const valueText = asciiLower(jsonText(value))
   const filterText = asciiLower(filterValue)
   let matched: boolean
   if (operator === 'icontains' || operator === 'not_icontains') {
@@ -977,10 +978,10 @@ function matchText(operator: string, filterValue: string, value: unknown): boole
 }
 
 function matchAnySubstring(predicate: Predicate, value: unknown): boolean {
-  const valueText = asciiLower(jsonText(value, 'missing_context'))
+  const valueText = asciiLower(jsonText(value))
   let found = false
-  for (const item of predicate.value as unknown[]) {
-    if (valueText.includes(asciiLower(jsonText(item, 'unsupported_definition')))) {
+  for (const item of predicate.value as string[]) {
+    if (valueText.includes(asciiLower(item))) {
       found = true
       break
     }
@@ -1082,27 +1083,26 @@ function describeType(value: unknown): string {
 // --- JSON text -----------------------------------------------------------------------------
 
 /**
- * A value as the JSON text the flags service compares. `reason` names the owner of the value:
- * `unsupported_definition` for a filter value, `missing_context` for a value the call passed.
+ * A value the call passed, as the JSON text the flags service compares. A value JSON cannot carry
+ * exactly is a missing context.
  *
- * A string is its own text. Objects list their keys in code point order. An integral number from a
- * filter is undecided, because the JSON text may have been `7` or `7.0`. A number the call passed
- * is sent to the flags service as JSON, which writes an integral number as an integer.
+ * A string is its own text. Objects list their keys in code point order. A number is sent to the
+ * flags service as JSON, which writes an integral number as an integer.
  */
-export function jsonText(value: unknown, reason: UnresolvedFlagReason): string {
+export function jsonText(value: unknown): string {
   if (typeof value === 'string') {
     if (!isText(value)) {
-      throw new InconclusiveMatchError('A string with a lone surrogate is not JSON text', reason)
+      throw new InconclusiveMatchError('A string with a lone surrogate is not JSON text', 'missing_context')
     }
     return value
   }
-  return jsonValueText(value, reason, 1)
+  return jsonValueText(value, 1)
 }
 
 /** Depth counts arrays and objects, with the outermost at level 1, as in `checkJson`. */
-function jsonValueText(value: unknown, reason: UnresolvedFlagReason, depth: number): string {
+function jsonValueText(value: unknown, depth: number): string {
   if ((Array.isArray(value) || isJsonObject(value)) && depth > MAX_JSON_DEPTH) {
-    throw new InconclusiveMatchError('A value is nested too deeply to compare', reason)
+    throw new InconclusiveMatchError('A value is nested too deeply to compare', 'missing_context')
   }
   if (value === null) {
     return 'null'
@@ -1112,38 +1112,39 @@ function jsonValueText(value: unknown, reason: UnresolvedFlagReason, depth: numb
   }
   if (typeof value === 'string') {
     if (!isText(value)) {
-      throw new InconclusiveMatchError('A string with a lone surrogate is not JSON text', reason)
+      throw new InconclusiveMatchError('A string with a lone surrogate is not JSON text', 'missing_context')
     }
     return JSON.stringify(value)
   }
   if (typeof value === 'number') {
-    return numberText(value, reason)
+    return numberText(value)
   }
   if (Array.isArray(value)) {
     const items: string[] = []
     for (let index = 0; index < value.length; index++) {
-      items.push(jsonValueText(value[index], reason, depth + 1))
+      items.push(jsonValueText(value[index], depth + 1))
     }
     return `[${items.join(',')}]`
   }
   if (isJsonObject(value)) {
     const keys = Object.keys(value).sort(compareCodePoints)
-    return `{${keys
-      .map((key) => `${jsonValueText(key, reason, depth + 1)}:${jsonValueText(value[key], reason, depth + 1)}`)
-      .join(',')}}`
+    return `{${keys.map((key) => `${jsonValueText(key, depth + 1)}:${jsonValueText(value[key], depth + 1)}`).join(',')}}`
   }
-  throw new InconclusiveMatchError(`A property value of type ${describeType(value)} is not a JSON value`, reason)
+  throw new InconclusiveMatchError(
+    `A property value of type ${describeType(value)} is not a JSON value`,
+    'missing_context'
+  )
 }
 
-function numberText(value: number, reason: UnresolvedFlagReason): string {
+function numberText(value: number): string {
   if (!Number.isFinite(value)) {
-    throw new InconclusiveMatchError('A number that is not finite is not JSON text', reason)
+    throw new InconclusiveMatchError('A number that is not finite is not JSON text', 'missing_context')
   }
   if (Number.isInteger(value)) {
-    if (reason !== 'missing_context' || Math.abs(value) > Number.MAX_SAFE_INTEGER) {
+    if (Math.abs(value) > Number.MAX_SAFE_INTEGER) {
       throw new InconclusiveMatchError(
         `The JSON text of ${value} may be an integer or a decimal, which the flags service compares differently`,
-        reason
+        'missing_context'
       )
     }
     return String(value)
@@ -1403,7 +1404,7 @@ function parseRequirement(text: string, kind: Requirement['kind'] | null): Requi
 }
 
 function matchSemver(predicate: Predicate, value: unknown): boolean {
-  const version = parseVersion(jsonText(value, 'missing_context'))
+  const version = parseVersion(jsonText(value))
   if (version === null) {
     return false
   }
