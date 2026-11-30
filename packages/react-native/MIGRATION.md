@@ -30,7 +30,7 @@ You need to change code or configuration if your app does any of these:
 - calls `identify()` without a distinct ID (see [`identify()`](#identify))
 - filters insights on `$used_bootstrap_value` (see [Event properties](#event-properties))
 - sends distinct IDs or event names over 200 UTF-8 bytes, such as a JWT as the distinct ID (see [Event delivery](#event-delivery))
-- uses `Application Opened`, `Application Became Active` or `Application Backgrounded` events in insights, cohorts or actions (see [App lifecycle events](#app-lifecycle-events))
+- uses `Application Opened`, `Application Became Active` or `Application Backgrounded` events in insights, cohorts, actions, survey display conditions, session replay event triggers, `before_send` or `on('capture')` (see [App lifecycle events](#app-lifecycle-events))
 
 ## Reverse proxies and self-hosted PostHog
 
@@ -284,6 +284,8 @@ The legacy properties still work, and an option wins over its property. `before_
 - Returning to `active` from `inactive` without going to the background, such as closing Control Center or a system dialog on iOS, captures nothing. In 4.x it captured `Application Became Active`. On Android, React Native reports an activity pause, such as a permission dialog, as going to the background, so it captures `Application Backgrounded` and then `Application Opened` with `from_background: true`. posthog-android captures neither.
 
 Replace `Application Became Active` in insights, cohorts and actions with `Application Opened` where `from_background` is `true`. To keep counting launches only, filter `Application Opened` on `from_background` is not `true`; 4.x events have no `from_background`, so filtering on `false` drops them. Data captured by 4.x keeps its `Application Became Active` events, so cover both events for date ranges that span the upgrade.
+
+Survey display conditions and session replay event triggers match these events by name. One on `Application Became Active` no longer fires, and one on `Application Opened` also fires on every return from the background. Limit a survey to launches with a `from_background` is not `true` property filter. Session replay event triggers can't filter on properties, so a trigger on `Application Opened` also starts recording on returns from the background. Update `before_send` and `on('capture')` code that checks these event names the same way.
 
 ## AI events
 
