@@ -14,6 +14,10 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
     identify: vi.fn(async () => {}),
     setAppLanguage: vi.fn(async () => {}),
     registerPushNotificationToken: vi.fn(async () => {}),
+    reset: vi.fn(async () => {}),
+    startRecording: vi.fn(async () => {}),
+    stopRecording: vi.fn(async () => {}),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
 }))
 
@@ -162,15 +166,5 @@ describe('setAppLanguage', () => {
 
     expect(setAppLanguageMock).not.toHaveBeenCalled()
     expect((await captured(other)).$app_language).toBe('de')
-  })
-
-  it('still stamps JS events with a plugin that predates setAppLanguage', async () => {
-    native.setAppLanguage = undefined
-    const client = await newClient('test-token', { enableSessionReplay: true })
-    await waitForExpect(2000, () => expect(native.setup).toHaveBeenCalled())
-
-    client.setAppLanguage('de')
-
-    expect((await captured(client)).$app_language).toBe('de')
   })
 })

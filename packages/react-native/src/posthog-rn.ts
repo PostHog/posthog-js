@@ -52,9 +52,7 @@ import {
   createLogsStorage,
   createEventsMemoryStorage,
   createLogsMemoryStorage,
-  createAiStorage,
   AI_EVENT_FILE_SUFFIX,
-  createAiMemoryStorage,
 } from './storage'
 import {
   CaptureAiLane,
@@ -332,7 +330,7 @@ export interface PostHogOptions extends Omit<PostHogCoreOptions, 'evaluationEnvi
    * Android is unaffected — posthog-android does not have native rage click
    * detection.
    *
-   * Requires `@posthog/react-native-plugin` version 2.7.0 or newer.
+   * Requires `@posthog/react-native-plugin`.
    */
   rageClickConfig?: PostHogRageClickConfig
 
@@ -460,8 +458,7 @@ export interface PostHogOptions extends Omit<PostHogCoreOptions, 'evaluationEnvi
    * Fires for pushes from any provider, not just PostHog's — but title and body are
    * attached only for PostHog's own, so third-party notification text never reaches
    * analytics. On Android, taps that launch the app and taps while it's running are both
-   * captured from `@posthog/react-native-plugin` 2.6.0 (earlier versions: cold starts
-   * only); call {@link PostHog.capturePushNotificationOpened} for the taps it misses.
+   * captured; call {@link PostHog.capturePushNotificationOpened} for the taps it misses.
    *
    * The native SDK builds and sends this event, so JS `before_send` never sees it.
    *
@@ -510,7 +507,6 @@ export class PostHog extends PostHogCoreBase {
   private _persistence: PostHogOptions['persistence']
   private _eventsStorage: PostHogRNStorage
   private _logsStorage: PostHogRNStorage
-  private _aiStorage: PostHogRNStorage
   private _aiEventFiles?: CaptureAiEventFiles
   private _aiLane: CaptureAiLane
   // Set while `_shutdown` runs: core's drain loop calls `flush()`, and the AI lane drains on its own there.
@@ -527,7 +523,6 @@ export class PostHog extends PostHogCoreBase {
   private _enableSessionReplay?: boolean
   private _sessionReplayNativeInitialized: boolean = false
   private _nativeErrorTrackingInitialized: boolean = false
-  private _androidNdkCrashesUnsupportedWarned: boolean = false
   // Initialized: setup() ran carrying push config, so a live native instance exists.
   // Unsupported: no native plugin is installed, so push can never start — latched so the
   // enable check stops recomputing, without claiming an instance that isn't there.
@@ -736,14 +731,11 @@ export class PostHog extends PostHogCoreBase {
       const aiEventStorage =
         this.isDisabled || options?.customStorage ? undefined : buildAiEventStorage(this.projectToken)
       if (aiEventStorage) {
-        this._aiStorage = createAiStorage(aiEventStorage)
         this._aiEventFiles = { storage: aiEventStorage, suffix: AI_EVENT_FILE_SUFFIX }
-      } else {
-        this._aiStorage = createAiMemoryStorage()
       }
       // `allSettled` so one pipeline's preload failure doesn't block the other. The failing
       // cache starts empty; future writes still target its configured storage backend.
-      const preloads: Array<['events' | 'logs' | 'AI events', Promise<void>]> = []
+      const preloads: Array<['events' | 'logs', Promise<void>]> = []
       if (this._eventsStorage.preloadPromise) {
         void this._eventsStorage.preloadPromise.catch(() => {
           this._eventsStoragePreloadSucceeded = false
@@ -752,9 +744,6 @@ export class PostHog extends PostHogCoreBase {
       }
       if (this._logsStorage.preloadPromise) {
         preloads.push(['logs', this._logsStorage.preloadPromise])
-      }
-      if (this._aiStorage.preloadPromise) {
-        preloads.push(['AI events', this._aiStorage.preloadPromise])
       }
       if (preloads.length > 0) {
         storagePromise = allSettled(preloads.map(([, p]) => p)).then((results) => {
@@ -768,7 +757,6 @@ export class PostHog extends PostHogCoreBase {
     } else {
       this._eventsStorage = createEventsMemoryStorage()
       this._logsStorage = createLogsMemoryStorage()
-      this._aiStorage = createAiMemoryStorage()
     }
     this._analyticsCompression = options?.disableCompression ? 'none' : 'gzip'
     this._aiLane = this._createCaptureAiLane(options)
@@ -1419,7 +1407,6 @@ export class PostHog extends PostHogCoreBase {
       Math.floor(positive(options?.captureAiMaxQueueSize) ?? CAPTURE_AI_DEFAULT_MAX_QUEUE_SIZE)
     )
     return new CaptureAiLane(
-      this._aiStorage,
       this._aiEventFiles,
       {
         // A queue smaller than flushAt would evict events before a count flush could send them.
@@ -1682,11 +1669,10 @@ export class PostHog extends PostHogCoreBase {
     }
   }
 
-  // Older plugins without this method leave JS-derived values standing (no cache ever set).
   // A refresh still waiting its turn on the native chain covers any request made meanwhile;
   // one already in flight does not, since a state change during the call must be re-read.
   private _refreshNativeSessionReplayDebugProperties(): void {
-    if (!OptionalReactNativePlugin?.getSessionReplayDebugProperties || this._nativeSessionReplayDebugRefreshQueued) {
+    if (!OptionalReactNativePlugin || this._nativeSessionReplayDebugRefreshQueued) {
       return
     }
     this._nativeSessionReplayDebugRefreshQueued = true
@@ -1698,7 +1684,7 @@ export class PostHog extends PostHogCoreBase {
         this._nativeSessionReplayDebugRefreshQueued = false
         const generation = this._nativeSessionReplayDebugGeneration
         try {
-          const map = await plugin.getSessionReplayDebugProperties?.()
+          const map = await plugin.getSessionReplayDebugProperties()
           // A map without a status (Android before the integration exists, or after a failed
           // read) keeps the cached one, so it can't erase a provisional start or stop. The
           // capture-path interval keeps retrying until native answers.
@@ -1826,7 +1812,7 @@ export class PostHog extends PostHogCoreBase {
   setAppLanguage(language: string | null): void {
     const normalized = typeof language === 'string' ? language.trim().replace(/_/g, '-') : ''
     this._appLanguage = normalized || undefined
-    void this._enqueueNative('setAppLanguage', (plugin) => plugin.setAppLanguage?.(this._appLanguage ?? null))
+    void this._enqueueNative('setAppLanguage', (plugin) => plugin.setAppLanguage(this._appLanguage ?? null))
   }
 
   /**
@@ -1965,12 +1951,12 @@ export class PostHog extends PostHogCoreBase {
     // Native holds its own identity and a registered push token is bound to it, so without this
     // Workflows keep delivering to the logged-out user. identify() only writes native
     // preferences; reset() is what unregisters and re-registers the subscription.
-    if (OptionalReactNativePlugin?.reset) {
+    if (OptionalReactNativePlugin) {
       // Ids are read at dispatch, not here: a same-tick identify() shares this queue and
       // lands after, so native must converge on whichever identity is current by then.
       void this._enqueueNative(
         'reset',
-        (plugin) => plugin.reset?.(String(this.getDistinctId()), String(this.getAnonymousId())),
+        (plugin) => plugin.reset(String(this.getDistinctId()), String(this.getAnonymousId())),
         // Boot native when a manual register persisted a subscription; skipping the rebind
         // would leave Workflows targeting the pre-reset identity.
         this.getPersistedProperty(PostHogPersistedProperty.PushRegistered) === true
@@ -2375,13 +2361,12 @@ export class PostHog extends PostHogCoreBase {
   // changes must cross the bridge or native's automatic push registration keeps running on
   // its setup-time snapshot (e.g. re-registering an OS-refreshed token after optOut()).
   private _propagateNativeOptOut(): Promise<void> {
-    if (!OptionalReactNativePlugin?.setOptOut) {
-      // A plugin that predates push cannot auto-register tokens, so there is no consent to sync.
+    if (!OptionalReactNativePlugin) {
       return Promise.resolve()
     }
     // Consent is read at dispatch, so two queued writes converge on the current value however
     // they interleave — an unawaited optOut()/optIn() pair cannot strand native opted out.
-    const sent = this._enqueueNative('setOptOut', (plugin) => plugin.setOptOut?.(this.optedOut))
+    const sent = this._enqueueNative('setOptOut', (plugin) => plugin.setOptOut(this.optedOut))
     // Nothing runs setup() while opted out, so consent granted at runtime has no native
     // instance to land on. The predicate is false when opted out, so optOut() self-excludes.
     if (this._isPushNativeEnabled(this._sessionReplayOptions)) {
@@ -3290,7 +3275,7 @@ export class PostHog extends PostHogCoreBase {
       request.timer !== undefined ||
       delay === undefined ||
       !this._sessionReplayNativeInitialized ||
-      !OptionalReactNativePlugin?.startRecording
+      !OptionalReactNativePlugin
     ) {
       return
     }
@@ -3332,12 +3317,6 @@ export class PostHog extends PostHogCoreBase {
     }
 
     try {
-      // Check if the plugin supports startRecording
-      if (!OptionalReactNativePlugin.startRecording) {
-        this._logger.warn('startRecording is not available. Please update @posthog/react-native-plugin.')
-        return false
-      }
-
       // If only error tracking is active, add replay to the existing native instance
       // rather than re-initializing.
       if (!this._sessionReplayNativeInitialized) {
@@ -3430,12 +3409,6 @@ export class PostHog extends PostHogCoreBase {
     }
 
     try {
-      // Check if the plugin supports stopRecording
-      if (!OptionalReactNativePlugin.stopRecording) {
-        this._logger.warn('stopRecording is not available. Please update @posthog/react-native-plugin.')
-        return false
-      }
-
       if (
         !this._isNativeSessionOwner() &&
         !(byApp && nativeSessionOwner && this._isSameProjectAs(nativeSessionOwner))
@@ -3963,7 +3936,7 @@ export class PostHog extends PostHogCoreBase {
         // Native persists the subscription across launches; remember that so a later
         // launch's cleanup knows to boot native (see unregister/reset).
         this.setPersistedProperty(PostHogPersistedProperty.PushRegistered, true)
-        return plugin.registerPushNotificationToken?.(deviceToken, options?.appId ?? null)
+        return plugin.registerPushNotificationToken(deviceToken, options?.appId ?? null)
       }
     )
   }
@@ -3996,7 +3969,7 @@ export class PostHog extends PostHogCoreBase {
         // consent/network gates and retry it on later launches, so the retry is native's
         // from here on.
         this.setPersistedProperty(PostHogPersistedProperty.PushRegistered, null)
-        return plugin.unregisterPushNotificationToken?.()
+        return plugin.unregisterPushNotificationToken()
       }
     )
   }
@@ -4005,9 +3978,8 @@ export class PostHog extends PostHogCoreBase {
    * Captures `$push_notification_opened` when a user opens a push notification.
    * Requires `@posthog/react-native-plugin`.
    *
-   * Only for taps {@link PostHogOptions.capturePushNotificationOpened} cannot see itself —
-   * local notifications, plus Android taps while the app is running if
-   * `@posthog/react-native-plugin` is older than 2.6.0. A notification PostHog sent is still
+   * Only for taps {@link PostHogOptions.capturePushNotificationOpened} cannot see itself,
+   * such as local notifications. A notification PostHog sent is still
    * counted once when both paths report it (same `posthog.invocation_id` and action within
    * five minutes); one from another provider is counted twice.
    *
@@ -4033,7 +4005,7 @@ export class PostHog extends PostHogCoreBase {
     return this._callPushPlugin(
       'capturePushNotificationOpened',
       { allowMacOS: true, requireInit: true, noop: 'event not captured' },
-      (plugin) => plugin.capturePushNotificationOpened?.(properties)
+      (plugin) => plugin.capturePushNotificationOpened(properties)
     )
   }
 
@@ -4143,15 +4115,6 @@ export class PostHog extends PostHogCoreBase {
     return this._sessionReplayEvalChain
   }
 
-  private _pluginVersionAtLeast(major: number, minor: number): boolean {
-    const version = OptionalReactNativePluginVersion?.match(/^(\d+)\.(\d+)\.\d+(?:\+[\w.-]+)?$/)
-    if (!version) {
-      return false
-    }
-    const [installedMajor, installedMinor] = [Number(version[1]), Number(version[2])]
-    return installedMajor > major || (installedMajor === major && installedMinor >= minor)
-  }
-
   // Two native opt-ins: nativeCrashes covers the platform's own crash handler, while Android
   // NDK crashes are a separate posthog-android toggle (its tombstone scanner).
   private _nativeErrorAutocapture(options?: PostHogOptions): { nativeCrashes: boolean; androidNdkCrashes: boolean } {
@@ -4160,18 +4123,7 @@ export class PostHog extends PostHogCoreBase {
       return { nativeCrashes: false, androidNdkCrashes: false }
     }
     // Android-only, so it must not bring up the native SDK on other platforms.
-    let androidNdkCrashes = Platform.OS === 'android' && autocapture.androidNdkCrashes === true
-    // Older plugins ignore the key, so it would start the native SDK with nothing to capture.
-    if (androidNdkCrashes && !this._pluginVersionAtLeast(2, 12)) {
-      if (!this._androidNdkCrashesUnsupportedWarned) {
-        this._androidNdkCrashesUnsupportedWarned = true
-        this._logger.warn(
-          `errorTracking.autocapture.androidNdkCrashes requires @posthog/react-native-plugin 2.12.0 or later ` +
-            `(installed: ${OptionalReactNativePluginVersion ?? 'unknown'}); ignoring.`
-        )
-      }
-      androidNdkCrashes = false
-    }
+    const androidNdkCrashes = Platform.OS === 'android' && autocapture.androidNdkCrashes === true
     return { nativeCrashes: autocapture.nativeCrashes === true, androidNdkCrashes }
   }
 
@@ -4294,7 +4246,7 @@ export class PostHog extends PostHogCoreBase {
     // recording may start.
     if (this._isNativePluginInitialized() && enableSessionReplay && !this._sessionReplayNativeInitialized) {
       this._sessionReplayNativeInitialized = true
-      await OptionalReactNativePlugin.startRecording?.(true)
+      await OptionalReactNativePlugin.startRecording(true)
       this._refreshNativeSessionReplayDebugProperties()
       return true
     }
@@ -4322,23 +4274,6 @@ export class PostHog extends PostHogCoreBase {
       sampleRate: localSampleRate,
     } = options?.sessionReplayConfig ?? {}
     const iOSCaptureMethod = localIOSCaptureMethod === 'gpu' ? 'gpu' : 'standard'
-
-    if (iOSCaptureMethod === 'gpu' && Platform.OS === 'ios' && !this._pluginVersionAtLeast(3, 0)) {
-      this._logger.warn(
-        `sessionReplayConfig.iOSCaptureMethod: '${iOSCaptureMethod}' requires @posthog/react-native-plugin 3.0.0 or later. ` +
-          `The installed plugin (version ${OptionalReactNativePluginVersion ?? 'unknown'}) captures with 'standard'.`
-      )
-    }
-
-    if (captureTouches === false && !isMacOS()) {
-      if (!this._pluginVersionAtLeast(2, 9)) {
-        this._logger.warn(
-          `sessionReplayConfig.captureTouches: false requires @posthog/react-native-plugin 2.9.0 or later. ` +
-            `The installed plugin (version ${OptionalReactNativePluginVersion ?? 'unknown'}) may still record touch coordinates. ` +
-            `Upgrade the plugin and rebuild your app before relying on this setting.`
-        )
-      }
-    }
 
     const throttleDelayMs = options?.sessionReplayConfig?.throttleDelayMs ?? defaultThrottleDelayMs
 
@@ -4484,14 +4419,8 @@ export class PostHog extends PostHogCoreBase {
       // subscription request, which its own opt-out flag blocks.
       let pushIdentityProviderEnabled = false
       if (options?.pushIdentityProvider) {
-        if (OptionalReactNativePlugin.setPushIdentityProvider) {
-          OptionalReactNativePlugin.setPushIdentityProvider(options.pushIdentityProvider)
-          pushIdentityProviderEnabled = true
-        } else {
-          this._logger.warn(
-            'pushIdentityProvider requires a newer @posthog/react-native-plugin; push subscriptions will be sent unauthenticated.'
-          )
-        }
+        OptionalReactNativePlugin.setPushIdentityProvider(options.pushIdentityProvider)
+        pushIdentityProviderEnabled = true
       }
 
       const pluginConfig = {
@@ -4521,7 +4450,7 @@ export class PostHog extends PostHogCoreBase {
       // Native resolves its own persisted opt-out over the config value passed above, so an
       // earlier optIn() keeps winning and sdkOptions.optOut alone can't opt a user back out.
       // Only an explicit optOut()/optIn() overwrites it, so re-assert JS consent every setup.
-      await OptionalReactNativePlugin.setOptOut?.(this.optedOut)
+      await OptionalReactNativePlugin.setOptOut(this.optedOut)
       if (wasSessionReplayEnabled) {
         // if somehow the SDK is already enabled with a different sessionId, we reset it
         this._resetSessionId(OptionalReactNativePlugin, String(sessionId))

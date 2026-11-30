@@ -19,6 +19,7 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
     capturePushNotificationOpened: vi.fn(() => Promise.resolve()),
     setPushIdentityProvider: vi.fn(),
     reset: vi.fn(() => Promise.resolve()),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
 }))
 
@@ -413,16 +414,6 @@ describe('push notifications', () => {
       await posthog.shutdown()
     })
 
-    it('keeps the provider marker off when the installed plugin predates it', async () => {
-      delete (mockPlugin as any).setPushIdentityProvider
-
-      const posthog = await createPostHog({ pushIdentityProvider: vi.fn(async () => 'token') })
-
-      expect(mockPlugin.setup.mock.calls[0][2].push.pushIdentityProviderEnabled).toBe(false)
-
-      await posthog.shutdown()
-    })
-
     it('still installs the provider when replay brings native up for an opted-out user', async () => {
       // Push is off while opted out, but replay's setup() is the only one native will ever run,
       // so the provider must install there or every subscription after optIn() is unauthenticated.
@@ -554,16 +545,6 @@ describe('push notifications', () => {
       await posthog.shutdown()
     })
 
-    it('skips consent propagation when the installed plugin predates setOptOut', async () => {
-      const posthog = await createPostHog()
-      delete (mockPlugin as any).setOptOut
-
-      await posthog.optOut()
-      await posthog.optIn()
-
-      await posthog.shutdown()
-    })
-
     it('blocks a queued register when consent is withdrawn while native setup is in flight', async () => {
       const { posthog, resolveSetup } = await createPostHogWithPendingSetup()
 
@@ -617,15 +598,6 @@ describe('push notifications', () => {
         pushIdentityProviderEnabled: false,
       })
       expect(mockPlugin.registerPushNotificationToken).toHaveBeenCalledWith('a-token', null)
-
-      await posthog.shutdown()
-    })
-
-    it('no-ops without throwing when the installed plugin predates push', async () => {
-      const posthog = await createPostHog()
-      delete (mockPlugin as any).registerPushNotificationToken
-
-      await expect(posthog.registerPushNotificationToken('a-token')).resolves.toBeUndefined()
 
       await posthog.shutdown()
     })
