@@ -943,7 +943,8 @@ function record<T = eventWithTime>(
           continue;
         }
         try {
-          if (!iframe.contentDocument || !iframe.contentDocument.defaultView) {
+          const iframeDoc = dom.iframeDocument(iframe);
+          if (!iframeDoc || !iframeDoc.defaultView) {
             runAndDetachIframeCleanup?.(iframeId);
           }
         } catch {
@@ -1144,7 +1145,7 @@ function record<T = eventWithTime>(
     const loadListener = (iframeEl: HTMLIFrameElement) => {
       sourceSession?.prune();
       try {
-        const doc = iframeEl.contentDocument;
+        const doc = dom.iframeDocument(iframeEl);
         const iframeId = mirror.getId(iframeEl);
         if (!doc) return;
         // Replace observers installed before the iframe had a cleanup id.
