@@ -115,8 +115,8 @@ export class IframeManager {
       return;
     }
     callSafely(() => {
-      if (iframeEl.contentDocument)
-        this.blockedDocuments.delete(iframeEl.contentDocument);
+      const doc = dom.iframeDocument(iframeEl);
+      if (doc) this.blockedDocuments.delete(doc);
     });
     this.iframes.set(iframeEl, true);
     if (iframeEl.contentWindow)
@@ -160,7 +160,7 @@ export class IframeManager {
       }
       let sameOrigin = false;
       try {
-        sameOrigin = Boolean(iframeEl.contentDocument);
+        sameOrigin = Boolean(dom.iframeDocument(iframeEl));
       } catch {
         // cross-origin
       }
@@ -272,19 +272,20 @@ export class IframeManager {
     childSn: serializedNodeWithId,
   ): void {
     if (this.releaseIfBlocked(iframeEl)) {
-      const doc = iframeEl.contentDocument;
+      const doc = dom.iframeDocument(iframeEl);
       if (doc) callSafely(() => this.mirror.removeNodeFromMap(doc));
       return;
     }
     const iframeId = this.trackIframeContent(iframeEl, childSn);
     // Accumulate every contentDocument across loads (blank → src → blank).
-    if (iframeEl.contentDocument) {
+    const iframeDoc = dom.iframeDocument(iframeEl);
+    if (iframeDoc) {
       let docs = this.attachedDocuments.get(iframeEl);
       if (!docs) {
         docs = new Set();
         this.attachedDocuments.set(iframeEl, docs);
       }
-      docs.add(iframeEl.contentDocument);
+      docs.add(iframeDoc);
     }
     this.mutationCb({
       adds: [
@@ -334,8 +335,9 @@ export class IframeManager {
       }
       const handler = () => {
         this.pageHideListener?.(iframeEl);
-        if (iframeEl.contentDocument) {
-          this.mirror.removeNodeFromMap(iframeEl.contentDocument);
+        const doc = dom.iframeDocument(iframeEl);
+        if (doc) {
+          this.mirror.removeNodeFromMap(doc);
         }
         // The WindowProxy belongs to the iframe's browsing context and survives
         // document navigations. Keep its mapping until the iframe is detached so
@@ -351,14 +353,15 @@ export class IframeManager {
 
     this.loadListener?.(iframeEl);
 
+    const loadedDoc = dom.iframeDocument(iframeEl);
     if (
-      iframeEl.contentDocument &&
-      iframeEl.contentDocument.adoptedStyleSheets &&
-      iframeEl.contentDocument.adoptedStyleSheets.length > 0
+      loadedDoc &&
+      loadedDoc.adoptedStyleSheets &&
+      loadedDoc.adoptedStyleSheets.length > 0
     )
       this.stylesheetManager.adoptStyleSheets(
-        iframeEl.contentDocument.adoptedStyleSheets,
-        this.mirror.getId(iframeEl.contentDocument),
+        loadedDoc.adoptedStyleSheets,
+        this.mirror.getId(loadedDoc),
       );
   }
   private handleMessage(message: MessageEvent | CrossOriginIframeMessageEvent) {
@@ -633,8 +636,8 @@ export class IframeManager {
       .get(iframeEl)
       ?.forEach((doc) => this.blockedDocuments.add(doc));
     callSafely(() => {
-      if (iframeEl.contentDocument)
-        this.blockedDocuments.add(iframeEl.contentDocument);
+      const doc = dom.iframeDocument(iframeEl);
+      if (doc) this.blockedDocuments.add(doc);
     });
     this.blockedListener?.(iframeEl);
     if (this.relayingIframes.delete(iframeEl) && iframeEl.contentWindow)
