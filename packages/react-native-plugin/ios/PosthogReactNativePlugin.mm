@@ -53,6 +53,10 @@ RCT_EXTERN_METHOD(setAppLanguage:(NSString)language
                   resolve:(RCTPromiseResolveBlock)resolve
                   reject:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(gzip:(NSString)payload
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(reset:(NSString)distinctId
                  anonymousId:(NSString)anonymousId
                  resolve:(RCTPromiseResolveBlock)resolve

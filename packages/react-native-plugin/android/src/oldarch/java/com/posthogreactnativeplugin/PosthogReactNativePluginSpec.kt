@@ -70,6 +70,11 @@ abstract class PosthogReactNativePluginSpec(
     promise: Promise,
   )
 
+  abstract fun gzip(
+    payload: String,
+    promise: Promise,
+  )
+
   abstract fun registerPushNotificationToken(
     deviceToken: String?,
     appId: String?,

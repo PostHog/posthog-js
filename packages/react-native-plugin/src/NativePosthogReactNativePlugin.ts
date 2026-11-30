@@ -18,6 +18,7 @@ export interface Spec extends TurboModule {
   markFatalExceptionHandled(message: string): Promise<void>
   getSessionReplayDebugProperties(): Promise<UnsafeObject>
   setAppLanguage(language: string | null): Promise<void>
+  gzip(payload: string): Promise<string | null>
   registerPushNotificationToken(deviceToken: string, appId: string | null): Promise<void>
   unregisterPushNotificationToken(): Promise<void>
   setOptOut(optOut: boolean): Promise<void>
