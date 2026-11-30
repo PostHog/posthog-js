@@ -1,5 +1,12 @@
 # @posthog/mcp
 
+## 1.10.0
+
+### Minor Changes
+
+- [#5843](https://github.com/PostHog/posthog-js/pull/5843) [`2bbb91b`](https://github.com/PostHog/posthog-js/commit/2bbb91bd3006d07348aad43ba235ce9cfc0857dc) Thanks [@srednoff888-art](https://github.com/srednoff888-art)! - Add a `resultProperties` option: a callback that receives a context object with the tool name, result, and original request and returns custom properties (reserved `$mcp_*` keys are ignored) to merge into that `$mcp_tool_call` event before `beforeSend`, so hosts can record facts such as a status code or item count without keeping `$mcp_response`
+  (2026-11-30)
+
 ## 1.9.0
 
 ### Minor Changes
