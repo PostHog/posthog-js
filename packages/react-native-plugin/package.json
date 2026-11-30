@@ -81,6 +81,14 @@
     "react": "*",
     "react-native": ">=0.75"
   },
+  "codegenConfig": {
+    "name": "PosthogReactNativePluginSpec",
+    "type": "modules",
+    "jsSrcsDir": "src",
+    "android": {
+      "javaPackageName": "com.posthogreactnativeplugin"
+    }
+  },
   "react-native-builder-bob": {
     "source": "src",
     "output": "lib",

@@ -48,6 +48,14 @@ android {
     sourceCompatibility JavaVersion.VERSION_1_8
     targetCompatibility JavaVersion.VERSION_1_8
   }
+
+  // The module's base class: the codegen TurboModule spec on the New Architecture, a plain
+  // bridge module otherwise.
+  sourceSets {
+    main {
+      java.srcDirs += [isNewArchitectureEnabled() ? "src/newarch/java" : "src/oldarch/java"]
+    }
+  }
 }
 
 tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
