@@ -15,7 +15,7 @@ import { satisfies } from 'compare-versions'
  */
 export const compatSkips: { range: string; test: string; reason: string }[] = [
     {
-        range: '<1.455.5',
+        range: '<1.456.1',
         test: 'follows the session manager that opting in creates and opting out removes',
         reason: 'tracing headers read the session manager per request since #5917',
     },
