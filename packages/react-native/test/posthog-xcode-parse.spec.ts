@@ -17,6 +17,13 @@ import { POSTHOG_RELEASE_MODES, buildDsymUploadShellScript } from '../src/toolin
 
 const SCRIPT_PATH = path.resolve(__dirname, '..', 'tooling', 'posthog-xcode.sh')
 
+// The wrapper prefers hog wherever it finds one, so the runs below leave out any hog or posthog-cli
+// installed on the machine running the tests, and add their own stubs when a test needs one.
+const PATH_WITHOUT_CLIS = (process.env.PATH ?? '')
+  .split(path.delimiter)
+  .filter((directory) => !['hog', 'posthog-cli'].some((name) => fs.existsSync(path.join(directory, name))))
+  .join(path.delimiter)
+
 const extractSed = (label: 'GIT_HOST' | 'GIT_REPO_PATH'): string => {
   const contents = fs.readFileSync(SCRIPT_PATH, 'utf8')
   // Match lines like:   GIT_HOST=$(echo "$GIT_REMOTE_URL" | sed -E '<expr>')
@@ -148,6 +155,7 @@ describe('posthog-xcode.sh bundle command composition', () => {
 
       const env = {
         ...process.env,
+        PATH: PATH_WITHOUT_CLIS,
         CONFIGURATION_BUILD_DIR: configurationDir,
         DERIVED_FILE_DIR: derivedDir,
         HOME: homeDir,
@@ -212,6 +220,7 @@ describe('posthog-xcode.sh release version resolution', () => {
     return execFileSync('/bin/bash', ['-c', script], {
       env: {
         ...process.env,
+        PATH: PATH_WITHOUT_CLIS,
         SRCROOT: tempDir,
         INFOPLIST_FILE: 'ExampleApp/Info.plist',
         POSTHOG_PLIST_BUDDY: plistBuddy,
@@ -319,6 +328,7 @@ describe('posthog-xcode.sh release version resolution', () => {
         cwd: iosDir,
         env: {
           ...process.env,
+          PATH: PATH_WITHOUT_CLIS,
           CONFIGURATION_BUILD_DIR: configurationDir,
           CURRENT_PROJECT_VERSION: '1',
           DERIVED_FILE_DIR: derivedDir,
@@ -375,8 +385,9 @@ describe('posthog-xcode.sh conflict upload flags', () => {
     expect(contents).toContain('POSTHOG_UPLOAD_ARGS+=(--skip-on-conflict)')
     expect(contents).toContain('POSTHOG_UPLOAD_ARGS+=(--force)')
     expect(contents).toContain(
-      'CLI_UPLOAD_OUTPUT=$("$PH_CLI_PATH" hermes upload --directory "$(dirname "$SOURCEMAP_FILE")" "${CLI_RELEASE_ARGS[@]}" "${POSTHOG_UPLOAD_ARGS[@]}" "${POSTHOG_RELEASE_MODE_ARGS[@]}" 2>&1)'
+      'CLI_UPLOAD_OUTPUT=$("$PH_CLI_PATH" "${CLI_UPLOAD_COMMAND[@]}" "${CLI_RELEASE_ARGS[@]}" "${POSTHOG_UPLOAD_ARGS[@]}" "${POSTHOG_RELEASE_MODE_ARGS[@]}" "${CLI_OUTPUT_ARGS[@]}" 2>&1)'
     )
+    expect(contents).not.toMatch(/CLI_CLONE_OUTPUT=.*POSTHOG_UPLOAD_ARGS/)
     expect(contents).not.toContain('hermes clone --skip-on-conflict')
     expect(contents).not.toContain('hermes clone --force')
   })
@@ -386,9 +397,11 @@ describe('posthog-xcode.sh posthog-cli error formatting', () => {
   it('uses multiline Xcode error formatting for clone and upload failures', () => {
     const contents = fs.readFileSync(SCRIPT_PATH, 'utf8')
 
-    expect(contents).toContain('print_command_error "posthog-cli hermes clone" "$CLONE_EXIT_CODE" "$CLI_CLONE_OUTPUT"')
     expect(contents).toContain(
-      'print_command_error "posthog-cli hermes upload" "$UPLOAD_EXIT_CODE" "$CLI_UPLOAD_OUTPUT"'
+      'print_command_error "$POSTHOG_CLI_KIND ${CLI_CLONE_COMMAND[*]:0:2}" "$CLONE_EXIT_CODE" "$CLI_CLONE_OUTPUT"'
+    )
+    expect(contents).toContain(
+      'print_command_error "$POSTHOG_CLI_KIND ${CLI_UPLOAD_COMMAND[*]:0:2}" "$UPLOAD_EXIT_CODE" "$CLI_UPLOAD_OUTPUT"'
     )
   })
 
@@ -439,7 +452,9 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
     args: string[],
     extraEnv: Record<string, string>,
     infoPlist?: Record<string, string>,
-    cli: string = CLI_NEW_ENOUGH
+    // null leaves posthog-cli uninstalled.
+    cli: string | null = CLI_NEW_ENOUGH,
+    hog?: string
   ): { status: number; invocations: string[]; output: string } => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'posthog-xcode-release-mode-'))
     try {
@@ -451,10 +466,17 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
       const cliPath = path.join(homeDir, '.posthog', 'posthog-cli')
       const reactNativePath = path.join(tempDir, 'react-native-xcode.sh')
 
-      for (const directory of [derivedDir, configurationDir, iosDir, path.dirname(cliPath)]) {
+      const hogDir = path.join(tempDir, 'hog-bin')
+
+      for (const directory of [derivedDir, configurationDir, iosDir, path.dirname(cliPath), hogDir]) {
         fs.mkdirSync(directory, { recursive: true })
       }
-      fs.writeFileSync(cliPath, cli, { mode: 0o755 })
+      if (cli !== null) {
+        fs.writeFileSync(cliPath, cli, { mode: 0o755 })
+      }
+      if (hog !== undefined) {
+        fs.writeFileSync(path.join(hogDir, 'hog'), hog, { mode: 0o755 })
+      }
       fs.writeFileSync(reactNativePath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
 
       const plistEnv: Record<string, string> = {}
@@ -490,6 +512,7 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
         cwd: iosDir,
         env: {
           ...process.env,
+          PATH: `${hogDir}${path.delimiter}${PATH_WITHOUT_CLIS}`,
           CLI_TRACE_PATH: cliTracePath,
           CONFIGURATION_BUILD_DIR: configurationDir,
           DERIVED_FILE_DIR: derivedDir,
@@ -512,6 +535,100 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
       fs.rmSync(tempDir, { recursive: true, force: true })
     }
   }
+
+  // Answers --version like hog and records every other call, with the key hog would read, so a
+  // test can tell a hog call from a posthog-cli one and check what reached hog's environment.
+  const hogStub = (version: string): string =>
+    [
+      '#!/bin/sh',
+      `case " $* " in *" --version "*) echo "${version}"; exit 0;; esac`,
+      'echo "hog $@ key=$HOG_PERSONAL_API_KEY" >> "$CLI_TRACE_PATH"',
+      '',
+    ].join('\n')
+  const HOG_NEW_ENOUGH = hogStub('1.0.0')
+  const HOG_TOO_OLD = hogStub('0.3.0')
+  const HOG_WITHOUT_VERSION = hogStub('unknown')
+
+  it('runs hog 1.0.0 or later instead of posthog-cli', () => {
+    const { status, invocations } = runWrapper([], {}, undefined, CLI_NEW_ENOUGH, HOG_NEW_ENOUGH)
+
+    expect(status).toBe(0)
+    expect(invocations).toHaveLength(2)
+    expect(invocations[0]).toMatch(/^hog error-tracking clone \S+ \S+ .*--release-mode event -o text/)
+    expect(invocations[1]).toMatch(/^hog error-tracking upload \S+ --kind hermes .*--release-mode event -o text/)
+  })
+
+  it('passes symbol-set to hog explicitly, since the flag beats HOG_RELEASE_MODE', () => {
+    const { invocations } = runWrapper(
+      [],
+      { POSTHOG_RELEASE_MODE: 'symbol-set', HOG_RELEASE_MODE: 'event' },
+      undefined,
+      null,
+      HOG_NEW_ENOUGH
+    )
+
+    expect(invocations).toHaveLength(2)
+    expect(invocations.join('\n')).not.toContain('--release-mode event')
+    expect(invocations.every((line) => line.includes('--release-mode symbol-set'))).toBe(true)
+  })
+
+  it('hands hog the posthog-cli key a build already sets, without printing it', () => {
+    const legacyKey = 'phx_legacy_key'
+
+    const { status, invocations, output } = runWrapper(
+      [],
+      { POSTHOG_CLI_API_KEY: legacyKey },
+      undefined,
+      null,
+      HOG_NEW_ENOUGH
+    )
+
+    expect(status).toBe(0)
+    expect(invocations.every((line) => line.endsWith(`key=${legacyKey}`))).toBe(true)
+    expect(output).not.toContain(legacyKey)
+  })
+
+  it.each([
+    ['older than 1.0.0', HOG_TOO_OLD, 'reports version 0.3.0'],
+    ['of unreadable version', HOG_WITHOUT_VERSION, 'reports version unknown'],
+  ])('falls back to posthog-cli with a warning when the hog found is %s', (_case, hog, found) => {
+    const { status, invocations, output } = runWrapper([], {}, undefined, CLI_NEW_ENOUGH, hog)
+
+    expect(status).toBe(0)
+    expect(output).toContain(`warning: hog at`)
+    expect(output).toContain(found)
+    expect(output).toContain('Run `hog upgrade`')
+    expect(invocations).toHaveLength(2)
+    expect(invocations[0]).toMatch(/^hermes clone/)
+    expect(invocations[1]).toMatch(/^hermes upload/)
+  })
+
+  it('fails with the upgrade to run when an old hog is the only CLI', () => {
+    const { status, invocations, output } = runWrapper([], {}, undefined, null, HOG_TOO_OLD)
+
+    expect(status).not.toBe(0)
+    expect(output).toContain('error: hog at')
+    expect(output).toContain('reports version 0.3.0')
+    expect(output).toContain('Run `hog upgrade`')
+    expect(invocations).toHaveLength(0)
+  })
+
+  it('names hog when neither CLI is installed', () => {
+    const { status, output } = runWrapper([], {}, undefined, null)
+
+    expect(status).not.toBe(0)
+    expect(output).toContain('error: hog not found')
+  })
+
+  it('pins the same hog floor as posthog.gradle', () => {
+    const shellFloor = fs.readFileSync(SCRIPT_PATH, 'utf8').match(/^MIN_HOG_VERSION="([^"]+)"$/m)?.[1]
+    const gradleFloor = fs
+      .readFileSync(path.join(path.dirname(SCRIPT_PATH), 'posthog.gradle'), 'utf8')
+      .match(/MIN_HOG_VERSION = "([^"]+)"/)?.[1]
+
+    expect(shellFloor).toBe('1.0.0')
+    expect(gradleFloor).toBe(shellFloor)
+  })
 
   it('uploads from the directory of a preset SOURCEMAP_FILE rather than DERIVED_FILE_DIR', () => {
     // EAS and similar callers point SOURCEMAP_FILE outside DERIVED_FILE_DIR; the clone writes the
@@ -622,7 +739,7 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
   })
 
   it('pins the same posthog-cli floor as posthog.gradle', () => {
-    const shellFloor = fs.readFileSync(SCRIPT_PATH, 'utf8').match(/^MIN_RELEASE_MODE_CLI_VERSION="([^"]+)"$/m)?.[1]
+    const shellFloor = fs.readFileSync(SCRIPT_PATH, 'utf8').match(/^\s*MIN_RELEASE_MODE_CLI_VERSION="([^"]+)"$/m)?.[1]
     const gradleFloor = fs
       .readFileSync(path.join(path.dirname(SCRIPT_PATH), 'posthog.gradle'), 'utf8')
       .match(/MIN_RELEASE_MODE_VERSION = "([^"]+)"/)?.[1]

@@ -8,7 +8,7 @@
 # print commands before executing them and stop on first error
 set -x -e
 
-# Ensure common tool paths are available so posthog-cli can auto-detect git
+# Ensure common tool paths are available so hog and posthog-cli can be found and auto-detect git
 # (Xcode runs build phases with a minimal PATH)
 export PATH="/usr/bin:/usr/local/bin:/opt/homebrew/bin:$HOME/.cargo/bin:$HOME/.local/bin:$HOME/.posthog:$PATH"
 
@@ -82,11 +82,11 @@ posthog_flag_is_enabled() {
 }
 
 # How an upload treats a symbol set that already exists with different content: skip-on-conflict
-# keeps the stored one, force overwrites it, and the default fails the build. posthog-cli declares
-# the two flags mutually exclusive, so reject the pair here rather than letting the upload fail on
+# keeps the stored one, force overwrites it, and the default fails the build. hog and posthog-cli
+# declare the two flags mutually exclusive, so reject the pair here rather than letting the upload fail on
 # an argument-parser error after the bundle is built.
 if posthog_flag_is_enabled "$POSTHOG_SKIP_ON_CONFLICT_ENABLED" && posthog_flag_is_enabled "$POSTHOG_FORCE_ENABLED"; then
-  echo "error: posthog skip-on-conflict and force cannot both be set. posthog-cli accepts only one of --skip-on-conflict and --force."
+  echo "error: posthog skip-on-conflict and force cannot both be set. hog and posthog-cli accept only one of --skip-on-conflict and --force."
   exit 1
 fi
 
@@ -168,75 +168,149 @@ if [ ! -d "$CONFIGURATION_BUILD_DIR" ]; then
   exit 1
 fi
 
-# Check for posthog-cli using installer environment variables
-# TODO: provide a config that users can force the location
-# Xcode starts with a very limited $PATH so using whereis does not work
-if [ -f "$HOME/.posthog/posthog-cli" ]; then
-  PH_CLI_PATH="$HOME/.posthog/posthog-cli"
-else
-  # Check if installed via npm -g @posthog/cli
-  NPM_GLOBAL_PREFIX=$(npm prefix -g 2>/dev/null || true)
-  if [ -n "$NPM_GLOBAL_PREFIX" ] && [ -f "$NPM_GLOBAL_PREFIX/bin/posthog-cli" ]; then
-    PH_CLI_PATH="$NPM_GLOBAL_PREFIX/bin/posthog-cli"
-  else
-    # Check if installed as local dependency
-    NPM_LOCAL_ROOT=$(npm root 2>/dev/null || true)
-    if [ -n "$NPM_LOCAL_ROOT" ] && [ -f "$NPM_LOCAL_ROOT/.bin/posthog-cli" ]; then
-      PH_CLI_PATH="$NPM_LOCAL_ROOT/.bin/posthog-cli"
-    else
-      # Fallback to searching common locations (PATH was already extended above)
-      PH_CLI_PATH=$(command -v posthog-cli 2>/dev/null || true)
-    fi
+# Prints where a CLI is installed, checking the locations its installers use. Xcode starts with a
+# very limited $PATH, so `command -v` alone misses most of them.
+find_posthog_tool() {
+  local name="$1"
+  local npm_global_prefix
+  local npm_local_root
+  if [ -f "$HOME/.posthog/$name" ]; then
+    echo "$HOME/.posthog/$name"
+    return
   fi
+  npm_global_prefix=$(npm prefix -g 2>/dev/null || true)
+  if [ -n "$npm_global_prefix" ] && [ -f "$npm_global_prefix/bin/$name" ]; then
+    echo "$npm_global_prefix/bin/$name"
+    return
+  fi
+  npm_local_root=$(npm root 2>/dev/null || true)
+  if [ -n "$npm_local_root" ] && [ -f "$npm_local_root/.bin/$name" ]; then
+    echo "$npm_local_root/.bin/$name"
+    return
+  fi
+  command -v "$name" 2>/dev/null || true
+}
+
+# Succeeds when version $1 is at least $2. If the minimum sorts first, the found version is at or
+# above it.
+posthog_version_at_least() {
+  [ -n "$1" ] || return 1
+  local lowest
+  lowest=$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)
+  [ "$lowest" = "$2" ]
+}
+
+# hog is PostHog's CLI and replaces posthog-cli. Builds use hog when it is installed, and keep
+# working with posthog-cli and its old commands when it is not. hog 1.0.0 is the first release
+# with the commands below, so an older hog defers to posthog-cli when that is installed, and
+# otherwise fails the build with the upgrade to run.
+MIN_HOG_VERSION="1.0.0"
+POSTHOG_CLI_KIND=""
+HOG_FOUND_PATH=$(find_posthog_tool hog)
+HOG_FOUND_VERSION=""
+if [ -n "$HOG_FOUND_PATH" ] && [ -x "$HOG_FOUND_PATH" ]; then
+  HOG_FOUND_VERSION=$("$HOG_FOUND_PATH" --version 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -n1 || true)
+  if posthog_version_at_least "$HOG_FOUND_VERSION" "$MIN_HOG_VERSION"; then
+    POSTHOG_CLI_KIND="hog"
+    PH_CLI_PATH="$HOG_FOUND_PATH"
+  fi
+else
+  HOG_FOUND_PATH=""
 fi
 
-if [ -z "$PH_CLI_PATH" ] || [ ! -x "$PH_CLI_PATH" ]; then
-  echo "error: posthog-cli not found"
-  exit 1
+if [ -z "$POSTHOG_CLI_KIND" ]; then
+  PH_CLI_PATH=$(find_posthog_tool posthog-cli)
+  if [ -z "$PH_CLI_PATH" ] || [ ! -x "$PH_CLI_PATH" ]; then
+    if [ -n "$HOG_FOUND_PATH" ]; then
+      echo "error: hog at $HOG_FOUND_PATH reports version ${HOG_FOUND_VERSION:-unknown}, and the source map upload needs hog $MIN_HOG_VERSION or later. Run \`hog upgrade\`."
+    else
+      echo "error: hog not found. Install it with \`npm install -g hog\` or \`brew install posthog/tap/hog\`, then log in with \`hog auth login\`."
+    fi
+    exit 1
+  fi
+  if [ -n "$HOG_FOUND_PATH" ]; then
+    echo "warning: hog at $HOG_FOUND_PATH reports version ${HOG_FOUND_VERSION:-unknown}, and the source map upload needs hog $MIN_HOG_VERSION or later, so it uses posthog-cli. Run \`hog upgrade\`."
+  fi
+  POSTHOG_CLI_KIND="posthog-cli"
+fi
+
+if [ "$POSTHOG_CLI_KIND" = "hog" ]; then
+  # hog reads only HOG_ variables. Carry over the posthog-cli ones a build already sets, such as
+  # POSTHOG_CLI_DOTENV_FILE from the Expo plugin, without overriding a HOG_ one. Tracing is off so
+  # the build log never shows a key.
+  set +x
+  for posthog_env_pair in \
+    POSTHOG_CLI_API_KEY:HOG_PERSONAL_API_KEY \
+    POSTHOG_CLI_TOKEN:HOG_PERSONAL_API_KEY \
+    POSTHOG_CLI_PROJECT_ID:HOG_PROJECT_ID \
+    POSTHOG_CLI_ENV_ID:HOG_PROJECT_ID \
+    POSTHOG_CLI_HOST:HOG_HOST \
+    POSTHOG_CLI_DOTENV_FILE:HOG_DOTENV_FILE \
+    POSTHOG_CLI_DRY_RUN:HOG_DRY_RUN \
+    POSTHOG_CLIENT_RATE_LIMIT:HOG_RATE_LIMIT \
+    POSTHOG_CLI_SOURCEMAP_UPLOAD_CONCURRENCY:HOG_UPLOAD_CONCURRENCY \
+    POSTHOG_HOME:HOG_HOME; do
+    posthog_legacy_name=${posthog_env_pair%%:*}
+    posthog_hog_name=${posthog_env_pair#*:}
+    if [ -z "${!posthog_hog_name:-}" ] && [ -n "${!posthog_legacy_name:-}" ]; then
+      export "$posthog_hog_name=${!posthog_legacy_name}"
+    fi
+  done
+  set -x
+
+  # hog takes --release-mode and --info-plist on every command, so the version floors below only
+  # apply to posthog-cli. Symbol-set passes the flag too, since it beats HOG_RELEASE_MODE.
+  POSTHOG_CLI_SUPPORTS_INFO_PLIST=1
+  POSTHOG_RELEASE_MODE_ARGS=()
+  if [ -n "$POSTHOG_RELEASE_MODE_VALUE" ]; then
+    POSTHOG_RELEASE_MODE_ARGS=(--release-mode "$POSTHOG_RELEASE_MODE_VALUE")
+  fi
 fi
 
 INFO_PLIST_MIN_POSTHOG_CLI_VERSION="0.15.1"
-PH_CLI_VERSION=$("$PH_CLI_PATH" --version 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -n1 || true)
-POSTHOG_CLI_SUPPORTS_INFO_PLIST=0
-if [ -n "$PH_CLI_VERSION" ]; then
-  LOWEST_POSTHOG_CLI_VERSION=$(printf '%s\n%s\n' "$INFO_PLIST_MIN_POSTHOG_CLI_VERSION" "$PH_CLI_VERSION" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)
-  if [ "$LOWEST_POSTHOG_CLI_VERSION" = "$INFO_PLIST_MIN_POSTHOG_CLI_VERSION" ]; then
-    POSTHOG_CLI_SUPPORTS_INFO_PLIST=1
-  fi
-fi
-
-# The CLI is whatever the machine has, not a pinned version, so an older one rejects --release-mode
-# with a bare argument-parser error. Checks the version read above, and mirrors the floor check in
-# posthog-ios build-tools/upload-symbols.sh. POSTHOG_SKIP_CLI_VERSION_CHECK=1 allows a posthog-cli
-# built from source, which reports its Cargo manifest version rather than the version it ships as.
-# posthog-cli 0.16.0 added --release-mode to the hermes commands (PostHog/posthog#87660). Keep this
-# in step with PostHogCli.MIN_RELEASE_MODE_VERSION in posthog.gradle.
-MIN_RELEASE_MODE_CLI_VERSION="0.16.0"
-# A SKIP_BUNDLING build (a native-only compile) exits before the hermes clone/upload below, so the
-# --release-mode flag they carry is never applied. Skip the floor check for it, otherwise the default
-# event mode fails such a build over a posthog-cli version it never exercises.
-if [ ${#POSTHOG_RELEASE_MODE_ARGS[@]} -gt 0 ] && [ "${POSTHOG_SKIP_CLI_VERSION_CHECK:-}" != "1" ] && [ -z "${SKIP_BUNDLING:-}" ]; then
-  POSTHOG_CLI_SUPPORTS_RELEASE_MODE=0
+if [ "$POSTHOG_CLI_KIND" = "posthog-cli" ]; then
+  PH_CLI_VERSION=$("$PH_CLI_PATH" --version 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -n1 || true)
+  POSTHOG_CLI_SUPPORTS_INFO_PLIST=0
   if [ -n "$PH_CLI_VERSION" ]; then
-    # If the minimum sorts first, the installed version is at or above it.
-    PH_CLI_LOWEST=$(printf '%s\n%s\n' "$MIN_RELEASE_MODE_CLI_VERSION" "$PH_CLI_VERSION" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)
-    if [ "$PH_CLI_LOWEST" = "$MIN_RELEASE_MODE_CLI_VERSION" ]; then
-      POSTHOG_CLI_SUPPORTS_RELEASE_MODE=1
+    LOWEST_POSTHOG_CLI_VERSION=$(printf '%s\n%s\n' "$INFO_PLIST_MIN_POSTHOG_CLI_VERSION" "$PH_CLI_VERSION" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)
+    if [ "$LOWEST_POSTHOG_CLI_VERSION" = "$INFO_PLIST_MIN_POSTHOG_CLI_VERSION" ]; then
+      POSTHOG_CLI_SUPPORTS_INFO_PLIST=1
     fi
   fi
-  if [ "$POSTHOG_CLI_SUPPORTS_RELEASE_MODE" != "1" ]; then
-    if [ "$POSTHOG_RELEASE_MODE_EXPLICIT" = "1" ]; then
-      if [ -z "$PH_CLI_VERSION" ]; then
-        echo "error: could not determine the posthog-cli version, which release mode '$POSTHOG_RELEASE_MODE_VALUE' needs. Upgrade: npm install -g @posthog/cli@latest"
+
+  # The CLI is whatever the machine has, not a pinned version, so an older one rejects --release-mode
+  # with a bare argument-parser error. Checks the version read above, and mirrors the floor check in
+  # posthog-ios build-tools/upload-symbols.sh. POSTHOG_SKIP_CLI_VERSION_CHECK=1 allows a posthog-cli
+  # built from source, which reports its Cargo manifest version rather than the version it ships as.
+  # posthog-cli 0.16.0 added --release-mode to the hermes commands (PostHog/posthog#87660). Keep this
+  # in step with PostHogCli.MIN_RELEASE_MODE_VERSION in posthog.gradle.
+  MIN_RELEASE_MODE_CLI_VERSION="0.16.0"
+  # A SKIP_BUNDLING build (a native-only compile) exits before the hermes clone/upload below, so the
+  # --release-mode flag they carry is never applied. Skip the floor check for it, otherwise the default
+  # event mode fails such a build over a posthog-cli version it never exercises.
+  if [ ${#POSTHOG_RELEASE_MODE_ARGS[@]} -gt 0 ] && [ "${POSTHOG_SKIP_CLI_VERSION_CHECK:-}" != "1" ] && [ -z "${SKIP_BUNDLING:-}" ]; then
+    POSTHOG_CLI_SUPPORTS_RELEASE_MODE=0
+    if [ -n "$PH_CLI_VERSION" ]; then
+      # If the minimum sorts first, the installed version is at or above it.
+      PH_CLI_LOWEST=$(printf '%s\n%s\n' "$MIN_RELEASE_MODE_CLI_VERSION" "$PH_CLI_VERSION" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)
+      if [ "$PH_CLI_LOWEST" = "$MIN_RELEASE_MODE_CLI_VERSION" ]; then
+        POSTHOG_CLI_SUPPORTS_RELEASE_MODE=1
+      fi
+    fi
+    if [ "$POSTHOG_CLI_SUPPORTS_RELEASE_MODE" != "1" ]; then
+      if [ "$POSTHOG_RELEASE_MODE_EXPLICIT" = "1" ]; then
+        if [ -z "$PH_CLI_VERSION" ]; then
+          echo "error: could not determine the posthog-cli version, which release mode '$POSTHOG_RELEASE_MODE_VALUE' needs. Install hog (npm install -g hog), or upgrade posthog-cli: npm install -g @posthog/cli@latest"
+          exit 1
+        fi
+        echo "error: release mode '$POSTHOG_RELEASE_MODE_VALUE' needs posthog-cli >= ${MIN_RELEASE_MODE_CLI_VERSION} (found ${PH_CLI_VERSION}). Install hog (npm install -g hog), or upgrade posthog-cli: npm install -g @posthog/cli@latest"
         exit 1
       fi
-      echo "error: release mode '$POSTHOG_RELEASE_MODE_VALUE' needs posthog-cli >= ${MIN_RELEASE_MODE_CLI_VERSION} (found ${PH_CLI_VERSION}). Upgrade: npm install -g @posthog/cli@latest"
-      exit 1
+      # Nothing configured the mode, so keep the old posthog-cli working: upload without the flag,
+      # which binds the maps to the release, as builds did before the event default existed.
+      echo "warning: posthog-cli ${PH_CLI_VERSION:-unknown} predates release mode '$POSTHOG_RELEASE_MODE_VALUE' (needs >= ${MIN_RELEASE_MODE_CLI_VERSION}). Uploading Hermes source maps bound to the release. Install hog (npm install -g hog), or upgrade posthog-cli: npm install -g @posthog/cli@latest"
+      POSTHOG_RELEASE_MODE_ARGS=()
     fi
-    # Nothing configured the mode, so keep the old posthog-cli working: upload without the flag,
-    # which binds the maps to the release, as builds did before the event default existed.
-    echo "warning: posthog-cli ${PH_CLI_VERSION:-unknown} predates release mode '$POSTHOG_RELEASE_MODE_VALUE' (needs >= ${MIN_RELEASE_MODE_CLI_VERSION}). Uploading Hermes source maps bound to the release. Upgrade: npm install -g @posthog/cli@latest"
-    POSTHOG_RELEASE_MODE_ARGS=()
   fi
 fi
 
@@ -356,12 +430,12 @@ set -x -e # re-enable
 # files wont exist if skip bundling
 set +x +e
 if [[ "$SKIP_BUNDLING" ]]; then
-  echo "SKIP_BUNDLING enabled; skipping posthog-cli upload calls."
+  echo "SKIP_BUNDLING enabled; skipping $POSTHOG_CLI_KIND upload calls."
   exit 0;
 fi
 set -x -e
 
-# posthog-cli auto-detects git by walking UP from the --directory arg
+# hog and posthog-cli auto-detect git by walking UP from the directory they upload
 # (the sourcemap location). For Xcode, that's ~/Library/Developer/Xcode/DerivedData/
 # which is outside the project tree, so .git is never found.
 #
@@ -412,26 +486,37 @@ if [ -z "$GITHUB_SHA" ] && [ -z "$VERCEL" ]; then
 fi
 set -e
 
-# Execute posthog cli clone
+if [ "$POSTHOG_CLI_KIND" = "hog" ]; then
+  CLI_CLONE_COMMAND=(error-tracking clone "$SOURCEMAP_PACKAGER_FILE" "$SOURCEMAP_FILE")
+  CLI_UPLOAD_COMMAND=(error-tracking upload "$(dirname "$SOURCEMAP_FILE")" --kind hermes)
+  # hog prints JSON when its output is not a terminal, so the build log asks for text.
+  CLI_OUTPUT_ARGS=(-o text)
+else
+  CLI_CLONE_COMMAND=(hermes clone --minified-map-path "$SOURCEMAP_PACKAGER_FILE" --composed-map-path "$SOURCEMAP_FILE")
+  CLI_UPLOAD_COMMAND=(hermes upload --directory "$(dirname "$SOURCEMAP_FILE")")
+  CLI_OUTPUT_ARGS=()
+fi
+
+# Execute the CLI clone
 set +x +e
-CLI_CLONE_OUTPUT=$("$PH_CLI_PATH" hermes clone --minified-map-path "$SOURCEMAP_PACKAGER_FILE" --composed-map-path "$SOURCEMAP_FILE" "${CLI_RELEASE_ARGS[@]}" "${POSTHOG_RELEASE_MODE_ARGS[@]}" 2>&1)
+CLI_CLONE_OUTPUT=$("$PH_CLI_PATH" "${CLI_CLONE_COMMAND[@]}" "${CLI_RELEASE_ARGS[@]}" "${POSTHOG_RELEASE_MODE_ARGS[@]}" "${CLI_OUTPUT_ARGS[@]}" 2>&1)
 CLONE_EXIT_CODE=$?
 if [ $CLONE_EXIT_CODE -eq 0 ]; then
-  echo "$CLI_CLONE_OUTPUT" | awk '{print "output: posthog-cli - " $0}'
+  echo "$CLI_CLONE_OUTPUT" | awk -v prefix="output: $POSTHOG_CLI_KIND - " '{print prefix $0}'
 else
-  print_command_error "posthog-cli hermes clone" "$CLONE_EXIT_CODE" "$CLI_CLONE_OUTPUT"
+  print_command_error "$POSTHOG_CLI_KIND ${CLI_CLONE_COMMAND[*]:0:2}" "$CLONE_EXIT_CODE" "$CLI_CLONE_OUTPUT"
   exit $CLONE_EXIT_CODE
 fi
 set -x -e
 
-# Execute posthog cli upload
+# Execute the CLI upload
 set +x +e
-CLI_UPLOAD_OUTPUT=$("$PH_CLI_PATH" hermes upload --directory "$(dirname "$SOURCEMAP_FILE")" "${CLI_RELEASE_ARGS[@]}" "${POSTHOG_UPLOAD_ARGS[@]}" "${POSTHOG_RELEASE_MODE_ARGS[@]}" 2>&1)
+CLI_UPLOAD_OUTPUT=$("$PH_CLI_PATH" "${CLI_UPLOAD_COMMAND[@]}" "${CLI_RELEASE_ARGS[@]}" "${POSTHOG_UPLOAD_ARGS[@]}" "${POSTHOG_RELEASE_MODE_ARGS[@]}" "${CLI_OUTPUT_ARGS[@]}" 2>&1)
 UPLOAD_EXIT_CODE=$?
 if [ $UPLOAD_EXIT_CODE -eq 0 ]; then
-  echo "$CLI_UPLOAD_OUTPUT" | awk '{print "output: posthog-cli - " $0}'
+  echo "$CLI_UPLOAD_OUTPUT" | awk -v prefix="output: $POSTHOG_CLI_KIND - " '{print prefix $0}'
 else
-  print_command_error "posthog-cli hermes upload" "$UPLOAD_EXIT_CODE" "$CLI_UPLOAD_OUTPUT"
+  print_command_error "$POSTHOG_CLI_KIND ${CLI_UPLOAD_COMMAND[*]:0:2}" "$UPLOAD_EXIT_CODE" "$CLI_UPLOAD_OUTPUT"
   exit $UPLOAD_EXIT_CODE
 fi
 set -x -e

@@ -94,13 +94,13 @@ plugins.withId('com.android.application') {
 
                         // How an upload treats a symbol set that already exists with different
                         // content: skip-on-conflict keeps the stored one, force overwrites it, and
-                        // the default fails the build. posthog-cli declares the two flags mutually
-                        // exclusive, so reject the pair rather than failing on a parser error.
+                        // the default fails the build. hog and posthog-cli declare the two flags
+                        // mutually exclusive, so reject the pair rather than failing on a parser error.
                         def posthogUploadArgs = []
                         def posthogSkipOnConflict = project.ext.has("posthogReactNativeSkipOnConflict") && project.ext.get("posthogReactNativeSkipOnConflict") == true
                         def posthogForce = project.ext.has("posthogReactNativeForce") && project.ext.get("posthogReactNativeForce") == true
                         if (posthogSkipOnConflict && posthogForce) {
-                            throw new GradleException("posthogReactNativeSkipOnConflict and posthogReactNativeForce cannot both be true. posthog-cli accepts only one of --skip-on-conflict and --force.")
+                            throw new GradleException("posthogReactNativeSkipOnConflict and posthogReactNativeForce cannot both be true. hog and posthog-cli accept only one of --skip-on-conflict and --force.")
                         }
                         if (posthogSkipOnConflict) {
                             posthogUploadArgs.add("--skip-on-conflict")
@@ -123,10 +123,11 @@ plugins.withId('com.android.application') {
                             posthogReleaseMode = "event"
                         }
 
-                        // posthog.dotenvFile (gradle.properties): dotenv file with POSTHOG_CLI_*
+                        // posthog.dotenvFile (gradle.properties): dotenv file with the CLI's
                         // credentials, relative paths resolved against the android root project.
-                        // Exported to the CLI as POSTHOG_CLI_DOTENV_FILE (posthog-cli >= 0.8.4;
-                        // older CLIs ignore it). Process env still wins inside the CLI.
+                        // Exported as HOG_DOTENV_FILE to hog, which reads HOG_* names, and as
+                        // POSTHOG_CLI_DOTENV_FILE to posthog-cli (>= 0.8.4), which reads
+                        // POSTHOG_CLI_* names. Process env still wins inside the CLI.
                         def posthogDotenvFilePath = null
                         def posthogDotenvFileProperty = project.findProperty("posthog.dotenvFile")
                         if (posthogDotenvFileProperty != null && !posthogDotenvFileProperty.toString().trim().isEmpty()) {
@@ -139,11 +140,11 @@ plugins.withId('com.android.application') {
 
                         def injected = project.objects.newInstance(InjectedExecOps)
 
-                        // Resolve the posthog-cli path at execution time, not during
+                        // Resolve the CLI path at execution time, not during
                         // configuration. The resolver starts node/npm via Groovy's `.execute()`,
                         // and Gradle's configuration cache forbids starting external processes at
                         // configuration time. Resolution lives in the static
-                        // PostHogCli.resolveCliPackagePath() so these serialized task actions can
+                        // PostHogCli.resolveCli() so these serialized task actions can
                         // call it without relying on the apply-from script's owner chain — a
                         // script-level method fails under the configuration cache with "Could not
                         // find method ... on object of type DefaultExecAction_Decorated". rootDir
@@ -153,28 +154,41 @@ plugins.withId('com.android.application') {
                         def osCompatibility = Os.isFamily(Os.FAMILY_WINDOWS) ? ['cmd', '/c', 'node'] : []
 
                         doFirst {
-                            def cliPackage = PostHogCli.resolveCliPackagePath(rootDirFile, reactRoot)
                             // Resolved once per execution and carried on the task, so doLast does
-                            // not spawn a second `posthog-cli --version`. Execution-time task state
-                            // is safe under the configuration cache, which serializes each action's
-                            // captured state separately. Not a static: a Gradle daemon lives for
-                            // hours, and a memo there would miss a CLI upgrade.
-                            def posthogReleaseModeArgs = PostHogCli.releaseModeArgs(
-                                [*osCompatibility, cliPackage], posthogReleaseMode, posthogReleaseModeExplicit, logger)
+                            // not resolve the CLI or spawn `--version` again. Execution-time task
+                            // state is safe under the configuration cache, which serializes each
+                            // action's captured state separately. Not a static: a Gradle daemon
+                            // lives for hours, and a memo there would miss a CLI upgrade.
+                            def (cliKind, cliPackage) = PostHogCli.resolveCli(rootDirFile, reactRoot, osCompatibility, logger)
+                            // hog takes --release-mode on every command, so only posthog-cli has a
+                            // version floor. Symbol-set passes the flag to hog too, since the flag
+                            // beats HOG_RELEASE_MODE.
+                            def posthogReleaseModeArgs = ["--release-mode", posthogReleaseMode]
+                            if (cliKind != "hog") {
+                                posthogReleaseModeArgs = PostHogCli.releaseModeArgs(
+                                    [*osCompatibility, cliPackage], posthogReleaseMode, posthogReleaseModeExplicit, logger)
+                            }
+                            it.ext.posthogCliKind = cliKind
+                            it.ext.posthogCliPackage = cliPackage
                             it.ext.posthogReleaseModeArgs = posthogReleaseModeArgs
                             def args = [cliPackage]
-                            args.addAll(["hermes", "clone",
-                                "--minified-map-path", packagerSourcemapOutput, // The path to a sourcemap
-                                "--composed-map-path", sourcemapOutput          // The path of the composed source map
-                            ])
+                            if (cliKind == "hog") {
+                                args.addAll(["error-tracking", "clone", packagerSourcemapOutput, sourcemapOutput])
+                            } else {
+                                args.addAll(["hermes", "clone",
+                                    "--minified-map-path", packagerSourcemapOutput, // The path to a sourcemap
+                                    "--composed-map-path", sourcemapOutput          // The path of the composed source map
+                                ])
+                            }
                             args.addAll(extraArgs)
                             args.addAll(posthogReleaseModeArgs)
-                            logger.info("posthog-cli clone arguments: ${args}")
+                            args.addAll(PostHogCli.outputArgs(cliKind))
+                            logger.info("${cliKind} clone arguments: ${args}")
 
                             injected.execOps.exec {
                                 workingDir reactRoot
-                                if (posthogDotenvFilePath != null) {
-                                    environment "POSTHOG_CLI_DOTENV_FILE", posthogDotenvFilePath
+                                PostHogCli.cliEnvironment(cliKind, posthogDotenvFilePath, System.getenv()).each { name, value ->
+                                    environment name, value
                                 }
                                 // posthog-cli reads POSTHOG_RELEASE_MODE itself when
                                 // --release-mode is absent, which it deliberately is in symbol-set
@@ -186,21 +200,27 @@ plugins.withId('com.android.application') {
                         }
 
                         doLast {
-                            def cliPackage = PostHogCli.resolveCliPackagePath(rootDirFile, reactRoot)
+                            def cliKind = it.ext.posthogCliKind
+                            def cliPackage = it.ext.posthogCliPackage
                             def posthogReleaseModeArgs = it.ext.posthogReleaseModeArgs
                             def args = [cliPackage]
-                            args.addAll(["hermes", "upload",
-                                "--directory", sourcemapOutput.getParent()      // The path to a sourcemap that should be uploaded.
-                            ])
+                            if (cliKind == "hog") {
+                                args.addAll(["error-tracking", "upload", sourcemapOutput.getParent(), "--kind", "hermes"])
+                            } else {
+                                args.addAll(["hermes", "upload",
+                                    "--directory", sourcemapOutput.getParent()      // The path to a sourcemap that should be uploaded.
+                                ])
+                            }
                             args.addAll(extraArgs)
                             args.addAll(posthogUploadArgs)
                             args.addAll(posthogReleaseModeArgs)
-                            logger.info("posthog-cli upload arguments: ${args}")
+                            args.addAll(PostHogCli.outputArgs(cliKind))
+                            logger.info("${cliKind} upload arguments: ${args}")
 
                             injected.execOps.exec {
                                 workingDir reactRoot
-                                if (posthogDotenvFilePath != null) {
-                                    environment "POSTHOG_CLI_DOTENV_FILE", posthogDotenvFilePath
+                                PostHogCli.cliEnvironment(cliKind, posthogDotenvFilePath, System.getenv()).each { name, value ->
+                                    environment name, value
                                 }
                                 environment "POSTHOG_RELEASE_MODE", posthogReleaseMode
                                 commandLine(*osCompatibility, *args)
@@ -250,6 +270,132 @@ plugins.withId('com.android.application') {
 // configuration cache. Uses its own logger (not `project.logger`) and takes
 // rootDir as a parameter so it never touches `Task.project` at execution time.
 abstract class PostHogCli {
+    /**
+     * hog is PostHog's CLI and replaces posthog-cli. hog 1.0.0 is the first release with the
+     * commands this script runs. Keep this in step with MIN_HOG_VERSION in posthog-xcode.sh.
+     */
+    static final String MIN_HOG_VERSION = "1.0.0"
+
+    /**
+     * posthog-cli variables a build may still set, and the hog variables that replace them. hog
+     * reads only HOG_ names, so they are carried over when the HOG_ one is unset.
+     */
+    static final List<List<String>> LEGACY_ENV_VARS = [
+        ["POSTHOG_CLI_API_KEY", "HOG_PERSONAL_API_KEY"],
+        ["POSTHOG_CLI_TOKEN", "HOG_PERSONAL_API_KEY"],
+        ["POSTHOG_CLI_PROJECT_ID", "HOG_PROJECT_ID"],
+        ["POSTHOG_CLI_ENV_ID", "HOG_PROJECT_ID"],
+        ["POSTHOG_CLI_HOST", "HOG_HOST"],
+        ["POSTHOG_CLI_DOTENV_FILE", "HOG_DOTENV_FILE"],
+        ["POSTHOG_CLI_DRY_RUN", "HOG_DRY_RUN"],
+        ["POSTHOG_CLIENT_RATE_LIMIT", "HOG_RATE_LIMIT"],
+        ["POSTHOG_CLI_SOURCEMAP_UPLOAD_CONCURRENCY", "HOG_UPLOAD_CONCURRENCY"],
+        ["POSTHOG_HOME", "HOG_HOME"],
+    ]
+
+    /**
+     * Picks the CLI for the upload: hog >= MIN_HOG_VERSION when installed, and posthog-cli with its
+     * old commands otherwise. An older hog defers to posthog-cli when that runs, with a warning,
+     * and fails the build with the upgrade to run when it doesn't. Returns [kind, path].
+     */
+    static List resolveCli(File rootDir, reactRoot, List osCompatibility, def logger) {
+        def hogPath = resolveHogPath(rootDir, reactRoot)
+        if (hogPath == null) {
+            def cliPackage = resolveCliPackagePath(rootDir, reactRoot)
+            // The bare name is the last resort, so neither CLI was found in the project or by npm.
+            if (cliPackage == "posthog-cli" && resolveVersion([*osCompatibility, cliPackage]) == null) {
+                throw new org.gradle.api.GradleException("hog not found. Install it with `npm install --save-dev hog` or `npm install -g hog`, then log in with `hog auth login`.")
+            }
+            return ["posthog-cli", cliPackage]
+        }
+        def hogVersion = resolveVersion([*osCompatibility, hogPath])
+        if (hogVersion != null && meetsMinimumVersion(hogVersion, MIN_HOG_VERSION)) {
+            logger.info("using hog ${hogVersion}: `${hogPath}`")
+            return ["hog", hogPath]
+        }
+        def found = "hog at ${hogPath} reports version ${hogVersion ?: 'unknown'}, and the source map upload needs hog ${MIN_HOG_VERSION} or later"
+        def cliPackage = resolveCliPackagePath(rootDir, reactRoot)
+        if (resolveVersion([*osCompatibility, cliPackage]) == null) {
+            throw new org.gradle.api.GradleException("${found}. Run `hog upgrade`.")
+        }
+        logger.warn("[PostHog] ${found}, so it uses posthog-cli. Run `hog upgrade`.")
+        return ["posthog-cli", cliPackage]
+    }
+
+    /** The hog launcher, or null when neither the project nor the machine has hog. */
+    static String resolveHogPath(File rootDir, reactRoot) {
+        def logger = Logging.getLogger(PostHogCli)
+
+        try {
+            def packageJson = new File(["node", "--print", "require.resolve('hog/package.json')"].execute(null, rootDir).text.trim())
+            def launcher = new File(packageJson.getParentFile(), "bin/hog.cjs")
+            if (launcher.exists()) {
+                logger.info("resolved hog dynamically: `${launcher.getAbsolutePath()}`")
+                return launcher.getAbsolutePath()
+            }
+        } catch (Throwable ignored) {}
+
+        for (candidate in [
+            new File("$reactRoot/node_modules/hog/bin/hog.cjs"),
+            new File("$reactRoot/node_modules/.bin/hog"),
+        ]) {
+            if (candidate.exists()) {
+                logger.info("resolved hog hard-coded path: `${candidate.getAbsolutePath()}`")
+                return candidate.getAbsolutePath()
+            }
+        }
+
+        try {
+            def launcher = new File(["npm", "root"].execute(null, rootDir).text.trim(), "hog/bin/hog.cjs")
+            if (launcher.exists()) {
+                logger.info("resolved hog via npm root: `${launcher.getAbsolutePath()}`")
+                return launcher.getAbsolutePath()
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            def launcher = new File(["npm", "prefix", "-g"].execute().text.trim(), "lib/node_modules/hog/bin/hog.cjs")
+            if (launcher.exists()) {
+                logger.info("resolved hog from global npm installation: `${launcher.getAbsolutePath()}`")
+                return launcher.getAbsolutePath()
+            }
+        } catch (Throwable ignored) {}
+
+        // Homebrew and the install script put hog on the PATH. Only a hog that starts counts here,
+        // since a missing one is indistinguishable from a broken one.
+        if (resolveVersion(["hog"]) != null) {
+            logger.info("resolved hog from the PATH")
+            return "hog"
+        }
+        return null
+    }
+
+    /** hog prints JSON when its output is not a terminal, so the build log asks for text. */
+    static List outputArgs(String cliKind) {
+        return cliKind == "hog" ? ["-o", "text"] : []
+    }
+
+    /** The variables to add to the CLI's environment, which it otherwise inherits from Gradle. */
+    static Map<String, String> cliEnvironment(String cliKind, String dotenvFilePath, Map<String, String> env) {
+        def result = [:]
+        if (cliKind != "hog") {
+            if (dotenvFilePath != null) {
+                result["POSTHOG_CLI_DOTENV_FILE"] = dotenvFilePath
+            }
+            return result
+        }
+        if (dotenvFilePath != null) {
+            result["HOG_DOTENV_FILE"] = dotenvFilePath
+        }
+        LEGACY_ENV_VARS.each { pair ->
+            def (legacy, hog) = pair
+            if (!env[hog] && !result[hog] && env[legacy]) {
+                result[hog] = env[legacy]
+            }
+        }
+        return result
+    }
+
     static String resolveCliPackagePath(File rootDir, reactRoot) {
         def logger = Logging.getLogger(PostHogCli)
 
@@ -375,11 +521,11 @@ abstract class PostHogCli {
         }
         if (explicit) {
             if (cliVersion == null) {
-                throw new org.gradle.api.GradleException("Could not determine the posthog-cli version, which posthog.hermesReleaseMode '${mode}' needs. Upgrade: npm install -g @posthog/cli@latest")
+                throw new org.gradle.api.GradleException("Could not determine the posthog-cli version, which posthog.hermesReleaseMode '${mode}' needs. Install hog (npm install -g hog), or upgrade posthog-cli: npm install -g @posthog/cli@latest")
             }
-            throw new org.gradle.api.GradleException("posthog.hermesReleaseMode '${mode}' needs posthog-cli >= ${MIN_RELEASE_MODE_VERSION} (found ${cliVersion}). Upgrade: npm install -g @posthog/cli@latest")
+            throw new org.gradle.api.GradleException("posthog.hermesReleaseMode '${mode}' needs posthog-cli >= ${MIN_RELEASE_MODE_VERSION} (found ${cliVersion}). Install hog (npm install -g hog), or upgrade posthog-cli: npm install -g @posthog/cli@latest")
         }
-        logger.warn("[PostHog] posthog-cli ${cliVersion ?: 'unknown'} predates release mode '${mode}' (needs >= ${MIN_RELEASE_MODE_VERSION}). Uploading Hermes source maps bound to the release. Upgrade: npm install -g @posthog/cli@latest")
+        logger.warn("[PostHog] posthog-cli ${cliVersion ?: 'unknown'} predates release mode '${mode}' (needs >= ${MIN_RELEASE_MODE_VERSION}). Uploading Hermes source maps bound to the release. Install hog (npm install -g hog), or upgrade posthog-cli: npm install -g @posthog/cli@latest")
         return []
     }
 }
