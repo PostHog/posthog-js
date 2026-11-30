@@ -51,6 +51,23 @@ describe('property utils', () => {
             }
         )
 
+        it('does not match a not_regex filter whose pattern is rejected as unsafe', () => {
+            const filters = [
+                {
+                    key: '$current_url',
+                    value: '^https://example\\.com/admin(?:/[^/]+)*$',
+                    operator: 'not_regex' as const,
+                },
+            ]
+
+            expect(
+                matchTriggerPropertyFilters(filters, { $current_url: 'https://example.com/admin/customer' }, undefined)
+            ).toBe(false)
+            expect(
+                matchTriggerPropertyFilters(filters, { $current_url: 'https://example.com/pricing' }, undefined)
+            ).toBe(false)
+        })
+
         it('treats missing properties as non-matches for positive operators', () => {
             expect(
                 matchTriggerPropertyFilters(

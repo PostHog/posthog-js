@@ -64,31 +64,75 @@ describe('shared property matching contract', () => {
       warnSpy.mockRestore()
     })
 
-    it.each(['^(a+)+$', '(a*)*', '(?:x+y?)+', '((ab)+)+', '(a+){2,}', '(a+){2}', '(\\d+\\.)+', '(a[)]+)+'])(
-      'flags %s',
-      (pattern) => {
-        expect(hasNestedQuantifier(pattern)).toBe(true)
-      }
-    )
+    it.each([
+      '^(a+)+$',
+      '(a*)*',
+      '(?:x+y?)+',
+      '((ab)+)+',
+      '(a+){2,}',
+      '(a+){2}',
+      '(\\d+\\.)+',
+      '(a[)]+)+',
+      '^(a?a?)+$',
+      '^(a{0,1}a{0,1})+$',
+      '(a{2,3})+',
+      '(a+?)+',
+      '(a{2,3}?)+',
+      '^https://example\\.com/admin(?:/[^/]+)*$',
+    ])('flags %s', (pattern) => {
+      expect(hasNestedQuantifier(pattern)).toBe(true)
+    })
 
-    it.each(['^(a+)?$', '(a+){1}', '(a)+', '(a+)b+', '\\(a+\\)+', '[(a+)]+', '(a|a)*', '(?<n>a)+'])(
-      'does not flag %s',
-      (pattern) => {
-        expect(hasNestedQuantifier(pattern)).toBe(false)
-      }
-    )
+    it.each([
+      '^(a+)?$',
+      '(a+){1}',
+      '(a)+',
+      '(a+)b+',
+      '\\(a+\\)+',
+      '[(a+)]+',
+      '(a|a)*',
+      '(?<n>a)+',
+      '(a+)?',
+      'a+?',
+      '(ab){2}',
+      '^(\\d{3})+$',
+      '(a{2})+',
+      '(a{2,2})+',
+      '(a)+?',
+    ])('does not flag %s', (pattern) => {
+      expect(hasNestedQuantifier(pattern)).toBe(false)
+    })
 
     it('returns no match quickly for catastrophic backtracking input', () => {
       const start = Date.now()
       expect(isMatchingRegex('a'.repeat(40) + '!', '^(a+)+$')).toBe(false)
       expect(propertyComparisons.regex(['^(b+)+$'], ['b'.repeat(40) + '!'])).toBe(false)
-      expect(propertyComparisons.not_regex(['^(c+)+$'], ['c'.repeat(40) + '!'])).toBe(true)
+      expect(propertyComparisons.not_regex(['^(c+)+$'], ['c'.repeat(40) + '!'])).toBe(false)
       expect(Date.now() - start).toBeLessThan(500)
     })
 
-    it('treats a rejected pattern like an invalid one, even when the value would match', () => {
+    it('returns no match quickly for catastrophic backtracking through optional terms', () => {
+      const start = Date.now()
+      expect(isMatchingRegex('a'.repeat(30) + '!', '^(a?a?)+$')).toBe(false)
+      expect(Date.now() - start).toBeLessThan(500)
+    })
+
+    it('never lets a rejected pattern pass a regex or not_regex filter', () => {
       expect(isMatchingRegex('dd', '^(d+)+$')).toBe(false)
-      expect(propertyComparisons.not_regex(['^(d+)+$'], ['dd'])).toBe(true)
+      expect(propertyComparisons.regex(['^(d+)+$'], ['dd'])).toBe(false)
+      expect(propertyComparisons.not_regex(['^(d+)+$'], ['dd'])).toBe(false)
+      expect(propertyComparisons.not_regex(['^(d+)+$'], ['zz'])).toBe(false)
+    })
+
+    it('does not let a rejected pattern pass not_regex on a protected URL', () => {
+      const pattern = '^https://example\\.com/admin(?:/[^/]+)*$'
+      expect(new RegExp(pattern).test('https://example.com/admin/customer')).toBe(true)
+      expect(propertyComparisons.not_regex([pattern], ['https://example.com/admin/customer'])).toBe(false)
+    })
+
+    it('keeps invalid patterns as non-matches that pass not_regex', () => {
+      expect(propertyComparisons.regex(['('], ['value'])).toBe(false)
+      expect(propertyComparisons.not_regex(['('], ['value'])).toBe(true)
     })
 
     // The logger binds console.warn when first created, so each test needs a fresh module.

@@ -1,6 +1,6 @@
 import type { Mock as VitestMock } from 'vitest'
 import DOMPurify from 'dompurify'
-import { WebExperiments } from '../web-experiments'
+import { WebExperiments, webExperimentUrlValidationMap } from '../web-experiments'
 import { defaultConfig, PostHog } from '../posthog-core'
 import { PostHogPersistence } from '../posthog-persistence'
 import { WebExperiment } from '../web-experiments-types'
@@ -951,4 +951,21 @@ describe('Web Experimentation', () => {
             ...ph,
         })
     }
+})
+
+describe('webExperimentUrlValidationMap', () => {
+    const unsafePattern = '^https://example\\.com/admin(?:/[^/]+)*$'
+
+    beforeEach(() => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+    })
+
+    it('never passes regex or not_regex for a pattern rejected as unsafe', () => {
+        expect(webExperimentUrlValidationMap.regex(unsafePattern, 'https://example.com/admin/customer')).toBe(false)
+        expect(webExperimentUrlValidationMap.not_regex(unsafePattern, 'https://example.com/admin/customer')).toBe(false)
+    })
+
+    it('still passes not_regex for a pattern that fails to compile', () => {
+        expect(webExperimentUrlValidationMap.not_regex('(', 'https://example.com/')).toBe(true)
+    })
 })

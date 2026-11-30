@@ -12,36 +12,52 @@ export const isValidRegex = (pattern: string): boolean => {
   return true
 }
 
-const isRepeatingQuantifierAt = (pattern: string, index: number): boolean => {
+interface Quantifier {
+  length: number
+  variable: boolean
+  repeating: boolean
+}
+
+const quantifierAt = (pattern: string, index: number): Quantifier | null => {
   const character = pattern[index]
   if (character === '*' || character === '+') {
-    return true
+    return { length: 1, variable: true, repeating: true }
+  }
+  if (character === '?') {
+    return { length: 1, variable: true, repeating: false }
   }
   if (character !== '{') {
-    return false
+    return null
   }
   const repetition = /^\{(\d+)(,(\d*))?\}/.exec(pattern.slice(index))
   if (!repetition) {
-    return false
+    return null
   }
-  const max = repetition[2] ? repetition[3] : repetition[1]
-  return max === '' || Number(max) > 1
+  const min = Number(repetition[1])
+  const max = repetition[2] ? (repetition[3] === '' ? Infinity : Number(repetition[3])) : min
+  return { length: repetition[0].length, variable: max > min, repeating: max > 1 }
 }
 
 /**
- * Detects a repeated group that itself contains repetition, such as `(a+)+` or `(?:x*y)*`.
+ * Detects a repeated group containing a variable-length term, such as `(a+)+`, `(?:x*y)*` or `(a?a?)+`.
  * JavaScript's backtracking engine can take exponential time on these, which would stall the
  * synchronous capture path. Overlapping alternation such as `(a|a)*` is not detected.
  */
 export const hasNestedQuantifier = (pattern: string): boolean => {
-  const groupContainsRepetition: boolean[] = [false]
-  let previousWasRepeatingGroup = false
+  const groupIsVariable: boolean[] = [false]
+  let previousWasVariableGroup = false
+  let previousWasQuantifier = false
 
   for (let index = 0; index < pattern.length; index++) {
     const character = pattern[index]
-    const closedRepeatingGroup = previousWasRepeatingGroup
-    previousWasRepeatingGroup = false
+    const closedVariableGroup = previousWasVariableGroup
+    const isLazyModifier = previousWasQuantifier && character === '?'
+    previousWasVariableGroup = false
+    previousWasQuantifier = false
 
+    if (isLazyModifier) {
+      continue
+    }
     if (character === '\\') {
       index++
     } else if (character === '[') {
@@ -51,46 +67,55 @@ export const hasNestedQuantifier = (pattern: string): boolean => {
         }
       }
     } else if (character === '(') {
-      groupContainsRepetition.push(false)
+      groupIsVariable.push(false)
       if (pattern[index + 1] === '?') {
         index++
       }
     } else if (character === ')') {
-      const containsRepetition = groupContainsRepetition.length > 1 && !!groupContainsRepetition.pop()
-      groupContainsRepetition[groupContainsRepetition.length - 1] ||= containsRepetition
-      previousWasRepeatingGroup = containsRepetition
-    } else if (isRepeatingQuantifierAt(pattern, index)) {
-      if (closedRepeatingGroup) {
-        return true
+      const isVariable = groupIsVariable.length > 1 && !!groupIsVariable.pop()
+      groupIsVariable[groupIsVariable.length - 1] ||= isVariable
+      previousWasVariableGroup = isVariable
+    } else {
+      const quantifier = quantifierAt(pattern, index)
+      if (quantifier) {
+        if (closedVariableGroup && quantifier.repeating) {
+          return true
+        }
+        if (quantifier.variable) {
+          groupIsVariable[groupIsVariable.length - 1] = true
+        }
+        index += quantifier.length - 1
+        previousWasQuantifier = true
       }
-      groupContainsRepetition[groupContainsRepetition.length - 1] = true
     }
   }
   return false
 }
 
 const MAX_COMPILED_PATTERNS = 100
-// null marks a pattern that failed to compile or was rejected as unsafe.
-const compiledPatterns = new Map<string, RegExp | null>()
+const INVALID = 'invalid'
+const UNSAFE = 'unsafe'
+type CompiledPattern = RegExp | typeof INVALID | typeof UNSAFE
+const compiledPatterns = new Map<string, CompiledPattern>()
 let regexLogger: Logger | undefined
 
-const compilePattern = (pattern: string): RegExp | null => {
+const compilePattern = (pattern: string): CompiledPattern => {
   const cached = compiledPatterns.get(pattern)
   if (cached !== undefined) {
     return cached
   }
 
-  let regex: RegExp | null = null
+  let compiled: CompiledPattern
   try {
-    regex = new RegExp(pattern)
+    compiled = new RegExp(pattern)
   } catch {
-    // An invalid pattern never matches.
+    compiled = INVALID
   }
-  if (regex && hasNestedQuantifier(pattern)) {
-    regex = null
+  if (compiled !== INVALID && hasNestedQuantifier(pattern)) {
+    compiled = UNSAFE
     regexLogger ??= createLogger('[PostHog]')
     regexLogger.warn(
-      `Ignoring regex "${pattern}": a repeated group containing repetition can stall matching, so it never matches.`
+      `Ignoring regex "${pattern}": a repeated group containing repetition can stall matching, so filters using it never match.`
     )
   }
 
@@ -98,13 +123,15 @@ const compilePattern = (pattern: string): RegExp | null => {
   if (compiledPatterns.size >= MAX_COMPILED_PATTERNS) {
     compiledPatterns.clear()
   }
-  compiledPatterns.set(pattern, regex)
-  return regex
+  compiledPatterns.set(pattern, compiled)
+  return compiled
 }
+
+const isUnsafePattern = (pattern: string): boolean => compilePattern(pattern) === UNSAFE
 
 export const isMatchingRegex = (value: string, pattern: string): boolean => {
   const regex = compilePattern(pattern)
-  if (!regex) {
+  if (regex === INVALID || regex === UNSAFE) {
     return false
   }
 
@@ -121,7 +148,8 @@ export const propertyComparisons: Record<PropertyOperator, (targets: string[], v
   exact: (targets, values) => values.some((value) => targets.some((target) => value === target)),
   is_not: (targets, values) => values.every((value) => targets.every((target) => value !== target)),
   regex: (targets, values) => values.some((value) => targets.some((target) => isMatchingRegex(value, target))),
-  not_regex: (targets, values) => values.every((value) => targets.every((target) => !isMatchingRegex(value, target))),
+  not_regex: (targets, values) =>
+    values.every((value) => targets.every((target) => !isUnsafePattern(target) && !isMatchingRegex(value, target))),
   icontains: (targets, values) =>
     values.map(toLowerCase).some((value) => targets.map(toLowerCase).some((target) => value.includes(target))),
   not_icontains: (targets, values) =>
