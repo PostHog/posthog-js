@@ -36,6 +36,23 @@ describe('PostHog Core', () => {
       expect(mocks.storage.getItem(PostHogPersistedProperty.Queue)).toEqual([])
     })
 
+    it('clears a stored queue of only malformed entries without emitting flush or stalling shutdown', async () => {
+      vi.useRealTimers()
+      const onFlush = vi.fn()
+      posthog.on('flush', onFlush)
+      const flushStorage = vi.spyOn(posthog as any, 'flushStorage')
+      const warn = vi.spyOn((posthog as any)._logger, 'warn')
+      posthog.setPersistedProperty(PostHogPersistedProperty.Queue, [null] as any)
+
+      await posthog.shutdown()
+
+      expect(mocks.fetch).not.toHaveBeenCalled()
+      expect(mocks.storage.getItem(PostHogPersistedProperty.Queue)).toEqual([])
+      expect(flushStorage).toHaveBeenCalled()
+      expect(onFlush).not.toHaveBeenCalled()
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('did not send any queued events'))
+    })
+
     it("doesn't fail when queue is empty", async () => {
       vi.useRealTimers()
       await expect(posthog.flush()).resolves.not.toThrow()

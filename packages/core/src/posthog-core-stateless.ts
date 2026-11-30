@@ -1709,7 +1709,9 @@ export abstract class PostHogCoreStateless {
       throw firstError
     }
 
-    this._events.emit('flush', sentMessages)
+    if (sentMessages.length > 0) {
+      this._events.emit('flush', sentMessages)
+    }
   }
 
   protected shouldRetainBatchOnError(error: unknown): boolean {
@@ -1724,9 +1726,15 @@ export abstract class PostHogCoreStateless {
     // Every flush would throw on them, so they are dropped from the stored queue first.
     const wellFormedQueue = queue.filter(isWellFormedQueueItem)
     if (wellFormedQueue.length < queue.length) {
-      this._logger.warn(`Dropped ${queue.length - wellFormedQueue.length} malformed event(s) from the stored queue.`)
+      const dropped = queue.length - wellFormedQueue.length
+      this._logger.warn(`Dropped ${dropped} malformed event(s) from the stored queue.`)
       this.setPersistedProperty<PostHogQueueItem[]>(queueKey, wellFormedQueue)
+      this._dequeuedMessagesCount += dropped
       queue = wellFormedQueue
+      if (!queue.length) {
+        await this.flushStorage()
+        return
+      }
     }
 
     if (!queue.length) {
