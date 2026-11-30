@@ -44,4 +44,4 @@ app.use(posthog, {
 export default app
 ```
 
-The event-only component accepts only `POSTHOG_PROJECT_TOKEN` and `POSTHOG_HOST`. Local flag evaluation methods throw there and point you to the remote `evaluateFlag*` methods. To switch to local evaluation, change the import back to `@posthog/convex/convex.config.js` and forward `POSTHOG_PERSONAL_API_KEY`.
+The event-only component accepts only `POSTHOG_PROJECT_TOKEN` and `POSTHOG_HOST`. When you move to it from the default install, also remove `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS` and `POSTHOG_DISABLE_LOCAL_EVALUATION` from the `env` you pass to `app.use`, since a component rejects env vars it doesn't declare. Local flag evaluation methods throw there and point you to the remote `evaluateFlag*` methods. To switch to local evaluation, change the import back to `@posthog/convex/convex.config.js` and forward `POSTHOG_PERSONAL_API_KEY`.

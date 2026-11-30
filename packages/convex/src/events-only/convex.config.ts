@@ -7,8 +7,9 @@ import { v } from 'convex/values'
  * directory has no `crons.ts` and no schema, so installing it registers no flag-refresh supervisor
  * and creates no tables.
  *
- * The name is `posthog`, the same as the default component, so switching between the two only
- * changes the import in the app's `convex/convex.config.ts`; `components.posthog` stays the same.
+ * The name is `posthog`, the same as the default component, so `components.posthog` stays the same
+ * when an app switches between the two. Only the import and the env vars forwarded in `app.use`
+ * change: this component declares fewer of them.
  * The default component's cron is registered when its module graph is analysed, before env vars
  * reach the component, so no env var can switch it off. That's why this is a separate component.
  */
