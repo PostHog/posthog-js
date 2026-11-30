@@ -1,5 +1,14 @@
 # @posthog/core
 
+## 1.69.3
+
+### Patch Changes
+
+- [#5846](https://github.com/PostHog/posthog-js/pull/5846) [`d65dde7`](https://github.com/PostHog/posthog-js/commit/d65dde750ee315a1b36dcd954b8f82f4824e53c0) Thanks [@posthog](https://github.com/apps/posthog)! - Stamp `$release_id` from `POSTHOG_RELEASE_ID` on every event, not just exceptions
+  (2026-11-30)
+- Updated dependencies [[`27859a5`](https://github.com/PostHog/posthog-js/commit/27859a56c775ae19eed800044149d8af8aacb50c)]:
+  - @posthog/types@1.428.0
+
 ## 1.69.2
 
 ### Patch Changes

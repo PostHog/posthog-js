@@ -1,5 +1,20 @@
 # posthog-js
 
+## 1.456.0
+
+### Minor Changes
+
+- [#5888](https://github.com/PostHog/posthog-js/pull/5888) [`27859a5`](https://github.com/PostHog/posthog-js/commit/27859a56c775ae19eed800044149d8af8aacb50c) Thanks [@posthog](https://github.com/apps/posthog)! - Add `error_tracking.release` to identify exception releases at startup by name and version or PostHog release ID.
+  (2026-11-30)
+
+### Patch Changes
+
+- [#5937](https://github.com/PostHog/posthog-js/pull/5937) [`0996f03`](https://github.com/PostHog/posthog-js/commit/0996f0381626ca8847181ff4c7d1d649dd84d4ef) Thanks [@posthog](https://github.com/apps/posthog)! - `register_for_session` writes its tracked key list to session storage only when a new key is registered, so session replay no longer writes to storage on every recorded event.
+  (2026-11-30)
+- Updated dependencies [[`27859a5`](https://github.com/PostHog/posthog-js/commit/27859a56c775ae19eed800044149d8af8aacb50c), [`d65dde7`](https://github.com/PostHog/posthog-js/commit/d65dde750ee315a1b36dcd954b8f82f4824e53c0)]:
+  - @posthog/types@1.428.0
+  - @posthog/core@1.69.3
+
 ## 1.455.4
 
 ### Patch Changes
