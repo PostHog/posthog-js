@@ -286,6 +286,7 @@ jobs:
               nm -g "$binary"
             fi
           done | grep '_OBJC_CLASS_.*PosthogReactNativePlugin'
+        working-directory: ${{ env.SPM_EXAMPLE_DIR }}
 
       - name: Verify the plugin was compiled as a TurboModule
         run: |
