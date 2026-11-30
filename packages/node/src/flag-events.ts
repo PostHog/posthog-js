@@ -68,6 +68,7 @@ const EXPOSURE_PROPERTIES_FROM_FLAG_CALLED = [
   '$feature_flag_version',
   '$feature_flag_request_id',
   '$feature_flag_evaluated_at',
+  '$feature_flag_definitions_loaded_at',
 ]
 
 // The rule ID's wire format: a hyphenated UUID, as the contract's event schemas require.

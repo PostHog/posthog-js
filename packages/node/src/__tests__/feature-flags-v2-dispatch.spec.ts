@@ -821,6 +821,40 @@ describe('flag events of a local config version 2 result', () => {
       $feature_flag_rule_id: SPLIT_RULE,
       locally_evaluated: true,
     })
+    // The exposure copies the time the definitions were loaded from the flag-called event.
+    expect(called.properties.$feature_flag_definitions_loaded_at).toEqual(expect.any(Number))
+    expect(exposure.properties.$feature_flag_definitions_loaded_at).toBe(
+      called.properties.$feature_flag_definitions_loaded_at
+    )
+  })
+
+  it.each(Object.keys(READS))('send no definitions time on the events of a remote split (%s read)', async (name) => {
+    const remote = remoteResponse({
+      'shelf-order': {
+        value: 'date',
+        reason: { code: 'experiment_split', condition_index: 0 },
+        metadata: {
+          id: 42,
+          version: 7,
+          config_version: 2,
+          has_experiment: true,
+          rule_type: 'experiment',
+          rule_id: SPLIT_RULE,
+          variant_key: 'by-date',
+        },
+      },
+    })
+    const { client, events, remoteCalls } = setUp({ remote })
+
+    await READS[name](client)
+    await client.shutdown()
+
+    const [called] = named(events, FLAG_CALLED, 'shelf-order')
+    const [exposure] = named(events, EXPOSURE, 'shelf-order')
+    expect(remoteCalls()).toBe(1)
+    expect(exposure.properties.locally_evaluated).toBe(false)
+    expect(called.properties).not.toHaveProperty('$feature_flag_definitions_loaded_at')
+    expect(exposure.properties).not.toHaveProperty('$feature_flag_definitions_loaded_at')
   })
 
   // The events carry what the record holds, as for a remote record: the reader leaves out an id or
@@ -1028,6 +1062,18 @@ describe('the definition cache', () => {
     expect(snapshot.getFlag('reading-mode')).toBe(true)
     expect(snapshot.unresolvedFlags).toEqual({ 'future-format': 'unsupported_definition' })
     expect(remoteCalls()).toBe(0)
+  })
+
+  it('counts the flags it reads from `flags_v2` in the debug log', async () => {
+    const stored = { ...definitionsBody([v1Definition('legacy-banner')]), flags_v2: [BOOLEAN, UNKNOWN_VERSION] }
+    const cache = new MemoryCache(stored, false)
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
+    const { client } = setUp({ options: { flagDefinitionCacheProvider: cache as any } })
+    client.debug(true)
+
+    await client.evaluateFlags(DISTINCT_ID, { onlyEvaluateLocally: true })
+
+    expect(debug).toHaveBeenCalledWith('[FEATURE FLAGS] Loaded flags from cache (skipped fetch) (3 flags)')
   })
 
   it('has no config version 2 flags in data without `flags_v2`', async () => {

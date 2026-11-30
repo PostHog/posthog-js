@@ -172,13 +172,17 @@ describe('the config version 2 evaluator', () => {
 
       const evidence = testCase.hash_evidence
       if (Array.isArray(evidence)) {
-        // The experiment corpus lists every hash an evaluation draws, in draw order.
+        // The experiment corpus lists every hash an evaluation uses, in order. The evaluator draws
+        // the hash of a use and input once and uses it again.
+        const used: Drawn[] = evidence.map((entry: Case) => [
+          entry.use,
+          entry.prefix + entry.identifier + entry.salt,
+          entry.hash01_binary64_hex,
+        ])
         expect(drawn).toEqual(
-          evidence.map((entry: Case) => [
-            entry.use,
-            entry.prefix + entry.identifier + entry.salt,
-            entry.hash01_binary64_hex,
-          ])
+          used.filter(
+            ([use, input], index) => used.findIndex((other) => other[0] === use && other[1] === input) === index
+          )
         )
       } else if (evidence !== undefined && drawn.length > 0) {
         // The boolean corpus records one rollout hash, also for a case that draws none.
@@ -771,6 +775,17 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
     expect(notHashed).toMatchObject({ outcome: 'evaluated' })
   })
 
+  it('cannot hash an identifier with a lone surrogate past the 200-character truncation', async () => {
+    const rollout = filters([experiment({ rollout_percentage: 50 })])
+    const before = await evaluate(rollout, {}, { identifier: 'a'.repeat(199) + '\ud800' })
+    const after = await evaluate(rollout, {}, { identifier: 'a'.repeat(200) + '\ud800' })
+    const notHashed = await evaluate(filters([targeted()]), {}, { identifier: 'a'.repeat(200) + '\ud800' })
+
+    expect(before).toMatchObject({ outcome: 'inconclusive', reason: 'missing_context' })
+    expect(after).toMatchObject({ outcome: 'inconclusive', reason: 'missing_context' })
+    expect(notHashed).toMatchObject({ outcome: 'evaluated' })
+  })
+
   it('returns an object value as configured', async () => {
     const layout = { columns: 2, panels: [{ id: 'a', ratio: 0.5 }], title: null }
     const document = filters([targeted([], { value: layout })], { return_type: 'object', default_value: null })
@@ -1166,6 +1181,40 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
     }
   )
 
+  it.each(
+    ['-1h', '-1d', '-1w', '-1m', '-1y'].flatMap((relative) => [
+      [relative, 'UTC', new Date('+010001-02-02T12:00:00Z')] as const,
+      // The latest time a Date holds.
+      [relative, OSLO, new Date(8.64e15)] as const,
+    ])
+  )('leaves %s to the server when it counts back to a year after 9999, in %s', async (relative, timeZone, now) => {
+    const config = v2.parseConfigV2(filters([targeted([person('seen', 'is_date_after', relative)])]))
+    const outcome = await v2.evaluateConfigV2(config, {
+      identifier: 'visitor-42',
+      properties: { seen: '2025-06-15T12:00:00Z' },
+      propertiesComplete: true,
+      explicitExactMatching: true,
+      timeZone,
+      now,
+    })
+
+    expect(outcome).toMatchObject({ outcome: 'inconclusive', reason: 'missing_context' })
+  })
+
+  it.each(['-1h', '-1y'])('evaluates %s that counts back from year 10000 into year 9999', async (relative) => {
+    const config = v2.parseConfigV2(filters([targeted([person('seen', 'is_date_after', relative)])]))
+    const outcome = await v2.evaluateConfigV2(config, {
+      identifier: 'visitor-42',
+      properties: { seen: '2025-06-15T12:00:00Z' },
+      propertiesComplete: true,
+      explicitExactMatching: true,
+      timeZone: 'UTC',
+      now: new Date('+010000-01-01T00:30:00Z'),
+    })
+
+    expect(outcome).toEqual({ outcome: 'evaluated', value: false, reason: 'no_rule_match' })
+  })
+
   /** The hashes an evaluation draws, when every hash is 0.25. */
   async function hashesDrawn(document: Case, identifier: string): Promise<[string, string, string][]> {
     const drawn: [string, string, string][] = []
@@ -1197,6 +1246,22 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
     expect(await hashesDrawn(filters([experiment({ holdout })]), 'visitor-42')).toEqual([])
     expect(await hashesDrawn(filters([experiment({ rollout_percentage: 50 })]), '')).toEqual([])
     expect(await hashesDrawn(filters([experiment()]), 'visitor-42')).toEqual([['variant', 'layout-test', 'visitor-42']])
+  })
+
+  it('draws the hash of a use and seed once in one evaluation', async () => {
+    const rollout = (id: string, rollout_percentage: number): Case => ({
+      id,
+      rule_type: 'percentage_rollout',
+      targeting: { properties: [] },
+      value: true,
+      rollout_percentage,
+      on_rollout_miss: 'continue',
+      assignment_algorithm: 'sha1_60_v1',
+      seed: 'shared-seed',
+    })
+    const document = filters([rollout(RULE_ID, 10), rollout(OTHER_RULE_ID, 50)])
+
+    expect(await hashesDrawn(document, 'visitor-42')).toEqual([['rollout', 'shared-seed', 'visitor-42']])
   })
 
   it('writes a decimal as the flags service writes it', () => {
