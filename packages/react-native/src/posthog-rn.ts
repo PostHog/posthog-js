@@ -2188,13 +2188,16 @@ export class PostHog extends PostHogCore {
   }
 
   // With replay off, a load still evaluates for a pending start, and for a recording the app started
-  // (or is still starting) under trigger groups, whose minimum duration follows the groups.
+  // (or is still starting) under trigger groups, whose minimum duration follows the groups. The cached
+  // config counts too: a recording started under v1 has no armed groups when a v2 config arrives.
   private _shouldEvaluateSessionReplay(): boolean {
     return (
       this._isEnableSessionReplay() ||
       !!this._manualRecordingStartRequest?.pending ||
       ((this._sessionReplayStartedByApp || this._manualRecordingStartRequest !== undefined) &&
-        this._sessionReplayTriggerGroups !== null)
+        (this._sessionReplayTriggerGroups !== null ||
+          parseSessionRecordingTriggerGroups(this.getPersistedProperty(PostHogPersistedProperty.SessionReplay)) !==
+            null))
     )
   }
 

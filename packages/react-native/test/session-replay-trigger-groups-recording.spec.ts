@@ -1938,6 +1938,37 @@ describe('PostHog RN session replay v2 trigger groups', () => {
       })
     })
 
+    describe('a recording the app started with replay off before a config whose groups sample it out', () => {
+      const v1Config = { version: 1, endpoint: '/s/' }
+      const everyoneConfig = v2Config([{ id: 'g1', name: 'Everyone', sampleRate: 1, conditions: {} }])
+
+      it.each([
+        ['a v1 config', 'a remote config load', v1Config, false],
+        ['a v1 config', 'a flags load', v1Config, true],
+        ['a v2 group that samples it in', 'a remote config load', everyoneConfig, false],
+        ['a v2 group that samples it in', 'a flags load', everyoneConfig, true],
+      ])('stops it when started under %s, on %s', async (_, __, startConfig, viaFlags) => {
+        currentSessionRecording = startConfig
+        await warmup()
+        posthog = newPostHog({ ...replayOnlyOptions, enableSessionReplay: false })
+        await posthog.ready()
+        await posthog.startSessionRecording()
+        await settle()
+        expect(nativeRecording).toBe(true)
+
+        currentSessionRecording = v2Config([{ id: 'g1', name: 'No one', sampleRate: 0, conditions: {} }])
+        if (viaFlags) {
+          await posthog.reloadFeatureFlagsAsync()
+        } else {
+          await posthog.reloadRemoteConfigAsync()
+        }
+        await settle()
+
+        expect(replay.stopRecording).toHaveBeenCalled()
+        expect(nativeRecording).toBe(false)
+      })
+    })
+
     describe('a startSessionRecording() its groups hold with replay off', () => {
       const purchaseGroup = {
         id: 'g1',
