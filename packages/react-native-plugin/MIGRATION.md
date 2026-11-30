@@ -247,6 +247,7 @@ If you ship 3.0 and then go back to 2.x, 2.x sends the native crash reports and 
 ### New in 3.0
 
 - Android `setup()` accepts `projectToken` as well as `apiKey` in `sdkOptions`, matching iOS. `apiKey` still works.
+- `PosthogReactNativePlugin.addBeforeSend` (Swift and Kotlin) adds a native `beforeSend` hook that also sees events the native SDKs capture themselves, such as crashes, push notification opens and session replay.
 
 ### Checklist
 

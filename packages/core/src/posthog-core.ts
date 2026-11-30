@@ -56,6 +56,9 @@ interface PendingFlagsRequest extends FlagsAsyncOptions {
   }[]
 }
 
+// How far session activity moves before its timestamp is stored again. The browser SDK uses the same value.
+const SESSION_ACTIVITY_PERSIST_GRANULARITY_MS = 5_000
+
 export abstract class PostHogCore extends PostHogCoreStateless {
   // options
   private sendFeatureFlagEvent: boolean
@@ -68,6 +71,9 @@ export abstract class PostHogCore extends PostHogCoreStateless {
   protected _flagsResponsePromise?: Promise<PostHogFeatureFlagsResponse | undefined>
   protected _sessionExpirationTimeSeconds: number
   private _sessionMaxLengthSeconds: number = 24 * 60 * 60 // 24 hours
+  // The latest session activity, and the session timestamp stored at the time, which lags it by less than
+  // SESSION_ACTIVITY_PERSIST_GRANULARITY_MS.
+  private _sessionActivity?: { sessionId: string; timestamp: number; storedTimestamp: number }
   protected sessionProps: PostHogEventProperties = {}
 
   // Track if an additional reload was requested while a request was in flight
@@ -289,27 +295,43 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     }
 
     let sessionId = this.getPersistedProperty<string>(PostHogPersistedProperty.SessionId)
-    const sessionLastTimestamp = this.getPersistedProperty<number>(PostHogPersistedProperty.SessionLastTimestamp) || 0
+    const storedLastTimestamp = this.getPersistedProperty<number>(PostHogPersistedProperty.SessionLastTimestamp) || 0
+    // A stored session or timestamp this client didn't write, such as another tab's, wins over the in-memory one.
+    const activity = this._sessionActivity
+    const sessionLastTimestamp =
+      sessionId && activity?.sessionId === sessionId && activity.storedTimestamp === storedLastTimestamp
+        ? activity.timestamp
+        : storedLastTimestamp
     const sessionStartTimestamp = this.getPersistedProperty<number>(PostHogPersistedProperty.SessionStartTimestamp) || 0
     const now = Date.now()
     const sessionLastDif = now - sessionLastTimestamp
     const sessionStartDif = now - sessionStartTimestamp
+    let rotated = false
     if (
       !sessionId ||
       sessionLastDif > this._sessionExpirationTimeSeconds * 1000 ||
       sessionStartDif > this._sessionMaxLengthSeconds * 1000
     ) {
       sessionId = uuidv7()
+      rotated = true
       this.setPersistedProperty(PostHogPersistedProperty.SessionId, sessionId)
       this.setPersistedProperty(PostHogPersistedProperty.SessionStartTimestamp, now)
     }
-    this.setPersistedProperty(PostHogPersistedProperty.SessionLastTimestamp, now)
+    // Storing the timestamp on every call rewrites the whole store on React Native, so it is stored only once it
+    // has moved by the granularity. Expiry uses the in-memory timestamp, so the session expires on time.
+    let storedTimestamp = storedLastTimestamp
+    if (rotated || Math.abs(now - storedLastTimestamp) >= SESSION_ACTIVITY_PERSIST_GRANULARITY_MS) {
+      this.setPersistedProperty(PostHogPersistedProperty.SessionLastTimestamp, now)
+      storedTimestamp = now
+    }
+    this._sessionActivity = { sessionId, timestamp: now, storedTimestamp }
 
     return sessionId
   }
 
   resetSessionId(): void {
     this.wrap(() => {
+      this._sessionActivity = undefined
       this.setPersistedProperty(PostHogPersistedProperty.SessionId, null)
       this.setPersistedProperty(PostHogPersistedProperty.SessionLastTimestamp, null)
       this.setPersistedProperty(PostHogPersistedProperty.SessionStartTimestamp, null)
