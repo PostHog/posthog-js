@@ -299,19 +299,20 @@ export function getWindowScroll(win: Window): { left: number; top: number } {
 }
 
 // iOS WebKit shrinks innerWidth/innerHeight to the visual viewport while pinch-zoomed,
-// which would replay the page in a tiny layout viewport.
+// which would replay the page in a tiny layout viewport. innerWidth includes the
+// scrollbar, so it is only narrower than the layout viewport while zoomed in.
+// visualViewport.scale is not enough: pages with initial-scale < 1 can zoom in at scale <= 1.
 function getZoomedLayoutViewportSize(): { width: number; height: number } | null {
-  const scale = window.visualViewport?.scale;
   // In quirks mode, body reports the layout viewport and documentElement reports the document size.
   const layoutEl =
     document.compatMode === 'CSS1Compat'
       ? document.documentElement
       : document.body;
-  if (!scale || scale <= 1 || !layoutEl) {
+  if (!layoutEl || !window.innerWidth || window.innerWidth >= layoutEl.clientWidth) {
     return null;
   }
   return {
-    width: Math.max(window.innerWidth, layoutEl.clientWidth),
+    width: layoutEl.clientWidth,
     height: Math.max(window.innerHeight, layoutEl.clientHeight),
   };
 }
