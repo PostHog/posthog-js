@@ -964,6 +964,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         onLocalDrops: (errors, summary) => this._reportCaptureLoss(errors, summary),
         onError: (error) => this._events.emit('error', error),
         onFlush: (messages) => this._events.emit('flush', messages),
+        onAiContentRemoved: (event, bytesBeforeRemoval, bytesAfterRemoval, limit) =>
+          // console.warn, not this._logger: the logger only prints in debug mode. Names and sizes only, never content.
+          console.warn(
+            `[PostHog] Event ${event} has ${bytesBeforeRemoval} bytes of properties, over the ${limit} byte limit for AI events, so it is sent without its content (${bytesAfterRemoval} bytes)`
+          ),
         onBackgroundFlush: (flush) => this._onLaneBackgroundFlush(flush),
         logger: this._logger,
       })
@@ -988,6 +993,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       targetBatchBytes: CAPTURE_BATCH_TARGET_BYTES,
       maxEventBytes: isAi ? AI_MAX_PROPERTIES_BYTES : ANALYTICS_MAX_EVENT_BYTES,
       maxEventBytesOf: isAi ? 'properties' : 'event',
+      removeAiContentWhenTooLarge: isAi,
     }
   }
 
