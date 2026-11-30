@@ -574,6 +574,7 @@ describe('PostHog React Native', () => {
 
         await waitForExpect(200, () => {
           expect(onCapture.mock.calls.map(([e]) => e.event)).toEqual(['Application Installed'])
+          expect(AppState.addEventListener).toHaveBeenCalledTimes(2)
         })
 
         const cb: (state: AppStateStatus) => void = (AppState.addEventListener as vi.Mock).mock.calls[1][1]
@@ -594,6 +595,7 @@ describe('PostHog React Native', () => {
             url: 'https://example.com',
           })
           expect(onCapture.mock.calls[3][0].properties).toMatchObject({ from_background: true })
+          expect(onCapture.mock.calls[3][0].properties).not.toHaveProperty('url')
         })
       } finally {
         ;(AppState as { currentState: AppStateStatus }).currentState = currentState
