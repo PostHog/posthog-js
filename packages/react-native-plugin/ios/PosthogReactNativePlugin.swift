@@ -204,6 +204,40 @@ private func declinePushIdentity(_ completion: (String?) -> Void, _ reason: Stri
 public class PosthogReactNativePlugin: RCTEventEmitter {
     private var config: PostHogConfig?
 
+    private static let appBeforeSendLock = NSLock()
+    private static var appBeforeSend: [BeforeSendBlock] = []
+
+    /// Adds a native `beforeSend` block that runs on every event the PostHog iOS SDK sends, on iOS
+    /// and macOS, including the ones the JS `before_send` never sees.
+    ///
+    /// The JS `before_send` runs only on events captured from JS. Events the native SDK captures
+    /// itself, such as crashes, push notification opens and session replay, reach only native
+    /// blocks. JS events captured through the native SDK, such as a fatal JS error, pass through
+    /// both. Blocks run in the order they're added, after the plugin's own block. Return the
+    /// event, changed or not, to send it, or `nil` to drop it.
+    ///
+    /// Add blocks before the JS bundle loads, so they also see the crash reported from the
+    /// previous launch. Blocks added after the SDK is set up take effect from the next app launch.
+    ///
+    /// ```swift
+    /// // AppDelegate.swift, in application(_:didFinishLaunchingWithOptions:),
+    /// // before React Native starts
+    /// PosthogReactNativePlugin.addBeforeSend { event in
+    ///     event.event == "$exception" ? nil : event
+    /// }
+    /// ```
+    public static func addBeforeSend(_ block: @escaping BeforeSendBlock) {
+        appBeforeSendLock.lock()
+        defer { appBeforeSendLock.unlock() }
+        appBeforeSend.append(block)
+    }
+
+    private static func appBeforeSendSnapshot() -> [BeforeSendBlock] {
+        appBeforeSendLock.lock()
+        defer { appBeforeSendLock.unlock() }
+        return appBeforeSend
+    }
+
     private static let pushIdentityEvent = "PostHogPushIdentityRequest"
 
     // This module dies on every bridge reload, so the provider closure resolves the live
@@ -342,7 +376,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 hedgeLog("Failed to record the fatal JS marker state: \(error.localizedDescription)")
             }
         }
-        config.setBeforeSend { event in
+        let pluginBeforeSend: BeforeSendBlock = { event in
             // The JS layer's own fatal capture is the event we want; only native re-reports
             // of a crash JS already captured are duplicates. Matching the event name as well
             // as the thread-local keeps anything else posthog-ios emits on this thread during
@@ -368,6 +402,9 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             }
             return event
         }
+        // The app's blocks run after the plugin's, so they see the properties JS decided and
+        // can't strip the text the fatal JS dedupe reads.
+        config.setBeforeSend([pluginBeforeSend] + PosthogReactNativePlugin.appBeforeSendSnapshot())
 
         // Surveys and session replay are iOS-only in posthog-ios, so the APIs below
         // don't exist on macOS. macOS gets error tracking only.

@@ -10,10 +10,15 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Test
 import java.util.Date
 
 class PosthogReactNativePluginModuleTest {
+  @After
+  fun resetAppBeforeSend() {
+    PosthogReactNativePlugin.resetAppBeforeSendForTesting()
+  }
 
   @Test
   fun `JVM and NDK crash capture are configured independently`() {
@@ -323,5 +328,55 @@ class PosthogReactNativePluginModuleTest {
 
     assertNotNull(dropJsHandledFatalCrash(nativeExceptionEvent()))
     assertNull(dropJsHandledFatalCrash(javascriptCrashEvent()))
+  }
+
+  private fun PostHogAndroidConfig.runBeforeSend(event: PostHogEvent): PostHogEvent? =
+    beforeSendList.fold(event as PostHogEvent?) { current, hook -> current?.let { hook.run(it) } }
+
+  @Test
+  fun `app hooks run after the plugin's, in the order they were added`() {
+    val seen = mutableListOf<String>()
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      seen.add("first:${event.properties!!["\$is_identified"]}")
+      event
+    }
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      seen.add("second")
+      event
+    }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    withJsFatalCaptureProperties(mapOf<String, Any>("\$is_identified" to true)) {
+      config.runBeforeSend(nativeExceptionEvent())
+    }
+
+    // The first hook sees the value JS decided, which the plugin's hook restored.
+    assertEquals(listOf("first:true", "second"), seen)
+  }
+
+  @Test
+  fun `app hooks don't see a native re-report the plugin drops`() {
+    var calls = 0
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      calls++
+      event
+    }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+    markJsFatalHandled("Error: boom")
+
+    assertNull(config.runBeforeSend(javascriptCrashEvent()))
+    assertEquals(0, calls)
+  }
+
+  @Test
+  fun `an app hook can drop a native crash`() {
+    PosthogReactNativePlugin.addBeforeSend { event -> if (event.event == "\$exception") null else event }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    assertNull(config.runBeforeSend(nativeExceptionEvent("\$exception")))
+    assertNotNull(config.runBeforeSend(nativeExceptionEvent("other event")))
   }
 }
