@@ -584,6 +584,9 @@ export class PostHog extends PostHogCoreBase {
   // happened in foreground or background. Updated by the AppState listener
   // and seeded from `AppState.currentState` at construction.
   private _currentAppState?: 'foreground' | 'background'
+  // Whether the app has been active since this instance was created, so a launch that started in the
+  // foreground and backgrounded during async startup still captures its launch Application Opened.
+  private _hasBeenActive: boolean
   private _surveysReadyPromise: Promise<void> | null = null
   private _surveysReady: boolean = false
   private _setDefaultPersonProperties: boolean
@@ -778,6 +781,7 @@ export class PostHog extends PostHogCoreBase {
     // RN's broader status set into the OTLP `app.state` enum's
     // foreground/background dichotomy.
     this._currentAppState = mapAppStateForLogs(AppState.currentState)
+    this._hasBeenActive = AppState.currentState === 'active'
 
     this._resolvedLogsConfig = resolveLogsConfig(options?.logs)
     this._logs = new PostHogLogs(
@@ -815,6 +819,9 @@ export class PostHog extends PostHogCoreBase {
       // ignore unknown state (usually initial state, the app might not be ready yet)
       if (state === 'unknown') {
         return
+      }
+      if (state === 'active') {
+        this._hasBeenActive = true
       }
 
       // Update before kicking off the flush — captures that race the flush
@@ -5030,11 +5037,16 @@ export class PostHog extends PostHogCoreBase {
 
     // A launch in the background (background fetch, headless JS, or an Android cold start before the
     // activity resumes) captures its Application Opened at the first foreground, like posthog-ios and
-    // posthog-android. Repeated callbacks for the state the app is already in emit nothing.
-    let isLaunchOpenedPending = AppState.currentState === 'background'
-    let isBackgrounded = isLaunchOpenedPending
+    // posthog-android. A launch that was active and backgrounded during startup captures its Application
+    // Opened and Application Backgrounded here. Repeated callbacks for the state the app is already in emit nothing.
+    const isCurrentlyBackgrounded = AppState.currentState === 'background'
+    let isLaunchOpenedPending = isCurrentlyBackgrounded && !this._hasBeenActive
+    let isBackgrounded = isCurrentlyBackgrounded
     if (!isLaunchOpenedPending) {
       this.capture('Application Opened', launchProperties)
+      if (isCurrentlyBackgrounded) {
+        this.capture('Application Backgrounded')
+      }
     }
     AppState.addEventListener('change', (state) => {
       if (state === 'active' && isBackgrounded) {

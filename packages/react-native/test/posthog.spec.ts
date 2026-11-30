@@ -601,6 +601,72 @@ describe('PostHog React Native', () => {
       }
     })
 
+    it('captures the launch Application Opened when a foreground launch backgrounds during startup', async () => {
+      const currentState = AppState.currentState
+      const getInitialURL = Linking.getInitialURL
+      ;(AppState as { currentState: AppStateStatus }).currentState = 'active'
+      let resolveInitialUrl!: (url: string | null) => void
+      Linking.getInitialURL = vi.fn(
+        () =>
+          new Promise<string | null>((resolve) => {
+            resolveInitialUrl = resolve
+          })
+      )
+      try {
+        const onCapture = vi.fn()
+        posthog = new PostHog('1', {
+          customStorage: mockStorage,
+          captureAppLifecycleEvents: true,
+          customAppProperties: {
+            $app_build: '1',
+            $app_version: '1.0.0',
+          },
+        })
+        posthog.on('capture', onCapture)
+
+        await waitForExpect(200, () => {
+          expect(Linking.getInitialURL).toHaveBeenCalledTimes(1)
+        })
+
+        const ctorCb: (state: AppStateStatus) => void = (AppState.addEventListener as vi.Mock).mock.calls[0][1]
+        ;(AppState as { currentState: AppStateStatus }).currentState = 'background'
+        ctorCb('background')
+        resolveInitialUrl('https://example.com')
+
+        await waitForExpect(200, () => {
+          expect(AppState.addEventListener).toHaveBeenCalledTimes(2)
+          expect(onCapture.mock.calls.map(([e]) => e.event)).toEqual([
+            'Application Installed',
+            'Application Opened',
+            'Application Backgrounded',
+          ])
+        })
+
+        const cb: (state: AppStateStatus) => void = (AppState.addEventListener as vi.Mock).mock.calls[1][1]
+        ;(AppState as { currentState: AppStateStatus }).currentState = 'active'
+        ctorCb('active')
+        cb('active')
+
+        await waitForExpect(200, () => {
+          expect(onCapture.mock.calls.map(([e]) => e.event)).toEqual([
+            'Application Installed',
+            'Application Opened',
+            'Application Backgrounded',
+            'Application Opened',
+          ])
+        })
+        expect(onCapture.mock.calls[1][0].properties).toMatchObject({
+          from_background: false,
+          url: 'https://example.com',
+        })
+        expect(onCapture.mock.calls[3][0].properties).toMatchObject({ from_background: true })
+        expect(onCapture.mock.calls[3][0].properties).not.toHaveProperty('url')
+      } finally {
+        ;(AppState as { currentState: AppStateStatus }).currentState = currentState
+        Linking.getInitialURL = getInitialURL
+      }
+    })
+
     it('should still track app open, background and foreground when the initial url cannot be read', async () => {
       const getInitialURL = Linking.getInitialURL
       Linking.getInitialURL = vi.fn(() => Promise.reject(new Error('Could not get the initial URL')))
