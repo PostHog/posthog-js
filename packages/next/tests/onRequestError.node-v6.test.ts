@@ -56,8 +56,8 @@ describe('captureNextRequestError with real posthog-node v6 client', () => {
                         projectToken: 'phc_real_v6',
                         serverOptions: { disableCaptureUrlHashes: true },
                     },
-                    async (apiKey, serverOptions) => {
-                        client = new PostHog(apiKey, {
+                    async (projectToken, serverOptions) => {
+                        client = new PostHog(projectToken, {
                             ...serverOptions,
                             disableCompression: true,
                             fetch,
@@ -116,7 +116,7 @@ describe('captureNextRequestError with real posthog-node v6 client', () => {
                 },
                 { routerKind: 'Pages Router', routePath: '/proxy', routeType: 'proxy' },
                 {
-                    apiKey: 'phc_real_v6',
+                    projectToken: 'phc_real_v6',
                     beforeCapture: () => ({
                         $exception_list: [{ type: 'SpoofedError', value: 'spoofed' }],
                         $exception_level: 'info',
@@ -127,8 +127,8 @@ describe('captureNextRequestError with real posthog-node v6 client', () => {
                         custom_tag: 'kept',
                     }),
                 },
-                async (apiKey, serverOptions) => {
-                    client = new PostHog(apiKey, {
+                async (projectToken, serverOptions) => {
+                    client = new PostHog(projectToken, {
                         ...serverOptions,
                         disableCompression: true,
                         fetch,
@@ -183,7 +183,7 @@ describe('captureNextRequestError with real posthog-node v6 client', () => {
                 },
                 { routerKind: 'Pages Router', routePath: '/middleware', routeType: 'middleware' },
                 {
-                    apiKey: 'phc_real_v6',
+                    projectToken: 'phc_real_v6',
                     beforeCapture: ({ properties }) => {
                         properties.$exception_source = 'spoofed.source'
                         properties.$exception_list = [{ type: 'SpoofedError' }]
@@ -194,8 +194,8 @@ describe('captureNextRequestError with real posthog-node v6 client', () => {
                         properties.custom_tag = 'mutated'
                     },
                 },
-                async (apiKey, serverOptions) => {
-                    client = new PostHog(apiKey, {
+                async (projectToken, serverOptions) => {
+                    client = new PostHog(projectToken, {
                         ...serverOptions,
                         disableCompression: true,
                         fetch,
@@ -250,11 +250,11 @@ describe('captureNextRequestError with real posthog-node v6 client', () => {
                     },
                     context,
                     {
-                        apiKey: 'phc_real_v6',
+                        projectToken: 'phc_real_v6',
                         serverOptions: { disableCaptureUrlHashes: true },
                     },
-                    async (apiKey, serverOptions) => {
-                        client = new PostHog(apiKey, {
+                    async (projectToken, serverOptions) => {
+                        client = new PostHog(projectToken, {
                             ...serverOptions,
                             disableCompression: true,
                             fetch,
@@ -310,11 +310,11 @@ describe('captureNextRequestError with real posthog-node v6 client', () => {
                     },
                     context,
                     {
-                        apiKey: 'phc_real_edge_v6',
+                        projectToken: 'phc_real_edge_v6',
                         serverOptions: { disableCaptureUrlHashes: true },
                     },
-                    async (apiKey, serverOptions) => {
-                        client = new EdgePostHog(apiKey, {
+                    async (projectToken, serverOptions) => {
+                        client = new EdgePostHog(projectToken, {
                             ...serverOptions,
                             disableCompression: true,
                             fetch,

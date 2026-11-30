@@ -25,7 +25,7 @@ export function normalizeConfigValue(value?: unknown): string | undefined {
 export interface ProjectTokenOptions {
     /**
      * Your PostHog project token, which starts with `phc_`.
-     * If omitted, reads from the `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` env var.
+     * If omitted, reads from `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` (falling back to the deprecated `NEXT_PUBLIC_POSTHOG_KEY`).
      */
     projectToken?: string
     /**

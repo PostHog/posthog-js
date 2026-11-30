@@ -152,6 +152,21 @@ describe('Next.js optional span context', () => {
         expect(cachedClient).toHaveBeenLastCalledWith(config.projectToken, config.options)
     })
 
+    it.each([
+        ['deprecated apiKey', { apiKey: 'phc_legacy' }, 'phc_legacy'],
+        ['projectToken over deprecated apiKey', { projectToken: 'phc_new', apiKey: 'phc_legacy' }, 'phc_new'],
+    ])('accepts %s in createContextSpanProcessor and withPostHogContext', async (_case, tokenConfig, expected) => {
+        const options = { host: 'https://example.com' }
+        const bridge = createPostHogSpanContext({ ...tokenConfig, options })
+
+        await bridge.createContextSpanProcessor()
+        expect(cachedClient).toHaveBeenLastCalledWith(expected, options)
+
+        cachedClient.mockClear()
+        await bridge.withPostHogContext(() => undefined)
+        expect(cachedClient).toHaveBeenLastCalledWith(expected, options)
+    })
+
     it.each(['success', 'failure'])('keeps context for async SDK work after %s', async (outcome) => {
         const { bridge, tracer } = await setup()
         let requestContext: ReturnType<IPostHog['getContext']>

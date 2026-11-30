@@ -423,6 +423,17 @@ describe('createPostHog', () => {
             } as never
         }
 
+        it.each([
+            ['deprecated apiKey', { apiKey: 'phc_legacy' }, 'phc_legacy'],
+            ['projectToken over deprecated apiKey', { projectToken: 'phc_new', apiKey: 'phc_legacy' }, 'phc_new'],
+        ])('accepts %s', async (_case, config, expected) => {
+            const ctx = createMockPagesContext()
+            const { getPostHog } = createPagesPostHog(config)
+            await getPostHog(ctx)
+
+            expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(expected, expect.any(Object))
+        })
+
         it('passes the GetServerSidePropsContext to the resolver and applies the server distinct id', async () => {
             const ctx = createMockPagesContext({
                 ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'cookie-user' }),
