@@ -19,6 +19,8 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
 const AI_PATH = '/i/v1/ai/events'
 const ANALYTICS_PATH = '/i/v1/analytics/events'
 const LOGS_PATH = '/i/v1/logs'
+// Past the 1 KB floor below which bodies skip native gzip.
+const LARGE = 'x'.repeat(2048)
 
 describe('React Native capture compression without CompressionStream', () => {
   const originalFetch = (globalThis as any).window.fetch
@@ -79,8 +81,8 @@ describe('React Native capture compression without CompressionStream', () => {
   it('gzips analytics and AI requests with the plugin', async () => {
     const client = await newPostHog()
 
-    client.capture('signed_up')
-    client.captureAi('$ai_generation', { $ai_model: 'gpt-4o' })
+    client.capture('signed_up', { large: LARGE })
+    client.captureAi('$ai_generation', { $ai_model: 'gpt-4o', large: LARGE })
     await client.flush()
 
     expect(requests.map((r) => [r.path, r.headers['Content-Encoding'], r.body instanceof Uint8Array])).toEqual(
@@ -94,10 +96,21 @@ describe('React Native capture compression without CompressionStream', () => {
     expect(events.sort()).toEqual(['$ai_generation', 'signed_up'])
   })
 
+  it('sends a body under 1 KB uncompressed without calling the plugin', async () => {
+    const client = await newPostHog()
+
+    client.capture('signed_up')
+    await client.flush()
+
+    const request = requests.find((r) => r.path === ANALYTICS_PATH)!
+    expect(request.headers['Content-Encoding']).toBeUndefined()
+    expect(pluginGzip).not.toHaveBeenCalled()
+  })
+
   it('gzips OTLP logs with the plugin', async () => {
     const client = await newPostHog()
 
-    client.captureLog({ body: 'hello' })
+    client.captureLog({ body: 'hello', attributes: { large: LARGE } })
     await client.flushLogs()
 
     const request = requests.find((r) => r.path === LOGS_PATH)!
@@ -187,7 +200,7 @@ describe('React Native capture compression without CompressionStream', () => {
     const client = await newPostHog()
 
     try {
-      client.captureAi('$ai_generation')
+      client.captureAi('$ai_generation', { large: LARGE })
       await client.shutdown(30)
       await new Promise((resolve) => setTimeout(resolve, 300))
 
