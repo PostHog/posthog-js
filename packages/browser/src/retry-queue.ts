@@ -39,6 +39,7 @@ export function pickNextRetryDelay(retriesPerformedSoFar: number): number {
 }
 
 interface RetryQueueElement {
+    savedAt?: number
     retryAt: number
     requestOptions: RetriableRequestWithOptions
 }
@@ -80,7 +81,9 @@ export class RetryQueue {
         const session = this._instance.sessionManager?.peekSessionAndWindowId()
         if (!session) return
         const distinctId = this._instance.get_distinct_id()
-        for (const { retryAt, requestOptions } of this._queue) {
+        const now = Date.now()
+        for (const { retryAt, requestOptions, savedAt } of this._queue) {
+            if (!isUndefined(savedAt) && now - savedAt > thirtyMinutes) continue
             const { batchKey, batchGroup, url, data, retriesPerformedSoFar, callback } = requestOptions
             if (batchKey !== 'recordings' || !batchGroup || !isArray(data) || !data.length || callback) {
                 continue
@@ -113,7 +116,7 @@ export class RetryQueue {
                     data,
                     retriesPerformedSoFar,
                     retryAt,
-                    savedAt: Date.now(),
+                    savedAt: savedAt ?? now,
                 },
                 MAX_REPLAY_HANDOFF_CHARS
             )
@@ -179,6 +182,7 @@ export class RetryQueue {
         // Reuse only the live recorder's transport configuration. Storage cannot supply an endpoint or headers.
         this._queue.push({
             retryAt: saved.retryAt,
+            savedAt: saved.savedAt,
             requestOptions: {
                 ...options,
                 callback: undefined,
@@ -238,7 +242,8 @@ export class RetryQueue {
 
     retriableRequest(
         { retriesPerformedSoFar, ...options }: RetriableRequestWithOptions,
-        transportOverride?: RetriableRequestWithOptions['transport']
+        transportOverride?: RetriableRequestWithOptions['transport'],
+        savedAt?: number
     ): void {
         if (!this._checkedReplayHandoff && options.batchKey === 'recordings' && !transportOverride) {
             this._restoreReplayHandoff(options)
@@ -264,7 +269,8 @@ export class RetryQueue {
                                 retriesPerformedSoFar,
                                 ...options,
                             },
-                            retryAfterMs
+                            retryAfterMs,
+                            savedAt
                         )
                         return
                     }
@@ -281,14 +287,14 @@ export class RetryQueue {
         )
     }
 
-    private _enqueue(requestOptions: RetriableRequestWithOptions, retryAfterMs?: number): void {
+    private _enqueue(requestOptions: RetriableRequestWithOptions, retryAfterMs?: number, savedAt?: number): void {
         const retriesPerformedSoFar = requestOptions.retriesPerformedSoFar || 0
         requestOptions.retriesPerformedSoFar = retriesPerformedSoFar + 1
 
         const msToNextRetry = Math.max(pickNextRetryDelay(retriesPerformedSoFar), retryAfterMs ?? 0)
         const retryAt = Date.now() + msToNextRetry
 
-        this._queue.push({ retryAt, requestOptions })
+        this._queue.push({ retryAt, requestOptions, savedAt })
 
         let logMessage = `Enqueued failed request for retry in ${msToNextRetry}`
         if (!navigator.onLine) {
@@ -337,8 +343,8 @@ export class RetryQueue {
         this._queue = notToFlush
 
         if (toFlush.length > 0) {
-            for (const { requestOptions } of toFlush) {
-                this.retriableRequest(requestOptions)
+            for (const { requestOptions, savedAt } of toFlush) {
+                this.retriableRequest(requestOptions, undefined, savedAt)
             }
         }
     }

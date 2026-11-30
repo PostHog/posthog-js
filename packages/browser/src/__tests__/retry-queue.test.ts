@@ -359,6 +359,64 @@ describe('RetryQueue', () => {
             expect(window.sessionStorage.length).toBe(0)
         })
 
+        describe('handoff lifetime', () => {
+            const key = 'ph_replay_retry_' + JSON.stringify([mockPosthog.config.token, mockPosthog.config.token])
+            const reload = () =>
+                window.dispatchEvent(Object.assign(new Event('pageswap'), { activation: { navigationType: 'reload' } }))
+
+            it.each(['before retry', 'offline', 'failed retry'])(
+                'preserves the first savedAt on reload (%s)',
+                (scenario) => {
+                    const firstSavedAt = Date.now()
+                    failAndLeave('reload')
+                    retryQueue = new RetryQueue(mockPosthog as unknown as PostHog)
+                    sendSnapshot('second')
+                    mockTransport.mockClear()
+
+                    if (scenario === 'offline') window.dispatchEvent(new Event('offline'))
+                    if (scenario === 'failed retry') {
+                        mockTransport.mockImplementationOnce(({ callback }) => callback({ statusCode: 503 }))
+                    }
+                    vi.advanceTimersByTime(scenario === 'before retry' ? 1000 : 6000)
+                    expect(mockTransport).toHaveBeenCalledTimes(scenario === 'failed retry' ? 1 : 0)
+                    reload()
+                    expect(JSON.parse(window.sessionStorage.getItem(key)!)).toMatchObject({
+                        savedAt: firstSavedAt,
+                        retriesPerformedSoFar: scenario === 'failed retry' ? 2 : 1,
+                    })
+                    retryQueue.unload()
+
+                    vi.setSystemTime(firstSavedAt + 30 * 60_000 + 1)
+                    retryQueue = new RetryQueue(mockPosthog as unknown as PostHog)
+                    sendSnapshot('third')
+                    expect(window.sessionStorage.getItem(key)).toBeNull()
+                    expect(retryQueue.length).toBe(0)
+                }
+            )
+
+            it('skips an expired restored batch ahead of a newer full snapshot', () => {
+                const firstSavedAt = Date.now()
+                failAndLeave('reload')
+                vi.setSystemTime(firstSavedAt + 29 * 60_000)
+                retryQueue = new RetryQueue(mockPosthog as unknown as PostHog)
+                mockTransport.mockImplementationOnce(({ callback }) => callback({ statusCode: 503 }))
+                sendSnapshot('new-full')
+                expect(retryQueue.length).toBe(2)
+                vi.setSystemTime(firstSavedAt + 31 * 60_000)
+                reload()
+                expect(JSON.parse(window.sessionStorage.getItem(key)!)).toMatchObject({
+                    data: [{ uuid: 'new-full' }],
+                    savedAt: Date.now(),
+                })
+                mockTransport.mockClear()
+                retryQueue.unload()
+                expect(mockTransport.mock.calls.map(([req]) => [req.transport, req.data[0].uuid])).toEqual([
+                    ['sendBeacon', 'first'],
+                    ['sendBeacon', 'new-full'],
+                ])
+            })
+        })
+
         it('keeps later batches on the beacon path if the first matching batch exceeds the cap', () => {
             mockTransport.mockImplementation(({ callback }) => callback?.({ statusCode: 503 }))
             sendSnapshot('full', 'tab', [{ type: 2, data: 'a'.repeat(256 * 1024) }])
