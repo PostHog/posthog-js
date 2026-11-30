@@ -188,6 +188,16 @@ describe.each([
     expect(fs.files).toEqual({ 'doc/.posthog-rn.json': '{"a":1}', 'doc/.posthog-rn-logs.json': '{"b":2}' })
   })
 
+  it('reads the complete temporary file when a move that copies was cut off, and puts it in place', async () => {
+    const storage = buildOptimisticAsyncStorage()!
+    // Android 7's move copies and then deletes, so a kill mid-move leaves the store cut off and the temporary file whole.
+    fs.files['doc/.posthog-rn.json'] = '{"distinct_id":"sec'
+    fs.files['doc/.posthog-rn.json.tmp'] = '{"distinct_id":"second"}'
+
+    expect(await storage.getItem('.posthog-rn.json')).toBe('{"distinct_id":"second"}')
+    expect(fs.files).toEqual({ 'doc/.posthog-rn.json': '{"distinct_id":"second"}' })
+  })
+
   it('reads nothing for a store never written', async () => {
     expect(await buildOptimisticAsyncStorage()!.getItem('.posthog-rn.json')).toBeNull()
   })

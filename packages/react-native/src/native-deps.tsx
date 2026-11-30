@@ -204,23 +204,41 @@ const createStoreQueue = (): StoreQueue => {
   }
 }
 
+const isCompleteJson = (content: string | null): content is string => {
+  if (content === null) {
+    return false
+  }
+  try {
+    JSON.parse(content)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const readWhole = async (ops: WholeFileOps, queue: StoreQueue, name: string): Promise<string | null> => {
-  const stored = await ops.read(name)
-  if (stored !== null) {
+  const [stored, replacement] = await Promise.all([ops.read(name), ops.read(name + TEMP_SUFFIX)])
+  // A temporary file is left only when a write was interrupted.
+  if (replacement === null) {
     return stored
   }
-  // Missing only when the app was killed between deleting the store and moving its replacement in. The replacement
-  // is moved back into place, in the queue so no write is using it, and so the next write can't overwrite the only copy.
+  // Killed while writing the temporary file, the store is complete. Killed while it replaced the store, the store is
+  // missing or, where a move copies, cut off, and the temporary file is complete: it is moved back into place, in the
+  // queue so no write is using it, and so the next write can't overwrite the only copy.
   return queue(name, async () => {
     const current = await ops.read(name)
-    if (current !== null) {
+    if (isCompleteJson(current)) {
       return current
     }
-    const replacement = await ops.read(name + TEMP_SUFFIX)
-    if (replacement !== null) {
-      await ops.move(name + TEMP_SUFFIX, name).catch(() => {})
+    const temp = await ops.read(name + TEMP_SUFFIX)
+    if (!isCompleteJson(temp)) {
+      return current ?? temp
     }
-    return replacement
+    await ops
+      .remove(name)
+      .then(() => ops.move(name + TEMP_SUFFIX, name))
+      .catch(() => {})
+    return temp
   })
 }
 

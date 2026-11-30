@@ -29,7 +29,11 @@ describe('PostHog React Native', () => {
   describe('storage', () => {
     let storage: PostHogRNStorage
     beforeEach(() => {
-      mockedOptionalFileSystem!.readAsStringAsync.mockImplementation(() => {
+      mockedOptionalFileSystem!.readAsStringAsync.mockImplementation((uri: string) => {
+        // A store's temporary file exists only after an interrupted write.
+        if (uri.endsWith('.tmp')) {
+          return Promise.reject(new Error('missing file'))
+        }
         const res = Promise.resolve(
           JSON.stringify({
             version: 'v1',
@@ -65,7 +69,11 @@ describe('PostHog React Native', () => {
         })
       )
       await storage.preloadPromise
-      expect(mockedOptionalFileSystem!.readAsStringAsync).toHaveBeenCalledTimes(1)
+      expect(
+        mockedOptionalFileSystem!.readAsStringAsync.mock.calls.filter(
+          ([uri]) => uri === '/mock-doc-dir/.posthog-rn.json'
+        )
+      ).toHaveLength(1)
       expect(storage.getItem('foo')).toEqual('bar')
     })
 
