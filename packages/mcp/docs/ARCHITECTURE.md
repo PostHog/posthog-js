@@ -313,9 +313,15 @@ Callers never hand-write the `$groups` key.
 
 ### Customer-defined properties
 
-The `eventProperties` callback returns key/value pairs that are **spread flat at the top level of the PostHog event properties**, alongside the `$mcp_*` keys. They can therefore override built-in `$mcp_*` keys — intentional, so customers can backfill missing context. Values must be JSON-serializable; the SDK does not validate keys or values beyond truncation.
+The `eventProperties` callback returns key/value pairs that are **spread flat at the top level of the PostHog event properties**, alongside the `$mcp_*` keys. `resultProperties` adds properties derived from a tool's result to that `$mcp_tool_call` event the same way, and wins over `eventProperties` on the same key.
 
-`resultProperties` adds properties derived from a tool's result to that `$mcp_tool_call` event the same way. Its JSDoc in `src/types.ts` has the details.
+Both go through `captureHostProperties` (`src/extensions/host-properties.ts`), which follows the spec's "Host properties" requirement:
+
+- Keys the SDK owns are dropped unread: any starting with `$mcp_` or `$exception_`, and `$session_id`, `$set`, `$groups`, `$process_person_profile`, `$debug_images`, `$cymbal_errors`. A host changes those in `beforeSend`, which runs after them.
+- A return that is not a key-value object (an array, a string) is a logged failure and adds nothing.
+- Values get the entry and nesting limits, then the credential passes `$mcp_response` gets, not the personal-data pass. They count toward the event size bound.
+
+Their JSDoc in `src/types.ts` has the caller-facing details.
 
 ### Customer-defined options
 
