@@ -555,6 +555,41 @@ describe('PostHog React Native', () => {
       })
     })
 
+    it('captures Application Opened from the background when the app was backgrounded before the listener was set up', async () => {
+      const currentState = AppState.currentState
+      ;(AppState as { currentState: AppStateStatus }).currentState = 'background'
+      try {
+        const onCapture = vi.fn()
+        posthog = new PostHog('1', {
+          customStorage: mockStorage,
+          captureAppLifecycleEvents: true,
+          customAppProperties: {
+            $app_build: '1',
+            $app_version: '1.0.0',
+          },
+        })
+        posthog.on('capture', onCapture)
+
+        await waitForExpect(200, () => {
+          expect(onCapture).toHaveBeenCalledTimes(2)
+        })
+
+        const cb: (state: AppStateStatus) => void = (AppState.addEventListener as vi.Mock).mock.calls[1][1]
+        cb('active')
+
+        await waitForExpect(200, () => {
+          expect(onCapture.mock.calls.map(([e]) => e.event)).toEqual([
+            'Application Installed',
+            'Application Opened',
+            'Application Opened',
+          ])
+          expect(onCapture.mock.calls[2][0].properties).toMatchObject({ from_background: true })
+        })
+      } finally {
+        ;(AppState as { currentState: AppStateStatus }).currentState = currentState
+      }
+    })
+
     it('should still track app open, background and foreground when the initial url cannot be read', async () => {
       const getInitialURL = Linking.getInitialURL
       Linking.getInitialURL = vi.fn(() => Promise.reject(new Error('Could not get the initial URL')))

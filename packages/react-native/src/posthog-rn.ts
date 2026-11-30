@@ -4915,8 +4915,9 @@ export class PostHog extends PostHogCoreBase {
       ...maybeAdd('url', initialUrl),
     })
 
-    // Repeated callbacks for the state the app is already in emit nothing, like posthog-ios.
-    let isBackgrounded = false
+    // Repeated callbacks for the state the app is already in emit nothing, like posthog-ios. Seeded
+    // from the current state, which can be background at launch or after the initial URL read.
+    let isBackgrounded = AppState.currentState === 'background'
     AppState.addEventListener('change', (state) => {
       if (state === 'active' && isBackgrounded) {
         isBackgrounded = false
