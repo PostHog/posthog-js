@@ -30,13 +30,12 @@ const LOCAL_OUTCOMES = load('local_outcomes.json')
 // evaluator has no such boundary, so these cases are skipped.
 const NOT_APPLICABLE = 'not_applicable'
 
-// Cases this evaluator leaves to the flags service although the corpus has a result, with the
-// reason. Each one falls back instead of answering.
-const FALLS_BACK: Record<string, string> = {
-  // The filter value is the JSON number 7. JavaScript reads `7` and `7.0` as one number, and the
-  // flags service compares their text, which differs, so the filter is undecided here.
-  'v2_boolean.property.exact_scalar': 'unsupported_definition',
-}
+// Contract 12.0.0 (PostHog/posthog-sdk-test-harness#125) makes a number in a filter that compares
+// text malformed, and the parser reads that rule. The vendored contract is older: its
+// `exact_scalar` case still holds the number 7, so the parser rejects the document. Contract
+// 12.0.0 changes the value to the string "7" with the same result. Remove this entry when the
+// contract copy is updated.
+const MALFORMED_SINCE_CONTRACT_12: ReadonlySet<string> = new Set(['v2_boolean.property.exact_scalar'])
 
 type Case = Record<string, any>
 
@@ -164,8 +163,8 @@ describe('the config version 2 evaluator', () => {
       const expected = testCase.expected
       const { outcome, drawn } = await replay(testCase)
 
-      if (testCase.id in FALLS_BACK) {
-        expect(outcome).toMatchObject({ outcome: 'inconclusive', reason: FALLS_BACK[testCase.id] })
+      if (MALFORMED_SINCE_CONTRACT_12.has(testCase.id)) {
+        expect(outcome).toEqual({ outcome: 'unsupported', kind: 'malformed', field: 'property.value' })
         return
       }
       expect(sameJson(asExpectation(outcome), expected)).toBe(true)
@@ -259,7 +258,7 @@ describe('the config version 2 evaluator', () => {
       'v2_boolean.eligibility.inactive',
       'v2_boolean.eligibility.request_filtered',
     ])
-    expect(Object.keys(FALLS_BACK).every((id) => REPLAYED.some((testCase) => testCase.id === id))).toBe(true)
+    expect([...MALFORMED_SINCE_CONTRACT_12].every((id) => REPLAYED.some((testCase) => testCase.id === id))).toBe(true)
     expect(count(REPLAYED.map((testCase) => `${testCase.corpus} ${testCase.family}`))).toEqual({
       [`${BOOLEAN_CORPUS} ordering`]: 18,
       [`${BOOLEAN_CORPUS} properties`]: 67,
@@ -618,6 +617,79 @@ describe('the config version 2 parser', () => {
     expect(await match(operator, value, 'pro')).toBe('malformed')
   })
 
+  // From contract 12.0.0 a person filter value has the shape its operator reads, so every reader
+  // compares it as the flags service does. Each filter here would match the person if the parser
+  // read it. A missing operator means exact.
+  it.each([
+    ['a number', { operator: 'exact', value: 7 }],
+    ['a number', { operator: 'is_not', value: 7.5 }],
+    ['a number', { value: 7 }],
+    ['a number', { operator: null, value: 0 }],
+    ['a number in a list', { operator: 'exact', value: ['basic', 7] }],
+    ['a number in a list', { operator: 'icontains_multi', value: ['basic', 1.5] }],
+    ['an object', { operator: 'exact', value: { plan: '7' } }],
+    ['an object in a list', { operator: 'is_not', value: ['basic', { plan: '7' }] }],
+    ['a nested list', { operator: 'exact', value: ['basic', ['7']] }],
+    ['a nested list', { operator: 'icontains_multi', value: [['7']] }],
+    ['null', { operator: 'is_not', value: null }],
+    ['null', { value: null }],
+    ['null in a list', { operator: 'exact', value: ['7', null] }],
+    ['no value', { operator: 'exact' }],
+    ['no value', {}],
+    ['no value', { operator: 'icontains' }],
+    ['no value', { operator: 'gt' }],
+    ['an empty list', { operator: 'exact', value: [] }],
+    ['an empty list', { operator: 'is_not', value: [] }],
+    ['a boolean', { operator: 'icontains', value: true }],
+    ['a boolean', { operator: 'not_regex', value: false }],
+    ['a boolean', { operator: 'semver_gt', value: true }],
+    ['a boolean', { operator: 'is_date_before', value: false }],
+    ['a list', { operator: 'starts_with', value: ['7'] }],
+    ['a string', { operator: 'icontains_multi', value: '7' }],
+    ['a boolean in the list', { operator: 'not_icontains_multi', value: ['basic', true] }],
+    ['a boolean', { operator: 'gt', value: true }],
+    ['a list', { operator: 'gte', value: [5] }],
+    ['an object', { operator: 'lt', value: { value: 9 } }],
+    ['null', { operator: 'lte', value: null }],
+  ])('rejects a filter with %s, %j, so the flag is left to the server', async (_shape, fields) => {
+    const document = filters([targeted([{ key: 'plan', type: 'person', ...fields }])])
+
+    const outcome = await evaluate(document, { plan: '7' })
+
+    expect(outcome).toEqual({ outcome: 'unsupported', kind: 'malformed', field: 'property.value' })
+    expect(localOutcome(asExpectation(outcome))).toMatchObject({ unresolved_reason: 'unsupported_definition' })
+  })
+
+  it.each([
+    [{ operator: 'exact', value: '7' }, true],
+    [{ operator: 'exact', value: true }, false],
+    [{ operator: 'exact', value: ['basic', true, '7'] }, true],
+    [{ operator: 'is_not', value: ['basic'] }, true],
+    [{ value: '7' }, true],
+    [{ operator: null, value: ['7'] }, true],
+    [{ operator: 'icontains', value: '7' }, true],
+    [{ operator: 'regex', value: '^7$' }, true],
+    [{ operator: 'semver_eq', value: '7.0.0' }, true],
+    [{ operator: 'is_date_after', value: '1969-01-01' }, true],
+    [{ operator: 'icontains_multi', value: ['basic', '7'] }, true],
+    [{ operator: 'icontains_multi', value: [] }, false],
+    [{ operator: 'not_icontains_multi', value: [] }, true],
+    [{ operator: 'gt', value: 6 }, true],
+    [{ operator: 'gt', value: '6.5' }, true],
+    [{ operator: 'is_set' }, true],
+    [{ operator: 'is_set', value: 7 }, true],
+    [{ operator: 'is_not_set', value: { plan: '7' } }, false],
+  ])('reads %j, a value its operator reads', async (fields, expected) => {
+    const document = filters([targeted([{ key: 'plan', type: 'person', ...fields }])])
+
+    const outcome = await evaluate(document, { plan: '7' })
+
+    expect(outcome).toMatchObject({
+      outcome: 'evaluated',
+      reason: expected ? 'targeting_match' : 'no_rule_match',
+    })
+  })
+
   it.each([
     ['2025-06-15T12:00:00'],
     ['2025-06-15 12:00:00 UTC'],
@@ -732,12 +804,8 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
     ['icontains_multi', ['x', 'RO'], 'pro', true],
     ['not_icontains_multi', ['x', 'RO'], 'pro', false],
     ['icontains_multi', [], 'pro', false],
-    ['icontains_multi', [1.5, true], 'plan-true', true],
     ['regex', '^nu', null, true],
     ['regex', '', 'anything', true],
-    // Without a filter value nothing matches, also for is_not.
-    ['exact', null, 'pro', false],
-    ['is_not', null, 'pro', false],
   ])('%s %j compares the JSON text of %j', async (operator, filterValue, propertyValue, expected) => {
     expect(await match(operator, filterValue, propertyValue)).toBe(expected)
   })
@@ -758,16 +826,6 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
       expect(await match(operator, filterValue, propertyValue)).toBe(withExplicit)
     }
   )
-
-  it.each([
-    // JavaScript reads the JSON numbers 7 and 7.0 as one number, and the flags service compares
-    // their text, so an integral filter value is left to the server.
-    ['exact', 7, '7'],
-    ['exact', ['a', 7], 'a'],
-    ['icontains_multi', [1, true], 'plan-1'],
-  ])('leaves %s %j, an integral filter value, to the server', async (operator, filterValue, propertyValue) => {
-    expect(await match(operator, filterValue, propertyValue)).toBe('unsupported_definition')
-  })
 
   const FILTER_VALUES: Record<string, unknown> = {
     icontains_multi: ['pro'],
@@ -1167,7 +1225,7 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
       [-0, '0'],
     ]
     for (const [value, text] of cases) {
-      expect(v2.jsonText(value, 'missing_context')).toBe(text)
+      expect(v2.jsonText(value)).toBe(text)
     }
   })
 })
