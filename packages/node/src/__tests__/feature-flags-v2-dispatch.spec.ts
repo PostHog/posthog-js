@@ -408,13 +408,10 @@ describe('the config version dispatch', () => {
   it.each([false, true])(
     'disables an inactive flag without reading its rules, also when its document is unsupported (%s)',
     async (unsupported) => {
-      const flag = definition(
-        'reading-mode',
-        { ...filters([targeted(true)]), ...(unsupported ? { version: 3 } : {}) },
-        {
-          active: false,
-        }
-      )
+      const rules = unsupported
+        ? [targeted(true), { ...targeted(true, [], SECOND_RULE), rule_type: 'scheduled' }]
+        : [targeted(true)]
+      const flag = definition('reading-mode', filters(rules), { active: false })
       const { client, events, remoteCalls } = setUp({ definitions: definitionsBody([flag]) })
 
       expect(await client.getFeatureFlag('reading-mode', DISTINCT_ID)).toBe(false)
@@ -608,6 +605,73 @@ describe('a flag the evaluator cannot decide', () => {
       expect.stringContaining('future-format'),
     ])
     expect(warnings.join('\n')).not.toContain('reading-mode')
+  })
+})
+
+// Another config version can give `active` a meaning this release does not know, so an inactive
+// flag of one is unsupported. An inactive config version 2 flag is disabled whatever its document
+// holds.
+const UNKNOWN_VERSIONS: [string, unknown][] = [
+  ['3', 3],
+  ['"2"', '2'],
+  ['null', null],
+  ['true', true],
+  ['0', 0],
+]
+
+const inactiveOfVersion = (version: unknown): PostHogFeatureFlag =>
+  definition('future-format', { ...filters([targeted(true)]), version }, { active: false })
+
+describe('an inactive flag of an unknown config version', () => {
+  it.each(UNKNOWN_VERSIONS)('is unresolved when evaluating only locally (version %s)', async (_name, version) => {
+    const flag = inactiveOfVersion(version)
+    const { client, events, remoteCalls } = setUp({ definitions: definitionsBody([flag]) })
+    const options = { onlyEvaluateLocally: true }
+
+    expect(await client.getFeatureFlag(flag.key, DISTINCT_ID, options)).toBeUndefined()
+    expect(await client.getFeatureFlagResult(flag.key, DISTINCT_ID, options)).toBeUndefined()
+    expect(await client.getAllFlags(DISTINCT_ID, options)).toEqual({})
+    const snapshot = await client.evaluateFlags(DISTINCT_ID, options)
+    expect(snapshot.unresolvedFlags).toEqual({ [flag.key]: 'unsupported_definition' })
+    expect(snapshot.getFlag(flag.key)).toBeUndefined()
+    await client.shutdown()
+
+    expect(remoteCalls()).toBe(0)
+    for (const called of named(events, FLAG_CALLED, flag.key)) {
+      expect(attribution(called.properties)).toEqual({})
+    }
+  })
+
+  it.each(UNKNOWN_VERSIONS)('falls back to a remote request (version %s)', async (_name, version) => {
+    const flag = inactiveOfVersion(version)
+    const remote = remoteResponse({ [flag.key]: { value: 'from-remote', reason: { code: 'targeting_match' } } })
+    const { client, events, remoteCalls } = setUp({ definitions: definitionsBody([flag]), remote })
+
+    expect(await client.getFeatureFlag(flag.key, DISTINCT_ID)).toBe('from-remote')
+    expect((await client.evaluateFlags(DISTINCT_ID)).getFlag(flag.key)).toBe('from-remote')
+    await client.shutdown()
+
+    expect(remoteCalls()).toBe(2)
+    for (const called of named(events, FLAG_CALLED, flag.key)) {
+      expect(called.properties.locally_evaluated).toBe(false)
+    }
+  })
+
+  it('is named in the load warning, unlike an inactive config version 2 flag', async () => {
+    const retired = definition(
+      'retired-format',
+      filters([targeted(true), { ...targeted(true, [], SECOND_RULE), rule_type: 'scheduled' }]),
+      { active: false }
+    )
+    const { client } = setUp({ definitions: definitionsBody([inactiveOfVersion(3), retired, BOOLEAN]) })
+
+    await client.getFeatureFlag('reading-mode', DISTINCT_ID)
+
+    const warnings = vi.mocked(console.warn).mock.calls.map(([message]) => String(message))
+    expect(warnings.filter((message) => message.includes('unsupported_definition'))).toEqual([
+      expect.stringContaining('future-format'),
+    ])
+    expect(warnings.join('\n')).not.toContain('retired-format')
   })
 })
 
