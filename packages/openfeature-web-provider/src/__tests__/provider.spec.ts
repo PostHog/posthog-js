@@ -277,6 +277,19 @@ describe('PostHogWebProvider', () => {
       await OpenFeature.close()
     })
 
+    it('reloads flags when an array context attribute becomes a record with the same keys', async () => {
+      const { client, reloadFeatureFlags, setPersonPropertiesForFlags } = makeClient(undefined)
+      await OpenFeature.setProviderAndWait(new PostHogWebProvider(client))
+      await OpenFeature.setContext({ segments: ['beta'] })
+      reloadFeatureFlags.mockClear()
+      setPersonPropertiesForFlags.mockClear()
+
+      await OpenFeature.setContext({ segments: { 0: 'beta' } })
+
+      expect(setPersonPropertiesForFlags).toHaveBeenCalledWith({ segments: { 0: 'beta' } }, false)
+      expect(reloadFeatureFlags).toHaveBeenCalledTimes(1)
+    })
+
     it('resolves values synchronously through the real client', async () => {
       const { client } = makeClient({ key: 'flag', enabled: true, variant: 'control', payload: { a: 1 } })
       await OpenFeature.setProviderAndWait(new PostHogWebProvider(client))
