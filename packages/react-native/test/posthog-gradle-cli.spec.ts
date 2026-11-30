@@ -150,9 +150,10 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
     expect(lines[0]).toMatch(/^error=hog at .* reports version 0\.3\.0, .*Run `hog upgrade`\.$/)
   })
 
-  it('keeps using posthog-cli when hog is not installed', () => {
+  it('keeps using posthog-cli when hog is not installed, and says posthog-cli is deprecated', () => {
     const lines = resolveCli({ posthogCli: POSTHOG_CLI })
 
-    expect(lines).toEqual(['kind=posthog-cli'])
+    expect(lines[0]).toBe('kind=posthog-cli')
+    expect(lines.slice(1)).toEqual([expect.stringMatching(/^warning=\[PostHog\] posthog-cli is deprecated, .*npm install --save-dev hog/)])
   })
 })

@@ -549,10 +549,18 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
   const HOG_TOO_OLD = hogStub('0.3.0')
   const HOG_WITHOUT_VERSION = hogStub('unknown')
 
-  it('runs hog 1.0.0 or later instead of posthog-cli', () => {
-    const { status, invocations } = runWrapper([], {}, undefined, CLI_NEW_ENOUGH, HOG_NEW_ENOUGH)
+  it('says posthog-cli is deprecated when it uploads without hog', () => {
+    const { status, output } = runWrapper([], {}, undefined, CLI_NEW_ENOUGH)
 
     expect(status).toBe(0)
+    expect(output).toContain('warning: posthog-cli is deprecated, and hog replaces it.')
+  })
+
+  it('runs hog 1.0.0 or later instead of posthog-cli', () => {
+    const { status, invocations, output } = runWrapper([], {}, undefined, CLI_NEW_ENOUGH, HOG_NEW_ENOUGH)
+
+    expect(status).toBe(0)
+    expect(output).not.toContain('posthog-cli is deprecated')
     expect(invocations).toHaveLength(2)
     expect(invocations[0]).toMatch(/^hog error-tracking clone \S+ \S+ .*--release-mode event -o text/)
     expect(invocations[1]).toMatch(/^hog error-tracking upload \S+ --kind hermes .*--release-mode event -o text/)

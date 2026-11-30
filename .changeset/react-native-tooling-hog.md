@@ -2,4 +2,4 @@
 'posthog-react-native': minor
 ---
 
-The iOS and Android Hermes source map uploads use hog, PostHog's new CLI, when it is installed, and keep using posthog-cli otherwise
+The iOS and Android Hermes source map uploads use hog, PostHog's new CLI, when it is installed, and keep using posthog-cli otherwise, with a warning that posthog-cli is deprecated
