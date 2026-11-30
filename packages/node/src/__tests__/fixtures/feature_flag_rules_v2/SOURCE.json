@@ -1,10 +1,10 @@
 {
   "description": "Copied unchanged from the released feature flag rules v2 contract in PostHog/posthog-sdk-test-harness. Do not edit these files; copy a newer release instead.",
   "repository": "https://github.com/PostHog/posthog-sdk-test-harness",
-  "release": "1.30.0",
-  "revision": "6414114501396d96aadf2412fdd8054a03076782",
+  "release": "1.38.0",
+  "revision": "9637117c6977265fdc3ea62bdd7c80cae7c044ca",
   "contract_directory": "contracts/feature_flag_rules_v2",
-  "contract_version": "10.0.0",
+  "contract_version": "11.0.0",
   "files": {
     "readers.json": {
       "source_path": "fixtures/wire/readers.json",
@@ -28,7 +28,7 @@
     },
     "feature_flag_called_context.schema.json": {
       "source_path": "schemas/feature_flag_called_context.schema.json",
-      "sha256": "8a475f5ab56ba4dba76501c4a4e23f26b62c2c2f8037f23d21d0ea7650bd2cf8"
+      "sha256": "490b2e3226c52ab11b0415804ac00b46496037428321f0a0d47b6ee6088e3b0e"
     }
   }
 }
