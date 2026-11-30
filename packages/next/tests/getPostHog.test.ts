@@ -403,6 +403,7 @@ describe('createPostHog().getPostHog', () => {
 
             const client = await createPostHog({ projectToken: 'phc_test123' }).getPostHog()
             expect(client).toBeDefined()
+            expect((client as any).optedOut).toBe(true)
             client.capture({ distinctId: 'user_abc', event: 'test_event' })
             expect(await client.getFeatureFlag('flag-a')).toBeUndefined()
             expect(await client.getAllFlags()).toEqual({})
@@ -415,12 +416,72 @@ describe('createPostHog().getPostHog', () => {
             expect(span.traceparent()).toBeNull()
             expect(span.tracestate()).toBeNull()
             expect(span.recordException(new Error('ignored'))).toBe(span)
+            expect(client.getActiveSpan()).toBeNull()
             expect(client.getContext()).toBeUndefined()
             expect(mockCapture).not.toHaveBeenCalled()
             expect(mockGetFeatureFlag).not.toHaveBeenCalled()
             expect(mockGetAllFlags).not.toHaveBeenCalled()
             expect(mockGetAllFlagsAndPayloads).not.toHaveBeenCalled()
             expect(mockWithContext).not.toHaveBeenCalled()
+        })
+
+        it('preserves inbound traceparent/tracestate pass-through on opted-out proxies without recording', async () => {
+            const { createOptedOutPostHogProxy } = await import('../src/server/getPostHog')
+            const singletonStartSpan = vi.fn()
+            const singletonWithSpan = vi.fn()
+            const singletonOn = vi.fn()
+            const singletonSetPersistedProperty = vi.fn()
+            const optedOut = createOptedOutPostHogProxy({
+                startSpan: singletonStartSpan,
+                withSpan: singletonWithSpan,
+                on: singletonOn,
+                setPersistedProperty: singletonSetPersistedProperty,
+            } as any)
+
+            expect((optedOut as any).optedOut).toBe(true)
+            const unsubscribe = (optedOut as any).on('capture', vi.fn())
+            expect(typeof unsubscribe).toBe('function')
+            expect(() => unsubscribe()).not.toThrow()
+            ;(optedOut as any).setPersistedProperty('leaked', 'value')
+            expect(singletonOn).not.toHaveBeenCalled()
+            expect(singletonSetPersistedProperty).not.toHaveBeenCalled()
+
+            const inbound = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01'
+            const started = optedOut.startSpan('proxied', { parent: inbound, tracestate: 'vendor=abc' })
+            expect(started.traceparent()).toBe(inbound)
+            expect(started.tracestate()).toBe('vendor=abc')
+            started.end()
+
+            const noParent = optedOut.startSpan('no-parent')
+            expect(noParent.traceparent()).toBeNull()
+            expect(noParent.tracestate()).toBeNull()
+
+            let seenActiveInside: ReturnType<typeof optedOut.getActiveSpan> = null
+            const result = await optedOut.withSpan(
+                'outer',
+                { parent: inbound, tracestate: 'vendor=abc' },
+                async (outerSpan) => {
+                    await Promise.resolve()
+                    seenActiveInside = optedOut.getActiveSpan()
+                    expect(seenActiveInside).toBe(outerSpan)
+                    expect(seenActiveInside?.traceparent()).toBe(inbound)
+                    expect(seenActiveInside?.tracestate()).toBe('vendor=abc')
+                    return optedOut.withSpan('inner', async (innerSpan) => {
+                        await Promise.resolve()
+                        return innerSpan.traceparent()
+                    })
+                }
+            )
+            expect(result).toBe(inbound)
+            expect(optedOut.getActiveSpan()).toBeNull()
+
+            const noParentActive = optedOut.withSpan('unparented', (span) => ({
+                traceparent: span.traceparent(),
+                active: optedOut.getActiveSpan(),
+            }))
+            expect(noParentActive).toEqual({ traceparent: null, active: null })
+            expect(singletonStartSpan).not.toHaveBeenCalled()
+            expect(singletonWithSpan).not.toHaveBeenCalled()
         })
 
         it('respects consent config such as opt_out_capturing_by_default', async () => {
@@ -457,6 +518,22 @@ describe('createPostHog().getPostHog', () => {
     describe('request-scoped proxy isolation', () => {
         it('ignores singleton mutator methods on request-scoped clients', async () => {
             const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+            const mockOn = vi.fn()
+            const mockSetPersistedProperty = vi.fn()
+            mockGetOrCreateNodeClient.mockImplementationOnce(() => ({
+                capture: mockCapture,
+                identify: mockIdentify,
+                isFeatureEnabled: mockIsFeatureEnabled,
+                getFeatureFlag: mockGetFeatureFlag,
+                getFeatureFlagPayload: mockGetFeatureFlagPayload,
+                getAllFlags: mockGetAllFlags,
+                getAllFlagsAndPayloads: mockGetAllFlagsAndPayloads,
+                shutdown: mockShutdown,
+                enterContext: mockEnterContext,
+                withContext: mockWithContext,
+                on: mockOn,
+                setPersistedProperty: mockSetPersistedProperty,
+            }))
             const cookieStore = createMockCookies({
                 ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'user_abc' }),
             })
@@ -468,16 +545,21 @@ describe('createPostHog().getPostHog', () => {
                 await expect((client as any).optOut()).resolves.toBeUndefined()
                 await expect((client as any).register({ leaked: true })).resolves.toBeUndefined()
                 client.overrideFeatureFlags(['flag-a'])
+                ;(client as any).setPersistedProperty('leaked', 'value')
+                const unsubscribe = (client as any).on('capture', vi.fn())
+                expect(typeof unsubscribe).toBe('function')
+                expect(() => unsubscribe()).not.toThrow()
 
                 expect(mockShutdown).not.toHaveBeenCalled()
-                expect(warnSpy).toHaveBeenCalledTimes(4)
+                expect(mockOn).not.toHaveBeenCalled()
+                expect(mockSetPersistedProperty).not.toHaveBeenCalled()
+                expect(warnSpy).toHaveBeenCalledTimes(6)
             } finally {
                 warnSpy.mockRestore()
             }
         })
 
-        it('preserves explicit multi-level nested withContext overrides instead of clobbering them', async () => {
-            const { withRequestContext } = await import('../src/server/getPostHog')
+        function createFakeContextTarget() {
             const contextStack: Array<Record<string, any>> = []
             const observed: Array<Record<string, any> | undefined> = []
 
@@ -502,6 +584,13 @@ describe('createPostHog().getPostHog', () => {
                 },
             } as any
 
+            return { target, observed }
+        }
+
+        it('preserves explicit multi-level nested withContext overrides instead of clobbering them', async () => {
+            const { withRequestContext } = await import('../src/server/getPostHog')
+            const { target, observed } = createFakeContextTarget()
+
             const scoped = withRequestContext(target, {
                 distinctId: 'cookie-user',
                 sessionId: 'req-session',
@@ -519,6 +608,56 @@ describe('createPostHog().getPostHog', () => {
                     distinctId: 'override-user',
                     sessionId: 'req-session',
                     properties: { $session_id: 'req-session', source: 'request', role: 'admin', step: 2 },
+                },
+            ])
+        })
+
+        it('still applies request contextData inside an unrelated outer target.withContext()', async () => {
+            const { withRequestContext } = await import('../src/server/getPostHog')
+            const { target, observed } = createFakeContextTarget()
+
+            const scoped = withRequestContext(target, {
+                distinctId: 'cookie-user',
+                sessionId: 'req-session',
+                properties: { $session_id: 'req-session' },
+            })
+
+            target.withContext({ properties: { request_id: 'req-123' } }, () => {
+                scoped.capture({ event: 'inner_event' })
+            })
+
+            expect(observed).toEqual([
+                {
+                    distinctId: 'cookie-user',
+                    sessionId: 'req-session',
+                    properties: { request_id: 'req-123', $session_id: 'req-session' },
+                },
+            ])
+        })
+
+        it('preserves fresh context without re-applying request contextData', async () => {
+            const { withRequestContext } = await import('../src/server/getPostHog')
+            const { target, observed } = createFakeContextTarget()
+
+            const scoped = withRequestContext(target, {
+                distinctId: 'cookie-user',
+                sessionId: 'req-session',
+                properties: { $session_id: 'req-session', source: 'request' },
+            })
+
+            scoped.withContext(
+                { distinctId: 'fresh' },
+                () => {
+                    scoped.capture({ event: 'fresh_event' })
+                },
+                { fresh: true }
+            )
+
+            expect(observed).toEqual([
+                {
+                    distinctId: 'fresh',
+                    sessionId: undefined,
+                    properties: {},
                 },
             ])
         })

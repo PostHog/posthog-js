@@ -51,13 +51,19 @@ export function readTracingHeaders(
             return sanitizeHeaderValue((headers as { get(name: string): string | null }).get(name))
         }
         const record = headers as Record<string, string | string[] | undefined>
-        if (name in record) {
-            return sanitizeHeaderValue(record[name])
+        if (Object.prototype.hasOwnProperty.call(record, name)) {
+            const sanitized = sanitizeHeaderValue(record[name])
+            if (sanitized) {
+                return sanitized
+            }
         }
         const lowerName = name.toLowerCase()
         for (const [key, value] of Object.entries(record)) {
             if (key.toLowerCase() === lowerName) {
-                return sanitizeHeaderValue(value)
+                const sanitized = sanitizeHeaderValue(value)
+                if (sanitized) {
+                    return sanitized
+                }
             }
         }
         return undefined

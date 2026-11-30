@@ -1,4 +1,5 @@
-import { inertSpan, isFunction, isUndefined } from '@posthog/core'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { inertSpan, isFunction, isNull, type Span, type StartSpanOptions } from '@posthog/core'
 import { FeatureFlagEvaluations, type PostHog, type PostHogOptions, type IPostHog } from 'posthog-node'
 import { cookies, headers } from 'next/headers.js'
 import { getOrCreateNodeClient } from './clientCache.node.js'
@@ -7,7 +8,7 @@ import { resolveProjectToken, resolveHostOrDefault } from '../shared/config.js'
 import { readTracingHeaders, buildContextData } from '../shared/tracing-headers.js'
 import { resolveServerDistinctId, type PostHogDistinctIdResolver } from '../shared/identity.js'
 
-const SYNC_SINGLETON_MUTATORS = new Set<string | symbol>(['overrideFeatureFlags', 'debug'])
+const SYNC_SINGLETON_MUTATORS = new Set<string | symbol>(['overrideFeatureFlags', 'debug', 'setPersistedProperty'])
 
 const ASYNC_SINGLETON_MUTATORS = new Set<string | symbol>([
     'register',
@@ -83,13 +84,71 @@ function createEmptyFlagEvaluations(): FeatureFlagEvaluations {
     })
 }
 
+const activeProxyScopes = new AsyncLocalStorage<ReadonlySet<symbol>>()
+
+function interceptSingletonMutator(prop: string | symbol): ((...args: unknown[]) => unknown) | undefined {
+    if (SYNC_SINGLETON_MUTATORS.has(prop)) {
+        return () => {
+            // oxlint-disable-next-line no-console
+            console.warn(
+                `[PostHog Next.js] "${String(prop)}()" is ignored on a request-scoped client because it would mutate the shared PostHog singleton across requests.`
+            )
+            return undefined
+        }
+    }
+    if (ASYNC_SINGLETON_MUTATORS.has(prop)) {
+        return async () => {
+            // oxlint-disable-next-line no-console
+            console.warn(
+                `[PostHog Next.js] "${String(prop)}()" is ignored on a request-scoped client because it would mutate the shared PostHog singleton across requests.`
+            )
+            return undefined
+        }
+    }
+    if (prop === 'on') {
+        return () => {
+            // oxlint-disable-next-line no-console
+            console.warn(
+                '[PostHog Next.js] "on()" is ignored on a request-scoped client because it would mutate the shared PostHog singleton across requests.'
+            )
+            return () => {}
+        }
+    }
+    return undefined
+}
+
+/**
+ * Wraps the shared client in a Proxy that blocks mutators capable of affecting
+ * other requests, without altering the active AsyncLocalStorage context.
+ */
+export function guardSingletonMutators(client: IPostHog): IPostHog {
+    return new Proxy(client, {
+        get(target, prop) {
+            const mutator = interceptSingletonMutator(prop)
+            if (mutator) {
+                return mutator
+            }
+            const value = Reflect.get(target, prop, target)
+            return isFunction(value) ? value.bind(target) : value
+        },
+    }) as IPostHog
+}
+
 /**
  * Returns a request-scoped opted-out `IPostHog` wrapper that drops captures,
  * skips flag evaluation, and never mutates the shared singleton client.
  */
 export function createOptedOutPostHogProxy(client: IPostHog): IPostHog {
+    const activePassThrough = new AsyncLocalStorage<Span | undefined>()
+
     return new Proxy(client, {
         get(target, prop) {
+            if (prop === 'optedOut') {
+                return true
+            }
+            if (prop === 'on') {
+                return () => () => {}
+            }
             if (OPTED_OUT_SYNC_NOOPS.has(prop)) {
                 return () => undefined
             }
@@ -112,22 +171,28 @@ export function createOptedOutPostHogProxy(client: IPostHog): IPostHog {
                 return <T>(_data: unknown, fn: () => T) => fn()
             }
             if (prop === 'startSpan') {
-                return () => inertSpan()
+                return (_name: string, options?: StartSpanOptions) => inertSpan(options, activePassThrough.getStore())
             }
             if (prop === 'withSpan') {
                 return <T>(
                     _name: string,
-                    optionsOrFn: unknown,
-                    maybeFn?: (span: ReturnType<typeof inertSpan>) => T
+                    optionsOrFn: StartSpanOptions | ((span: Span) => T),
+                    maybeFn?: (span: Span) => T
                 ) => {
-                    const fn = (isFunction(optionsOrFn) ? optionsOrFn : maybeFn) as
-                        | ((span: ReturnType<typeof inertSpan>) => T)
-                        | undefined
-                    return fn ? fn(inertSpan()) : undefined
+                    const options = isFunction(optionsOrFn) ? undefined : optionsOrFn
+                    const fn = (isFunction(optionsOrFn) ? optionsOrFn : maybeFn) as ((span: Span) => T) | undefined
+                    if (!fn) {
+                        return undefined
+                    }
+                    const span = inertSpan(options, activePassThrough.getStore())
+                    if (!isNull(span.traceparent())) {
+                        return activePassThrough.run(span, () => fn(span))
+                    }
+                    return fn(span)
                 }
             }
             if (prop === 'getActiveSpan') {
-                return () => null
+                return () => activePassThrough.getStore() ?? null
             }
             if (prop === 'logger') {
                 return INERT_LOGGER
@@ -154,32 +219,26 @@ export function createOptedOutPostHogProxy(client: IPostHog): IPostHog {
  * across the await boundary of this async function.
  */
 export function withRequestContext(client: IPostHog, contextData: Parameters<IPostHog['withContext']>[0]): IPostHog {
+    const scopeId = Symbol('posthog-next-request-scope')
+    const isInsideOwnScope = () => activeProxyScopes.getStore()?.has(scopeId) === true
+    const enterOwnScope = <T>(fn: () => T): T => {
+        const next = new Set(activeProxyScopes.getStore())
+        next.add(scopeId)
+        return activeProxyScopes.run(next, fn)
+    }
+
     const runWithRequestContext = <T>(target: IPostHog, fn: () => T): T => {
-        if (isFunction(target.getContext) && !isUndefined(target.getContext())) {
+        if (isInsideOwnScope()) {
             return fn()
         }
-        return target.withContext(contextData, fn)
+        return enterOwnScope(() => target.withContext(contextData, fn))
     }
 
     return new Proxy(client, {
         get(target, prop) {
-            if (SYNC_SINGLETON_MUTATORS.has(prop)) {
-                return () => {
-                    // oxlint-disable-next-line no-console
-                    console.warn(
-                        `[PostHog Next.js] "${String(prop)}()" is ignored on a request-scoped client because it would mutate the shared PostHog singleton across requests.`
-                    )
-                    return undefined
-                }
-            }
-            if (ASYNC_SINGLETON_MUTATORS.has(prop)) {
-                return async () => {
-                    // oxlint-disable-next-line no-console
-                    console.warn(
-                        `[PostHog Next.js] "${String(prop)}()" is ignored on a request-scoped client because it would mutate the shared PostHog singleton across requests.`
-                    )
-                    return undefined
-                }
+            const mutator = interceptSingletonMutator(prop)
+            if (mutator) {
+                return mutator
             }
             if (prop === 'withContext') {
                 return <T>(
@@ -187,13 +246,12 @@ export function withRequestContext(client: IPostHog, contextData: Parameters<IPo
                     fn: () => T,
                     options?: Parameters<IPostHog['withContext']>[2]
                 ) => {
-                    if (
-                        options?.fresh === true ||
-                        (isFunction(target.getContext) && !isUndefined(target.getContext()))
-                    ) {
-                        return target.withContext(innerData, fn, options)
+                    if (options?.fresh === true || isInsideOwnScope()) {
+                        return enterOwnScope(() => target.withContext(innerData, fn, options))
                     }
-                    return target.withContext(contextData, () => target.withContext(innerData, fn, options))
+                    return enterOwnScope(() =>
+                        target.withContext(contextData, () => target.withContext(innerData, fn, options))
+                    )
                 }
             }
             if (prop === 'logger') {

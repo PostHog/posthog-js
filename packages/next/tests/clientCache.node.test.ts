@@ -54,4 +54,30 @@ describe('clientCache.node cache sharing', () => {
             expect(client).toBe(clients[0])
         }
     })
+
+    it('evicts a rejected pending promise so subsequent callers can retry and succeed', async () => {
+        const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
+        const initError = new Error('constructor failed')
+        mockPostHogConstructor.mockImplementationOnce(() => {
+            throw initError
+        })
+
+        const results = await Promise.allSettled([
+            getOrCreateNodeClient('phc_retry_key', { host: 'https://retry.test.com' }),
+            getOrCreateNodeClient('phc_retry_key', { host: 'https://retry.test.com' }),
+        ])
+
+        expect(results).toEqual([
+            { status: 'rejected', reason: initError },
+            { status: 'rejected', reason: initError },
+        ])
+        expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
+
+        const recovered = { id: 'recovered' }
+        mockPostHogConstructor.mockImplementationOnce(() => recovered)
+
+        const client = await getOrCreateNodeClient('phc_retry_key', { host: 'https://retry.test.com' })
+        expect(client).toBe(recovered)
+        expect(mockPostHogConstructor).toHaveBeenCalledTimes(2)
+    })
 })

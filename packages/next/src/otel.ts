@@ -1,7 +1,12 @@
 import type { IPostHog } from 'posthog-node'
 import { PostHogContextSpanProcessor, enrichCurrentSpan } from 'posthog-node/otel'
 import type { CreatePostHogConfig } from './server/createPostHog.js'
-import { createOptedOutPostHogProxy, getConfiguredPostHogClient, resolvePostHogRequest } from './server/getPostHog.js'
+import {
+    createOptedOutPostHogProxy,
+    getConfiguredPostHogClient,
+    guardSingletonMutators,
+    resolvePostHogRequest,
+} from './server/getPostHog.js'
 import { getProjectTokenOption } from './shared/config.js'
 
 export interface PostHogSpanContext {
@@ -39,7 +44,7 @@ export function createPostHogSpanContext(config: CreatePostHogConfig = {}): Post
                     if (contextData) {
                         enrichCurrentSpan(client)
                     }
-                    return await work(optedOut ? createOptedOutPostHogProxy(client) : client)
+                    return await work(optedOut ? createOptedOutPostHogProxy(client) : guardSingletonMutators(client))
                 },
                 { fresh: true }
             )

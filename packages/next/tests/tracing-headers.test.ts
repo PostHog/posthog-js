@@ -106,5 +106,20 @@ describe('readTracingHeaders', () => {
                 windowId: undefined,
             })
         })
+
+        it('falls through to another casing when an exact-case key is undefined or empty', () => {
+            const headers: Record<string, string | string[] | undefined> = {
+                'x-posthog-distinct-id': undefined,
+                'X-PostHog-Distinct-Id': 'user-123',
+                'x-posthog-session-id': '   ',
+                'X-PostHog-Session-Id': 'session-456',
+            }
+
+            expect(readTracingHeaders(headers)).toEqual({
+                distinctId: 'user-123',
+                sessionId: 'session-456',
+                windowId: undefined,
+            })
+        })
     })
 })
