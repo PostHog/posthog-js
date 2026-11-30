@@ -771,6 +771,17 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
     expect(notHashed).toMatchObject({ outcome: 'evaluated' })
   })
 
+  it('cannot hash an identifier with a lone surrogate past the 200-character truncation', async () => {
+    const rollout = filters([experiment({ rollout_percentage: 50 })])
+    const before = await evaluate(rollout, {}, { identifier: 'a'.repeat(199) + '\ud800' })
+    const after = await evaluate(rollout, {}, { identifier: 'a'.repeat(200) + '\ud800' })
+    const notHashed = await evaluate(filters([targeted()]), {}, { identifier: 'a'.repeat(200) + '\ud800' })
+
+    expect(before).toMatchObject({ outcome: 'inconclusive', reason: 'missing_context' })
+    expect(after).toMatchObject({ outcome: 'inconclusive', reason: 'missing_context' })
+    expect(notHashed).toMatchObject({ outcome: 'evaluated' })
+  })
+
   it('returns an object value as configured', async () => {
     const layout = { columns: 2, panels: [{ id: 'a', ratio: 0.5 }], title: null }
     const document = filters([targeted([], { value: layout })], { return_type: 'object', default_value: null })

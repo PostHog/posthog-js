@@ -724,7 +724,7 @@ export async function evaluateConfigV2WithHash(
     // Every relative date of one evaluation counts back from the same time.
     context = { ...context, now: new Date() }
   }
-  const draws = new Draws(truncateIdentifier(context.identifier), draw)
+  const draws = new Draws(context.identifier, draw)
   try {
     for (let index = 0; index < config.rules.length; index++) {
       const rule = config.rules[index]
@@ -804,10 +804,6 @@ export async function hash01(prefix: string, identifier: string, salt: string): 
 }
 
 function drawHash(use: HashUse, seed: string, subject: string): Promise<number> {
-  if (!isText(subject)) {
-    // UTF-8 has no encoding for a lone surrogate, so the flags service never hashes one.
-    throw unusableContext('The identifier is not valid Unicode, so it cannot be hashed')
-  }
   if (use === 'holdout') {
     // No ".": the seed is the whole prefix.
     return hash01(seed, subject, '')
@@ -847,14 +843,23 @@ function codePointLength(value: string): number {
   return length
 }
 
-/** The hashes one evaluation draws for its subject. */
+/** The hashes one evaluation draws for its identifier. The subject of a hash is the truncated identifier. */
 class Draws {
+  private readonly subject: string
+
   constructor(
-    private readonly subject: string,
+    private readonly identifier: string,
     private readonly drawHash: ConfigV2Draw
-  ) {}
+  ) {
+    this.subject = truncateIdentifier(identifier)
+  }
 
   draw(use: HashUse, seed: string): number | Promise<number> {
+    // UTF-8 has no encoding for a lone surrogate, so the flags service rejects a request whose
+    // identifier has one anywhere, before it truncates the identifier, and never hashes it.
+    if (!isText(this.identifier)) {
+      throw unusableContext('The identifier is not valid Unicode, so it cannot be hashed')
+    }
     return this.drawHash(use, seed, this.subject)
   }
 
