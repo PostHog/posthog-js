@@ -47,7 +47,11 @@ class MockNextRequest {
     constructor(
         url: string,
         cookies: Record<string, string> = {},
-        options: { headers?: Record<string, string>; method?: string; rawPathname?: string } = {}
+        options: {
+            headers?: Record<string, string>
+            method?: string
+            rawPathname?: string
+        } = {}
     ) {
         this.url = url
         this.method = options.method ?? 'GET'
@@ -80,13 +84,14 @@ vi.mock('next/server.js', () => ({
 
         body: unknown
         status: number
-        headers = new Map()
+        headers: Headers
         cookies = { set: vi.fn() }
 
-        constructor(body?: unknown, init?: { status?: number }) {
+        constructor(body?: unknown, init?: { status?: number; headers?: HeadersInit }) {
             mockNextResponseConstructor(body, init)
             this.body = body
             this.status = init?.status ?? 200
+            this.headers = new Headers(init?.headers)
         }
     },
 }))
@@ -255,7 +260,10 @@ describe('postHogMiddleware', () => {
         })
 
         it('uses custom cookieMaxAgeSeconds when provided', async () => {
-            const middleware = postHogMiddleware({ projectToken: 'phc_test123', cookieMaxAgeSeconds: 3600 })
+            const middleware = postHogMiddleware({
+                projectToken: 'phc_test123',
+                cookieMaxAgeSeconds: 3600,
+            })
             const req = new MockNextRequest('https://example.com/')
 
             await middleware(req as any)
@@ -392,7 +400,7 @@ describe('postHogMiddleware', () => {
             expect(rewrittenHeaders.get('sec-ch-ua')).toBe('"Chromium"')
         })
 
-        it.each(['Bearer phc_proj123', 'Bearer phs_flag123', 'Bearer phx_personal123'])(
+        it.each(['Bearer phc_proj123', 'bearer phc_proj123', 'Bearer phs_flag123', 'Bearer phx_personal123'])(
             'preserves PostHog authorization header %s',
             async (authHeader) => {
                 const middleware = postHogMiddleware({
@@ -411,6 +419,116 @@ describe('postHogMiddleware', () => {
                 expect(rewrittenHeaders.get('authorization')).toBe(authHeader)
             }
         )
+
+        it('preserves exact legacy non-phc_ projectToken authorization header and rejects other tokens', async () => {
+            const middleware = postHogMiddleware({
+                projectToken: 'legacy_project_token_123',
+                proxy: true,
+            })
+
+            await middleware(
+                new MockNextRequest(
+                    'https://example.com/ingest/i/v1/analytics/events',
+                    {},
+                    {
+                        method: 'POST',
+                        headers: { authorization: 'Bearer legacy_project_token_123' },
+                    }
+                ) as any
+            )
+            expect(mockNextResponseRewrite.mock.calls[0][1].request.headers.get('authorization')).toBe(
+                'Bearer legacy_project_token_123'
+            )
+
+            mockNextResponseRewrite.mockClear()
+            await middleware(
+                new MockNextRequest(
+                    'https://example.com/ingest/i/v1/analytics/events',
+                    {},
+                    { method: 'POST', headers: { authorization: 'Bearer other_token' } }
+                ) as any
+            )
+            expect(mockNextResponseRewrite.mock.calls[0][1].request.headers.get('authorization')).toBeNull()
+        })
+
+        it('preserves x-conversations-token on Conversations widget API requests while stripping cookie', async () => {
+            const middleware = postHogMiddleware({
+                projectToken: 'phc_test123',
+                proxy: true,
+            })
+            const req = new MockNextRequest(
+                'https://example.com/ingest/api/conversations/v1/widget/message',
+                {},
+                {
+                    method: 'POST',
+                    headers: {
+                        cookie: 'session=super-secret-jwt',
+                        'x-conversations-token': 'conv_widget_token_123',
+                        'content-type': 'application/json',
+                    },
+                }
+            )
+
+            await middleware(req as any)
+
+            const rewrittenHeaders: Headers = mockNextResponseRewrite.mock.calls[0][1].request.headers
+            expect(rewrittenHeaders.get('x-conversations-token')).toBe('conv_widget_token_123')
+            expect(rewrittenHeaders.get('cookie')).toBeNull()
+        })
+
+        it('preserves CORS preflight headers on OPTIONS requests while stripping cookie', async () => {
+            const middleware = postHogMiddleware({
+                projectToken: 'phc_test123',
+                proxy: true,
+            })
+            const req = new MockNextRequest(
+                'https://example.com/ingest/i/v1/analytics/events',
+                {},
+                {
+                    method: 'OPTIONS',
+                    headers: {
+                        cookie: 'session=super-secret-jwt',
+                        origin: 'https://app.example.com',
+                        'access-control-request-method': 'POST',
+                        'access-control-request-headers': 'authorization, content-type',
+                    },
+                }
+            )
+
+            await middleware(req as any)
+
+            const rewrittenHeaders: Headers = mockNextResponseRewrite.mock.calls[0][1].request.headers
+            expect(rewrittenHeaders.get('origin')).toBe('https://app.example.com')
+            expect(rewrittenHeaders.get('access-control-request-method')).toBe('POST')
+            expect(rewrittenHeaders.get('access-control-request-headers')).toBe('authorization, content-type')
+            expect(rewrittenHeaders.get('cookie')).toBeNull()
+        })
+
+        it('strips authorization and x-conversations-token on asset requests', async () => {
+            const middleware = postHogMiddleware({
+                projectToken: 'phc_test123',
+                proxy: true,
+            })
+            const req = new MockNextRequest(
+                'https://example.com/ingest/static/recorder.js',
+                {},
+                {
+                    method: 'GET',
+                    headers: {
+                        authorization: 'Bearer phc_test123',
+                        'x-conversations-token': 'conv_widget_token_123',
+                        'user-agent': 'Mozilla/5.0',
+                    },
+                }
+            )
+
+            await middleware(req as any)
+
+            const rewrittenHeaders: Headers = mockNextResponseRewrite.mock.calls[0][1].request.headers
+            expect(rewrittenHeaders.get('authorization')).toBeNull()
+            expect(rewrittenHeaders.get('x-conversations-token')).toBeNull()
+            expect(rewrittenHeaders.get('user-agent')).toBe('Mozilla/5.0')
+        })
 
         it.each([
             [
@@ -442,6 +560,27 @@ describe('postHogMiddleware', () => {
                 '/array/phc_test/config.js',
             ],
             [
+                'app.posthog.com /static/*',
+                'https://app.posthog.com',
+                '/ingest/static/recorder.js',
+                'https://us-assets.i.posthog.com',
+                '/static/recorder.js',
+            ],
+            [
+                'us.posthog.com /static/*',
+                'https://us.posthog.com',
+                '/ingest/static/recorder.js',
+                'https://us-assets.i.posthog.com',
+                '/static/recorder.js',
+            ],
+            [
+                'eu.posthog.com /static/*',
+                'https://eu.posthog.com',
+                '/ingest/static/surveys.js',
+                'https://eu-assets.i.posthog.com',
+                '/static/surveys.js',
+            ],
+            [
                 'self-hosted /static/*',
                 'https://analytics.company.com',
                 '/ingest/static/recorder.js',
@@ -467,7 +606,10 @@ describe('postHogMiddleware', () => {
         it('supports explicit proxy.assetsHost override', async () => {
             const middleware = postHogMiddleware({
                 projectToken: 'phc_test123',
-                proxy: { host: 'https://analytics.company.com', assetsHost: 'https://cdn.company.com' },
+                proxy: {
+                    host: 'https://analytics.company.com',
+                    assetsHost: 'https://cdn.company.com',
+                },
             })
             const req = new MockNextRequest('https://example.com/ingest/static/recorder.js')
 
@@ -477,6 +619,54 @@ describe('postHogMiddleware', () => {
             expect(rewriteUrl.origin).toBe('https://cdn.company.com')
             expect(rewriteUrl.pathname).toBe('/static/recorder.js')
         })
+
+        it.each(['/ingest', 'ftp://us.i.posthog.com', 'https://user:pass@us.i.posthog.com'])(
+            'warns and returns 400 when explicit proxy.host is invalid (%s)',
+            async (invalidHost) => {
+                const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+
+                try {
+                    const middleware = postHogMiddleware({
+                        projectToken: 'phc_test123',
+                        proxy: { host: invalidHost },
+                    })
+
+                    const response = await middleware(new MockNextRequest('https://example.com/ingest/e/') as any)
+
+                    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Invalid proxy.host'))
+                    expect(response.status).toBe(400)
+                    expect(mockNextResponseRewrite).not.toHaveBeenCalled()
+                } finally {
+                    warnSpy.mockRestore()
+                }
+            }
+        )
+
+        it.each(['/cdn', 'ftp://cdn.company.com', 'https://user:pass@cdn.company.com'])(
+            'warns and falls back to derived assets host when explicit proxy.assetsHost is invalid (%s)',
+            async (invalidAssetsHost) => {
+                const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+
+                try {
+                    const middleware = postHogMiddleware({
+                        projectToken: 'phc_test123',
+                        proxy: {
+                            host: 'https://eu.i.posthog.com',
+                            assetsHost: invalidAssetsHost,
+                        },
+                    })
+
+                    await middleware(new MockNextRequest('https://example.com/ingest/static/recorder.js') as any)
+
+                    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Invalid proxy.assetsHost'))
+                    const rewriteUrl: URL = mockNextResponseRewrite.mock.calls[0][0]
+                    expect(rewriteUrl.origin).toBe('https://eu-assets.i.posthog.com')
+                    expect(rewriteUrl.pathname).toBe('/static/recorder.js')
+                } finally {
+                    warnSpy.mockRestore()
+                }
+            }
+        )
 
         it('does not route /static/../e/ to the assets host', async () => {
             const middleware = postHogMiddleware({
@@ -508,6 +698,23 @@ describe('postHogMiddleware', () => {
                 const response = await middleware(req as any)
 
                 expect(response.status).toBe(400)
+                expect(mockNextResponseRewrite).not.toHaveBeenCalled()
+            }
+        )
+
+        it.each(['/ingest/..%2fadmin', '/ingest/%2e%2e%2fadmin', '/ingest/..%5cadmin', '/ingest/static/..%2fe/'])(
+            'returns 400 for percent-encoded path separator %s',
+            async (rawPathname) => {
+                const middleware = postHogMiddleware({
+                    projectToken: 'phc_test123',
+                    proxy: true,
+                })
+                const req = new MockNextRequest(`https://example.com${rawPathname}`, {}, { rawPathname })
+
+                const response = await middleware(req as any)
+
+                expect(response.status).toBe(400)
+                expect(mockNextResponseConstructor).toHaveBeenCalledWith('Invalid rewrite destination', { status: 400 })
                 expect(mockNextResponseRewrite).not.toHaveBeenCalled()
             }
         )
@@ -558,6 +765,7 @@ describe('postHogMiddleware', () => {
             const response = await middleware(req as any)
 
             expect(response.status).toBe(405)
+            expect(response.headers.get('allow')).toBe('GET, POST, OPTIONS, HEAD')
             expect(mockNextResponseRewrite).not.toHaveBeenCalled()
         })
 
@@ -670,7 +878,7 @@ describe('postHogMiddleware', () => {
             expect(rewriteUrl.pathname).toBe('/e/')
         })
 
-        it.each(['', '   ', '///'])(
+        it.each(['', '   ', '/', '///'])(
             'falls back to /ingest instead of proxying the whole site when pathPrefix is %j',
             async (pathPrefix) => {
                 const middleware = postHogMiddleware({
@@ -786,7 +994,10 @@ describe('postHogMiddleware', () => {
         it('deletes existing identity cookie when opted out', async () => {
             const middleware = postHogMiddleware({ projectToken: 'phc_test123' })
             const req = new MockNextRequest('https://example.com/', {
-                [COOKIE_NAME]: JSON.stringify({ distinct_id: 'user_123', $device_id: 'device_abc' }),
+                [COOKIE_NAME]: JSON.stringify({
+                    distinct_id: 'user_123',
+                    $device_id: 'device_abc',
+                }),
                 [CONSENT_COOKIE]: '0',
             })
 

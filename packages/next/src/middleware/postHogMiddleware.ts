@@ -92,9 +92,11 @@ interface ResolvedRewriteConfig {
     pathPrefix: string
     apiTarget: URL | null
     assetsTarget: URL | null
+    projectToken?: string
 }
 
 const ALLOWED_PROXY_METHODS = new Set(['GET', 'POST', 'OPTIONS', 'HEAD'])
+const ALLOWED_PROXY_METHODS_HEADER = 'GET, POST, OPTIONS, HEAD'
 
 const POSTHOG_CLOUD_ASSETS_HOSTS: Record<string, string> = {
     'us.i.posthog.com': 'us-assets.i.posthog.com',
@@ -108,6 +110,8 @@ const ALLOWED_PROXY_REQUEST_HEADERS = new Set([
     'accept',
     'accept-encoding',
     'accept-language',
+    'access-control-request-headers',
+    'access-control-request-method',
     'cache-control',
     'cf-connecting-ip',
     'content-encoding',
@@ -129,7 +133,9 @@ const ALLOWED_PROXY_REQUEST_HEADERS = new Set([
     'x-vercel-forwarded-for',
 ])
 
-const POSTHOG_AUTH_HEADER_REGEX = /^Bearer ph[csx]_/
+const BEARER_SCHEME_REGEX = /^bearer\s+/i
+const POSTHOG_TOKEN_PREFIX_REGEX = /^ph[csx]_/
+const ENCODED_PATH_SEPARATOR_REGEX = /%2f|%5c/i
 
 function parseProxyTargetUrl(rawHost: string): URL | null {
     try {
@@ -175,7 +181,10 @@ function normalizePathPrefix(rawPrefix?: string): string {
     return withoutTrailingSlash || DEFAULT_INGEST_PATH
 }
 
-function resolveProxyConfig(proxy: boolean | PostHogProxyOptions | undefined): ResolvedRewriteConfig | null {
+function resolveProxyConfig(
+    proxy: boolean | PostHogProxyOptions | undefined,
+    projectToken?: string
+): ResolvedRewriteConfig | null {
     if (!proxy) {
         return null
     }
@@ -207,7 +216,7 @@ function resolveProxyConfig(proxy: boolean | PostHogProxyOptions | undefined): R
     }
 
     const assetsTarget = apiTarget ? deriveAssetsTarget(apiTarget, options.assetsHost) : null
-    return { pathPrefix, apiTarget, assetsTarget }
+    return { pathPrefix, apiTarget, assetsTarget, projectToken }
 }
 
 function isAssetPath(pathname: string): boolean {
@@ -219,7 +228,19 @@ function isAssetPath(pathname: string): boolean {
     )
 }
 
-function isAllowedProxyHeader(name: string, value: string): boolean {
+function isAllowedPostHogAuthHeader(value: string, projectToken?: string): boolean {
+    const match = BEARER_SCHEME_REGEX.exec(value)
+    if (!match) {
+        return false
+    }
+    const token = value.slice(match[0].length)
+    if (POSTHOG_TOKEN_PREFIX_REGEX.test(token)) {
+        return true
+    }
+    return Boolean(projectToken && token === projectToken)
+}
+
+function isAllowedProxyHeader(name: string, value: string, isAsset: boolean, projectToken?: string): boolean {
     const lower = name.toLowerCase()
     if (ALLOWED_PROXY_REQUEST_HEADERS.has(lower)) {
         return true
@@ -227,18 +248,26 @@ function isAllowedProxyHeader(name: string, value: string): boolean {
     if (lower.startsWith('posthog-') || lower.startsWith('sec-ch-ua') || lower.startsWith('sec-fetch-')) {
         return true
     }
-    if (lower === 'authorization') {
-        return POSTHOG_AUTH_HEADER_REGEX.test(value)
+    if (!isAsset && lower === 'x-conversations-token') {
+        return true
+    }
+    if (!isAsset && lower === 'authorization') {
+        return isAllowedPostHogAuthHeader(value, projectToken)
     }
     return false
 }
 
-function buildSanitizedProxyHeaders(request: NextRequest, target: URL): Headers {
+function buildSanitizedProxyHeaders(
+    request: NextRequest,
+    target: URL,
+    isAsset: boolean,
+    projectToken?: string
+): Headers {
     const sanitized = new Headers()
     const rawHeaders = request.headers
     if (rawHeaders && isFunction(rawHeaders.forEach)) {
         rawHeaders.forEach((value, name) => {
-            if (isAllowedProxyHeader(name, value)) {
+            if (isAllowedProxyHeader(name, value, isAsset, projectToken)) {
                 sanitized.set(name, value)
             }
         })
@@ -249,17 +278,19 @@ function buildSanitizedProxyHeaders(request: NextRequest, target: URL): Headers 
 
 function rewriteToPostHog(request: NextRequest, config: ResolvedRewriteConfig): NextResponse {
     if (request.method && !ALLOWED_PROXY_METHODS.has(request.method.toUpperCase())) {
-        return new NextResponse('Method Not Allowed', { status: 405 })
+        return new NextResponse('Method Not Allowed', {
+            status: 405,
+            headers: { Allow: ALLOWED_PROXY_METHODS_HEADER },
+        })
     }
 
     if (!config.apiTarget) {
         return new NextResponse('Invalid rewrite destination', { status: 400 })
     }
 
-    const prefixSliceLength = config.pathPrefix === '/' ? 0 : config.pathPrefix.length
-    const pathname = request.nextUrl.pathname.slice(prefixSliceLength) || '/'
+    const pathname = request.nextUrl.pathname.slice(config.pathPrefix.length) || '/'
 
-    if (pathname.startsWith('//') || pathname.includes('\\')) {
+    if (pathname.startsWith('//') || pathname.includes('\\') || ENCODED_PATH_SEPARATOR_REGEX.test(pathname)) {
         return new NextResponse('Invalid rewrite destination', { status: 400 })
     }
 
@@ -275,7 +306,8 @@ function rewriteToPostHog(request: NextRequest, config: ResolvedRewriteConfig): 
         return new NextResponse('Invalid rewrite destination', { status: 400 })
     }
 
-    const target = isAssetPath(normalizedPathname) ? (config.assetsTarget ?? config.apiTarget) : config.apiTarget
+    const isAsset = isAssetPath(normalizedPathname)
+    const target = isAsset ? (config.assetsTarget ?? config.apiTarget) : config.apiTarget
     const basePath = target.pathname.replace(/\/+$/, '')
     const joinedPath = `${basePath}${pathname.startsWith('/') ? pathname : `/${pathname}`}`
 
@@ -293,14 +325,11 @@ function rewriteToPostHog(request: NextRequest, config: ResolvedRewriteConfig): 
     }
 
     url.search = request.nextUrl.search
-    const headers = buildSanitizedProxyHeaders(request, target)
+    const headers = buildSanitizedProxyHeaders(request, target, isAsset, config.projectToken)
     return NextResponse.rewrite(url, { request: { headers } })
 }
 
 function matchesPathPrefix(pathname: string, pathPrefix: string): boolean {
-    if (pathPrefix === '/') {
-        return pathname.startsWith('/')
-    }
     return pathname === pathPrefix || pathname.startsWith(`${pathPrefix}/`)
 }
 
@@ -332,7 +361,7 @@ function matchesPathPrefix(pathname: string, pathPrefix: string): boolean {
 export function postHogMiddleware(config: PostHogMiddlewareOptions = {}) {
     const resolvedToken = resolveProjectToken(getProjectTokenOption(config))
     const projectToken = resolvedToken && isUsableClientProjectToken(resolvedToken) ? resolvedToken : undefined
-    const proxyConfig = resolveProxyConfig(config.proxy)
+    const proxyConfig = resolveProxyConfig(config.proxy, projectToken)
 
     return async function middleware(request: NextRequest) {
         // Proxy ingest requests to PostHog's host. These are API calls
