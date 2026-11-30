@@ -171,10 +171,14 @@ export type ExpoFileStorage = PostHogCustomStorage & {
   keys: () => Promise<string[]>
 }
 
+/** Where a store is written in full before it replaces the store, so a write cut off mid-way leaves the store intact. */
+const TEMP_SUFFIX = '.tmp'
+
 const buildLegacyStorage = (
   filesystem: any,
   directory: ExpoDirectory,
-  subdirectory?: string
+  subdirectory?: string,
+  replaceWhole = false
 ): ExpoFileStorage | undefined => {
   const baseUri = directory === 'document' ? filesystem.documentDirectory : filesystem.cacheDirectory
   if ((directory === 'cache' || subdirectory) && !baseUri) {
@@ -183,17 +187,26 @@ const buildLegacyStorage = (
   const directoryUri = subdirectory ? `${baseUri}${subdirectory}/` : baseUri
   return {
     async getItem(key: string) {
-      try {
-        const uri = (directoryUri || '') + key
-        const stringContent = await filesystem.readAsStringAsync(uri)
-        return stringContent
-      } catch (e) {
-        return null
+      const read = async (uri: string): Promise<string | null> => {
+        try {
+          return await filesystem.readAsStringAsync(uri)
+        } catch (e) {
+          return null
+        }
       }
+      const uri = (directoryUri || '') + key
+      // Missing only when the app was killed between deleting the store and moving its replacement in.
+      return (await read(uri)) ?? (replaceWhole ? await read(uri + TEMP_SUFFIX) : null)
     },
 
     async setItem(key: string, value: string) {
       const uri = (directoryUri || '') + key
+      if (replaceWhole) {
+        await filesystem.writeAsStringAsync(uri + TEMP_SUFFIX, value)
+        await filesystem.deleteAsync(uri, { idempotent: true })
+        await filesystem.moveAsync({ from: uri + TEMP_SUFFIX, to: uri })
+        return
+      }
       try {
         await filesystem.writeAsStringAsync(uri, value)
       } catch (e) {
@@ -221,9 +234,15 @@ const buildLegacyStorage = (
 
 /**
  * Storage in one of Expo's app directories, or in `subdirectory` of it, which a write creates when it is
- * missing. Undefined where expo-file-system isn't available.
+ * missing. With `replaceWhole`, each write goes to a temporary file that then replaces the stored one, because
+ * neither Expo API writes atomically: an app killed mid-write keeps its last complete value. Undefined where
+ * expo-file-system isn't available.
  */
-const buildExpoFileStorage = (directory: ExpoDirectory, subdirectory?: string): ExpoFileStorage | undefined => {
+const buildExpoFileStorage = (
+  directory: ExpoDirectory,
+  subdirectory?: string,
+  replaceWhole = false
+): ExpoFileStorage | undefined => {
   // expo-file-system is not supported on web and macos, so we need to use the react-native-async-storage package instead
   // see https://github.com/PostHog/posthog-js-lite/blob/5fb7bee96f739b243dfea5589e2027f16629e8cd/posthog-react-native/src/optional/OptionalExpoFileSystem.ts#L7-L11
   const supportedPlatform = !isWeb() && !isMacOS()
@@ -255,15 +274,17 @@ const buildExpoFileStorage = (directory: ExpoDirectory, subdirectory?: string): 
         }
         return {
           async getItem(key: string) {
-            try {
-              // File constructor accepts Directory instances and joins path segments
-              // See https://docs.expo.dev/versions/latest/sdk/filesystem/
-              const file = new filesystem.File(directoryPath, key)
-              const stringContent = await file.text()
-              return stringContent
-            } catch (e) {
-              return null
+            const read = async (name: string): Promise<string | null> => {
+              try {
+                // File constructor accepts Directory instances and joins path segments
+                // See https://docs.expo.dev/versions/latest/sdk/filesystem/
+                return await new filesystem.File(directoryPath, name).text()
+              } catch (e) {
+                return null
+              }
             }
+            // Missing only when the app was killed between deleting the store and moving its replacement in.
+            return (await read(key)) ?? (replaceWhole ? await read(key + TEMP_SUFFIX) : null)
           },
 
           async setItem(key: string, value: string) {
@@ -273,7 +294,17 @@ const buildExpoFileStorage = (directory: ExpoDirectory, subdirectory?: string): 
               directoryPath.create({ intermediates: true, idempotent: true })
             }
             const file = new filesystem.File(directoryPath, key)
-            await file.write(value)
+            if (!replaceWhole) {
+              await file.write(value)
+              return
+            }
+            const temp = new filesystem.File(directoryPath, key + TEMP_SUFFIX)
+            await temp.write(value)
+            // Deleted first: older expo-file-system versions have no option to move over an existing file.
+            if (file.exists) {
+              file.delete()
+            }
+            await temp.move(file)
           },
 
           async removeItem(key: string) {
@@ -300,7 +331,7 @@ const buildExpoFileStorage = (directory: ExpoDirectory, subdirectory?: string): 
     const legacyModule = (OptionalExpoFileSystemLegacy || OptionalExpoFileSystem) as any
     try {
       if (legacyModule && typeof legacyModule.readAsStringAsync === 'function') {
-        return buildLegacyStorage(legacyModule, directory, subdirectory)
+        return buildLegacyStorage(legacyModule, directory, subdirectory, replaceWhole)
       }
     } catch (e) {}
   }
@@ -326,7 +357,7 @@ export const buildOptimisticAsyncStorage = (): PostHogCustomStorage | undefined 
     return undefined
   }
 
-  const fileStorage = buildExpoFileStorage('document')
+  const fileStorage = buildExpoFileStorage('document', undefined, true)
   if (fileStorage) {
     return fileStorage
   }

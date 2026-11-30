@@ -4,6 +4,7 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
     readAsStringAsync: vi.fn(),
     writeAsStringAsync: vi.fn(),
     deleteAsync: vi.fn(),
+    moveAsync: vi.fn(),
     readDirectoryAsync: vi.fn().mockResolvedValue(['a', 'b']),
     makeDirectoryAsync: vi.fn(),
     getInfoAsync: vi.fn().mockResolvedValue({ exists: true }),
@@ -128,7 +129,7 @@ describe('PostHog React Native', () => {
       expect(storage.getItem('foo')).toEqual('bar2')
       await storage.waitForPersist()
       expect(mockedOptionalFileSystem!.writeAsStringAsync).toHaveBeenCalledWith(
-        '/mock-doc-dir/.posthog-rn.json',
+        '/mock-doc-dir/.posthog-rn.json.tmp',
         JSON.stringify({
           version: 'v1',
           content: {
@@ -136,6 +137,10 @@ describe('PostHog React Native', () => {
           },
         })
       )
+      expect((mockedOptionalFileSystem as any).moveAsync).toHaveBeenCalledWith({
+        from: '/mock-doc-dir/.posthog-rn.json.tmp',
+        to: '/mock-doc-dir/.posthog-rn.json',
+      })
     })
 
     it('should wait for async persist to complete with waitForPersist', async () => {
