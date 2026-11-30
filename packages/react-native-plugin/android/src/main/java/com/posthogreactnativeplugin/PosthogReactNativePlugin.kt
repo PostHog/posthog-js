@@ -23,6 +23,8 @@ object PosthogReactNativePlugin {
    *
    * ```kotlin
    * // MainApplication.onCreate
+   * import com.posthogreactnativeplugin.PosthogReactNativePlugin
+   *
    * PosthogReactNativePlugin.addBeforeSend { event ->
    *     if (event.event == "\$exception") null else event
    * }
@@ -33,8 +35,19 @@ object PosthogReactNativePlugin {
     appBeforeSend.add(beforeSend)
   }
 
-  internal fun runAppBeforeSend(event: PostHogEvent): PostHogEvent? =
-    appBeforeSend.fold(event as PostHogEvent?) { current, hook -> current?.let { hook.run(it) } }
+  internal fun runAppBeforeSend(event: PostHogEvent): PostHogEvent? {
+    var current = event
+    for (hook in appBeforeSend) {
+      val next = hook.run(current) ?: return null
+      // A hook that returns a copy keeps the options of the event it was given,
+      // as posthog-android does between its own hooks.
+      if (next !== current && next.options == null) {
+        next.options = current.options
+      }
+      current = next
+    }
+    return current
+  }
 
   internal fun resetAppBeforeSendForTesting() {
     appBeforeSend.clear()

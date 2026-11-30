@@ -330,8 +330,16 @@ class PosthogReactNativePluginModuleTest {
     assertNull(dropJsHandledFatalCrash(javascriptCrashEvent()))
   }
 
-  private fun PostHogAndroidConfig.runBeforeSend(event: PostHogEvent): PostHogEvent? =
-    beforeSendList.fold(event as PostHogEvent?) { current, hook -> current?.let { hook.run(it) } }
+  // Mirrors PostHogStateless.runBeforeSend, which carries options onto a copy a hook returns.
+  private fun PostHogAndroidConfig.runBeforeSend(event: PostHogEvent): PostHogEvent? {
+    var current = event
+    for (hook in beforeSendList) {
+      val next = hook.run(current) ?: return null
+      if (next !== current && next.options == null) next.options = current.options
+      current = next
+    }
+    return current
+  }
 
   @Test
   fun `app hooks run after the plugin's, in the order they were added`() {
@@ -388,5 +396,70 @@ class PosthogReactNativePluginModuleTest {
     PosthogReactNativePlugin.addBeforeSend { event -> if (event.event == "\$exception") null else event }
 
     assertNull(config.runBeforeSend(nativeExceptionEvent("\$exception")))
+  }
+
+  @Test
+  fun `a copying app hook keeps event options for later app hooks`() {
+    var seenProcessPersonProfile: Any? = "unset"
+    PosthogReactNativePlugin.addBeforeSend { event -> event.copy(properties = mutableMapOf("allowed" to true)) }
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      seenProcessPersonProfile = event.options?.get("process_person_profile")
+      event.options = (event.options ?: mutableMapOf()).apply { put("disable_skew_correction", true) }
+      event
+    }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    val event = nativeExceptionEvent().also { it.options = mutableMapOf("process_person_profile" to false) }
+    val result = config.runBeforeSend(event)
+
+    assertEquals(false, seenProcessPersonProfile)
+    assertEquals(false, result?.options?.get("process_person_profile"))
+    assertEquals(true, result?.options?.get("disable_skew_correction"))
+  }
+
+  @Test
+  fun `options set by an app hook survive a later copying app hook`() {
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      event.options = mutableMapOf("process_person_profile" to false)
+      event
+    }
+    PosthogReactNativePlugin.addBeforeSend { event -> event.copy(properties = mutableMapOf("allowed" to true)) }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    val result = config.runBeforeSend(nativeExceptionEvent())
+
+    assertEquals(mapOf<String, Any?>("process_person_profile" to false), result?.options)
+  }
+
+  @Test
+  fun `an app hook that drops or throws stops later app hooks`() {
+    var laterCalls = 0
+    var mode = "drop"
+    PosthogReactNativePlugin.addBeforeSend { _ ->
+      when (mode) {
+        "drop" -> null
+        else -> throw IllegalStateException("filter failed")
+      }
+    }
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      laterCalls++
+      event
+    }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    assertNull(config.runBeforeSend(nativeExceptionEvent()))
+    mode = "throw"
+    var threw = false
+    try {
+      config.runBeforeSend(nativeExceptionEvent())
+    } catch (_: IllegalStateException) {
+      threw = true
+    }
+
+    assertTrue(threw)
+    assertEquals(0, laterCalls)
   }
 }
