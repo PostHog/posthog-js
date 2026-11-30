@@ -231,7 +231,7 @@ if [ -z "$POSTHOG_CLI_KIND" ]; then
   if [ -n "$HOG_FOUND_PATH" ]; then
     echo "warning: hog at $HOG_FOUND_PATH reports version ${HOG_FOUND_VERSION:-unknown}, and the source map upload needs hog $MIN_HOG_VERSION or later, so it uses posthog-cli. Run \`hog upgrade\`."
   else
-    echo "warning: posthog-cli is deprecated, and hog replaces it. Install hog so the source map upload runs with it: npm install --save-dev hog. Moving from posthog-cli: https://github.com/PostHog/posthog/blob/master/hog/MIGRATING.md"
+    echo "warning: posthog-cli is deprecated and has been replaced by hog. You can upgrade by following https://posthog.com/docs/cli/migrating."
   fi
   POSTHOG_CLI_KIND="posthog-cli"
 fi

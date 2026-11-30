@@ -306,7 +306,7 @@ abstract class PostHogCli {
             if (cliPackage == "posthog-cli" && resolveVersion([*osCompatibility, cliPackage]) == null) {
                 throw new org.gradle.api.GradleException("hog not found. Install it with `npm install --save-dev hog` or `npm install -g hog`, then log in with `hog auth login`.")
             }
-            logger.warn("[PostHog] posthog-cli is deprecated, and hog replaces it. Install hog so the source map upload runs with it: npm install --save-dev hog. Moving from posthog-cli: https://github.com/PostHog/posthog/blob/master/hog/MIGRATING.md")
+            logger.warn("[PostHog] posthog-cli is deprecated and has been replaced by hog. You can upgrade by following https://posthog.com/docs/cli/migrating.")
             return ["posthog-cli", cliPackage]
         }
         def hogVersion = resolveVersion([*osCompatibility, hogPath])

@@ -553,7 +553,7 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
     const { status, output } = runWrapper([], {}, undefined, CLI_NEW_ENOUGH)
 
     expect(status).toBe(0)
-    expect(output).toContain('warning: posthog-cli is deprecated, and hog replaces it.')
+    expect(output).toContain('warning: posthog-cli is deprecated and has been replaced by hog.')
   })
 
   it('runs hog 1.0.0 or later instead of posthog-cli', () => {
