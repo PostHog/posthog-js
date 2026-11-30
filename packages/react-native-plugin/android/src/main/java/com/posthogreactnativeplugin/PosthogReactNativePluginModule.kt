@@ -2,6 +2,7 @@ package com.posthogreactnativeplugin
 
 import android.app.Activity
 import android.content.Intent
+import android.util.Base64
 import android.util.Log
 import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.bridge.Arguments
@@ -29,12 +30,14 @@ import com.posthog.internal.PostHogPreferences
 import com.posthog.internal.PostHogPreferences.Companion.ANONYMOUS_ID
 import com.posthog.internal.PostHogPreferences.Companion.DISTINCT_ID
 import com.posthog.internal.PostHogSessionManager
+import com.posthog.internal.gzip
 import java.text.ParseException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.Executors
 
 class PosthogReactNativePluginModule(
   reactContext: ReactApplicationContext,
@@ -154,16 +157,7 @@ class PosthogReactNativePluginModule(
               errorTrackingConfig.exceptionSteps.maxBytes =
                 getInt(exceptionStepsConfig, "maxBytes", errorTrackingConfig.exceptionSteps.maxBytes)
 
-              // React Native rethrows fatal JS errors natively as JavascriptException.
-              // Drop it only when the JS layer saw the crash. Fatals that bypass the JS handler,
-              // such as React render errors, have no marker and are reported natively instead.
-              // A JS layer that sends no flag marks nothing, so every JavascriptException is dropped.
-              if (fatalExceptionMarker) {
-                addBeforeSend { dropJsHandledFatalCrash(it) }
-              } else {
-                errorTrackingConfig.ignoredExceptionTypes.add(JavascriptException::class.java)
-              }
-              addBeforeSend { restoreJsFatalCaptureProperties(it) }
+              applyBeforeSend(fatalExceptionMarker)
 
               // Always apply the session replay configuration so that recording started later
               // (e.g. startRecording or a linked feature flag) uses the right masking;
@@ -367,6 +361,24 @@ class PosthogReactNativePluginModule(
       logError("setOptOut", e)
     } finally {
       promise.resolve(null)
+    }
+  }
+
+  /** Gzips [payload] as UTF-8 and resolves to base64, or to null when compression fails. */
+  @ReactMethod
+  fun gzip(
+    payload: String,
+    promise: Promise,
+  ) {
+    // Capture request bodies can be megabytes, so keep compression off the shared native modules thread.
+    gzipExecutor.execute {
+      try {
+        val bytes = gzip(payload.toByteArray(Charsets.UTF_8))
+        promise.resolve(Base64.encodeToString(bytes, Base64.NO_WRAP))
+      } catch (e: Throwable) {
+        logError("gzip", e)
+        promise.resolve(null)
+      }
     }
   }
 
@@ -764,6 +776,11 @@ class PosthogReactNativePluginModule(
   }
 }
 
+// Shared by every module instance, so a JS reload doesn't start another thread.
+private val gzipExecutor = Executors.newSingleThreadExecutor { runnable ->
+  Thread(runnable, "PostHogGzip").apply { isDaemon = true }
+}
+
 // posthog-android computes these from its own state, which JS never syncs (the app's
 // `personProfiles` mode, identify, person processing started by `group()` and friends). 4.0 lets
 // caller properties override them, so this re-applies what JS sent. JS decided them for its
@@ -929,6 +946,23 @@ internal fun applySessionReplayMinimumDuration(
   setMinimumDuration: ((Long?) -> Unit)?,
 ) {
   setMinimumDuration?.invoke(minimumDurationMs?.toLong())
+}
+
+internal fun PostHogAndroidConfig.applyBeforeSend(fatalExceptionMarker: Boolean) {
+  // React Native rethrows fatal JS errors natively as JavascriptException.
+  // Drop it only when the JS layer saw the crash. Fatals that bypass the JS handler,
+  // such as React render errors, have no marker and are reported natively instead.
+  // A JS layer that sends no flag marks nothing, so every JavascriptException is dropped.
+  if (fatalExceptionMarker) {
+    addBeforeSend { dropJsHandledFatalCrash(it) }
+  } else {
+    errorTrackingConfig.ignoredExceptionTypes.add(JavascriptException::class.java)
+  }
+  addBeforeSend { restoreJsFatalCaptureProperties(it) }
+  // The app's hooks run after the plugin's, so they see the properties JS decided and
+  // can't strip the text the fatal JS dedupe reads. They're read per event, so hooks the app
+  // adds after setup apply too.
+  addBeforeSend { PosthogReactNativePlugin.runAppBeforeSend(it) }
 }
 
 // Two separate native features: autoCapture covers JVM crashes, while captureNativeCrashes

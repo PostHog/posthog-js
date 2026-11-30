@@ -1,5 +1,21 @@
 # @posthog/electron
 
+## 0.1.3
+
+### Patch Changes
+
+- [#5967](https://github.com/PostHog/posthog-js/pull/5967) [`6483da7`](https://github.com/PostHog/posthog-js/commit/6483da7af64c116dfaa17bfbba497807241cd045) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Store the session's last-activity timestamp at most once every 5 seconds instead of on every event or session id read, as the browser SDK does. posthog-js-lite writes to `localStorage` about half as often per captured event, and React Native no longer rewrites its persisted store each time `getSessionId()` is called. Sessions still expire on time.
+  (2026-11-30)
+- Updated dependencies [[`6483da7`](https://github.com/PostHog/posthog-js/commit/6483da7af64c116dfaa17bfbba497807241cd045)]:
+  - @posthog/core@1.69.5
+
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [[`6715a04`](https://github.com/PostHog/posthog-js/commit/6715a04401ec840ac78cc1998a1dfcce4bf0d906), [`c17ad19`](https://github.com/PostHog/posthog-js/commit/c17ad19fa3977385ac5c277769ab14e1dc8719e1)]:
+  - @posthog/browser-common@0.14.0
+
 ## 0.1.1
 
 ### Patch Changes
@@ -9,11 +25,9 @@
 
 ## 0.1.0
 
+Initial release of the Electron SDK for analytics, feature flags, and JavaScript error tracking.
+
 ### Minor Changes
 
-- [#5834](https://github.com/PostHog/posthog-js/pull/5834) [`ba9f697`](https://github.com/PostHog/posthog-js/commit/ba9f697e3fe05c22e4e17280be042121f5c1c1fb) Thanks [@marandaneto](https://github.com/marandaneto)! - Add opt-in `captureUnhandledRejections` for main-process unhandled promise rejections, and make `capture`, `screen` and `captureException` fire-and-forget.
+- [#5821](https://github.com/PostHog/posthog-js/pull/5821) [`975b551`](https://github.com/PostHog/posthog-js/commit/975b55139eb5e5985462a1b4b2f2783aab61bace) Thanks [@marandaneto](https://github.com/marandaneto)! - Add opt-in `captureUnhandledRejections` for main-process unhandled promise rejections, and make `capture`, `screen` and `captureException` fire-and-forget.
   (2026-11-20)
-
-## 0.1.0
-
-Initial release of the Electron SDK for analytics, feature flags, and JavaScript error tracking.

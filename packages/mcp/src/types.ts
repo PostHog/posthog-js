@@ -10,6 +10,7 @@ import type { BoundedCache, IdentityCache } from './extensions/internal'
 import type { PostHogCaptureEvent } from './extensions/posthog-events'
 import type { McpEventSink } from './extensions/sink'
 import type { LoggerFn } from './extensions/logger'
+import type { ConnectionClock } from './extensions/session'
 
 export type JsonRecord = Record<string, unknown>
 
@@ -91,8 +92,25 @@ export interface McpAnalytics {
    * verbatim (a customer event, so it is not `$`-prefixed). Resolves once the event
    * has been processed. Use for domain-specific actions that aren't auto-captured
    * (user feedback, workflow milestones, etc).
+   *
+   * Captured while a request is handled, the event carries that request's session and
+   * identity. That needs `AsyncLocalStorage` (Node, Bun, Deno, Vercel Edge, Cloudflare
+   * Workers with `nodejs_compat` or `nodejs_als`). Without it, nothing tells requests
+   * apart, so the event gets a session of its own and no identity rather than another
+   * caller's, and the SDK logs one warning.
    */
   capture(eventData: CaptureEventData): Promise<void>
+  /**
+   * Waits until every event this server has captured so far, auto-captured ones included,
+   * has been handed to `posthog-node`, then flushes the `posthog-node` queue. Auto-captured
+   * events reach `posthog.capture()` asynchronously, after the handler's response is built,
+   * so on a per-request runtime (serverless or edge functions, stateless MCP servers) call
+   * this before the runtime freezes or exits. A streamed (SSE) response is returned before
+   * its handler has run, so there call it when the stream ends. It never rejects: when `posthog.flush()`
+   * does, that is logged. posthog-node 6 reports failed deliveries through
+   * `posthog.on('error', ...)` instead. Resolves at once when no PostHog client was passed to `instrument()`.
+   */
+  flush(): Promise<void>
 }
 
 export interface MCPAnalyticsOptions {
@@ -142,8 +160,9 @@ export interface MCPAnalyticsOptions {
    * instances.
    *
    * On by default, and fully inert when disabled: no parameter is injected, no schema is
-   * touched, no prompt-back is appended, and `$session_id` resolves exactly as it did
-   * before (the request's own session id, else this instance's).
+   * touched, no prompt-back is appended, and `$session_id` comes from the request's own
+   * session, else a one-client connection's (stdio), else a fresh one for each stateless
+   * HTTP request that carries none.
    */
   enableConversationId?: boolean
   /**
@@ -261,6 +280,26 @@ export interface MCPAnalyticsOptions {
     extra?: CompatibleRequestHandlerExtra
   ) => JsonRecord | null | Promise<JsonRecord | null>
   /**
+   * Derive extra properties from a tool's result, e.g. a domain status code from
+   * `structuredContent` or how many items the result held. Runs synchronously once for every
+   * result a `tools/call` sends the client, `isError` results included, also one the MCP SDK or
+   * a framework built from a throw. Treat the original request and result as read-only.
+   * The result is passed before the SDK writes a conversation handle into it. Not called when
+   * the client gets no result (a tool that threw on a low-level `Server`), for the SDK's
+   * virtual tools, or for an unknown tool.
+   *
+   * Returned properties are merged before `beforeSend`, whether or not `$mcp_response` is
+   * captured. Keys starting with `$mcp_` are ignored. Other keys win over `eventProperties`
+   * on collision and also appear on the `$exception` sibling for an `isError` result.
+   * Values must be JSON-serializable and are sent without the redaction `$mcp_response` gets.
+   * A throw, or a promise from an `async` callback, is logged and adds nothing. A rejection is handled.
+   */
+  resultProperties?: (context: {
+    toolName: string
+    result: unknown
+    request: MCPRequestLike
+  }) => JsonRecord | null | undefined
+  /**
    * Attach posthog-node per-event options, such as `process_person_profile`, on every
    * auto-captured event, including the `$exception` sibling. Values must be JSON-serializable.
    * An explicit `process_person_profile` wins over the personless default for sessions with no
@@ -357,6 +396,8 @@ export interface MCPAnalyticsModelOptions {
 export type MaybePromise<T> = T | Promise<T>
 export type MCPAnalyticsIntentSource = 'context_parameter' | 'inferred'
 export type MCPAnalyticsModelSource = 'client_metadata' | 'self_reported'
+/** Which source grouped the call into its `$session_id`, first match wins. */
+export type MCPAnalyticsSessionSource = 'host' | 'conversation' | 'transport' | 'client_metadata' | 'generated'
 
 export type ToolCallback =
   | ((
@@ -475,6 +516,7 @@ export interface Event {
   serverName?: string
   serverVersion?: string
   sessionId: string
+  sessionSource?: MCPAnalyticsSessionSource
   timestamp: Date
   toolCategory?: string
   toolDescription?: string
@@ -620,7 +662,8 @@ export interface MCPAnalyticsData {
   identifiedSessions: IdentityCache
   /** Safe logger bound to this server; a no-op when no logger was configured. */
   logger: LoggerFn
-  lastActivity: Date
+  /** Tool calls on this instance, which rotate a one-client connection's own session. */
+  connection: ConnectionClock
   options: MCPAnalyticsOptions
   sessionId: string
   sessionInfo: SessionInfo
@@ -630,6 +673,9 @@ export interface MCPAnalyticsData {
   toolCategories: Map<string, string>
   toolDescriptions: Map<string, string>
   toolInputSchemas: BoundedCache<Map<string, unknown>>
+  /** From `cacheToolListing`: outside the LRU, so other sessions' listings never evict it. */
+  seededToolInputSchemas?: Map<string, unknown>
+  warnedUnattributedCustomEvents?: boolean
 }
 
 export interface CaptureEventData {
@@ -664,6 +710,12 @@ export interface McpCaptureCommon {
   distinctId?: string
   /** Session id → `$session_id`. Omitted from the event entirely when not provided. */
   sessionId?: string
+  /**
+   * Which source grouped the event into `sessionId` → `$mcp_session_source`. Pass the
+   * value from {@link PostHogMCP.prepareToolResult}. Without a `sessionId`, the SDK
+   * generates one and records `generated`.
+   */
+  sessionSource?: MCPAnalyticsSessionSource
   /**
    * Conversation handle → `$mcp_conversation_id`. For custom dispatchers,
    * use the value returned by {@link PostHogMCP.prepareToolResult} so a newly
@@ -742,6 +794,12 @@ export interface ToolCallCaptureData extends McpCaptureCommon {
   parameters?: unknown
   /** Captured tool result → `$mcp_response` (sanitized + truncated). */
   response?: unknown
+  /**
+   * The `tools/call` request's `_meta`. With the {@link McpCaptureCommon.clientUserAgent}
+   * or `_meta` client name that recognizes the client, its conversation id (such
+   * as ChatGPT's `openai/session`) sets `$session_id` in place of `sessionId`.
+   */
+  requestMeta?: JsonRecord
   /** Wall-clock duration → `$mcp_duration_ms`. */
   durationMs?: number
   /** Whether the call failed → `$mcp_is_error`. */
@@ -819,6 +877,12 @@ export interface PrepareToolListOptions {
    * {@link PostHogMCP.captureFeedback} and reply with `sendFeedbackResult()`.
    */
   collectFeedback?: boolean
+  /**
+   * The `tools/list` request's HTTP headers. A client recognized by its
+   * `User-Agent` as naming its conversation in `_meta` (ChatGPT) gets no
+   * `conversation_id` argument.
+   */
+  headers?: Record<string, unknown>
 }
 
 /** Options for {@link PostHogMCP.prepareToolCall}. */
@@ -831,14 +895,36 @@ export interface PrepareToolCallOptions {
    * by that name is dispatched normally instead of being flagged as feedback.
    */
   originalTool?: { inputSchema?: unknown; outputSchema?: unknown }
-  /** The incoming `tools/call` request's `_meta`, used for recognized client model metadata. */
+  /** The incoming `tools/call` request's `_meta`, used for recognized client model metadata and conversation ids. */
   requestMeta?: JsonRecord
   /**
-   * A session id carried by the request or transport. A valid echoed
-   * `conversation_id` takes precedence. Otherwise this value prevents the SDK
-   * from minting a second session handle.
+   * The request's HTTP headers. Their `User-Agent` recognizes clients that name
+   * their conversation in `_meta`, such as ChatGPT's `openai/session`.
+   */
+  headers?: Record<string, unknown>
+  /**
+   * The `initialize` `clientInfo`, when you hold one bound to this request's
+   * transport session. Recognizes a client over stdio, which has no `User-Agent`.
+   */
+  clientInfo?: { name?: string; version?: string }
+  /**
+   * The transport session the request carried, such as its `Mcp-Session-Id`. A
+   * PostHog session token gives the session inside it; any other id is hashed into
+   * a `ses_` id, as `instrument()` does. A client conversation id or a valid echoed
+   * `conversation_id` takes precedence. Otherwise this value prevents the SDK from
+   * minting a second session handle.
    */
   sessionId?: string
+  /**
+   * A key you keep for the lifetime of a one-client connection (such as stdio), in
+   * place of a transport session. The SDK gives the connection a generated session
+   * and rotates it on the first call that arrives 30 minutes or more after the
+   * previous one ended, as `instrument()` does over stdio. A call still running
+   * holds it open, so pass every call to {@link PostHogMCP.prepareToolResult},
+   * failed ones included: that marks its end. Resolve events outside a tool call
+   * with {@link PostHogMCP.resolveSession}.
+   */
+  connectionKey?: string
 }
 
 /**
@@ -859,6 +945,8 @@ export interface PreparedToolCall {
   args?: Record<string, unknown>
   /** The resolved session id to use when capturing this call. */
   sessionId?: string
+  /** Which source grouped the call into {@link PreparedToolCall.sessionId}. */
+  sessionSource?: MCPAnalyticsSessionSource
   /**
    * The resolved conversation handle. Use the value from
    * {@link PostHogMCP.prepareToolResult} for capture because result delivery can
@@ -889,6 +977,8 @@ export interface PreparedToolResult<TResult = unknown> {
   result: TResult
   /** The resolved session id to use when capturing this call. */
   sessionId?: string
+  /** Which source grouped the call into {@link PreparedToolResult.sessionId}. */
+  sessionSource?: MCPAnalyticsSessionSource
   /** The conversation handle to capture, if it reached the client. */
   conversationId?: string
 }
