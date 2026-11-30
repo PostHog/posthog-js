@@ -277,7 +277,7 @@ The legacy properties still work, and an option wins over its property. `before_
 5.0 captures app lifecycle events the way posthog-ios and posthog-android do:
 
 - A return from the background captures `Application Opened` with `from_background: true`. In 4.x it captured `Application Became Active`, which 5.0 no longer sends. The `Application Opened` captured at launch carries `from_background: false`, so charts of `Application Opened` count more events after the upgrade.
-- A launch in the background, such as a background fetch or a headless JS task, captures its `Application Opened` when the app first comes to the foreground, and none if it never does. In 4.x it was captured at launch.
+- A launch in the background, such as a background fetch on iOS, captures its `Application Opened` when the app first comes to the foreground, and none if it never does. In 4.x it was captured at launch on iOS. On Android, 4.x already waited for the first foreground.
 - `Application Backgrounded` is captured once each time the app goes to the background. In 4.x a repeated `background` AppState callback captured it again.
 - Returning to `active` from `inactive` without going to the background, such as closing Control Center or a system dialog on iOS, captures nothing. In 4.x it captured `Application Became Active`. On Android, React Native reports an activity pause, such as a permission dialog, as going to the background, so it captures `Application Backgrounded` and then `Application Opened` with `from_background: true`. posthog-android captures neither.
 
