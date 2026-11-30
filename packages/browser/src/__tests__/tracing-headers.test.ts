@@ -580,6 +580,47 @@ describe('tracing headers', () => {
                 expect(originalFetch.mock.calls[0][1]).toBe(init)
                 expect(originalFetch.mock.calls[1]).toEqual(['https://example.com/path'])
             })
+
+            describe('two instances sharing a tracing host', () => {
+                const patchIdentified = () =>
+                    patchFns._patchFetch(
+                        ['example.com'],
+                        'user-1',
+                        sessionManager as any,
+                        undefined,
+                        () => sessionManager as any
+                    )
+                const patchBoth = (first: () => () => void, second: () => () => void) => {
+                    const restoreFirst = first()
+                    const restoreSecond = second()
+                    restoreFetchPatch = () => {
+                        restoreSecond()
+                        restoreFirst()
+                    }
+                }
+
+                // The patch installed last runs first, so the cookieless patch sees the other instance's IDs as stale.
+                it('sends no PostHog IDs when the cookieless instance was patched first', async () => {
+                    const originalFetch = mockFetch()
+                    patchBoth(patchWithoutIdentity, patchIdentified)
+
+                    await window.fetch('https://example.com/path', { body: 'request-body', method: 'POST' })
+
+                    expectNoPostHogHeaders(new Headers(originalFetch.mock.calls[0][1]?.headers))
+                })
+
+                it('sends the identified instance IDs when the cookieless instance was patched last', async () => {
+                    const originalFetch = mockFetch()
+                    patchBoth(patchIdentified, patchWithoutIdentity)
+
+                    await window.fetch('https://example.com/path', { body: 'request-body', method: 'POST' })
+
+                    const headers = new Headers(originalFetch.mock.calls[0][1]?.headers)
+                    expect(headers.get('X-POSTHOG-DISTINCT-ID')).toBe('user-1')
+                    expect(headers.get('X-POSTHOG-SESSION-ID')).toBe('session-id')
+                    expect(headers.get('X-POSTHOG-WINDOW-ID')).toBe('window-id')
+                })
+            })
         })
     })
 
