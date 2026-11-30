@@ -838,14 +838,15 @@ export class PostHog extends PostHogCore {
     // Core notifies here only when no flags load follows (or after that load, which re-evaluates on its
     // own), so apply the freshly cached replay config now: without preloadFeatureFlags, or with remote
     // flags disabled, nothing else would evaluate it. The evaluation is serialized and deduplicated.
-    // Only a response that carries replay config is applied: for `sessionRecording: false` core drops
-    // the cached config, which the evaluation would read as unrestricted and start native; the
-    // project disable is native's own `/config` to enforce. Disarm the triggers and groups armed
-    // before it too, or the next session rotation would re-evaluate into that same unrestricted start.
+    // A project disable (`sessionRecording: false`) disarms the triggers and groups, then evaluates: the
+    // evaluation reads the disable from the cached /config and stops a recorder JS started.
     if (response.sessionRecording === false) {
       this._sessionReplayEventTriggers = []
       this._sessionReplayTriggerGroups = null
       this._unregisterTriggerGroupsDebugProperties()
+      if (this._shouldEvaluateSessionReplay()) {
+        void this._evaluateAndStartSessionReplay()
+      }
       return
     }
     const freshReplayConfig = typeof response.sessionRecording === 'object' && response.sessionRecording !== null
@@ -4169,14 +4170,16 @@ export class PostHog extends PostHogCore {
     }
 
     // The app stopped replay, so it stays stopped until it starts it again, whatever the gates say.
-    // Also undoes the restart native optIn() makes when it reinstalls its integrations. Once
-    // marked stopped, later reloads skip the native stop.
+    // Also undoes the restart native optIn() makes when it reinstalls its integrations. Once native
+    // confirms the stop, later reloads skip it; a failed stop is retried on the next evaluation.
     if (this._isReplayExplicitlyStopped()) {
       if (this._sessionReplayNativeInitialized && (freshSession || this._sessionReplayRecordingActive !== false)) {
-        await this._stopSessionRecording(true)
+        const stopped = await this._stopSessionRecording(true)
+        this._sessionReplayRecordingActive = !stopped
+      } else {
+        this._sessionReplayRecordingActive = false
       }
       await this._syncNativeMinimumDuration(triggerGroupsDecision)
-      this._sessionReplayRecordingActive = false
       this._sessionReplayStartFailed = false
       if (enableNativeErrorTracking || enablePush || enableFatalJsCapture) {
         await this.initializeNativePlugin(options, remoteConfig, false)

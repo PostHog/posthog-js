@@ -1353,6 +1353,32 @@ describe('PostHog RN session replay v2 trigger groups', () => {
   )
 
   it.each([{ preloadFeatureFlags: false }, { disableRemoteFeatureFlags: true }])(
+    'stops a recorder started from the cached config when a fresh /config disables recording for the project (%o)',
+    async (flagsOption) => {
+      currentSessionRecording = v2Config([{ id: 'g1', sampleRate: 1, conditions: {} }])
+      await warmup()
+
+      configOnlyFetch([])
+      posthog = newPostHog({
+        ...flagsOption,
+        capturePushNotificationSubscriptions: false,
+        capturePushNotificationOpened: false,
+        errorTracking: { autocapture: false },
+      })
+      await posthog.ready()
+      await wait(50)
+      await waitForNativePluginEvaluation(posthog)
+      expect(replay.start).toHaveBeenCalledTimes(1)
+      replay.isEnabled.mockImplementation(async () => true)
+
+      const requests = configOnlyFetch([{ hasFeatureFlags: true, sessionRecording: false }])
+      await posthog.reloadRemoteConfigAsync()
+      await waitForExpect(2000, () => expect(replay.stopRecording).toHaveBeenCalledTimes(1))
+      expect(requests.some((url) => url.includes('/flags'))).toBe(false)
+    }
+  )
+
+  it.each([{ preloadFeatureFlags: false }, { disableRemoteFeatureFlags: true }])(
     'keeps replay off when a fresh /config disables recording for the project (%o)',
     async (flagsOption) => {
       currentSessionRecording = v2Config([{ id: 'g1', sampleRate: 0, conditions: {} }])

@@ -1196,4 +1196,56 @@ describe('PostHog RN session replay follows consent', () => {
 
     expect(nativeRecording).toBe(true)
   })
+
+  it('retries a rejected explicit stop on every later evaluation until native stops', async () => {
+    posthog = newPostHog({ enableSessionReplay: true })
+    await posthog.ready()
+    await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
+    replay.stopRecording.mockReset()
+    replay.stopRecording.mockRejectedValue(new Error('bridge down'))
+
+    await posthog.stopSessionRecording()
+    expect(replay.stopRecording).toHaveBeenCalledTimes(1)
+
+    await posthog.reloadFeatureFlagsAsync()
+    await waitForExpect(2000, () => expect(replay.stopRecording.mock.calls.length).toBeGreaterThanOrEqual(2))
+    await posthog.reloadFeatureFlagsAsync()
+    await posthog.reloadFeatureFlagsAsync()
+
+    replay.stopRecording.mockReset()
+    replay.stopRecording.mockImplementation(async () => {
+      nativeRecording = false
+    })
+    await posthog.reloadFeatureFlagsAsync()
+    await posthog.reloadFeatureFlagsAsync()
+    expect(nativeRecording).toBe(false)
+
+    const stopsAfterConfirmed = replay.stopRecording.mock.calls.length
+    await posthog.reloadFeatureFlagsAsync()
+    await posthog.reloadFeatureFlagsAsync()
+    expect(replay.stopRecording).toHaveBeenCalledTimes(stopsAfterConfirmed)
+  })
+
+  it('keeps evaluating without restarting replay when the plugin cannot stop an explicitly stopped recording', async () => {
+    posthog = newPostHog({ enableSessionReplay: true })
+    await posthog.ready()
+    await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
+    const stopRecording = replay.stopRecording
+    ;(replay as any).stopRecording = undefined
+    try {
+      await posthog.stopSessionRecording()
+      replay.start.mockClear()
+      replay.startRecording.mockClear()
+
+      for (let i = 0; i < 3; i++) {
+        await posthog.reloadFeatureFlagsAsync()
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50))
+
+      expect(replay.start).not.toHaveBeenCalled()
+      expect(replay.startRecording).not.toHaveBeenCalled()
+    } finally {
+      ;(replay as any).stopRecording = stopRecording
+    }
+  })
 })
