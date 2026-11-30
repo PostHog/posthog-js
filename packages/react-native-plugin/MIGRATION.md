@@ -182,7 +182,7 @@ See [the `posthog-ios` migration guide](https://github.com/PostHog/posthog-ios/b
 // Before
 const sessionReplayConfig = { screenshotModeBackgroundCapture: true }
 
-// After: remove it, or, with posthog-react-native 4.88.0 or later, try the experimental
+// After: remove it, or, with posthog-react-native 4.89.0 or later, try the experimental
 // GPU capture, which moves most of the capture work off the main thread
 const sessionReplayConfig = { iOSCaptureMethod: 'gpu' }
 ```
