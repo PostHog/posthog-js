@@ -76,7 +76,7 @@ export function setup(
   sdkOptions: PostHogReactNativePluginMap,
   pluginConfig: PostHogReactNativePluginConfig = {}
 ): Promise<void> {
-  return PosthogReactNativePlugin.setup(sessionId, sdkOptions, pluginConfig)
+  return PosthogReactNativePlugin.setup(sessionId, sdkOptions, pluginConfig ?? {})
 }
 
 export function startSession(sessionId: string): Promise<void> {

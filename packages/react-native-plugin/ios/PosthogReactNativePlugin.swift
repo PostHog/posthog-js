@@ -243,9 +243,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
 
     @objc(setup:sdkOptions:pluginConfig:resolve:reject:)
     func setup(
-        sessionId: String, sdkOptions: [String: Any], pluginConfig: [String: Any],
+        sessionId: String, sdkOptions: [String: Any], pluginConfig: [String: Any]?,
         resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
+        let pluginConfig = pluginConfig ?? [:]
         let sessionReplayConfig = pluginConfig["sessionReplay"] as? [String: Any] ?? [:]
         let errorTrackingConfig = pluginConfig["errorTracking"] as? [String: Any] ?? [:]
         let exceptionStepsConfig = errorTrackingConfig["exceptionSteps"] as? [String: Any] ?? [:]
