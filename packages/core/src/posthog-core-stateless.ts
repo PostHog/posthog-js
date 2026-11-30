@@ -273,17 +273,16 @@ function isPostHogFetchRetryableError(err: unknown): err is PostHogFetchHttpErro
   return isPostHogFetchNetworkError(err)
 }
 
-// A stored queue entry `_flushRoute` can send: an object whose `message`, when present, is an object.
+function isPostHogEventProperties(value: JsonType | undefined): value is PostHogEventProperties {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+// A stored queue entry `_flushRoute` can send: an object whose `message` is an object.
 function isWellFormedQueueItem(item: unknown): item is PostHogQueueItem {
   if (typeof item !== 'object' || item === null || Array.isArray(item)) {
     return false
   }
-  const message = (item as PostHogQueueItem).message
-  return message === undefined || (typeof message === 'object' && message !== null && !Array.isArray(message))
-}
-
-function isPostHogEventProperties(value: JsonType | undefined): value is PostHogEventProperties {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
+  return isPostHogEventProperties((item as PostHogQueueItem).message)
 }
 
 /**

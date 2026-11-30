@@ -20,6 +20,7 @@ describe('PostHog Core', () => {
       ['a null entry', null],
       ['an entry with a null message', { message: null }],
       ['an entry whose message is a string', { message: 'bad' }],
+      ['an entry without a message', {}],
     ])('drops %s from the stored queue and still sends the other events', async (_, malformed) => {
       vi.useRealTimers()
       mocks.fetch.mockResolvedValue(new Response(null, { status: 200 }))
