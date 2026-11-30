@@ -547,7 +547,15 @@ describe('Utilities for other modules', () => {
   });
 
   describe('getWindowWidth() / getWindowHeight()', () => {
-    const docEl = document.documentElement;
+    const originalVisualViewport = Object.getOwnPropertyDescriptor(
+      window,
+      'visualViewport',
+    );
+
+    function mockClientSize(el: Element, width: number, height: number) {
+      vi.spyOn(el, 'clientWidth', 'get').mockReturnValue(width);
+      vi.spyOn(el, 'clientHeight', 'get').mockReturnValue(height);
+    }
 
     function setViewport({
       innerWidth,
@@ -564,8 +572,7 @@ describe('Utilities for other modules', () => {
     }) {
       vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(innerWidth);
       vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(innerHeight);
-      vi.spyOn(docEl, 'clientWidth', 'get').mockReturnValue(clientWidth);
-      vi.spyOn(docEl, 'clientHeight', 'get').mockReturnValue(clientHeight);
+      mockClientSize(document.documentElement, clientWidth, clientHeight);
       Object.defineProperty(window, 'visualViewport', {
         configurable: true,
         value: scale === undefined ? undefined : { scale },
@@ -574,10 +581,11 @@ describe('Utilities for other modules', () => {
 
     afterEach(() => {
       vi.restoreAllMocks();
-      Object.defineProperty(window, 'visualViewport', {
-        configurable: true,
-        value: undefined,
-      });
+      if (originalVisualViewport) {
+        Object.defineProperty(window, 'visualViewport', originalVisualViewport);
+      } else {
+        delete (window as { visualViewport?: unknown }).visualViewport;
+      }
     });
 
     it('records the layout viewport while pinch-zoomed on iOS', () => {
@@ -618,18 +626,19 @@ describe('Utilities for other modules', () => {
       expect(getWindowHeight()).toBe(800);
     });
 
-    it('ignores documentElement size in quirks mode', () => {
+    it('records the body size while pinch-zoomed in quirks mode', () => {
       vi.spyOn(document, 'compatMode', 'get').mockReturnValue('BackCompat');
       setViewport({
         innerWidth: 80,
-        innerHeight: 143,
+        innerHeight: 175,
         clientWidth: 402,
-        clientHeight: 5000,
+        clientHeight: 3036,
         scale: 5,
       });
+      mockClientSize(document.body, 402, 874);
 
-      expect(getWindowWidth()).toBe(80);
-      expect(getWindowHeight()).toBe(143);
+      expect(getWindowWidth()).toBe(402);
+      expect(getWindowHeight()).toBe(874);
     });
   });
 });

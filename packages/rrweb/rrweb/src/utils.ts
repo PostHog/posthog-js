@@ -302,13 +302,17 @@ export function getWindowScroll(win: Window): { left: number; top: number } {
 // which would replay the page in a tiny layout viewport.
 function getZoomedLayoutViewportSize(): { width: number; height: number } | null {
   const scale = window.visualViewport?.scale;
-  const docEl = document.documentElement;
-  if (!scale || scale <= 1 || !docEl || document.compatMode !== 'CSS1Compat') {
+  // In quirks mode, body reports the layout viewport and documentElement reports the document size.
+  const layoutEl =
+    document.compatMode === 'CSS1Compat'
+      ? document.documentElement
+      : document.body;
+  if (!scale || scale <= 1 || !layoutEl) {
     return null;
   }
   return {
-    width: Math.max(window.innerWidth, docEl.clientWidth),
-    height: Math.max(window.innerHeight, docEl.clientHeight),
+    width: Math.max(window.innerWidth, layoutEl.clientWidth),
+    height: Math.max(window.innerHeight, layoutEl.clientHeight),
   };
 }
 
