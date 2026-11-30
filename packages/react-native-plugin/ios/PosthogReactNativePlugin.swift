@@ -29,6 +29,10 @@ private func containsFatalJsErrorMarker(_ text: String?) -> Bool {
 
 private let fatalCaptureErrorCode = "PosthogReactNativePluginFatalCaptureError"
 
+/// How long a fatal capture waits for its request. JS gives the whole fatal path 2s
+/// (`FATAL_PERSISTENCE_TIMEOUT_MS`) before React Native aborts the app.
+private let fatalFlushTimeout: TimeInterval = 1.5
+
 /// Holds the JS-approved properties for the thread on which the JS layer's own fatal capture
 /// is running, so `beforeSend` can tell that capture apart from a native re-report of the same
 /// crash — and can put back the values native's own enrichment would otherwise win.
@@ -682,6 +686,11 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     /// promise while AsyncStorage is still draining. Delivery, retry and the relaunch flush
     /// are then the native SDK's job.
     ///
+    /// It resolves only after the request finishes, or after `fatalFlushTimeout`. React Native
+    /// aborts the app once this resolves; exiting before the request finished would leave the
+    /// event on disk, and the next launch would send it again. posthog-android sends a fatal
+    /// `$exception` the same way on its own. This runs on the module's method queue, not main.
+    ///
     /// The JS side drops its own copy of the event when this path is taken, so this must not
     /// silently no-op: a rejection tells JS the capture did not happen.
     @objc(captureFatalException:withTimestamp:withProperties:withResolver:withRejecter:)
@@ -720,6 +729,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             properties: properties,
             timestamp: date
         )
+        PostHogSDK.shared.flushBeforeExit(timeout: fatalFlushTimeout)
         resolve(nil)
     }
 
