@@ -94,6 +94,12 @@ jobs:
         run: ./gradlew assembleDebug :posthog_react-native-plugin:testDebugUnitTest --no-daemon --console=plain -PreactNativeArchitectures=arm64-v8a
         working-directory: ${{ env.EXAMPLE_DIR }}/android
 
+      # The example runs the New Architecture, so the build above never compiles src/oldarch.
+      - name: Compile plugin for the old architecture
+        if: steps.is-affected.outputs.is-affected == 'true'
+        run: ./gradlew :posthog_react-native-plugin:compileDebugKotlin -PnewArchEnabled=false --no-daemon --console=plain -PreactNativeArchitectures=arm64-v8a
+        working-directory: ${{ env.EXAMPLE_DIR }}/android
+
   build-ios-static-lib:
     permissions:
       contents: read
