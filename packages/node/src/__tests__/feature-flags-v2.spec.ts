@@ -30,13 +30,6 @@ const LOCAL_OUTCOMES = load('local_outcomes.json')
 // evaluator has no such boundary, so these cases are skipped.
 const NOT_APPLICABLE = 'not_applicable'
 
-// Contract 12.0.0 (PostHog/posthog-sdk-test-harness#125) makes a number in a filter that compares
-// text malformed, and the parser reads that rule. The vendored contract is older: its
-// `exact_scalar` case still holds the number 7, so the parser rejects the document. Contract
-// 12.0.0 changes the value to the string "7" with the same result. Remove this entry when the
-// contract copy is updated.
-const MALFORMED_SINCE_CONTRACT_12: ReadonlySet<string> = new Set(['v2_boolean.property.exact_scalar'])
-
 type Case = Record<string, any>
 
 /** Each case of a corpus, with the corpus defaults for its flag and context applied. */
@@ -163,10 +156,6 @@ describe('the config version 2 evaluator', () => {
       const expected = testCase.expected
       const { outcome, drawn } = await replay(testCase)
 
-      if (MALFORMED_SINCE_CONTRACT_12.has(testCase.id)) {
-        expect(outcome).toEqual({ outcome: 'unsupported', kind: 'malformed', field: 'property.value' })
-        return
-      }
       expect(sameJson(asExpectation(outcome), expected)).toBe(true)
       const local = localOutcome(expected)
       if (local.local_evaluation === 'conclusive') {
@@ -231,7 +220,7 @@ describe('the config version 2 evaluator', () => {
     expect(count(CASES.map((testCase) => `${testCase.corpus} ${testCase.expected.status}`))).toEqual({
       [`${BOOLEAN_CORPUS} success`]: 121,
       [`${BOOLEAN_CORPUS} error`]: 9,
-      [`${BOOLEAN_CORPUS} parse_error`]: 2,
+      [`${BOOLEAN_CORPUS} parse_error`]: 9,
       [`${BOOLEAN_CORPUS} omitted`]: 3,
       [`${VALUE_CORPUS} success`]: 38,
       [`${VALUE_CORPUS} parse_error`]: 11,
@@ -250,7 +239,7 @@ describe('the config version 2 evaluator', () => {
     ).toEqual({
       conclusive: 226,
       'inconclusive missing_context': 7,
-      'inconclusive unsupported_definition': 29,
+      'inconclusive unsupported_definition': 36,
       [NOT_APPLICABLE]: 3,
     })
     expect(SKIPPED.map((testCase) => testCase.id).sort()).toEqual([
@@ -258,7 +247,6 @@ describe('the config version 2 evaluator', () => {
       'v2_boolean.eligibility.inactive',
       'v2_boolean.eligibility.request_filtered',
     ])
-    expect([...MALFORMED_SINCE_CONTRACT_12].every((id) => REPLAYED.some((testCase) => testCase.id === id))).toBe(true)
     expect(count(REPLAYED.map((testCase) => `${testCase.corpus} ${testCase.family}`))).toEqual({
       [`${BOOLEAN_CORPUS} ordering`]: 18,
       [`${BOOLEAN_CORPUS} properties`]: 67,
@@ -266,7 +254,7 @@ describe('the config version 2 evaluator', () => {
       [`${BOOLEAN_CORPUS} errors`]: 6,
       [`${BOOLEAN_CORPUS} hashing`]: 21,
       [`${BOOLEAN_CORPUS} white_box`]: 10,
-      [`${BOOLEAN_CORPUS} parser`]: 2,
+      [`${BOOLEAN_CORPUS} parser`]: 9,
       [`${VALUE_CORPUS} ordering`]: 27,
       [`${VALUE_CORPUS} values`]: 11,
       [`${VALUE_CORPUS} parser`]: 11,
