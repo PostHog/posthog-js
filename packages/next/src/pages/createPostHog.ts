@@ -57,6 +57,6 @@ export function createPostHog(config: CreatePostHogConfig = {}): PagesCreatePost
 
     return {
         getPostHog: (ctx: GetServerSidePropsContext) =>
-            getServerSidePostHog(ctx, getProjectTokenOption(config), config.options, getDistinctId),
+            getServerSidePostHog(ctx, getProjectTokenOption(config), config.options, getDistinctId, config.consent),
     }
 }

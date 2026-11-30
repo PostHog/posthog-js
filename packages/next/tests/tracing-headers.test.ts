@@ -92,5 +92,19 @@ describe('readTracingHeaders', () => {
                 windowId: undefined,
             })
         })
+
+        it('matches header names case-insensitively and sanitizes control chars, whitespace, and length', () => {
+            const headers: Record<string, string | string[] | undefined> = {
+                'X-PostHog-Distinct-Id': ['  ', ` user\u0000_123\n `],
+                'X-POSTHOG-SESSION-ID': 'a'.repeat(1500),
+                'X-PostHog-Window-Id': ' \t\r\n ',
+            }
+
+            expect(readTracingHeaders(headers)).toEqual({
+                distinctId: 'user_123',
+                sessionId: 'a'.repeat(1000),
+                windowId: undefined,
+            })
+        })
     })
 })

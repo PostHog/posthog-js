@@ -50,20 +50,24 @@ const {
     }
 })
 
-vi.mock('posthog-node', () => ({
-    PostHog: vi.fn().mockImplementation(() => ({
-        capture: mockCapture,
-        identify: mockIdentify,
-        isFeatureEnabled: mockIsFeatureEnabled,
-        getFeatureFlag: mockGetFeatureFlag,
-        getFeatureFlagPayload: mockGetFeatureFlagPayload,
-        getAllFlags: mockGetAllFlags,
-        getAllFlagsAndPayloads: mockGetAllFlagsAndPayloads,
-        shutdown: mockShutdown,
-        enterContext: mockEnterContext,
-        withContext: mockWithContext,
-    })),
-}))
+vi.mock('posthog-node', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('posthog-node')>()
+    return {
+        ...actual,
+        PostHog: vi.fn().mockImplementation(() => ({
+            capture: mockCapture,
+            identify: mockIdentify,
+            isFeatureEnabled: mockIsFeatureEnabled,
+            getFeatureFlag: mockGetFeatureFlag,
+            getFeatureFlagPayload: mockGetFeatureFlagPayload,
+            getAllFlags: mockGetAllFlags,
+            getAllFlagsAndPayloads: mockGetAllFlagsAndPayloads,
+            shutdown: mockShutdown,
+            enterContext: mockEnterContext,
+            withContext: mockWithContext,
+        })),
+    }
+})
 
 // Mock next/headers cookies()
 function createMockCookies(entries: Record<string, string>) {
@@ -387,7 +391,7 @@ describe('createPostHog().getPostHog', () => {
     })
 
     describe('consent awareness', () => {
-        it('returns the client directly without proxy when consent cookie is 0', async () => {
+        it('returns a request-scoped opted-out proxy that drops captures and flags when consent cookie is 0', async () => {
             const cookieStore = createMockCookies({
                 ph_phc_test123_posthog: JSON.stringify({
                     distinct_id: 'user_abc',
@@ -399,8 +403,34 @@ describe('createPostHog().getPostHog', () => {
 
             const client = await createPostHog({ projectToken: 'phc_test123' }).getPostHog()
             expect(client).toBeDefined()
-            // When opted out, methods should not go through withContext
             client.capture({ distinctId: 'user_abc', event: 'test_event' })
+            expect(await client.getFeatureFlag('flag-a')).toBeUndefined()
+            expect(await client.getAllFlags()).toEqual({})
+            expect(await client.getAllFlagsAndPayloads()).toEqual({ featureFlags: {}, featureFlagPayloads: {} })
+            const evaluated = await client.evaluateFlags()
+            expect(evaluated.isEnabled('flag-a')).toBe(false)
+            expect(evaluated.getFlag('flag-a')).toBeUndefined()
+            expect(evaluated.onlyAccessed().keys).toEqual([])
+            const span = client.startSpan('opted-out-span')
+            expect(span.traceparent()).toBeNull()
+            expect(span.tracestate()).toBeNull()
+            expect(span.recordException(new Error('ignored'))).toBe(span)
+            expect(client.getContext()).toBeUndefined()
+            expect(mockCapture).not.toHaveBeenCalled()
+            expect(mockGetFeatureFlag).not.toHaveBeenCalled()
+            expect(mockGetAllFlags).not.toHaveBeenCalled()
+            expect(mockGetAllFlagsAndPayloads).not.toHaveBeenCalled()
+            expect(mockWithContext).not.toHaveBeenCalled()
+        })
+
+        it('respects consent config such as opt_out_capturing_by_default', async () => {
+            const client = await createPostHog({
+                projectToken: 'phc_test123',
+                consent: { opt_out_capturing_by_default: true },
+            }).getPostHog()
+
+            client.capture({ event: 'should_not_send' })
+            expect(mockCapture).not.toHaveBeenCalled()
             expect(mockWithContext).not.toHaveBeenCalled()
         })
 
@@ -421,6 +451,123 @@ describe('createPostHog().getPostHog', () => {
                 expect.objectContaining({ distinctId: 'user_abc' }),
                 expect.any(Function)
             )
+        })
+    })
+
+    describe('request-scoped proxy isolation', () => {
+        it('ignores singleton mutator methods on request-scoped clients', async () => {
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+            const cookieStore = createMockCookies({
+                ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'user_abc' }),
+            })
+            ;(cookies as vi.Mock).mockResolvedValue(cookieStore)
+
+            try {
+                const client = await createPostHog({ projectToken: 'phc_test123' }).getPostHog()
+                await expect(client.shutdown()).resolves.toBeUndefined()
+                await expect((client as any).optOut()).resolves.toBeUndefined()
+                await expect((client as any).register({ leaked: true })).resolves.toBeUndefined()
+                client.overrideFeatureFlags(['flag-a'])
+
+                expect(mockShutdown).not.toHaveBeenCalled()
+                expect(warnSpy).toHaveBeenCalledTimes(4)
+            } finally {
+                warnSpy.mockRestore()
+            }
+        })
+
+        it('preserves explicit multi-level nested withContext overrides instead of clobbering them', async () => {
+            const { withRequestContext } = await import('../src/server/getPostHog')
+            const contextStack: Array<Record<string, any>> = []
+            const observed: Array<Record<string, any> | undefined> = []
+
+            const target = {
+                getContext: () => contextStack[contextStack.length - 1],
+                withContext: (data: Record<string, any>, fn: () => unknown, options?: { fresh?: boolean }) => {
+                    const prev = options?.fresh ? undefined : contextStack[contextStack.length - 1]
+                    const next = {
+                        distinctId: data.distinctId ?? prev?.distinctId,
+                        sessionId: data.sessionId ?? prev?.sessionId,
+                        properties: { ...(prev?.properties ?? {}), ...(data.properties ?? {}) },
+                    }
+                    contextStack.push(next)
+                    try {
+                        return fn()
+                    } finally {
+                        contextStack.pop()
+                    }
+                },
+                capture: () => {
+                    observed.push(contextStack[contextStack.length - 1])
+                },
+            } as any
+
+            const scoped = withRequestContext(target, {
+                distinctId: 'cookie-user',
+                sessionId: 'req-session',
+                properties: { $session_id: 'req-session', source: 'request' },
+            })
+
+            scoped.withContext({ distinctId: 'override-user', properties: { role: 'admin' } }, () => {
+                scoped.withContext({ properties: { step: 2 } }, () => {
+                    scoped.capture({ event: 'admin_action' })
+                })
+            })
+
+            expect(observed).toEqual([
+                {
+                    distinctId: 'override-user',
+                    sessionId: 'req-session',
+                    properties: { $session_id: 'req-session', source: 'request', role: 'admin', step: 2 },
+                },
+            ])
+        })
+
+        it('does not leak per-request context or opt-out state through lazy singleton getters like logger', async () => {
+            const { createOptedOutPostHogProxy, withRequestContext } = await import('../src/server/getPostHog')
+            const logged: Array<{ body: string; distinctId?: string }> = []
+            let activeContext: { distinctId?: string } | undefined
+
+            class FakeClient {
+                private _logger?: { info: (body: string) => void }
+                getContext() {
+                    return activeContext
+                }
+                withContext<T>(data: { distinctId?: string }, fn: () => T): T {
+                    const prev = activeContext
+                    activeContext = { distinctId: data.distinctId ?? prev?.distinctId }
+                    try {
+                        return fn()
+                    } finally {
+                        activeContext = prev
+                    }
+                }
+                captureLog({ body }: { body: string }) {
+                    logged.push({ body, distinctId: activeContext?.distinctId })
+                }
+                get logger() {
+                    if (!this._logger) {
+                        this._logger = { info: (body: string) => this.captureLog({ body }) }
+                    }
+                    return this._logger
+                }
+            }
+
+            const singleton = new FakeClient() as any
+            const optedOut = createOptedOutPostHogProxy(singleton)
+            const req1 = withRequestContext(singleton, { distinctId: 'user-1' })
+            const req2 = withRequestContext(singleton, { distinctId: 'user-2' })
+
+            // Accessing logger on opted-out first must neither log nor poison the singleton
+            ;(optedOut as any).logger.info('dropped')
+            // Accessing logger on req1 must not bind req2 to user-1
+            ;(req1 as any).logger.info('from-req1')
+            ;(req2 as any).logger.info('from-req2')
+
+            expect(logged).toEqual([
+                { body: 'from-req1', distinctId: 'user-1' },
+                { body: 'from-req2', distinctId: 'user-2' },
+            ])
         })
     })
 })

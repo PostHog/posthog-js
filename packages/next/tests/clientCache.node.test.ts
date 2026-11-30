@@ -40,4 +40,18 @@ describe('clientCache.node cache sharing', () => {
         expect(read).toBe(created)
         expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
     })
+
+    it('deduplicates concurrent cold-start client creation for the same key', async () => {
+        const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
+        const clients = await Promise.all(
+            Array.from({ length: 10 }, () =>
+                getOrCreateNodeClient('phc_concurrent_key', { host: 'https://concurrent.test.com' })
+            )
+        )
+
+        expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
+        for (const client of clients) {
+            expect(client).toBe(clients[0])
+        }
+    })
 })

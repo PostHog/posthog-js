@@ -1,17 +1,18 @@
 import type { GetServerSidePropsContext } from 'next'
 import type { PostHogOptions, IPostHog } from 'posthog-node'
 import { getOrCreateNodeClient } from '../server/clientCache.node.js'
-import { cookieStoreFromHeader, readPostHogCookie, isOptedOut } from '../shared/cookie.js'
+import { cookieStoreFromHeader, readPostHogCookie, isOptedOut, type ConsentConfig } from '../shared/cookie.js'
 import { resolveHostOrDefault, resolveProjectToken } from '../shared/config.js'
 import { readTracingHeaders, buildContextData } from '../shared/tracing-headers.js'
 import { resolveServerDistinctId, type PostHogDistinctIdResolver } from '../shared/identity.js'
-import { withRequestContext } from '../server/getPostHog.js'
+import { createOptedOutPostHogProxy, withRequestContext } from '../server/getPostHog.js'
 
 export async function getServerSidePostHog(
     ctx: GetServerSidePropsContext,
     projectToken?: string,
     options?: Partial<PostHogOptions>,
-    getDistinctId?: PostHogDistinctIdResolver
+    getDistinctId?: PostHogDistinctIdResolver,
+    consent?: ConsentConfig
 ): Promise<IPostHog> {
     const resolvedProjectToken = resolveProjectToken(projectToken)
     const host = resolveHostOrDefault(options?.host)
@@ -24,8 +25,8 @@ export async function getServerSidePostHog(
 
     const cookieStore = cookieStoreFromHeader(ctx.req.headers.cookie || '')
 
-    if (isOptedOut(cookieStore, resolvedProjectToken)) {
-        return client
+    if (isOptedOut(cookieStore, resolvedProjectToken, consent)) {
+        return createOptedOutPostHogProxy(client)
     }
 
     const state = readPostHogCookie(cookieStore, resolvedProjectToken)

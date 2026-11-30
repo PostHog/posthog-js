@@ -1,11 +1,151 @@
-import { isFunction } from '@posthog/core'
-import type { PostHog, PostHogOptions, IPostHog } from 'posthog-node'
+import { inertSpan, isFunction, isUndefined } from '@posthog/core'
+import { FeatureFlagEvaluations, type PostHog, type PostHogOptions, type IPostHog } from 'posthog-node'
 import { cookies, headers } from 'next/headers.js'
 import { getOrCreateNodeClient } from './clientCache.node.js'
-import { readPostHogCookie, isOptedOut } from '../shared/cookie.js'
+import { readPostHogCookie, isOptedOut, type ConsentConfig } from '../shared/cookie.js'
 import { resolveProjectToken, resolveHostOrDefault } from '../shared/config.js'
 import { readTracingHeaders, buildContextData } from '../shared/tracing-headers.js'
 import { resolveServerDistinctId, type PostHogDistinctIdResolver } from '../shared/identity.js'
+
+const SYNC_SINGLETON_MUTATORS = new Set<string | symbol>(['overrideFeatureFlags', 'debug'])
+
+const ASYNC_SINGLETON_MUTATORS = new Set<string | symbol>([
+    'register',
+    'unregister',
+    'registerOptions',
+    'unregisterOptions',
+    'optOut',
+    'optIn',
+    'disable',
+    'enable',
+    'shutdown',
+])
+
+const OPTED_OUT_SYNC_NOOPS = new Set<string | symbol>([
+    'capture',
+    'captureException',
+    'captureAi',
+    'captureLog',
+    'identify',
+    'setPersonProperties',
+    'unsetPersonProperties',
+    'alias',
+    'groupIdentify',
+    ...SYNC_SINGLETON_MUTATORS,
+])
+
+const OPTED_OUT_ASYNC_VOID_NOOPS = new Set<string | symbol>([
+    'captureImmediate',
+    'captureExceptionImmediate',
+    'captureAiImmediate',
+    'identifyImmediate',
+    'aliasImmediate',
+    'groupIdentifyImmediate',
+    'flush',
+    'reloadFeatureFlags',
+    ...ASYNC_SINGLETON_MUTATORS,
+])
+
+const OPTED_OUT_ASYNC_UNDEFINED_NOOPS = new Set<string | symbol>([
+    'isFeatureEnabled',
+    'getFeatureFlag',
+    'getFeatureFlagPayload',
+    'getFeatureFlagResult',
+])
+
+const INERT_LOGGER = {
+    trace: () => {},
+    debug: () => {},
+    info: () => {},
+    warn: () => {},
+    error: () => {},
+    fatal: () => {},
+}
+
+const INERT_METRICS = {
+    count: () => {},
+    gauge: () => {},
+    histogram: () => {},
+    flush: async () => {},
+}
+
+const INERT_FLAG_EVALUATIONS_HOST = {
+    captureFlagCalledEventIfNeeded: () => {},
+    resolveSendFeatureFlagEvents: () => false,
+    logWarning: () => {},
+}
+
+function createEmptyFlagEvaluations(): FeatureFlagEvaluations {
+    return new FeatureFlagEvaluations({
+        host: INERT_FLAG_EVALUATIONS_HOST,
+        distinctId: '',
+        flags: {},
+    })
+}
+
+/**
+ * Returns a request-scoped opted-out `IPostHog` wrapper that drops captures,
+ * skips flag evaluation, and never mutates the shared singleton client.
+ */
+export function createOptedOutPostHogProxy(client: IPostHog): IPostHog {
+    return new Proxy(client, {
+        get(target, prop) {
+            if (OPTED_OUT_SYNC_NOOPS.has(prop)) {
+                return () => undefined
+            }
+            if (OPTED_OUT_ASYNC_VOID_NOOPS.has(prop) || OPTED_OUT_ASYNC_UNDEFINED_NOOPS.has(prop)) {
+                return async () => undefined
+            }
+            if (prop === 'getAllFlags') {
+                return async () => ({})
+            }
+            if (prop === 'getAllFlagsAndPayloads') {
+                return async () => ({ featureFlags: {}, featureFlagPayloads: {} })
+            }
+            if (prop === 'evaluateFlags') {
+                return async () => createEmptyFlagEvaluations()
+            }
+            if (prop === 'getContext') {
+                return () => undefined
+            }
+            if (prop === 'withContext') {
+                return <T>(_data: unknown, fn: () => T) => fn()
+            }
+            if (prop === 'startSpan') {
+                return () => inertSpan()
+            }
+            if (prop === 'withSpan') {
+                return <T>(
+                    _name: string,
+                    optionsOrFn: unknown,
+                    maybeFn?: (span: ReturnType<typeof inertSpan>) => T
+                ) => {
+                    const fn = (isFunction(optionsOrFn) ? optionsOrFn : maybeFn) as
+                        | ((span: ReturnType<typeof inertSpan>) => T)
+                        | undefined
+                    return fn ? fn(inertSpan()) : undefined
+                }
+            }
+            if (prop === 'getActiveSpan') {
+                return () => null
+            }
+            if (prop === 'logger') {
+                return INERT_LOGGER
+            }
+            if (prop === 'metrics') {
+                return INERT_METRICS
+            }
+            if (prop === 'isLocalEvaluationReady') {
+                return () => false
+            }
+            if (prop === 'waitForLocalEvaluationReady') {
+                return async () => false
+            }
+            const value = Reflect.get(target, prop, target)
+            return isFunction(value) ? value.bind(target) : value
+        },
+    }) as IPostHog
+}
 
 /**
  * Wraps the shared client in a Proxy that applies request-scoped context
@@ -14,14 +154,74 @@ import { resolveServerDistinctId, type PostHogDistinctIdResolver } from '../shar
  * across the await boundary of this async function.
  */
 export function withRequestContext(client: IPostHog, contextData: Parameters<IPostHog['withContext']>[0]): IPostHog {
+    const runWithRequestContext = <T>(target: IPostHog, fn: () => T): T => {
+        if (isFunction(target.getContext) && !isUndefined(target.getContext())) {
+            return fn()
+        }
+        return target.withContext(contextData, fn)
+    }
+
     return new Proxy(client, {
-        get(target, prop, receiver) {
-            if (prop === 'withContext') {
-                return Reflect.get(target, prop, receiver)
+        get(target, prop) {
+            if (SYNC_SINGLETON_MUTATORS.has(prop)) {
+                return () => {
+                    // oxlint-disable-next-line no-console
+                    console.warn(
+                        `[PostHog Next.js] "${String(prop)}()" is ignored on a request-scoped client because it would mutate the shared PostHog singleton across requests.`
+                    )
+                    return undefined
+                }
             }
-            const value = Reflect.get(target, prop, receiver)
+            if (ASYNC_SINGLETON_MUTATORS.has(prop)) {
+                return async () => {
+                    // oxlint-disable-next-line no-console
+                    console.warn(
+                        `[PostHog Next.js] "${String(prop)}()" is ignored on a request-scoped client because it would mutate the shared PostHog singleton across requests.`
+                    )
+                    return undefined
+                }
+            }
+            if (prop === 'withContext') {
+                return <T>(
+                    innerData: Parameters<IPostHog['withContext']>[0],
+                    fn: () => T,
+                    options?: Parameters<IPostHog['withContext']>[2]
+                ) => {
+                    if (
+                        options?.fresh === true ||
+                        (isFunction(target.getContext) && !isUndefined(target.getContext()))
+                    ) {
+                        return target.withContext(innerData, fn, options)
+                    }
+                    return target.withContext(contextData, () => target.withContext(innerData, fn, options))
+                }
+            }
+            if (prop === 'logger') {
+                const baseLogger = Reflect.get(target, 'logger', target) as Record<string, unknown> | undefined
+                if (!baseLogger) {
+                    return baseLogger
+                }
+                const wrapLog =
+                    (level: string) =>
+                    (...args: unknown[]) => {
+                        const fn = baseLogger[level]
+                        if (isFunction(fn)) {
+                            return runWithRequestContext(target, () => fn.apply(baseLogger, args))
+                        }
+                        return undefined
+                    }
+                return {
+                    trace: wrapLog('trace'),
+                    debug: wrapLog('debug'),
+                    info: wrapLog('info'),
+                    warn: wrapLog('warn'),
+                    error: wrapLog('error'),
+                    fatal: wrapLog('fatal'),
+                }
+            }
+            const value = Reflect.get(target, prop, target)
             if (isFunction(value)) {
-                return (...args: unknown[]) => target.withContext(contextData, () => value.apply(target, args))
+                return (...args: unknown[]) => runWithRequestContext(target, () => value.apply(target, args))
             }
             return value
         },
@@ -75,8 +275,9 @@ export async function getConfiguredPostHogClient(
 export async function resolvePostHogRequest(
     projectToken?: string,
     options?: Partial<PostHogOptions>,
-    getDistinctId?: PostHogDistinctIdResolver
-): Promise<{ client: PostHog; contextData?: Parameters<IPostHog['withContext']>[0] }> {
+    getDistinctId?: PostHogDistinctIdResolver,
+    consent?: ConsentConfig
+): Promise<{ client: PostHog; contextData?: Parameters<IPostHog['withContext']>[0]; optedOut?: boolean }> {
     const { client, resolvedProjectToken } = await getConfiguredPostHogClient(projectToken, options)
 
     if (!resolvedProjectToken) {
@@ -85,8 +286,8 @@ export async function resolvePostHogRequest(
 
     const cookieStore = await cookies()
 
-    if (isOptedOut(cookieStore, resolvedProjectToken)) {
-        return { client }
+    if (isOptedOut(cookieStore, resolvedProjectToken, consent)) {
+        return { client, optedOut: true }
     }
 
     const state = readPostHogCookie(cookieStore, resolvedProjectToken)
@@ -107,8 +308,12 @@ export async function resolvePostHogRequest(
 export async function getRequestScopedPostHog(
     projectToken?: string,
     options?: Partial<PostHogOptions>,
-    getDistinctId?: PostHogDistinctIdResolver
+    getDistinctId?: PostHogDistinctIdResolver,
+    consent?: ConsentConfig
 ): Promise<IPostHog> {
-    const { client, contextData } = await resolvePostHogRequest(projectToken, options, getDistinctId)
+    const { client, contextData, optedOut } = await resolvePostHogRequest(projectToken, options, getDistinctId, consent)
+    if (optedOut) {
+        return createOptedOutPostHogProxy(client)
+    }
     return contextData ? withRequestContext(client, contextData) : client
 }
