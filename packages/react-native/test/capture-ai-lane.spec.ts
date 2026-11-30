@@ -1,4 +1,3 @@
-import { PostHogPersistedProperty } from '@posthog/core'
 import { CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES, CaptureAiLane } from '../src/capture-ai-lane'
 
 describe('CaptureAiLane', () => {
@@ -10,20 +9,9 @@ describe('CaptureAiLane', () => {
     vi.useFakeTimers()
   })
 
-  it('stores an AI event captured while storage loads before waitForPersist resolves', async () => {
-    let loaded!: () => void
-    const values: Record<string, unknown> = {}
-    const storage = {
-      preloadPromise: new Promise<void>((resolve) => (loaded = resolve)),
-      getItem: (key: string) => values[key],
-      setItem: (key: string, value: unknown) => {
-        values[key] = value
-      },
-      removeItem: (key: string) => {
-        delete values[key]
-      },
-      waitForPersist: async () => {},
-    }
+  it('stores an AI event captured while stored events load before waitForPersist resolves', async () => {
+    let listed!: () => void
+    const listing = new Promise<void>((resolve) => (listed = resolve))
     const files: Record<string, string> = {}
     const eventFiles = {
       storage: {
@@ -34,12 +22,14 @@ describe('CaptureAiLane', () => {
         removeItem: async (key: string) => {
           delete files[key]
         },
-        keys: async () => Object.keys(files),
+        keys: async () => {
+          await listing
+          return Object.keys(files)
+        },
       },
       suffix: '.event',
     }
     const lane = new CaptureAiLane(
-      storage as any,
       eventFiles,
       {
         flushAt: 100,
@@ -66,12 +56,13 @@ describe('CaptureAiLane', () => {
     })
     await new Promise((resolve) => setTimeout(resolve, 10))
     expect(persisted).toBe(false)
+    expect(files).toEqual({})
 
-    loaded()
+    listed()
     await wait
 
-    const [stored] = values[PostHogPersistedProperty.AiQueue]
-    expect(stored.uuid).toBe(uuid)
-    expect(JSON.parse(files[`${stored.file}.event`]).uuid).toBe(uuid)
+    const [file] = Object.keys(files)
+    expect(file.endsWith(`_${uuid}.event`)).toBe(true)
+    expect(JSON.parse(files[file]).uuid).toBe(uuid)
   })
 })

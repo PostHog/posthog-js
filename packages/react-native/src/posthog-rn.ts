@@ -52,9 +52,7 @@ import {
   createLogsStorage,
   createEventsMemoryStorage,
   createLogsMemoryStorage,
-  createAiStorage,
   AI_EVENT_FILE_SUFFIX,
-  createAiMemoryStorage,
 } from './storage'
 import {
   CaptureAiLane,
@@ -510,7 +508,6 @@ export class PostHog extends PostHogCoreBase {
   private _persistence: PostHogOptions['persistence']
   private _eventsStorage: PostHogRNStorage
   private _logsStorage: PostHogRNStorage
-  private _aiStorage: PostHogRNStorage
   private _aiEventFiles?: CaptureAiEventFiles
   private _aiLane: CaptureAiLane
   // Set while `_shutdown` runs: core's drain loop calls `flush()`, and the AI lane drains on its own there.
@@ -733,14 +730,11 @@ export class PostHog extends PostHogCoreBase {
       const aiEventStorage =
         this.isDisabled || options?.customStorage ? undefined : buildAiEventStorage(this.projectToken)
       if (aiEventStorage) {
-        this._aiStorage = createAiStorage(aiEventStorage)
         this._aiEventFiles = { storage: aiEventStorage, suffix: AI_EVENT_FILE_SUFFIX }
-      } else {
-        this._aiStorage = createAiMemoryStorage()
       }
       // `allSettled` so one pipeline's preload failure doesn't block the other. The failing
       // cache starts empty; future writes still target its configured storage backend.
-      const preloads: Array<['events' | 'logs' | 'AI events', Promise<void>]> = []
+      const preloads: Array<['events' | 'logs', Promise<void>]> = []
       if (this._eventsStorage.preloadPromise) {
         void this._eventsStorage.preloadPromise.catch(() => {
           this._eventsStoragePreloadSucceeded = false
@@ -749,9 +743,6 @@ export class PostHog extends PostHogCoreBase {
       }
       if (this._logsStorage.preloadPromise) {
         preloads.push(['logs', this._logsStorage.preloadPromise])
-      }
-      if (this._aiStorage.preloadPromise) {
-        preloads.push(['AI events', this._aiStorage.preloadPromise])
       }
       if (preloads.length > 0) {
         storagePromise = allSettled(preloads.map(([, p]) => p)).then((results) => {
@@ -765,7 +756,6 @@ export class PostHog extends PostHogCoreBase {
     } else {
       this._eventsStorage = createEventsMemoryStorage()
       this._logsStorage = createLogsMemoryStorage()
-      this._aiStorage = createAiMemoryStorage()
     }
     this._analyticsCompression = options?.disableCompression ? 'none' : 'gzip'
     this._aiLane = this._createCaptureAiLane(options)
@@ -1412,7 +1402,6 @@ export class PostHog extends PostHogCoreBase {
       Math.floor(positive(options?.captureAiMaxQueueSize) ?? CAPTURE_AI_DEFAULT_MAX_QUEUE_SIZE)
     )
     return new CaptureAiLane(
-      this._aiStorage,
       this._aiEventFiles,
       {
         // A queue smaller than flushAt would evict events before a count flush could send them.

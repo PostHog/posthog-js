@@ -1,10 +1,4 @@
-import {
-  PostHogPersistedProperty,
-  safeSetTimeout,
-  uuidv7,
-  type Logger,
-  type PostHogEventProperties,
-} from '@posthog/core'
+import { safeSetTimeout, uuidv7, type Logger, type PostHogEventProperties } from '@posthog/core'
 import {
   canonicalizeUuid,
   serializeV1Event,
@@ -17,7 +11,6 @@ import {
   type V1SendDeferral,
 } from '@posthog/core/capture-v1'
 import type { ExpoFileStorage } from './native-deps'
-import type { PostHogRNStorage } from './storage'
 
 /** Capture drops AI events whose properties are over 8 MiB; the whole-event measure allows 64 KiB for the rest. */
 export const CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES = 8 * 1024 * 1024 + 64 * 1024
@@ -35,40 +28,21 @@ export interface CaptureAiLaneSettings {
   maxEventBytes: number
 }
 
-/** Where queued AI events are stored across launches: each event's JSON in its own file, named a UUIDv7 and `suffix`. */
+/**
+ * Where queued AI events are stored across launches: each event's JSON in its own file. The folder is the queue: a
+ * file's name holds what the queue needs without reading it, and names sort in the order the events were queued.
+ */
 export interface CaptureAiEventFiles {
   storage: Pick<ExpoFileStorage, 'getItem' | 'setItem' | 'removeItem' | 'keys'>
   suffix: string
 }
 
-/** A file's UUIDv7 name, so a stored index can only name a file in the AI folder. */
-const FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/
+/** A file's name before the suffix: a fresh UUIDv7, then the event's size, properties size and uuid. */
+const FILE_NAME =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}_(\d+)_(\d+)_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
 
-/**
- * A queued AI event's entry in the stored index; its JSON is in the file named `file` and the suffix. It is written
- * field by field rather than as core's `SerializedV1Event`, so a change to that type can't silently drop events an
- * earlier version queued.
- */
-interface StoredAiEvent {
-  uuid: string
-  bytes: number
-  propertiesBytes: number
-  file: string
-}
-
-const isStoredEvent = (item: unknown): item is StoredAiEvent => {
-  if (typeof item !== 'object' || item === null) {
-    return false
-  }
-  const { uuid, bytes, propertiesBytes, file } = item as StoredAiEvent
-  return (
-    typeof uuid === 'string' &&
-    typeof bytes === 'number' &&
-    typeof propertiesBytes === 'number' &&
-    typeof file === 'string' &&
-    FILE_ID.test(file)
-  )
-}
+const fileName = ({ uuid, bytes, propertiesBytes }: QueuedAiEvent): string =>
+  `${uuidv7()}_${bytes}_${propertiesBytes}_${uuid}`
 
 /** A queued event. With files, its `json` is let go once its file is written, and read back when its batch is sent. */
 type QueuedAiEvent = Omit<SerializedV1Event, 'json'> & { json?: string }
@@ -77,9 +51,8 @@ type QueuedAiEvent = Omit<SerializedV1Event, 'json'> & { json?: string }
  * The `captureAi()` delivery lane: its own durable queue, flush cycle, resend wait and sender, so a
  * slow or failing AI upload never holds back analytics events, and the reverse. Events are queued
  * already serialized, so each one is serialized once. With `files`, each event is written once to its
- * own file, deleted once it leaves the queue, and only a small index is rewritten on each change; only
- * the index stays in memory, and a batch's events are read from their files when it is sent. Without
- * `files`, the queue is kept in memory.
+ * own file and deleted once it leaves the queue; only each file's name stays in memory, and a batch's
+ * events are read from their files when it is sent. Without `files`, the queue is kept in memory.
  */
 export class CaptureAiLane {
   private _chain: Promise<void>
@@ -102,15 +75,14 @@ export class CaptureAiLane {
   private _events: QueuedAiEvent[] = []
   private _loaded = false
   private readonly _loadPromise: Promise<void>
-  // Each file is named by a fresh UUIDv7, so no stored file is ever overwritten.
-  private _fileIds = new Map<QueuedAiEvent, string>()
+  // Each file's name starts with a fresh UUIDv7, so no stored file is ever overwritten.
+  private _fileNames = new Map<QueuedAiEvent, string>()
   // File writes and deletes run one at a time, in the order they were queued.
   private _fileOps: Promise<void> = Promise.resolve()
   // JSON for a file whose write hasn't started; deleting the file first drops it, so an evicted event's JSON isn't kept.
   private _unwritten = new Map<string, string>()
 
   constructor(
-    private readonly _storage: PostHogRNStorage,
     private readonly _files: CaptureAiEventFiles | undefined,
     private readonly _settings: CaptureAiLaneSettings,
     private readonly _sender: () => V1CaptureSender,
@@ -123,13 +95,13 @@ export class CaptureAiLane {
     this._chain = this._loadPromise
   }
 
-  /** Resolves once storage has loaded and the stored index and every queued file write and delete have landed. Never rejects. */
+  /** Resolves once stored events have loaded and every queued file write and delete has landed. Never rejects. */
   async waitForPersist(): Promise<void> {
-    // Events captured while storage loads get their files only once it has.
+    // Events captured while stored events load get their files only once they have.
     if (!this._loaded) {
       await this._loadPromise
     }
-    await Promise.all([this._storage.waitForPersist(), this._fileOps])
+    await this._fileOps
   }
 
   /** Queues an already built and normalized event and returns its uuid as sent; undefined when it is dropped instead. */
@@ -143,14 +115,15 @@ export class CaptureAiLane {
       this._onLocalDrops([{ uuid: uuid ?? String(message.uuid), details }])
       return undefined
     }
-    const problem = wireProblem(message)
-    if (problem) {
+    // Core gives every event a valid uuid, which the event's file name holds.
+    const problem = uuid === undefined ? 'invalid uuid' : wireProblem(message)
+    if (problem || uuid === undefined) {
       this._logger.warn(`Dropping AI event "${name}": ${problem}.`)
       return drop('invalid event')
     }
     let event: SerializedV1Event
     try {
-      event = serializeV1Event(uuid ? { ...message, uuid } : message)
+      event = serializeV1Event({ ...message, uuid })
     } catch (e) {
       this._logger.error(`Dropping AI event "${name}": it could not be serialized.`, e)
       return drop('unserializable event')
@@ -321,8 +294,8 @@ export class CaptureAiLane {
       // A lone event that keeps timing out goes to the back of the queue, so the events behind it still go out.
       if (deferral.timedOut && keptInOrder.length === 1 && this._events.length > 1) {
         const [stuck] = keptInOrder
+        // In memory only: after a relaunch the folder's order puts it back where it was captured.
         this._setQueue([...this._events.filter((event) => event !== stuck), stuck])
-        await this.waitForPersist()
         this._scheduleResend(deferral.retryAfterMs)
         return
       }
@@ -422,37 +395,16 @@ export class CaptureAiLane {
     const restored: QueuedAiEvent[] = []
     try {
       if (this._files) {
-        await this._storage.preloadPromise?.catch(() => {})
-        // Stopped before storage loaded: leave the stored queue as it is for a later launch.
-        if (this._stopped) {
-          return
-        }
-        const stored = this._storage.getItem(PostHogPersistedProperty.AiQueue)
-        const entries = Array.isArray(stored) ? stored.filter(isStoredEvent) : []
-        const found = await this._listFiles()
-        if (this._stopped) {
-          return
-        }
-        const indexed = new Set<string>()
-        for (const { uuid, bytes, propertiesBytes, file } of entries) {
-          const item: QueuedAiEvent = { uuid, bytes, propertiesBytes }
-          this._fileIds.set(item, file)
-          indexed.add(file)
+        for (const file of (await this._listFiles()).sort()) {
+          const [, bytes, propertiesBytes, uuid] = FILE_NAME.exec(file)!
+          const item: QueuedAiEvent = { uuid, bytes: Number(bytes), propertiesBytes: Number(propertiesBytes) }
+          this._fileNames.set(item, file)
           restored.push(item)
-        }
-        // Files the index doesn't list were sent, evicted, or never indexed before the app was killed. Without
-        // a stored index that was read, a failed read can't be told from an empty queue, so every file is kept.
-        if (this._storage.loadedStoredContents) {
-          for (const file of found) {
-            if (!indexed.has(file)) {
-              this._removeFile(file)
-            }
-          }
         }
       }
     } finally {
       this._loaded = true
-      // Events captured while storage loaded go after the earlier launch's, and get their files now.
+      // Events captured while stored events loaded go after the earlier launch's, and get their files now.
       if (!this._stopped && (restored.length > 0 || this._events.length > 0)) {
         this._events = [...restored, ...this._events]
         this._setTrimmedQueue([...this._events])
@@ -465,7 +417,7 @@ export class CaptureAiLane {
 
   /** The event's JSON from its file, or undefined when the file is missing or was cut off mid-write. */
   private async _readFile(item: QueuedAiEvent): Promise<string | undefined> {
-    const file = this._fileIds.get(item)
+    const file = this._fileNames.get(item)
     if (!this._files || file === undefined) {
       return undefined
     }
@@ -475,18 +427,18 @@ export class CaptureAiLane {
     } catch (e) {
       this._logger.error('Reading a stored AI event failed:', e)
     }
-    // A file cut off mid-write is shorter than the size the index recorded.
+    // A file cut off mid-write is shorter than the size its name records.
     return typeof json === 'string' && utf8Length(json) === item.bytes ? json : undefined
   }
 
-  /** The UUIDv7 names of this project's AI event files on disk; none when the directory can't be listed. */
+  /** The names of this project's AI event files on disk; none when the directory can't be listed. */
   private async _listFiles(): Promise<string[]> {
     const { storage, suffix } = this._files!
     try {
       return (await storage.keys())
         .filter((key) => key.endsWith(suffix))
         .map((key) => key.slice(0, -suffix.length))
-        .filter((file) => FILE_ID.test(file))
+        .filter((file) => FILE_NAME.test(file))
     } catch (e) {
       this._logger.error('Listing stored AI events failed:', e)
       return []
@@ -518,24 +470,24 @@ export class CaptureAiLane {
   private _setQueue(queue: QueuedAiEvent[]): void {
     const previous = this._events
     this._events = queue
-    // Until storage has loaded, the files in use are unknown; _load stores these events once it has.
+    // Until stored events have loaded, the files in use are unknown; _load stores these events once they have.
     if (!this._files || !this._loaded) {
       return
     }
     const kept = new Set(queue)
     for (const event of previous) {
-      const file = this._fileIds.get(event)
+      const file = this._fileNames.get(event)
       if (file !== undefined && !kept.has(event)) {
         // A batch being sent has already read its JSON, so a removed event's copy can go now, not after its write.
         event.json = undefined
-        this._fileIds.delete(event)
+        this._fileNames.delete(event)
         this._removeFile(file)
       }
     }
     for (const event of queue) {
-      if (!this._fileIds.has(event)) {
-        const file = uuidv7()
-        this._fileIds.set(event, file)
+      if (!this._fileNames.has(event)) {
+        const file = fileName(event)
+        this._fileNames.set(event, file)
         // Only events captured this launch are without a file, and they still hold their JSON.
         void this._writeFile(file, event.json!).then((stored) => {
           if (stored) {
@@ -543,17 +495,6 @@ export class CaptureAiLane {
           }
         })
       }
-    }
-    if (queue.length > 0) {
-      const index: StoredAiEvent[] = queue.map(({ uuid, bytes, propertiesBytes }, i) => ({
-        uuid,
-        bytes,
-        propertiesBytes,
-        file: this._fileIds.get(queue[i])!,
-      }))
-      this._storage.setItem(PostHogPersistedProperty.AiQueue, index)
-    } else {
-      this._storage.removeItem(PostHogPersistedProperty.AiQueue)
     }
   }
 

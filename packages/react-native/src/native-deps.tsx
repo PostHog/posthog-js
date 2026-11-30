@@ -221,14 +221,9 @@ const buildLegacyStorage = (
 
 /**
  * Storage in one of Expo's app directories, or in `subdirectory` of it, which a write creates when it is
- * missing. With `asyncWrites`, the `expo-file-system/legacy` subpath is used when it works, because the new
- * API's `File.write()` blocks the JS thread for the whole write. Undefined where expo-file-system isn't available.
+ * missing. Undefined where expo-file-system isn't available.
  */
-const buildExpoFileStorage = (
-  directory: ExpoDirectory,
-  subdirectory?: string,
-  asyncWrites = false
-): ExpoFileStorage | undefined => {
+const buildExpoFileStorage = (directory: ExpoDirectory, subdirectory?: string): ExpoFileStorage | undefined => {
   // expo-file-system is not supported on web and macos, so we need to use the react-native-async-storage package instead
   // see https://github.com/PostHog/posthog-js-lite/blob/5fb7bee96f739b243dfea5589e2027f16629e8cd/posthog-react-native/src/optional/OptionalExpoFileSystem.ts#L7-L11
   const supportedPlatform = !isWeb() && !isMacOS()
@@ -236,16 +231,7 @@ const buildExpoFileStorage = (
   // expo-file-system is only supported on native platforms (not web/macOS).
   // See https://github.com/PostHog/posthog-js-lite/issues/140
   if (supportedPlatform) {
-    // The legacy subpath (expo >= 54) writes off the JS thread; the new API's File.write() blocks it.
-    if (asyncWrites && typeof (OptionalExpoFileSystemLegacy as any)?.writeAsStringAsync === 'function') {
-      try {
-        const legacyStorage = buildLegacyStorage(OptionalExpoFileSystemLegacy, directory, subdirectory)
-        if (legacyStorage) {
-          return legacyStorage
-        }
-      } catch {}
-    }
-    // Otherwise, expo >= 54 and expo-file-system >= 19: prefer the new File/Paths API.
+    // expo >= 54 and expo-file-system >= 19: prefer the new File/Paths API.
     // We always check for the new API first because:
     // - SDK 54 stable exports legacy methods (readAsStringAsync, writeAsStringAsync) that throw
     //   a deprecation error when called, so existence checks alone are unreliable.
@@ -327,12 +313,11 @@ const FOLDER_SAFE_TOKEN = /^[A-Za-z0-9_-]+$/
 /**
  * Storage for a project's `captureAi()` queue: its own folder, `posthog-ai/<projectToken>`, in Expo's cache
  * directory, which neither iCloud nor Android Auto Backup copies, so megabytes of unsent AI events never count
- * against the app's backup. The OS may clear it when the device is low on space. Writes run off the JS thread
- * where the legacy subpath exists (Expo SDK 54+), so a multi-MiB event doesn't stall it. Undefined where
+ * against the app's backup. The OS may clear it when the device is low on space. Undefined where
  * expo-file-system isn't available, or when the token is not a single folder name, so the folder stays in the cache.
  */
 export const buildAiEventStorage = (projectToken: string): ExpoFileStorage | undefined =>
-  FOLDER_SAFE_TOKEN.test(projectToken) ? buildExpoFileStorage('cache', `posthog-ai/${projectToken}`, true) : undefined
+  FOLDER_SAFE_TOKEN.test(projectToken) ? buildExpoFileStorage('cache', `posthog-ai/${projectToken}`) : undefined
 
 export const buildOptimisticAsyncStorage = (): PostHogCustomStorage | undefined => {
   // On web platform during SSR (no window), skip file storage

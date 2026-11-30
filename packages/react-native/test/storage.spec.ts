@@ -12,7 +12,7 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
   },
 }))
 
-import { PostHogRNStorage, createAiMemoryStorage, createEventsStorage } from '../src/storage'
+import { PostHogRNStorage, createEventsMemoryStorage, createEventsStorage } from '../src/storage'
 import { buildAiEventStorage, buildOptimisticAsyncStorage } from '../src/native-deps'
 import { OptionalExpoFileSystem } from '../src/optional/OptionalExpoFileSystem'
 
@@ -462,7 +462,7 @@ describe('PostHog React Native', () => {
   })
 
   it('keeps one copy of in-memory data, without serializing it on persist', () => {
-    const storage = createAiMemoryStorage()
+    const storage = createEventsMemoryStorage()
     const stringify = vi.spyOn(JSON, 'stringify')
 
     storage.setItem('queue', [{ event: '$ai_generation' }])
