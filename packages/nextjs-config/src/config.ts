@@ -20,8 +20,7 @@ export function withPostHogConfig(userNextConfig: UserProvidedConfig, posthogCon
   const resolvedConfig = resolveConfig({
     ...posthogConfig,
     cliBinaryPath:
-      posthogConfig.cliBinaryPath ??
-      createRequire(path.join(__dirname, '../package.json')).resolve('@posthog/cli/run-posthog-cli.js'),
+      posthogConfig.cliBinaryPath ?? createRequire(path.join(__dirname, '../package.json')).resolve('hog/bin/hog.cjs'),
   })
   const sourceMapEnabled = resolvedConfig.sourcemaps.enabled
   const isCompilerHookSupported = utils.hasCompilerHook()

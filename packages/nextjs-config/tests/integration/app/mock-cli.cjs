@@ -8,16 +8,16 @@ const args = process.argv.slice(2)
 const log = (entry) => fs.appendFileSync(process.env.FIXTURE_CLI_LOG, JSON.stringify(entry) + '\n')
 
 async function main() {
-  if (args[0] === 'release' && args[1] === 'resolve') {
+  if (args[0] === 'error-tracking' && args[1] === 'release') {
     assert(process.env.FIXTURE_RELEASE, 'No release resolution is expected outside production builds')
     log({ command: 'release', args, releaseId: process.env.FIXTURE_RELEASE })
     console.log(process.env.FIXTURE_RELEASE)
     return
   }
   if (process.env.FIXTURE_TURBOPACK === '1') {
-    assert.deepEqual(args.slice(0, 3), ['sourcemap', 'upload', '--directory'])
-    assert.deepEqual(args.slice(4), ['--release-mode', 'event'])
-    const directory = args[3]
+    assert.deepEqual(args.slice(0, 2), ['error-tracking', 'upload'])
+    assert.deepEqual(args.slice(3), ['--kind', 'js', '--release-mode', 'event', '-o', 'text'])
+    const directory = args[2]
     const files = fs.globSync('**/*.js.map', { cwd: directory }).flatMap((relative) => {
       const file = path.join(directory, relative.slice(0, -'.map'.length))
       if (!fs.existsSync(file)) return [] // Turbopack may emit maps without a sibling JS asset.
@@ -41,7 +41,7 @@ async function main() {
     log({ command: 'upload', args, files })
     return
   }
-  assert.deepEqual(args, ['sourcemap', 'upload', '--stdin', '--release-mode', 'event'])
+  assert.deepEqual(args, ['error-tracking', 'upload', '-', '--kind', 'js', '--release-mode', 'event', '-o', 'text'])
   let input = ''
   for await (const chunk of process.stdin) input += chunk
   const files = input

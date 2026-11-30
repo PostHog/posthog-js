@@ -22,7 +22,7 @@ describe('resolveConfig', () => {
                 personalApiKey,
                 projectId: 'project-id',
                 host,
-                cliBinaryPath: '/tmp/posthog-cli',
+                cliBinaryPath: '/tmp/hog',
             },
             { defaultEnabled: false }
         )
@@ -32,38 +32,49 @@ describe('resolveConfig', () => {
     })
 
     describe('releaseMode', () => {
-        const originalEnv = process.env.POSTHOG_RELEASE_MODE
-
         afterEach(() => {
-            if (originalEnv === undefined) {
-                delete process.env.POSTHOG_RELEASE_MODE
-            } else {
-                process.env.POSTHOG_RELEASE_MODE = originalEnv
-            }
+            vi.unstubAllEnvs()
         })
 
         it.each([
-            { name: 'defaults to event', option: undefined, env: undefined, expected: 'event' },
-            { name: 'reads POSTHOG_RELEASE_MODE', option: undefined, env: 'symbol-set', expected: 'symbol-set' },
-            { name: 'prefers the explicit option', option: 'symbol-set', env: 'event', expected: 'symbol-set' },
+            { name: 'defaults to event', option: undefined, hogEnv: '', legacyEnv: '', expected: 'event' },
             {
-                name: 'takes the explicit option without an env var',
-                option: 'event',
-                env: undefined,
+                name: 'reads HOG_RELEASE_MODE',
+                option: undefined,
+                hogEnv: 'symbol-set',
+                legacyEnv: '',
+                expected: 'symbol-set',
+            },
+            {
+                name: "falls back to posthog-cli's POSTHOG_RELEASE_MODE",
+                option: undefined,
+                hogEnv: '',
+                legacyEnv: 'symbol-set',
+                expected: 'symbol-set',
+            },
+            {
+                name: 'prefers HOG_RELEASE_MODE over POSTHOG_RELEASE_MODE',
+                option: undefined,
+                hogEnv: 'event',
+                legacyEnv: 'symbol-set',
                 expected: 'event',
             },
-        ])('$name', ({ option, env, expected }) => {
-            if (env === undefined) {
-                delete process.env.POSTHOG_RELEASE_MODE
-            } else {
-                process.env.POSTHOG_RELEASE_MODE = env
-            }
+            {
+                name: 'prefers the explicit option',
+                option: 'symbol-set',
+                hogEnv: 'event',
+                legacyEnv: '',
+                expected: 'symbol-set',
+            },
+        ])('$name', ({ option, hogEnv, legacyEnv, expected }) => {
+            vi.stubEnv('HOG_RELEASE_MODE', hogEnv)
+            vi.stubEnv('POSTHOG_RELEASE_MODE', legacyEnv)
 
             const config = resolveConfig(
                 {
                     personalApiKey: 'phx_personal_key',
                     projectId: 'project-id',
-                    cliBinaryPath: '/tmp/posthog-cli',
+                    cliBinaryPath: '/tmp/hog',
                     sourcemaps: { releaseMode: option as 'symbol-set' | 'event' | undefined },
                 },
                 { defaultEnabled: false }
@@ -73,25 +84,29 @@ describe('resolveConfig', () => {
         })
 
         it('rejects an unknown release mode instead of silently binding to a release', () => {
-            process.env.POSTHOG_RELEASE_MODE = 'events'
+            vi.stubEnv('HOG_RELEASE_MODE', 'events')
 
             expect(() =>
                 resolveConfig({
                     personalApiKey: 'phx_personal_key',
                     projectId: 'project-id',
-                    cliBinaryPath: '/tmp/posthog-cli',
+                    cliBinaryPath: '/tmp/hog',
                 })
             ).toThrow('sourcemaps.releaseMode must be one of symbol-set, event')
         })
     })
 
-    it('rejects a blank personalApiKey after trimming whitespace when sourcemaps are enabled', () => {
-        expect(() =>
-            resolveConfig({
-                personalApiKey: '  \n\t ',
-                projectId: 'project-id',
-                cliBinaryPath: '/tmp/posthog-cli',
-            })
-        ).toThrow('personalApiKey is required when sourcemaps are enabled')
+    it.each([
+        { name: 'without a personalApiKey', personalApiKey: undefined },
+        { name: 'with a blank personalApiKey', personalApiKey: '  \n\t ' },
+    ])('enables sourcemaps $name, leaving hog to find credentials', ({ personalApiKey }) => {
+        const config = resolveConfig({
+            personalApiKey,
+            projectId: 'project-id',
+            cliBinaryPath: '/tmp/hog',
+        })
+
+        expect(config.sourcemaps.enabled).toBe(true)
+        expect(config.personalApiKey).toBe('')
     })
 })

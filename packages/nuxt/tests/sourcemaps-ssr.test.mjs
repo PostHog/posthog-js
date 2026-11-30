@@ -14,6 +14,7 @@
 // same approach used by vue-plugin.test.mjs.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { buildHogEnv } from '@posthog/plugin-utils'
 
 // Normalize CRLF → LF so the single-line and end-of-line regexes below work
 // identically on Windows and POSIX checkouts.
@@ -82,9 +83,10 @@ function loadModule({
     addImportsDir: () => {},
     createResolver: () => ({ resolve: (p) => p }),
     getNuxtVersion: () => nuxtVersion,
-    resolveBinaryPath: () => '/fake/posthog-cli',
-    spawnLocal: async (bin, args) => {
-      spawnCalls.push({ bin, args: [...args] })
+    resolveBinaryPath: () => '/fake/hog',
+    buildHogEnv: (options) => buildHogEnv(options, {}),
+    spawnLocal: async (bin, args, { env }) => {
+      spawnCalls.push({ bin, args: [...args], env })
       if (failPublicUpload && args.includes('upload') && args.includes(publicDir)) {
         if (failPublicUpload !== 'once' || publicUploadAttempts++ === 0) throw new Error('public upload failed')
       }
@@ -189,7 +191,7 @@ async function runLifecycle({
       debug: false,
       clientConfig: {},
       serverConfig: {},
-      cliBinaryPath: '/fake/posthog-cli',
+      cliBinaryPath: '/fake/hog',
       sourcemaps: {
         enabled: true,
         personalApiKey: 'phx_test',
@@ -239,7 +241,7 @@ async function runLifecycle({
 }
 
 function findCall(calls, op, directory) {
-  return calls.find((c) => c.args.includes(op) && c.args.includes('--directory') && c.args.includes(directory))
+  return calls.find((c) => c.args[0] === 'error-tracking' && c.args[1] === op && c.args[2] === directory)
 }
 
 // A Nitro server bundle is injected and uploaded whenever it is on disk, in SSR mode
@@ -430,5 +432,21 @@ const retryFailed = await runLifecycle({
   failPublicUpload: true,
 })
 assert.match(String(retryFailed.closeError), /continue the build\): public upload failed/)
+
+// Without a personal API key, hog must be left to log in with the CI job's OIDC token, which a
+// HOG_PERSONAL_API_KEY would override. The SDK's ingestion host becomes the app host those logins
+// are for.
+const keylessCalls = await runLifecycle({ ssr: true, sourcemaps: { personalApiKey: undefined } })
+for (const call of keylessCalls) {
+  assert.equal(call.env.HOG_PERSONAL_API_KEY, undefined, `expected no key. Got: ${JSON.stringify(call.args)}`)
+  assert.equal(call.env.HOG_PROJECT_ID, '123')
+  assert.equal(call.env.HOG_HOST, 'https://us.posthog.com')
+}
+
+const keyedCalls = await runLifecycle({ ssr: true })
+assert.ok(keyedCalls.length > 0)
+for (const call of keyedCalls) {
+  assert.equal(call.env.HOG_PERSONAL_API_KEY, 'phx_test')
+}
 
 console.log('ok sourcemaps-ssr.test.mjs')

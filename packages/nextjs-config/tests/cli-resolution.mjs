@@ -25,14 +25,14 @@ for (const format of ['cjs', 'esm']) {
     mkdirSync(nextDir)
     writeFileSync(path.join(nextDir, 'package.json'), JSON.stringify({ name: 'next', version: '16.1.1' }))
 
-    const ownCliDir = path.join(installedPackage, 'node_modules/@posthog/cli')
-    mkdirSync(ownCliDir, { recursive: true })
-    writeFileSync(path.join(ownCliDir, 'package.json'), JSON.stringify({ name: '@posthog/cli', version: '0.18.10' }))
-    const ownCliPath = path.join(ownCliDir, 'run-posthog-cli.js')
+    const ownCliDir = path.join(installedPackage, 'node_modules/hog')
+    mkdirSync(path.join(ownCliDir, 'bin'), { recursive: true })
+    writeFileSync(path.join(ownCliDir, 'package.json'), JSON.stringify({ name: 'hog', version: '1.0.0' }))
+    const ownCliPath = path.join(ownCliDir, 'bin/hog.cjs')
     writeFileSync(ownCliPath, 'throw new Error("CLI must not run during config resolution")')
     const workspaceBin = path.join(root, 'node_modules/.bin')
     mkdirSync(workspaceBin)
-    writeFileSync(path.join(workspaceBin, 'posthog-cli'), 'outdated workspace CLI')
+    writeFileSync(path.join(workspaceBin, 'hog'), 'outdated workspace CLI')
 
     const load = format === 'cjs' ? 'require' : 'await import'
     const runner = path.join(root, `consumer.${format === 'cjs' ? 'cjs' : 'mjs'}`)
@@ -70,7 +70,7 @@ for (const format of ['cjs', 'esm']) {
 
     for (const selection of ['environment', 'flag', 'dev-worker', 'build-worker']) {
       assert.equal(run(undefined, selection), ownCliPath)
-      assert.equal(run('custom-posthog-cli', selection), 'custom-posthog-cli')
+      assert.equal(run('custom-hog', selection), 'custom-hog')
     }
   })
 }

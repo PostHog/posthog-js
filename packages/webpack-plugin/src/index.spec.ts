@@ -24,7 +24,7 @@ const config: ResolvedPluginConfig = {
     projectId: '1',
     host: 'https://us.i.posthog.com',
     logLevel: 'info',
-    cliBinaryPath: 'posthog-cli',
+    cliBinaryPath: 'hog',
     sourcemaps: {
         enabled: true,
         deleteAfterUpload: true,

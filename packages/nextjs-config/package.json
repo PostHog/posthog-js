@@ -48,7 +48,7 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@posthog/cli": "catalog:",
+    "hog": "catalog:",
     "@posthog/plugin-utils": "workspace:^",
     "@posthog/webpack-plugin": "workspace:^",
     "semver": "^7.8.5"

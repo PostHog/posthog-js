@@ -63,7 +63,7 @@ function prologueDirectives(prologue: string): string[] {
 }
 
 // Rolldown (Vite 8) minifies after renderChunk, and minification rewrites an injected snippet
-// (quoting, variable names, syntax). posthog-cli finds and strips the snippet by exact text so that
+// (quoting, variable names, syntax). hog finds and strips the snippet by exact text so that
 // it hashes a chunk without its release id, so in event mode every release would upload unchanged
 // chunks again. Under rolldown the snippet therefore goes in after minification: rolldown adds this
 // line through `output.postBanner` and shifts the source map by it, and generateBundle swaps it for
@@ -240,7 +240,7 @@ export default function posthogRollupPlugin(userOptions: PostHogRollupPluginOpti
                 rememberChunkId(chunk.fileName, chunkId)
                 return releaseIdPromise.then((releaseId) => {
                     // A build that identifies no release still symbolicates from its chunk ids, so
-                    // this warns rather than failing, matching what posthog-cli does in the same
+                    // this warns rather than failing, matching what hog does in the same
                     // situation.
                     if (!releaseId && !warnedAboutMissingRelease) {
                         warnedAboutMissingRelease = true
@@ -337,7 +337,7 @@ export default function posthogRollupPlugin(userOptions: PostHogRollupPluginOpti
                         mapPaths.push(path.resolve(...basePaths, mapFileName))
                     } else if (options.sourcemap === 'hidden') {
                         throw new Error(
-                            `[posthog-rollup-plugin] custom output.sourcemapFileNames ('${mapFileName}') is not supported with hidden sourcemaps: posthog-cli can only discover a hidden map next to its chunk ('${fileName}.map'), so nothing would be uploaded. Use the default sourcemap file names, or keep sourcemaps visible (deleteAfterUpload: false).`
+                            `[posthog-rollup-plugin] custom output.sourcemapFileNames ('${mapFileName}') is not supported with hidden sourcemaps: hog can only discover a hidden map next to its chunk ('${fileName}.map'), so nothing would be uploaded. Use the default sourcemap file names, or keep sourcemaps visible (deleteAfterUpload: false).`
                         )
                     }
                 }

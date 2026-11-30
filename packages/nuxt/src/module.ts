@@ -3,7 +3,7 @@ import type { Nitro, NitroConfig } from 'nitropack/types'
 import type { PostHogConfig } from 'posthog-js'
 import type { PostHogOptions } from 'posthog-node'
 import type {} from 'nuxt/app'
-import { resolveBinaryPath, spawnLocal } from '@posthog/plugin-utils'
+import { buildHogEnv, resolveBinaryPath, spawnLocal } from '@posthog/plugin-utils'
 import { fileURLToPath } from 'node:url'
 import { dirname, sep } from 'node:path'
 import { existsSync } from 'node:fs'
@@ -12,6 +12,8 @@ import { readdir, rm } from 'node:fs/promises'
 const filename = fileURLToPath(import.meta.url)
 const resolvedDirname = dirname(filename)
 const DEFAULT_NUXT_HOST = 'https://us.i.posthog.com'
+// hog prints JSON when its stdout is not a terminal, so the build log asks for text.
+const TEXT_OUTPUT = ['-o', 'text']
 
 function normalizeApiKey(value?: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
@@ -30,7 +32,12 @@ type LogLevel = 'debug' | 'info' | 'warn' | 'error'
 
 interface SourcemapsConfig {
   enabled: boolean
-  personalApiKey: string
+  /**
+   * A personal API key with the `error_tracking:write` scope. Optional: without one, hog uses the
+   * CI job's OIDC token after `hog ci setup` (GitHub Actions, GitLab.com and Depot CI),
+   * `HOG_PERSONAL_API_KEY`, or a `hog auth login` on the machine.
+   */
+  personalApiKey?: string
   /** @deprecated Use projectId instead */
   envId?: string
   projectId?: string
@@ -152,22 +159,19 @@ export default defineNuxtModule<ModuleOptions>({
     let publicSourcemapsError: unknown
     let sourcemapsError: unknown
 
-    const posthogCliRunner = () => {
+    const hogRunner = () => {
       const cliBinaryPath =
         options.cliBinaryPath ||
-        resolveBinaryPath('posthog-cli', {
+        resolveBinaryPath('hog', {
           path: process.env.PATH ?? '',
           cwd: resolvedDirname,
         })
-      const logLevel = sourcemapsConfig.logLevel || 'info'
-      const projectId = sourcemapsConfig.projectId ?? sourcemapsConfig.envId
-      const cliEnv = {
-        ...process.env,
-        RUST_LOG: `posthog_cli=${logLevel}`,
-        POSTHOG_CLI_HOST: normalizedHost,
-        POSTHOG_CLI_PROJECT_ID: projectId,
-        POSTHOG_CLI_API_KEY: normalizePersonalApiKey(sourcemapsConfig.personalApiKey),
-      }
+      const cliEnv = buildHogEnv({
+        host: normalizedHost,
+        projectId: sourcemapsConfig.projectId ?? sourcemapsConfig.envId,
+        personalApiKey: normalizePersonalApiKey(sourcemapsConfig.personalApiKey),
+        logLevel: sourcemapsConfig.logLevel,
+      })
       return (args: string[]) => {
         return spawnLocal(cliBinaryPath, args, {
           env: cliEnv,
@@ -177,7 +181,7 @@ export default defineNuxtModule<ModuleOptions>({
       }
     }
 
-    const cliRunner = posthogCliRunner()
+    const cliRunner = hogRunner()
 
     nuxt.hook('nitro:build:public-assets', async () => {
       isBuildProcess = true
@@ -212,7 +216,7 @@ export default defineNuxtModule<ModuleOptions>({
         // Nitro reports a serverDir for every build but only writes one when it builds a
         // server bundle. `ssr: false` still builds one, so read the directory on disk
         // instead of `nuxt.options.ssr` (#3005). Only injected directories are uploaded:
-        // the CLI fails an upload of chunks that carry no chunk id.
+        // hog fails an upload of chunks that carry no chunk id.
         if (existsSync(serverDir)) {
           await cliRunner(getInjectArgs(serverDir, sourcemapsConfig))
           await cliRunner(getUploadArgs(serverDir, sourcemapsConfig))
@@ -293,28 +297,21 @@ function getReleaseArgs(sourcemapsConfig: SourcemapsConfig) {
   return processOptions
 }
 
+// hog never reads node_modules folders, so the Nitro server's bundled dependencies stay out of
+// both commands.
 function getInjectArgs(directory: string, sourcemapsConfig: SourcemapsConfig) {
-  return [
-    'sourcemap',
-    'inject',
-    '--ignore',
-    '**/node_modules/**',
-    '--directory',
-    directory,
-    ...getReleaseArgs(sourcemapsConfig),
-  ]
+  return ['error-tracking', 'inject', directory, ...getReleaseArgs(sourcemapsConfig), ...TEXT_OUTPUT]
 }
 
 function getUploadArgs(directory: string, sourcemapsConfig: SourcemapsConfig) {
   // Without the release flags the CLI derives a release from the checkout directory, so each
   // upload creates a second release next to the configured one.
   const processOptions: string[] = [
-    'sourcemap',
+    'error-tracking',
     'upload',
-    '--ignore',
-    '**/node_modules/**',
-    '--directory',
     directory,
+    '--kind',
+    'js',
     ...getReleaseArgs(sourcemapsConfig),
   ]
 
@@ -325,6 +322,8 @@ function getUploadArgs(directory: string, sourcemapsConfig: SourcemapsConfig) {
   if (sourcemapsConfig.batchSize) {
     processOptions.push('--batch-size', sourcemapsConfig.batchSize.toString())
   }
+
+  processOptions.push(...TEXT_OUTPUT)
 
   return processOptions
 }

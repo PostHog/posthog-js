@@ -247,7 +247,7 @@ describe('posthogRollupPlugin', () => {
 
             it('still injects chunk ids when no release can be resolved', async () => {
                 // Chunk ids alone still symbolicate, so a build with no identifiable release warns
-                // instead of failing, the way posthog-cli does.
+                // instead of failing, the way hog does.
                 vi.mocked(resolveReleaseId).mockResolvedValue(undefined)
                 const plugin = testPlugin(eventOptions)
                 const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

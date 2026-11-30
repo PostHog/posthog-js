@@ -24,7 +24,7 @@ vi.mock('@posthog/webpack-plugin', async (importOriginal) => {
 const pluginConfig: PluginConfig = {
   personalApiKey: 'phx_test',
   projectId: '1',
-  cliBinaryPath: 'posthog-cli',
+  cliBinaryPath: 'hog',
   sourcemaps: {
     enabled: true,
     deleteAfterUpload: true,
@@ -389,12 +389,10 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
     const processMaps = vi.spyOn(utils, 'processSourceMaps').mockResolvedValue(undefined)
     const workspaceBinDir = path.join(distDir, 'node_modules/.bin')
     await fs.mkdir(workspaceBinDir, { recursive: true })
-    await fs.writeFile(path.join(workspaceBinDir, 'posthog-cli'), 'outdated workspace CLI')
+    await fs.writeFile(path.join(workspaceBinDir, 'hog'), 'outdated workspace CLI')
     vi.spyOn(process, 'cwd').mockReturnValue(distDir)
     vi.stubEnv('PATH', workspaceBinDir)
-    const ownCliPath = createRequire(new URL('../package.json', import.meta.url)).resolve(
-      '@posthog/cli/run-posthog-cli.js'
-    )
+    const ownCliPath = createRequire(new URL('../package.json', import.meta.url)).resolve('hog/bin/hog.cjs')
 
     const config = await resolveNextConfig({}, { ...pluginConfig, cliBinaryPath: undefined })
     await config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })
