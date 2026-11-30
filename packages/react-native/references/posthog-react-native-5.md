@@ -822,9 +822,9 @@ Enables or disables debug mode for detailed logging.
 
 #### Parameters
 
-| Parameter | Type |
-| ------ | ------ |
-| `enabled?` | `boolean` |
+| Parameter | Type | Default value |
+| ------ | ------ | ------ |
+| `enabled?` | `boolean` | `true` |
 
 #### Returns
 
