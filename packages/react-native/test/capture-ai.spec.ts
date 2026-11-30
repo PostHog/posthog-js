@@ -89,7 +89,12 @@ import { PostHog, PostHogCustomStorage, PostHogOptions } from '../src'
 
 const AI_DIR = 'cache/posthog-ai/test-token/'
 const AI_INDEX = `${AI_DIR}queue.json`
-const aiFile = (file: number): string => `${AI_DIR}event-${file}`
+const aiFile = (file: string): string => `${AI_DIR}${file}.event`
+const isAiEventFile = (path: string): boolean => path.startsWith(AI_DIR) && path.endsWith('.event')
+/** The AI event files written so far, in the order their writes started. */
+const aiFileWrites = (): string[] => expoFiles.write.mock.calls.map(([key]) => key).filter(isAiEventFile)
+const indexedFiles = (): string[] =>
+  JSON.parse(expoFiles.files[AI_INDEX]).content.ai_queue.map((stored: { file: string }) => aiFile(stored.file))
 
 type CaptureRequest = {
   path: string
@@ -402,6 +407,7 @@ describe('React Native captureAi', () => {
 
     const [stored] = JSON.parse(cache[AI_INDEX]).content.ai_queue
     expect(Object.keys(stored).sort()).toEqual(['bytes', 'file', 'propertiesBytes', 'uuid'])
+    expect(stored.file).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/)
     expect(JSON.parse(cache[aiFile(stored.file)]).uuid).toBe(uuid)
   })
 
@@ -413,19 +419,19 @@ describe('React Native captureAi', () => {
     await client.flush()
     endResendWait(client)
     await client.flush()
-    const fileWrites = (): string[] =>
-      expoFiles.write.mock.calls.map(([key]) => key).filter((key: string) => key.includes('/event-'))
+    const written = aiFileWrites()
 
-    expect(fileWrites()).toEqual([aiFile(0), aiFile(1)])
+    expect(written).toHaveLength(2)
+    expect(new Set(written).size).toBe(2)
     expect(expoFiles.remove).not.toHaveBeenCalled()
 
     respond = () => ({ status: 200, body: { results: {} } })
     endResendWait(client)
     await client.flush()
 
-    expect(fileWrites()).toEqual([aiFile(0), aiFile(1)])
-    expect(expoFiles.remove.mock.calls.map(([key]) => key)).toEqual([aiFile(0), aiFile(1)])
-    expect(Object.keys(cache).filter((key) => key.includes('/event-'))).toEqual([])
+    expect(aiFileWrites()).toEqual(written)
+    expect(expoFiles.remove.mock.calls.map(([key]) => key)).toEqual(written)
+    expect(Object.keys(cache).filter(isAiEventFile)).toEqual([])
     expect(JSON.parse(cache[AI_INDEX]).content.ai_queue).toBeUndefined()
   })
 
@@ -449,8 +455,9 @@ describe('React Native captureAi', () => {
     client.captureAi('$ai_generation', { index: 2 })
     await (client as any)._aiLane.waitForPersist()
 
-    expect(cache[aiFile(0)]).toBeUndefined()
-    expect(expoFiles.write.mock.calls.filter(([key]) => key === aiFile(0))).toHaveLength(1)
+    const [first] = aiFileWrites()
+    expect(cache[first]).toBeUndefined()
+    expect(aiFileWrites().filter((key) => key === first)).toHaveLength(1)
 
     vi.spyOn((client as any)._logger, 'critical').mockImplementation(() => {})
     await client.shutdown(50)
@@ -499,7 +506,8 @@ describe('React Native captureAi', () => {
       Object.keys(cache)
         .filter((path) => path.startsWith('cache/posthog-ai/'))
         .sort()
-    ).toEqual([aiFile(0), AI_INDEX])
+    ).toEqual([...aiFileWrites(), AI_INDEX].sort())
+    expect(aiFileWrites()).toHaveLength(1)
   })
 
   it('sends AI events from memory when their folder cannot be created, and creates it on a later write', async () => {
@@ -517,7 +525,8 @@ describe('React Native captureAi', () => {
       respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
       client.captureAi('$ai_generation', { index: 1 })
       await (client as any)._aiLane.waitForPersist()
-      expect(cache[aiFile(1)]).toBeDefined()
+      expect(indexedFiles()).toHaveLength(1)
+      expect(cache[indexedFiles()[0]]).toBeDefined()
     } finally {
       warn.mockRestore()
     }
@@ -535,27 +544,29 @@ describe('React Native captureAi', () => {
 
     client.captureAi('$ai_generation')
     await (client as any)._aiLane.waitForPersist()
-    expect(cache[aiFile(1)]).toBeDefined()
+    expect(cache[aiFileWrites()[1]]).toBeDefined()
     expect(JSON.parse(cache[AI_INDEX]).content.ai_queue).toHaveLength(2)
   })
 
   it("deletes this project's AI event files that the stored index does not list at launch", async () => {
     cache[AI_INDEX] = JSON.stringify({ version: 'v1', content: {} })
-    cache[aiFile(7)] = '{"orphan":true}'
-    cache['cache/posthog-ai/other-token/event-3'] = '{}'
+    const orphan = '019a0000-0000-7000-8000-000000000007'
+    cache[aiFile(orphan)] = '{"orphan":true}'
+    cache[`cache/posthog-ai/other-token/${orphan}.event`] = '{}'
     cache['cache/app-file'] = 'kept'
 
     const client = await newPostHog({ flushAt: 10 })
     await (client as any)._aiLane.waitForPersist()
 
-    expect(cache[aiFile(7)]).toBeUndefined()
-    expect(cache['cache/posthog-ai/other-token/event-3']).toBe('{}')
+    expect(cache[aiFile(orphan)]).toBeUndefined()
+    expect(cache[`cache/posthog-ai/other-token/${orphan}.event`]).toBe('{}')
     expect(cache['cache/app-file']).toBe('kept')
 
     respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
     client.captureAi('$ai_generation')
     await (client as any)._aiLane.waitForPersist()
-    expect(JSON.parse(cache[AI_INDEX]).content.ai_queue.map((stored: { file: number }) => stored.file)).toEqual([8])
+    expect(indexedFiles()).toEqual(aiFileWrites())
+    expect(indexedFiles()).not.toContain(aiFile(orphan))
   })
 
   it('drops a stored AI event cut off mid-write and sends the rest', async () => {
@@ -566,7 +577,8 @@ describe('React Native captureAi', () => {
     await earlier.flush()
     await earlier.shutdown()
     posthog = undefined
-    cache[aiFile(0)] = cache[aiFile(0)].slice(0, -5)
+    const [first] = aiFileWrites()
+    cache[first] = cache[first].slice(0, -5)
 
     respond = () => ({ status: 200, body: { results: {} } })
     requests = []
@@ -584,7 +596,8 @@ describe('React Native captureAi', () => {
     await earlier.flush()
     await earlier.shutdown()
     posthog = undefined
-    cache[aiFile(0)] = cache[aiFile(0)].slice(0, -5)
+    const [first] = aiFileWrites()
+    cache[first] = cache[first].slice(0, -5)
 
     respond = () => ({ status: 200, body: { results: {} } })
     requests = []
@@ -634,7 +647,8 @@ describe('React Native captureAi', () => {
     await earlier.flush()
     endResendWait(earlier)
     await earlier.flush()
-    expect(expoFiles.read.mock.calls.filter(([path]) => path === aiFile(0))).toHaveLength(1)
+    const [first] = aiFileWrites()
+    expect(expoFiles.read.mock.calls.filter(([path]) => path === first)).toHaveLength(1)
     await earlier.shutdown()
     posthog = undefined
 
@@ -642,12 +656,10 @@ describe('React Native captureAi', () => {
     respond = () => ({ status: 200, body: { results: {} } })
     requests = []
     const next = await newPostHog()
-    expect(expoFiles.read.mock.calls.filter(([path]) => path.includes('/event-'))).toEqual([])
+    expect(expoFiles.read.mock.calls.filter(([path]) => isAiEventFile(path))).toEqual([])
     await next.flush()
 
-    expect(expoFiles.read.mock.calls.map(([path]) => path).filter((path) => path.includes('/event-'))).toEqual([
-      aiFile(0),
-    ])
+    expect(expoFiles.read.mock.calls.map(([path]) => path).filter(isAiEventFile)).toEqual([first])
     expect(sent(AI_PATH)).toEqual([['$ai_generation']])
   })
 
@@ -659,12 +671,9 @@ describe('React Native captureAi', () => {
     }
     await (client as any)._aiLane.waitForPersist()
 
-    expect(expoFiles.write.mock.calls.map(([key]) => key).filter((key: string) => key.includes('/event-'))).toEqual([
-      aiFile(18),
-      aiFile(19),
-    ])
+    expect(aiFileWrites()).toHaveLength(2)
     expect(expoFiles.remove).not.toHaveBeenCalled()
-    expect([18, 19].map((file) => JSON.parse(cache[aiFile(file)]).properties.index)).toEqual([18, 19])
+    expect(aiFileWrites().map((file) => JSON.parse(cache[file]).properties.index)).toEqual([18, 19])
   })
 
   it('leaves AI events stored by an earlier launch untouched when the SDK is disabled', async () => {
@@ -797,7 +806,12 @@ describe('React Native captureAi', () => {
     fetchMock.mockImplementation(async (url: string, options: any) => {
       const path = new URL(String(url)).pathname
       requests.push({ path, headers: options.headers, body: { batch: [] } })
-      return { status: 200, headers: { get: () => null }, json: async () => ({ results: {} }), text: async () => '{}' }
+      return {
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ results: {} }),
+        text: async () => '{}',
+      }
     })
 
     client.captureAi('$ai_generation')

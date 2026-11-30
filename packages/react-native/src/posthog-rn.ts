@@ -52,7 +52,7 @@ import {
   createEventsMemoryStorage,
   createLogsMemoryStorage,
   createAiStorage,
-  AI_EVENT_FILE_PREFIX,
+  AI_EVENT_FILE_SUFFIX,
   createAiMemoryStorage,
 } from './storage'
 import {
@@ -726,7 +726,7 @@ export class PostHog extends PostHogCoreBase {
         this.isDisabled || options?.customStorage ? undefined : buildAiEventStorage(this.projectToken)
       if (aiEventStorage) {
         this._aiStorage = createAiStorage(aiEventStorage)
-        this._aiEventFiles = { storage: aiEventStorage, prefix: AI_EVENT_FILE_PREFIX }
+        this._aiEventFiles = { storage: aiEventStorage, suffix: AI_EVENT_FILE_SUFFIX }
       } else {
         this._aiStorage = createAiMemoryStorage()
       }
