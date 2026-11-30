@@ -124,7 +124,6 @@ const ALLOWED_PROXY_REQUEST_HEADERS = new Set([
     'if-modified-since',
     'if-none-match',
     'origin',
-    'referer',
     'sec-gpc',
     'true-client-ip',
     'user-agent',
@@ -134,7 +133,7 @@ const ALLOWED_PROXY_REQUEST_HEADERS = new Set([
 ])
 
 const BEARER_SCHEME_REGEX = /^bearer\s+/i
-const POSTHOG_TOKEN_PREFIX_REGEX = /^ph[csx]_/
+const POSTHOG_TOKEN_PREFIX_REGEX = /^ph[csx]_[^\s,]+$/
 const ENCODED_PATH_SEPARATOR_REGEX = /%2f|%5c/i
 
 function parseProxyTargetUrl(rawHost: string): URL | null {
@@ -206,9 +205,8 @@ function resolveProxyConfig(
             if (!apiTarget) {
                 // oxlint-disable-next-line no-console
                 console.warn(
-                    '[PostHog Next.js] NEXT_PUBLIC_POSTHOG_HOST is not an absolute http(s) URL — using default PostHog host for proxy'
+                    '[PostHog Next.js] Invalid NEXT_PUBLIC_POSTHOG_HOST — proxy requests will be rejected. Set proxy.host or use an absolute http(s) URL.'
                 )
-                apiTarget = parseProxyTargetUrl(DEFAULT_API_HOST)
             }
         } else {
             apiTarget = parseProxyTargetUrl(DEFAULT_API_HOST)
@@ -233,7 +231,7 @@ function isAllowedPostHogAuthHeader(value: string, projectToken?: string): boole
     if (!match) {
         return false
     }
-    const token = value.slice(match[0].length)
+    const token = value.slice(match[0].length).trim()
     if (POSTHOG_TOKEN_PREFIX_REGEX.test(token)) {
         return true
     }
@@ -248,7 +246,7 @@ function isAllowedProxyHeader(name: string, value: string, isAsset: boolean, pro
     if (lower.startsWith('posthog-') || lower.startsWith('sec-ch-ua') || lower.startsWith('sec-fetch-')) {
         return true
     }
-    if (!isAsset && lower === 'x-conversations-token') {
+    if (!isAsset && (lower === 'referer' || lower === 'x-conversations-token')) {
         return true
     }
     if (!isAsset && lower === 'authorization') {

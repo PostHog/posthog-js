@@ -449,6 +449,19 @@ describe('postHogMiddleware', () => {
                 ) as any
             )
             expect(mockNextResponseRewrite.mock.calls[0][1].request.headers.get('authorization')).toBeNull()
+
+            mockNextResponseRewrite.mockClear()
+            await middleware(
+                new MockNextRequest(
+                    'https://example.com/ingest/i/v1/analytics/events',
+                    {},
+                    {
+                        method: 'POST',
+                        headers: { authorization: 'Bearer phc_proj123, Bearer app_session_jwt' },
+                    }
+                ) as any
+            )
+            expect(mockNextResponseRewrite.mock.calls[0][1].request.headers.get('authorization')).toBeNull()
         })
 
         it('preserves x-conversations-token on Conversations widget API requests while stripping cookie', async () => {
@@ -504,7 +517,7 @@ describe('postHogMiddleware', () => {
             expect(rewrittenHeaders.get('cookie')).toBeNull()
         })
 
-        it('strips authorization and x-conversations-token on asset requests', async () => {
+        it('strips authorization, referer, and x-conversations-token on asset requests', async () => {
             const middleware = postHogMiddleware({
                 projectToken: 'phc_test123',
                 proxy: true,
@@ -516,6 +529,7 @@ describe('postHogMiddleware', () => {
                     method: 'GET',
                     headers: {
                         authorization: 'Bearer phc_test123',
+                        referer: 'https://example.com/reset-password?token=secret',
                         'x-conversations-token': 'conv_widget_token_123',
                         'user-agent': 'Mozilla/5.0',
                     },
@@ -526,6 +540,7 @@ describe('postHogMiddleware', () => {
 
             const rewrittenHeaders: Headers = mockNextResponseRewrite.mock.calls[0][1].request.headers
             expect(rewrittenHeaders.get('authorization')).toBeNull()
+            expect(rewrittenHeaders.get('referer')).toBeNull()
             expect(rewrittenHeaders.get('x-conversations-token')).toBeNull()
             expect(rewrittenHeaders.get('user-agent')).toBe('Mozilla/5.0')
         })
@@ -737,7 +752,7 @@ describe('postHogMiddleware', () => {
             expect(mockNextResponseRewrite).not.toHaveBeenCalled()
         })
 
-        it('falls back to default host with warning when NEXT_PUBLIC_POSTHOG_HOST is a relative path', async () => {
+        it('warns and rejects proxy requests with 400 when NEXT_PUBLIC_POSTHOG_HOST is a relative path', async () => {
             process.env.NEXT_PUBLIC_POSTHOG_HOST = '/ingest'
             const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
 
@@ -746,10 +761,11 @@ describe('postHogMiddleware', () => {
                     projectToken: 'phc_test123',
                     proxy: true,
                 })
-                await middleware(new MockNextRequest('https://example.com/ingest/e/') as any)
+                const response = await middleware(new MockNextRequest('https://example.com/ingest/e/') as any)
 
                 expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('NEXT_PUBLIC_POSTHOG_HOST'))
-                expect(mockNextResponseRewrite.mock.calls[0][0].origin).toBe('https://us.i.posthog.com')
+                expect(response.status).toBe(400)
+                expect(mockNextResponseRewrite).not.toHaveBeenCalled()
             } finally {
                 warnSpy.mockRestore()
             }
