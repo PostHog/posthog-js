@@ -555,9 +555,11 @@ describe('PostHog React Native', () => {
       })
     })
 
-    it('captures Application Opened from the background when the app was backgrounded before the listener was set up', async () => {
+    it('captures the launch Application Opened at the first foreground when launched in the background', async () => {
       const currentState = AppState.currentState
+      const getInitialURL = Linking.getInitialURL
       ;(AppState as { currentState: AppStateStatus }).currentState = 'background'
+      Linking.getInitialURL = vi.fn(() => Promise.resolve('https://example.com'))
       try {
         const onCapture = vi.fn()
         posthog = new PostHog('1', {
@@ -571,22 +573,31 @@ describe('PostHog React Native', () => {
         posthog.on('capture', onCapture)
 
         await waitForExpect(200, () => {
-          expect(onCapture).toHaveBeenCalledTimes(2)
+          expect(onCapture.mock.calls.map(([e]) => e.event)).toEqual(['Application Installed'])
         })
 
         const cb: (state: AppStateStatus) => void = (AppState.addEventListener as vi.Mock).mock.calls[1][1]
+        cb('background')
+        cb('active')
+        cb('background')
         cb('active')
 
         await waitForExpect(200, () => {
           expect(onCapture.mock.calls.map(([e]) => e.event)).toEqual([
             'Application Installed',
             'Application Opened',
+            'Application Backgrounded',
             'Application Opened',
           ])
-          expect(onCapture.mock.calls[2][0].properties).toMatchObject({ from_background: true })
+          expect(onCapture.mock.calls[1][0].properties).toMatchObject({
+            from_background: false,
+            url: 'https://example.com',
+          })
+          expect(onCapture.mock.calls[3][0].properties).toMatchObject({ from_background: true })
         })
       } finally {
         ;(AppState as { currentState: AppStateStatus }).currentState = currentState
+        Linking.getInitialURL = getInitialURL
       }
     })
 

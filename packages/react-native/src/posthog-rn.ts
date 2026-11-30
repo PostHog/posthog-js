@@ -4909,19 +4909,29 @@ export class PostHog extends PostHogCoreBase {
       this._logger.warn('Could not read the initial URL for Application Opened:', e)
     }
 
-    this.capture('Application Opened', {
+    const launchProperties: PostHogEventProperties = {
       ...properties,
       from_background: false,
       ...maybeAdd('url', initialUrl),
-    })
+    }
 
-    // Repeated callbacks for the state the app is already in emit nothing, like posthog-ios. Seeded
-    // from the current state, which can be background at launch or after the initial URL read.
-    let isBackgrounded = AppState.currentState === 'background'
+    // A launch in the background (background fetch, headless JS, or an Android cold start before the
+    // activity resumes) captures its Application Opened at the first foreground, like posthog-ios and
+    // posthog-android. Repeated callbacks for the state the app is already in emit nothing.
+    let isLaunchOpenedPending = AppState.currentState === 'background'
+    let isBackgrounded = isLaunchOpenedPending
+    if (!isLaunchOpenedPending) {
+      this.capture('Application Opened', launchProperties)
+    }
     AppState.addEventListener('change', (state) => {
       if (state === 'active' && isBackgrounded) {
         isBackgrounded = false
-        this.capture('Application Opened', { from_background: true })
+        if (isLaunchOpenedPending) {
+          isLaunchOpenedPending = false
+          this.capture('Application Opened', launchProperties)
+        } else {
+          this.capture('Application Opened', { from_background: true })
+        }
       } else if (state === 'background' && !isBackgrounded) {
         isBackgrounded = true
         this.capture('Application Backgrounded')
