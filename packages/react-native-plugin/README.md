@@ -1,4 +1,18 @@
-# PostHog React Native example
+# PostHog React Native plugin
+
+Native iOS and Android features for [`posthog-react-native`](https://github.com/PostHog/posthog-js/tree/main/packages/react-native). Install it in every iOS and Android app that uses `posthog-react-native`:
+
+- Gzip for analytics, AI and log requests (posthog-react-native 5.0 and later). Without the plugin, these requests are sent uncompressed on iOS and Android.
+- Session replay
+- Native crash reporting
+- Push notification capture
+
+```bash
+npm install posthog-react-native @posthog/react-native-plugin
+cd ios && pod install
+```
+
+In Expo, run `npx expo prebuild` or use a development build. Expo Go and react-native-web don't load native modules, so `posthog-react-native` works there without the plugin.
 
 Please see the main [PostHog docs](https://posthog.com/docs).
 

@@ -4,6 +4,8 @@
 
 If you only use the plugin through `posthog-react-native`, you don't need any JavaScript changes, but the build requirements below still apply. The API sections matter only if your code imports the plugin directly.
 
+3.0 also gzips `posthog-react-native` 5.0's analytics, AI and log requests on iOS and Android. Apps without the plugin send them uncompressed, so install it even if you don't use session replay.
+
 ### Requirements
 
 |                                                     | 2.x                                                             | 3.0                   |
