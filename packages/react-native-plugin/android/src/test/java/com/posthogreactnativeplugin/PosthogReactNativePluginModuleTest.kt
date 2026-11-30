@@ -379,4 +379,14 @@ class PosthogReactNativePluginModuleTest {
     assertNull(config.runBeforeSend(nativeExceptionEvent("\$exception")))
     assertNotNull(config.runBeforeSend(nativeExceptionEvent("other event")))
   }
+
+  @Test
+  fun `an app hook added after setup applies to later events`() {
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    PosthogReactNativePlugin.addBeforeSend { event -> if (event.event == "\$exception") null else event }
+
+    assertNull(config.runBeforeSend(nativeExceptionEvent("\$exception")))
+  }
 }

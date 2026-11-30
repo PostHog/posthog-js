@@ -900,8 +900,9 @@ internal fun PostHogAndroidConfig.applyBeforeSend(fatalExceptionMarker: Boolean)
   }
   addBeforeSend { restoreJsFatalCaptureProperties(it) }
   // The app's hooks run after the plugin's, so they see the properties JS decided and
-  // can't strip the text the fatal JS dedupe reads.
-  PosthogReactNativePlugin.appBeforeSendSnapshot().forEach { addBeforeSend(it) }
+  // can't strip the text the fatal JS dedupe reads. They're read per event, so hooks the app
+  // adds after setup apply too.
+  addBeforeSend { PosthogReactNativePlugin.runAppBeforeSend(it) }
 }
 
 // Two separate native features: autoCapture covers JVM crashes, while captureNativeCrashes

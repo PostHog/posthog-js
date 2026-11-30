@@ -216,8 +216,8 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     /// both. Blocks run in the order they're added, after the plugin's own block. Return the
     /// event, changed or not, to send it, or `nil` to drop it.
     ///
-    /// Add blocks before the JS bundle loads, so they also see the crash reported from the
-    /// previous launch. Blocks added after the SDK is set up take effect from the next app launch.
+    /// A block applies from the moment it's added. Add blocks before the JS bundle loads, so they
+    /// also see the crash reported from the previous launch.
     ///
     /// ```swift
     /// // AppDelegate.swift, in application(_:didFinishLaunchingWithOptions:),
@@ -232,10 +232,11 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         appBeforeSend.append(block)
     }
 
-    private static func appBeforeSendSnapshot() -> [BeforeSendBlock] {
+    private static func runAppBeforeSend(_ event: PostHogEvent) -> PostHogEvent? {
         appBeforeSendLock.lock()
-        defer { appBeforeSendLock.unlock() }
-        return appBeforeSend
+        let blocks = appBeforeSend
+        appBeforeSendLock.unlock()
+        return blocks.reduce(Optional(event)) { current, block in current.flatMap(block) }
     }
 
     private static let pushIdentityEvent = "PostHogPushIdentityRequest"
@@ -403,8 +404,9 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             return event
         }
         // The app's blocks run after the plugin's, so they see the properties JS decided and
-        // can't strip the text the fatal JS dedupe reads.
-        config.setBeforeSend([pluginBeforeSend] + PosthogReactNativePlugin.appBeforeSendSnapshot())
+        // can't strip the text the fatal JS dedupe reads. They're read per event, so blocks the
+        // app adds after setup apply too.
+        config.setBeforeSend(pluginBeforeSend, { event in PosthogReactNativePlugin.runAppBeforeSend(event) })
 
         // Surveys and session replay are iOS-only in posthog-ios, so the APIs below
         // don't exist on macOS. macOS gets error tracking only.
