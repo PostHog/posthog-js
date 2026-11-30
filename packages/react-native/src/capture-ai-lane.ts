@@ -294,8 +294,8 @@ export class CaptureAiLane {
       // A lone event that keeps timing out goes to the back of the queue, so the events behind it still go out.
       if (deferral.timedOut && keptInOrder.length === 1 && this._events.length > 1) {
         const [stuck] = keptInOrder
+        // In memory only: after a relaunch the folder's order puts it back where it was captured.
         this._setQueue([...this._events.filter((event) => event !== stuck), stuck])
-        await this.waitForPersist()
         this._scheduleResend(deferral.retryAfterMs)
         return
       }
