@@ -28,6 +28,7 @@ import {
   isObject,
   PostHogFeatureFlagDetails,
   uuidv7,
+  type PostHogFetchBodyBytes,
   type SendBatchOutcome,
   withoutNullMembers,
 } from '@posthog/core'
@@ -90,6 +91,7 @@ import {
 } from './utils'
 import { withReactNativeNavigation } from './frameworks/wix-navigation'
 import { OptionalReactNativePlugin, OptionalReactNativePluginVersion } from './optional/OptionalPlugin'
+import { compressCaptureBody, isCaptureGzipAvailable } from './compression'
 import { ErrorTracking, ErrorTrackingOptions } from './error-tracking'
 import { getExceptionContext } from './error-tracking/exception-context'
 
@@ -390,8 +392,8 @@ export interface PostHogOptions extends Omit<PostHogCoreOptions, 'evaluationEnvi
 
   /**
    * How {@link PostHog.captureAi} request bodies are compressed, separately from
-   * `disableCompression`. `'gzip'` is used only where the runtime provides `CompressionStream`;
-   * elsewhere bodies are sent uncompressed.
+   * `disableCompression`. On iOS and Android, `'gzip'` needs `@posthog/react-native-plugin` 3.0 or newer,
+   * which gzips natively; without it, bodies are sent uncompressed.
    *
    * @default 'gzip'
    */
@@ -414,7 +416,8 @@ export interface PostHogOptions extends Omit<PostHogCoreOptions, 'evaluationEnvi
 
   /**
    * Timeout, in milliseconds, of a {@link PostHog.captureAi} request. AI requests can carry several
-   * MB, so this is longer than `requestTimeout`. A value of `0` or less uses the default.
+   * MB, so this is longer than `requestTimeout`. A value of `0` or less uses the default. After a
+   * request times out, its events are sent again in batches half the size.
    *
    * @default 60000
    */
@@ -514,6 +517,8 @@ export class PostHog extends PostHogCoreBase {
   private _shuttingDown = false
   private _captureAiSender?: V1CaptureSender
   private _captureAiCompression: 'gzip' | 'none' = 'gzip'
+  private _analyticsCompression: 'gzip' | 'none' = 'gzip'
+  private _loggedNoGzip = false
   private _captureAiTimeoutMs = CAPTURE_AI_DEFAULT_TIMEOUT_MS
   private _appProperties: PostHogCustomAppProperties = {}
   private _appLanguage: string | undefined
@@ -590,6 +595,9 @@ export class PostHog extends PostHogCoreBase {
   private _captureResendCount = 0
   private _captureResendAt = 0
   private _captureResendTimer?: ReturnType<typeof setTimeout>
+  private _queuedBytesCheckTimer?: ReturnType<typeof setTimeout>
+  // Only the size is kept, so a queued event never holds a second, serialized copy.
+  private _queuedEventSizes = new WeakMap<PostHogEventProperties, number>()
   // The events capture left to send again, by queued uuid in queue order, and the request they came from.
   private _captureResend?: { uuids: string[]; request: V1RequestIdentity }
   // Set once shutdown() returns, so a capture response that lands later schedules no resend.
@@ -759,6 +767,7 @@ export class PostHog extends PostHogCoreBase {
       this._logsStorage = createLogsMemoryStorage()
       this._aiStorage = createAiMemoryStorage()
     }
+    this._analyticsCompression = options?.disableCompression ? 'none' : 'gzip'
     this._aiLane = this._createCaptureAiLane(options)
     if (this.isDisabled) {
       this._aiLane.stop()
@@ -1027,6 +1036,8 @@ export class PostHog extends PostHogCoreBase {
       clearTimeout(this._captureResendTimer)
       this._captureResendTimer = undefined
     }
+    clearTimeout(this._queuedBytesCheckTimer)
+    this._queuedBytesCheckTimer = undefined
     if (nativeSessionOwner === this) {
       nativeSessionOwner = undefined
     }
@@ -1104,8 +1115,39 @@ export class PostHog extends PostHogCoreBase {
     return super.describeDebugPayload(payload)
   }
 
+  debug(enabled: boolean = true): void {
+    super.debug(enabled)
+    // Once per client: requests going out uncompressed is otherwise invisible.
+    if (
+      enabled &&
+      !this._loggedNoGzip &&
+      this._analyticsCompression === 'gzip' &&
+      Platform.OS !== 'web' &&
+      !isCaptureGzipAvailable()
+    ) {
+      this._loggedNoGzip = true
+      this._logger.info(
+        'Requests are sent uncompressed: gzip on iOS and Android needs @posthog/react-native-plugin 3.0 or later. See https://posthog.com/docs/libraries/react-native'
+      )
+    }
+  }
+
   protected getCustomHeaders(): { [key: string]: string } {
     return { ...super.getCustomHeaders(), ...this._requestHeaders }
+  }
+
+  // CompressionStream is missing on iOS and Android, where the plugin gzips natively instead.
+  protected isCompressionAvailable(): boolean {
+    return isCaptureGzipAvailable()
+  }
+
+  /** Gzips the requests core sends itself, such as OTLP logs, with the same compressor as capture v1. */
+  protected async compressPayload(payload: string): Promise<PostHogFetchBodyBytes | null> {
+    try {
+      return (await compressCaptureBody(payload, 'gzip')) as PostHogFetchBodyBytes | null
+    } catch {
+      return null
+    }
   }
 
   /**
@@ -1180,14 +1222,16 @@ export class PostHog extends PostHogCoreBase {
     const keepIndices = kept
       .map((event) => batchIndices.get(event))
       .filter((index): index is number => index !== undefined)
+    // The whole request has one deadline, so a batch too big for the network to upload in time is resent in halves.
+    const timedOut = deferral.timedOut === true && keepIndices.length > 1
     // A halved batch starts over as new requests.
-    if (!deferral.tooLarge) {
+    if (!deferral.tooLarge && !timedOut) {
       const uuids = keepIndices.map((index) => batchMessages[index]?.uuid)
       if (uuids.every((uuid): uuid is string => typeof uuid === 'string')) {
         this._captureResend = { uuids, request: deferral.request }
       }
     }
-    return { keepIndices, tooLarge: deferral.tooLarge }
+    return { keepIndices, tooLarge: deferral.tooLarge, timedOut }
   }
 
   protected resendBatchSize(messages: (PostHogEventProperties | undefined)[]): number | undefined {
@@ -1273,7 +1317,7 @@ export class PostHog extends PostHogCoreBase {
   private _getCaptureV1Sender(): V1CaptureSender {
     this._captureV1Sender ??= this._newCaptureV1Sender(
       ANALYTICS_CAPTURE_ENDPOINT,
-      this.disableCompression ? 'none' : 'gzip',
+      this._analyticsCompression,
       this.requestTimeout
     )
     return this._captureV1Sender
@@ -1293,6 +1337,26 @@ export class PostHog extends PostHogCoreBase {
     compression: 'gzip' | 'none',
     requestTimeoutMs: number
   ): V1CaptureSender {
+    // Printed whatever `debug` is, once per status: a 404 keeps every event queued and a 401 drops them. The
+    // host is left out, so credentials in its userinfo, path or query never reach the console.
+    const warnedStatuses = new Set<number>()
+    const warnOnStatus = (status: number): void => {
+      const warning =
+        status === 404
+          ? `${path} returned 404. Events stay queued and are retried. If you use a reverse proxy or self-host PostHog, make sure it serves ${path}.`
+          : status === 401
+            ? `${path} returned 401, events were dropped. If you use a reverse proxy, make sure it forwards the Authorization header.`
+            : undefined
+      if (warning === undefined || warnedStatuses.has(status)) {
+        return
+      }
+      warnedStatuses.add(status)
+      try {
+        console.warn(`[PostHog] ${warning}`)
+      } catch {
+        // A throwing console must not turn the response into a failed send.
+      }
+    }
     return new V1CaptureSender(
       {
         host: this.host,
@@ -1312,7 +1376,12 @@ export class PostHog extends PostHogCoreBase {
       {
         // The platform follows redirects. On react-native-web, `redirect: 'manual'` would hide a 307/308
         // behind status 0 and the batch would be dropped.
-        fetch: (url, { redirect: _redirect, ...fetchOptions }) => this.fetch(url, fetchOptions),
+        fetch: async (url, { redirect: _redirect, ...fetchOptions }) => {
+          const response = await this.fetch(url, fetchOptions)
+          warnOnStatus(response.status)
+          return response
+        },
+        compress: compressCaptureBody,
         onError: (error, summary) => {
           this._logger.warn(summary)
           this._emitCaptureError(error)
@@ -1384,6 +1453,50 @@ export class PostHog extends PostHogCoreBase {
       return
     }
     super.enqueue(type, message, options, explicitRoute)
+    this._scheduleQueuedBytesCheck()
+  }
+
+  // Flushes once 5 MiB of analytics events is queued, as flushAt does for a count. It runs after
+  // capture() returns, so capture never serializes the event.
+  private _scheduleQueuedBytesCheck(): void {
+    if (this._queuedBytesCheckTimer || this._captureShuttingDown) {
+      return
+    }
+    this._queuedBytesCheckTimer = safeSetTimeout(() => {
+      this._queuedBytesCheckTimer = undefined
+      if (this._captureShuttingDown) {
+        return
+      }
+      const queue = this.getPersistedProperty<{ message?: PostHogEventProperties }[]>(PostHogPersistedProperty.Queue)
+      if (!queue || queue.length >= this.flushAt) {
+        return
+      }
+      let bytes = 0
+      for (const item of queue) {
+        const message = item?.message
+        // A malformed stored entry counts as nothing here; the flush discards it.
+        if (isObject(message)) {
+          bytes += this._queuedEventBytes(message)
+        }
+        if (bytes >= CAPTURE_V1_BATCH_BYTE_TARGET) {
+          void this.flushAutomatic().catch(logFlushError)
+          return
+        }
+      }
+    }, 0)
+  }
+
+  private _queuedEventBytes(message: PostHogEventProperties): number {
+    let bytes = this._queuedEventSizes.get(message)
+    if (bytes === undefined) {
+      try {
+        bytes = wireProblem(message) ? 0 : serializeV1Event(message).bytes
+      } catch {
+        bytes = 0
+      }
+      this._queuedEventSizes.set(message, bytes)
+    }
+    return bytes
   }
 
   private _enqueueAi(type: string, message: any, options?: PostHogCaptureOptions): void {

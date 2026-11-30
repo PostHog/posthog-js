@@ -281,9 +281,10 @@ function isPostHogEventProperties(value: JsonType | undefined): value is PostHog
  * What a `sendBatch()` override can resolve with when the transport keeps some events for a later
  * flush. The flush removes the rest of the batch from the queue, keeps the events at `keepIndices`
  * (positions in the batch passed to `sendBatch()`), and stops draining that route until the next
- * flush. `tooLarge` halves the batch size and resends the kept events instead.
+ * flush. `tooLarge` halves the batch size and resends the kept events instead. `timedOut` keeps the
+ * events the same way and halves the batch size for the next flush.
  */
-export type SendBatchOutcome = { keepIndices: readonly number[]; tooLarge?: boolean }
+export type SendBatchOutcome = { keepIndices: readonly number[]; tooLarge?: boolean; timedOut?: boolean }
 
 /**
  * Outcome of a logs batch send. Keeps HTTP error classification inside core so
@@ -348,6 +349,8 @@ export abstract class PostHogCoreStateless {
   readonly preloadFeatureFlags: boolean
   readonly disableSurveys: boolean
   private maxBatchSize: number
+  // The batch size before a timeout lowered it; each delivered batch doubles `maxBatchSize` back towards it.
+  private batchSizeBeforeTimeout: number | undefined
   private maxQueueSize: number
   private flushInterval: number
   private flushPromise: Promise<any> | null = null
@@ -490,7 +493,7 @@ export abstract class PostHogCoreStateless {
         'evaluationEnvironments is deprecated. Use evaluationContexts instead. This property will be removed in a future version.'
       )
     }
-    this.disableCompression = !isGzipSupported() || (options?.disableCompression ?? false)
+    this.disableCompression = !this.isCompressionAvailable() || (options?.disableCompression ?? false)
   }
 
   protected logMsgIfDebug(fn: () => void): void {
@@ -1659,6 +1662,14 @@ export abstract class PostHogCoreStateless {
   }
 
   /**
+   * Whether `compressPayload` can gzip in this runtime. Called from the constructor, so overrides must not read
+   * instance fields. Clients that override `compressPayload` with another compressor override this too.
+   */
+  protected isCompressionAvailable(): boolean {
+    return isGzipSupported()
+  }
+
+  /**
    * Compresses an outgoing payload. Runtime-specific clients can override this
    * to avoid using the Web Streams compression implementation.
    */
@@ -1790,8 +1801,12 @@ export abstract class PostHogCoreStateless {
       const batchMessages = countMessages.slice(0, batchSize)
 
       const persistQueueChange = async (keepIndices?: ReadonlySet<number>): Promise<void> => {
-        const refreshedQueue = this.getPersistedProperty<PostHogQueueItem[]>(queueKey) || []
         const removedBatchItems = keepIndices ? batchItems.filter((_, index) => !keepIndices.has(index)) : batchItems
+        if (removedBatchItems.length === 0) {
+          await this.flushStorage()
+          return
+        }
+        const refreshedQueue = this.getPersistedProperty<PostHogQueueItem[]>(queueKey) || []
         // The live queue may have overflowed while this batch was in flight. Remove only
         // snapshotted items, by reference first so events sharing a UUID keep their own copy,
         // then by UUID, which survives persistence.
@@ -1834,6 +1849,7 @@ export abstract class PostHogCoreStateless {
         if (isPostHogFetchContentTooLargeError(err) && batchMessages.length > 1) {
           // if we get a 413 error, we want to reduce the batch size and try again
           this.maxBatchSize = Math.max(1, Math.floor(batchMessages.length / 2))
+          this.batchSizeBeforeTimeout = undefined
           this._logger.warn(
             `Received 413 when sending batch of size ${batchMessages.length}, reducing batch size to ${this.maxBatchSize}`
           )
@@ -1859,6 +1875,7 @@ export abstract class PostHogCoreStateless {
           await persistQueueChange(keepIndices)
         }
         this.maxBatchSize = Math.max(1, Math.floor(keepIndices.size / 2))
+        this.batchSizeBeforeTimeout = undefined
         this._logger.warn(
           `Received 413 when sending batch of size ${keepIndices.size}, reducing batch size to ${this.maxBatchSize}`
         )
@@ -1866,6 +1883,13 @@ export abstract class PostHogCoreStateless {
       }
 
       if (keepIndices && keepIndices.size > 0) {
+        if (outcome?.timedOut && keepIndices.size > 1) {
+          this.batchSizeBeforeTimeout ??= this.maxBatchSize
+          this.maxBatchSize = Math.max(1, Math.floor(keepIndices.size / 2))
+          this._logger.warn(
+            `Request timed out when sending batch of size ${keepIndices.size}, reducing batch size to ${this.maxBatchSize}`
+          )
+        }
         await persistQueueChange(keepIndices)
         sentMessages.push(...batchMessages.filter((_, index) => !keepIndices.has(index)))
         // The transport asked to wait before sending the kept events again.
@@ -1876,6 +1900,12 @@ export abstract class PostHogCoreStateless {
 
       sentMessages.push(...batchMessages)
       sentFromRoute += batchMessages.length
+      if (this.batchSizeBeforeTimeout !== undefined) {
+        this.maxBatchSize = Math.min(this.batchSizeBeforeTimeout, this.maxBatchSize * 2)
+        if (this.maxBatchSize >= this.batchSizeBeforeTimeout) {
+          this.batchSizeBeforeTimeout = undefined
+        }
+      }
     }
   }
 

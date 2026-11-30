@@ -49,7 +49,7 @@ posthog-react-native 5.0 sends events to new paths:
 Feature flag, remote config, survey and session replay requests are unchanged.
 
 If you send events to a self-hosted PostHog, check that it serves `/i/v1/analytics/events`, and `/i/v1/ai/events` if you use `captureAi()`, `captureTraceFeedback()` or `captureTraceMetric()`, before you upgrade.
-A `404` keeps events queued: the SDK resends them with backoff until the queue is full, then drops the oldest. A `400`, `401`, `403` or `405` drops them. With `debug: true`, the SDK logs why, such as `HTTP 404`.
+A `404` keeps events queued: the SDK resends them with backoff until the queue is full, then drops the oldest. A `400`, `401`, `403` or `405` drops them. The first `404` and the first `401` from each endpoint print a warning even without `debug: true`, naming the path your proxy must serve or the `Authorization` header it must forward. With `debug: true`, the SDK also logs why it keeps events, such as `HTTP 404`.
 
 If you send events through your own reverse proxy, update it before you upgrade:
 
@@ -79,6 +79,8 @@ Then run `pod install` in `ios`, or `npx expo prebuild --clean`. Remove `pod 'Po
 
 Without the plugin, session replay, native crash capture and push notification capture stay off. With `debug: true`, the SDK logs this for session replay and native crash capture.
 An installed plugin older than 3.0 is ignored the same way, with a warning that asks you to upgrade it. The SDK then doesn't call the native SDK at all, so `reset()` and `optOut()` don't unregister a push token that the native SDK registered under 4.x. Upgrade the plugin before you ship 5.0 if you use push notifications.
+
+With the plugin, the SDK gzips its analytics and AI requests on iOS and Android, as 4.x already did on react-native-web. Without it, those requests are sent uncompressed, as in 4.x. `disableCompression: true` turns analytics compression off.
 
 ## Personal API keys
 
@@ -225,6 +227,8 @@ For a flag that isn't in the loaded flags, `useFeatureFlagVariantKey()` and `use
 - Event uuids are sent in lowercase, and a `uuid` you pass that isn't a valid UUID is replaced with a new one.
 - PostHog drops an event whose distinct ID or name is over 200 UTF-8 bytes (`distinct_id_too_large`, `event_name_too_long`), and `posthog.on('error')` reports it. 4.x capture shortened the distinct ID and kept the event.
 - Each request carries up to 5 MiB of events. A batch that gets a `413` is split and sent again; a single event that gets a `413` is dropped.
+- The SDK sends as soon as 5 MiB of events is queued, without waiting for `flushAt`.
+- A batch whose request reaches `requestTimeout` is sent again in batches half the size, so a slow network still delivers it.
 
 ## `identify()`
 
@@ -305,7 +309,7 @@ AI events have their own queue and options:
 
 | Option                      | Default                                                                                                                                                                  |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `captureAiCompression`      | `'gzip'` (bodies go uncompressed where the runtime has no `CompressionStream`, such as Hermes)                                                                           |
+| `captureAiCompression`      | `'gzip'` (on iOS and Android, needs `@posthog/react-native-plugin` 3.0 or newer; without it, bodies go uncompressed)                                                     |
 | `captureAiMaxQueueSize`     | `100` events, and at most 50 MiB; the oldest are dropped first                                                                                                           |
 | `captureAiRequestTimeoutMs` | `60000`, in milliseconds. The native SDKs' `captureAiTimeout` is in seconds, so don't copy their value.                                                                  |
 | `captureAiMaxEventBytes`    | 8 MiB plus 64 KiB; a larger event is dropped and `captureAi()` returns `undefined` (before the SDK finishes initializing, it returns the UUID and drops the event later) |

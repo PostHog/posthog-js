@@ -61,7 +61,7 @@ PostHog's managed reverse proxy already does all of this. See the [proxy guides]
 
 ## Session replay and the native plugin
 
-5.0 needs `@posthog/react-native-plugin` 3.0 or later (a peer dependency) for session replay and other native features.
+5.0 needs `@posthog/react-native-plugin` 3.0 or later (a peer dependency) for gzip, session replay and other native features. Install it in every iOS and Android app, even without session replay.
 It no longer falls back to `posthog-react-native-session-replay`.
 
 ```sh
@@ -73,8 +73,10 @@ Then run `pod install` in `ios`, or `npx expo prebuild --clean`. Remove `pod 'Po
 
 `@posthog/react-native-plugin` 3.0 needs React Native 0.75 or later, Xcode 26 or later and iOS 15 or later, and pulls posthog-ios through Swift Package Manager. See its [migration guide](https://github.com/PostHog/posthog-js/blob/main/packages/react-native-plugin/MIGRATION.md) for its own steps.
 
-Without the plugin, session replay, native crash capture and push notification capture stay off. With `debug: true`, the SDK logs this for session replay and native crash capture.
+Without the plugin, requests are sent uncompressed, and session replay, native crash capture and push notification capture stay off. With `posthog.debug(true)`, the SDK logs this for gzip, session replay and native crash capture.
 An installed plugin older than 3.0 is ignored the same way, with a warning that asks you to upgrade it. The SDK then doesn't call the native SDK at all, so `reset()` and `optOut()` don't unregister a push token that the native SDK registered under 4.x. Upgrade the plugin before you ship 5.0 if you use push notifications.
+
+With the plugin, the SDK gzips its analytics, AI and log requests on iOS and Android, as 4.x already did on react-native-web. Without it, those requests are sent uncompressed, as in 4.x. `disableCompression: true` turns analytics compression off.
 
 ## Personal API keys
 
@@ -301,7 +303,7 @@ AI events have their own queue and options:
 
 | Option                      | Default                                                                                                                                                                  |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `captureAiCompression`      | `'gzip'` (bodies go uncompressed where the runtime has no `CompressionStream`, such as Hermes)                                                                           |
+| `captureAiCompression`      | `'gzip'` (on iOS and Android, needs `@posthog/react-native-plugin` 3.0 or newer; without it, bodies go uncompressed)                                                     |
 | `captureAiMaxQueueSize`     | `100` events, and at most 50 MiB; the oldest are dropped first                                                                                                           |
 | `captureAiRequestTimeoutMs` | `60000`, in milliseconds. The native SDKs' `captureAiTimeout` is in seconds, so don't copy their value.                                                                  |
 | `captureAiMaxEventBytes`    | 8 MiB plus 64 KiB; a larger event is dropped and `captureAi()` returns `undefined` (before the SDK finishes initializing, it returns the UUID and drops the event later) |
