@@ -746,6 +746,16 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         resolve(nil)
     }
 
+    @objc(gzip:withResolver:withRejecter:)
+    func gzip(
+        payload: String, resolve: @escaping RCTPromiseResolveBlock, reject _: @escaping RCTPromiseRejectBlock
+    ) {
+        // Capture request bodies can be megabytes, so keep compression off the module's queue.
+        DispatchQueue.global(qos: .utility).async {
+            resolve((try? Data(payload.utf8).posthogGzipped())?.base64EncodedString())
+        }
+    }
+
     @objc(registerPushNotificationToken:withAppId:withResolver:withRejecter:)
     func registerPushNotificationToken(
         deviceToken: String, appId: String?, resolve: RCTPromiseResolveBlock,
