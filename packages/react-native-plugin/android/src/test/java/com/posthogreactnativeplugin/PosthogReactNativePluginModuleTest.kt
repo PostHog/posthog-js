@@ -421,8 +421,7 @@ class PosthogReactNativePluginModuleTest {
   @Test
   fun `options set by an app hook survive a later copying app hook`() {
     PosthogReactNativePlugin.addBeforeSend { event ->
-      event.options = mutableMapOf("process_person_profile" to false)
-      event
+      event.copy().also { it.options = mutableMapOf("process_person_profile" to false) }
     }
     PosthogReactNativePlugin.addBeforeSend { event -> event.copy(properties = mutableMapOf("allowed" to true)) }
     val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
