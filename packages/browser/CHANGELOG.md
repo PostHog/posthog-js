@@ -1,5 +1,15 @@
 # posthog-js
 
+## 1.456.1
+
+### Patch Changes
+
+- [#5917](https://github.com/PostHog/posthog-js/pull/5917) [`436c544`](https://github.com/PostHog/posthog-js/commit/436c5441f83ae9ee6b3dc85b3204fb65fad5f4c5) Thanks [@ioannisj](https://github.com/ioannisj)! - Fix `tracing_headers` not following consent changes in `cookieless_mode: "on_reject"`: the session ID header was missing after opting in and still sent after opting out. `fetch` requests to `tracing_headers` hosts also no longer keep PostHog ID headers the SDK has no current value for, including ones set by the app or by another PostHog instance on the page
+  (2026-11-30)
+
+- [#5953](https://github.com/PostHog/posthog-js/pull/5953) [`8050232`](https://github.com/PostHog/posthog-js/commit/8050232560784d3cc68de82451ab82a3603b21a4) Thanks [@marandaneto](https://github.com/marandaneto)! - fix(sentry): only add the PostHog recording URL to Sentry events once the session's recording has been sent, so sessions dropped for being below the minimum duration (or still buffering for triggers) no longer get a dead replay link
+  (2026-11-30)
+
 ## 1.456.0
 
 ### Minor Changes
