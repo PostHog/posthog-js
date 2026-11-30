@@ -222,6 +222,8 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     /// ```swift
     /// // AppDelegate.swift, in application(_:didFinishLaunchingWithOptions:),
     /// // before React Native starts
+    /// import posthog_react_native_plugin // `import PosthogReactNativePlugin` with full SwiftPM
+    ///
     /// PosthogReactNativePlugin.addBeforeSend { event in
     ///     event.event == "$exception" ? nil : event
     /// }
