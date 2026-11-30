@@ -775,7 +775,7 @@ export default class MutationBuffer {
   }
 
   public bufferBelongsToIframe = (iframeEl: HTMLIFrameElement): boolean => {
-    return this.doc === iframeEl.contentDocument;
+    return this.doc === dom.iframeDocument(iframeEl);
   };
 
   private genTextAreaValueMutation = (textarea: HTMLTextAreaElement) => {
@@ -909,7 +909,7 @@ export default class MutationBuffer {
         if (
           isIframeSrc &&
           !this.keepIframeSrcFn(value as string) &&
-          (target as HTMLIFrameElement).contentDocument
+          dom.iframeDocument(target as HTMLIFrameElement)
         ) {
           return;
         }
