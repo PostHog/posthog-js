@@ -1079,6 +1079,13 @@ const REPLAYABLE = REPLAYED.filter((testCase) => testCase.context.timezone === '
 
 const RULE_REASONS = new Set(['targeting_match', 'experiment_split', 'rollout_miss', 'experiment_paused', 'holdout'])
 
+// Contract 12.0.0 (PostHog/posthog-sdk-test-harness#125) makes a number in a filter that compares
+// text malformed, and the parser reads that rule. The vendored contract is older: its
+// `exact_scalar` case still holds the number 7, so the client leaves the flag to the server.
+// Contract 12.0.0 changes the value to the string "7", which the client reads. Remove this when
+// the contract copy is updated.
+const MALFORMED_SINCE_CONTRACT_12 = 'v2_boolean.property.exact_scalar'
+
 // A white-box case draws its hash through the SHA-1 digest the client hashes with. A hash that no
 // 60-bit digest gives, such as the smallest subnormal number, cannot be drawn this way and is
 // replayed only by the evaluator's own tests.
@@ -1217,13 +1224,13 @@ describe('the corpora through the client', () => {
     }
 
     let reason: string
-    if (expected.status === 'success') {
+    if (testCase.id === MALFORMED_SINCE_CONTRACT_12) {
+      reason = 'unsupported_definition'
+    } else if (expected.status === 'success') {
       // A complete property map with a key the read never passed: the client cannot know the key
-      // is absent, so the rule is undecided. Or a filter number the client cannot read.
-      reason = testCase.id === 'v2_boolean.property.exact_scalar' ? 'unsupported_definition' : 'missing_context'
-      if (reason === 'missing_context') {
-        expect(testCase.context.properties_complete).toBe(true)
-      }
+      // is absent, so the rule is undecided.
+      expect(testCase.context.properties_complete).toBe(true)
+      reason = 'missing_context'
     } else {
       const local = localOutcome(expected)
       expect(local.local_evaluation).toBe('inconclusive')
@@ -1253,6 +1260,9 @@ describe('the corpora through the client', () => {
       REPLAYABLE.length - succeeding.length,
       REPLAYED.length - REPLAYABLE.length,
     ]).toEqual([209, 9, 36, 8])
+    expect(succeeding.filter((testCase) => !reached.includes(testCase)).map((testCase) => testCase.id)).toContain(
+      MALFORMED_SINCE_CONTRACT_12
+    )
     const throughClient = new Set(THROUGH_CLIENT())
     expect(REPLAYABLE.filter((testCase) => !throughClient.has(testCase)).map((testCase) => testCase.id)).toEqual([
       'v2_boolean.threshold.p0_above',
