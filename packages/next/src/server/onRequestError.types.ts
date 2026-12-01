@@ -1,5 +1,6 @@
 import type { PostHogOptions } from 'posthog-node'
 import type { ProjectTokenOptions } from '../shared/config.js'
+import type { ConsentConfig } from '../shared/cookie.js'
 
 export type NextRequestError = Error & { digest?: string }
 
@@ -42,11 +43,7 @@ export interface OnRequestErrorOptions extends ProjectTokenOptions {
      * Consent options used when checking the PostHog opt-out cookie before capturing.
      * These mirror the browser SDK consent cookie options.
      */
-    consent?: {
-        consent_persistence_name?: string | null
-        opt_out_capturing_cookie_prefix?: string | null
-        opt_out_capturing_by_default?: boolean
-    }
+    consent?: ConsentConfig
     /**
      * Optionally add or override properties before capture. Return false to skip capture.
      */

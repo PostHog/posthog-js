@@ -1,19 +1,24 @@
 import { isUndefined } from '@posthog/core'
-const { mockCapture, mockWithContext, mockEnterContext, mockGetOrCreateNodeClient } = vi.hoisted(() => {
-    const mockCapture = vi.fn()
-    const mockWithContext = vi.fn((_, fn) => fn())
-    const mockEnterContext = vi.fn()
-    const mockGetOrCreateNodeClient = vi.fn().mockImplementation(() => ({
-        capture: mockCapture,
-        withContext: mockWithContext,
-        enterContext: mockEnterContext,
-    }))
-    return { mockCapture, mockWithContext, mockEnterContext, mockGetOrCreateNodeClient }
-})
+const { mockCapture, mockGetAllFlags, mockWithContext, mockEnterContext, mockGetOrCreateNodeClient } = vi.hoisted(
+    () => {
+        const mockCapture = vi.fn()
+        const mockGetAllFlags = vi.fn()
+        const mockWithContext = vi.fn((_, fn) => fn())
+        const mockEnterContext = vi.fn()
+        const mockGetOrCreateNodeClient = vi.fn().mockImplementation(() => ({
+            capture: mockCapture,
+            getAllFlags: mockGetAllFlags,
+            withContext: mockWithContext,
+            enterContext: mockEnterContext,
+        }))
+        return { mockCapture, mockGetAllFlags, mockWithContext, mockEnterContext, mockGetOrCreateNodeClient }
+    }
+)
 
 vi.mock('posthog-node', () => ({
     PostHog: vi.fn().mockImplementation(() => ({
         capture: mockCapture,
+        getAllFlags: mockGetAllFlags,
         withContext: mockWithContext,
         enterContext: mockEnterContext,
     })),
@@ -479,6 +484,22 @@ describe('createPostHog', () => {
             client.capture({ event: 'test_event' })
 
             expect(getDistinctId).not.toHaveBeenCalled()
+            expect(mockWithContext).not.toHaveBeenCalled()
+        })
+
+        it('respects consent config such as opt_out_capturing_by_default', async () => {
+            const ctx = createMockPagesContext()
+
+            const { getPostHog } = createPagesPostHog({
+                projectToken: 'phc_test123',
+                consent: { opt_out_capturing_by_default: true },
+            })
+            const client = await getPostHog(ctx)
+            client.capture({ event: 'should_not_send' })
+
+            expect(await client.getAllFlags()).toEqual({})
+            expect(mockCapture).not.toHaveBeenCalled()
+            expect(mockGetAllFlags).not.toHaveBeenCalled()
             expect(mockWithContext).not.toHaveBeenCalled()
         })
 

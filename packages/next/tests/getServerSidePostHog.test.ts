@@ -252,4 +252,30 @@ describe('getServerSidePostHog', () => {
             )
         })
     })
+
+    describe('consent awareness', () => {
+        it('returns a request-scoped opted-out proxy when consent cookie is 0', async () => {
+            const ctx = createMockContext({
+                ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'cookie-user' }),
+                __ph_opt_in_out_phc_test123: '0',
+            })
+
+            const posthog = await getServerSidePostHog(ctx, 'phc_test123')
+            posthog.capture({ event: 'should_not_send' })
+            expect(await posthog.getAllFlags()).toEqual({})
+            expect(mockWithContext).not.toHaveBeenCalled()
+            expect(mockGetAllFlags).not.toHaveBeenCalled()
+        })
+
+        it('respects consent config such as opt_out_capturing_by_default', async () => {
+            const ctx = createMockContext({})
+
+            const posthog = await getServerSidePostHog(ctx, 'phc_test123', undefined, undefined, {
+                opt_out_capturing_by_default: true,
+            })
+            expect(await posthog.getAllFlags()).toEqual({})
+            expect(mockWithContext).not.toHaveBeenCalled()
+            expect(mockGetAllFlags).not.toHaveBeenCalled()
+        })
+    })
 })
