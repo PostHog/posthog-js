@@ -176,6 +176,10 @@ If you upgrade from 2.13.1 or earlier, iOS recordings also pick up the changes t
 
 See [the `posthog-ios` migration guide](https://github.com/PostHog/posthog-ios/blob/4.0.0/MIGRATION.md).
 
+#### Session replay applies the project's mobile masking setting
+
+`posthog-ios` 4.2 and `posthog-android` 4.2 read the project's mobile masking setting from remote config. When it masks all text or all images, recordings mask them even if your `sessionReplayConfig` sets `maskAllTextInputs` or `maskAllImages` to `false`. The setting only adds masking. It never unmasks what your config masks.
+
 #### iOS background screenshot capture is removed
 
 `posthog-ios` 4.0 removed background screenshot capture, because a frame drawn off the main thread could show content that had already moved away from its mask. The plugin ignores `sessionReplayConfig.screenshotModeBackgroundCapture` and captures on the main thread.

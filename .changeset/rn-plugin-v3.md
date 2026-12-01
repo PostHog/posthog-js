@@ -21,6 +21,7 @@ Release `@posthog/react-native-plugin` 3.0. See the [migration guide](https://gi
 - **Breaking:** report `$locale` on native events as the device's preferred language, as a full language tag with region, such as `de-CH` instead of `de`, and as `he`, `id` and `yi` instead of the legacy `iw`, `in` and `ji` on Android. On iOS, an English-only app on a French device sends `fr-FR` instead of `en`
 - **Breaking:** ignore `screenshotModeBackgroundCapture` on iOS, because posthog-ios 4.0 removed background screenshot capture. Remove it, or set `iOSCaptureMethod: 'gpu'`
 - Always record session replay as masked screenshots on iOS and Android, the mode the plugin already used
+- Apply the project's mobile session replay masking setting on iOS and Android, which can add text and image masking but never remove it
 - Accept `projectToken` as well as `apiKey` in `setup()` options on Android
 - Pause iOS native uploads (session replay, native crash reports) while the device is on cellular and cellular data is turned off for the app, instead of sending requests that fail
 - Wait at most 30 seconds on `Retry-After` for session replay and native uploads, and double the wait after each failed upload up to 30 seconds
