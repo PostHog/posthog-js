@@ -76,6 +76,7 @@ const LEGACY_RESERVED_PERSISTENCE_KEYS = new Set([
     '$session_recording_remote_config',
     '$override_feature_flag_payloads',
     '$sess_rec_flush_size',
+    '$heatmaps_capture_url_allowlist',
 ])
 
 const LEGACY_HIDDEN_SDK_PERSISTENCE_KEYS = [...LEGACY_RESERVED_PERSISTENCE_KEYS].filter(

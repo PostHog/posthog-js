@@ -1797,6 +1797,8 @@ export interface PostHogConfig {
 
     /**
      * Determines whether to capture heatmaps.
+     * When the project limits heatmap capture to a list of URLs, heatmap data is only captured on matching URLs,
+     * even when this is set to `true`.
      *
      * @see {HeatmapConfig}
      * @default undefined

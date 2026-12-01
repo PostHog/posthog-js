@@ -321,6 +321,12 @@ export type SessionRecordingRemoteConfig = SessionRecordingCanvasOptions & {
     triggerGroups?: SessionRecordingTriggerGroup[]
 }
 
+export interface HeatmapsRemoteConfig {
+    captureMode?: 'all' | 'url_allowlist'
+    urlAllowlist?: string[]
+    urlAllowlistEnforced?: boolean
+}
+
 /**
  * Remote configuration for the PostHog instance
  *
@@ -427,9 +433,9 @@ export interface RemoteConfig {
     siteApps: { id: string; url: string }[]
 
     /**
-     * Whether heatmaps are enabled
+     * Whether heatmaps are enabled, and which URLs they may be captured on
      */
-    heatmaps?: boolean
+    heatmaps?: boolean | HeatmapsRemoteConfig
 
     /**
      * Whether to only capture identified users by default

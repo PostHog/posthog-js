@@ -6,7 +6,7 @@ import { PostHog } from '../posthog-core'
 import { FlagsResponse } from '../types'
 import { isObject } from '@posthog/core'
 import { beforeEach, expect } from '@jest/globals'
-import { HEATMAPS_ENABLED_SERVER_SIDE } from '../constants'
+import { HEATMAPS_CAPTURE_URL_ALLOWLIST, HEATMAPS_ENABLED_SERVER_SIDE } from '../constants'
 import { Heatmaps } from '../heatmaps'
 import { DEFAULT_CONTENT_IGNORELIST_WITH_STEPPERS } from '../autocapture-utils'
 
@@ -368,6 +368,189 @@ describe('heatmaps', () => {
         expect(JSON.stringify(heatmapsDeadClicksInstance.onCapture)).toEqual(
             JSON.stringify(posthog.heatmaps['_onDeadClick'].bind(posthog.heatmaps))
         )
+    })
+
+    describe('capture url allowlist', () => {
+        const originalLocation = window.location
+
+        const setHref = (href: string) => {
+            Object.defineProperty(window, 'location', { value: { href }, writable: true })
+        }
+
+        const enforcedAllowlist = (urlAllowlist: string[]) =>
+            ({
+                heatmaps: { captureMode: 'url_allowlist', urlAllowlist, urlAllowlistEnforced: true },
+            }) as FlagsResponse
+
+        const click = () => posthog.heatmaps!['_onClick'](createMockMouseEvent())
+
+        const flush = () => jest.advanceTimersByTime(posthog.heatmaps!.flushIntervalMilliseconds + 1)
+
+        const lastHeatmapData = () => beforeSendMock.mock.lastCall?.[0].properties.$heatmap_data
+
+        afterEach(() => {
+            Object.defineProperty(window, 'location', { value: originalLocation, writable: true })
+        })
+
+        it.each([
+            ['capture mode is all', { captureMode: 'all', urlAllowlist: [], urlAllowlistEnforced: true }],
+            [
+                'the allowlist is not enforced yet',
+                {
+                    captureMode: 'url_allowlist',
+                    urlAllowlist: ['https://example.com/pricing'],
+                    urlAllowlistEnforced: false,
+                },
+            ],
+        ])('captures every url when %s', (_, heatmapsConfig) => {
+            posthog.heatmaps!.onRemoteConfig({ heatmaps: heatmapsConfig } as FlagsResponse)
+            setHref('https://example.com/blog')
+
+            click()
+            flush()
+
+            expect(Object.keys(lastHeatmapData())).toEqual(['http://replaced/blog'])
+        })
+
+        it('only captures urls matching an enforced allowlist', () => {
+            posthog.heatmaps!.onRemoteConfig(enforcedAllowlist(['https://example.com/docs/*']))
+
+            setHref('https://example.com/docs/a?x=1')
+            click()
+            setHref('https://example.com/pricing')
+            click()
+            posthog.heatmaps!['_onMouseMove'](createMockMouseEvent())
+            jest.advanceTimersByTime(501)
+            setHref('https://example.com/docs/b')
+            click()
+            flush()
+
+            expect(beforeSendMock).toHaveBeenCalledTimes(1)
+            expect(Object.keys(lastHeatmapData())).toEqual(['http://replaced/docs/a?x=1', 'http://replaced/docs/b'])
+        })
+
+        it('neither computes positions nor sends an event for disallowed urls', () => {
+            posthog.heatmaps!.onRemoteConfig(enforcedAllowlist(['https://example.com/docs/*']))
+            setHref('https://example.com/pricing')
+            const getComputedStyleSpy = jest.spyOn(window, 'getComputedStyle')
+
+            click()
+            flush()
+
+            expect(getComputedStyleSpy).not.toHaveBeenCalled()
+            expect(beforeSendMock).not.toHaveBeenCalled()
+        })
+
+        it.each([
+            ['empty', { urlAllowlist: [] }],
+            ['missing', {}],
+        ])('stops heatmaps entirely when the enforced allowlist is %s', (_, allowlistConfig) => {
+            posthog.heatmaps!.onRemoteConfig({
+                heatmaps: { captureMode: 'url_allowlist', urlAllowlistEnforced: true, ...allowlistConfig },
+            } as FlagsResponse)
+
+            expect(posthog.heatmaps!.isEnabled).toBe(false)
+            expect(posthog.heatmaps!['_initialized']).toBe(false)
+        })
+
+        it('applies the allowlist even when heatmaps are enabled locally', () => {
+            posthog.config.capture_heatmaps = true
+            posthog.heatmaps!.onRemoteConfig(enforcedAllowlist(['https://example.com/pricing']))
+            setHref('https://example.com/blog')
+
+            click()
+
+            expect(posthog.heatmaps!.isEnabled).toBe(true)
+            expect(posthog.heatmaps!.getAndClearBuffer()).toBeUndefined()
+        })
+
+        it('drops buffered data for disallowed urls when the allowlist arrives', () => {
+            setHref('https://example.com/blog')
+            click()
+            setHref('https://example.com/pricing')
+            click()
+
+            posthog.heatmaps!.onRemoteConfig(enforcedAllowlist(['https://example.com/pricing']))
+            flush()
+
+            expect(Object.keys(lastHeatmapData())).toEqual(['http://replaced/pricing'])
+        })
+
+        it('clears the buffer when nothing buffered is allowed', () => {
+            setHref('https://example.com/blog')
+            click()
+
+            posthog.heatmaps!.onRemoteConfig(enforcedAllowlist(['https://example.com/pricing']))
+
+            expect(posthog.heatmaps!.getAndClearBuffer()).toBeUndefined()
+        })
+
+        it('persists the enforced allowlist and applies it before remote config loads', () => {
+            posthog.heatmaps!.onRemoteConfig(enforcedAllowlist(['https://example.com/pricing']))
+            expect(posthog.persistence!.props[HEATMAPS_CAPTURE_URL_ALLOWLIST]).toEqual(['https://example.com/pricing'])
+
+            const heatmaps = new Heatmaps(posthog)
+            setHref('https://example.com/blog')
+            heatmaps['_onClick'](createMockMouseEvent())
+            expect(heatmaps.getAndClearBuffer()).toBeUndefined()
+
+            setHref('https://example.com/pricing')
+            heatmaps['_onClick'](createMockMouseEvent())
+            expect(Object.keys(heatmaps.getAndClearBuffer()!)).toEqual(['https://example.com/pricing'])
+        })
+
+        it.each([
+            [true, true],
+            [false, false],
+            [{ captureMode: 'all', urlAllowlist: [], urlAllowlistEnforced: true }, true],
+        ])('removes a previous allowlist when remote config heatmaps is %p', (heatmapsConfig, expectedEnabled) => {
+            posthog.heatmaps!.onRemoteConfig(enforcedAllowlist(['https://example.com/pricing']))
+            posthog.config.capture_heatmaps = undefined
+
+            posthog.heatmaps!.onRemoteConfig({ heatmaps: heatmapsConfig } as FlagsResponse)
+
+            expect(posthog.persistence!.props[HEATMAPS_CAPTURE_URL_ALLOWLIST]).toBeNull()
+            expect(posthog.persistence!.props[HEATMAPS_ENABLED_SERVER_SIDE]).toBe(expectedEnabled)
+            expect(posthog.heatmaps!['_urlAllowlist']).toBeNull()
+        })
+
+        it('ignores invalid allowlist entries', () => {
+            posthog.heatmaps!.onRemoteConfig({
+                heatmaps: {
+                    captureMode: 'url_allowlist',
+                    urlAllowlist: ['', 42, null, 'https://example.com/pricing'],
+                    urlAllowlistEnforced: true,
+                },
+            } as unknown as FlagsResponse)
+
+            expect(posthog.heatmaps!['_urlAllowlist']).toEqual(['https://example.com/pricing'])
+        })
+
+        it.each([
+            [
+                'with the hash stripped',
+                { disable_capture_url_hashes: true },
+                'https://example.com/pricing',
+                'https://example.com/pricing#top',
+                'http://replaced/pricing',
+            ],
+            [
+                'after personal data is masked',
+                { mask_personal_data_properties: true },
+                'https://example.com/pricing?gclid=<masked>',
+                'https://example.com/pricing?gclid=12345',
+                'http://replaced/pricing?gclid=<masked>',
+            ],
+        ])('matches against the url %s', (_, configOverrides, pattern, href, expectedKey) => {
+            Object.assign(posthog.config, configOverrides)
+            posthog.heatmaps!.onRemoteConfig(enforcedAllowlist([pattern]))
+            setHref(href)
+
+            click()
+            flush()
+
+            expect(Object.keys(lastHeatmapData())).toEqual([expectedKey])
+        })
     })
 
     describe.each([

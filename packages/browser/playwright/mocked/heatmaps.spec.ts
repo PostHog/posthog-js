@@ -156,4 +156,40 @@ test.describe('Heatmaps', () => {
         const heatmapEvents = (await page.capturedEvents()).filter((event) => event.event === '$$heatmap')
         expect(heatmapEvents.length).toBe(0)
     })
+
+    test.describe('capture url allowlist', () => {
+        const startWithAllowlist = (urlAllowlist: string[]) => ({
+            ...startOptions,
+            flagsResponseOverrides: {
+                heatmaps: { captureMode: 'url_allowlist' as const, urlAllowlist, urlAllowlistEnforced: true },
+            },
+        })
+
+        test('captures events on a url in the enforced allowlist', async ({ page, context }) => {
+            await start(startWithAllowlist(['http://localhost:2345/playground/cypress/*']), page, context)
+
+            await page.resetCapturedEvents()
+            await page.locator('[data-cy-custom-event-button]').click()
+
+            await pollUntilEventCaptured(page, '$$heatmap')
+
+            const heatmapEvents = (await page.capturedEvents()).filter((event) => event.event === '$$heatmap')
+            expect(Object.keys(heatmapEvents[0].properties.$heatmap_data)).toEqual([
+                'http://localhost:2345/playground/cypress/index.html',
+            ])
+        })
+
+        test('does not capture events on a url outside the enforced allowlist', async ({ page, context }) => {
+            await start(startWithAllowlist(['http://localhost:2345/pricing']), page, context)
+
+            await page.resetCapturedEvents()
+            await page.locator('[data-cy-custom-event-button]').click()
+            await page.mouse.move(100, 100)
+
+            await page.waitForTimeout(2000)
+
+            const heatmapEvents = (await page.capturedEvents()).filter((event) => event.event === '$$heatmap')
+            expect(heatmapEvents.length).toBe(0)
+        })
+    })
 })
