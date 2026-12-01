@@ -1311,14 +1311,14 @@ failure. The message never contains the secret key or the request body.
 
 | Property | Modifier | Type | Description | Overrides |
 | ------ | ------ | ------ | ------ | ------ |
-| <a id="code"></a> `code` | `readonly` | `string` | PostHog's error code, such as `quota_limited`, or an SDK code such as `network_error`. | - |
-| <a id="docsurl"></a> `docsUrl?` | `readonly` | `string` | - | - |
+| <a id="code"></a> `code` | `readonly` | `string` | PostHog's error code, such as `quota_limited`, or an SDK code, such as `network_error`, `missing_secret_key`, `missing_app_host`, `client_disabled` or `client_closed`. | - |
+| <a id="docsurl"></a> `docsUrl?` | `readonly` | `string` | A docs page about the error, when PostHog sent one. | - |
 | <a id="field"></a> `field?` | `readonly` | `string` | The request field the error is about, when PostHog named one. | - |
-| <a id="fix"></a> `fix?` | `readonly` | `string` | - | - |
-| <a id="name-1"></a> `name` | `public` | `EmailErrorName` | - | `Error.name` |
+| <a id="fix"></a> `fix?` | `readonly` | `string` | What to change before you call again, when PostHog or the client said. | - |
+| <a id="name-1"></a> `name` | `public` | `EmailErrorName` | A coarse category of the failure, such as `rate_limit_exceeded`. | `Error.name` |
 | <a id="retryafterms"></a> `retryAfterMs?` | `readonly` | `number` | How long PostHog asked the client to wait before it sends again, in milliseconds. | - |
 | <a id="statuscode"></a> `statusCode?` | `readonly` | `number` | The HTTP status, when PostHog or its file storage answered. | - |
-| <a id="why"></a> `why?` | `readonly` | `string` | - | - |
+| <a id="why"></a> `why?` | `readonly` | `string` | Why PostHog or the client refused the call, when PostHog or the client said. | - |
 
 ## Flush
 
@@ -3357,18 +3357,18 @@ Options accepted by `posthog.metrics.count/gauge/histogram`.
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-attachments"></a> `attachments?` | `EmailAttachment`[] | Files sent with the email: at most 10, and at most 40 MB for the whole email after Base64 encoding, about 29 MB of files. The SDK checks both before any request. It uploads each file PostHog doesn't have yet, then sends the email. When an upload fails, it sends nothing. |
-| <a id="property-bcc"></a> `bcc?` | `string` \| `string`[] | Bare addresses that get a copy the other recipients never see. |
+| <a id="property-attachments"></a> `attachments?` | `EmailAttachment`[] | Files sent with the email: at most 10, and at most 40 MB for the whole email after Base64 encoding, about 29 MB of files. The SDK checks both before any request. It uploads each file PostHog doesn't have yet, then sends the email. When an upload fails, it sends nothing. Needs posthog-node 5.72.0 or later. |
+| <a id="property-bcc"></a> `bcc?` | `string` \| `string`[] | Bare addresses that get a copy the other recipients never see. Needs posthog-node 5.72.0 or later. |
 | <a id="property-captureengagement"></a> ~~`captureEngagement?`~~ | `boolean` | Whether PostHog captures the email's engagement events (sent, delivered, opened, clicked, bounced) as events of the recipient. Defaults to `true`. A project whose admin turned engagement capture off captures nothing, whatever the send asks. A template made in PostHog follows the project's setting. **Deprecated** Use `tracking: { engagement: false }`. It keeps working, but PostHog refuses a send that sets both `captureEngagement` and `tracking`. |
-| <a id="property-cc"></a> `cc?` | `string` \| `string`[] | Bare addresses, such as `'finance@example.com'`, that get a copy. |
+| <a id="property-cc"></a> `cc?` | `string` \| `string`[] | Bare addresses, such as `'finance@example.com'`, that get a copy. Needs posthog-node 5.72.0 or later. |
 | <a id="property-from"></a> `from?` | `string` | A verified sender, such as `'Acme <security@example.com>'`. Without it, the project's default sender. |
 | <a id="property-headers"></a> `headers?` | `Record`\<`string`, `string`\> | Email headers that PostHog puts on the email itself, not on the request, such as `{ 'X-Entity-Ref-ID': 'order-1234' }`. The client leaves an empty object out and sends the rest as given. PostHog checks the names and values: - At most 8 headers. Allowed names are `In-Reply-To`, `References`, `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, and any name that starts with `X-`, except `X-PostHog-` and `X-SES-`. - Each value is at most 870 ASCII characters, without line breaks. Only an `X-` header takes non-ASCII text, up to 200 UTF-8 bytes. - A header that PostHog sets itself, such as `List-Unsubscribe` on marketing email, keeps PostHog's value. PostHog refuses a header it doesn't take with code `invalid_header`, and the client refuses a value that isn't an object with the same code. A send with `templateId` doesn't take headers, and the PostHog test sender refuses them with `sandbox_fields_unsupported`. Needs posthog-node 6.3.0 or later. |
-| <a id="property-replyto"></a> `replyTo?` | `string` \| `string`[] | - |
-| <a id="property-sensitive"></a> `sensitive?` | `boolean` | Marks the email as sensitive, such as one that carries login links, reset tokens or codes. A sensitive email keeps its links as they are unless `tracking` turns clicks on, leaves its subject off engagement events, and keeps its content out of PostHog's logs. Without it, a send whose `templateKey` matches a template saved in PostHog follows that template's setting, and any other send is sensitive. PostHog refuses `sensitive: false` when the matching template is sensitive. |
-| <a id="property-subject"></a> `subject` | `string` | - |
+| <a id="property-replyto"></a> `replyTo?` | `string` \| `string`[] | One address or a list of addresses that replies go to. |
+| <a id="property-sensitive"></a> `sensitive?` | `boolean` | Marks the email as sensitive, such as one that carries login links, reset tokens or codes. A sensitive email keeps its links as they are unless `tracking` turns clicks on, leaves its subject off engagement events, and keeps its content out of PostHog's logs. Without it, a send whose `templateKey` matches a template saved in PostHog follows that template's setting, and any other send is sensitive. PostHog refuses `sensitive: false` when the matching template is sensitive. Needs posthog-node 5.71.0 or later. |
+| <a id="property-subject"></a> `subject` | `string` | The subject line. |
 | <a id="property-tags"></a> `tags?` | `Record`\<`string`, `string`\> | Tags that PostHog adds to the email's events, such as `{ plan: 'pro' }`. They come back as `$email_tags` on the sent, delivered, opened, clicked and bounced events, so you can break them down by `properties.$email_tags.plan`. The client leaves an empty object out and sends the rest as given. PostHog checks the names and values: - At most 10 tags. - A name is 1 to 64 letters, digits, `_` and `-`, and starts with a letter or digit. - A value is 1 to 256 of the same characters. PostHog refuses a tag it doesn't take with code `invalid_tag`, and the client refuses a value that isn't an object with the same code. A send with `templateId` doesn't take tags, and the PostHog test sender refuses them with `sandbox_fields_unsupported`. Needs posthog-node 6.3.0 or later. |
 | <a id="property-templatekey"></a> `templateKey` | `string` | Names the email, such as `'password-reset'`, so its metrics, logs and status group under it in PostHog. Letters, digits, hyphens and underscores, at most 400. |
-| <a id="property-tracking"></a> `tracking?` | `boolean` \| `EmailTracking` | What PostHog tracks for this email. Without it, PostHog counts opens with its open pixel, captures engagement events, and counts clicks only when the email isn't sensitive. - `true` turns on opens, clicks and engagement events. - `false` turns off all tracking, including kinds PostHog adds later. PostHog can't count the email's opens or clicks, and captures no engagement events. - An object turns each kind on or off. A key you leave out keeps its default. Turn clicks on for a sensitive email only when its links are safe to send through PostHog's click tracking. |
+| <a id="property-tracking"></a> `tracking?` | `boolean` \| `EmailTracking` | What PostHog tracks for this email. Without it, PostHog counts opens with its open pixel, captures engagement events, and counts clicks only when the email isn't sensitive. - `true` turns on opens, clicks and engagement events. - `false` turns off all tracking, including kinds PostHog adds later. PostHog can't count the email's opens or clicks, and captures no engagement events. - An object turns each kind on or off. A key you leave out keeps its default. Turn clicks on for a sensitive email only when its links are safe to send through PostHog's click tracking. Needs posthog-node 5.71.0 or later. |
 
 ### `CodeEmailForm`
 
@@ -3376,7 +3376,7 @@ Options accepted by `posthog.metrics.count/gauge/histogram`.
 
 Email content from your code, named by a key: `html`, `text` or both, or a `react` element
 the client renders. PostHog sends it as is and never stores it. PostHog derives a missing
-`text` from the `html`.
+`text` from the `html`. Needs posthog-node 5.62.0 or later, and `react` needs 5.69.0 or later.
 
 ### `Compression`
 
@@ -3542,11 +3542,15 @@ topic preferences.
 
 > **get**(`id`): `Promise`\<`GetEmailResponse`\>
 
-Read the status of an email that `send()` queued, for 30 days after the send.
+Read the status of an email that `send()` queued, for 30 days after the send. Needs
+posthog-node 5.61.0 or later.
 
-Resolves to `{ data, error }` and does not reject. The error code is `not_found` when no
-email of this project has the ID, when the email is older than 30 days, or for a few
-seconds after the send. Network errors, rate limits and an unavailable service are retried.
+Resolves to `{ data, error }` and does not reject. `data` is an `EmailStatus`: `id`, `status`,
+`createdAt`, `statusAt` and `reason`. The error code is `not_found` when no email of this
+project has the ID, when the email is older than 30 days, or for a few seconds after the send.
+The client doesn't retry `not_found`, so right after a send, wait a few seconds and call again
+before you treat the email as missing. Network errors, rate limits and an unavailable service
+are retried.
 
 ###### Parameters
 
@@ -3565,8 +3569,19 @@ seconds after the send. Network errors, rate limits and an unavailable service a
 Queue one email, from a transactional email template or from content your code rendered.
 
 Resolves to `{ data, error }` and does not reject. `data` means PostHog queued the email,
-not that it was delivered. Network errors, rate limits, an in-flight idempotency key and
-an unavailable service are retried with the same idempotency key.
+not that it was delivered. `error` is an `EmailError`: branch on its `code`.
+
+The client retries a network error, a 429 rate limit (not `quota_limited` or `upload_quota_exceeded`),
+a 409 `idempotency_key_in_flight`, a 503, and a failed attachment upload with a 429 or 5xx. It
+retries each request up to the send's `maxRetries` or the client's `emailRequestMaxRetries` times
+(default 2), so a send with attachments can retry more times overall. Every retry of the send
+carries the same idempotency key. It waits about 1 second, then 2, doubling up to 30 seconds, or
+longer when the `Retry-After` header asks. When `Retry-After` asks for more than 30 seconds, it
+returns the error at once. Each request times out after `emailRequestTimeoutMs` (default 15000).
+
+A `network_error` or a 503 doesn't mean the email failed: PostHog may have queued it. Retry with
+the same `idempotencyKey` (pass your own, such as `welcome:user_123`, so a retry outside this
+call can reuse it), and don't resend it through another email provider.
 
 ###### Parameters
 
@@ -3585,7 +3600,7 @@ an unavailable service are retried with the same idempotency key.
 Opt one recipient out of topics, or back in, in one request. PostHog saves the whole change at once. The same
 change twice ends the same, but a retry that lands after a newer change for the same recipient undoes that
 change. A failed call may still have saved the change. Workflows sends skip a marketing topic the recipient
-opted out of.
+opted out of. Needs posthog-node 5.70.0 or later.
 
 Resolves to `{ data, error }` and does not reject. The error code is `unknown_topic` when a topic key names no
 topic of the project, and nothing is saved. A plain `not_found` means the PostHog instance has no preferences
@@ -3612,7 +3627,7 @@ The status of an email that `posthog.emails.send()` queued.
 | <a id="property-createdat"></a> `createdAt` | `string` | When PostHog queued the email, as an ISO 8601 timestamp. |
 | <a id="property-id"></a> `id` | `string` | The message ID that `send()` returned. |
 | <a id="property-reason"></a> `reason` | `string` \| `null` | Why a failed email was not sent, such as `provider_error` or `recipient_suppressed`, or the bounce type of a bounced email: `hard`, `soft` or `unknown`. Null otherwise. |
-| <a id="property-status"></a> `status` | `EmailDeliveryStatus` \| `string` & `object` | - |
+| <a id="property-status"></a> `status` | `EmailDeliveryStatus` \| `string` & `object` | Where the email is now, such as `delivered`. See `EmailDeliveryStatus`. |
 | <a id="property-statusat"></a> `statusAt` | `string` | When the email reached its current status, as an ISO 8601 timestamp. |
 
 ### `EmailTracking`
@@ -5473,7 +5488,7 @@ differently for cellular cost vs tab-suspension behavior).
 | ------ | ------ | ------ |
 | `__preview_capture_bot_pageviews?` | `boolean` | **Deprecated** Use `__previewCaptureBotPageviews` instead. This property will be removed in the next major version. |
 | `__previewCaptureBotPageviews?` | `boolean` | PREVIEW - MAY CHANGE WITHOUT WARNING - DO NOT USE IN PRODUCTION Enables collection of bot traffic as $bot_pageview events instead of dropping them. When enabled, events with a $raw_user_agent property that matches the bot detection list will have their $pageview event renamed to $bot_pageview. To use this feature, pass the user agent in event properties: `client.capture({ distinctId: 'user_123', event: '$pageview', properties: { $raw_user_agent: req.headers['user-agent'] } })` |
-| `appHost?` | `string` | Your PostHog app host, such as `https://posthog.example.com`. `emails.send` sends there. Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or `https://eu.posthog.com` from `host`. |
+| `appHost?` | `string` | Your PostHog app host, such as `https://posthog.example.com`. `emails.send` sends there. Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or `https://eu.posthog.com` from `host`. When `host` is not PostHog Cloud and `appHost` is not set, every `posthog.emails` call fails with `missing_app_host` and sends nothing. A self-hosted PostHog needs a version from 2026-11-18 or later, and an older one answers email calls with a 404. With `enableLocalEvaluation` on, the client polls flag definitions from `host` with `secretKey`, and `getRemoteConfigPayload()` always sends `secretKey` to `host`. When `host` is a proxy that must not see the key, set `enableLocalEvaluation: false` and don't call `getRemoteConfigPayload()` on this client. |
 | `before_send?` | `BeforeSendFn` \| `BeforeSendFn`[] | **Deprecated** Use `beforeSend` instead. This property will be removed in the next major version. |
 | `beforeSend?` | `BeforeSendFn` \| `BeforeSendFn`[] | Allows modification or dropping of events before they're sent to PostHog. If an array is provided, the functions are run in order. If a function returns null, the event will be dropped. **Remarks** The hook gets a copy of the finished event: the event's own values, then the values filled from context, `register()` and `registerOptions()`, then the values the SDK adds (such as `$is_server`, `$geoip_disable`, feature flag properties and `options.process_person_profile`). It has the final say: it can change or remove any of them, and nothing is added after it. Set `$geoip_disable` in `properties` to change GeoIP; the `disableGeoip` and `groups` fields are already applied to the properties it sees. On `$identify`, `$create_alias`, `$merge_dangerously`, `$groupidentify`, `$set` and `$set_once` events it sees `options.process_person_profile` and no `$process_person_profile` property. Those events get their default from the event name the call used, so a hook that renames an event to one of them must set `options.process_person_profile` itself. |
 | `captureAiCompression?` | `"none"` \| `"gzip"` \| `"deflate"` \| `"zstd"` | How `captureAi` requests compress their body, with the same values as `captureCompression`. It does not read `captureCompression` or `disableCompression`. **Default** `'gzip'` |
@@ -5488,8 +5503,8 @@ differently for cellular cost vs tab-suspension behavior).
 | `disableCaptureUrlHashes?` | `boolean` | Whether to strip URL fragments (`#...`) from automatically captured request URLs. **Default** `false` |
 | `disableCompression?` | `boolean` | Whether to disable GZIP compression. Analytics capture requests use `captureCompression` when it is set, and `captureAi` requests use `captureAiCompression`. **Default** `false` |
 | `disableGeoip?` | `boolean` | Whether to disable GeoIP lookups for events and feature flag requests. When `true`, every event gets `$geoip_disable: true` unless the event, its context, or `register()` sets `$geoip_disable`. Pass `disableGeoip: false` (here or per call) and set `$ip` in event `properties` to geolocate from a client IP. Setting `$ip` alone still skips GeoIP while `disableGeoip` is `true`. **Default** `true` |
-| `emailRequestMaxRetries?` | `number` | Number of retries for an `emails.send` after a network error, a rate limit, or an unavailable service. Every retry sends the same idempotency key. Set to 0 when a job runner already retries the send. **Default** `2` |
-| `emailRequestTimeoutMs?` | `number` | Timeout in milliseconds for each `emails.send` request. Each attachment upload is one request, so raise it when large files upload slowly. **Default** `15000` |
+| `emailRequestMaxRetries?` | `number` | Number of retries for a `posthog.emails` call after a network error, a rate limit, or an unavailable service. Every retry of a send carries the same idempotency key. Set to 0 when a job runner already retries the send. A send's own `maxRetries` overrides it. **Default** `2` |
+| `emailRequestTimeoutMs?` | `number` | Timeout in milliseconds for each `posthog.emails` request: a send, a status read, a preferences change, or one attachment upload. Raise it when large files upload slowly. Rendering a `react` element has the same limit. **Default** `15000` |
 | `enableExceptionAutocapture?` | `boolean` | Attach process `uncaughtException` and `unhandledRejection` listeners to capture unhandled errors automatically. **Default** `false` |
 | `enableFullAiCapture?` | `boolean` | Capture full AI content: PostHog AI wrapper events route through the dedicated AI capture endpoint, skip string truncation, and pass media (base64 / data URIs) through unredacted. Privacy mode always wins. Defaults to false. |
 | `enableLocalEvaluation?` | `boolean` | Whether to poll feature flag definitions for local evaluation when `secretKey`, `personalApiKey`, or `flagDefinitionCacheProvider` is set. Set to `false` when `secretKey` is only for `getRemoteConfigPayload()` or `emails`. **Default** `true` |
@@ -5511,7 +5526,7 @@ differently for cellular cost vs tab-suspension behavior).
 | `persistence?` | `"memory"` | Storage backend for client opt-out state and super properties. Node holds state in memory only, so it resets on restart. |
 | `personalApiKey?` | `string` | **Deprecated** Use `secretKey` instead. |
 | `privacyMode?` | `boolean` | Redact prompts, outputs and error details from every event that the PostHog AI integrations (`@posthog/ai`) capture with this client. Per-call privacy settings can only add redaction. Defaults to false. |
-| `reactEmailRenderer?` | `EmailReactRenderer` | Renders the `react` element of an `emails.send`. Set it when you bundle your app, such as for Cloudflare Workers, Convex, or Vercel Edge: posthog-node doesn't bundle `@react-email/render`, so apps that never send `react` don't carry it. Without it, posthog-node loads `@react-email/render` from `node_modules` when a send has `react`. **Example** `const client = new PostHog('phc_...', { reactEmailRenderer: await import('@react-email/render') })` |
+| `reactEmailRenderer?` | `EmailReactRenderer` | Renders the `react` element of an `emails.send`. Set it when you bundle your app, such as for Cloudflare Workers, Convex, or Vercel Edge: posthog-node doesn't bundle `@react-email/render`, so apps that never send `react` don't carry it. Without it, posthog-node loads `@react-email/render` from `node_modules` when a send has `react`. Needs posthog-node 6.2.0 or later. **Example** `const client = new PostHog('phc_...', { reactEmailRenderer: await import('@react-email/render') })` |
 | `readPostHogCookie?` | `boolean` \| \{ `optOutCapturingByDefault?`: `boolean`; `sessionIdleTimeoutSeconds?`: `number`; \} | Lets the Express, NestJS, Hono and `instrumentRequest` integrations read the session ID, and the distinct ID of an identified user, from the posthog-js cookie when a request has neither tracing header. `createReactRouterErrorHandler` also reads an anonymous visitor's distinct ID, and sends their exceptions personless. Turn it on only when posthog-js stores opt-out consent in a cookie, or when you do not use opt-out: the server cannot read an opt-out that posthog-js keeps in localStorage (its default). It needs cookie-backed posthog-js persistence (the default `localStorage+cookie`, or `cookie`), the default cookie name (no `persistence_name`), and the default `__ph_opt_in_out_<token>` consent cookie name. Set `sessionIdleTimeoutSeconds` when posthog-js uses a custom `session_idle_timeout_seconds`, and set `optOutCapturingByDefault` when posthog-js uses `opt_out_capturing_by_default`, so a visitor with no consent cookie counts as opted out. A request sent right after `identify()` or `reset()` can still carry the previous identity, because posthog-js saves the cookie with a short delay. When `captureTracingHeaders` is `false`, the tracing headers are ignored and every request falls back to the cookie. To stop all request linking, also leave this option off. **Default** `false` |
 | `requestTimeout?` | `number` | Timeout in milliseconds for any calls. `captureAi` requests use `captureAiRequestTimeoutMs`. **Default** `10000` |
 | `secretKey?` | `string` | Credential for fetching local feature flag definitions, decrypting remote config and sending email. Accepts either a Personal API Key (`phx_...`) or a Project Secret API Key (`phs_...`). Local evaluation can also use definitions from `flagDefinitionCacheProvider` without this credential. Remote config payload decryption via `getRemoteConfigPayload` still requires it. `emails.send` needs a Project Secret API Key with the `transactional_email:write` scope; set `enableLocalEvaluation: false` when the key is only for email. Prefer this over the deprecated `personalApiKey` option; when both are set, `secretKey` takes precedence. **Example** `const client = new PostHog('phc_...', { secretKey: 'phs_...' })` |
@@ -5651,7 +5666,7 @@ What every send takes, whatever its form.
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="property-distinctid-1"></a> `distinctId?` | `string` | The recipient's distinct ID in your product. The email's events go to this person. Without it, they go to a person whose distinct ID is the email address. |
-| <a id="property-idempotencykey"></a> `idempotencyKey?` | `string` | 1 to 255 visible ASCII characters. A send with a key that PostHog has already accepted queues nothing and returns the first send's result. The same key with other options sends nothing and returns an error with code `idempotency_key_reused`. Without it, the client makes a UUID that covers its own retries. Pass a key derived from what the email is for, such as `welcome:user_123`, to cover retries outside this call too. |
+| <a id="property-idempotencykey"></a> `idempotencyKey?` | `string` | 1 to 255 visible ASCII characters. A send with a key that PostHog has already accepted queues nothing and returns the first send's result. The same key with other options sends nothing and returns an error with code `idempotency_key_reused`. Without it, the client makes a UUID that covers its own retries. Pass a key derived from what the email is for, such as `welcome:user_123`, to cover retries outside this call too. PostHog keeps a key for 7 days after it queues the email, so finish every retry within 7 days. |
 | <a id="property-maxretries"></a> `maxRetries?` | `number` | Overrides the client's `emailRequestMaxRetries` for this send. `0` turns retries off. |
 | <a id="property-to-1"></a> `to` | `string` | One recipient email address. |
 
@@ -5659,7 +5674,8 @@ What every send takes, whatever its form.
 
 > **SendEmailOptions** = `SendTemplateEmailOptions` \| `SendCodeEmailOptions`
 
-Options for `posthog.emails.send()`: a template made in PostHog, or content from your code.
+Options for `posthog.emails.send()`: a template made in PostHog (`templateId`), or content from
+your code (`templateKey`, `subject`, and `html`, `text`, or `react`). `to` is required for both.
 
 ### `SendEmailResponse`
 
@@ -6247,7 +6263,8 @@ Options accepted by `startSpan` and `withSpan`.
 
 ### `TemplateEmailForm`
 
-A template made transactional in PostHog, sent by its ID.
+A template made transactional in PostHog, sent by its ID. Needs posthog-node 5.61.0 or later.
+A template send takes no subject, body, sender, copies, or attachments: the template sets them.
 
 #### Properties
 
