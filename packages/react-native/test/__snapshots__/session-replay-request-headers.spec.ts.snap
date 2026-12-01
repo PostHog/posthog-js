@@ -2,12 +2,15 @@
 
 exports[`PostHog RN session replay request headers > snapshots the complete legacy native start envelope 1`] = `
 {
-  "cachedConfig": {},
+  "cachedConfig": {
+    "endpoint": "/s/",
+  },
   "pluginConfig": {
     "androidDebouncerDelayMs": 1000,
     "captureLog": true,
     "captureNetworkTelemetry": true,
     "captureTouches": true,
+    "iOSCaptureMethod": "standard",
     "iOSdebouncerDelayMs": 1000,
     "maskAllImages": true,
     "maskAllSandboxedViews": true,
@@ -27,6 +30,7 @@ exports[`PostHog RN session replay request headers > snapshots the complete lega
     "host": "https://us.i.posthog.com",
     "optOut": false,
     "preloadFeatureFlags": true,
+    "projectToken": "test-token",
     "requestHeaders": {
       "Authorization": "Bearer test-jwt",
     },
@@ -54,13 +58,16 @@ exports[`PostHog RN session replay request headers > snapshots the complete nati
       "pushIdentityProviderEnabled": false,
     },
     "sessionReplay": {
-      "decideReplayConfig": {},
+      "decideReplayConfig": {
+        "endpoint": "/s/",
+      },
       "enabled": true,
       "sdkReplayConfig": {
         "androidDebouncerDelayMs": 1000,
         "captureLog": true,
         "captureNetworkTelemetry": false,
         "captureTouches": true,
+        "iOSCaptureMethod": "standard",
         "iOSdebouncerDelayMs": 1000,
         "maskAllImages": false,
         "maskAllSandboxedViews": true,
@@ -82,6 +89,7 @@ exports[`PostHog RN session replay request headers > snapshots the complete nati
     "host": "https://us.i.posthog.com",
     "optOut": false,
     "preloadFeatureFlags": true,
+    "projectToken": "test-token",
     "requestHeaders": {
       "Authorization": "Bearer test-jwt",
     },

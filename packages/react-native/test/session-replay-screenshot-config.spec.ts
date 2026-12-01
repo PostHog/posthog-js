@@ -1,7 +1,7 @@
 import { AppState, Linking } from 'react-native'
 import { PostHog, PostHogSessionReplayConfig } from '../src'
 import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
-import { waitForExpect } from './test-utils'
+import { setupReplayV1ConfigFetch, waitForExpect } from './test-utils'
 
 vi.mock('../src/optional/OptionalPlugin', () => ({
   OptionalReactNativePluginVersion: undefined,
@@ -28,6 +28,7 @@ describe.each(['setup', 'start'] as const)('screenshot configuration through nat
 
   beforeEach(() => {
     vi.clearAllMocks()
+    setupReplayV1ConfigFetch()
     if (method === 'setup') {
       replay.setup = vi.fn(async () => {})
     }
@@ -44,6 +45,9 @@ describe.each(['setup', 'start'] as const)('screenshot configuration through nat
       disableRemoteConfig: true,
       enableSessionReplay: true,
       flushInterval: 0,
+      capturePushNotificationSubscriptions: false,
+      capturePushNotificationOpened: false,
+      errorTracking: { autocapture: false },
       sessionReplayConfig,
     })
     await posthog.ready()
@@ -88,6 +92,20 @@ describe.each(['setup', 'start'] as const)('screenshot configuration through nat
     expect(config).not.toHaveProperty('screenshotScale')
     expect(config).not.toHaveProperty('screenshotCompressionQuality')
     expect(config.screenshotColorMode).toBe('RGB_565')
+  })
+
+  it.each<[PostHogSessionReplayConfig | undefined, string, boolean]>([
+    [undefined, 'standard', false],
+    [{ screenshotModeBackgroundCapture: true }, 'standard', true],
+    [{ iOSCaptureMethod: 'gpu' }, 'gpu', false],
+    [{ iOSCaptureMethod: 'gpu', screenshotModeBackgroundCapture: true }, 'gpu', false],
+    [{ iOSCaptureMethod: 'standard', screenshotModeBackgroundCapture: true }, 'standard', false],
+  ])('resolves the iOS capture method from %j', async (options, method, backgroundCapture) => {
+    const config = await initialize(options)
+
+    expect(config.iOSCaptureMethod).toBe(method)
+    // Plugins before 3.0 read only the boolean.
+    expect(config.screenshotModeBackgroundCapture).toBe(backgroundCapture)
   })
 })
 

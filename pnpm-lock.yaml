@@ -529,6 +529,9 @@ importers:
       dompurify:
         specifier: ^3.4.18
         version: 3.4.18
+      fflate:
+        specifier: ^0.4.8
+        version: 0.4.8
       preact:
         specifier: ^10.29.3
         version: 10.29.3
@@ -575,6 +578,9 @@ importers:
       '@posthog/types':
         specifier: workspace:^
         version: link:../types
+      web-vitals:
+        specifier: ^6.2.1
+        version: 6.2.1
     devDependencies:
       '@playwright/test':
         specifier: 1.52.0
@@ -585,6 +591,12 @@ importers:
       '@posthog-tooling/tsconfig-base':
         specifier: workspace:*
         version: link:../../tooling/tsconfig-base
+      '@posthog/rrweb-plugin-console-record':
+        specifier: workspace:*
+        version: link:../rrweb/plugins/rrweb-plugin-console-record
+      '@posthog/rrweb-record':
+        specifier: workspace:*
+        version: link:../rrweb/record
       '@rslib/core':
         specifier: 'catalog:'
         version: 0.23.2(@microsoft/api-extractor@7.58.9(@types/node@26.1.1))(@typescript/native-preview@7.0.0-dev.20260216.1)(core-js@3.49.0)(typescript@7.0.2)
@@ -1182,6 +1194,9 @@ importers:
 
   packages/react-native:
     dependencies:
+      '@babel/runtime':
+        specifier: ^7.27.1
+        version: 7.29.10
       '@posthog/core':
         specifier: workspace:^
         version: link:../core

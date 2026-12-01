@@ -308,6 +308,21 @@ export function shadowRoot(n: Node): ShadowRoot | null {
   return getUntaintedAccessor('Element', n as Element, 'shadowRoot');
 }
 
+// Safari logs "Blocked a frame ... from accessing a frame" for every
+// `contentDocument` read on a cross-origin iframe, and try/catch cannot
+// suppress it. Reading through `contentWindow` throws a SecurityError instead,
+// which is caught without logging, so it is used as the cross-origin check.
+export function iframeDocument(iframe: HTMLIFrameElement): Document | null {
+  const win = iframe.contentWindow;
+  if (!win) return null;
+  try {
+    if (!win.document) return null;
+  } catch {
+    return null;
+  }
+  return iframe.contentDocument;
+}
+
 export function querySelector(n: Element, selectors: string): Element | null {
   return getUntaintedMethod('Element', n, 'querySelector')(selectors);
 }
@@ -447,6 +462,7 @@ export default {
   host,
   styleSheets,
   shadowRoot,
+  iframeDocument,
   querySelector,
   querySelectorAll,
   mutationObserver: mutationObserverCtor,
@@ -465,6 +481,7 @@ export default {
   host: typeof host;
   styleSheets: typeof styleSheets;
   shadowRoot: typeof shadowRoot;
+  iframeDocument: typeof iframeDocument;
   querySelector: typeof querySelector;
   querySelectorAll: typeof querySelectorAll;
   mutationObserver: typeof mutationObserverCtor;
