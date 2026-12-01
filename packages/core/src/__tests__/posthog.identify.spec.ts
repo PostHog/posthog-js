@@ -49,6 +49,17 @@ describe('PostHog Core', () => {
       })
     })
 
+    it.each(['', '   ', '\n\t'])('ignores an empty or whitespace-only distinct id %j', async (blankId) => {
+      const anonymousId = posthog.getDistinctId()
+
+      posthog.identify(blankId, { foo: 'bar' })
+      await waitForPromises()
+
+      expect(mocks.fetch).not.toHaveBeenCalled()
+      expect(posthog.getDistinctId()).toEqual(anonymousId)
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.PersonMode)).toBeUndefined()
+    })
+
     it('should send an $identify with $set and $set_once event', async () => {
       posthog.identify('id-1', {
         $set: {

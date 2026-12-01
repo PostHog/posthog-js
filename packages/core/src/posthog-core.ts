@@ -627,6 +627,11 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
         return
       }
 
+      if (typeof distinctId === 'string' && distinctId.trim() === '') {
+        this._logger.warn('identify() was called with an empty or whitespace-only distinct id, so it is ignored.')
+        return
+      }
+
       const previousDistinctId = this.getDistinctId()
       // Whether the caller passed an id at all — a bare identify() must not upgrade an anonymous
       // user to identified (browser rejects it in _validateIdentifyId; core has no such guard and
