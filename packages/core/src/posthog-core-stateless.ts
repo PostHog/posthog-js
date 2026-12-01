@@ -277,6 +277,14 @@ function isPostHogEventProperties(value: JsonType | undefined): value is PostHog
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+// A stored queue entry `_flushRoute` can send: an object whose `message` is an object.
+function isWellFormedQueueItem(item: unknown): item is PostHogQueueItem {
+  if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+    return false
+  }
+  return isPostHogEventProperties((item as PostHogQueueItem).message)
+}
+
 /**
  * What a `sendBatch()` override can resolve with when the transport keeps some events for a later
  * flush. The flush removes the rest of the batch from the queue, keeps the events at `keepIndices`
@@ -1780,6 +1788,21 @@ export abstract class PostHogCoreStateless {
   private async _flushRoute(route: string, sentMessages: any[]): Promise<void> {
     const queueKey = this.persistedQueueKeyForRoute(route)
     let queue = this.getPersistedProperty<PostHogQueueItem[]>(queueKey) || []
+
+    // Storage can hand back entries that aren't queue items, e.g. after a failed write or a custom storage bug.
+    // Every flush would throw on them, so they are dropped from the stored queue first.
+    const wellFormedQueue = queue.filter(isWellFormedQueueItem)
+    if (wellFormedQueue.length < queue.length) {
+      const dropped = queue.length - wellFormedQueue.length
+      this._logger.warn(`Dropped ${dropped} malformed event(s) from the stored queue.`)
+      this.setPersistedProperty<PostHogQueueItem[]>(queueKey, wellFormedQueue)
+      this._dequeuedMessagesCount += dropped
+      queue = wellFormedQueue
+      if (!queue.length) {
+        await this.flushStorage()
+        return
+      }
+    }
 
     if (!queue.length) {
       return
