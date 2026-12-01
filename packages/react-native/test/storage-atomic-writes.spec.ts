@@ -8,6 +8,17 @@ const { fs } = vi.hoisted(() => ({
     // Set to fail the next move, as if the app were killed after deleting the old file.
     failNextMove: false,
     legacy: false,
+    // Microtasks a read of a path waits before it looks at the file, so one read can land after a move another missed.
+    readHops: {} as Record<string, number>,
+    async read(path: string): Promise<string> {
+      for (let hop = 0; hop < (this.readHops[path] ?? 0); hop++) {
+        await Promise.resolve()
+      }
+      if (!(path in this.files)) {
+        throw new Error('missing file')
+      }
+      return this.files[path]
+    },
     write(path: string, content: string): void {
       if (this.cutNextWriteAt !== undefined) {
         this.files[path] = content.slice(0, this.cutNextWriteAt)
@@ -43,11 +54,8 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => {
     get exists(): boolean {
       return this.path in fs.files
     }
-    async text(): Promise<string> {
-      if (!(this.path in fs.files)) {
-        throw new Error('missing file')
-      }
-      return fs.files[this.path]
+    text(): Promise<string> {
+      return fs.read(this.path)
     }
     async write(content: string): Promise<void> {
       fs.write(this.path, content)
@@ -85,12 +93,7 @@ vi.mock('../src/optional/OptionalExpoFileSystemLegacy', () => ({
           ? (
               {
                 documentDirectory: 'doc/',
-                readAsStringAsync: async (uri: string) => {
-                  if (!(uri in fs.files)) {
-                    throw new Error('missing file')
-                  }
-                  return fs.files[uri]
-                },
+                readAsStringAsync: (uri: string) => fs.read(uri),
                 writeAsStringAsync: async (uri: string, content: string) => fs.write(uri, content),
                 deleteAsync: async (uri: string) => {
                   delete fs.files[uri]
@@ -121,6 +124,7 @@ describe.each([
     fs.cutNextWriteAt = undefined
     fs.failNextMove = false
     fs.legacy = legacy
+    fs.readHops = {}
   })
 
   it('keeps the last complete store when the app is killed mid-write', async () => {
@@ -196,6 +200,56 @@ describe.each([
 
     expect(await storage.getItem('.posthog-rn.json')).toBe('{"distinct_id":"second"}')
     expect(fs.files).toEqual({ 'doc/.posthog-rn.json': '{"distinct_id":"second"}' })
+  })
+
+  it('keeps the store when two clients write it a microtask apart', async () => {
+    const storageA = buildOptimisticAsyncStorage()!
+    const storageB = buildOptimisticAsyncStorage()!
+    await storageA.setItem('.posthog-rn.json', '{"distinct_id":"first"}')
+
+    const writeA = storageA.setItem('.posthog-rn.json', '{"distinct_id":"second"}')
+    await Promise.resolve()
+    const writeB = storageB.setItem('.posthog-rn.json', '{"distinct_id":"third"}')
+
+    await Promise.all([writeA, writeB])
+    expect(fs.files).toEqual({ 'doc/.posthog-rn.json': '{"distinct_id":"third"}' })
+  })
+
+  it('reads the new store, not nothing, when a read lands between a write deleting the store and moving it in', async () => {
+    const storage = buildOptimisticAsyncStorage()!
+    await storage.setItem('.posthog-rn.json', '{"distinct_id":"first"}')
+
+    const write = storage.setItem('.posthog-rn.json', '{"distinct_id":"second"}')
+    while ('doc/.posthog-rn.json' in fs.files) {
+      await Promise.resolve()
+    }
+    fs.readHops['doc/.posthog-rn.json.tmp'] = 10
+    const read = storage.getItem('.posthog-rn.json')
+
+    await write
+    expect(await read).toBe('{"distinct_id":"second"}')
+  })
+
+  it('puts a recovered temporary file in place before a write started after the read can overwrite it', async () => {
+    const storage = buildOptimisticAsyncStorage()!
+    fs.files['doc/.posthog-rn.json.tmp'] = '{"distinct_id":"recovered"}'
+
+    const read = storage.getItem('.posthog-rn.json')
+    fs.cutNextWriteAt = 5
+    const write = storage.setItem('.posthog-rn.json', '{"distinct_id":"new"}')
+
+    await expect(write).rejects.toThrow()
+    expect(await read).toBe('{"distinct_id":"recovered"}')
+    expect(fs.files['doc/.posthog-rn.json']).toBe('{"distinct_id":"recovered"}')
+  })
+
+  it('removes a temporary file left beside a complete store', async () => {
+    const storage = buildOptimisticAsyncStorage()!
+    fs.files['doc/.posthog-rn-logs.json'] = '{"logs":[]}'
+    fs.files['doc/.posthog-rn-logs.json.tmp'] = '{"lo'
+
+    expect(await storage.getItem('.posthog-rn-logs.json')).toBe('{"logs":[]}')
+    expect(fs.files).toEqual({ 'doc/.posthog-rn-logs.json': '{"logs":[]}' })
   })
 
   it('reads nothing for a store never written', async () => {

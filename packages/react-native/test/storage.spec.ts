@@ -28,7 +28,7 @@ describe('PostHog React Native', () => {
 
   describe('storage', () => {
     let storage: PostHogRNStorage
-    beforeEach(() => {
+    beforeEach(async () => {
       mockedOptionalFileSystem!.readAsStringAsync.mockImplementation((uri: string) => {
         // A store's temporary file exists only after an interrupted write.
         if (uri.endsWith('.tmp')) {
@@ -46,6 +46,8 @@ describe('PostHog React Native', () => {
       })
 
       storage = createEventsStorage(buildOptimisticAsyncStorage())
+      // Settled first: every storage shares one queue per store file, so a test's own reads would wait behind this one.
+      await storage.preloadPromise
     })
 
     it('should load storage from the file system', async () => {

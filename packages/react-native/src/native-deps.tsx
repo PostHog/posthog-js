@@ -185,24 +185,28 @@ interface WholeFileOps {
 /** Runs operations on one store file one at a time, so two never share its temporary file; one starts at once when none is pending. */
 type StoreQueue = <T>(name: string, op: () => Promise<T>) => Promise<T>
 
-const createStoreQueue = (): StoreQueue => {
-  const pending = new Map<string, Promise<void>>()
-  return (name, op) => {
-    const previous = pending.get(name)
+/** Pending operations by store file, shared by every storage, so two clients writing one file take turns too. */
+const pendingStoreOps = new Map<string, Promise<void>>()
+
+/** The queue for the store files in one directory, keyed by where the file is rather than by the storage using it. */
+const storeQueueFor =
+  (directory: ExpoDirectory, subdirectory?: string): StoreQueue =>
+  (name, op) => {
+    const file = `${directory}/${subdirectory ?? ''}/${name}`
+    const previous = pendingStoreOps.get(file)
     const result = previous ? previous.then(op) : op()
     const settled = result.then(
       () => {},
       () => {}
     )
-    pending.set(name, settled)
+    pendingStoreOps.set(file, settled)
     void settled.then(() => {
-      if (pending.get(name) === settled) {
-        pending.delete(name)
+      if (pendingStoreOps.get(file) === settled) {
+        pendingStoreOps.delete(file)
       }
     })
     return result
   }
-}
 
 const isCompleteJson = (content: string | null): content is string => {
   if (content === null) {
@@ -216,21 +220,22 @@ const isCompleteJson = (content: string | null): content is string => {
   }
 }
 
-const readWhole = async (ops: WholeFileOps, queue: StoreQueue, name: string): Promise<string | null> => {
-  const [stored, replacement] = await Promise.all([ops.read(name), ops.read(name + TEMP_SUFFIX)])
-  // A temporary file is left only when a write was interrupted.
-  if (replacement === null) {
-    return stored
-  }
-  // Killed while writing the temporary file, the store is complete. Killed while it replaced the store, the store is
-  // missing or, where a move copies, cut off, and the temporary file is complete: it is moved back into place, in the
-  // queue so no write is using it, and so the next write can't overwrite the only copy.
-  return queue(name, async () => {
-    const current = await ops.read(name)
-    if (isCompleteJson(current)) {
+// In the queue, so a read never lands between a write deleting the store and moving the new one in, and no write can
+// overwrite a temporary file that is the only complete copy before it is put back in place.
+const readWhole = (ops: WholeFileOps, queue: StoreQueue, name: string): Promise<string | null> =>
+  queue(name, async () => {
+    const [current, temp] = await Promise.all([ops.read(name), ops.read(name + TEMP_SUFFIX)])
+    // A temporary file is left only when a write was interrupted.
+    if (temp === null) {
       return current
     }
-    const temp = await ops.read(name + TEMP_SUFFIX)
+    // Killed while writing the temporary file, the store is complete and the temporary file is stale.
+    if (isCompleteJson(current)) {
+      await ops.remove(name + TEMP_SUFFIX).catch(() => {})
+      return current
+    }
+    // Killed while it replaced the store, the store is missing or, where a move copies, cut off, and the temporary
+    // file is complete: it is moved back into place.
     if (!isCompleteJson(temp)) {
       return current ?? temp
     }
@@ -240,7 +245,6 @@ const readWhole = async (ops: WholeFileOps, queue: StoreQueue, name: string): Pr
       .catch(() => {})
     return temp
   })
-}
 
 const writeWhole = (ops: WholeFileOps, queue: StoreQueue, name: string, value: string): Promise<void> =>
   queue(name, async () => {
@@ -274,7 +278,7 @@ const buildLegacyStorage = (
     remove: (name) => filesystem.deleteAsync(at(name), { idempotent: true }),
     move: (from, to) => filesystem.moveAsync({ from: at(from), to: at(to) }),
   }
-  const queue = createStoreQueue()
+  const queue = storeQueueFor(directory, subdirectory)
   return {
     async getItem(key: string) {
       return replaceWhole ? readWhole(ops, queue, key) : ops.read(key)
@@ -373,7 +377,7 @@ const buildExpoFileStorage = (
             await new filesystem.File(directoryPath, from).move(new filesystem.File(directoryPath, to))
           },
         }
-        const queue = createStoreQueue()
+        const queue = storeQueueFor(directory, subdirectory)
         return {
           async getItem(key: string) {
             return replaceWhole ? readWhole(ops, queue, key) : ops.read(key)
