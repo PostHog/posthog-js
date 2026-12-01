@@ -1,4 +1,5 @@
 {
+  "CaptureError": "capture",
   "PostHog.addExceptionStep": "exception-steps",
   "PostHog.alias": "alias",
   "PostHog.autocapture": "autocapture",
@@ -95,5 +96,5 @@
     "PostHog.projectToken",
     "PostHog.setPersistedProperty"
   ],
-  "next": ["PostHog.captureAi"]
+  "next": ["CaptureError", "PostHog.captureAi"]
 }

@@ -400,6 +400,46 @@ posthog.capture('signed_up', { plan: 'pro' })
 posthog.capture('signed_up', { plan: 'pro' }, { options: { process_person_profile: false } })
 ```
 
+### `CaptureError`
+
+Surfaced on the client error channel whenever a capture batch did not
+fully deliver: some events were `drop`ped, some `retry` events outlived the
+attempt budget, or the batch hit a terminal transport/HTTP/parse failure.
+
+A 2xx with drops is still a partial failure and is reported here — a
+successful HTTP status does not mean every event was accepted.
+
+#### Extends
+
+- `Error`
+
+#### Constructors
+
+##### Constructor
+
+> **new CaptureError**(`options`): `CaptureError`
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options` | `CaptureErrorParams` |
+
+###### Returns
+
+`CaptureError`
+
+#### Properties
+
+| Property | Modifier | Type | Overrides |
+| ------ | ------ | ------ | ------ |
+| <a id="cause"></a> `cause?` | `public` | `unknown` | `Error.cause` |
+| <a id="drops"></a> `drops` | `readonly` | `CaptureDroppedEvent`[] | - |
+| <a id="endpoint"></a> `endpoint` | `readonly` | `CaptureEndpoint` | - |
+| <a id="name"></a> `name` | `public` | `string` | `Error.name` |
+| <a id="requestid"></a> `requestId` | `readonly` | `string` | - |
+| <a id="retryexhausted"></a> `retryExhausted` | `readonly` | `string`[] | - |
+
 ## Identify
 
 ### `PostHog.identify`
@@ -1628,6 +1668,9 @@ Note: The event queue (`PostHogPersistedProperty.Queue`) and logs queue
 (`PostHogPersistedProperty.LogsQueue`) are always preserved regardless of
 what is passed in `propertiesToKeep`, to ensure in-flight data is not lost.
 
+A start that trigger groups hold, one still waiting for the first remote config, and a recording
+the app started that the groups paused are kept and re-gated for the new session.
+
 The project-level remote config (`PostHogPersistedProperty.RemoteConfig`,
 `PostHogPersistedProperty.SessionReplay`, `PostHogPersistedProperty.Surveys`) is also
 always preserved — it is not user data — so session replay and surveys keep working
@@ -1964,8 +2007,12 @@ This method will have no effect if PostHog is not enabled, or if session replay 
 A refused manual start is retried with successive delays of 1, 2, 4, 8, and 16 seconds,
 and on subsequent feature flags loads while pending. This promise resolves after the
 initial attempt, without waiting for retries or guaranteeing recording is active.
-A newer start supersedes an unfinished request. Stop, reset, opt-out, and shutdown
-cancel pending starts. Use `isSessionReplayActive()` to check the current recording state.
+A newer start supersedes an unfinished request. Stop, opt-out, and shutdown cancel pending
+starts, including one trigger groups hold. `reset()` cancels any other pending start, but keeps
+one trigger groups hold, one still waiting for the first remote config, and a recording the app
+started that the groups paused: each is re-gated for the new session. A start is only waiting
+for the config once this call has run, so await it before a `reset()` in the same tick.
+Use `isSessionReplayActive()` to check the current recording state.
 
 Note: This is only available on iOS and Android. On web/macOS, this is a no-op.
 
@@ -2004,6 +2051,8 @@ Stops the current session recording if one is in progress.
 Note: This is only available on iOS and Android. On web/macOS, this is a no-op.
 
 Requires `@posthog/react-native-plugin`.
+
+It also cancels a start that trigger groups hold.
 
 #### Returns
 
@@ -2532,6 +2581,31 @@ function that throws also drops the record (the error is logged).
 ```ts
 logs: { beforeSend: (record) => ({ ...record, body: record.body.replace(/token=\S+/g, 'token=[REDACTED]') }) }
 ```
+
+### `CaptureDroppedEvent`
+
+A single event the server explicitly rejected (`drop`).
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-details"></a> `details?` | `string` |
+| <a id="property-uuid"></a> `uuid` | `string` |
+
+### `CaptureEndpoint`
+
+> **CaptureEndpoint** = *typeof* `ANALYTICS_CAPTURE_ENDPOINT` \| *typeof* `AI_CAPTURE_ENDPOINT`
+
+### `CaptureErrorParams`
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-cause"></a> `cause?` | `unknown` | The underlying transport/HTTP/parse failure, when the whole batch failed. |
+| <a id="property-drops"></a> `drops` | `CaptureDroppedEvent`[] | Events the server rejected outright (billing/validation). |
+| <a id="property-endpoint"></a> `endpoint` | `CaptureEndpoint` | The capture lane the batch was sent to. |
+| <a id="property-requestid"></a> `requestId` | `string` | - |
+| <a id="property-retryexhausted"></a> `retryExhausted` | `string`[] | UUIDs of events still pending `retry` after the attempt budget was exhausted, or lost to a batch-level failure. |
 
 ### `CaptureEvent`
 
@@ -3196,6 +3270,7 @@ Props for the PostHogMaskView component.
 | <a id="enumeration-member-sessionlasttimestamp"></a> `SessionLastTimestamp` | `"session_timestamp"` |
 | <a id="enumeration-member-sessionreplay"></a> `SessionReplay` | `"session_replay"` |
 | <a id="enumeration-member-sessionreplayeventtriggeractivatedsession"></a> `SessionReplayEventTriggerActivatedSession` | `"session_replay_event_trigger_activated_session"` |
+| <a id="enumeration-member-sessionreplaytriggergroupsactivation"></a> `SessionReplayTriggerGroupsActivation` | `"session_replay_trigger_groups_activation"` |
 | <a id="enumeration-member-sessionstarttimestamp"></a> `SessionStartTimestamp` | `"session_start_timestamp"` |
 | <a id="enumeration-member-surveylastseendate"></a> `SurveyLastSeenDate` | `"survey_last_seen_date"` |
 | <a id="enumeration-member-surveys"></a> `Surveys` | `"surveys"` |
@@ -3365,7 +3440,7 @@ Common types shared across PostHog SDKs
 | Property | Type |
 | ------ | ------ |
 | <a id="index"></a> `index` | `number` |
-| <a id="type-4"></a> `type` | *typeof* `SurveyQuestionBranchingType.SpecificQuestion` |
+| <a id="type-5"></a> `type` | *typeof* `SurveyQuestionBranchingType.SpecificQuestion` |
 
 ### `Survey`
 
@@ -3398,7 +3473,7 @@ Common types shared across PostHog SDKs
 | <a id="id"></a> `id` | `string` |
 | <a id="internal_targeting_flag_key"></a> `internal_targeting_flag_key?` | `string` |
 | <a id="linked_flag_key"></a> `linked_flag_key?` | `string` |
-| <a id="name"></a> `name` | `string` |
+| <a id="name-1"></a> `name` | `string` |
 | <a id="questions"></a> `questions` | `SurveyQuestion`[] |
 | <a id="schedule"></a> `schedule?` | `SurveySchedule` \| `null` |
 | <a id="start_date"></a> `start_date?` | `string` |
@@ -3414,8 +3489,8 @@ Common types shared across PostHog SDKs
 
 | Property | Type |
 | ------ | ------ |
-| <a id="id-1"></a> `id` | `number` |
-| <a id="name-1"></a> `name?` | `string` |
+| <a id="id-3"></a> `id` | `number` |
+| <a id="name-3"></a> `name?` | `string` |
 | <a id="steps"></a> `steps?` | `ActionStepType`[] |
 
 ### `SurveyAppearance`
@@ -3587,7 +3662,7 @@ React Native survey appearance, including native-only text scaling options.
 | <a id="buttontext"></a> `buttonText?` | `string` |
 | <a id="description-2"></a> `description?` | `string` \| `null` |
 | <a id="descriptioncontenttype"></a> `descriptionContentType?` | `SurveyQuestionDescriptionContentType` |
-| <a id="id-2"></a> `id` | `string` |
+| <a id="id-4"></a> `id` | `string` |
 | <a id="optional"></a> `optional?` | `boolean` |
 | <a id="originalquestionindex"></a> `originalQuestionIndex` | `number` |
 | <a id="question"></a> `question` | `string` |
