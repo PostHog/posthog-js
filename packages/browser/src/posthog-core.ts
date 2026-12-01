@@ -1,6 +1,6 @@
 import Config from './config'
 import { getBundledExtensionLoader, LoadExternalDependency } from './utils/extension-loader'
-import { ConsentManager, ConsentStatus } from './consent'
+import { ConsentManager, ConsentStatus, isCookielessMode } from './consent'
 import {
     ALIAS_ID_KEY,
     COOKIELESS_MODE_FLAG_PROPERTY,
@@ -138,7 +138,7 @@ import type { DeadClicksAutocapture } from './extensions/dead-clicks-autocapture
 import type { ExceptionObserver } from './extensions/exception-autocapture'
 import type { HistoryAutocapture } from './extensions/history-autocapture'
 import type { TracingHeaders } from './extensions/tracing-headers'
-import type { WebVitalsAutocapture } from './extensions/web-vitals'
+import type { WebVitalsAutocapture } from '@posthog/browser-common/web-vitals'
 import type { Heatmaps } from './heatmaps'
 import type { PostHogConversations } from './extensions/conversations/posthog-conversations'
 import type { PostHogExceptions } from './posthog-exceptions'
@@ -581,10 +581,7 @@ export class PostHog implements PostHogInterface {
     }
 
     private _inCookielessMode(): boolean {
-        return (
-            this.config.cookieless_mode === COOKIELESS_ALWAYS ||
-            (this.config.cookieless_mode === COOKIELESS_ON_REJECT && this.consent.isRejected())
-        )
+        return isCookielessMode(this.config, this.consent)
     }
 
     // memory, sessionStorage, and disable_persistence all drop durable identity: the distinct ID lives in
@@ -1309,7 +1306,7 @@ export class PostHog implements PostHogInterface {
             this._extensions.push((this.heatmaps = new ext.heatmaps(this)))
         }
         if (ext.webVitalsAutocapture) {
-            this._extensions.push((this.webVitalsAutocapture = new ext.webVitalsAutocapture(this)))
+            this._enrollExtension((this.webVitalsAutocapture = new ext.webVitalsAutocapture(this)), initTasks)
         }
         if (ext.exceptionObserver) {
             this._extensions.push((this.exceptionObserver = new ext.exceptionObserver(this)))
@@ -4187,6 +4184,7 @@ export class PostHog implements PostHogInterface {
             () => this.logs?.dispose(),
             () => this.surveys?.dispose(),
             () => this.autocapture?.dispose(),
+            () => this.webVitalsAutocapture?.dispose(),
             () => unsubscribe?.(),
             () => this._requestQueue?.unload(),
             () => this._retryQueue?.unload(),
