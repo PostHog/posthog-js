@@ -38,7 +38,7 @@ const executableSource = source
   .replace(/\(directory: string, sourcemapsConfig: SourcemapsConfig\)/g, '(directory, sourcemapsConfig)')
   .replace(/\(sourcemapsConfig: SourcemapsConfig\)/g, '(sourcemapsConfig)')
   .replace(/\(args: string\[\]\)/g, '(args)')
-  .replace('(directory: string)', '(directory)')
+  .replace(/\(directory: string\)/g, '(directory)')
   .replace(/(let \w*[sS]ourcemapsError): unknown/g, '$1')
   .replace('(event: { name: string })', '(event)')
   .replace(/\): string \{/g, ') {')
@@ -63,6 +63,7 @@ const publicFiles = [
 ]
 
 function loadModule({
+  files = publicFiles,
   failPublicUpload = false,
   failServerUpload = false,
   failDelete,
@@ -85,6 +86,8 @@ function loadModule({
     getNuxtVersion: () => nuxtVersion,
     resolveBinaryPath: () => '/fake/hog',
     buildHogEnv: (options) => buildHogEnv(options, {}),
+    describeCliMismatch: async () => undefined,
+    hogStdio: () => 'inherit',
     spawnLocal: async (bin, args, { env }) => {
       spawnCalls.push({ bin, args: [...args], env })
       if (failPublicUpload && args.includes('upload') && args.includes(publicDir)) {
@@ -96,8 +99,7 @@ function loadModule({
       return { code: 0 }
     },
     existsSync: (path) => existingDirs.includes(path),
-    readdir: async (_directory, options) =>
-      options?.recursive ? publicFiles : publicFiles.filter((file) => !file.includes('/')),
+    readdir: async (_directory, options) => (options?.recursive ? files : files.filter((file) => !file.includes('/'))),
     rm: async (path) => {
       if (path === failDelete) throw new Error('EACCES')
       await new Promise((resolve) => setTimeout(resolve, 5))
@@ -160,8 +162,10 @@ async function runLifecycle({
   publicDir = '/build/.output/public',
   serverDir = '/build/.output/server',
   sourcemaps = {},
+  files,
 }) {
   const { mod, spawnCalls, deletedFiles } = loadModule({
+    files,
     failPublicUpload,
     failServerUpload,
     failDelete,
@@ -308,6 +312,16 @@ for (const call of releaseCalls) {
     `expected the configured release on every CLI call. Got: ${dump}`
   )
 }
+
+// hog fails inject and upload on a directory with no sourcemaps, such as an API-only app's
+// public directory, so the module skips those directories rather than failing the build.
+const noMapCalls = await runLifecycle({ ssr: true, files: ['index.html', 'robots.txt'] })
+assert.deepEqual(
+  noMapCalls.map((c) => c.args),
+  [],
+  `no sourcemaps: expected no hog runs. Got: ${JSON.stringify(noMapCalls.map((c) => c.args))}`
+)
+assert.equal(noMapCalls.closeError, undefined, 'no sourcemaps: expected the build to pass')
 
 const retainedMapCalls = await runLifecycle({ ssr: true, deleteAfterUpload: false })
 const retainedMapDump = JSON.stringify(retainedMapCalls.map((c) => c.args))

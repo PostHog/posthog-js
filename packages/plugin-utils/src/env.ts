@@ -20,7 +20,7 @@ const LEGACY_ENV_VARS = {
     HOG_HOME: 'POSTHOG_HOME',
 } as const
 
-export type HogEnvVar = keyof typeof LEGACY_ENV_VARS
+type HogEnvVar = keyof typeof LEGACY_ENV_VARS
 
 const MIGRATION_GUIDE = 'https://posthog.com/docs/cli/migrating'
 
@@ -77,6 +77,11 @@ export function buildHogEnv(options: HogEnvOptions, env: NodeJS.ProcessEnv = pro
             hogEnv[name] = value
         }
     }
+
+    // hog prints JSON when stdout is a pipe or an agent runs the build, and HOG_RAW prints the whole result as JSON.
+    // Text keeps build logs readable, and makes `release` print only the id the plugins read.
+    hogEnv.HOG_OUTPUT = 'text'
+    delete hogEnv.HOG_RAW
 
     hogEnv.HOG_HOST = toHogHost(options.host)
 

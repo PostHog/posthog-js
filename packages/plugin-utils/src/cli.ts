@@ -1,6 +1,6 @@
-import { ResolvedPluginConfig } from './config'
+import { LogLevel, ResolvedPluginConfig } from './config'
 import { buildHogEnv } from './env'
-import { spawnLocal, spawnLocalCapture } from './spawn-local'
+import { OutputStdio, spawnLocal, spawnLocalCapture } from './spawn-local'
 
 /**
  * `process` injects chunk ids into the built files on disk and uploads them.
@@ -9,22 +9,23 @@ import { spawnLocal, spawnLocalCapture } from './spawn-local'
  */
 export type SourcemapCliCommand = 'process' | 'upload'
 
-// hog prints JSON when its stdout is a pipe or an agent runs it, so every call pins the format:
-// build logs stay readable, and `release` prints only the id the plugin reads.
-const TEXT_OUTPUT = ['-o', 'text']
-
 // The first hog with every command and flag the plugins pass.
 const MIN_HOG_VERSION = '1.0.0'
 
-function isOlderVersion(found: string, minimum: string): boolean {
-    const fields = (version: string) => version.split('.').map((field) => Number.parseInt(field, 10) || 0)
-    const [a, b] = [fields(found), fields(minimum)]
-    for (let i = 0; i < Math.max(a.length, b.length); i++) {
-        if ((a[i] ?? 0) !== (b[i] ?? 0)) {
-            return (a[i] ?? 0) < (b[i] ?? 0)
-        }
+/**
+ * Where hog's output goes for a plugin log level. hog writes its upload report to stdout, and its
+ * warnings and errors to stderr.
+ */
+export function hogStdio(logLevel: LogLevel): OutputStdio {
+    switch (logLevel) {
+        case 'silent':
+            return { stdout: 'ignore', stderr: 'ignore' }
+        case 'warn':
+        case 'error':
+            return { stdout: 'ignore', stderr: 'inherit' }
+        default:
+            return { stdout: 'inherit', stderr: 'inherit' }
     }
-    return false
 }
 
 /**
@@ -50,9 +51,9 @@ export async function describeCliMismatch(cliBinaryPath: string): Promise<string
     if (output.includes('posthog-cli')) {
         return `${cliBinaryPath} is posthog-cli, and the PostHog plugins run hog ${MIN_HOG_VERSION} or later. Point cliBinaryPath at hog, or remove it to use the hog the plugin installs.`
     }
-    const version = /\d+\.\d+\.\d+/.exec(output)?.[0]
-    if (version && isOlderVersion(version, MIN_HOG_VERSION)) {
-        return `${cliBinaryPath} is hog ${version}, and the PostHog plugins need hog ${MIN_HOG_VERSION} or later. Run \`hog upgrade\`, or point cliBinaryPath at a newer hog.`
+    const version = /(\d+)\.\d+\.\d+/.exec(output)
+    if (version && Number(version[1]) < 1) {
+        return `${cliBinaryPath} is hog ${version[0]}, and the PostHog plugins need hog ${MIN_HOG_VERSION} or later. Run \`hog upgrade\`, or point cliBinaryPath at a newer hog.`
     }
     return undefined
 }
@@ -109,8 +110,6 @@ export function buildSourcemapCliArgs(
         args.push('--batch-size', config.sourcemaps.batchSize.toString())
     }
 
-    args.push(...TEXT_OUTPUT)
-
     return args
 }
 
@@ -128,7 +127,7 @@ export async function runSourcemapCli(
     const spawnOptions: Parameters<typeof spawnLocal>[2] = {
         cwd: process.cwd(),
         env,
-        stdio: 'inherit',
+        stdio: hogStdio(config.logLevel),
     }
 
     if ('filePaths' in options) {
@@ -154,7 +153,7 @@ export async function runSourcemapCli(
  * failure.
  */
 export async function resolveReleaseId(config: ResolvedPluginConfig): Promise<string | undefined> {
-    const args = ['error-tracking', 'release', ...buildReleaseArgs(config), ...TEXT_OUTPUT]
+    const args = ['error-tracking', 'release', ...buildReleaseArgs(config)]
     const { code, stdout, stderr } = await spawnLocalCapture(config.cliBinaryPath, args, {
         cwd: process.cwd(),
         env: buildHogEnv(config),

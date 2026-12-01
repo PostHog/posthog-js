@@ -74,6 +74,15 @@ describe('buildHogEnv', () => {
         ])
     })
 
+    it('pins text output, so `release` prints only the id the plugins read', () => {
+        const inherited = { HOG_OUTPUT: 'json', HOG_RAW: '1' }
+
+        const env = buildHogEnv({ host: SELF_HOSTED_HOST, projectId: PROJECT_ID }, inherited)
+
+        expect(env.HOG_OUTPUT).toBe('text')
+        expect(env).not.toHaveProperty('HOG_RAW')
+    })
+
     it('turns on hog request logging only for the debug log level', () => {
         const debug = testConfig({ logLevel: 'debug' })
 

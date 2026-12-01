@@ -110,10 +110,8 @@ export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveCon
     const defaultEnabled = resolveOptions?.defaultEnabled ?? true
     const enabled = userSourcemaps.enabled ?? defaultEnabled
 
-    if (enabled) {
-        if (!projectId) {
-            throw new Error('projectId is required when sourcemaps are enabled (envId is deprecated)')
-        }
+    if (enabled && !projectId) {
+        throw new Error('projectId is required when sourcemaps are enabled (envId is deprecated)')
     }
 
     return {

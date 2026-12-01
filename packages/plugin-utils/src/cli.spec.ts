@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildSourcemapCliArgs, resolveReleaseId, runSourcemapCli } from './cli'
+import { buildSourcemapCliArgs, hogStdio, resolveReleaseId, runSourcemapCli } from './cli'
 import { PluginConfig, resolveConfig } from './config'
 
 const PERSONAL_API_KEY = 'phx_test'
@@ -21,12 +21,11 @@ describe('buildSourcemapCliArgs', () => {
         vi.unstubAllEnvs()
     })
 
-    it('defaults to `error-tracking process` on stdin with --delete-after and text output', () => {
+    it('defaults to `error-tracking process` on stdin with --delete-after', () => {
         const args = buildSourcemapCliArgs(testConfig(), { stdin: true })
 
         expect(args.slice(0, 5)).toEqual(['error-tracking', 'process', '-', '--kind', 'js'])
         expect(args).toContain('--delete-after')
-        expect(args.slice(-2)).toEqual(['-o', 'text'])
     })
 
     it('keeps uploads non-mutating', () => {
@@ -56,6 +55,18 @@ describe('buildSourcemapCliArgs', () => {
         const args = buildSourcemapCliArgs(config, { directory: 'dist' }, 'upload')
 
         expect(args).toEqual(expect.arrayContaining(['dist', '--release-name', 'my-app', '--release-version', '1.2.3']))
+    })
+})
+
+describe('hogStdio', () => {
+    it.each([
+        { logLevel: 'debug' as const, expected: { stdout: 'inherit', stderr: 'inherit' } },
+        { logLevel: 'info' as const, expected: { stdout: 'inherit', stderr: 'inherit' } },
+        { logLevel: 'warn' as const, expected: { stdout: 'ignore', stderr: 'inherit' } },
+        { logLevel: 'error' as const, expected: { stdout: 'ignore', stderr: 'inherit' } },
+        { logLevel: 'silent' as const, expected: { stdout: 'ignore', stderr: 'ignore' } },
+    ])("keeps hog's upload report out of a $logLevel build log", ({ logLevel, expected }) => {
+        expect(hogStdio(logLevel)).toEqual(expected)
     })
 })
 

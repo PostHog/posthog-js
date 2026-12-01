@@ -3,7 +3,7 @@ import type { Nitro, NitroConfig } from 'nitropack/types'
 import type { PostHogConfig } from 'posthog-js'
 import type { PostHogOptions } from 'posthog-node'
 import type {} from 'nuxt/app'
-import { buildHogEnv, resolveBinaryPath, spawnLocal } from '@posthog/plugin-utils'
+import { buildHogEnv, describeCliMismatch, hogStdio, resolveBinaryPath, spawnLocal } from '@posthog/plugin-utils'
 import { fileURLToPath } from 'node:url'
 import { dirname, sep } from 'node:path'
 import { existsSync } from 'node:fs'
@@ -12,8 +12,6 @@ import { readdir, rm } from 'node:fs/promises'
 const filename = fileURLToPath(import.meta.url)
 const resolvedDirname = dirname(filename)
 const DEFAULT_NUXT_HOST = 'https://us.i.posthog.com'
-// hog prints JSON when its stdout is not a terminal, so the build log asks for text.
-const TEXT_OUTPUT = ['-o', 'text']
 
 function normalizeApiKey(value?: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
@@ -172,12 +170,20 @@ export default defineNuxtModule<ModuleOptions>({
         personalApiKey: normalizePersonalApiKey(sourcemapsConfig.personalApiKey),
         logLevel: sourcemapsConfig.logLevel,
       })
-      return (args: string[]) => {
-        return spawnLocal(cliBinaryPath, args, {
-          env: cliEnv,
-          cwd: process.cwd(),
-          stdio: 'inherit',
-        })
+      return async (args: string[]) => {
+        try {
+          await spawnLocal(cliBinaryPath, args, {
+            env: cliEnv,
+            cwd: process.cwd(),
+            stdio: hogStdio(sourcemapsConfig.logLevel ?? 'info'),
+          })
+        } catch (error) {
+          const hint = await describeCliMismatch(cliBinaryPath)
+          if (hint && error instanceof Error) {
+            error.message = `${error.message}. ${hint}`
+          }
+          throw error
+        }
       }
     }
 
@@ -186,6 +192,12 @@ export default defineNuxtModule<ModuleOptions>({
     nuxt.hook('nitro:build:public-assets', async () => {
       isBuildProcess = true
       if (!publicDir) return
+      // hog fails inject and upload when a directory has no sourcemaps, such as the public
+      // directory of an API-only app, where posthog-cli uploaded nothing and succeeded.
+      if (!(await hasSourcemaps(publicDir))) {
+        publicSourcemapsUploaded = true
+        return
+      }
       try {
         // Inject public sourcemaps
         // This cannot be done in the close hook. https://github.com/PostHog/posthog/issues/30957#issuecomment-2824545454
@@ -217,7 +229,7 @@ export default defineNuxtModule<ModuleOptions>({
         // server bundle. `ssr: false` still builds one, so read the directory on disk
         // instead of `nuxt.options.ssr` (#3005). Only injected directories are uploaded:
         // hog fails an upload of chunks that carry no chunk id.
-        if (existsSync(serverDir)) {
+        if (existsSync(serverDir) && (await hasSourcemaps(serverDir))) {
           await cliRunner(getInjectArgs(serverDir, sourcemapsConfig))
           await cliRunner(getUploadArgs(serverDir, sourcemapsConfig))
         }
@@ -255,14 +267,27 @@ export default defineNuxtModule<ModuleOptions>({
   },
 })
 
+// Maps named after a sibling file, outside node_modules, as hog's `--delete-after` finds them.
+async function findSourcemaps(directory: string) {
+  const files = await readdir(directory, { recursive: true })
+  const fileSet = new Set(files)
+  return files.filter(
+    (file) => file.endsWith('.map') && fileSet.has(file.slice(0, -4)) && !file.split(sep).includes('node_modules')
+  )
+}
+
+async function hasSourcemaps(directory: string) {
+  try {
+    return (await findSourcemaps(directory)).length > 0
+  } catch {
+    // An unreadable directory goes to hog, which reports why.
+    return true
+  }
+}
+
 async function deleteSourcemaps(directory: string) {
   try {
-    const files = await readdir(directory, { recursive: true })
-    const fileSet = new Set(files)
-    // Like the CLI's `--delete-after` fallback, only delete maps named after a sibling file.
-    const sourcemaps = files.filter(
-      (file) => file.endsWith('.map') && fileSet.has(file.slice(0, -4)) && !file.split(sep).includes('node_modules')
-    )
+    const sourcemaps = await findSourcemaps(directory)
     const results = await Promise.allSettled(sourcemaps.map((file) => rm(`${directory}${sep}${file}`, { force: true })))
     results.forEach((result, index) => {
       if (result.status === 'rejected') {
@@ -300,7 +325,7 @@ function getReleaseArgs(sourcemapsConfig: SourcemapsConfig) {
 // hog never reads node_modules folders, so the Nitro server's bundled dependencies stay out of
 // both commands.
 function getInjectArgs(directory: string, sourcemapsConfig: SourcemapsConfig) {
-  return ['error-tracking', 'inject', directory, ...getReleaseArgs(sourcemapsConfig), ...TEXT_OUTPUT]
+  return ['error-tracking', 'inject', directory, ...getReleaseArgs(sourcemapsConfig)]
 }
 
 function getUploadArgs(directory: string, sourcemapsConfig: SourcemapsConfig) {
@@ -322,8 +347,6 @@ function getUploadArgs(directory: string, sourcemapsConfig: SourcemapsConfig) {
   if (sourcemapsConfig.batchSize) {
     processOptions.push('--batch-size', sourcemapsConfig.batchSize.toString())
   }
-
-  processOptions.push(...TEXT_OUTPUT)
 
   return processOptions
 }
