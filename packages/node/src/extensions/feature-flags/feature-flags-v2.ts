@@ -1875,10 +1875,7 @@ function timeZoneFormat(timeZone: string): Intl.DateTimeFormat | undefined {
  * name this runtime does not know never fails the load.
  */
 export function knownTimeZone(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value === '') {
-    return undefined
-  }
-  return value === 'UTC' || timeZoneFormat(value) !== undefined ? value : undefined
+  return typeof value === 'string' && (value === 'UTC' || timeZoneFormat(value) !== undefined) ? value : undefined
 }
 
 /** The UTC offset of a timezone at an instant, in seconds east of UTC. */

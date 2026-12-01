@@ -542,6 +542,8 @@ const DECIDES_WITHOUT_TIMEZONE = [
 ]
 const DATED = [...NEEDS_TIMEZONE, ...DECIDES_WITHOUT_TIMEZONE]
 const DATED_PROPERTIES = { joined: '2024-03-30T23:00:00Z', renewed: '2024-03-31 01:00', seen: 1711839600 }
+const READ_DATED_LOCALLY = { personProperties: DATED_PROPERTIES, onlyEvaluateLocally: true }
+const UNDECIDED_WITHOUT_TIMEZONE = Object.fromEntries(NEEDS_TIMEZONE.map((flag) => [flag.key, 'missing_context']))
 
 describe("the project's timezone", () => {
   beforeEach(() => {
@@ -559,10 +561,7 @@ describe("the project's timezone", () => {
     expect(remoteCalls()).toBe(0)
     // The same wall clock in UTC is another instant.
     const utc = setUp({ definitions: definitionsBody(DATED, { timezone: 'UTC' }) })
-    const inUtc = await utc.client.evaluateFlags(DISTINCT_ID, {
-      personProperties: DATED_PROPERTIES,
-      onlyEvaluateLocally: true,
-    })
+    const inUtc = await utc.client.evaluateFlags(DISTINCT_ID, READ_DATED_LOCALLY)
     expect(inUtc.getFlag('naive-filter')).toBe(false)
     expect(inUtc.getFlag('naive-subject')).toBe(false)
     expect(inUtc.getFlag('offset-only')).toBe(true)
@@ -579,14 +578,9 @@ describe("the project's timezone", () => {
     const { client, remoteCalls } = setUp({ definitions: definitionsBody(DATED, fields) })
     client.on('error', onError)
 
-    const snapshot = await client.evaluateFlags(DISTINCT_ID, {
-      personProperties: DATED_PROPERTIES,
-      onlyEvaluateLocally: true,
-    })
+    const snapshot = await client.evaluateFlags(DISTINCT_ID, READ_DATED_LOCALLY)
 
-    expect(snapshot.unresolvedFlags).toEqual(
-      Object.fromEntries(NEEDS_TIMEZONE.map((flag) => [flag.key, 'missing_context']))
-    )
+    expect(snapshot.unresolvedFlags).toEqual(UNDECIDED_WITHOUT_TIMEZONE)
     for (const flag of DECIDES_WITHOUT_TIMEZONE) {
       expect(snapshot.getFlag(flag.key)).toBe(true)
     }
@@ -619,11 +613,7 @@ describe("the project's timezone", () => {
 
   it('takes the timezone of each load', async () => {
     const { client } = setUp({ definitions: definitionsBody(DATED, { timezone: OSLO }) })
-    const read = (): Promise<unknown> =>
-      client.getFeatureFlag('naive-filter', DISTINCT_ID, {
-        personProperties: DATED_PROPERTIES,
-        onlyEvaluateLocally: true,
-      })
+    const read = (): Promise<unknown> => client.getFeatureFlag('naive-filter', DISTINCT_ID, READ_DATED_LOCALLY)
     expect(await read()).toBe(true)
 
     poller(client).updateFlagState(definitionsBody(DATED))
@@ -1365,23 +1355,14 @@ describe('the definition cache', () => {
     expect(remoteCalls()).toBe(1)
   })
 
-  it.each([OSLO, 'Mars/Olympus_Mons', ''])('stores the timezone %j as the feed gives it', async (timezone) => {
-    const cache = new MemoryCache()
-    const { client } = setUp({
-      definitions: definitionsBody([BOOLEAN], { timezone }),
-      options: { flagDefinitionCacheProvider: cache as any },
-    })
-
-    await client.getFeatureFlag('reading-mode', DISTINCT_ID)
-
-    expect(cache.stored!.timezone).toBe(timezone)
-  })
-
   it.each([
-    ['without a timezone', {}],
-    ['with a null timezone', { timezone: null }],
-    ['with a timezone that is not a string', { timezone: 60 }],
-  ])('stores no timezone for a feed %s', async (_name, fields) => {
+    [{ timezone: OSLO }, OSLO],
+    [{ timezone: 'Mars/Olympus_Mons' }, 'Mars/Olympus_Mons'],
+    [{ timezone: '' }, ''],
+    [{}, undefined],
+    [{ timezone: null }, undefined],
+    [{ timezone: 60 }, undefined],
+  ])('stores the timezone of a feed with %j as %j', async (fields, timezone) => {
     const cache = new MemoryCache()
     const { client } = setUp({
       definitions: definitionsBody([BOOLEAN], fields),
@@ -1390,45 +1371,27 @@ describe('the definition cache', () => {
 
     await client.getFeatureFlag('reading-mode', DISTINCT_ID)
 
-    expect(cache.stored).toBeDefined()
-    expect('timezone' in cache.stored!).toBe(false)
-  })
-
-  it('reads dates in the timezone of the cached definitions', async () => {
-    vi.setSystemTime(OSLO_NOW)
-    const stored = { ...definitionsBody([]), flags_v2: DATED, timezone: OSLO }
-    const cache = new MemoryCache(stored, false)
-    const { client, remoteCalls } = setUp({ options: { flagDefinitionCacheProvider: cache as any } })
-
-    const snapshot = await client.evaluateFlags(DISTINCT_ID, {
-      personProperties: DATED_PROPERTIES,
-      onlyEvaluateLocally: true,
-    })
-
-    expect(snapshot.unresolvedFlags).toEqual({})
-    for (const flag of DATED) {
-      expect(snapshot.getFlag(flag.key)).toBe(true)
-    }
-    expect(remoteCalls()).toBe(0)
+    // Only a string is kept, as the feed gives it; without one the field is left out.
+    expect(cache.stored!.timezone).toBe(timezone)
+    expect('timezone' in cache.stored!).toBe(timezone !== undefined)
   })
 
   it.each([
-    ['without a timezone, as an older release writes it', {}],
-    ['with a timezone this runtime does not know', { timezone: 'Mars/Olympus_Mons' }],
-  ])('does not know the timezone of cached definitions %s', async (_name, fields) => {
+    ['in the timezone they name', { timezone: OSLO }, {}],
+    ['without a timezone, as an older release writes them', {}, UNDECIDED_WITHOUT_TIMEZONE],
+    ['with a timezone this runtime does not know', { timezone: 'Mars/Olympus_Mons' }, UNDECIDED_WITHOUT_TIMEZONE],
+  ])('reads the dates of cached definitions %s', async (_name, fields, unresolved) => {
     vi.setSystemTime(OSLO_NOW)
-    const stored = { ...definitionsBody([]), flags_v2: DATED, ...fields }
-    const cache = new MemoryCache(stored, false)
-    const { client } = setUp({ options: { flagDefinitionCacheProvider: cache as any } })
+    const cache = new MemoryCache({ ...definitionsBody([]), flags_v2: DATED, ...fields }, false)
+    const { client, remoteCalls } = setUp({ options: { flagDefinitionCacheProvider: cache as any } })
 
-    const snapshot = await client.evaluateFlags(DISTINCT_ID, {
-      personProperties: DATED_PROPERTIES,
-      onlyEvaluateLocally: true,
-    })
+    const snapshot = await client.evaluateFlags(DISTINCT_ID, READ_DATED_LOCALLY)
 
-    expect(snapshot.unresolvedFlags).toEqual(
-      Object.fromEntries(NEEDS_TIMEZONE.map((flag) => [flag.key, 'missing_context']))
-    )
+    expect(snapshot.unresolvedFlags).toEqual(unresolved)
+    for (const flag of DATED.filter((flag) => !(flag.key in unresolved))) {
+      expect(snapshot.getFlag(flag.key)).toBe(true)
+    }
+    expect(remoteCalls()).toBe(0)
   })
 })
 
@@ -1545,11 +1508,10 @@ async function replayThroughClient(
     const digest = digestFor(binary64(replaced))!
     vi.mocked(hashSHA1).mockImplementation(async () => digest)
   }
-  // The feed names the case's timezone, and leaves it out for a case without one.
   const { client, events, remoteCalls } = setUp({
     definitions: definitionsBody([flag], {
       property_matching_version: context.explicit_exact_matching ? 2 : 1,
-      ...(context.timezone == null ? {} : { timezone: context.timezone }),
+      timezone: context.timezone,
     }),
   })
   const options = { personProperties: context.properties ?? undefined, onlyEvaluateLocally: true }
