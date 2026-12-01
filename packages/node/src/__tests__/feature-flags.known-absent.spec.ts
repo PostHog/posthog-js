@@ -1407,6 +1407,76 @@ describe('known-absent property keys', () => {
       expect(flagsRequests()).toHaveLength(0)
     })
 
+    describe('a person condition in a group flag buckets by the person', () => {
+      const halfPersonFlag = (extra: object = {}): object => ({
+        id: 16,
+        key: 'org-person-half',
+        active: true,
+        filters: {
+          aggregation_group_type_index: 0,
+          groups: [{ properties: [], rollout_percentage: 50, aggregation_group_type_index: null }],
+        },
+        ...extra,
+      })
+      const groups = { organization: 'acme' }
+
+      it.each([
+        // 'org-person-half.acme' and 'org-person-half.alice' hash inside a 50% rollout, 'org-person-half.bob' does not.
+        ['alice', true],
+        ['bob', false],
+      ])('by distinct id %s, not the usable group key', async (distinctId, expected) => {
+        setup(
+          { flags: [halfPersonFlag()], group_type_mapping: { '0': 'organization' } },
+          { 'org-person-half': 'remote' }
+        )
+
+        expect(await posthog.getFeatureFlag('org-person-half', distinctId, { groups })).toBe(expected)
+        expect(flagsRequests()).toHaveLength(0)
+      })
+
+      it.each([
+        // 'org-person-half.laptop' hashes inside a 50% rollout, 'org-person-half.phone' does not.
+        ['laptop', true],
+        ['phone', false],
+      ])('by $device_id %s with device_id bucketing', async (deviceId, expected) => {
+        setup(
+          {
+            flags: [halfPersonFlag({ bucketing_identifier: 'device_id' })],
+            group_type_mapping: { '0': 'organization' },
+          },
+          { 'org-person-half': 'remote' }
+        )
+
+        expect(
+          await posthog.getFeatureFlag('org-person-half', 'alice', {
+            groups,
+            personProperties: { $device_id: deviceId },
+          })
+        ).toBe(expected)
+        expect(flagsRequests()).toHaveLength(0)
+      })
+
+      it('is missing_context with device_id bucketing and no $device_id', async () => {
+        setup(
+          {
+            flags: [halfPersonFlag({ bucketing_identifier: 'device_id' })],
+            group_type_mapping: { '0': 'organization' },
+          },
+          { 'org-person-half': 'remote' }
+        )
+
+        const result = await posthog.evaluateFlags('alice', {
+          flagKeys: ['org-person-half'],
+          groups,
+          onlyEvaluateLocally: true,
+        })
+        expect(result.getFlag('org-person-half')).toBeUndefined()
+        expect(result.unresolvedFlags).toEqual({ 'org-person-half': 'missing_context' })
+        expect(await posthog.getFeatureFlag('org-person-half', 'alice', { groups })).toBe('remote')
+        expect(flagsRequests()).toHaveLength(1)
+      })
+    })
+
     it.each([
       // 'holdout-d' hashes inside a 50% holdout, 'holdout-acme' does not.
       ['d', 'holdout-727'],
