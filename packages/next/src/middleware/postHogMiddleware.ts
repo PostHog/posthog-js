@@ -1,7 +1,13 @@
 import { isFunction } from '@posthog/core'
 import { NextResponse } from 'next/server.js'
 import type { NextRequest } from 'next/server.js'
-import { getPostHogCookieName, readPostHogCookie, serializePostHogCookie, isOptedOut } from '../shared/cookie.js'
+import {
+    getPostHogCookieName,
+    readPostHogCookie,
+    serializePostHogCookie,
+    isOptedOut,
+    type ConsentConfig,
+} from '../shared/cookie.js'
 import { generateAnonymousId } from '../shared/identity.js'
 import {
     getProjectTokenOption,
@@ -18,12 +24,6 @@ export interface PostHogProxyOptions {
     pathPrefix?: string
     /** PostHog ingest host to rewrite to. Default: 'https://us.i.posthog.com' */
     host?: string
-    /**
-     * PostHog static assets host for `/static/*` and `/array/*` requests.
-     * Derived automatically for PostHog Cloud hosts (e.g. `us.i.posthog.com` -> `us-assets.i.posthog.com`).
-     * Defaults to `host` for self-hosted or custom hosts.
-     */
-    assetsHost?: string
 }
 
 /**
@@ -50,27 +50,36 @@ export interface PostHogMiddlewareOptions extends ProjectTokenOptions {
      */
     response?: NextResponse
     /**
-     * Whether the middleware seeds the anonymous identity cookie on first visit.
+     * Whether the middleware manages the anonymous identity cookie.
      *
      * When `true` (the default), the middleware generates a UUIDv7 anonymous ID
-     * and sets the `ph_<key>_posthog` cookie on the first request so that server
-     * and client share the same identity from the first render.
+     * and sets the `ph_<key>_posthog` cookie on the first request (unless the user
+     * is opted out per `consent`) so that server and client share the same identity
+     * from the first render.
      *
-     * Set to `false` if you need user consent before setting any cookies. The
-     * middleware will not set the cookie and it will only be created by the
-     * client SDK.
+     * Set to `false` to disable middleware cookie seeding and cleanup completely
+     * (for example, when using `postHogMiddleware` only as a reverse proxy or with
+     * non-cookie client persistence). To defer cookie seeding until a user grants
+     * consent, keep `seedAnonymousCookie: true` and set
+     * `consent: { opt_out_capturing_by_default: true }`.
      */
     seedAnonymousCookie?: boolean
     /**
-     * Custom name for the consent cookie.
-     * Mirrors the client-side `consent_persistence_name` option.
+     * Consent configuration matching your client-side `PostHogProvider` / `createPostHog`
+     * settings (`opt_out_capturing_by_default`, `consent_persistence_name`,
+     * `opt_out_capturing_cookie_prefix`).
+     *
+     * Defaults to checking the `__ph_opt_in_out_<token>` cookie and treating users
+     * as opted in unless the cookie opts them out.
+     *
+     * @example
+     * ```ts
+     * export default postHogMiddleware({
+     *     consent: { opt_out_capturing_by_default: true },
+     * })
+     * ```
      */
-    consentCookieName?: string
-    /**
-     * Custom prefix for the consent cookie (appended with the project token).
-     * Mirrors the client-side `opt_out_capturing_cookie_prefix` option.
-     */
-    consentCookiePrefix?: string
+    consent?: ConsentConfig
     /**
      * Proxy PostHog API requests through your app's domain.
      *
@@ -149,17 +158,7 @@ function parseProxyTargetUrl(rawHost: string): URL | null {
     }
 }
 
-function deriveAssetsTarget(apiTarget: URL, explicitAssetsHost?: string): URL {
-    const normalizedAssetsHost = normalizeConfigValue(explicitAssetsHost)
-    if (normalizedAssetsHost) {
-        const parsed = parseProxyTargetUrl(normalizedAssetsHost)
-        if (parsed) {
-            return parsed
-        }
-        // oxlint-disable-next-line no-console
-        console.warn('[PostHog Next.js] Invalid proxy.assetsHost — falling back to derived assets host')
-    }
-
+function deriveAssetsTarget(apiTarget: URL): URL {
     const cloudAssetsHost = POSTHOG_CLOUD_ASSETS_HOSTS[apiTarget.hostname.toLowerCase()]
     if (cloudAssetsHost) {
         const derived = new URL(apiTarget.toString())
@@ -213,7 +212,7 @@ function resolveProxyConfig(
         }
     }
 
-    const assetsTarget = apiTarget ? deriveAssetsTarget(apiTarget, options.assetsHost) : null
+    const assetsTarget = apiTarget ? deriveAssetsTarget(apiTarget) : null
     return { pathPrefix, apiTarget, assetsTarget, projectToken }
 }
 
@@ -369,19 +368,13 @@ export function postHogMiddleware(config: PostHogMiddlewareOptions = {}) {
         }
 
         const response = config.response ?? NextResponse.next()
-        if (!projectToken) {
+        if (!projectToken || config.seedAnonymousCookie === false) {
             return response
         }
 
         const cookieName = getPostHogCookieName(projectToken)
         const state = readPostHogCookie(request.cookies, projectToken)
-
-        const shouldSeed = config.seedAnonymousCookie ?? true
-        const optedOut = isOptedOut(request.cookies, projectToken, {
-            opt_out_capturing_by_default: !shouldSeed,
-            consent_persistence_name: config.consentCookieName,
-            opt_out_capturing_cookie_prefix: config.consentCookiePrefix,
-        })
+        const optedOut = isOptedOut(request.cookies, projectToken, config.consent)
 
         if (optedOut) {
             if (state || request.cookies.get(cookieName)) {

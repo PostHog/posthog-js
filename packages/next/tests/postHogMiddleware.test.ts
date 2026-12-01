@@ -618,12 +618,11 @@ describe('postHogMiddleware', () => {
             expect(rewrittenHeaders.get('host')).toBe(new URL(expectedOrigin).host)
         })
 
-        it('supports explicit proxy.assetsHost override', async () => {
+        it('routes /static/* to proxy.host for self-hosted or custom hosts', async () => {
             const middleware = postHogMiddleware({
                 projectToken: 'phc_test123',
                 proxy: {
                     host: 'https://analytics.company.com',
-                    assetsHost: 'https://cdn.company.com',
                 },
             })
             const req = new MockNextRequest('https://example.com/ingest/static/recorder.js')
@@ -631,7 +630,7 @@ describe('postHogMiddleware', () => {
             await middleware(req as any)
 
             const rewriteUrl: URL = mockNextResponseRewrite.mock.calls[0][0]
-            expect(rewriteUrl.origin).toBe('https://cdn.company.com')
+            expect(rewriteUrl.origin).toBe('https://analytics.company.com')
             expect(rewriteUrl.pathname).toBe('/static/recorder.js')
         })
 
@@ -651,32 +650,6 @@ describe('postHogMiddleware', () => {
                     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Invalid proxy.host'))
                     expect(response.status).toBe(400)
                     expect(mockNextResponseRewrite).not.toHaveBeenCalled()
-                } finally {
-                    warnSpy.mockRestore()
-                }
-            }
-        )
-
-        it.each(['/cdn', 'ftp://cdn.company.com', 'https://user:pass@cdn.company.com'])(
-            'warns and falls back to derived assets host when explicit proxy.assetsHost is invalid (%s)',
-            async (invalidAssetsHost) => {
-                const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
-
-                try {
-                    const middleware = postHogMiddleware({
-                        projectToken: 'phc_test123',
-                        proxy: {
-                            host: 'https://eu.i.posthog.com',
-                            assetsHost: invalidAssetsHost,
-                        },
-                    })
-
-                    await middleware(new MockNextRequest('https://example.com/ingest/static/recorder.js') as any)
-
-                    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Invalid proxy.assetsHost'))
-                    const rewriteUrl: URL = mockNextResponseRewrite.mock.calls[0][0]
-                    expect(rewriteUrl.origin).toBe('https://eu-assets.i.posthog.com')
-                    expect(rewriteUrl.pathname).toBe('/static/recorder.js')
                 } finally {
                     warnSpy.mockRestore()
                 }
@@ -988,15 +961,35 @@ describe('postHogMiddleware', () => {
             expect(mockCookiesSet).toHaveBeenCalledWith(COOKIE_NAME, expect.any(String), expect.any(Object))
         })
 
-        it('does not seed when no consent cookie and seedAnonymousCookie is false', async () => {
+        it('does not seed or delete cookies when seedAnonymousCookie is false, even with consent cookies present', async () => {
             const middleware = postHogMiddleware({
                 projectToken: 'phc_test123',
                 seedAnonymousCookie: false,
             })
-            const req = new MockNextRequest('https://example.com/')
 
-            await middleware(req as any)
+            await middleware(new MockNextRequest('https://example.com/', { [CONSENT_COOKIE]: '1' }) as any)
             expect(mockCookiesSet).not.toHaveBeenCalled()
+
+            await middleware(
+                new MockNextRequest('https://example.com/', {
+                    [COOKIE_NAME]: JSON.stringify({ distinct_id: 'user_123' }),
+                    [CONSENT_COOKIE]: '0',
+                }) as any
+            )
+            expect(mockCookiesDelete).not.toHaveBeenCalled()
+        })
+
+        it('defers seeding until opted in when consent.opt_out_capturing_by_default is true', async () => {
+            const middleware = postHogMiddleware({
+                projectToken: 'phc_test123',
+                consent: { opt_out_capturing_by_default: true },
+            })
+
+            await middleware(new MockNextRequest('https://example.com/') as any)
+            expect(mockCookiesSet).not.toHaveBeenCalled()
+
+            await middleware(new MockNextRequest('https://example.com/', { [CONSENT_COOKIE]: '1' }) as any)
+            expect(mockCookiesSet).toHaveBeenCalledWith(COOKIE_NAME, expect.any(String), expect.any(Object))
         })
 
         it('seeds when no consent cookie and seedAnonymousCookie is true (default)', async () => {
@@ -1032,16 +1025,19 @@ describe('postHogMiddleware', () => {
             expect(mockCookiesDelete).toHaveBeenCalledWith(COOKIE_NAME)
         })
 
-        it('uses custom consentCookieName', async () => {
-            const middleware = postHogMiddleware({
+        it('respects consent.consent_persistence_name and consent.opt_out_capturing_cookie_prefix', async () => {
+            const byName = postHogMiddleware({
                 projectToken: 'phc_test123',
-                consentCookieName: 'my_consent',
+                consent: { consent_persistence_name: 'my_consent' },
             })
-            const req = new MockNextRequest('https://example.com/', {
-                my_consent: '0',
-            })
+            await byName(new MockNextRequest('https://example.com/', { my_consent: '0' }) as any)
+            expect(mockCookiesSet).not.toHaveBeenCalled()
 
-            await middleware(req as any)
+            const byPrefix = postHogMiddleware({
+                projectToken: 'phc_test123',
+                consent: { opt_out_capturing_cookie_prefix: 'custom_opt_' },
+            })
+            await byPrefix(new MockNextRequest('https://example.com/', { custom_opt_phc_test123: '0' }) as any)
             expect(mockCookiesSet).not.toHaveBeenCalled()
         })
     })
