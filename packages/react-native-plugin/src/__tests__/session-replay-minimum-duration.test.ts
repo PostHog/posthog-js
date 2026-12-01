@@ -1,10 +1,12 @@
 /* oxlint-disable compat/compat */
 const mock = vi.hoisted(() => ({
-  nativeModule: {} as { setSessionReplayMinimumDuration?: (minimumDurationMs: number | null) => Promise<void> },
+  nativeModule: {} as {
+    setSessionReplayMinimumDuration?: (options: { minimumDurationMs: number | null }) => Promise<void>
+  },
 }))
 
 vi.mock('react-native', () => ({
-  NativeModules: { PosthogReactNativePlugin: mock.nativeModule },
+  TurboModuleRegistry: { get: () => mock.nativeModule },
   NativeEventEmitter: class {},
   Platform: { OS: 'ios', select: (obj: any) => obj.ios ?? obj.default },
 }))
@@ -19,7 +21,7 @@ describe('setSessionReplayMinimumDuration', () => {
 
     await setSessionReplayMinimumDuration(minimumDurationMs)
 
-    expect(nativeModule.setSessionReplayMinimumDuration).toHaveBeenCalledWith(minimumDurationMs)
+    expect(nativeModule.setSessionReplayMinimumDuration).toHaveBeenCalledWith({ minimumDurationMs })
   })
 
   it('the default export exposes it', async () => {
@@ -27,7 +29,7 @@ describe('setSessionReplayMinimumDuration', () => {
 
     await PostHogReactNativePlugin.setSessionReplayMinimumDuration(2000)
 
-    expect(nativeModule.setSessionReplayMinimumDuration).toHaveBeenCalledWith(2000)
+    expect(nativeModule.setSessionReplayMinimumDuration).toHaveBeenCalledWith({ minimumDurationMs: 2000 })
   })
 
   it('resolves true once the native module applied it', async () => {
@@ -45,7 +47,7 @@ describe('setSessionReplayMinimumDuration', () => {
   it('resolves false without throwing when the plugin is not linked', async () => {
     vi.resetModules()
     vi.doMock('react-native', () => ({
-      NativeModules: {},
+      TurboModuleRegistry: { get: () => null },
       NativeEventEmitter: class {},
       Platform: { OS: 'ios', select: (obj: any) => obj.ios ?? obj.default },
     }))

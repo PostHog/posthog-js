@@ -1,5 +1,7 @@
+// This project's property, not rootProject's: from React Native 0.82 the React Native Gradle plugin
+// sets newArchEnabled=true on every library project, whatever the app's gradle.properties says.
 def isNewArchitectureEnabled() {
-  return rootProject.hasProperty("newArchEnabled") && rootProject.getProperty("newArchEnabled") == "true"
+  return project.hasProperty("newArchEnabled") && project.property("newArchEnabled").toString() == "true"
 }
 
 apply plugin: "com.android.library"
@@ -47,6 +49,14 @@ android {
   compileOptions {
     sourceCompatibility JavaVersion.VERSION_1_8
     targetCompatibility JavaVersion.VERSION_1_8
+  }
+
+  // The module's base class: the codegen TurboModule spec on the New Architecture, a plain
+  // bridge module otherwise.
+  sourceSets {
+    main {
+      java.srcDirs += [isNewArchitectureEnabled() ? "src/newarch/java" : "src/oldarch/java"]
+    }
   }
 }
 

@@ -1,6 +1,5 @@
 package com.posthogreactnativeplugin
 
-import com.facebook.react.bridge.DynamicFromObject
 import com.facebook.react.bridge.JavaOnlyMap
 import com.posthog.PostHogEvent
 import com.posthog.android.PostHogAndroidConfig
@@ -174,9 +173,10 @@ class PosthogReactNativePluginModuleTest {
   }
 
   @Test
-  fun `a dynamic minimum duration converts null to null and a number to a Double`() {
-    assertNull(minimumDurationFromDynamic(DynamicFromObject(null)))
-    assertEquals(5000.0, minimumDurationFromDynamic(DynamicFromObject(5000.0))!!, 0.0)
+  fun `minimum duration options convert null or missing to null and a number to a Double`() {
+    assertNull(minimumDurationFromOptions(JavaOnlyMap.of("minimumDurationMs", null)))
+    assertNull(minimumDurationFromOptions(JavaOnlyMap()))
+    assertEquals(5000.0, minimumDurationFromOptions(JavaOnlyMap.of("minimumDurationMs", 5000.0))!!, 0.0)
   }
 
   @Test

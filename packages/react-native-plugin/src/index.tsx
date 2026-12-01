@@ -1,5 +1,8 @@
-import { NativeEventEmitter, NativeModules, Platform } from 'react-native'
+import { NativeEventEmitter, Platform } from 'react-native'
 import type { EmitterSubscription } from 'react-native'
+
+import NativePosthogReactNativePlugin from './NativePosthogReactNativePlugin'
+import type { Spec } from './NativePosthogReactNativePlugin'
 
 const LINKING_ERROR =
   `The package '@posthog/react-native-plugin' doesn't seem to be linked. Make sure: \n\n` +
@@ -7,16 +10,16 @@ const LINKING_ERROR =
   '- You rebuilt the app after installing the package\n' +
   '- You are not using Expo Go\n'
 
-const PosthogReactNativePlugin = NativeModules.PosthogReactNativePlugin
-  ? NativeModules.PosthogReactNativePlugin
-  : new Proxy(
+const PosthogReactNativePlugin: Spec = NativePosthogReactNativePlugin
+  ? NativePosthogReactNativePlugin
+  : (new Proxy(
       {},
       {
         get() {
           throw new Error(LINKING_ERROR)
         },
       }
-    )
+    ) as Spec)
 
 export type PostHogReactNativePluginMap = { [key: string]: any }
 
@@ -73,7 +76,7 @@ export function setup(
   sdkOptions: PostHogReactNativePluginMap,
   pluginConfig: PostHogReactNativePluginConfig = {}
 ): Promise<void> {
-  return PosthogReactNativePlugin.setup(sessionId, sdkOptions, pluginConfig)
+  return PosthogReactNativePlugin.setup(sessionId, sdkOptions, pluginConfig ?? {})
 }
 
 export function startSession(sessionId: string): Promise<void> {
@@ -109,7 +112,7 @@ export async function setSessionReplayMinimumDuration(minimumDurationMs: number 
     // An unlinked plugin throws on every property read.
     return false
   }
-  await PosthogReactNativePlugin.setSessionReplayMinimumDuration(minimumDurationMs)
+  await PosthogReactNativePlugin.setSessionReplayMinimumDuration({ minimumDurationMs })
   return true
 }
 
@@ -206,7 +209,7 @@ export function setAppLanguage(language: string | null): Promise<void> {
   if (typeof PosthogReactNativePlugin.setAppLanguage !== 'function') {
     return Promise.resolve()
   }
-  return PosthogReactNativePlugin.setAppLanguage(language)
+  return PosthogReactNativePlugin.setAppLanguage(language ?? null)
 }
 
 /**
@@ -224,7 +227,7 @@ export function gzip(payload: string): Promise<string | null> {
 }
 
 export function registerPushNotificationToken(deviceToken: string, appId: string | null): Promise<void> {
-  return PosthogReactNativePlugin.registerPushNotificationToken(deviceToken, appId)
+  return PosthogReactNativePlugin.registerPushNotificationToken(deviceToken, appId ?? null)
 }
 
 export function unregisterPushNotificationToken(): Promise<void> {
