@@ -78,11 +78,12 @@ function parseEnforcedUrlAllowlist(value: RemoteConfig['heatmaps']): string[] | 
         !isObject(value) ||
         value.urlAllowlistEnforced !== true ||
         value.captureMode !== 'url_allowlist' ||
-        !isArray(value.urlAllowlist)
+        !isArray(value.urlAllowlist) ||
+        !value.urlAllowlist.every((pattern) => isString(pattern) && pattern.length > 0)
     ) {
         return null
     }
-    return value.urlAllowlist.filter((pattern): pattern is string => isString(pattern) && pattern.length > 0)
+    return value.urlAllowlist
 }
 
 export class Heatmaps implements Extension {

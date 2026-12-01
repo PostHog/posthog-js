@@ -400,6 +400,8 @@ describe('heatmaps', () => {
                 bothUrls,
             ],
             ['the allowlist is malformed', enforcedAllowlist('http://localhost/pricing'), bothUrls],
+            ['the allowlist has an empty pattern', enforcedAllowlist(['']), bothUrls],
+            ['the allowlist has a non-string pattern', enforcedAllowlist(['http://localhost/pricing', null]), bothUrls],
             [
                 'the allowlist is enforced',
                 enforcedAllowlist(['http://localhost/pricing']),
