@@ -192,7 +192,6 @@ class FeatureFlagsPoller {
   cohorts: Record<string, PropertyGroup>
   loadedSuccessfullyOnce: boolean
   propertyMatchingVersion?: number
-  // The project's timezone when the definitions name one this runtime knows.
   timeZone?: string
   timeout?: number
   host: FeatureFlagsPollerOptions['host']
@@ -1327,7 +1326,6 @@ class FeatureFlagsPoller {
             minimalFlagCalledEvents,
           }
           if (typeof responseJson.timezone === 'string') {
-            // Kept as the payload gives it, and left out without one; readers check it on load.
             flagData.timezone = responseJson.timezone
           }
           const configV2Flags = flags.filter((flag) => !isConfigVersion1(flag))
