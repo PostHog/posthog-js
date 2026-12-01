@@ -1,5 +1,14 @@
 # posthog-react-native
 
+## 4.88.3
+
+### Patch Changes
+
+- [#5914](https://github.com/PostHog/posthog-js/pull/5914) [`82658c3`](https://github.com/PostHog/posthog-js/commit/82658c3d5f82e6cb80f2a979f57d9cd8e1e34b59) Thanks [@ioannisj](https://github.com/ioannisj)! - Stop property, survey, action, and web experiment regex filters with nested repetition, such as `(a+)+`, from stalling event capture. Filters using these patterns no longer match, under both `regex` and `not_regex`, and log a warning.
+  (2026-12-01)
+- Updated dependencies [[`82658c3`](https://github.com/PostHog/posthog-js/commit/82658c3d5f82e6cb80f2a979f57d9cd8e1e34b59)]:
+  - @posthog/core@1.69.7
+
 ## 4.88.2
 
 ### Patch Changes
