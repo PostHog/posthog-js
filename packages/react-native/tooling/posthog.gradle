@@ -159,7 +159,7 @@ plugins.withId('com.android.application') {
                             // state is safe under the configuration cache, which serializes each
                             // action's captured state separately. Not a static: a Gradle daemon
                             // lives for hours, and a memo there would miss a CLI upgrade.
-                            def (cliKind, cliPackage) = PostHogCli.resolveCli(
+                            def (cliKind, _, cliCommand) = PostHogCli.resolveCli(
                                 rootDirFile, reactRoot, osCompatibility, posthogDotenvFilePath, System.getenv(), logger)
                             // hog takes --release-mode on every command, so only posthog-cli has a
                             // version floor. Symbol-set passes the flag to hog too, since the flag
@@ -167,12 +167,12 @@ plugins.withId('com.android.application') {
                             def posthogReleaseModeArgs = ["--release-mode", posthogReleaseMode]
                             if (cliKind != "hog") {
                                 posthogReleaseModeArgs = PostHogCli.releaseModeArgs(
-                                    [*osCompatibility, cliPackage], posthogReleaseMode, posthogReleaseModeExplicit, logger)
+                                    cliCommand, posthogReleaseMode, posthogReleaseModeExplicit, logger)
                             }
                             it.ext.posthogCliKind = cliKind
-                            it.ext.posthogCliPackage = cliPackage
+                            it.ext.posthogCliCommand = cliCommand
                             it.ext.posthogReleaseModeArgs = posthogReleaseModeArgs
-                            def args = [cliPackage]
+                            def args = [*cliCommand]
                             if (cliKind == "hog") {
                                 args.addAll(["error-tracking", "clone", packagerSourcemapOutput, sourcemapOutput])
                             } else {
@@ -196,15 +196,15 @@ plugins.withId('com.android.application') {
                                 // mode. Pin the resolved mode so a daemon that inherited the
                                 // variable cannot override what this build resolved.
                                 environment "POSTHOG_RELEASE_MODE", posthogReleaseMode
-                                commandLine(*osCompatibility, *args)
+                                commandLine(*args)
                             }
                         }
 
                         doLast {
                             def cliKind = it.ext.posthogCliKind
-                            def cliPackage = it.ext.posthogCliPackage
+                            def cliCommand = it.ext.posthogCliCommand
                             def posthogReleaseModeArgs = it.ext.posthogReleaseModeArgs
-                            def args = [cliPackage]
+                            def args = [*cliCommand]
                             if (cliKind == "hog") {
                                 args.addAll(["error-tracking", "upload", sourcemapOutput.getParent(), "--kind", "hermes"])
                             } else {
@@ -224,7 +224,7 @@ plugins.withId('com.android.application') {
                                     environment name, value
                                 }
                                 environment "POSTHOG_RELEASE_MODE", posthogReleaseMode
-                                commandLine(*osCompatibility, *args)
+                                commandLine(*args)
                             }
                         }
 
@@ -292,14 +292,15 @@ abstract class PostHogCli {
 
     /**
      * Picks the CLI for the upload: hog when installed, and posthog-cli with its old commands
-     * otherwise. Logs the warnings that go with the choice. Returns [kind, path].
+     * otherwise. Logs the warnings that go with the choice. Returns [kind, path, command], where
+     * the command starts the CLI and the upload arguments follow it.
      */
     static List resolveCli(File rootDir, reactRoot, List osCompatibility, String dotenvFilePath, Map<String, String> env, def logger) {
         def hogPath = resolveHogPath(rootDir, reactRoot)
         if (hogPath != null) {
             logger.info("using hog: `${hogPath}`")
             hogWarnings(dotenvFilePath, env).each { logger.warn(it) }
-            return ["hog", hogPath]
+            return ["hog", hogPath, launchCommand(hogPath, osCompatibility)]
         }
 
         def cliPackage = resolveCliPackagePath(rootDir, reactRoot)
@@ -313,7 +314,19 @@ abstract class PostHogCli {
             deprecation += " In GitHub Actions, install hog with the PostHog/setup-hog action, and the job can upload with its OIDC token instead of a personal API key."
         }
         logger.warn(deprecation)
-        return ["posthog-cli", cliPackage]
+        return ["posthog-cli", cliPackage, [*osCompatibility, cliPackage]]
+    }
+
+    /**
+     * The command that starts hog at the path. osCompatibility runs a script through node on
+     * Windows, which suits the hog.cjs launcher from npm but not the native hog the PowerShell
+     * installer puts on the PATH, so cmd starts that one directly.
+     */
+    static List launchCommand(String hogPath, List osCompatibility) {
+        if (osCompatibility.isEmpty() || hogPath.endsWith(".cjs") || hogPath.endsWith(".js")) {
+            return [*osCompatibility, hogPath]
+        }
+        return [*osCompatibility.findAll { it != "node" }, hogPath]
     }
 
     /**
@@ -335,12 +348,13 @@ abstract class PostHogCli {
 
     /** The warnings for a hog upload: each posthog-cli variable it carries over, then the OIDC hint. */
     static List<String> hogWarnings(String dotenvFilePath, Map<String, String> env) {
-        def warnings = carriedOverEnvVars(dotenvFilePath, env).collect { legacy, hog ->
+        def hogEnv = hogEnvironment(dotenvFilePath, env)
+        def warnings = hogEnv.carriedOver.collect { legacy, hog ->
             "[PostHog] ${legacy} is a posthog-cli variable. hog reads it as ${hog} for you, but a future major release will stop reading it. Rename it to ${hog}. Migration guide: ${MIGRATION_GUIDE}".toString()
         }
 
         def ciName = oidcCiName(env)
-        def apiKey = env["HOG_PERSONAL_API_KEY"] ?: cliEnvironment("hog", dotenvFilePath, env)["HOG_PERSONAL_API_KEY"]
+        def apiKey = env["HOG_PERSONAL_API_KEY"] ?: hogEnv.variables["HOG_PERSONAL_API_KEY"]
         if (ciName != null && apiKey) {
             warnings << "[PostHog] This build runs in ${ciName}, which can upload with the job's OIDC token instead of a personal API key. Run `hog ci setup --scope error_tracking:write` once in the repository, then remove the key. Migration guide: ${MIGRATION_GUIDE}".toString()
         }
@@ -409,33 +423,83 @@ abstract class PostHogCli {
             }
             return result
         }
-        if (dotenvFilePath != null) {
-            result["HOG_DOTENV_FILE"] = dotenvFilePath
-        }
-        carriedOverEnvVars(dotenvFilePath, env).each { legacy, hog ->
-            result[hog] = env[legacy]
-        }
-        return result
+        return hogEnvironment(dotenvFilePath, env).variables
     }
 
     /**
-     * The [posthog-cli name, hog name] pairs hog gets from posthog-cli variables: the first set
-     * one for each hog variable that neither the build environment nor posthog.dotenvFile sets.
+     * What hog gets on top of the build's environment: `variables` to set, and `carriedOver`, the
+     * [posthog-cli source, hog name] pairs among them. Environment variables come first, then a
+     * dotenv file written for posthog-cli.
      */
-    static List<List<String>> carriedOverEnvVars(String dotenvFilePath, Map<String, String> env) {
-        Set<String> taken = new HashSet<String>()
+    static Map hogEnvironment(String dotenvFilePath, Map<String, String> env) {
+        Map<String, String> variables = [:]
+        List<List<String>> carriedOver = []
         if (dotenvFilePath != null) {
-            taken << "HOG_DOTENV_FILE"
+            variables["HOG_DOTENV_FILE"] = dotenvFilePath
         }
-        def carried = []
+        def unset = { String hog -> !env[hog] && !variables[hog] }
+
         LEGACY_ENV_VARS.each { pair ->
             def (legacy, hog) = pair
-            if (!env[hog] && !taken.contains(hog) && env[legacy]) {
-                carried << pair
-                taken << hog
+            if (unset(hog) && env[legacy]) {
+                variables[hog] = env[legacy]
+                carriedOver << [legacy, hog]
             }
         }
-        return carried
+
+        // hog reads only HOG_ names from a dotenv file too, and stops at a file without
+        // HOG_PERSONAL_API_KEY. A file written for posthog-cli fills the HOG_ variables the
+        // environment leaves unset instead, so the environment still wins, as it does for
+        // posthog-cli. The whole file moves, because hog only takes a key from the environment with
+        // its project.
+        def dotenvFile = variables["HOG_DOTENV_FILE"] ?: env["HOG_DOTENV_FILE"]
+        def fileValues = readDotenv(dotenvFile)
+        if (!fileValues.isEmpty() && !fileValues["HOG_PERSONAL_API_KEY"]) {
+            LEGACY_ENV_VARS.each { pair ->
+                def (legacy, hog) = pair
+                if (hog == "HOG_DOTENV_FILE" || !unset(hog)) {
+                    return
+                }
+                if (fileValues[hog]) {
+                    variables[hog] = fileValues[hog]
+                } else if (fileValues[legacy]) {
+                    variables[hog] = fileValues[legacy]
+                    carriedOver << ["${legacy} in ${dotenvFile}".toString(), hog]
+                }
+            }
+        }
+        return [variables: variables, carriedOver: carriedOver]
+    }
+
+    /**
+     * The values in a dotenv file, read the way hog reads it: trimmed KEY=VALUE lines, `#`
+     * comments, one pair of matching quotes stripped, and the last line for a name wins. Empty
+     * when the file is missing or unreadable, since hog then reports it itself.
+     */
+    static Map<String, String> readDotenv(String path) {
+        Map<String, String> values = [:]
+        def file = path ? new File(path) : null
+        if (file == null || !file.isFile()) {
+            return values
+        }
+
+        try {
+            file.text.split(/\r?\n/).each { raw ->
+                def line = raw.trim()
+                def separator = line.indexOf("=")
+                if (!line || line.startsWith("#") || separator <= 0) {
+                    return
+                }
+                def value = line.substring(separator + 1).trim()
+                if (value.length() >= 2 && (value[0] == '"' || value[0] == "'") && value[-1] == value[0]) {
+                    value = value.substring(1, value.length() - 1)
+                }
+                values[line.substring(0, separator).trim()] = value
+            }
+        } catch (IOException ignored) {
+            return [:]
+        }
+        return values
     }
 
     static String resolveCliPackagePath(File rootDir, reactRoot) {

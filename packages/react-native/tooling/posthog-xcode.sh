@@ -229,28 +229,92 @@ else
   POSTHOG_CLI_KIND="posthog-cli"
 fi
 
+# Prints the value a dotenv file gives a name, read the way hog reads the file: trimmed KEY=VALUE
+# lines, `#` comments, one pair of matching quotes stripped, and the last line for a name wins.
+# Fails when the file gives the name no value.
+posthog_dotenv_value() {
+  local file="$1"
+  local name="$2"
+  local line
+  local key
+  local value
+  local found=""
+
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    case "$line" in
+      ""|"#"*) continue ;;
+      *=*) ;;
+      *) continue ;;
+    esac
+    key="${line%%=*}"
+    key="${key%"${key##*[![:space:]]}"}"
+    [ "$key" = "$name" ] || continue
+    value="${line#*=}"
+    value="${value#"${value%%[![:space:]]*}"}"
+    if [ "${#value}" -ge 2 ]; then
+      case "$value" in
+        \"*\"|\'*\') value="${value:1:${#value}-2}" ;;
+      esac
+    fi
+    found="$value"
+  done < "$file"
+
+  [ -n "$found" ] || return 1
+  printf '%s' "$found"
+}
+
+POSTHOG_LEGACY_ENV_PAIRS=(
+  POSTHOG_CLI_API_KEY:HOG_PERSONAL_API_KEY
+  POSTHOG_CLI_TOKEN:HOG_PERSONAL_API_KEY
+  POSTHOG_CLI_PROJECT_ID:HOG_PROJECT_ID
+  POSTHOG_CLI_ENV_ID:HOG_PROJECT_ID
+  POSTHOG_CLI_HOST:HOG_HOST
+  POSTHOG_CLI_DOTENV_FILE:HOG_DOTENV_FILE
+  POSTHOG_CLI_DRY_RUN:HOG_DRY_RUN
+  POSTHOG_CLIENT_RATE_LIMIT:HOG_RATE_LIMIT
+  POSTHOG_CLI_SOURCEMAP_UPLOAD_CONCURRENCY:HOG_UPLOAD_CONCURRENCY
+  POSTHOG_HOME:HOG_HOME
+)
+
+posthog_legacy_variable_warning() {
+  echo "warning: [PostHog] $1 is a posthog-cli variable. hog reads it as $2 for you, but a future major release will stop reading it. Rename it to $2. Migration guide: $POSTHOG_MIGRATION_GUIDE"
+}
+
 if [ "$POSTHOG_CLI_KIND" = "hog" ]; then
   # hog reads only HOG_ variables. Carry over the posthog-cli ones a build already sets without
   # overriding a HOG_ one, and name the rename. Tracing is off so the build log never shows a key.
   set +x
-  for posthog_env_pair in \
-    POSTHOG_CLI_API_KEY:HOG_PERSONAL_API_KEY \
-    POSTHOG_CLI_TOKEN:HOG_PERSONAL_API_KEY \
-    POSTHOG_CLI_PROJECT_ID:HOG_PROJECT_ID \
-    POSTHOG_CLI_ENV_ID:HOG_PROJECT_ID \
-    POSTHOG_CLI_HOST:HOG_HOST \
-    POSTHOG_CLI_DOTENV_FILE:HOG_DOTENV_FILE \
-    POSTHOG_CLI_DRY_RUN:HOG_DRY_RUN \
-    POSTHOG_CLIENT_RATE_LIMIT:HOG_RATE_LIMIT \
-    POSTHOG_CLI_SOURCEMAP_UPLOAD_CONCURRENCY:HOG_UPLOAD_CONCURRENCY \
-    POSTHOG_HOME:HOG_HOME; do
+  for posthog_env_pair in "${POSTHOG_LEGACY_ENV_PAIRS[@]}"; do
     posthog_legacy_name=${posthog_env_pair%%:*}
     posthog_hog_name=${posthog_env_pair#*:}
     if [ -z "${!posthog_hog_name:-}" ] && [ -n "${!posthog_legacy_name:-}" ]; then
       export "$posthog_hog_name=${!posthog_legacy_name}"
-      echo "warning: [PostHog] $posthog_legacy_name is a posthog-cli variable. hog reads it as $posthog_hog_name for you, but a future major release will stop reading it. Rename it to $posthog_hog_name. Migration guide: $POSTHOG_MIGRATION_GUIDE"
+      posthog_legacy_variable_warning "$posthog_legacy_name" "$posthog_hog_name"
     fi
   done
+
+  # hog reads only HOG_ names from a dotenv file too, and stops at a file without
+  # HOG_PERSONAL_API_KEY. A file written for posthog-cli fills the HOG_ variables the environment
+  # leaves unset instead, so the environment still wins, as it does for posthog-cli. The whole file
+  # moves to the environment, because hog only takes a key from the environment with its project.
+  if [ -n "${HOG_DOTENV_FILE:-}" ] && [ -f "$HOG_DOTENV_FILE" ] && ! posthog_dotenv_value "$HOG_DOTENV_FILE" HOG_PERSONAL_API_KEY >/dev/null; then
+    for posthog_env_pair in "${POSTHOG_LEGACY_ENV_PAIRS[@]}"; do
+      posthog_legacy_name=${posthog_env_pair%%:*}
+      posthog_hog_name=${posthog_env_pair#*:}
+      if [ "$posthog_hog_name" = "HOG_DOTENV_FILE" ] || [ -n "${!posthog_hog_name:-}" ]; then
+        continue
+      fi
+      if posthog_file_value=$(posthog_dotenv_value "$HOG_DOTENV_FILE" "$posthog_hog_name"); then
+        export "$posthog_hog_name=$posthog_file_value"
+      elif posthog_file_value=$(posthog_dotenv_value "$HOG_DOTENV_FILE" "$posthog_legacy_name"); then
+        export "$posthog_hog_name=$posthog_file_value"
+        posthog_legacy_variable_warning "$posthog_legacy_name in $HOG_DOTENV_FILE" "$posthog_hog_name"
+      fi
+    done
+    posthog_file_value=""
+  fi
 
   if [ -n "$POSTHOG_OIDC_CI_NAME" ] && [ -n "${HOG_PERSONAL_API_KEY:-}" ]; then
     echo "warning: [PostHog] This build runs in $POSTHOG_OIDC_CI_NAME, which can upload with the job's OIDC token instead of a personal API key. Run \`hog ci setup --scope error_tracking:write\` once in the repository, then remove the key. Migration guide: $POSTHOG_MIGRATION_GUIDE"

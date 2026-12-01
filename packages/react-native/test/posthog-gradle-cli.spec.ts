@@ -72,9 +72,17 @@ function buildHarness(directory: string): string {
       'class Log { List warnings = []; void info(String message) {}; void warn(String message) { warnings << message } }',
       cliClass,
       'def log = new Log()',
+      // Arguments: the project, `windows` for the prefix posthog.gradle uses there, and a dotenv path.
+      'def osCompatibility = []',
+      'if (args[1] == "windows") {',
+      '  osCompatibility = ["cmd", "/c", "node"]',
+      '}',
+      'def dotenvFilePath = args[2] ?: null',
       'try {',
-      '  def (kind, cliPath) = PostHogCli.resolveCli(new File(args[0]), args[0], [], null, System.getenv(), log)',
+      '  def (kind, cliPath, command) = PostHogCli.resolveCli(new File(args[0]), args[0], osCompatibility, dotenvFilePath, System.getenv(), log)',
       '  println "kind=${kind}"',
+      '  println "command=${command.join(" ")}"',
+      '  PostHogCli.cliEnvironment(kind, dotenvFilePath, System.getenv()).each { name, value -> println "env=${name}=${value}" }',
       '  log.warnings.each { println "warning=${it}" }',
       '} catch (RuntimeException error) {',
       '  println "error=${error.message}"',
@@ -101,27 +109,81 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
     fs.rmSync(directory, { recursive: true, force: true })
   })
 
-  // Installs the given stubs in a fresh project's node_modules/.bin and resolves the CLI for it,
-  // with the given variables as the build's environment.
-  function resolveCli(stubs: { hog?: string; posthogCli?: string }, env: Record<string, string> = {}): string[] {
+  type Stubs = {
+    // In the project's node_modules/.bin.
+    hog?: string
+    posthogCli?: string
+    // The launcher the hog npm package ships, in the project's node_modules.
+    hogPackage?: boolean
+    // On PATH, as Homebrew or the install scripts put hog.
+    hogOnPath?: string
+  }
+
+  type Options = { windows?: boolean; dotenv?: string }
+
+  type Resolution = {
+    // The chosen CLI, then the warnings or the error.
+    lines: string[]
+    // The command that starts the CLI, with the project path written as <project>.
+    command?: string
+    // The variables the upload adds to the CLI's environment.
+    cliEnv: Record<string, string>
+    dotenvPath: string
+  }
+
+  // Installs the given stubs in a fresh project and resolves the CLI for it, with the given
+  // variables as the build's environment.
+  function resolveCli(stubs: Stubs, env: Record<string, string> = {}, options: Options = {}): Resolution {
     const project = fs.mkdtempSync(path.join(directory, 'project-'))
     const bin = path.join(project, 'node_modules', '.bin')
+    const pathBin = path.join(project, 'path-bin')
     fs.mkdirSync(bin, { recursive: true })
+    fs.mkdirSync(pathBin)
     if (stubs.hog !== undefined) {
       fs.writeFileSync(path.join(bin, 'hog'), stubs.hog, { mode: 0o755 })
     }
     if (stubs.posthogCli !== undefined) {
       fs.writeFileSync(path.join(bin, 'posthog-cli'), stubs.posthogCli, { mode: 0o755 })
     }
+    if (stubs.hogPackage) {
+      fs.mkdirSync(path.join(project, 'node_modules', 'hog', 'bin'), { recursive: true })
+      fs.writeFileSync(path.join(project, 'node_modules', 'hog', 'bin', 'hog.cjs'), '')
+    }
+    if (stubs.hogOnPath !== undefined) {
+      fs.writeFileSync(path.join(pathBin, 'hog'), stubs.hogOnPath, { mode: 0o755 })
+    }
+    const dotenvPath = path.join(project, '.env.posthog')
+    if (options.dotenv !== undefined) {
+      fs.writeFileSync(dotenvPath, options.dotenv)
+    }
 
-    const result = spawnSync(java!, ['-cp', groovyJar!, 'groovy.ui.GroovyMain', harness, project], {
+    const harnessArgs = [project, options.windows ? 'windows' : 'unix', options.dotenv !== undefined ? dotenvPath : '']
+    const result = spawnSync(java!, ['-cp', groovyJar!, 'groovy.ui.GroovyMain', harness, ...harnessArgs], {
       // A clean environment: pnpm's NODE_PATH and npm_config_* variables would let node and npm
       // find the workspace's own CLIs, and a runner's CI variables would change the warnings.
-      env: { HOME: os.homedir(), PATH: ISOLATED_PATH, ...env },
+      env: { HOME: os.homedir(), PATH: [pathBin, ISOLATED_PATH].join(path.delimiter), ...env },
       encoding: 'utf8',
     })
 
-    return result.stdout.trim().split('\n')
+    const output = result.stdout.trim().split('\n')
+    const cliEnv = Object.fromEntries(
+      output
+        .filter((line) => line.startsWith('env='))
+        .map((line) => {
+          const [name, ...value] = line.slice('env='.length).split('=')
+          return [name, value.join('=')]
+        })
+    )
+    return {
+      lines: output.filter((line) => !line.startsWith('command=') && !line.startsWith('env=')),
+      command: output
+        .find((line) => line.startsWith('command='))
+        ?.slice('command='.length)
+        .split(project)
+        .join('<project>'),
+      cliEnv,
+      dotenvPath,
+    }
   }
 
   const HOG = versionStub('1.0.0')
@@ -135,13 +197,13 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
     `warning=[PostHog] This build runs in ${ciName}, which can upload with the job's OIDC token instead of a personal API key. Run \`hog ci setup --scope error_tracking:write\` once in the repository, then remove the key. Migration guide: ${MIGRATION_GUIDE}`
 
   it('runs hog when it is installed', () => {
-    const lines = resolveCli({ hog: HOG, posthogCli: POSTHOG_CLI })
+    const { lines } = resolveCli({ hog: HOG, posthogCli: POSTHOG_CLI })
 
     expect(lines).toEqual(['kind=hog'])
   })
 
   it('warns once for each posthog-cli variable hog reads, naming the rename', () => {
-    const lines = resolveCli(
+    const { lines } = resolveCli(
       { hog: HOG },
       { POSTHOG_CLI_HOST: 'https://eu.posthog.com', POSTHOG_CLI_PROJECT_ID: '1', POSTHOG_CLI_ENV_ID: '2' }
     )
@@ -154,7 +216,7 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
   })
 
   it('does not warn about a posthog-cli variable when its hog one is set', () => {
-    const lines = resolveCli(
+    const { lines } = resolveCli(
       { hog: HOG },
       { POSTHOG_CLI_HOST: 'https://eu.posthog.com', HOG_HOST: 'https://eu.posthog.com' }
     )
@@ -167,13 +229,13 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
     ['GitHub Actions', { GITHUB_ACTIONS: 'true' }],
     ['GitLab.com', { GITLAB_CI: 'true', CI_SERVER_URL: 'https://gitlab.com' }],
   ])('suggests OIDC when hog runs with a personal API key in %s', (ciName, ciEnv) => {
-    const lines = resolveCli({ hog: HOG }, { ...ciEnv, HOG_PERSONAL_API_KEY: 'phx_key' })
+    const { lines } = resolveCli({ hog: HOG }, { ...ciEnv, HOG_PERSONAL_API_KEY: 'phx_key' })
 
     expect(lines).toEqual(['kind=hog', oidcHint(ciName)])
   })
 
   it('suggests OIDC for a posthog-cli key handed to hog', () => {
-    const lines = resolveCli({ hog: HOG }, { GITHUB_ACTIONS: 'true', POSTHOG_CLI_API_KEY: 'phx_key' })
+    const { lines } = resolveCli({ hog: HOG }, { GITHUB_ACTIONS: 'true', POSTHOG_CLI_API_KEY: 'phx_key' })
 
     expect(lines).toContain(oidcHint('GitHub Actions'))
   })
@@ -187,19 +249,19 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
     ],
     ['with GITHUB_ACTIONS set to something other than true', { GITHUB_ACTIONS: '1', HOG_PERSONAL_API_KEY: 'phx_key' }],
   ])('does not suggest OIDC %s', (_case, env) => {
-    const lines = resolveCli({ hog: HOG }, env)
+    const { lines } = resolveCli({ hog: HOG }, env)
 
     expect(lines).toEqual(['kind=hog'])
   })
 
   it('keeps using posthog-cli when hog is not installed, and says posthog-cli is deprecated', () => {
-    const lines = resolveCli({ posthogCli: POSTHOG_CLI })
+    const { lines } = resolveCli({ posthogCli: POSTHOG_CLI })
 
     expect(lines).toEqual(['kind=posthog-cli', DEPRECATION])
   })
 
   it('points a GitHub Actions build that falls back to posthog-cli at setup-hog', () => {
-    const lines = resolveCli({ posthogCli: POSTHOG_CLI }, { GITHUB_ACTIONS: 'true' })
+    const { lines } = resolveCli({ posthogCli: POSTHOG_CLI }, { GITHUB_ACTIONS: 'true' })
 
     expect(lines).toEqual(['kind=posthog-cli', `${DEPRECATION} ${SETUP_HOG}`])
   })
@@ -208,13 +270,63 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
     ['Depot CI', { DEPOT_JOB_URL: 'https://depot.dev/orgs/example/jobs/1', GITHUB_ACTIONS: 'true' }],
     ['GitLab.com', { GITLAB_CI: 'true', CI_SERVER_URL: 'https://gitlab.com' }],
   ])('does not point a %s build at setup-hog', (_ciName, ciEnv) => {
-    const lines = resolveCli({ posthogCli: POSTHOG_CLI }, ciEnv)
+    const { lines } = resolveCli({ posthogCli: POSTHOG_CLI }, ciEnv)
 
     expect(lines).toEqual(['kind=posthog-cli', DEPRECATION])
   })
 
+  it('hands hog the credentials in a dotenv file written for posthog-cli', () => {
+    const { lines, cliEnv, dotenvPath } = resolveCli(
+      { hog: HOG },
+      {},
+      { dotenv: '# posthog-cli\nPOSTHOG_CLI_API_KEY="phx_file_key"\nPOSTHOG_CLI_PROJECT_ID=7\n' }
+    )
+
+    expect(cliEnv).toEqual({ HOG_DOTENV_FILE: dotenvPath, HOG_PERSONAL_API_KEY: 'phx_file_key', HOG_PROJECT_ID: '7' })
+    expect(lines).toEqual([
+      'kind=hog',
+      `warning=[PostHog] POSTHOG_CLI_API_KEY in ${dotenvPath} is a posthog-cli variable. hog reads it as HOG_PERSONAL_API_KEY for you, but a future major release will stop reading it. Rename it to HOG_PERSONAL_API_KEY. Migration guide: ${MIGRATION_GUIDE}`,
+      `warning=[PostHog] POSTHOG_CLI_PROJECT_ID in ${dotenvPath} is a posthog-cli variable. hog reads it as HOG_PROJECT_ID for you, but a future major release will stop reading it. Rename it to HOG_PROJECT_ID. Migration guide: ${MIGRATION_GUIDE}`,
+    ])
+  })
+
+  it('lets the environment win over a dotenv file written for posthog-cli', () => {
+    const { cliEnv } = resolveCli(
+      { hog: HOG },
+      { HOG_PERSONAL_API_KEY: 'phx_env_key' },
+      { dotenv: 'POSTHOG_CLI_API_KEY=phx_file_key\nPOSTHOG_CLI_PROJECT_ID=7\n' }
+    )
+
+    expect(cliEnv).not.toHaveProperty('HOG_PERSONAL_API_KEY')
+    expect(cliEnv.HOG_PROJECT_ID).toBe('7')
+  })
+
+  it('leaves a dotenv file with HOG_PERSONAL_API_KEY for hog to read', () => {
+    const { lines, cliEnv, dotenvPath } = resolveCli(
+      { hog: HOG },
+      {},
+      { dotenv: 'HOG_PERSONAL_API_KEY=phx_hog_key\nHOG_PROJECT_ID=1\nPOSTHOG_CLI_API_KEY=phx_old_key\n' }
+    )
+
+    expect(cliEnv).toEqual({ HOG_DOTENV_FILE: dotenvPath })
+    expect(lines).toEqual(['kind=hog'])
+  })
+
+  it('starts a hog on PATH directly on Windows rather than through node', () => {
+    const { lines, command } = resolveCli({ hogOnPath: HOG }, {}, { windows: true })
+
+    expect(lines).toEqual(['kind=hog'])
+    expect(command).toBe('cmd /c hog')
+  })
+
+  it('starts the hog.cjs launcher through node on Windows', () => {
+    const { command } = resolveCli({ hogPackage: true }, {}, { windows: true })
+
+    expect(command).toBe('cmd /c node <project>/node_modules/hog/bin/hog.cjs')
+  })
+
   it('names hog when neither CLI is installed', () => {
-    const lines = resolveCli({})
+    const { lines } = resolveCli({})
 
     expect(lines).toHaveLength(1)
     expect(lines[0]).toMatch(/^error=hog not found\./)

@@ -1244,7 +1244,9 @@ type PostHogPluginProps = {
    * Path to a dotenv file with CLI credentials (API key, project id, optional
    * host), relative to the project root — or absolute. hog reads the `HOG_*`
    * names (`HOG_PERSONAL_API_KEY`, `HOG_PROJECT_ID`, `HOG_HOST`) and posthog-cli
-   * the `POSTHOG_CLI_*` ones, so a file shared by both lists both.
+   * the `POSTHOG_CLI_*` ones. When the file has no `HOG_PERSONAL_API_KEY`, the
+   * Hermes upload hands its `POSTHOG_CLI_*` values to hog, with a warning to
+   * rename them.
    *
    * The path reaches every upload hook: on iOS as the POSTHOG_CLI_DOTENV_FILE
    * and HOG_DOTENV_FILE build settings (Xcode exports them to the bundle and

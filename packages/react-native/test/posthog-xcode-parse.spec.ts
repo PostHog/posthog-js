@@ -17,12 +17,37 @@ import { POSTHOG_RELEASE_MODES, buildDsymUploadShellScript } from '../src/toolin
 
 const SCRIPT_PATH = path.resolve(__dirname, '..', 'tooling', 'posthog-xcode.sh')
 
-// The wrapper prefers hog wherever it finds one, so the runs below leave out any hog or posthog-cli
-// installed on the machine running the tests, and add their own stubs when a test needs one.
-const PATH_WITHOUT_CLIS = (process.env.PATH ?? '')
-  .split(path.delimiter)
-  .filter((directory) => !['hog', 'posthog-cli'].some((name) => fs.existsSync(path.join(directory, name))))
-  .join(path.delimiter)
+// The wrapper prefers hog wherever it finds one, and looks in fixed install directories such as
+// /opt/homebrew/bin and in npm's global and local installs as well as on PATH. So the runs below
+// use a copy of the wrapper that keeps PATH as given, put an npm that finds nothing first, and
+// leave out any PATH directory with a hog or posthog-cli. A test adds its own stubs when it needs one.
+const ISOLATION_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'posthog-xcode-isolated-'))
+const ISOLATED_SCRIPT_PATH = path.join(ISOLATION_DIR, 'posthog-xcode.sh')
+const ISOLATED_BIN = path.join(ISOLATION_DIR, 'bin')
+
+const writeIsolatedScript = (): void => {
+  const contents = fs.readFileSync(SCRIPT_PATH, 'utf8')
+  const pathLine = /^export PATH="[^"\n]*:\$PATH"$/m
+  if (!pathLine.test(contents)) {
+    throw new Error(`Could not find the PATH line in ${SCRIPT_PATH}`)
+  }
+
+  fs.writeFileSync(ISOLATED_SCRIPT_PATH, contents.replace(pathLine, 'export PATH="$PATH"'), { mode: 0o755 })
+  fs.mkdirSync(ISOLATED_BIN)
+  fs.writeFileSync(path.join(ISOLATED_BIN, 'npm'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+}
+writeIsolatedScript()
+
+afterAll(() => {
+  fs.rmSync(ISOLATION_DIR, { recursive: true, force: true })
+})
+
+const PATH_WITHOUT_CLIS = [
+  ISOLATED_BIN,
+  ...(process.env.PATH ?? '')
+    .split(path.delimiter)
+    .filter((directory) => !['hog', 'posthog-cli'].some((name) => fs.existsSync(path.join(directory, name)))),
+].join(path.delimiter)
 
 // The runner's own CI and CLI variables would change which warnings the wrapper prints, for
 // example GITHUB_ACTIONS on a GitHub Actions runner, so the CLI runs below start without them.
@@ -176,7 +201,7 @@ describe('posthog-xcode.sh bundle command composition', () => {
         TRACE_PATH: tracePath,
       }
 
-      execFileSync(SCRIPT_PATH, ['/bin/sh', wrapperPath, reactNativePath], {
+      execFileSync(ISOLATED_SCRIPT_PATH, ['/bin/sh', wrapperPath, reactNativePath], {
         cwd: iosDir,
         env,
         stdio: 'pipe',
@@ -189,7 +214,7 @@ describe('posthog-xcode.sh bundle command composition', () => {
       // PostHog, posthog-xcode.sh is therefore invoked without the original RN
       // argument and must execute the standard script itself.
       fs.writeFileSync(tracePath, '')
-      execFileSync(SCRIPT_PATH, [], { cwd: iosDir, env, stdio: 'pipe' })
+      execFileSync(ISOLATED_SCRIPT_PATH, [], { cwd: iosDir, env, stdio: 'pipe' })
       expect(fs.readFileSync(tracePath, 'utf8').trim()).toBe('react-native')
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true })
@@ -334,7 +359,7 @@ describe('posthog-xcode.sh release version resolution', () => {
         { mode: 0o755 }
       )
 
-      execFileSync(SCRIPT_PATH, [reactNativePath], {
+      execFileSync(ISOLATED_SCRIPT_PATH, [reactNativePath], {
         cwd: iosDir,
         env: {
           ...process.env,
@@ -464,8 +489,10 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
     infoPlist?: Record<string, string>,
     // null leaves posthog-cli uninstalled.
     cli: string | null = CLI_NEW_ENOUGH,
-    hog?: string
-  ): { status: number; invocations: string[]; output: string } => {
+    hog?: string,
+    // Written to a file that HOG_DOTENV_FILE names, as the Expo plugin's dotenvFile prop does.
+    dotenv?: string
+  ): { status: number; invocations: string[]; output: string; dotenvPath: string } => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'posthog-xcode-release-mode-'))
     try {
       const derivedDir = path.join(tempDir, 'derived')
@@ -486,6 +513,12 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
       }
       if (hog !== undefined) {
         fs.writeFileSync(path.join(hogDir, 'hog'), hog, { mode: 0o755 })
+      }
+      const dotenvPath = path.join(tempDir, '.env.posthog')
+      const dotenvEnv: Record<string, string> = {}
+      if (dotenv !== undefined) {
+        fs.writeFileSync(dotenvPath, dotenv)
+        dotenvEnv.HOG_DOTENV_FILE = dotenvPath
       }
       fs.writeFileSync(reactNativePath, '#!/bin/sh\nexit 0\n', { mode: 0o755 })
 
@@ -518,7 +551,7 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
         plistEnv.INFOPLIST_FILE = 'App/Info.plist'
       }
 
-      const result = spawnSync(SCRIPT_PATH, [...args, '/bin/sh', reactNativePath], {
+      const result = spawnSync(ISOLATED_SCRIPT_PATH, [...args, '/bin/sh', reactNativePath], {
         cwd: iosDir,
         env: {
           ...ENV_WITHOUT_CI_OR_CLI_VARIABLES,
@@ -532,6 +565,7 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
           HOME: homeDir,
           NODE_BINARY: process.execPath,
           ...plistEnv,
+          ...dotenvEnv,
           ...extraEnv,
         },
         encoding: 'utf8',
@@ -540,15 +574,19 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
       const invocations = fs.existsSync(cliTracePath)
         ? fs.readFileSync(cliTracePath, 'utf8').trim().split('\n').filter(Boolean)
         : []
-      return { status: result.status ?? -1, invocations, output: `${result.stdout}${result.stderr}` }
+      return { status: result.status ?? -1, invocations, output: `${result.stdout}${result.stderr}`, dotenvPath }
     } finally {
       fs.rmSync(tempDir, { recursive: true, force: true })
     }
   }
 
-  // Records every call with the key hog would read, so a test can tell a hog call from a
-  // posthog-cli one and check what reached hog's environment.
-  const HOG = ['#!/bin/sh', 'echo "hog $@ key=$HOG_PERSONAL_API_KEY" >> "$CLI_TRACE_PATH"', ''].join('\n')
+  // Records every call with the project and key hog would read, so a test can tell a hog call from
+  // a posthog-cli one and check what reached hog's environment.
+  const HOG = [
+    '#!/bin/sh',
+    'echo "hog $@ project=$HOG_PROJECT_ID key=$HOG_PERSONAL_API_KEY" >> "$CLI_TRACE_PATH"',
+    '',
+  ].join('\n')
 
   const MIGRATION_GUIDE = 'https://posthog.com/docs/cli/migrating'
   const DEPRECATION = `warning: [PostHog] posthog-cli is deprecated and replaced by hog, PostHog's new CLI. Install hog to keep uploading: ${MIGRATION_GUIDE}`
@@ -636,6 +674,52 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
     expect(output).not.toContain('is a posthog-cli variable')
   })
 
+  it('hands hog the credentials in a dotenv file written for posthog-cli, without printing them', () => {
+    const { status, invocations, output, dotenvPath } = runWrapper(
+      [],
+      {},
+      undefined,
+      null,
+      HOG,
+      '# posthog-cli\nPOSTHOG_CLI_API_KEY="phx_file_key"\nPOSTHOG_CLI_PROJECT_ID=7\n'
+    )
+
+    expect(status).toBe(0)
+    expect(invocations).toHaveLength(2)
+    expect(invocations.every((line) => line.endsWith('project=7 key=phx_file_key'))).toBe(true)
+    expect(output).not.toContain('phx_file_key')
+    expect(outputLines(output)).toContain(
+      `warning: [PostHog] POSTHOG_CLI_API_KEY in ${dotenvPath} is a posthog-cli variable. hog reads it as HOG_PERSONAL_API_KEY for you, but a future major release will stop reading it. Rename it to HOG_PERSONAL_API_KEY. Migration guide: ${MIGRATION_GUIDE}`
+    )
+  })
+
+  it('lets the environment win over a dotenv file written for posthog-cli', () => {
+    const { invocations } = runWrapper(
+      [],
+      { HOG_PERSONAL_API_KEY: 'phx_env_key' },
+      undefined,
+      null,
+      HOG,
+      'POSTHOG_CLI_API_KEY=phx_file_key\nPOSTHOG_CLI_PROJECT_ID=7\n'
+    )
+
+    expect(invocations.every((line) => line.endsWith('project=7 key=phx_env_key'))).toBe(true)
+  })
+
+  it('leaves a dotenv file with HOG_PERSONAL_API_KEY for hog to read', () => {
+    const { invocations, output } = runWrapper(
+      [],
+      {},
+      undefined,
+      null,
+      HOG,
+      'HOG_PERSONAL_API_KEY=phx_hog_key\nHOG_PROJECT_ID=1\nPOSTHOG_CLI_API_KEY=phx_old_key\nPOSTHOG_CLI_PROJECT_ID=2\n'
+    )
+
+    expect(invocations.every((line) => line.endsWith('project= key='))).toBe(true)
+    expect(output).not.toContain('is a posthog-cli variable')
+  })
+
   it.each(CI_ENVIRONMENTS)('suggests OIDC when hog runs with a personal API key in %s', (ciName, ciEnv) => {
     const { status, output } = runWrapper([], { ...ciEnv, HOG_PERSONAL_API_KEY: 'phx_key' }, undefined, null, HOG)
 
@@ -687,6 +771,21 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
 
     expect(outputLines(output)).toContain(DEPRECATION)
     expect(output).not.toContain(SETUP_HOG)
+  })
+
+  it('ignores a hog installed outside the test, such as a global npm install', () => {
+    const npmPrefix = fs.mkdtempSync(path.join(os.tmpdir(), 'posthog-xcode-npm-prefix-'))
+    try {
+      fs.mkdirSync(path.join(npmPrefix, 'bin'))
+      fs.writeFileSync(path.join(npmPrefix, 'bin', 'hog'), HOG, { mode: 0o755 })
+
+      const { status, invocations } = runWrapper([], { npm_config_prefix: npmPrefix }, undefined, CLI_NEW_ENOUGH)
+
+      expect(status).toBe(0)
+      expect(invocations[0]).toMatch(/^hermes clone/)
+    } finally {
+      fs.rmSync(npmPrefix, { recursive: true, force: true })
+    }
   })
 
   it('names hog when neither CLI is installed', () => {
