@@ -74,8 +74,8 @@ dependencies {
   // api: PosthogReactNativePlugin.addBeforeSend takes posthog-android types, so the app compiles against them.
   api("com.posthog:posthog-android") {
     version {
-      strictly "[4.2.2,4.3.0)"
-      prefer "4.2.2"
+      strictly "[4.2.3,4.3.0)"
+      prefer "4.2.3"
     }
   }
 
