@@ -1,5 +1,12 @@
 # posthog-react-native
 
+## 4.88.4
+
+### Patch Changes
+
+- [#5999](https://github.com/PostHog/posthog-js/pull/5999) [`00ecee6`](https://github.com/PostHog/posthog-js/commit/00ecee6a9958634bdd9902f4de2ff155156e5b2e) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Pass `projectToken` to `@posthog/react-native-plugin` next to the deprecated `apiKey`, which `@posthog/react-native-plugin` 3.0 no longer reads
+  (2026-12-01)
+
 ## 4.88.3
 
 ### Patch Changes
