@@ -2556,8 +2556,8 @@ export interface PostHogConfig {
     /**
      * Determines whether to capture heatmaps.
      * When set, this overrides the project setting. When unset, the project setting applies.
-     * When the project limits heatmap capture to a list of URLs, heatmaps skip URLs that don't match it once
-     * remote config has loaded, even when this is set to `true`.
+     * When the project limits heatmap capture to a list of URLs, heatmap data is only sent for matching URLs,
+     * even when this is set to `true`. Heatmap data is held until the project's setting is known.
      *
      * @see {HeatmapConfig}
      * @default undefined

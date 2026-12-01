@@ -8,9 +8,15 @@ import {
     getParentElement,
     shouldCaptureRageclick,
 } from '@posthog/browser-common/utils/autocapture-utils'
-import { DOM_EVENT_BEFOREUNLOAD, DOM_EVENT_VISIBILITYCHANGE, HEATMAPS_ENABLED_SERVER_SIDE } from './constants'
+import {
+    DOM_EVENT_BEFOREUNLOAD,
+    DOM_EVENT_VISIBILITYCHANGE,
+    HEATMAPS_ENABLED_SERVER_SIDE,
+    HEATMAPS_URL_ALLOWLIST,
+} from './constants'
 import {
     isArray,
+    isNull,
     isNumber,
     isNullish,
     isEmptyObject,
@@ -31,6 +37,17 @@ import { isUrlInHeatmapAllowlist } from './utils/heatmap-url-allowlist'
 
 const DEFAULT_FLUSH_INTERVAL = 5000
 export const MAX_BUFFERED_POINTS = 1000
+export const MAX_PERSISTED_URL_ALLOWLIST_LENGTH = 2000
+const PAGE_URL_PROPERTIES = [
+    '$current_url',
+    '$pathname',
+    '$referrer',
+    '$referring_domain',
+    '$session_entry_url',
+    '$session_entry_pathname',
+    '$session_entry_referrer',
+    '$session_entry_referring_domain',
+]
 
 const logger = /* @__PURE__ */ createLogger('[Heatmaps]')
 
@@ -73,17 +90,15 @@ function shouldPoll(document: Document | undefined): boolean {
     return document?.visibilityState === 'visible'
 }
 
-function parseEnforcedUrlAllowlist(value: RemoteConfig['heatmaps']): string[] | null {
-    if (
-        !isObject(value) ||
-        value.urlAllowlistEnforced !== true ||
-        value.captureMode !== 'url_allowlist' ||
-        !isArray(value.urlAllowlist) ||
-        !value.urlAllowlist.every((pattern) => isString(pattern) && pattern.length > 0)
-    ) {
+function isValidUrlAllowlist(value: unknown): value is string[] {
+    return isArray(value) && value.every((pattern) => isString(pattern) && pattern.length > 0)
+}
+
+function parseUrlAllowlist(value: RemoteConfig['heatmaps']): string[] | null {
+    if (!isObject(value) || value.urlAllowlistEnforced !== true || value.captureMode === 'all') {
         return null
     }
-    return value.urlAllowlist
+    return value.captureMode === 'url_allowlist' && isValidUrlAllowlist(value.urlAllowlist) ? value.urlAllowlist : []
 }
 
 export class Heatmaps implements Extension {
@@ -107,12 +122,15 @@ export class Heatmaps implements Extension {
     private _onMouseMoveHandler: ((e: Event) => void) | undefined
     private _flushHandler: (() => void) | undefined
     private _onVisibilityChange_handler: (() => void) | undefined
-    private _urlAllowlist: string[] | null = null
-    private _remoteConfigResolved = false
+    private _urlAllowlist: string[] | null | undefined
 
     constructor(instance: PostHog) {
         this.instance = instance
         this._enabledServerSide = !!this.instance.persistence?.props[HEATMAPS_ENABLED_SERVER_SIDE]
+        const persistedAllowlist = this.instance.persistence?.props[HEATMAPS_URL_ALLOWLIST]
+        if (isNull(persistedAllowlist) || isValidUrlAllowlist(persistedAllowlist)) {
+            this._urlAllowlist = persistedAllowlist
+        }
         this.rageclicks = new RageClick(instance.config.rageclick)
     }
 
@@ -160,25 +178,30 @@ export class Heatmaps implements Extension {
     }
 
     public onRemoteConfig(result: RemoteConfigResult) {
-        this._remoteConfigResolved = true
-
         if (!result.ok) {
-            // Failure behaves like a response without a heatmaps key.
             return
         }
 
         const response = result.config
         if (!('heatmaps' in response)) {
+            if (isUndefined(this._urlAllowlist)) {
+                this._setUrlAllowlist(null)
+            }
             return
         }
 
-        const urlAllowlist = parseEnforcedUrlAllowlist(response['heatmaps'])
-        const optIn = !!response['heatmaps'] && urlAllowlist?.length !== 0
+        const heatmaps = response['heatmaps']
+        const urlAllowlist = parseUrlAllowlist(heatmaps)
+        const optIn = !!heatmaps && urlAllowlist?.length !== 0
 
-        if (this.instance.persistence) {
-            this.instance.persistence.register({
-                [HEATMAPS_ENABLED_SERVER_SIDE]: optIn,
-            })
+        const persistence = this.instance.persistence
+        if (persistence) {
+            persistence.register({ [HEATMAPS_ENABLED_SERVER_SIDE]: optIn })
+            if (heatmaps && JSON.stringify(urlAllowlist).length <= MAX_PERSISTED_URL_ALLOWLIST_LENGTH) {
+                persistence.register({ [HEATMAPS_URL_ALLOWLIST]: urlAllowlist })
+            } else {
+                persistence.unregister(HEATMAPS_URL_ALLOWLIST)
+            }
         }
         // store this in-memory in case persistence is disabled
         this._enabledServerSide = optIn
@@ -213,19 +236,24 @@ export class Heatmaps implements Extension {
         if (!isObject(pointsByUrl)) {
             return undefined
         }
-        const urls = Object.keys(pointsByUrl)
-        const allowedUrls = urls.filter((url) => isUrlInHeatmapAllowlist(url, allowlist))
-        if (allowedUrls.length === 0) {
+        const allowedPoints: Record<string, unknown> = {}
+        let hasAllowedPoints = false
+        for (const url of Object.keys(pointsByUrl)) {
+            if (isUrlInHeatmapAllowlist(url, allowlist)) {
+                allowedPoints[url] = pointsByUrl[url]
+                hasAllowedPoints = true
+            }
+        }
+        if (!hasAllowedPoints) {
             return undefined
         }
-        if (allowedUrls.length === urls.length) {
-            return event
+        const properties: Properties = { ...event.properties, $heatmap_data: allowedPoints }
+        for (const key of PAGE_URL_PROPERTIES) {
+            delete properties[key]
         }
-        const allowedPoints: Record<string, unknown> = {}
-        for (const url of allowedUrls) {
-            allowedPoints[url] = pointsByUrl[url]
-        }
-        return { ...event, properties: { ...event.properties, $heatmap_data: allowedPoints } }
+        const filtered: CaptureResult = { ...event, properties }
+        delete filtered.$set_once
+        return filtered
     }
 
     private _heatmapUrlFor(href: string | undefined): string | undefined {
@@ -283,7 +311,7 @@ export class Heatmaps implements Extension {
         }
 
         this._flushInterval = shouldPoll(document)
-            ? setInterval(this._flushIfAllowed.bind(this), this.flushIntervalMilliseconds)
+            ? setInterval(this._flush.bind(this), this.flushIntervalMilliseconds)
             : null
     }
 
@@ -426,7 +454,7 @@ export class Heatmaps implements Extension {
         this._buffer[url].push(properties)
 
         if (this._bufferedPointCount() >= MAX_BUFFERED_POINTS) {
-            this._flushIfAllowed()
+            this._flush()
         }
     }
 
@@ -443,17 +471,11 @@ export class Heatmaps implements Extension {
     }
 
     private _canFlush(): boolean {
-        return this._remoteConfigResolved || this.instance._shouldDisableFlags()
-    }
-
-    private _flushIfAllowed(): void {
-        if (this._canFlush()) {
-            this._flush()
-        }
+        return !isUndefined(this._urlAllowlist) || this.instance._shouldDisableFlags()
     }
 
     private _flush(): void {
-        if (!this._buffer || isEmptyObject(this._buffer)) {
+        if (!this._buffer || isEmptyObject(this._buffer) || !this._canFlush()) {
             return
         }
 

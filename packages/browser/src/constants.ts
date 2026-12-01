@@ -25,6 +25,7 @@ export {
     ERROR_TRACKING_CAPTURE_EXTENSION_EXCEPTIONS,
 } from '@posthog/browser-common/error-tracking'
 export const HEATMAPS_ENABLED_SERVER_SIDE = '$heatmaps_enabled_server_side'
+export const HEATMAPS_URL_ALLOWLIST = '$heatmaps_url_allowlist'
 export { WEB_VITALS_ENABLED_SERVER_SIDE, WEB_VITALS_ALLOWED_METRICS } from '@posthog/browser-common/constants'
 export const DEAD_CLICKS_ENABLED_SERVER_SIDE = '$dead_clicks_enabled_server_side'
 export const PRODUCT_TOURS_ENABLED_SERVER_SIDE = '$product_tours_enabled_server_side'

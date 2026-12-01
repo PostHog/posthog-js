@@ -6,8 +6,8 @@ import { PostHog } from '../posthog-core'
 import { DeadClickCandidate, FlagsResponse, Properties } from '../types'
 import { isObject } from '@posthog/core'
 import { beforeEach, expect } from 'vitest'
-import { HEATMAPS_ENABLED_SERVER_SIDE } from '../constants'
-import { Heatmaps, MAX_BUFFERED_POINTS } from '../heatmaps'
+import { HEATMAPS_ENABLED_SERVER_SIDE, HEATMAPS_URL_ALLOWLIST } from '../constants'
+import { Heatmaps, MAX_BUFFERED_POINTS, MAX_PERSISTED_URL_ALLOWLIST_LENGTH } from '../heatmaps'
 import { DEFAULT_CONTENT_IGNORELIST_WITH_STEPPERS } from '@posthog/browser-common/utils/autocapture-utils'
 
 vi.useFakeTimers()
@@ -397,11 +397,11 @@ describe('heatmaps', () => {
                     urlAllowlist: ['http://localhost/pricing'],
                     urlAllowlistEnforced: true,
                 },
-                bothUrls,
+                [],
             ],
-            ['the allowlist is malformed', enforcedAllowlist('http://localhost/pricing'), bothUrls],
-            ['the allowlist has an empty pattern', enforcedAllowlist(['']), bothUrls],
-            ['the allowlist has a non-string pattern', enforcedAllowlist(['http://localhost/pricing', null]), bothUrls],
+            ['the allowlist is malformed', enforcedAllowlist('http://localhost/pricing'), []],
+            ['the allowlist has an empty pattern', enforcedAllowlist(['']), []],
+            ['the allowlist has a non-string pattern', enforcedAllowlist(['http://localhost/pricing', null]), []],
             [
                 'the allowlist is enforced',
                 enforcedAllowlist(['http://localhost/pricing']),
@@ -573,14 +573,18 @@ describe('heatmaps', () => {
                 expect(sentUrls()).toEqual(['http://localhost/pricing'])
             })
 
-            it('releases interval flushes when the config fails to load', () => {
-                vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
-                expect(sentHeatmaps).not.toHaveBeenCalled()
-
+            it('sends nothing when the config fails and no policy is known', () => {
                 heatmaps.onRemoteConfig({ ok: false })
                 vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
+                window.dispatchEvent(new Event('beforeunload'))
 
-                expect(sentHeatmaps).toHaveBeenCalledTimes(1)
+                expect(sentHeatmaps).not.toHaveBeenCalled()
+            })
+
+            it('does not send on unload before a policy is known', () => {
+                window.dispatchEvent(new Event('beforeunload'))
+
+                expect(sentHeatmaps).not.toHaveBeenCalled()
             })
 
             it('flushes on interval when remote config is disabled', () => {
@@ -591,11 +595,96 @@ describe('heatmaps', () => {
                 expect(sentHeatmaps).toHaveBeenCalledTimes(1)
             })
 
-            it('still flushes on window unload', () => {
+            it('treats a config without a heatmaps key as unrestricted', () => {
+                heatmaps.onRemoteConfig({ ok: true, config: {} as FlagsResponse })
+                window.dispatchEvent(new Event('beforeunload'))
+
+                expect(sentUrls()).toEqual(['http://localhost/blog'])
+            })
+        })
+
+        describe('the last known policy', () => {
+            const reloadHeatmaps = () => {
+                posthog.config.capture_heatmaps = false
+                posthog.heatmaps!.startIfEnabled()
+                posthog.config.capture_heatmaps = true
+                const heatmaps = new Heatmaps(posthog)
+                posthog.heatmaps = heatmaps
+                heatmaps.startIfEnabled()
+                return heatmaps
+            }
+
+            it.each([
+                [
+                    'an enforced allowlist',
+                    enforcedAllowlist(['http://localhost/pricing']),
+                    ['http://localhost/pricing'],
+                ],
+                ['all urls', { captureMode: 'all', urlAllowlist: [], urlAllowlistEnforced: true }, null],
+                ['heatmaps is true', true, null],
+            ])('saves %s for the next page load', (_name, config, expected) => {
+                applyHeatmapsConfig(config)
+
+                expect(posthog.persistence!.props[HEATMAPS_URL_ALLOWLIST]).toEqual(expected)
+            })
+
+            it('forgets the policy when heatmaps are turned off', () => {
+                applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']))
+                applyHeatmapsConfig(false)
+
+                expect(posthog.persistence!.props).not.toHaveProperty(HEATMAPS_URL_ALLOWLIST)
+            })
+
+            it('does not save an allowlist over the size limit', () => {
+                const longPattern = `http://localhost/${'a'.repeat(MAX_PERSISTED_URL_ALLOWLIST_LENGTH)}`
+
+                applyHeatmapsConfig(enforcedAllowlist([longPattern]))
+
+                expect(posthog.persistence!.props).not.toHaveProperty(HEATMAPS_URL_ALLOWLIST)
+            })
+
+            it('applies the saved allowlist when the next page config fails, including on unload', () => {
+                applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']))
+                const heatmaps = reloadHeatmaps()
+
+                heatmaps.onRemoteConfig({ ok: false })
+                clickAt('/pricing', heatmaps)
+                clickAt('/blog', heatmaps)
                 window.dispatchEvent(new Event('beforeunload'))
 
                 expect(sentHeatmaps).toHaveBeenCalledTimes(1)
+                expect(sentUrls()).toEqual(['http://localhost/pricing'])
             })
+
+            it('keeps heatmaps off at startup when the saved allowlist is empty, even with capture_heatmaps true', () => {
+                applyHeatmapsConfig(enforcedAllowlist([]))
+                const heatmaps = reloadHeatmaps()
+
+                expect(heatmaps.isEnabled).toBe(false)
+            })
+        })
+
+        it('removes page URL properties from heatmap events while an allowlist is enforced', () => {
+            applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']))
+
+            clickAt('/pricing')
+            window.history.replaceState(null, '', '/private?token=secret')
+            window.dispatchEvent(new Event('beforeunload'))
+
+            const sent = sentHeatmaps.mock.lastCall[0]
+            expect(sent.properties).not.toHaveProperty('$current_url')
+            expect(sent.properties).not.toHaveProperty('$pathname')
+            expect(sent).not.toHaveProperty('$set_once')
+            expect(JSON.stringify(sent)).not.toContain('secret')
+        })
+
+        it('keeps page URL properties on heatmap events when no allowlist is enforced', () => {
+            applyHeatmapsConfig(true)
+
+            clickAt('/blog')
+            window.dispatchEvent(new Event('beforeunload'))
+
+            expect(sentHeatmaps.mock.lastCall[0].properties.$current_url).toEqual('http://localhost/blog')
         })
     })
 
@@ -626,7 +715,7 @@ describe('heatmaps', () => {
             clickTimes(MAX_BUFFERED_POINTS + 50, heatmaps)
             expect(sentPointCounts()).toEqual([])
 
-            heatmaps.onRemoteConfig({ ok: false })
+            heatmaps.onRemoteConfig({ ok: true, config: { heatmaps: true } as FlagsResponse })
             vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
 
             expect(sentPointCounts()).toEqual([MAX_BUFFERED_POINTS])
