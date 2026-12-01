@@ -2,17 +2,19 @@ import React from 'react'
 import { render } from '@testing-library/react'
 import { PostHogPageView } from '../src/client/PostHogPageView'
 
-const { mockCapture, mockUsePostHog, mockNavigation } = vi.hoisted(() => {
+const { mockCapture, mockUsePostHog, mockUseSearchParams, mockNavigation } = vi.hoisted(() => {
     const mockCapture = vi.fn()
+    const mockNavigation = {
+        pathname: '/initial',
+        searchParams: new URLSearchParams(),
+        params: {} as Record<string, string | string[] | undefined>,
+        useParams: undefined as (() => Record<string, string | string[] | undefined>) | undefined,
+    }
     return {
         mockCapture,
         mockUsePostHog: vi.fn(() => ({ capture: mockCapture })),
-        mockNavigation: {
-            pathname: '/initial',
-            searchParams: new URLSearchParams(),
-            params: {} as Record<string, string | string[] | undefined>,
-            useParams: undefined as (() => Record<string, string | string[] | undefined>) | undefined,
-        },
+        mockUseSearchParams: vi.fn(() => mockNavigation.searchParams),
+        mockNavigation,
     }
 })
 mockNavigation.useParams = () => mockNavigation.params
@@ -23,7 +25,7 @@ vi.mock('@posthog/react', () => ({
 
 vi.mock('next/navigation.js', () => ({
     usePathname: () => mockNavigation.pathname,
-    useSearchParams: () => mockNavigation.searchParams,
+    useSearchParams: () => mockUseSearchParams(),
     get useParams() {
         return mockNavigation.useParams
     },
@@ -34,6 +36,7 @@ describe('PostHogPageView', () => {
         mockCapture.mockClear()
         mockUsePostHog.mockReset()
         mockUsePostHog.mockReturnValue({ capture: mockCapture })
+        mockUseSearchParams.mockClear()
         mockNavigation.pathname = '/initial'
         mockNavigation.searchParams = new URLSearchParams()
         mockNavigation.params = {}
@@ -47,11 +50,40 @@ describe('PostHogPageView', () => {
         })
     })
 
-    it('includes search params in the captured URL', () => {
+    it('omits query params by default without calling useSearchParams or refiring on query changes', () => {
+        mockNavigation.searchParams = new URLSearchParams('q=hello&token=secret')
+        const { rerender } = render(<PostHogPageView />)
+        expect(mockUseSearchParams).not.toHaveBeenCalled()
+        expect(mockCapture).toHaveBeenCalledTimes(1)
+        expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+            $current_url: 'http://localhost/initial',
+        })
+
+        mockNavigation.searchParams = new URLSearchParams('q=world&page=2')
+        rerender(<PostHogPageView />)
+        expect(mockUseSearchParams).not.toHaveBeenCalled()
+        expect(mockCapture).toHaveBeenCalledTimes(1)
+    })
+
+    it('includes query params and refires on query changes when captureQueryParams is true', () => {
         mockNavigation.searchParams = new URLSearchParams('q=hello&page=2')
-        render(<PostHogPageView />)
+        const { rerender } = render(<PostHogPageView captureQueryParams />)
+        expect(mockUseSearchParams).toHaveBeenCalled()
+        expect(mockCapture).toHaveBeenCalledTimes(1)
         expect(mockCapture).toHaveBeenCalledWith('$pageview', {
             $current_url: 'http://localhost/initial?q=hello&page=2',
+        })
+
+        // Identical serialized query string should not emit a duplicate $pageview
+        mockNavigation.searchParams = new URLSearchParams('q=hello&page=2')
+        rerender(<PostHogPageView captureQueryParams />)
+        expect(mockCapture).toHaveBeenCalledTimes(1)
+
+        mockNavigation.searchParams = new URLSearchParams('q=hello&page=3')
+        rerender(<PostHogPageView captureQueryParams />)
+        expect(mockCapture).toHaveBeenCalledTimes(2)
+        expect(mockCapture).toHaveBeenLastCalledWith('$pageview', {
+            $current_url: 'http://localhost/initial?q=hello&page=3',
         })
     })
 
@@ -72,9 +104,23 @@ describe('PostHogPageView', () => {
 
         render(<PostHogPageView captureRouteTemplate />)
 
+        expect(mockUseSearchParams).not.toHaveBeenCalled()
         expect(mockCapture).toHaveBeenCalledWith('$pageview', {
-            $current_url: `http://localhost${pathname}?ref=test`,
+            $current_url: `http://localhost${pathname}`,
             $route: expectedTemplate,
+        })
+    })
+
+    it('captures both route template and query params when both flags are enabled', () => {
+        mockNavigation.pathname = '/users/123'
+        mockNavigation.params = { id: '123' }
+        mockNavigation.searchParams = new URLSearchParams('ref=test')
+
+        render(<PostHogPageView captureRouteTemplate captureQueryParams />)
+
+        expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+            $current_url: 'http://localhost/users/123?ref=test',
+            $route: '/users/[id]',
         })
     })
 
@@ -128,26 +174,49 @@ describe('PostHogPageView', () => {
     })
 
     it.each([
-        ['a regular route', '/docs', '/getting-started', 'tab=app', 'http://localhost/docs/getting-started?tab=app'],
-        ['a route whose path starts with basePath', '/docs', '/docs/intro', '', 'http://localhost/docs/docs/intro'],
-        ['the root route', '/docs', '/', '', 'http://localhost/docs'],
-        ['the root route with search params', '/docs', '/', 'tab=1', 'http://localhost/docs?tab=1'],
-        ['the root route with hash', '/docs', '/#top', '', 'http://localhost/docs#top'],
-        ['a trailing-slash basePath at root', '/docs/', '/', '', 'http://localhost/docs'],
+        [
+            'a regular route',
+            '/docs',
+            '/getting-started',
+            'tab=app',
+            true,
+            'http://localhost/docs/getting-started?tab=app',
+        ],
+        [
+            'a regular route (query stripped by default)',
+            '/docs',
+            '/getting-started',
+            'tab=app',
+            false,
+            'http://localhost/docs/getting-started',
+        ],
+        [
+            'a route whose path starts with basePath',
+            '/docs',
+            '/docs/intro',
+            '',
+            false,
+            'http://localhost/docs/docs/intro',
+        ],
+        ['the root route', '/docs', '/', '', false, 'http://localhost/docs'],
+        ['the root route with search params', '/docs', '/', 'tab=1', true, 'http://localhost/docs?tab=1'],
+        ['the root route with hash', '/docs', '/#top', '', false, 'http://localhost/docs#top'],
+        ['a trailing-slash basePath at root', '/docs/', '/', '', false, 'http://localhost/docs'],
         [
             'a trailing-slash basePath on a nested route',
             '/docs/',
             '/getting-started',
             '',
+            false,
             'http://localhost/docs/getting-started',
         ],
-    ])('prepends Next.js basePath for %s', (_label, basePath, pathname, search, expectedUrl) => {
+    ])('prepends Next.js basePath for %s', (_label, basePath, pathname, search, captureQueryParams, expectedUrl) => {
         process.env.__NEXT_ROUTER_BASEPATH = basePath
         mockNavigation.pathname = pathname
         mockNavigation.searchParams = new URLSearchParams(search)
 
         try {
-            render(<PostHogPageView />)
+            render(<PostHogPageView captureQueryParams={captureQueryParams} />)
             expect(mockCapture).toHaveBeenCalledWith('$pageview', {
                 $current_url: expectedUrl,
             })
@@ -157,20 +226,20 @@ describe('PostHogPageView', () => {
     })
 
     it.each([
-        ['the root route', '/docs', '/', '', 'http://localhost/docs/'],
-        ['the root route with search params', '/docs', '/', 'tab=1', 'http://localhost/docs/?tab=1'],
-        ['the root route with hash', '/docs', '/#top', '', 'http://localhost/docs/#top'],
-        ['a trailing-slash basePath at root', '/docs/', '/', '', 'http://localhost/docs/'],
+        ['the root route', '/docs', '/', '', false, 'http://localhost/docs/'],
+        ['the root route with search params', '/docs', '/', 'tab=1', true, 'http://localhost/docs/?tab=1'],
+        ['the root route with hash', '/docs', '/#top', '', false, 'http://localhost/docs/#top'],
+        ['a trailing-slash basePath at root', '/docs/', '/', '', false, 'http://localhost/docs/'],
     ])(
         'preserves trailing slash at basePath root when __NEXT_TRAILING_SLASH is true for %s',
-        (_label, basePath, pathname, search, expectedUrl) => {
+        (_label, basePath, pathname, search, captureQueryParams, expectedUrl) => {
             process.env.__NEXT_ROUTER_BASEPATH = basePath
             process.env.__NEXT_TRAILING_SLASH = 'true'
             mockNavigation.pathname = pathname
             mockNavigation.searchParams = new URLSearchParams(search)
 
             try {
-                render(<PostHogPageView />)
+                render(<PostHogPageView captureQueryParams={captureQueryParams} />)
                 expect(mockCapture).toHaveBeenCalledWith('$pageview', {
                     $current_url: expectedUrl,
                 })
@@ -194,9 +263,9 @@ describe('PostHogPageView', () => {
         }
     })
 
-    it('handles null searchParams and skips capture when pathname is null', () => {
+    it('handles null searchParams when captureQueryParams is true and skips capture when pathname is null', () => {
         mockNavigation.searchParams = null as unknown as URLSearchParams
-        render(<PostHogPageView />)
+        render(<PostHogPageView captureQueryParams />)
         expect(mockCapture).toHaveBeenCalledWith('$pageview', {
             $current_url: 'http://localhost/initial',
         })
@@ -204,6 +273,16 @@ describe('PostHogPageView', () => {
         mockCapture.mockClear()
         mockNavigation.pathname = null as unknown as string
         render(<PostHogPageView />)
+        expect(mockCapture).not.toHaveBeenCalled()
+    })
+
+    it('contains navigation hook suspension within its built-in Suspense boundary even when captureQueryParams is false', () => {
+        const pending = new Promise<void>(() => {})
+        mockNavigation.useParams = () => {
+            throw pending
+        }
+
+        expect(() => render(<PostHogPageView captureRouteTemplate />)).not.toThrow()
         expect(mockCapture).not.toHaveBeenCalled()
     })
 

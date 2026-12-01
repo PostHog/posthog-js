@@ -18,6 +18,18 @@ export interface PostHogPageViewProps {
      * @default false
      */
     captureRouteTemplate?: boolean
+    /**
+     * Include URL query parameters in `$current_url` and capture a new `$pageview`
+     * when query parameters change.
+     *
+     * When `false` (the default), query parameters are omitted from `$current_url`,
+     * query-only navigations do not fire additional `$pageview` events, and
+     * `useSearchParams()` is not called. Campaign parameters (such as `utm_*`) are
+     * still read from the page URL by `posthog-js`.
+     *
+     * @default false
+     */
+    captureQueryParams?: boolean
 }
 
 /**
@@ -28,8 +40,10 @@ export interface PostHogPageViewProps {
  * and enables `$pageleave` capture while mounted unless `capture_pageleave: false`
  * is explicitly configured.
  *
- * Includes its own Suspense boundary (required by `useSearchParams()`), so you
- * don't need to wrap it in one yourself.
+ * Query parameters are omitted from `$current_url` by default; pass
+ * `captureQueryParams` to include them. Includes its own Suspense boundary
+ * (required by Next.js navigation hooks under PPR / `useSearchParams()`), so
+ * you don't need to wrap it in one yourself.
  *
  * @example
  * ```tsx
@@ -50,12 +64,19 @@ export interface PostHogPageViewProps {
  * }
  * ```
  */
-export function PostHogPageView({ captureRouteTemplate = false }: PostHogPageViewProps = {}) {
-    return (
-        <Suspense fallback={null}>
-            {captureRouteTemplate ? <RouteTemplatePageViewTracker /> : <PageViewTracker />}
-        </Suspense>
+export function PostHogPageView({
+    captureRouteTemplate = false,
+    captureQueryParams = false,
+}: PostHogPageViewProps = {}) {
+    const tracker = captureRouteTemplate ? (
+        <RouteTemplatePageViewTracker captureQueryParams={captureQueryParams} />
+    ) : captureQueryParams ? (
+        <SearchParamsPageViewTracker />
+    ) : (
+        <PageViewTracker />
     )
+
+    return <Suspense fallback={null}>{tracker}</Suspense>
 }
 
 type RouteParams = Record<string, string | string[] | undefined>
@@ -116,7 +137,7 @@ function computeRouteTemplate(pathname: string, params: RouteParams): string | u
 
 let hasWarnedAboutUnsupportedRouteTemplates = false
 
-function RouteTemplatePageViewTracker() {
+function RouteTemplatePageViewTracker({ captureQueryParams }: { captureQueryParams: boolean }) {
     if (typeof useParams !== 'function') {
         if (!hasWarnedAboutUnsupportedRouteTemplates) {
             hasWarnedAboutUnsupportedRouteTemplates = true
@@ -125,24 +146,30 @@ function RouteTemplatePageViewTracker() {
                 '[PostHog Next.js] captureRouteTemplate requires Next.js 13.3 or later. Capturing pageview without $route.'
             )
         }
-        return <PageViewTracker />
+        return captureQueryParams ? <SearchParamsPageViewTracker /> : <PageViewTracker />
     }
 
-    return <SupportedRouteTemplatePageViewTracker />
+    return <SupportedRouteTemplatePageViewTracker captureQueryParams={captureQueryParams} />
 }
 
-function SupportedRouteTemplatePageViewTracker() {
+function SupportedRouteTemplatePageViewTracker({ captureQueryParams }: { captureQueryParams: boolean }) {
     const params = useParams<RouteParams>()
-    return <PageViewTracker params={params} />
+    return captureQueryParams ? <SearchParamsPageViewTracker params={params} /> : <PageViewTracker params={params} />
+}
+
+function SearchParamsPageViewTracker({ params }: { params?: RouteParams } = {}) {
+    const searchParams = useSearchParams()
+    const search = searchParams?.toString() ?? ''
+    return <PageViewTracker params={params} search={search} />
 }
 
 interface PageViewTrackerProps {
     params?: RouteParams
+    search?: string
 }
 
-function PageViewTracker({ params }: PageViewTrackerProps = {}) {
+function PageViewTracker({ params, search }: PageViewTrackerProps = {}) {
     const pathname = usePathname()
-    const searchParams = useSearchParams()
     const posthog = usePostHog()
     const routeTemplate = params && pathname ? computeRouteTemplate(pathname, params) : undefined
 
@@ -152,7 +179,6 @@ function PageViewTracker({ params }: PageViewTrackerProps = {}) {
         if (!posthog || pathname == null) {
             return
         }
-        const search = searchParams?.toString() ?? ''
         const currentUrl = getCurrentUrl(
             search ? `${pathname}?${search}` : pathname,
             getNextBasePath(),
@@ -166,7 +192,7 @@ function PageViewTracker({ params }: PageViewTrackerProps = {}) {
             $current_url: currentUrl,
             ...(routeTemplate ? { $route: routeTemplate } : {}),
         })
-    }, [pathname, searchParams, posthog, routeTemplate])
+    }, [pathname, search, posthog, routeTemplate])
 
     return null
 }

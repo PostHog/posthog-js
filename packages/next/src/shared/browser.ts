@@ -41,6 +41,18 @@ export function hasNextTrailingSlash(): boolean {
     }
 }
 
+export function stripUrlSearch(path: string): string {
+    const searchIndex = path.indexOf('?')
+    if (searchIndex === -1) {
+        return path
+    }
+    const hashIndex = path.indexOf('#')
+    if (hashIndex !== -1 && hashIndex < searchIndex) {
+        return path
+    }
+    return `${path.slice(0, searchIndex)}${hashIndex === -1 ? '' : path.slice(hashIndex)}`
+}
+
 export function getCurrentUrl(path: string, basePath?: string, trailingSlash?: boolean): string | undefined {
     if (typeof window === 'undefined') {
         return undefined

@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useRouter } from 'next/router.js'
 import { usePostHog } from '@posthog/react'
 import { stripUrlHash } from '@posthog/core'
-import { acquirePageleaveCapture, getCurrentUrl, hasNextTrailingSlash } from '../shared/browser.js'
+import { acquirePageleaveCapture, getCurrentUrl, hasNextTrailingSlash, stripUrlSearch } from '../shared/browser.js'
 
 export interface PostHogPageViewProps {
     /**
@@ -13,6 +13,17 @@ export interface PostHogPageViewProps {
      * @default false
      */
     captureRouteTemplate?: boolean
+    /**
+     * Include URL query parameters in `$current_url` and capture a new `$pageview`
+     * when query parameters change.
+     *
+     * When `false` (the default), query parameters are stripped from `$current_url`
+     * and query-only navigations do not fire additional `$pageview` events. Campaign
+     * parameters (such as `utm_*`) are still read from the page URL by `posthog-js`.
+     *
+     * @default false
+     */
+    captureQueryParams?: boolean
 }
 
 /**
@@ -23,7 +34,9 @@ export interface PostHogPageViewProps {
  * and enables `$pageleave` capture while mounted unless `capture_pageleave: false`
  * is explicitly configured.
  *
- * Uses `router.asPath` which includes query parameters and may include hash fragments.
+ * Query parameters are stripped from `router.asPath` by default; pass
+ * `captureQueryParams` to include them. Hash fragments are preserved unless
+ * `disable_capture_url_hashes` is enabled on the browser client.
  *
  * @example
  * ```tsx
@@ -40,25 +53,34 @@ export interface PostHogPageViewProps {
  * }
  * ```
  */
-export function PostHogPageView({ captureRouteTemplate = false }: PostHogPageViewProps = {}) {
+export function PostHogPageView({
+    captureRouteTemplate = false,
+    captureQueryParams = false,
+}: PostHogPageViewProps = {}) {
     const router = useRouter()
     const posthog = usePostHog()
 
     useEffect(() => acquirePageleaveCapture(posthog), [posthog])
 
+    const rawPath = typeof router.asPath === 'string' ? router.asPath : ''
+    const pathWithoutQuery = captureQueryParams ? rawPath : stripUrlSearch(rawPath)
+    const trackedPath =
+        posthog?.config?.disable_capture_url_hashes === true ? stripUrlHash(pathWithoutQuery) : pathWithoutQuery
+
     useEffect(() => {
-        const currentUrl = getCurrentUrl(router.asPath, router.basePath, hasNextTrailingSlash())
-        const currentUrlWithoutHash =
-            posthog?.config?.disable_capture_url_hashes === true && currentUrl ? stripUrlHash(currentUrl) : currentUrl
-        if (!posthog || !router.isReady || !currentUrlWithoutHash) {
+        if (!posthog || !router.isReady || !trackedPath) {
+            return
+        }
+        const currentUrl = getCurrentUrl(trackedPath, router.basePath, hasNextTrailingSlash())
+        if (!currentUrl) {
             return
         }
 
         posthog.capture('$pageview', {
-            $current_url: currentUrlWithoutHash,
+            $current_url: currentUrl,
             ...(captureRouteTemplate ? { $route: router.pathname.replace(/\[\[\.\.\.([^\]]+)\]\]/g, '[...$1]') } : {}),
         })
-    }, [router.asPath, router.basePath, router.pathname, router.isReady, posthog, captureRouteTemplate])
+    }, [trackedPath, router.basePath, router.pathname, router.isReady, posthog, captureRouteTemplate])
 
     return null
 }
