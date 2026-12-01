@@ -29,6 +29,7 @@ import {
 } from '@posthog/core'
 import { FlagDefinitionCacheProvider, FlagDefinitionCacheData, FlagDefinitionCacheInput } from './cache'
 import {
+  configV2HasPayloads,
   ConfigV2LocalResult,
   configV2UnresolvedReason,
   evaluateConfigV2Definition,
@@ -413,16 +414,26 @@ class FeatureFlagsPoller {
     flag = evaluationContext.definitions!.featureFlagsByKey[flag.key] ?? flag
 
     if (!isConfigVersion1(flag)) {
-      // A config version 2 definition has no payloads to look a match value up in. A number or
-      // object value is its own payload, so the flag is evaluated, and a match value replaces only
-      // the value, without the record's attribution.
-      const record = await evaluateConfigV2Definition(flag, evaluationContext.definitions!.parsedConfigV2Definitions, {
+      const parsed = evaluationContext.definitions!.parsedConfigV2Definitions
+      // A config version 2 definition has no payloads to look a match value up in. Only a number
+      // or object value has a payload, the value itself, rendered as `true`. So a readable
+      // definition is evaluated for a match value only when that value is `true` and the flag
+      // returns a number or an object. Any other match value has no payload.
+      if (
+        matchValue !== undefined &&
+        !(matchValue === true && configV2HasPayloads(flag)) &&
+        configV2UnresolvedReason(flag, parsed) === undefined
+      ) {
+        return { value: matchValue, payload: null }
+      }
+      const record = await evaluateConfigV2Definition(flag, parsed, {
         distinctId: evaluationContext.distinctId,
         properties: evaluationContext.personProperties,
         propertyMatchingVersion: evaluationContext.definitions!.propertyMatchingVersion,
       })
       if (matchValue !== undefined) {
-        return { value: matchValue, payload: record.payload }
+        // The payload of `true`, without the record's attribution.
+        return { value: matchValue, payload: record.value === true ? record.payload : null }
       }
       return { value: record.value, payload: record.payload, record }
     }
