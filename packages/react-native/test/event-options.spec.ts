@@ -220,6 +220,11 @@ describe('per-event options', () => {
       (event, nthSet) => (nthSet === 1 ? { ...event, $set: 'pro' } : event),
       2,
     ],
+    [
+      'sends it again when before_send put a BigInt in the first $set',
+      (event, nthSet) => (nthSet === 1 ? { ...event, $set: { plan: 'pro', seats: BigInt(1) } } : event),
+      2,
+    ],
   ])('repeated identical $set: %s', async (_name, hook, expectedSets) => {
     await posthog.shutdown()
     let nthSet = 0

@@ -101,7 +101,8 @@ function fillLibraryIdentity(properties: PostHogEventProperties, lib: JsonType, 
   }
 }
 
-// The person-properties hash of a queued message's distinct id, `$set` and `$set_once`, or null when either isn't an object.
+// The person-properties hash of a queued message's distinct id, `$set` and `$set_once`, or null when either isn't an
+// object or can't be hashed, such as one holding a cycle or a BigInt.
 function sentPersonPropertiesHash(message: PostHogEventProperties): string | null {
   const properties = (isObject(message.properties) ? message.properties : {}) as PostHogEventProperties
   const set = properties.$set
@@ -109,11 +110,15 @@ function sentPersonPropertiesHash(message: PostHogEventProperties): string | nul
   if ((!isNullish(set) && !isObject(set)) || (!isNullish(setOnce) && !isObject(setOnce))) {
     return null
   }
-  return getPersonPropertiesHash(
-    String(message.distinct_id),
-    set as { [key: string]: JsonType } | undefined,
-    setOnce as { [key: string]: JsonType } | undefined
-  )
+  try {
+    return getPersonPropertiesHash(
+      String(message.distinct_id),
+      set as { [key: string]: JsonType } | undefined,
+      setOnce as { [key: string]: JsonType } | undefined
+    )
+  } catch {
+    return null
+  }
 }
 
 // How far session activity moves before its timestamp is stored again. The browser SDK uses the same value.
@@ -1513,7 +1518,8 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
       if (!overriddenFlags[key]) {
         delete flags[key]
       } else {
-        flags[key] = updateFlagValue(flags[key], overriddenFlags[key])
+        // An override can name a flag that never loaded, which has no stored detail to take the key from.
+        flags[key] = { ...updateFlagValue(flags[key], overriddenFlags[key]), key }
       }
     }
 
@@ -2170,12 +2176,12 @@ export abstract class PostHogCore extends PostHogCoreBase {
   }
 
   /**
-   * Returns all currently cached feature flags as `FeatureFlagResult`s, or an empty list while none are
-   * cached. This is a synchronous read of the flags from the last load (no network request) and does not
-   * send a `$feature_flag_called` event.
+   * Returns all currently cached feature flags as `FeatureFlagResult`s, with local overrides applied, or an
+   * empty list while none are cached. This is a synchronous read of the flags from the last load (no network
+   * request) and does not send a `$feature_flag_called` event.
    */
   getAllFeatureFlags(): FeatureFlagResult[] {
-    return super.getAllFeatureFlags() ?? []
+    return flagDetailsToResults(this.getFeatureFlagDetails()?.flags ?? {})
   }
 
   onFeatureFlags(cb: (flags: PostHogFlagsResponse['featureFlags']) => void): () => void {
