@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/preact'
 import { SurveyPopup } from '../../src/surveys-renderer'
 import { SurveyQuestionType, SurveyType } from '../../src/survey-constants'
 import type { Survey, SurveyQuestion } from '../../src/types/surveys'
+import { sendSurveyEvent } from '../../src/surveys/surveys-extension-utils'
 
 vi.mock('../../src/surveys/surveys-extension-utils', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../../src/surveys/surveys-extension-utils')>()),
@@ -46,9 +47,12 @@ describe('Surveys: skip button', () => {
     beforeEach(() => {
         cleanup()
         localStorage.clear()
+        vi.mocked(sendSurveyEvent).mockClear()
     })
 
-    test('optional rating question shows Skip until a rating is picked', () => {
+    const lastResponses = () => vi.mocked(sendSurveyEvent).mock.calls.at(-1)?.[0].responses
+
+    test('optional rating question disables Submit until a rating is picked and offers Skip', () => {
         renderSurvey({
             type: SurveyQuestionType.Rating,
             question: 'Rate us',
@@ -58,21 +62,24 @@ describe('Surveys: skip button', () => {
             optional: true,
         } as SurveyQuestion)
 
+        expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled()
         expect(screen.getByRole('button', { name: 'Skip' })).toBeEnabled()
         fireEvent.click(screen.getByRole('button', { name: 'Rate 3' }))
         expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled()
-        expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull()
+        expect(screen.getByRole('button', { name: 'Skip' })).toBeEnabled()
     })
 
-    test('optional open question shows Skip until text is typed', () => {
+    test('optional open question disables Submit until text is typed', () => {
         renderSurvey({ type: SurveyQuestionType.Open, question: 'Why?', id: 'q1', optional: true })
 
-        expect(screen.getByRole('button', { name: 'Skip' })).toBeEnabled()
+        expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled()
+        fireEvent.input(screen.getByRole('textbox'), { target: { value: '   ' } })
+        expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled()
         fireEvent.input(screen.getByRole('textbox'), { target: { value: 'because' } })
         expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled()
     })
 
-    test('optional single choice question shows Skip until a choice is picked', () => {
+    test('optional single choice question disables Submit until a choice is picked', () => {
         renderSurvey({
             type: SurveyQuestionType.SingleChoice,
             question: 'Pick',
@@ -81,9 +88,56 @@ describe('Surveys: skip button', () => {
             optional: true,
         })
 
-        expect(screen.getByRole('button', { name: 'Skip' })).toBeEnabled()
+        expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled()
         fireEvent.click(screen.getByRole('radio', { name: 'A' }))
         expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled()
+    })
+
+    test.each([
+        [{ type: SurveyQuestionType.Open, question: 'Why?', id: 'q1', optional: true }, ''],
+        [
+            {
+                type: SurveyQuestionType.Rating,
+                question: 'Rate',
+                id: 'q1',
+                display: 'number',
+                scale: 5,
+                optional: true,
+            },
+            null,
+        ],
+        [{ type: SurveyQuestionType.SingleChoice, question: 'Pick', id: 'q1', choices: ['A'], optional: true }, null],
+        [{ type: SurveyQuestionType.MultipleChoice, question: 'Pick', id: 'q1', choices: ['A'], optional: true }, []],
+    ] as [SurveyQuestion, unknown][])('Skip on %s.type submits an empty response', (question, expected) => {
+        renderSurvey(question)
+
+        fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+
+        expect(lastResponses()).toEqual({ $survey_response_q1: expected })
+    })
+
+    test('Skip discards an answer already given', () => {
+        renderSurvey({ type: SurveyQuestionType.Open, question: 'Why?', id: 'q1', optional: true })
+
+        fireEvent.input(screen.getByRole('textbox'), { target: { value: 'because' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+
+        expect(lastResponses()).toEqual({ $survey_response_q1: '' })
+    })
+
+    test('optional auto-submitting rating question still offers Skip', () => {
+        renderSurvey({
+            type: SurveyQuestionType.Rating,
+            question: 'Rate us',
+            id: 'q1',
+            display: 'number',
+            scale: 5,
+            optional: true,
+            skipSubmitButton: true,
+        } as SurveyQuestion)
+
+        expect(screen.queryByRole('button', { name: 'Submit' })).toBeNull()
+        expect(screen.getByRole('button', { name: 'Skip' })).toBeEnabled()
     })
 
     test('required question never shows Skip', () => {
@@ -93,10 +147,10 @@ describe('Surveys: skip button', () => {
         expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled()
     })
 
-    test('custom buttonText wins over Skip', () => {
+    test('custom buttonText labels Submit and leaves Skip alone', () => {
         renderSurvey({ type: SurveyQuestionType.Open, question: 'Why?', id: 'q1', optional: true, buttonText: 'Go' })
 
-        expect(screen.getByRole('button', { name: 'Go' })).toBeEnabled()
-        expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull()
+        expect(screen.getByRole('button', { name: 'Go' })).toBeDisabled()
+        expect(screen.getByRole('button', { name: 'Skip' })).toBeEnabled()
     })
 })

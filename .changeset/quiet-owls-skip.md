@@ -3,4 +3,4 @@
 'posthog-js': patch
 ---
 
-Show "Skip" on the submit button of an optional survey question until it is answered.
+Add a Skip action to optional survey questions and keep Submit disabled until the question is answered.
