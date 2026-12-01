@@ -23,6 +23,13 @@ Release `@posthog/react-native-plugin` 3.0. See the [migration guide](https://gi
 - Always record session replay as masked screenshots on iOS and Android, the mode the plugin already used
 - Apply the project's mobile session replay masking setting on iOS and Android, which can add text and image masking but never remove it
 - Accept `projectToken` as well as `apiKey` in `setup()` options on Android
+- Add `PosthogReactNativePlugin.addBeforeSend` in Swift and Kotlin to filter or edit events the native SDKs send, such as crash reports from the previous launch, which the JS `before_send` never sees
+- Load the native module as a TurboModule on React Native's New Architecture, and keep loading it as a bridge module on the old architecture
+- Add `iOSCaptureMethod` (`'standard'` or experimental `'gpu'`) to choose how iOS captures replay screenshots, set through `posthog-react-native`'s `sessionReplayConfig` (4.89.0+)
+- Add `setSessionReplayMinimumDuration`
+- Send the language set with `posthog-react-native`'s `setAppLanguage()` (4.86.0+) as `$app_language` on native events
+- Gzip `posthog-react-native`'s (5.0+) analytics, AI and log requests natively on iOS and Android, off the JS thread
+- Wait on iOS for a fatal JS exception's request before React Native aborts the app, so the next launch doesn't send the exception again
 - Pause iOS native uploads (session replay, native crash reports) while the device is on cellular and cellular data is turned off for the app, instead of sending requests that fail
 - Wait at most 30 seconds on `Retry-After` for session replay and native uploads, and double the wait after each failed upload up to 30 seconds
 - Drop native crashes recorded while the user was opted out instead of sending them after `optIn()`

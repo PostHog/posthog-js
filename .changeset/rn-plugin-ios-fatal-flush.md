@@ -1,5 +1,0 @@
----
-'@posthog/react-native-plugin': patch
----
-
-Wait on iOS for a fatal JS exception's request before React Native aborts the app, so the next launch doesn't send the exception again.
