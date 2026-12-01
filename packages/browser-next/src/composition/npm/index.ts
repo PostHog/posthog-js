@@ -71,4 +71,41 @@ export type {
     RageclickOptions,
 } from '../../products/autocapture/autocapture-options'
 
+export type {
+    WebVitalsOptions,
+    WebVitalsConfiguration,
+    WebVitalsMetric,
+} from '../../products/web-vitals/web-vitals-options'
+export type { TracingHeadersOptions } from '../../products/tracing-headers/tracing-headers-options'
+export type {
+    ErrorTrackingOptions,
+    ErrorTrackingConfiguration,
+    ExceptionAutocaptureOptions,
+    ExceptionStepsOptions,
+} from '../../products/error-tracking/error-tracking-options'
+export type {
+    ToolbarOptions,
+    ToolbarConfiguration,
+    ToolbarExtension,
+    ToolbarParams,
+} from '../../products/toolbar/toolbar-options'
+
+export type {
+    ConversationsConfiguration,
+    ConversationsExtension,
+    ConversationsIdentity,
+    ConversationsOptions,
+    ConversationsTheme,
+    ConversationsUnavailableReason,
+} from '../../products/conversations/conversations-options'
+export type {
+    SessionRecordingOptions,
+    SessionRecordingConfiguration,
+} from '../../products/session-recording/session-recording-options'
+export type {
+    SessionRecordingExtension,
+    SessionRecordingOverride,
+    SessionReplayUrlOptions,
+} from '../../products/session-recording/session-recording-internal'
+
 export type { PersonProfileMode } from '../../products/analytics/analytics-options'
