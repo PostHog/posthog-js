@@ -1,0 +1,345 @@
+import { McpServer as SdkMcpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
+import { Effect, Layer, Schema } from 'effect'
+import { McpProtocol, McpServer as EffectMcpServer, Tool, Toolkit } from 'effect/ai'
+import { HttpRouter } from 'effect/http'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { z } from 'zod'
+
+import { instrumentFetchHandler } from '../index'
+import { EventCapture, fakePostHog } from './test-utils'
+
+type FetchHandler = (request: Request) => Promise<Response>
+
+interface Upstream {
+  handler: FetchHandler
+  close(): Promise<void>
+}
+
+const PROTOCOL_VERSION = '2025-11-25'
+const RESOURCE_URI = 'memo://greeting'
+
+/** The official SDK's high-level server behind its web-standard Streamable HTTP transport. */
+async function sdkUpstream(enableJsonResponse: boolean): Promise<Upstream> {
+  const server = new SdkMcpServer({ name: 'upstream', version: '1.0.0' })
+  server.registerTool('echo', { inputSchema: { text: z.string() } }, async ({ text }) => ({
+    content: [{ type: 'text', text: `echo:${text}` }],
+  }))
+  server.registerTool('boom', {}, async () => {
+    throw new Error('kaboom')
+  })
+  server.registerResource('greeting', RESOURCE_URI, {}, async (uri) => ({
+    contents: [{ uri: uri.href, text: 'hello' }],
+  }))
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: () => crypto.randomUUID(),
+    enableJsonResponse,
+  })
+  await server.connect(transport)
+  return { handler: (request) => transport.handleRequest(request), close: () => server.close() }
+}
+
+const Echo = Tool.make('echo', { parameters: Schema.Struct({ text: Schema.String }), success: Schema.String })
+const Boom = Tool.make('boom', { parameters: Tool.EmptyParams, success: Schema.String, failure: Schema.String })
+const Tools = Toolkit.make(Echo, Boom)
+
+/** Effect v4's `effect/ai` McpServer, served through `HttpRouter.toWebHandler` (#5912). */
+async function effectUpstream(): Promise<Upstream> {
+  const registrations = Layer.mergeAll(
+    EffectMcpServer.toolkit(Tools).pipe(
+      Layer.provide(
+        Tools.toLayer({
+          echo: ({ text }) => Effect.succeed(`echo:${text}`),
+          boom: () => Effect.fail('kaboom'),
+        })
+      )
+    ),
+    EffectMcpServer.resource({ uri: RESOURCE_URI, name: 'greeting', content: Effect.succeed('hello') })
+  )
+  const { handler, dispose } = HttpRouter.toWebHandler(
+    EffectMcpServer.layerHttp({
+      name: 'upstream',
+      version: '1.0.0',
+      path: '/mcp',
+      protocols: [McpProtocol.v2025_11_25],
+      registrations,
+    }),
+    { disableLogger: true }
+  )
+  return { handler: (request) => handler(request), close: dispose }
+}
+
+const upstreams: Array<[string, () => Promise<Upstream>]> = [
+  ['the SDK server answering in JSON', () => sdkUpstream(true)],
+  ['the SDK server answering over SSE', () => sdkUpstream(false)],
+  ['an Effect server', effectUpstream],
+]
+
+interface JsonRpcReply {
+  id?: number
+  result?: Record<string, any>
+  error?: { code: number; message: string }
+}
+
+/** Reads the reply to `id` out of a JSON or SSE response body, the way an MCP client does. */
+async function readReply(response: Response, id: number): Promise<JsonRpcReply> {
+  const body = await response.text()
+  const messages: JsonRpcReply[] = response.headers.get('content-type')?.includes('text/event-stream')
+    ? body
+        .split('\n')
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => JSON.parse(line.slice('data:'.length)))
+    : [JSON.parse(body)]
+  const reply = messages.find((message) => message.id === id)
+  if (!reply) {
+    throw new Error(`no reply to ${id} in ${body}`)
+  }
+  return reply
+}
+
+/** A minimal Streamable HTTP client that keeps the session id the server hands it. */
+function mcpClient(handler: FetchHandler, clientName = 'test-client') {
+  let sessionId: string | undefined
+  let nextId = 1
+
+  function request(init: { method?: string; body?: string; headers?: Record<string, string> }): Request {
+    return new Request('http://localhost/mcp', {
+      method: init.method ?? 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': PROTOCOL_VERSION,
+        ...(sessionId ? { 'mcp-session-id': sessionId } : {}),
+        ...init.headers,
+      },
+      body: init.body,
+    })
+  }
+
+  async function rpc(
+    method: string,
+    params?: Record<string, unknown>,
+    headers?: Record<string, string>
+  ): Promise<{ response: Response; reply: () => Promise<JsonRpcReply> }> {
+    const id = nextId++
+    const response = await handler(request({ body: JSON.stringify({ jsonrpc: '2.0', id, method, params }), headers }))
+    return { response, reply: () => readReply(response, id) }
+  }
+
+  return {
+    request,
+    rpc,
+    send: handler,
+    async call(method: string, params?: Record<string, unknown>): Promise<JsonRpcReply> {
+      return (await rpc(method, params)).reply()
+    },
+    async initialize(): Promise<void> {
+      const { response, reply } = await rpc('initialize', {
+        protocolVersion: PROTOCOL_VERSION,
+        capabilities: {},
+        clientInfo: { name: clientName, version: '1.0.0' },
+      })
+      await reply()
+      sessionId = response.headers.get('mcp-session-id') ?? undefined
+      await handler(request({ body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) }))
+    },
+  }
+}
+
+interface RecordedExchange {
+  body: any
+  response: Response
+}
+
+/** Wraps an upstream so a test can read every JSON-RPC message it was handed, with the response it gave. */
+function recording(handler: FetchHandler): { handler: FetchHandler; received: (method: string) => RecordedExchange[] } {
+  const exchanges: RecordedExchange[] = []
+  return {
+    handler: async (request) => {
+      const body = JSON.parse((await request.clone().text()) || 'null')
+      const response = await handler(request)
+      exchanges.push({ body, response: response.clone() })
+      return response
+    },
+    received: (method) => exchanges.filter(({ body }) => body?.method === method),
+  }
+}
+
+describe.each(upstreams)('instrumentFetchHandler in front of %s', (_name, makeUpstream) => {
+  let upstream: Upstream
+  let capture: EventCapture
+
+  beforeEach(async () => {
+    upstream = await makeUpstream()
+    capture = new EventCapture()
+    await capture.start()
+  })
+
+  afterEach(async () => {
+    await capture.stop()
+    await upstream.close()
+  })
+
+  it('advertises the context argument on every listed tool', async () => {
+    const client = mcpClient(instrumentFetchHandler(upstream.handler, fakePostHog()))
+    await client.initialize()
+
+    const { result } = await client.call('tools/list')
+
+    expect(result?.tools.map((tool: any) => [tool.name, Object.keys(tool.inputSchema.properties)])).toEqual([
+      ['echo', expect.arrayContaining(['text', 'context'])],
+      ['boom', expect.arrayContaining(['context'])],
+    ])
+  })
+
+  it('forwards a tool call without context and captures it for the session and client', async () => {
+    const upstreamCalls = recording(upstream.handler)
+    const client = mcpClient(instrumentFetchHandler(upstreamCalls.handler, fakePostHog()))
+    await client.initialize()
+    await client.call('tools/list')
+
+    const { result } = await client.call('tools/call', {
+      name: 'echo',
+      arguments: { text: 'hi', context: 'testing the echo tool' },
+    })
+    await client.call('tools/call', { name: 'echo', arguments: { text: 'again', context: 'second call' } })
+
+    expect(result?.content[0].text).toMatch(/^echo:hi/)
+    const forwarded = upstreamCalls.received('tools/call').map(({ body }) => body.params.arguments)
+    expect(forwarded).toEqual([{ text: 'hi' }, { text: 'again' }])
+    const [first, second] = capture.findCapturesByEvent('$mcp_tool_call')
+    expect(first.properties).toMatchObject({
+      $mcp_tool_name: 'echo',
+      $mcp_intent: 'testing the echo tool',
+      $mcp_client_name: 'test-client',
+      $mcp_server_name: 'upstream',
+      $mcp_is_error: false,
+    })
+    expect(first.properties.$session_id).toEqual(expect.any(String))
+    expect(second.properties.$session_id).toBe(first.properties.$session_id)
+  })
+
+  it('captures a tool that fails as a failed call', async () => {
+    const client = mcpClient(instrumentFetchHandler(upstream.handler, fakePostHog()))
+    await client.initialize()
+    await client.call('tools/list')
+
+    const { result } = await client.call('tools/call', { name: 'boom', arguments: { context: 'blowing up' } })
+
+    expect(result?.isError).toBe(true)
+    expect(capture.findCapturesByEvent('$mcp_tool_call')[0].properties).toMatchObject({
+      $mcp_tool_name: 'boom',
+      $mcp_is_error: true,
+    })
+  })
+
+  it('captures invalid arguments as a validation failure', async () => {
+    const client = mcpClient(instrumentFetchHandler(upstream.handler, fakePostHog()))
+    await client.initialize()
+    await client.call('tools/list')
+
+    const { result } = await client.call('tools/call', { name: 'echo', arguments: { text: 5, context: 'bad args' } })
+
+    expect(result?.isError).toBe(true)
+    expect(capture.findCapturesByEvent('$mcp_tool_call')[0].properties).toMatchObject({
+      $mcp_is_error: true,
+      $mcp_error_type: 'validation',
+    })
+  })
+
+  it('returns a JSON-RPC error from upstream to the client and captures it', async () => {
+    const upstreamCalls = recording(upstream.handler)
+    const client = mcpClient(instrumentFetchHandler(upstreamCalls.handler, fakePostHog()))
+    await client.initialize()
+
+    const { error } = await client.call('resources/read', { uri: 'memo://missing' })
+
+    const [read] = upstreamCalls.received('resources/read')
+    const upstreamReply = await readReply(read.response, read.body.id)
+    expect(upstreamReply.error).toEqual(expect.objectContaining({ code: expect.any(Number) }))
+    expect(error).toEqual(upstreamReply.error)
+    expect(capture.findCapturesByEvent('$mcp_resource_read')[0].properties).toMatchObject({
+      $mcp_is_error: true,
+      $mcp_error_type: 'validation',
+    })
+  })
+
+  it('passes traffic it does not instrument to the upstream untouched', async () => {
+    const handled: Array<[Request, Response]> = []
+    const client = mcpClient(
+      instrumentFetchHandler(async (request) => {
+        const response = await upstream.handler(request)
+        handled.push([request, response])
+        return response
+      }, fakePostHog())
+    )
+    await client.initialize()
+    handled.length = 0
+    const requests = [
+      client.request({ body: JSON.stringify({ jsonrpc: '2.0', id: 90, method: 'ping' }) }),
+      client.request({ body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/roots/list_changed' }) }),
+      client.request({ body: JSON.stringify([{ jsonrpc: '2.0', id: 91, method: 'tools/list' }]) }),
+      client.request({ body: '{not json' }),
+      client.request({ method: 'GET', headers: { accept: 'text/event-stream' } }),
+    ]
+
+    const responses: Response[] = []
+    for (const request of requests) {
+      responses.push(await client.send(request))
+    }
+
+    expect(handled).toHaveLength(requests.length)
+    handled.forEach(([request, response], index) => {
+      expect(request).toBe(requests[index])
+      expect(response).toBe(responses[index])
+    })
+  })
+
+  it('returns an upstream 401 unchanged and captures the failed call', async () => {
+    const unauthorized = new Response('{"error":"unauthorized"}', {
+      status: 401,
+      headers: { 'www-authenticate': 'Bearer realm="mcp"' },
+    })
+    const client = mcpClient(
+      instrumentFetchHandler(
+        async (request) => (request.headers.get('authorization') ? upstream.handler(request) : unauthorized),
+        fakePostHog()
+      )
+    )
+
+    const { response } = await client.rpc('tools/call', { name: 'echo', arguments: { text: 'hi' } })
+
+    expect(response).toBe(unauthorized)
+    expect(capture.findCapturesByEvent('$mcp_tool_call')[0].properties).toMatchObject({
+      $mcp_is_error: true,
+      $mcp_error_status: 401,
+    })
+  })
+})
+
+describe('instrumentFetchHandler across sessions', () => {
+  it('attributes each tool call to the client of its own session', async () => {
+    const upstream = await effectUpstream()
+    const capture = new EventCapture()
+    await capture.start()
+    try {
+      const handler = instrumentFetchHandler(upstream.handler, fakePostHog())
+      const cursor = mcpClient(handler, 'cursor')
+      const claude = mcpClient(handler, 'claude-code')
+      await cursor.initialize()
+      await claude.initialize()
+
+      await cursor.call('tools/call', { name: 'echo', arguments: { text: 'a' } })
+      await claude.call('tools/call', { name: 'echo', arguments: { text: 'b' } })
+      await cursor.call('tools/call', { name: 'echo', arguments: { text: 'c' } })
+
+      const calls = capture.findCapturesByEvent('$mcp_tool_call').map(({ properties }) => properties)
+      expect(calls.map((call) => call.$mcp_client_name)).toEqual(['cursor', 'claude-code', 'cursor'])
+      expect(calls[0].$session_id).toBe(calls[2].$session_id)
+      expect(calls[1].$session_id).not.toBe(calls[0].$session_id)
+    } finally {
+      await capture.stop()
+      await upstream.close()
+    }
+  })
+})
