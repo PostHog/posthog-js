@@ -111,6 +111,23 @@ describe('postHogMiddleware', () => {
     })
 
     describe('projectToken resolution', () => {
+        it.each(['phx_secret_personal_key', 'phs_secret_project_key'])(
+            'warns without echoing secret token and skips cookie seeding for %s',
+            async (secretKey) => {
+                const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+                try {
+                    const middleware = postHogMiddleware({ projectToken: secretKey })
+                    await middleware(new MockNextRequest('https://example.com/') as any)
+
+                    expect(mockCookiesSet).not.toHaveBeenCalled()
+                    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Revoke this key'))
+                    expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining(secretKey))
+                } finally {
+                    warnSpy.mockRestore()
+                }
+            }
+        )
+
         it('reads projectToken from NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN when not in config', async () => {
             process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = 'phc_from_env'
             const middleware = postHogMiddleware({})

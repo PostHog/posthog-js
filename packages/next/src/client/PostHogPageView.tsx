@@ -4,7 +4,7 @@ import { Suspense, useEffect } from 'react'
 import { useParams, usePathname, useSearchParams } from 'next/navigation.js'
 import { usePostHog } from '@posthog/react'
 import { isArray } from '@posthog/core'
-import { getCurrentUrl } from '../shared/browser.js'
+import { acquirePageleaveCapture, getCurrentUrl, getNextBasePath, hasNextTrailingSlash } from '../shared/browser.js'
 
 export interface PostHogPageViewProps {
     /**
@@ -24,7 +24,9 @@ export interface PostHogPageViewProps {
  * Tracks pageviews on route change in Next.js App Router.
  *
  * Place this component inside your `PostHogProvider` (typically in `app/layout.tsx`).
- * It will automatically capture a `$pageview` event whenever the route changes.
+ * It will automatically capture a `$pageview` event whenever the route changes
+ * and enables `$pageleave` capture while mounted unless `capture_pageleave: false`
+ * is explicitly configured.
  *
  * Includes its own Suspense boundary (required by `useSearchParams()`), so you
  * don't need to wrap it in one yourself.
@@ -142,12 +144,21 @@ function PageViewTracker({ params }: PageViewTrackerProps = {}) {
     const pathname = usePathname()
     const searchParams = useSearchParams()
     const posthog = usePostHog()
-    const routeTemplate = params ? computeRouteTemplate(pathname, params) : undefined
+    const routeTemplate = params && pathname ? computeRouteTemplate(pathname, params) : undefined
+
+    useEffect(() => acquirePageleaveCapture(posthog), [posthog])
 
     useEffect(() => {
-        const search = searchParams.toString()
-        const currentUrl = getCurrentUrl(search ? `${pathname}?${search}` : pathname)
-        if (!posthog || !currentUrl) {
+        if (!posthog || pathname == null) {
+            return
+        }
+        const search = searchParams?.toString() ?? ''
+        const currentUrl = getCurrentUrl(
+            search ? `${pathname}?${search}` : pathname,
+            getNextBasePath(),
+            hasNextTrailingSlash()
+        )
+        if (!currentUrl) {
             return
         }
 

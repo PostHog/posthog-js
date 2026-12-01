@@ -1,3 +1,4 @@
+import { isNull } from '@posthog/core'
 import type { PostHogConfig } from 'posthog-js'
 import type { PostHogOptions } from 'posthog-node'
 import { DEFAULT_API_HOST } from './constants.js'
@@ -65,6 +66,16 @@ export function resolveProjectToken(projectToken?: unknown): string | undefined 
     return resolved
 }
 
+const POSTHOG_CLOUD_UI_HOSTS = new Map<string, string>([
+    ['us.i.posthog.com', 'https://us.posthog.com'],
+    ['us-assets.i.posthog.com', 'https://us.posthog.com'],
+    ['app.posthog.com', 'https://us.posthog.com'],
+    ['us.posthog.com', 'https://us.posthog.com'],
+    ['eu.i.posthog.com', 'https://eu.posthog.com'],
+    ['eu-assets.i.posthog.com', 'https://eu.posthog.com'],
+    ['eu.posthog.com', 'https://eu.posthog.com'],
+])
+
 export function resolveHost(host?: unknown): string | undefined {
     return normalizeConfigValue(host) ?? normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_HOST)
 }
@@ -74,11 +85,79 @@ export function resolveHostOrDefault(host?: unknown): string {
 }
 
 /**
+ * Resolves `ui_host` for browser initialization when `api_host` is a relative
+ * reverse-proxy path (such as `/ingest`). Explicit `ui_host` always wins.
+ */
+export function resolveUiHost(apiHost: string, explicitUiHost?: string | null): string | undefined {
+    if (isNull(explicitUiHost)) {
+        return undefined
+    }
+    const normalizedExplicit = normalizeConfigValue(explicitUiHost)
+    if (normalizedExplicit) {
+        return normalizedExplicit
+    }
+
+    if (!apiHost.startsWith('/') || apiHost.startsWith('//')) {
+        return undefined
+    }
+
+    const envHost = normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_HOST)
+    if (!envHost || envHost.startsWith('/')) {
+        return undefined
+    }
+
+    try {
+        // oxlint-disable-next-line compat/compat
+        const parsed = new URL(envHost)
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+            return undefined
+        }
+        return POSTHOG_CLOUD_UI_HOSTS.get(parsed.hostname.toLowerCase()) ?? parsed.origin
+    } catch {
+        return undefined
+    }
+}
+
+const SECRET_KEY_PREFIXES = ['phx_', 'phs_', 'pha_', 'phr_', 'phh_', 'phe_'] as const
+
+export function isSecretClientProjectToken(projectToken: string): boolean {
+    return SECRET_KEY_PREFIXES.some((prefix) => projectToken.startsWith(prefix))
+}
+
+/**
+ * Validates a resolved client project token without logging its raw value.
+ * Returns `false` for secret/backend keys (`phx_`, `phs_`, `pha_`, `phr_`, `phh_`, `phe_`),
+ * which must never be sent to browsers.
+ */
+export function isUsableClientProjectToken(projectToken: string, shouldWarn: boolean = true): boolean {
+    if (isSecretClientProjectToken(projectToken)) {
+        if (shouldWarn) {
+            const prefix = projectToken.slice(0, 4)
+            // oxlint-disable-next-line no-console
+            console.warn(
+                `[PostHog Next.js] projectToken starts with "${prefix}", which is a secret key and must not be used in the browser — PostHog will not be initialized. Revoke this key if it may have been exposed and use your project token ("phc_") instead.`
+            )
+        }
+        return false
+    }
+
+    if (!projectToken.startsWith('phc_') && shouldWarn) {
+        // oxlint-disable-next-line no-console
+        console.warn(
+            '[PostHog Next.js] projectToken does not start with "phc_". This may not be a valid PostHog project token.'
+        )
+    }
+
+    return true
+}
+
+/**
  * Next.js-specific defaults for the posthog-js client.
  *
  * These ensure the server can read both identity and consent state from cookies:
  * - `capture_pageview: false` — disables posthog-js automatic pageviews so the
- *   `PostHogPageView` component can handle them without duplicates
+ *   `PostHogPageView` component can handle them without duplicates (mounting
+ *   `PostHogPageView` enables `$pageleave` capture unless `capture_pageleave: false`)
  * - `capture_exceptions: true` — enables browser-side unhandled error and
  *   rejection capture by default for Next.js apps
  * - `persistence: 'localStorage+cookie'` — already the posthog-js default, made explicit
@@ -88,7 +167,7 @@ export function resolveHostOrDefault(host?: unknown): string {
  *   so posthog-js does not write cookies or localStorage; the middleware
  *   handles deleting the identity cookie separately
  *
- * Users can override any of these via the `options` prop on PostHogProvider.
+ * Users can override any of these via the `clientOptions` prop on PostHogProvider.
  */
 export const NEXTJS_CLIENT_DEFAULTS: Partial<PostHogConfig> = {
     capture_pageview: false,

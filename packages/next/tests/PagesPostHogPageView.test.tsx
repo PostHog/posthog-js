@@ -120,4 +120,89 @@ describe('Pages PostHogPageView', () => {
             $current_url: 'http://localhost/initial',
         })
     })
+
+    it.each([
+        [
+            'a nested route with query',
+            '/docs',
+            '/pricing?plan=pro',
+            '/pricing',
+            'http://localhost/docs/pricing?plan=pro',
+        ],
+        ['the root route', '/docs', '/', '/', 'http://localhost/docs'],
+        ['the root route with query', '/docs', '/?tab=1', '/', 'http://localhost/docs?tab=1'],
+        ['the root route with hash', '/docs', '/#top', '/', 'http://localhost/docs#top'],
+        ['a trailing-slash basePath at root', '/docs/', '/', '/', 'http://localhost/docs'],
+        [
+            'a trailing-slash basePath on a nested route',
+            '/docs/',
+            '/pricing?plan=pro',
+            '/pricing',
+            'http://localhost/docs/pricing?plan=pro',
+        ],
+    ])('prepends router.basePath to $current_url for %s', (_label, basePath, asPath, pathname, expectedUrl) => {
+        mockRouterState.current = {
+            asPath,
+            pathname,
+            basePath,
+            isReady: true,
+        } as any
+        render(<PostHogPageView />)
+
+        expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+            $current_url: expectedUrl,
+        })
+    })
+
+    it.each([
+        ['the root route', '/docs', '/', 'http://localhost/docs/'],
+        ['the root route with query', '/docs', '/?tab=1', 'http://localhost/docs/?tab=1'],
+        ['the root route with hash', '/docs', '/#top', 'http://localhost/docs/#top'],
+        ['a trailing-slash basePath at root', '/docs/', '/', 'http://localhost/docs/'],
+    ])(
+        'preserves trailing slash at basePath root when __NEXT_TRAILING_SLASH is true for %s',
+        (_label, basePath, asPath, expectedUrl) => {
+            process.env.__NEXT_TRAILING_SLASH = 'true'
+            mockRouterState.current = {
+                asPath,
+                pathname: '/',
+                basePath,
+                isReady: true,
+            } as any
+
+            try {
+                render(<PostHogPageView />)
+
+                expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+                    $current_url: expectedUrl,
+                })
+            } finally {
+                delete process.env.__NEXT_TRAILING_SLASH
+            }
+        }
+    )
+
+    it('enables capture_pageleave while mounted when on default if_capture_pageview and respects explicit false', () => {
+        const config: { disable_capture_url_hashes: boolean; capture_pageleave: boolean | 'if_capture_pageview' } = {
+            disable_capture_url_hashes: false,
+            capture_pageleave: 'if_capture_pageview',
+        }
+        const setConfig = vi.fn((next: Partial<typeof config>) => {
+            Object.assign(config, next)
+        })
+        mockUsePostHog.mockReturnValue({ capture: mockCapture, config, set_config: setConfig } as any)
+
+        const first = render(<PostHogPageView />)
+        expect(setConfig).toHaveBeenCalledWith({ capture_pageleave: true })
+        expect(config.capture_pageleave).toBe(true)
+        first.unmount()
+        expect(config.capture_pageleave).toBe('if_capture_pageview')
+
+        setConfig.mockClear()
+        config.capture_pageleave = false
+        const second = render(<PostHogPageView />)
+        expect(setConfig).not.toHaveBeenCalled()
+        second.unmount()
+        expect(setConfig).not.toHaveBeenCalled()
+    })
 })

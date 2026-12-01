@@ -160,6 +160,83 @@ describe('Pages PostHogProvider', () => {
         expect(mockClientPostHogProvider).toHaveBeenCalledWith(expect.objectContaining({ projectToken: expected }))
     })
 
+    it('refuses phx_ personal API keys without rendering ClientPostHogProvider', () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+        const secret = 'phx_pages_secret_key'
+
+        try {
+            render(
+                <PostHogProvider projectToken={secret}>
+                    <div data-testid="child">Child</div>
+                </PostHogProvider>
+            )
+
+            expect(screen.getByTestId('child')).toBeInTheDocument()
+            expect(mockClientPostHogProvider).not.toHaveBeenCalled()
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+            expect(String(warnSpy.mock.calls[0][0])).toContain('phx_')
+            expect(String(warnSpy.mock.calls[0][0])).not.toContain(secret)
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('still warns and refuses a phx_ secret key after a prior non-phc_ token warning', () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+        const secret = 'phx_after_non_phc_secret'
+
+        try {
+            const { rerender } = render(
+                <PostHogProvider projectToken="custom_token">
+                    <div data-testid="child">Child</div>
+                </PostHogProvider>
+            )
+
+            expect(mockClientPostHogProvider).toHaveBeenCalledTimes(1)
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+
+            mockClientPostHogProvider.mockClear()
+            warnSpy.mockClear()
+
+            rerender(
+                <PostHogProvider projectToken={secret}>
+                    <div data-testid="child">Child</div>
+                </PostHogProvider>
+            )
+
+            expect(screen.getByTestId('child')).toBeInTheDocument()
+            expect(mockClientPostHogProvider).not.toHaveBeenCalled()
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+            expect(String(warnSpy.mock.calls[0][0])).toContain('phx_')
+            expect(String(warnSpy.mock.calls[0][0])).not.toContain(secret)
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('derives EU ui_host when clientOptions.api_host is a relative proxy path', () => {
+        process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://eu.i.posthog.com'
+
+        try {
+            render(
+                <PostHogProvider projectToken="phc_test123" clientOptions={{ api_host: '/ingest' }}>
+                    <div>Child</div>
+                </PostHogProvider>
+            )
+
+            expect(mockClientPostHogProvider).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    options: expect.objectContaining({
+                        api_host: '/ingest',
+                        ui_host: 'https://eu.posthog.com',
+                    }),
+                })
+            )
+        } finally {
+            delete process.env.NEXT_PUBLIC_POSTHOG_HOST
+        }
+    })
+
     it('passes clientOptions.bootstrap to ClientPostHogProvider', () => {
         const bootstrap = { featureFlags: { 'flag-a': true } }
         render(

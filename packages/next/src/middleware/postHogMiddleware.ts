@@ -4,6 +4,7 @@ import { getPostHogCookieName, readPostHogCookie, serializePostHogCookie, isOpte
 import { generateAnonymousId } from '../shared/identity.js'
 import {
     getProjectTokenOption,
+    isUsableClientProjectToken,
     resolveHostOrDefault,
     resolveProjectToken,
     type ProjectTokenOptions,
@@ -141,7 +142,8 @@ function matchesPathPrefix(pathname: string, pathPrefix: string): boolean {
  * ```
  */
 export function postHogMiddleware(config: PostHogMiddlewareOptions = {}) {
-    const projectToken = resolveProjectToken(getProjectTokenOption(config))
+    const resolvedToken = resolveProjectToken(getProjectTokenOption(config))
+    const projectToken = resolvedToken && isUsableClientProjectToken(resolvedToken) ? resolvedToken : undefined
     const proxyConfig = resolveProxyConfig(config.proxy)
 
     return async function middleware(request: NextRequest) {

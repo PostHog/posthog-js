@@ -4,8 +4,11 @@ import { ClientPostHogProvider } from '../client/ClientPostHogProvider.js'
 import {
     NEXTJS_CLIENT_DEFAULTS,
     getProjectTokenOption,
+    isSecretClientProjectToken,
+    isUsableClientProjectToken,
     resolveHostOrDefault,
     resolveProjectToken,
+    resolveUiHost,
     type ProjectTokenOptions,
 } from '../shared/config.js'
 
@@ -33,27 +36,33 @@ export interface PagesPostHogProviderProps extends ProjectTokenOptions {
  * }
  * ```
  */
-let projectTokenWarned = false
-
 export function PostHogProvider({ clientOptions, children, ...tokenOptions }: PagesPostHogProviderProps) {
+    const warnedRef = React.useRef<{ secret?: boolean; nonPhc?: boolean }>({})
     const projectToken = resolveProjectToken(getProjectTokenOption(tokenOptions))
     if (!projectToken) {
         return <>{children}</>
     }
 
-    if (!projectTokenWarned && !projectToken.startsWith('phc_')) {
-        projectTokenWarned = true
-        // oxlint-disable-next-line no-console
-        console.warn(
-            `[PostHog Next.js] projectToken "${projectToken}" does not start with "phc_". This may not be a valid PostHog project token.`
-        )
+    const isSecret = isSecretClientProjectToken(projectToken)
+    const shouldWarn = isSecret
+        ? !warnedRef.current.secret
+        : !projectToken.startsWith('phc_') && !warnedRef.current.nonPhc
+    if (isSecret) {
+        warnedRef.current.secret = true
+    } else if (!projectToken.startsWith('phc_')) {
+        warnedRef.current.nonPhc = true
+    }
+    if (!isUsableClientProjectToken(projectToken, shouldWarn)) {
+        return <>{children}</>
     }
 
     const host = resolveHostOrDefault(clientOptions?.api_host)
+    const uiHost = resolveUiHost(host, clientOptions?.ui_host)
     const resolvedOptions: Partial<PostHogConfig> = {
         ...NEXTJS_CLIENT_DEFAULTS,
         ...clientOptions,
         ...(host ? { api_host: host } : {}),
+        ...(uiHost ? { ui_host: uiHost } : {}),
     }
 
     return (
