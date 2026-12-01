@@ -31,6 +31,32 @@ export const MIGRATION_GUIDE = 'https://posthog.com/docs/cli/migrating'
 // One build calls hog several times, so each variable is warned about once per process.
 const warnedVars = new Set<HogEnvVar>()
 
+// The CI providers whose OIDC token hog trades for a PostHog token, detected the way hog detects them.
+const OIDC_CI_PROVIDERS: { name: string; detect: (env: NodeJS.ProcessEnv) => boolean }[] = [
+    { name: 'Depot CI', detect: (env) => !!env.DEPOT_JOB_URL },
+    { name: 'GitHub Actions', detect: (env) => env.GITHUB_ACTIONS === 'true' },
+    { name: 'GitLab.com', detect: (env) => env.GITLAB_CI === 'true' && env.CI_SERVER_URL === 'https://gitlab.com' },
+]
+
+let suggestedOidc = false
+
+/** Points a CI build that uploads with a personal API key at the job's OIDC token, once per process. */
+function suggestOidc(hogEnv: NodeJS.ProcessEnv): void {
+    if (suggestedOidc || !hogEnv.HOG_PERSONAL_API_KEY) {
+        return
+    }
+
+    const provider = OIDC_CI_PROVIDERS.find(({ detect }) => detect(hogEnv))
+    if (!provider) {
+        return
+    }
+
+    suggestedOidc = true
+    process.stderr.write(
+        `[PostHog] This build runs in ${provider.name}, which can upload with the job's OIDC token instead of a personal API key. Run \`hog ci setup --scope error_tracking:write\` once in the repository, then remove the key. Migration guide: ${MIGRATION_GUIDE}\n`
+    )
+}
+
 /**
  * Reads a hog variable, falling back to the posthog-cli variable it replaces, with a warning to
  * rename it. The hog variable wins when both are set.
@@ -106,6 +132,8 @@ export function buildHogEnv(options: HogEnvOptions, env: NodeJS.ProcessEnv = pro
     if (options.logLevel === 'debug') {
         hogEnv.HOG_DEBUG = '1'
     }
+
+    suggestOidc(hogEnv)
 
     return hogEnv
 }

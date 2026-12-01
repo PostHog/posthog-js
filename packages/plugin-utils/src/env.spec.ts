@@ -111,3 +111,49 @@ describe('buildHogEnv', () => {
         expect(infoEnv).not.toHaveProperty('HOG_DEBUG')
     })
 })
+
+describe('the OIDC hint', () => {
+    // A fresh module per case, because the hint shows once per process.
+    async function freshBuildHogEnv(): Promise<typeof buildHogEnv> {
+        vi.resetModules()
+        return (await import('./env')).buildHogEnv
+    }
+
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    it.each([
+        { provider: 'Depot CI', ci: { DEPOT_JOB_URL: 'https://depot.dev/orgs/acme/jobs/1' } },
+        { provider: 'GitHub Actions', ci: { GITHUB_ACTIONS: 'true' } },
+        { provider: 'GitLab.com', ci: { GITLAB_CI: 'true', CI_SERVER_URL: 'https://gitlab.com' } },
+    ])('points a $provider build with a key at its OIDC token, once', async ({ provider, ci }) => {
+        const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+        const build = await freshBuildHogEnv()
+
+        build(testConfig(), ci)
+        build(testConfig(), ci)
+
+        expect(stderr.mock.calls.map(([message]) => message)).toEqual([
+            expect.stringContaining(`This build runs in ${provider}, which can upload with the job's OIDC token`),
+        ])
+    })
+
+    it.each([
+        { name: 'without a key', personalApiKey: '', ci: { GITHUB_ACTIONS: 'true' } },
+        { name: 'outside CI', personalApiKey: PERSONAL_API_KEY, ci: {} },
+        // Self-managed GitLab can't trade its token, so the hint would send the build nowhere.
+        {
+            name: 'on self-managed GitLab',
+            personalApiKey: PERSONAL_API_KEY,
+            ci: { GITLAB_CI: 'true', CI_SERVER_URL: 'https://gitlab.example.com' },
+        },
+    ])('stays quiet $name', async ({ personalApiKey, ci }) => {
+        const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+        const build = await freshBuildHogEnv()
+
+        build(testConfig({ personalApiKey }), ci)
+
+        expect(stderr).not.toHaveBeenCalled()
+    })
+})
