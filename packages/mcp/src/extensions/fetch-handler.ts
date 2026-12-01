@@ -51,7 +51,7 @@ type UpstreamReply =
 
 interface Exchange {
   httpRequest: Request
-  id: JsonRpcId
+  call: RelayedCall
   envelope?: Envelope
 }
 
@@ -110,8 +110,8 @@ export function createInstrumentedFetchHandler(
     }
 
     const relay = call.method === 'initialize' ? newRelay() : relayFor(sessionId ?? STATELESS_SESSION)
-    const exchange: Exchange = { httpRequest: request, id: call.id }
-    const response = await runInstrumented(relay, call, exchange, sessionId)
+    const exchange: Exchange = { httpRequest: request, call }
+    const response = await runInstrumented(relay, exchange, sessionId)
     const issuedSessionId = normalizeHeaderString(exchange.envelope?.headers.get(MCP_SESSION_HEADER))
     if (call.method === 'initialize' && issuedSessionId) {
       relays.set(issuedSessionId, relay)
@@ -124,11 +124,11 @@ function createRelay(upstream: FetchHandler, serverInfo: ServerClientInfoLike): 
   let clientInfo: ServerClientInfoLike | undefined
   const handlers: MCPServerLike['_requestHandlers'] = new Map()
   for (const method of FORWARDED_METHODS) {
-    handlers.set(method, (request, extra) => forward(upstream, method, request, extra))
+    handlers.set(method, (request, extra) => forward(upstream, request, extra))
   }
   handlers.set('initialize', async (request, extra) => {
     clientInfo = request.params?.clientInfo as ServerClientInfoLike | undefined
-    const result = await forward(upstream, 'initialize', request, extra)
+    const result = await forward(upstream, request, extra)
     Object.assign(serverInfo, (result as { serverInfo?: ServerClientInfoLike }).serverInfo)
     return result
   })
@@ -146,24 +146,11 @@ function createRelay(upstream: FetchHandler, serverInfo: ServerClientInfoLike): 
 
 async function forward(
   upstream: FetchHandler,
-  method: string,
   request: MCPRequestLike,
   extra: CompatibleRequestHandlerExtra | undefined
 ): Promise<unknown> {
   const exchange = (extra as RelayExtra)[EXCHANGE]
-  const headers = new Headers(exchange.httpRequest.headers)
-  headers.delete('content-length')
-  const reply = await readUpstreamReply(
-    await upstream(
-      new Request(exchange.httpRequest.url, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ jsonrpc: '2.0', id: exchange.id, method, params: request.params }),
-        signal: exchange.httpRequest.signal,
-      })
-    ),
-    exchange.id
-  )
+  const reply = await readUpstreamReply(await upstream(upstreamRequest(exchange, request)), exchange.call.id)
   switch (reply.kind) {
     case 'result':
       exchange.envelope = reply.envelope
@@ -176,13 +163,26 @@ async function forward(
   }
 }
 
+function upstreamRequest({ httpRequest, call }: Exchange, request: MCPRequestLike): Request {
+  if (request.params === call.params) {
+    return httpRequest
+  }
+  const headers = new Headers(httpRequest.headers)
+  headers.delete('content-length')
+  return new Request(httpRequest.url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ jsonrpc: '2.0', id: call.id, method: call.method, params: request.params }),
+    signal: httpRequest.signal,
+  })
+}
+
 async function runInstrumented(
   relay: MCPServerLike,
-  call: RelayedCall,
   exchange: Exchange,
   sessionId: string | undefined
 ): Promise<Response> {
-  const { httpRequest } = exchange
+  const { httpRequest, call } = exchange
   const extra: RelayExtra = {
     sessionId,
     requestId: call.id,

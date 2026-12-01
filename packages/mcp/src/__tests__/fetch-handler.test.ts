@@ -290,6 +290,24 @@ describe.each(upstreams)('instrumentFetchHandler in front of %s', (_name, makeUp
     expect(handled).toEqual([[request, response]])
   })
 
+  it('forwards a deeply nested tool call to the upstream byte for byte', async () => {
+    const bodies: string[] = []
+    const client = mcpClient(
+      instrumentFetchHandler(async (request) => {
+        bodies.push(await request.clone().text())
+        return upstream.handler(request)
+      }, fakePostHog())
+    )
+    await client.initialize()
+    const nested = '['.repeat(32_000) + ']'.repeat(32_000)
+    const body = `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"echo","arguments":{"text":"x","deep":${nested}}}}`
+
+    const response = await client.send(client.request({ body }))
+
+    expect(bodies.at(-1)).toBe(body)
+    expect(await readReply(response, 7)).toHaveProperty('result')
+  })
+
   it.each([
     ['tools/list', undefined],
     ['tools/call', { name: 'echo', arguments: { text: 'hi' } }],
