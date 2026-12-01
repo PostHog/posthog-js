@@ -262,6 +262,37 @@ describe.each(upstreams)('instrumentFetchHandler in front of %s', (_name, makeUp
     expect(second.properties.$session_id).toBe(first.properties.$session_id)
   })
 
+  it.each([
+    ['nope', 'after a listing that lacks it', '$mcp_unknown_tool', true, {}],
+    ['nope', 'before any listing', '$mcp_tool_call', false, {}],
+    [
+      'nope',
+      "when the host's resolveOriginalTool knows it",
+      '$mcp_tool_call',
+      true,
+      { resolveOriginalTool: () => ({ inputSchema: { type: 'object' } }) },
+    ],
+    ['send_feedback', 'with collectFeedback on', '$mcp_feedback', true, { collectFeedback: true }],
+  ])('records a call to %s %s as %s', async (tool, _when, expected, listFirst, options) => {
+    const logs: string[] = []
+    const client = mcpClient(
+      instrumentFetchHandler(upstream.handler, fakePostHog(), { ...options, logger: (message) => logs.push(message) })
+    )
+    await client.initialize()
+    if (listFirst) {
+      await client.call('tools/list')
+    }
+
+    await client.call('tools/call', { name: tool, arguments: { feedback_type: 'praise', details: 'nice' } })
+
+    const outcomes = capture
+      .getCaptures()
+      .map(({ event }) => event)
+      .filter((event) => !['$mcp_initialize', '$mcp_tools_list', '$exception'].includes(event))
+    expect(outcomes).toEqual([expected])
+    expect(logs.filter((message) => message.includes('resolveOriginalTool'))).toEqual([])
+  })
+
   it('captures a tool that fails as a failed call', async () => {
     const client = mcpClient(instrumentFetchHandler(upstream.handler, fakePostHog()))
     await client.initialize()

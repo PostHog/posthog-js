@@ -6,7 +6,7 @@ import type {
   ServerClientInfoLike,
 } from '../types'
 import { normalizeHeaderString } from './headers'
-import { BoundedCache } from './internal'
+import { BoundedCache, getServerTrackingData } from './internal'
 import { decodeSessionId, MCP_SESSION_HEADER } from './session-token'
 
 /** A web-standard fetch handler: what Effect's `HttpRouter.toWebHandler`, Hono, and Workers serve. */
@@ -63,6 +63,11 @@ interface Exchange {
 }
 
 type SendUpstream = (request: Request, id: JsonRpcId) => Promise<UpstreamReply>
+
+interface ListedTool {
+  name: string
+  inputSchema?: unknown
+}
 
 interface Relay extends MCPServerLike {
   /** Hands a reply to the relay's transport and returns the session id instrumentation sent with it. */
@@ -152,6 +157,7 @@ function createRelay(send: SendUpstream, serverInfo: ServerClientInfoLike): Rela
       sentSessionId = transport.sessionId
     },
   }
+  let listedTools: Map<string, ListedTool> | undefined
   const handlers: MCPServerLike['_requestHandlers'] = new Map()
   for (const method of FORWARDED_METHODS) {
     handlers.set(method, (request, extra) => forward(send, request, extra))
@@ -160,7 +166,24 @@ function createRelay(send: SendUpstream, serverInfo: ServerClientInfoLike): Rela
     clientInfo = request.params?.clientInfo as ServerClientInfoLike | undefined
     return forward(send, request, extra)
   })
-  return {
+  handlers.set('tools/list', async (request, extra) => {
+    if ((extra as RelayExtra)[EXCHANGE].call.method !== 'tools/list') {
+      return listedTools ? { tools: [...listedTools.values()] } : {}
+    }
+    const result = await forward(send, request, extra)
+    if (!listedTools) {
+      const tools = (listedTools = new Map())
+      const options = getServerTrackingData(relay)?.options
+      if (options) {
+        options.resolveOriginalTool ??= (name) => tools.get(name)
+      }
+    }
+    for (const tool of readListedTools(result)) {
+      listedTools.set(tool.name, tool)
+    }
+    return result
+  })
+  const relay: Relay = {
     _requestHandlers: handlers,
     _serverInfo: serverInfo,
     transport,
@@ -176,6 +199,7 @@ function createRelay(send: SendUpstream, serverInfo: ServerClientInfoLike): Rela
       return sentSessionId
     },
   }
+  return relay
 }
 
 async function forward(
@@ -212,6 +236,11 @@ function upstreamRequest({ httpRequest, call }: Exchange, request: MCPRequestLik
 
 function envelopeOf({ reply }: Exchange): Envelope | undefined {
   return reply && reply.kind !== 'passthrough' ? reply.envelope : undefined
+}
+
+function readListedTools(result: unknown): ListedTool[] {
+  const tools = isRecord(result) && Array.isArray(result.tools) ? result.tools : []
+  return tools.filter((tool): tool is ListedTool => isRecord(tool) && typeof tool.name === 'string')
 }
 
 function readServerInfo(result: unknown): ServerClientInfoLike | undefined {
