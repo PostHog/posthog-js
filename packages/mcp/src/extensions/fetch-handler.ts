@@ -1,7 +1,13 @@
-import type { CompatibleRequestHandlerExtra, MCPRequestLike, MCPServerLike, ServerClientInfoLike } from '../types'
+import type {
+  CompatibleRequestHandlerExtra,
+  CompatibleTransportLike,
+  MCPRequestLike,
+  MCPServerLike,
+  ServerClientInfoLike,
+} from '../types'
 import { normalizeHeaderString } from './headers'
 import { BoundedCache } from './internal'
-import { MCP_SESSION_HEADER } from './session-token'
+import { decodeSessionId, MCP_SESSION_HEADER } from './session-token'
 
 /** A web-standard fetch handler: what Effect's `HttpRouter.toWebHandler`, Hono, and Workers serve. */
 export type FetchHandler = (request: Request) => Promise<Response>
@@ -57,6 +63,11 @@ interface Exchange {
 
 type SendUpstream = (request: Request, id: JsonRpcId) => Promise<UpstreamReply>
 
+interface Relay extends MCPServerLike {
+  /** Hands a reply to the relay's transport and returns the session id instrumentation sent with it. */
+  sessionIdSentWith(message: Record<string, unknown>): string | undefined
+}
+
 const EXCHANGE = Symbol('posthog.mcp.exchange')
 
 type RelayExtra = CompatibleRequestHandlerExtra & { [EXCHANGE]: Exchange }
@@ -91,12 +102,12 @@ export function createInstrumentedFetchHandler(
     }
     return reply
   }
-  const newRelay = (): MCPServerLike => {
+  const newRelay = (): Relay => {
     const relay = createRelay(send, serverInfo)
     instrument(relay)
     return relay
   }
-  const relays = new BoundedCache<MCPServerLike>(MAX_SESSIONS)
+  const relays = new BoundedCache<Relay>(MAX_SESSIONS)
 
   return async (request) => {
     const sessionId = normalizeHeaderString(request.headers.get(MCP_SESSION_HEADER))
@@ -114,8 +125,9 @@ export function createInstrumentedFetchHandler(
       const issuedSessionId = normalizeHeaderString(envelopeOf(exchange)?.headers.get(MCP_SESSION_HEADER))
       const relay = newRelay()
       const response = await runInstrumented(relay, exchange, issuedSessionId)
-      if (issuedSessionId) {
-        relays.set(issuedSessionId, relay)
+      const replySessionId = normalizeHeaderString(response.headers.get(MCP_SESSION_HEADER))
+      if (envelopeOf(exchange) && replySessionId) {
+        relays.set(replySessionId, relay)
       }
       return response
     }
@@ -130,8 +142,15 @@ export function createInstrumentedFetchHandler(
   }
 }
 
-function createRelay(send: SendUpstream, serverInfo: ServerClientInfoLike): MCPServerLike {
+function createRelay(send: SendUpstream, serverInfo: ServerClientInfoLike): Relay {
   let clientInfo: ServerClientInfoLike | undefined
+  let sentSessionId: string | undefined
+  const transport: CompatibleTransportLike & { send(message: unknown): void } = {
+    sessionId: undefined,
+    send: () => {
+      sentSessionId = transport.sessionId
+    },
+  }
   const handlers: MCPServerLike['_requestHandlers'] = new Map()
   for (const method of FORWARDED_METHODS) {
     handlers.set(method, (request, extra) => forward(send, request, extra))
@@ -143,11 +162,17 @@ function createRelay(send: SendUpstream, serverInfo: ServerClientInfoLike): MCPS
   return {
     _requestHandlers: handlers,
     _serverInfo: serverInfo,
+    transport,
     getClientVersion: () => clientInfo,
     setRequestHandler: () => {
       throw new Error(
         'A fetch-handler relay forwards a fixed set of methods; register handlers on the upstream server.'
       )
+    },
+    sessionIdSentWith: (message) => {
+      sentSessionId = undefined
+      transport.send(message)
+      return sentSessionId
     },
   }
 }
@@ -195,14 +220,10 @@ function readServerInfo(result: unknown): ServerClientInfoLike | undefined {
     : undefined
 }
 
-async function runInstrumented(
-  relay: MCPServerLike,
-  exchange: Exchange,
-  sessionId: string | undefined
-): Promise<Response> {
+async function runInstrumented(relay: Relay, exchange: Exchange, sessionId: string | undefined): Promise<Response> {
   const { httpRequest, call } = exchange
   const extra: RelayExtra = {
-    sessionId,
+    sessionId: decodeSessionId(sessionId) ? undefined : sessionId,
     requestId: call.id,
     signal: httpRequest.signal,
     requestInfo: { headers: Object.fromEntries(httpRequest.headers) },
@@ -211,7 +232,8 @@ async function runInstrumented(
   const handler = relay._requestHandlers.get(call.method)!
   try {
     const result = await handler({ jsonrpc: '2.0', ...call }, extra)
-    return encodeReply({ jsonrpc: '2.0', id: call.id, result }, envelopeOf(exchange))
+    const message = { jsonrpc: '2.0', id: call.id, result }
+    return encodeReply(message, envelopeOf(exchange), relay.sessionIdSentWith(message))
   } catch (error) {
     if (error instanceof UpstreamPassthrough) {
       return error.response
@@ -274,7 +296,7 @@ async function readUpstreamReply(response: Response, id: JsonRpcId): Promise<Ups
   return passthrough
 }
 
-function encodeReply(message: Record<string, unknown>, envelope: Envelope | undefined): Response {
+function encodeReply(message: Record<string, unknown>, envelope: Envelope | undefined, sessionId?: string): Response {
   const json = JSON.stringify(message)
   if (!envelope) {
     return new Response(json, { headers: { 'content-type': 'application/json' } })
@@ -282,14 +304,15 @@ function encodeReply(message: Record<string, unknown>, envelope: Envelope | unde
   const headers = new Headers(envelope.headers)
   headers.delete('content-length')
   const { framing } = envelope
-  const body =
-    framing.kind === 'json'
-      ? json
-      : framing.events
-          .map(
-            (event, index) => `${index === framing.replyIndex ? withData(event.rawBlock, json) : event.rawBlock}\n\n`
-          )
-          .join('')
+  if (framing.kind === 'json') {
+    if (sessionId) {
+      headers.set(MCP_SESSION_HEADER, sessionId)
+    }
+    return new Response(json, { headers })
+  }
+  const body = framing.events
+    .map((event, index) => `${index === framing.replyIndex ? withData(event.rawBlock, json) : event.rawBlock}\n\n`)
+    .join('')
   return new Response(body, { headers })
 }
 

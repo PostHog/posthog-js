@@ -36,6 +36,21 @@ async function sdkUpstream(enableJsonResponse: boolean): Promise<Upstream> {
   return { handler: (request) => transport.handleRequest(request), close: () => server.close() }
 }
 
+function statelessSdkUpstream(): Upstream {
+  return {
+    handler: async (request) => {
+      const server = new SdkMcpServer({ name: 'upstream', version: '1.0.0' })
+      server.registerTool('echo', { inputSchema: { text: z.string() } }, async ({ text }) => ({
+        content: [{ type: 'text', text: `echo:${text}` }],
+      }))
+      const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
+      await server.connect(transport)
+      return transport.handleRequest(request)
+    },
+    close: async () => {},
+  }
+}
+
 const Echo = Tool.make('echo', { parameters: Schema.Struct({ text: Schema.String }), success: Schema.String })
 const Boom = Tool.make('boom', { parameters: Tool.EmptyParams, success: Schema.String, failure: Schema.String })
 const Tools = Toolkit.make(Echo, Boom)
@@ -376,6 +391,34 @@ describe.each(upstreams)('instrumentFetchHandler in front of %s', (_name, makeUp
       $mcp_is_error: true,
       $mcp_error_status: 401,
     })
+  })
+})
+
+describe('instrumentFetchHandler in front of a stateless SDK server answering in JSON', () => {
+  it('carries the client and session of initialize to later calls without changing their results', async () => {
+    const capture = new EventCapture()
+    await capture.start()
+    try {
+      const client = mcpClient(instrumentFetchHandler(statelessSdkUpstream().handler, fakePostHog()), 'cursor')
+      await client.initialize()
+
+      const replies = [
+        await client.call('tools/call', { name: 'echo', arguments: { text: 'a', context: 'first' } }),
+        await client.call('tools/call', { name: 'echo', arguments: { text: 'b', context: 'second' } }),
+      ]
+
+      expect(replies.map(({ result }) => result?.content)).toEqual([
+        [{ type: 'text', text: 'echo:a' }],
+        [{ type: 'text', text: 'echo:b' }],
+      ])
+      const [initialize, ...calls] = capture.getCaptures().map(({ properties }) => properties)
+      expect(calls.map((call) => [call.$mcp_client_name, call.$session_id])).toEqual([
+        ['cursor', initialize.$session_id],
+        ['cursor', initialize.$session_id],
+      ])
+    } finally {
+      await capture.stop()
+    }
   })
 })
 
