@@ -53,24 +53,101 @@ interface Group {
   variable: boolean
   // Alternation, nested groups and escapes we can't evaluate rule out the delimiter exemption.
   complex: boolean
+  // The `i` and `s` flags that inline modifier groups such as `(?i:...)` switch on for this group.
+  flags: string
 }
 
-const newGroup = (): Group => ({ atoms: [], variable: false, complex: false })
+const newGroup = (flags: string): Group => ({ atoms: [], variable: false, complex: false, flags })
+
+const MODIFIER_GROUP_PREFIX = /^\(\?([ims]*)(?:-([ims]*))?:/
+
+const applyModifiers = (flags: string, added: string, removed: string): string =>
+  ['i', 's'].filter((flag) => removed.indexOf(flag) < 0 && (flags + added).indexOf(flag) >= 0).join('')
 
 const ESCAPED_CONTROL_CHARACTERS: Record<string, string> = { n: '\n', r: '\r', t: '\t', f: '\f', v: '\v' }
 
-const atomCanMatch = (atom: Atom, character: string): boolean => {
-  if (atom.zeroWidth) {
-    return false
-  }
-  try {
-    return new RegExp(`^(?:${atom.source})$`).test(character)
-  } catch {
-    return true
-  }
+const isRequiredLiteral = (atom: Atom): boolean => atom.literal !== undefined && atom.min === atom.max && atom.min > 0
+
+// Caps the regex tests one group may cost, so a long pattern can't make the guard itself slow.
+const MAX_DELIMITER_CHECKS = 10000
+
+interface GroupFacts {
+  delimiterPositions: Record<string, number[]>
+  optionalLiterals: Record<string, boolean>
+  // Each spelling maps to the one literal that can take it, or null when several literals share it.
+  literalsBySpelling: Record<string, string | null>
+  nonLiteralSources: string[]
+  variableTermsBefore: number[]
+  variableTerms: number
 }
 
-const isRequiredLiteral = (atom: Atom): boolean => atom.literal !== undefined && atom.min === atom.max && atom.min > 0
+// A superset of the characters the engine treats as equal under `i`, which compares upper-cased
+// characters; two characters that share a spelling may collide and so are kept apart.
+const spellings = (character: string, ignoreCase: boolean): string[] =>
+  ignoreCase ? [character, character.toUpperCase()] : [character]
+
+const collectGroupFacts = (group: Group, ignoreCase: boolean): GroupFacts => {
+  const facts: GroupFacts = {
+    delimiterPositions: Object.create(null),
+    optionalLiterals: Object.create(null),
+    literalsBySpelling: Object.create(null),
+    nonLiteralSources: [],
+    variableTermsBefore: [],
+    variableTerms: 0,
+  }
+  const seenSources: Record<string, boolean> = Object.create(null)
+  group.atoms.forEach((atom, position) => {
+    facts.variableTermsBefore.push(facts.variableTerms)
+    if (atom.max > atom.min) {
+      facts.variableTerms++
+    }
+    const literal = atom.literal
+    if (literal === undefined) {
+      if (!atom.zeroWidth && !seenSources[atom.source]) {
+        seenSources[atom.source] = true
+        facts.nonLiteralSources.push(atom.source)
+      }
+      return
+    }
+    if (isRequiredLiteral(atom)) {
+      ;(facts.delimiterPositions[literal] ||= []).push(position)
+    } else {
+      facts.optionalLiterals[literal] = true
+    }
+    spellings(literal, ignoreCase).forEach((spelling) => {
+      const owner = facts.literalsBySpelling[spelling]
+      facts.literalsBySpelling[spelling] = owner === undefined || owner === literal ? literal : null
+    })
+  })
+  return facts
+}
+
+const compileAtomTests = (sources: string[], flags: string): RegExp[] =>
+  sources.map((source) => {
+    try {
+      return new RegExp(`^(?:${source})$`, flags)
+    } catch {
+      // A term we can't compile is assumed to match any delimiter.
+      return /[^]/
+    }
+  })
+
+const isSoleMatchOf = (delimiter: string, facts: GroupFacts, ignoreCase: boolean, atomTests: RegExp[]): boolean =>
+  !facts.optionalLiterals[delimiter] &&
+  spellings(delimiter, ignoreCase).every((spelling) => facts.literalsBySpelling[spelling] === delimiter) &&
+  !atomTests.some((atomTest) => atomTest.test(delimiter))
+
+// Walks the segments between consecutive occurrences, including the one that wraps into the next iteration.
+const hasAtMostOneVariableTermPerSegment = (occurrences: number[], facts: GroupFacts): boolean => {
+  const before = facts.variableTermsBefore
+  for (let i = 0; i < occurrences.length; i++) {
+    const end = i + 1 < occurrences.length ? before[occurrences[i + 1]] : facts.variableTerms + before[occurrences[0]]
+    if (end - before[occurrences[i]] > 1) {
+      return false
+    }
+  }
+  return true
+}
 
 /**
  * A repeated group is linear when one required literal splits every iteration and no other term can
@@ -80,24 +157,18 @@ const isDelimiterSplit = (group: Group): boolean => {
   if (group.complex) {
     return false
   }
-  const delimiters = group.atoms.filter(isRequiredLiteral).map((atom) => atom.literal as string)
-  return delimiters.some((delimiter) => {
-    const isDelimiter = (atom: Atom): boolean => isRequiredLiteral(atom) && atom.literal === delimiter
-    if (!group.atoms.every((atom) => isDelimiter(atom) || !atomCanMatch(atom, delimiter))) {
-      return false
-    }
-    const first = group.atoms.findIndex(isDelimiter)
-    let variableTerms = 0
-    for (let offset = 1; offset <= group.atoms.length; offset++) {
-      const atom = group.atoms[(first + offset) % group.atoms.length]
-      if (isDelimiter(atom)) {
-        variableTerms = 0
-      } else if (atom.max > atom.min && ++variableTerms > 1) {
-        return false
-      }
-    }
-    return true
-  })
+  const ignoreCase = group.flags.indexOf('i') >= 0
+  const facts = collectGroupFacts(group, ignoreCase)
+  const delimiters = Object.keys(facts.delimiterPositions)
+  if (delimiters.length === 0 || facts.nonLiteralSources.length * delimiters.length > MAX_DELIMITER_CHECKS) {
+    return false
+  }
+  const atomTests = compileAtomTests(facts.nonLiteralSources, group.flags)
+  return delimiters.some(
+    (delimiter) =>
+      isSoleMatchOf(delimiter, facts, ignoreCase, atomTests) &&
+      hasAtMostOneVariableTermPerSegment(facts.delimiterPositions[delimiter], facts)
+  )
 }
 
 /**
@@ -108,7 +179,7 @@ const isDelimiterSplit = (group: Group): boolean => {
  * Overlapping alternation such as `(a|a)*` is not detected.
  */
 export const hasNestedQuantifier = (pattern: string): boolean => {
-  const groups: Group[] = [newGroup()]
+  const groups: Group[] = [newGroup('')]
   let closedGroup: Group | undefined
   let lastAtom: Atom | undefined
   let previousWasQuantifier = false
@@ -165,12 +236,18 @@ export const hasNestedQuantifier = (pattern: string): boolean => {
       }
       atom = { source: pattern.slice(start, index + 1), min: 1, max: 1 }
     } else if (character === '(') {
-      const group = newGroup()
+      const group = newGroup(current.flags)
       if (pattern[index + 1] === '?') {
-        const prefix = /^\(\?(?::|=|!|<=|<!|<[^>]*>)/.exec(pattern.slice(index))
+        const rest = pattern.slice(index)
+        const prefix = /^\(\?(?::|=|!|<=|<!|<[^>]*>)/.exec(rest)
+        const modifiers = prefix ? null : MODIFIER_GROUP_PREFIX.exec(rest)
         if (prefix) {
           index += prefix[0].length - 1
           group.complex = /^\(\?<?[=!]/.test(prefix[0])
+        } else if (modifiers) {
+          index += modifiers[0].length - 1
+          group.complex = true
+          group.flags = applyModifiers(current.flags, modifiers[1], modifiers[2] ?? '')
         } else {
           index++
           group.complex = true

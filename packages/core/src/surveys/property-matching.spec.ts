@@ -139,6 +139,113 @@ describe('shared property matching contract', () => {
       expect(hasNestedQuantifier(pattern)).toBe(false)
     })
 
+    it.each([
+      ['^(?:/[^/]+/?)+$', true],
+      ['^(?:/[^/]+/{0})+$', true],
+      ['^(?:/[^/]+[^/]+/)+$', true],
+      ['^(?:[^/]+//[^/]+)+$', true],
+      ['^(?:/[^/]+/[^/]+)+$', false],
+      ['^(?:/[^/]*/[^/]*)+$', false],
+    ])('counts variable terms between every pair of delimiters in %s', (pattern, expected) => {
+      expect(hasNestedQuantifier(pattern)).toBe(expected)
+    })
+
+    describe('guard cost on long patterns', () => {
+      const distinctLiterals = (count: number, from = 0x4e00): string[] =>
+        Array.from({ length: count }, (_, i) => String.fromCharCode(from + i))
+
+      const countRegExpConstructions = (run: () => void): number => {
+        const OriginalRegExp = globalThis.RegExp
+        let constructions = 0
+        globalThis.RegExp = new Proxy(OriginalRegExp, {
+          construct(target, args, newTarget) {
+            constructions++
+            return Reflect.construct(target, args, newTarget)
+          },
+        })
+        try {
+          run()
+        } finally {
+          globalThis.RegExp = OriginalRegExp
+        }
+        return constructions
+      }
+
+      it.each([
+        ['a long repeated literal run', '^(' + 'ab'.repeat(1000) + '.*)+$', true],
+        ['a long single-literal run', '^(' + 'a'.repeat(16000) + '.*)+$', true],
+        ['thousands of distinct literals', '^(' + distinctLiterals(3000).join('') + '.*)+$', true],
+        [
+          'thousands of paired literals',
+          '^(' +
+            distinctLiterals(2000)
+              .map((literal) => literal + literal)
+              .join('') +
+            '[0-9]*[0-9]*)+$',
+          true,
+        ],
+        ['a long delimiter-split group', '^(' + 'ab'.repeat(1000) + '[^/]+/)+$', false],
+      ])('compiles each distinct term once for %s', (_, pattern, expected) => {
+        let flagged: boolean | undefined
+        const constructions = countRegExpConstructions(() => {
+          flagged = hasNestedQuantifier(pattern)
+        })
+        expect(flagged).toBe(expected)
+        expect(constructions).toBeLessThanOrEqual(1)
+      })
+
+      it('still matches a long delimiter-split group', () => {
+        expect(isMatchingRegex('ab'.repeat(1000) + 'z/', '^(' + 'ab'.repeat(1000) + '[^/]+/)+$')).toBe(true)
+      })
+
+      it('rejects a delimiter-split group once its checks exceed the budget', () => {
+        const pattern = (ranges: number): string =>
+          '^(?:' +
+          distinctLiterals(ranges)
+            .map((end) => `[\\u4e00-${end}]`)
+            .join('') +
+          distinctLiterals(100, 0x100).join('') +
+          '\\d+)+$'
+
+        expect(hasNestedQuantifier(pattern(99))).toBe(false)
+        expect(hasNestedQuantifier(pattern(100))).toBe(true)
+      })
+    })
+
+    it('matches delimiter-split patterns without Array.prototype.findIndex', async () => {
+      // A fresh module has an empty compile cache, so the guard really runs without findIndex.
+      const isMatching = await freshIsMatchingRegex()
+      const originalFindIndex = Array.prototype.findIndex
+      try {
+        ;(Array.prototype as { findIndex?: unknown }).findIndex = undefined
+        expect(isMatching('https://example.com/admin/users', '^https://example\\.com/admin(?:/[^/]+)*$')).toBe(true)
+        expect(isMatching('192.168.1.10', '^([0-9]{1,3}\\.){3}[0-9]{1,3}$')).toBe(true)
+      } finally {
+        Array.prototype.findIndex = originalFindIndex
+      }
+    })
+
+    it.each([
+      ['^(?i:(?:a[A-Z]+)+)$', true],
+      ['^(?s:(?:\\n.+)+)x$', true],
+      ['^(?i-s:(?:a[A-Z]+)+)$', true],
+      ['^(?s-i:(?:\\n.+)+)x$', true],
+      ['^(?i:(?:(?:a[A-Z]+)+)+)$', true],
+      ['(?i:a[A-Z]+)+', true],
+      ['^(?-i:(?:a[A-Z]+)+)$', false],
+      ['^(?i:(?-i:(?:a[A-Z]+)+))$', false],
+      ['^(?m:(?:a[A-Z]+)+)$', false],
+      ['^(?i:(?:/[^/]+)*)$', false],
+      ['^(?:a[A-Z]+)+(?i:b)$', false],
+    ])('checks delimiters of %s under its inline modifiers', (pattern, expected) => {
+      expect(hasNestedQuantifier(pattern)).toBe(expected)
+    })
+
+    it('treats case variants of a delimiter as other terms that can match it under the i modifier', () => {
+      expect(hasNestedQuantifier('^(?:a[^a]+A)+$')).toBe(false)
+      expect(hasNestedQuantifier('^(?i:(?:a[^a]+A)+)$')).toBe(true)
+    })
+
     it('returns no match quickly for catastrophic backtracking input', () => {
       const start = Date.now()
       expect(isMatchingRegex('a'.repeat(40) + '!', '^(a+)+$')).toBe(false)
