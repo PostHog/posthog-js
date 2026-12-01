@@ -129,6 +129,19 @@ describe('ConversationsPersistence', () => {
 
             expect(readStorage()?.widgetSessionId).toBe('restored-session-id-123')
             expect(persistence.getOrCreateWidgetSessionId()).toBe('restored-session-id-123')
+            expect(persistence.isRestoredWidgetSession()).toBe(true)
+        })
+
+        it('should rotate a restored widget_session_id into a new, unrestored one and keep other state', () => {
+            persistence.setWidgetSessionId('restored-session-id-123')
+            persistence.saveWidgetState('open')
+
+            const rotated = persistence.rotateWidgetSessionId()
+
+            expect(rotated).not.toBe('restored-session-id-123')
+            expect(persistence.getOrCreateWidgetSessionId()).toBe(rotated)
+            expect(persistence.isRestoredWidgetSession()).toBe(false)
+            expect(persistence.loadWidgetState()).toBe('open')
         })
 
         it('should generate new widget_session_id after clearing', () => {

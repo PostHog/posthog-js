@@ -21,6 +21,8 @@ vi.mock('../../../extensions/conversations/external/persistence', () => {
             let storedTicketId: string | null = null
             return {
                 getOrCreateWidgetSessionId: vi.fn().mockReturnValue('test-widget-session-id'),
+                isRestoredWidgetSession: vi.fn().mockReturnValue(false),
+                rotateWidgetSessionId: vi.fn().mockReturnValue('rotated-widget-session-id'),
                 isNewWidgetSession: vi.fn(() => persistenceState.isNewWidgetSession),
                 setWidgetSessionId: vi.fn(),
                 loadTicketId: vi.fn(() => storedTicketId),

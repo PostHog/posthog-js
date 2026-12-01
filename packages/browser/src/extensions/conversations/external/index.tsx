@@ -141,6 +141,9 @@ export class ConversationsManager implements ConversationsManagerInterface {
     // SECURITY: widget_session_id is the key for access control
     // This is a random UUID that only this browser knows
     private _widgetSessionId: string
+    // The identity the manager last saw, so setIdentity() can tell a switch between users from a first login.
+    private _identityDistinctId: string | null = null
+    private _sessionHandoverPending: boolean = true
     // True when this page load generated the widget_session_id, so the first ticket list
     // fetch at boot can only return nothing. Cleared once it has been used or by restore.
     private _skipInitialTicketsFetch: boolean
@@ -174,6 +177,7 @@ export class ConversationsManager implements ConversationsManagerInterface {
 
         this._widgetSessionId = this._persistence.getOrCreateWidgetSessionId()
         this._skipInitialTicketsFetch = this._persistence.isNewWidgetSession()
+        this._identityDistinctId = _posthog.config.identity_distinct_id ?? null
 
         // Determine if widget should be shown based on config and domain
         this._isWidgetEnabled = config.widgetEnabled === true
@@ -234,7 +238,7 @@ export class ConversationsManager implements ConversationsManagerInterface {
             const name = userTraits?.name || personTraits.name || null
             const email = userTraits?.email || personTraits.email || null
 
-            const identity = this._identityFields()
+            const identity = this._identityRequestFields()
             const payload: Partial<SendMessagePayload> = {
                 message: message.trim(),
                 traits: {
@@ -244,13 +248,11 @@ export class ConversationsManager implements ConversationsManagerInterface {
                 ticket_id: ticketId,
             }
 
-            // Identity mode also sends the session so the server can hand over tickets this browser
-            // opened before the user was identified. Only this browser holds the session ID.
-            payload.widget_session_id = this._widgetSessionId
             if (identity) {
                 Object.assign(payload, identity)
                 payload.distinct_id = identity.identity_distinct_id
             } else {
+                payload.widget_session_id = this._widgetSessionId
                 payload.distinct_id = this._posthog.get_distinct_id()
             }
 
@@ -366,11 +368,10 @@ export class ConversationsManager implements ConversationsManagerInterface {
 
         // oxlint-disable-next-line compat/compat
         return new Promise((resolve, reject) => {
-            const identity = this._identityFields()
+            const identity = this._identityRequestFields()
             const queryParams: Record<string, string> = {
                 limit: '50',
-                widget_session_id: this._widgetSessionId,
-                ...identity,
+                ...(identity || { widget_session_id: this._widgetSessionId }),
             }
 
             if (after) {
@@ -428,8 +429,8 @@ export class ConversationsManager implements ConversationsManagerInterface {
 
         // oxlint-disable-next-line compat/compat
         return new Promise((resolve, reject) => {
-            const identity = this._identityFields()
-            const data = { widget_session_id: this._widgetSessionId, ...identity }
+            const identity = this._identityRequestFields()
+            const data = identity || { widget_session_id: this._widgetSessionId }
 
             this._posthog._send_request({
                 url: this._posthog.requestRouter.endpointFor(
@@ -1516,12 +1517,11 @@ export class ConversationsManager implements ConversationsManagerInterface {
     async getTickets(options?: GetTicketsOptions): Promise<GetTicketsResponse> {
         const token = this._config.token
 
-        const identity = this._identityFields()
+        const identity = this._identityRequestFields()
         const queryParams: Record<string, string> = {
             limit: String(options?.limit ?? 20),
             offset: String(options?.offset ?? 0),
-            widget_session_id: this._widgetSessionId,
-            ...identity,
+            ...(identity || { widget_session_id: this._widgetSessionId }),
         }
 
         if (options?.status) {
@@ -1653,6 +1653,20 @@ export class ConversationsManager implements ConversationsManagerInterface {
         return this._widgetSessionId
     }
 
+    private _identityRequestFields(): Record<string, string> | null {
+        const fields = this._identityFields()
+        // The first identity request after load or setIdentity() also carries the anonymous session,
+        // so the server hands over the tickets this browser opened before the user was identified.
+        // Sending it once keeps the session out of later request URLs.
+        if (fields && this._sessionHandoverPending) {
+            this._sessionHandoverPending = false
+            if (!this._persistence.isRestoredWidgetSession()) {
+                fields.widget_session_id = this._widgetSessionId
+            }
+        }
+        return fields
+    }
+
     private _identityFields(): Record<string, string> | null {
         const id = this._posthog.config.identity_distinct_id
         const hash = this._posthog.config.identity_hash
@@ -1688,15 +1702,29 @@ export class ConversationsManager implements ConversationsManagerInterface {
     }
 
     setIdentity(): void {
+        const identityDistinctId = this._posthog.config.identity_distinct_id ?? null
+        if (this._identityDistinctId && this._identityDistinctId !== identityDistinctId) {
+            this._rotateWidgetSession()
+        }
+        this._identityDistinctId = identityDistinctId
+        this._sessionHandoverPending = true
         this._resetConversationState()
         this._widgetRef?.setIdentityMode(true)
         void this._loadTicketsAndReconcileView()
     }
 
     clearIdentity(): void {
+        this._identityDistinctId = null
+        this._sessionHandoverPending = false
+        // The session may hold tickets the verified user claimed, so the next visitor gets a new one.
+        this._rotateWidgetSession()
         this._resetConversationState()
         this._widgetRef?.setIdentityMode(false)
         void this._loadTicketsAndReconcileView()
+    }
+
+    private _rotateWidgetSession(): void {
+        this._widgetSessionId = this._persistence.rotateWidgetSessionId()
     }
 
     private _resetConversationState(): void {

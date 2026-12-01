@@ -14,6 +14,7 @@ const logger = createLogger('[ConversationsPersistence]')
 
 interface ConversationsStorageData {
     widgetSessionId?: string
+    widgetSessionRestored?: boolean
     ticketId?: string | null
     widgetState?: 'open' | 'closed'
     userTraits?: UserProvidedTraits | null
@@ -88,7 +89,28 @@ export class ConversationsPersistence {
         this._cachedWidgetSessionId = id
         this._createdWidgetSessionId = false
         const data = this._read() || {}
-        this._write({ ...data, widgetSessionId: id })
+        this._write({ ...data, widgetSessionId: id, widgetSessionRestored: true })
+    }
+
+    /**
+     * Whether the current session ID came from a restore link rather than from this browser.
+     * Anyone can send a restore link, so such a session must not be handed to a verified user.
+     */
+    isRestoredWidgetSession(): boolean {
+        return this._read()?.widgetSessionRestored === true
+    }
+
+    /**
+     * Replace the widget session ID with a new one, keeping the rest of the stored state.
+     */
+    rotateWidgetSessionId(): string {
+        const sessionId = uuidv7()
+        const data = this._read() || {}
+        delete data.widgetSessionRestored
+        this._write({ ...data, widgetSessionId: sessionId })
+        this._cachedWidgetSessionId = sessionId
+        this._createdWidgetSessionId = true
+        return sessionId
     }
 
     /**
@@ -100,6 +122,7 @@ export class ConversationsPersistence {
         const data = this._read()
         if (data) {
             delete data.widgetSessionId
+            delete data.widgetSessionRestored
             this._write(data)
         }
     }
