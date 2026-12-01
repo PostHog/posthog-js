@@ -22,6 +22,7 @@
 - **Breaking:** `$feature_flag_called` events carry `$used_bootstrap_value` only for a flag set in `bootstrap.featureFlags`, like posthog-ios and posthog-android
 - **Breaking:** `getFeatureFlagDetails()` is internal and can change in any release — use `getAllFeatureFlags()`
 - **Breaking:** `identify()` requires a distinct ID in its type, like posthog-ios, posthog-android and posthog_flutter — replace `identify(undefined, properties)` with `setPersonProperties(properties)`
+- **Breaking:** `identify()` with an empty or whitespace-only distinct ID logs a warning and does nothing, like posthog-ios and posthog-android, instead of saving a blank distinct ID or sending `$set` for the current one
 - **Breaking:** `PostHog` extends `PostHogCoreBase` from `@posthog/core` instead of `PostHogCore`, which only matters to code that refers to those types
 - **Breaking:** rename the per-call `sendEvent` option of `getFeatureFlag()`, `getFeatureFlagResult()` and `isFeatureEnabled()` to `sendFeatureFlagEvent`
 - **Breaking:** remove `getFeatureFlagPayload()` — use `getFeatureFlagResult(key, { sendFeatureFlagEvent: false })?.payload`
@@ -74,3 +75,6 @@
 - Send the device time zone as `timezone` with `/flags` requests, like posthog-ios and posthog-android; set `$timezone` to `null` in `customAppProperties` to leave it out
 - Add `captureFeatureView(flag, flagVariant?)` and `captureFeatureInteraction(flag, flagVariant?)`, like posthog-ios and posthog-android: they capture `$feature_view` and `$feature_interaction` with `feature_flag` and `feature_flag_variant`, and set the `$feature_view/<flag>` or `$feature_interaction/<flag>` person property to the variant. Without `flagVariant` they read the flag without capturing `$feature_flag_called`, and skip the event when the flag has no value
 - Add `resetGroupPropertiesForFlags(groupType, reloadFeatureFlags?)` to reset one group type's properties for flags and keep the others, like posthog-ios and posthog-android
+- Debug mode logs only the name and uuid of each event, the number of events in each flush, and the type of an error `before_send` throws, like posthog-ios, posthog-android and posthog-node, instead of the whole event
+- Take the random bits of event uuids from `crypto.getRandomValues` when the runtime has it, such as with `react-native-get-random-values` imported first, like posthog-node; otherwise `Math.random`, as in 4.x
+- Keep a registered `$cookieless_mode`, `$ignore_sent_at` or `$product_tour_id` on minimal `$feature_flag_called` events, like posthog-ios and posthog-node
