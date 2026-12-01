@@ -606,15 +606,6 @@ export class PostHog extends PostHogCoreBase {
   private _captureShuttingDown = false
 
   /**
-   * The project token the client was created with.
-   *
-   * @deprecated Use `projectToken` instead.
-   */
-  get apiKey(): string {
-    return this.projectToken
-  }
-
-  /**
    * Creates a new PostHog instance for React Native. See [`PostHogOptions`](#posthogoptions) for all configuration options.
    *
    * If you prefer not to use the PostHogProvider, you can initialize PostHog in its own file and import the instance from there.

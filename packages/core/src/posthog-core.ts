@@ -38,7 +38,7 @@ import {
   updateFlagValue,
 } from './featureFlagUtils'
 import { Compression, FeatureFlagError, PostHogPersistedProperty } from './types'
-import { maybeAdd, PostHogCoreStateless, QuotaLimitedFeature } from './posthog-core-stateless'
+import { maybeAdd, PostHogCoreStatelessBase, QuotaLimitedFeature } from './posthog-core-stateless'
 import { uuidv7 } from './vendor/uuidv7'
 import { isEmptyObject, isNullish, getPersonPropertiesHash, isObject, isArray, isString, getEventUuid } from './utils'
 import { EventHint } from './error-tracking'
@@ -128,7 +128,7 @@ const SESSION_ACTIVITY_PERSIST_GRANULARITY_MS = 5_000
  * The PostHog client core without the feature flag getters that `getFeatureFlagResult()`,
  * `getAllFeatureFlags()` and `updateFlags()` replace.
  */
-export abstract class PostHogCoreBase extends PostHogCoreStateless {
+export abstract class PostHogCoreBase extends PostHogCoreStatelessBase {
   // options
   private sendFeatureFlagEvent: boolean
   private disableRemoteFeatureFlags: boolean
@@ -1102,7 +1102,7 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
 
   // An SDK can discard an obsolete result without recording it as a request failure.
   protected getFlagsForContext(
-    ...args: Parameters<PostHogCoreStateless['getFlags']>
+    ...args: Parameters<PostHogCoreStatelessBase['getFlags']>
   ): Promise<GetFlagsResult | undefined> {
     return super.getFlags(...args)
   }
@@ -2164,6 +2164,15 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
 
 /** The PostHog client core, including the deprecated feature flag getters. */
 export abstract class PostHogCore extends PostHogCoreBase {
+  /**
+   * The project token the client was created with. Same value as `projectToken`.
+   *
+   * @deprecated Use `projectToken` instead.
+   */
+  get apiKey(): string {
+    return this.projectToken
+  }
+
   protected usesLegacyEventPersonState(): boolean {
     return true
   }

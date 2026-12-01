@@ -4,6 +4,7 @@
 
 - **Breaking:** session replay, native crash capture and push notification capture need the optional `@posthog/react-native-plugin` 3.x. `posthog-react-native-session-replay` is no longer loaded, and a plugin older than 3.0 is ignored with a warning to upgrade
 - **Breaking:** remove the `PostHogProvider` `apiKey` prop — pass `projectToken` instead
+- **Breaking:** remove the deprecated `posthog.apiKey` getter — read `posthog.projectToken` instead
 - **Breaking:** remove `evaluationEnvironments` from the `PostHogOptions` type — pass `evaluationContexts` instead
 - **Breaking:** remove `disableRemoteConfig`, which had no effect, from the `PostHogOptions` type
 - **Breaking:** remove `sessionReplayConfig.iOSdebouncerDelayMs` and `androidDebouncerDelayMs` — pass `throttleDelayMs` instead

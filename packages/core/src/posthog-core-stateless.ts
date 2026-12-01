@@ -353,7 +353,12 @@ export enum QuotaLimitedFeature {
  */
 const DEFAULT_QUEUE_ROUTE = 'default'
 
-export abstract class PostHogCoreStateless {
+/**
+ * The stateless client core without the deprecated `apiKey` getter. `PostHogCoreBase`, and so
+ * posthog-react-native 5.0, builds on it. `PostHogCoreStateless` adds the getter back for
+ * posthog-node and SDK builds already published against it.
+ */
+export abstract class PostHogCoreStatelessBase {
   // options
   readonly projectToken: string
   readonly host: string
@@ -456,11 +461,6 @@ export abstract class PostHogCoreStateless {
   // This is our abstracted storage. Each implementation should handle its own
   abstract getPersistedProperty<T>(key: PostHogPersistedProperty): T | undefined
   abstract setPersistedProperty<T>(key: PostHogPersistedProperty, value: T | null): void
-
-  /** The project token the client was created with. Same value as `projectToken`. */
-  get apiKey(): string {
-    return this.projectToken
-  }
 
   constructor(projectToken: string, options: PostHogCoreOptions = {}) {
     const normalizedProjectToken = typeof projectToken === 'string' ? projectToken.trim() : ''
@@ -2308,5 +2308,17 @@ export abstract class PostHogCoreStateless {
       })
     }
     return this.shutdownPromise
+  }
+}
+
+/** The stateless client core that posthog-node builds on. */
+export abstract class PostHogCoreStateless extends PostHogCoreStatelessBase {
+  /**
+   * The project token the client was created with. Same value as `projectToken`.
+   *
+   * @deprecated Use `projectToken` instead.
+   */
+  get apiKey(): string {
+    return this.projectToken
   }
 }

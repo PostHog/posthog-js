@@ -328,7 +328,8 @@ describe('PostHogProvider', () => {
 
     const posthog = onClient.mock.calls[0][0] as PostHog
     expect(posthog.projectToken).toEqual(expected)
-    expect(posthog.apiKey).toEqual(expected)
+    // @ts-expect-error 5.0 removed the deprecated apiKey getter
+    expect(posthog.apiKey).toBeUndefined()
     expect(posthog.isDisabled).toEqual(false)
   })
 })
