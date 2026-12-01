@@ -509,7 +509,7 @@ describe('RatingQuestion', () => {
     it('submit button is enabled initially if question is optional', () => {
         const optionalQuestion = { ...ratingQuestion, optional: true }
         render(<RatingQuestion {...baseProps} question={optionalQuestion} initialValue={null} />)
-        const submitButton = screen.getByText(mockAppearance.submitButtonText)
+        const submitButton = screen.getByText('Skip')
         expect(submitButton).not.toBeDisabled()
     })
 

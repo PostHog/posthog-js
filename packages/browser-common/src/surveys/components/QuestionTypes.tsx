@@ -81,6 +81,14 @@ const initializeOpenEndedState = (
     }
 }
 
+// An optional question with no answer yet submits as a skip, so say so on the button. An explicit
+// per-question buttonText always wins.
+const getSubmitText = (
+    question: { buttonText?: string | undefined; optional?: boolean | undefined },
+    isUnanswered: boolean,
+    fallback = 'Submit'
+): string => question.buttonText || (question.optional && isUnanswered ? 'Skip' : fallback)
+
 export function OpenTextQuestion({
     question,
     forceDisableHtml,
@@ -167,7 +175,7 @@ export function OpenTextQuestion({
                 {requirementsHint && <div className="validation-hint">{requirementsHint}</div>}
             </div>
             <BottomSection
-                text={question.buttonText || 'Submit'}
+                text={getSubmitText(question, text.trim() === '')}
                 submitDisabled={!!validationError}
                 appearance={appearance}
                 onSubmit={handleSubmit}
@@ -316,7 +324,7 @@ export function RatingQuestion({
                 </div>
             </div>
             <BottomSection
-                text={question.buttonText || appearance?.submitButtonText || 'Submit'}
+                text={getSubmitText(question, isNull(rating), appearance?.submitButtonText || 'Submit')}
                 submitDisabled={isNull(rating) && !question.optional}
                 appearance={appearance}
                 onSubmit={() => onSubmit(rating)}
@@ -468,6 +476,10 @@ export function MultipleChoiceQuestion({
         }
     }
 
+    const isChoiceUnanswered =
+        isNull(selectedChoices) ||
+        (isArray(selectedChoices) && selectedChoices.length === 0 && !openEndedState.isSelected)
+
     const isSubmitDisabled = (): boolean => {
         if (question.optional) {
             return false
@@ -555,7 +567,7 @@ export function MultipleChoiceQuestion({
                 </fieldset>
             </div>
             <BottomSection
-                text={question.buttonText || 'Submit'}
+                text={getSubmitText(question, isChoiceUnanswered)}
                 submitDisabled={isSubmitDisabled()}
                 appearance={appearance}
                 onSubmit={handleSubmit}
