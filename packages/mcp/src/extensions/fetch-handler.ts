@@ -89,16 +89,6 @@ export function createInstrumentedFetchHandler(
   }
   const relays = new BoundedCache<MCPServerLike>(MAX_SESSIONS)
 
-  function relayFor(sessionKey: string): MCPServerLike {
-    const known = relays.get(sessionKey)
-    if (known) {
-      return known
-    }
-    const relay = newRelay()
-    relays.set(sessionKey, relay)
-    return relay
-  }
-
   return async (request) => {
     const sessionId = normalizeHeaderString(request.headers.get(MCP_SESSION_HEADER))
     if (request.method === 'DELETE' && sessionId) {
@@ -109,12 +99,13 @@ export function createInstrumentedFetchHandler(
       return upstream(request)
     }
 
-    const relay = call.method === 'initialize' ? newRelay() : relayFor(sessionId ?? STATELESS_SESSION)
+    const sessionKey = call.method === 'initialize' ? undefined : (sessionId ?? STATELESS_SESSION)
+    const relay = (sessionKey !== undefined && relays.get(sessionKey)) || newRelay()
     const exchange: Exchange = { httpRequest: request, call }
     const response = await runInstrumented(relay, exchange, sessionId)
-    const issuedSessionId = normalizeHeaderString(exchange.envelope?.headers.get(MCP_SESSION_HEADER))
-    if (call.method === 'initialize' && issuedSessionId) {
-      relays.set(issuedSessionId, relay)
+    const answeredSessionKey = sessionKey ?? normalizeHeaderString(exchange.envelope?.headers.get(MCP_SESSION_HEADER))
+    if (exchange.envelope && answeredSessionKey !== undefined) {
+      relays.set(answeredSessionKey, relay)
     }
     return response
   }

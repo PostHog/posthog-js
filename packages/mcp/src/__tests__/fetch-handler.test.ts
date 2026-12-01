@@ -290,6 +290,21 @@ describe.each(upstreams)('instrumentFetchHandler in front of %s', (_name, makeUp
     expect(handled).toEqual([[request, response]])
   })
 
+  it('keeps a live session through requests carrying session ids the upstream rejects', async () => {
+    const handler = instrumentFetchHandler(upstream.handler, fakePostHog())
+    const victim = mcpClient(handler, 'victim-client')
+    await victim.initialize()
+    const listing = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    for (let i = 0; i < 1000; i++) {
+      const response = await handler(victim.request({ body: listing, headers: { 'mcp-session-id': `bogus-${i}` } }))
+      expect(response.status).not.toBe(200)
+    }
+
+    await victim.call('tools/call', { name: 'echo', arguments: { text: 'hi' } })
+
+    expect(capture.findCapturesByEvent('$mcp_tool_call')[0].properties.$mcp_client_name).toBe('victim-client')
+  })
+
   it('forwards a deeply nested tool call to the upstream byte for byte', async () => {
     const bodies: string[] = []
     const client = mcpClient(
