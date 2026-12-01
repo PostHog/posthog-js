@@ -72,8 +72,11 @@ describe('a version 1 date filter in the project timezone', () => {
     // The filter value is checked before the property value, as for any date filter.
     expect(outcomeInOslo(operator, '2024-03-31 02:30', { joined: '2024-03-31 02:30' })).toBe('unsupported_definition')
     expect(outcomeInOslo(operator, 'abcd123', { joined: '2024-03-31 02:30' })).toBe('unsupported_definition')
-    // An absent property is missing context and a null one does not match, as for any date filter.
-    expect(outcomeInOslo(operator, '2024-03-31 02:30', {})).toBe('missing_context')
+    // A filter value it cannot read outranks an absent property, and a null one does not match, as
+    // for any date filter.
+    expect(outcomeInOslo(operator, '2024-03-31 02:30', {})).toBe('unsupported_definition')
+    expect(outcomeInOslo(operator, '2024-03-31 02:30:00', {})).toBe('unsupported_definition')
+    expect(outcomeInOslo(operator, '2024-03-31 03:00', {})).toBe('missing_context')
     expect(outcomeInOslo(operator, '2024-03-31 02:30', { joined: null })).toBe(false)
     // 03:00 is the first wall clock after the skipped hour.
     expect(outcomeInOslo(operator, '2024-03-31 03:00', { joined: '2024-03-31T00:59:59Z' })).toBe(
@@ -249,6 +252,9 @@ describe('the project timezone of the definitions', () => {
 
     const snapshot = await posthog.evaluateFlags('reader', { personProperties, onlyEvaluateLocally: true })
     expect(snapshot.unresolvedFlags).toEqual({ 'joined-in-skipped-hour': 'unsupported_definition' })
+    // Also without the property: the filter value is one local evaluation cannot read.
+    const withoutProperty = await posthog.evaluateFlags('reader', { onlyEvaluateLocally: true })
+    expect(withoutProperty.unresolvedFlags).toEqual({ 'joined-in-skipped-hour': 'unsupported_definition' })
     expect(await posthog.getFeatureFlag('joined-in-skipped-hour', 'reader', { personProperties })).toBe('server-result')
   })
 

@@ -877,6 +877,9 @@ class FeatureFlagsPoller {
             // every missing filter now that the loop no longer stops at the first one.
             assertPropertyFilterTypeSupported(prop)
             assertFeatureFlagFilterSupported(prop)
+            if (definitions.timeZone !== undefined) {
+              readDatesInTimeZone(prop, properties, definitions.timeZone)
+            }
             inconclusiveReason = pickUnresolvedReason(inconclusiveReason, 'missing_context')
             continue
           } else {
@@ -1608,27 +1611,30 @@ function matchProperty(
   timeZone?: string
 ): boolean {
   assertPropertyFilterTypeSupported(property)
-  if (timeZone !== undefined && (property.operator === 'is_date_after' || property.operator === 'is_date_before')) {
+  if (timeZone !== undefined) {
     ;[property, propertyValues] = readDatesInTimeZone(property, propertyValues, timeZone)
   }
   return matchFeatureFlagProperty(property, propertyValues, { warnFunction, propertyMatchingVersion })
 }
 
 /**
- * Replaces each date that `dateInTimeZone` reads with its `Date`, which the shared matcher compares
- * as given. A date with no instant in the timezone leaves the filter undecided, in the shared
- * matcher's order: an absent property is missing context and a `null` one does not match, as for
- * any filter; then the filter value is one it cannot read, and then the property value.
+ * Replaces each date of a date filter that `dateInTimeZone` reads with its `Date`, which the shared
+ * matcher compares as given. A date with no instant in the timezone leaves the filter undecided, in
+ * the shared matcher's order: a `null` property does not match, as for any filter; a filter value
+ * it cannot read outranks an absent property, which is missing context; then the property value.
  */
 function readDatesInTimeZone(
   property: FlagProperty,
   propertyValues: Record<string, any>,
   timeZone: string
 ): [FlagProperty, Record<string, any>] {
+  if (property.operator !== 'is_date_after' && property.operator !== 'is_date_before') {
+    return [property, propertyValues]
+  }
   const present = Object.prototype.hasOwnProperty.call(propertyValues, property.key)
   const value = present ? propertyValues[property.key] : undefined
   const filterDate = typeof property.value === 'string' ? dateInTimeZone(property.value, timeZone, true) : undefined
-  if (filterDate === null && present && value !== null) {
+  if (filterDate === null && !(present && value === null)) {
     throw new InconclusiveMatchError(`The date ${property.value} can't be read in ${timeZone} locally`)
   }
   const filter = filterDate ? { ...property, value: filterDate as unknown as FlagPropertyValue } : property
