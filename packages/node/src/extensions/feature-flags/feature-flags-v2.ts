@@ -1911,12 +1911,12 @@ function offsetAt(seconds: number, timeZone: string): number {
 /**
  * For the version 1 evaluator, which compares `Date`s: the instant of a date without a UTC offset
  * (`2024-03-31`, or a date and time joined by `T` or a space), and of a relative date such as
- * `-7d` when `relative` is set, read in `timeZone` as the flags service reads it. A wall clock the
- * timezone skips gives an invalid `Date`, which matches nothing, and one it repeats gives the
- * earlier instant. `undefined` for any other text, a date with an offset among them, and for a
- * relative date outside the years 1 to 9999; the caller reads those as before.
+ * `-7d` when `relative` is set, read in `timeZone`. A wall clock the timezone repeats gives the
+ * earlier instant, and one it skips gives `null`, since it has no instant. `undefined` for any
+ * other text, a date with an offset among them, and for a relative date outside the years 1 to
+ * 9999; the caller reads those as before.
  */
-export function dateInTimeZone(text: string, timeZone: string, relative: boolean): Date | undefined {
+export function dateInTimeZone(text: string, timeZone: string, relative: boolean): Date | null | undefined {
   const date = parseDate(text)
   if (date === null || (date.kind === 'relative' ? !relative : date.offset !== null)) {
     return undefined
@@ -1931,7 +1931,7 @@ export function dateInTimeZone(text: string, timeZone: string, relative: boolean
     throw error
   }
   // `Date` has milliseconds, and drops the rest of a fraction as it does when it parses one.
-  return instant === null ? new Date(NaN) : new Date(instant[0] * 1000 + Math.floor(instant[1] / 1_000_000))
+  return instant === null ? null : new Date(instant[0] * 1000 + Math.floor(instant[1] / 1_000_000))
 }
 
 // --- Local evaluation in the poller -------------------------------------------------------

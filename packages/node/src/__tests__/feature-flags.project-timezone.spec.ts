@@ -51,12 +51,27 @@ describe('a version 1 date filter in the project timezone', () => {
     expect(inOslo('is_date_after', '2024-03-31T00:00:00Z', '2024-03-31 02:00:00 GMT')).toBe(true)
   })
 
-  it('matches nothing at a wall clock the timezone skips', () => {
-    for (const operator of ['is_date_before', 'is_date_after']) {
-      expect(inOslo(operator, '2024-03-31 02:30', '2024-03-30T00:00:00Z')).toBe(false)
-      expect(inOslo(operator, '2024-03-31 02:30', '2024-04-30T00:00:00Z')).toBe(false)
-      expect(inOslo(operator, '2024-03-31T00:00:00Z', '2024-03-31 02:30')).toBe(false)
+  it.each(['is_date_before', 'is_date_after'])('leaves a wall clock the timezone skips undecided (%s)', (operator) => {
+    const reasonOf = (value: unknown, properties: Record<string, unknown>): unknown => {
+      try {
+        return matchProperty(filter(operator, value), properties, undefined, undefined, OSLO)
+      } catch (error) {
+        expect(error).toBeInstanceOf(InconclusiveMatchError)
+        return (error as InconclusiveMatchError).reason
+      }
     }
+
+    expect(reasonOf('2024-03-31 02:30', { joined: '2024-03-30T00:00:00Z' })).toBe('unsupported_definition')
+    expect(reasonOf('2024-03-31T02:00:00', { joined: '2024-04-30T00:00:00Z' })).toBe('unsupported_definition')
+    expect(reasonOf('2024-03-31T00:00:00Z', { joined: '2024-03-31 02:30' })).toBe('missing_context')
+    // The filter value is checked before the property value, as for any date filter.
+    expect(reasonOf('2024-03-31 02:30', { joined: '2024-03-31 02:30' })).toBe('unsupported_definition')
+    expect(reasonOf('abcd123', { joined: '2024-03-31 02:30' })).toBe('unsupported_definition')
+    // An absent property is missing context and a null one does not match, as for any date filter.
+    expect(reasonOf('2024-03-31 02:30', {})).toBe('missing_context')
+    expect(reasonOf('2024-03-31 02:30', { joined: null })).toBe(false)
+    // 03:00 is the first wall clock after the skipped hour.
+    expect(reasonOf('2024-03-31 03:00', { joined: '2024-03-31T00:59:59Z' })).toBe(operator === 'is_date_before')
   })
 
   it('takes the earlier instant of a wall clock the timezone repeats', () => {
@@ -70,9 +85,11 @@ describe('a version 1 date filter in the project timezone', () => {
     expect(inOslo('is_date_after', '-1d', '2024-03-30T13:00:01Z')).toBe(true)
     expect(inOslo('is_date_after', '-1d', '2024-03-30T12:30:00Z')).toBe(false)
     expect(matchProperty(filter('is_date_after', '-1d'), { joined: '2024-03-30T12:30:00Z' })).toBe(true)
-    // Twelve hours before 14:00 is 02:00, which the clocks skip that night.
-    expect(inOslo('is_date_after', '-12h', '2024-03-30T00:00:00Z')).toBe(false)
-    expect(inOslo('is_date_before', '-12h', '2024-03-30T00:00:00Z')).toBe(false)
+    // Twelve hours before 14:00 is 02:00, which the clocks skip that night, so the filter is
+    // undecided. Eleven hours before is 03:00, 01:00Z.
+    expect(() => inOslo('is_date_after', '-12h', '2024-03-30T00:00:00Z')).toThrow(InconclusiveMatchError)
+    expect(inOslo('is_date_after', '-11h', '2024-03-31T01:00:01Z')).toBe(true)
+    expect(inOslo('is_date_after', '-11h', '2024-03-31T01:00:00Z')).toBe(false)
     // A month earlier is February 29, 14:00 in winter time, 13:00Z.
     expect(inOslo('is_date_before', '-1m', '2024-02-29T12:59:59Z')).toBe(true)
     expect(inOslo('is_date_before', '-1m', '2024-02-29T13:00:00Z')).toBe(false)
@@ -152,6 +169,28 @@ describe('the project timezone of the definitions', () => {
       'joined-before-ten': true,
       'in-recent-cohort': true,
     })
+  })
+
+  it('leaves a flag whose date the timezone skips to the server', async () => {
+    const definitions = {
+      flags: [dateFlag('joined-in-skipped-hour', [filter('is_date_before', '2024-03-31 02:30')])],
+      cohorts: {},
+      group_type_mapping: {},
+      timezone: OSLO,
+    }
+    mockedFetch.mockImplementation(
+      apiImplementation({ localFlags: definitions, decideFlags: { 'joined-in-skipped-hour': 'server-result' } })
+    )
+    posthog = new PostHog('TEST_API_KEY', {
+      host: 'http://example.com',
+      personalApiKey: 'TEST_PERSONAL_API_KEY',
+      fetchRetryCount: 0,
+    })
+    const personProperties = { joined: '2024-03-30T00:00:00Z' }
+
+    const snapshot = await posthog.evaluateFlags('reader', { personProperties, onlyEvaluateLocally: true })
+    expect(snapshot.unresolvedFlags).toEqual({ 'joined-in-skipped-hour': 'unsupported_definition' })
+    expect(await posthog.getFeatureFlag('joined-in-skipped-hour', 'reader', { personProperties })).toBe('server-result')
   })
 
   it.each([
