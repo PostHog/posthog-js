@@ -20,16 +20,21 @@ describe('buildHogEnv', () => {
     })
 
     it.each([
-        { host: undefined, expected: 'https://us.posthog.com' },
-        { host: 'https://eu.i.posthog.com', expected: 'https://eu.posthog.com' },
-        { host: 'https://us.posthog.com', expected: 'https://us.posthog.com' },
-        { host: SELF_HOSTED_HOST, expected: SELF_HOSTED_HOST },
-    ])('sends hog to the app host for $host', ({ host, expected }) => {
+        { host: undefined, inherited: undefined, expected: 'https://us.posthog.com' },
+        { host: 'https://eu.i.posthog.com', inherited: undefined, expected: 'https://eu.posthog.com' },
+        { host: 'https://us.posthog.com', inherited: undefined, expected: 'https://us.posthog.com' },
+        { host: SELF_HOSTED_HOST, inherited: undefined, expected: SELF_HOSTED_HOST },
+        // A single-label self-hosted name must not match an inherited object property.
+        { host: 'https://constructor', inherited: undefined, expected: 'https://constructor' },
+        // Without a configured host, an inherited one wins, so a key for another region stays there.
+        { host: undefined, inherited: 'https://eu.posthog.com', expected: 'https://eu.posthog.com' },
+        { host: SELF_HOSTED_HOST, inherited: 'https://eu.posthog.com', expected: SELF_HOSTED_HOST },
+    ])('sends hog to the app host for $host with HOG_HOST=$inherited', ({ host, inherited, expected }) => {
         // Logins and CI OIDC tokens are for the app host, so the ingestion host the plugins
         // default to would leave a keyless build without credentials.
         const config = testConfig({ host })
 
-        const env = buildHogEnv(config, {})
+        const env = buildHogEnv(config, inherited ? { HOG_HOST: inherited } : {})
 
         expect(env.HOG_HOST).toBe(expected)
     })

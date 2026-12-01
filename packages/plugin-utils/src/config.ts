@@ -1,7 +1,5 @@
-import { readHogEnvVar } from './env'
+import { DEFAULT_PLUGIN_HOST, readHogEnvVar } from './env'
 import { resolveBinaryPath } from './utils'
-
-const DEFAULT_PLUGIN_HOST = 'https://us.i.posthog.com'
 
 function normalizeApiKey(value?: unknown): string {
     return typeof value === 'string' ? value.trim() : ''

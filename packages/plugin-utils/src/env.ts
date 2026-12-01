@@ -1,5 +1,8 @@
 import type { LogLevel } from './config'
 
+// The host the plugins use when their config names none.
+export const DEFAULT_PLUGIN_HOST = 'https://us.i.posthog.com'
+
 // PostHog Cloud logins and CI OIDC tokens are for the app host, while the plugins default to the
 // ingestion host the SDK sends events to. A personal API key works with either.
 const CLOUD_APP_HOSTS: Record<string, string> = {
@@ -53,7 +56,7 @@ export function toHogHost(host: string): string {
     } catch {
         return host
     }
-    return CLOUD_APP_HOSTS[hostname] ?? host
+    return Object.hasOwn(CLOUD_APP_HOSTS, hostname) ? CLOUD_APP_HOSTS[hostname] : host
 }
 
 export interface HogEnvOptions {
@@ -83,7 +86,9 @@ export function buildHogEnv(options: HogEnvOptions, env: NodeJS.ProcessEnv = pro
     hogEnv.HOG_OUTPUT = 'text'
     delete hogEnv.HOG_RAW
 
-    hogEnv.HOG_HOST = toHogHost(options.host)
+    // A host the config names wins. The default yields to an inherited HOG_HOST, so a key or login
+    // for another region isn't sent to US Cloud.
+    hogEnv.HOG_HOST = options.host === DEFAULT_PLUGIN_HOST && env.HOG_HOST ? env.HOG_HOST : toHogHost(options.host)
 
     if (options.projectId) {
         hogEnv.HOG_PROJECT_ID = options.projectId
