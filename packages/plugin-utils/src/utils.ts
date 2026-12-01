@@ -82,7 +82,7 @@ export function resolveCliBinaryPath(configured: string | undefined): string {
     }
 
     process.stderr.write(
-        `[PostHog] cliBinaryPath ${configured} is posthog-cli, which the plugins no longer run, so the build runs hog instead. Point cliBinaryPath at hog or remove it, because the next major release will fail the build. If you didn't set it, update the PostHog plugin: ${MIGRATION_GUIDE}\n`
+        `[PostHog] cliBinaryPath points at posthog-cli (${configured}). posthog-cli is deprecated and replaced by hog, PostHog's new CLI, so this build runs hog instead. Point cliBinaryPath at hog or remove it: from the next major release, a cliBinaryPath that points at posthog-cli fails the build. If you didn't set cliBinaryPath, update your PostHog plugin. Migration guide: ${MIGRATION_GUIDE}\n`
     )
     return installedHogPath()
 }

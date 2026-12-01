@@ -40,7 +40,7 @@ export function readHogEnvVar(name: HogEnvVar, env: NodeJS.ProcessEnv = process.
     if (env[legacy] && !warnedVars.has(name)) {
         warnedVars.add(name)
         process.stderr.write(
-            `[PostHog] ${legacy} is a posthog-cli variable, and posthog-cli has been replaced by hog. Rename it to ${name}: ${MIGRATION_GUIDE}\n`
+            `[PostHog] ${legacy} is a posthog-cli variable. The plugins now run hog, PostHog's new CLI, and read it as ${name} for you, but the next major release will stop reading it. Rename it to ${name}. Migration guide: ${MIGRATION_GUIDE}\n`
         )
     }
     return env[name] || env[legacy]

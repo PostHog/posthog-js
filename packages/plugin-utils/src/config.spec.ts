@@ -153,7 +153,7 @@ describe('resolveConfig', () => {
             const config = resolveConfig({ projectId: 'project-id', cliBinaryPath: fakeCli('posthog-cli 0.20.2') })
 
             expect(config.cliBinaryPath).toBe(installedHogPath())
-            expect(stderr).toHaveBeenCalledWith(expect.stringContaining('is posthog-cli'))
+            expect(stderr).toHaveBeenCalledWith(expect.stringContaining('cliBinaryPath points at posthog-cli'))
         })
 
         it('keeps a path to hog', () => {
