@@ -485,6 +485,7 @@ export class PostHogFeatureFlags implements Extension {
     }
 
     protected _onConfigUpdated(): void {
+        this._rearmStaleRefreshIfFresh()
         if (this._client) {
             this._syncAutomaticRefresh()
         }
@@ -523,6 +524,7 @@ export class PostHogFeatureFlags implements Extension {
         )
         this._crossTabPersistenceUnsubscribe = this._crossTabPersistence?.onCrossTabFeatureFlagChange(() => {
             this._clearBootstrapState()
+            this._rearmStaleRefreshIfFresh()
             this._rebuildEventProperties()
             this._fireFeatureFlagsCallbacks()
         })
@@ -806,16 +808,23 @@ export class PostHogFeatureFlags implements Extension {
         return typeof evaluatedAt !== 'number' || Date.now() - evaluatedAt > ttl
     }
 
+    private _rearmStaleRefreshIfFresh(): void {
+        if (!this._isCacheStale()) {
+            this._staleCacheRefreshTriggered = false
+        }
+    }
+
     /**
      * Triggers a debounced reload when cache staleness is first detected.
      * Returns true if cache is stale, false otherwise.
      */
     private _checkAndTriggerStaleRefresh(): boolean {
         if (!this._isCacheStale()) {
+            this._staleCacheRefreshTriggered = false
             return false
         }
-        // Only trigger refresh once per stale period
-        if (!this._staleCacheRefreshTriggered && !this._requestInFlight) {
+        // Once per stale period, and never from a read inside a flags callback, which would reload in a loop.
+        if (!this._staleCacheRefreshTriggered && !this._requestInFlight && !this._firingFeatureFlagsCallbacks) {
             this._staleCacheRefreshTriggered = true
             this._logger.warn('Feature flag cache is stale, triggering refresh...')
             this.reloadFeatureFlags()
@@ -2506,6 +2515,7 @@ export class PostHogFeatureFlags implements Extension {
         this._clearDebouncer()
         this._override_warning = false
         this._consecutiveStatusZeroFailures = 0
+        this._staleCacheRefreshTriggered = false
         this._flagCallsPendingCapture = new Map()
         this._flagEventCaptureThrows = new Map()
     }
