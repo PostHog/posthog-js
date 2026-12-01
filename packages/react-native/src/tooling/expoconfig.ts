@@ -19,7 +19,8 @@ const {
 // property the plugin writes, or that half of the build ignores the option: 1.4.0 is the first
 // version that reads posthog.dotenvFile. 1.6.0 is the first version that ignores
 // posthog.releaseMode with a deprecation warning, so the R8 mapping always binds to the release.
-const POSTHOG_ANDROID_GRADLE_PLUGIN_VERSION = '1.8.0'
+// 1.9.0 is the first version that uploads with hog when it's installed.
+const POSTHOG_ANDROID_GRADLE_PLUGIN_VERSION = '1.9.0'
 // 1.8.0 adds the native-symbol conflict options written into the extension below.
 const POSTHOG_ANDROID_GRADLE_PLUGIN_NATIVE_SYMBOLS_VERSION = [1, 8]
 

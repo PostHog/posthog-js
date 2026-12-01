@@ -776,7 +776,7 @@ describe('addPostHogAndroidGradlePluginClasspath', () => {
       )
       const result = addPostHogAndroidGradlePluginClasspath(contents)
       expect(result.contents).not.toContain(`posthog-android-gradle-plugin:${version}`)
-      expect(result.contents).toContain('posthog-android-gradle-plugin:1.8.0')
+      expect(result.contents).toContain('posthog-android-gradle-plugin:1.9.0')
       expect(result.contents.split('posthog-android-gradle-plugin')).toHaveLength(2)
     }
   )
@@ -1382,7 +1382,7 @@ describe('postHogExpoPlugin Android native symbols', () => {
   it('configures native symbol uploads in Kotlin Gradle files', async () => {
     const result = await compilePlugin(projectBuildGradle, { uploadNativeSymbols: { includeSource: true } }, 'kotlin')
 
-    expect(result.project).toContain('classpath("com.posthog:posthog-android-gradle-plugin:1.8.0")')
+    expect(result.project).toContain('classpath("com.posthog:posthog-android-gradle-plugin:1.9.0")')
     expect(result.app).toContain('apply(plugin = "com.posthog.android")')
     expect(result.app).toContain('setProperty("uploadNativeSymbols", true)')
     expect(result.app).toContain('setProperty("includeNativeSymbolSources", true)')
@@ -1461,7 +1461,7 @@ describe('postHogExpoPlugin Android native symbols', () => {
     'supports a %s project Gradle file with a Kotlin app',
     async (projectLanguage) => {
       const result = await compilePlugin(projectBuildGradle, {}, 'kotlin', kotlinAppBuildGradle, projectLanguage)
-      expect(result.project).toContain('classpath("com.posthog:posthog-android-gradle-plugin:1.8.0")')
+      expect(result.project).toContain('classpath("com.posthog:posthog-android-gradle-plugin:1.9.0")')
       expect(result.app).toContain('apply(plugin = "com.posthog.android")')
     }
   )
