@@ -4527,6 +4527,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     }
 
     fillProperties(eventProperties, [contextProperties, globalProperties], prepareOptions.callOnlyProperties)
+    if (!sampleAiTraceEvent(event, eventProperties, this._aiTraceSampleRate)) {
+      this._logger.info(`Event '${event}' was dropped by aiTraceSampleRate`)
+      return Promise.reject(null)
+    }
     fillProperties(eventProperties, [
       await this._sdkEventProperties(event, eventProperties, eventDistinctId, {
         groups,
@@ -4569,11 +4573,6 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     ) {
       finalEvent = '$bot_pageview'
       finalProperties.$browser_type = 'bot'
-    }
-
-    if (!sampleAiTraceEvent(finalEvent, finalProperties, this._aiTraceSampleRate)) {
-      this._logger.info(`Event '${finalEvent}' was dropped by aiTraceSampleRate`)
-      return Promise.reject(null)
     }
 
     const eventMessage = this._runBeforeSend(

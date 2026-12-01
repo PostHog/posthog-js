@@ -46,7 +46,12 @@ export function resolveAiTraceSampleRate(option: unknown, warn: (message: string
 
 function traceIdOf(properties: PostHogEventProperties): string | undefined {
   const value = properties.$ai_trace_id
-  if (value === undefined || value === null) {
+  if (
+    typeof value !== 'string' &&
+    typeof value !== 'number' &&
+    typeof value !== 'bigint' &&
+    typeof value !== 'boolean'
+  ) {
     return undefined
   }
   const traceId = String(value)
