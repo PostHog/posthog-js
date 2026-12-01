@@ -1546,10 +1546,6 @@ class FeatureFlagsPoller {
   }
 }
 
-/**
- * The unresolved reason that comes from the flag's definition alone, so it is known when
- * definitions load. Matches the reason local evaluation reports for the same cause.
- */
 /** Whether a group key counts as a key: a non-empty string or a number, as on the server. */
 export function isUsableGroupKey(groupKey: unknown): groupKey is string | number {
   return (typeof groupKey === 'string' && groupKey !== '') || typeof groupKey === 'number'
@@ -1578,6 +1574,10 @@ function holdoutCanExclude(holdout: { id: number; exclusion_percentage: number }
   return Number.isFinite(percentage) && percentage > 0
 }
 
+/**
+ * The unresolved reason that comes from the flag's definition alone, so it is known when
+ * definitions load. Matches the reason local evaluation reports for the same cause.
+ */
 function getDefinitionUnresolvedReason(
   flag: PostHogFeatureFlag,
   definitions: FlagEvaluationSnapshot
@@ -1606,13 +1606,13 @@ function getDefinitionUnresolvedReason(
   return usesUnsupportedProperty ? 'unsupported_definition' : undefined
 }
 
-// An early-access feature flag returns the person's enrollment at once: `true` or `"true"` means
-// enrolled, and any other value that was passed, `null` included, means opted out. Without the
-// enrollment property the flag can't be resolved locally.
 function featureEnrollmentKey(flag: PostHogFeatureFlag): string {
   return `$feature_enrollment/${flag.key}`
 }
 
+// An early-access feature flag returns the person's enrollment at once: `true` or `"true"` means
+// enrolled, and any other value that was passed, `null` included, means opted out. Without the
+// enrollment property the flag can't be resolved locally.
 function matchFeatureEnrollment(flag: PostHogFeatureFlag, personProperties: Record<string, any>): boolean {
   const enrollmentKey = featureEnrollmentKey(flag)
   const enrollment = personProperties[enrollmentKey]
