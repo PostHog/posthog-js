@@ -32,6 +32,7 @@ import {
   configV2HasPayloads,
   ConfigV2LocalResult,
   configV2UnresolvedReason,
+  dateInTimeZone,
   evaluateConfigV2Definition,
   isConfigVersion1,
   knownTimeZone,
@@ -867,7 +868,8 @@ class FeatureFlagsPoller {
               definitions.cohorts,
               this.debugMode,
               (depProp) => this.evaluateFlagDependency(depProp, properties, evaluationContext),
-              definitions.propertyMatchingVersion
+              definitions.propertyMatchingVersion,
+              definitions.timeZone
             )
           } else if (propertyType === 'flag') {
             matches = await this.evaluateFlagDependency(prop, properties, evaluationContext)
@@ -879,7 +881,13 @@ class FeatureFlagsPoller {
             inconclusiveReason = pickUnresolvedReason(inconclusiveReason, 'missing_context')
             continue
           } else {
-            matches = matchProperty(prop, properties, warnFunction, definitions.propertyMatchingVersion)
+            matches = matchProperty(
+              prop,
+              properties,
+              warnFunction,
+              definitions.propertyMatchingVersion,
+              definitions.timeZone
+            )
           }
         } catch (e) {
           if (e instanceof RequiresServerEvaluation) {
@@ -1593,14 +1601,42 @@ function assertPropertyFilterTypeSupported(property: FlagProperty): void {
   }
 }
 
+// `timeZone` is the project's timezone when the definitions name one this runtime knows.
 function matchProperty(
   property: FeatureFlagCondition['properties'][number],
   propertyValues: Record<string, any>,
   warnFunction?: (msg: string) => void,
-  propertyMatchingVersion?: number
+  propertyMatchingVersion?: number,
+  timeZone?: string
 ): boolean {
   assertPropertyFilterTypeSupported(property)
+  if (timeZone !== undefined && (property.operator === 'is_date_after' || property.operator === 'is_date_before')) {
+    ;[property, propertyValues] = readDatesInTimeZone(property, propertyValues, timeZone)
+  }
   return matchFeatureFlagProperty(property, propertyValues, { warnFunction, propertyMatchingVersion })
+}
+
+/**
+ * The flags service reads a date without a UTC offset in the project's timezone, in the filter
+ * and in the person property, and counts a relative filter back on that timezone's wall clock.
+ * Each such date is replaced by its `Date`, which the shared matcher compares as given. Any other
+ * value is left to the shared matcher, which reads a date and time without an offset in the host's
+ * timezone, as it does for every date when the project's timezone is not known.
+ */
+function readDatesInTimeZone(
+  property: FlagProperty,
+  propertyValues: Record<string, any>,
+  timeZone: string
+): [FlagProperty, Record<string, any>] {
+  const filterDate = typeof property.value === 'string' ? dateInTimeZone(property.value, timeZone, true) : undefined
+  const value = Object.prototype.hasOwnProperty.call(propertyValues, property.key)
+    ? propertyValues[property.key]
+    : undefined
+  const subjectDate = typeof value === 'string' ? dateInTimeZone(value, timeZone, false) : undefined
+  return [
+    filterDate === undefined ? property : { ...property, value: filterDate as unknown as FlagPropertyValue },
+    subjectDate === undefined ? propertyValues : { ...propertyValues, [property.key]: subjectDate },
+  ]
 }
 
 function parseSemver(value: string): [number, number, number] {
@@ -1623,7 +1659,8 @@ async function matchCohort(
   cohortProperties: FeatureFlagsPoller['cohorts'],
   debugMode: boolean = false,
   flagDependencyEvaluator?: FlagDependencyEvaluator,
-  propertyMatchingVersion?: number
+  propertyMatchingVersion?: number,
+  timeZone?: string
 ): Promise<boolean> {
   const cohortId = String(property.value)
   checkCohortExists(cohortId, cohortProperties)
@@ -1635,7 +1672,8 @@ async function matchCohort(
     cohortProperties,
     debugMode,
     flagDependencyEvaluator,
-    propertyMatchingVersion
+    propertyMatchingVersion,
+    timeZone
   )
   return property.operator === 'not_in' ? !inCohort : inCohort
 }
@@ -1646,7 +1684,8 @@ async function matchPropertyGroup(
   cohortProperties: FeatureFlagsPoller['cohorts'],
   debugMode: boolean = false,
   flagDependencyEvaluator?: FlagDependencyEvaluator,
-  propertyMatchingVersion?: number
+  propertyMatchingVersion?: number,
+  timeZone?: string
 ): Promise<boolean> {
   // The backend's canonical empty PropertyGroup is {}.
   if (!propertyGroup || Object.keys(propertyGroup).length === 0) {
@@ -1676,7 +1715,8 @@ async function matchPropertyGroup(
           cohortProperties,
           debugMode,
           flagDependencyEvaluator,
-          propertyMatchingVersion
+          propertyMatchingVersion,
+          timeZone
         )
         if (propertyGroupType === 'AND') {
           if (!matches) {
@@ -1723,7 +1763,8 @@ async function matchPropertyGroup(
             cohortProperties,
             debugMode,
             flagDependencyEvaluator,
-            propertyMatchingVersion
+            propertyMatchingVersion,
+            timeZone
           )
         } else if (prop.type === 'flag') {
           if (!flagDependencyEvaluator) {
@@ -1733,7 +1774,7 @@ async function matchPropertyGroup(
           }
           matches = await flagDependencyEvaluator(prop)
         } else {
-          matches = matchProperty(prop, propertyValues, undefined, propertyMatchingVersion)
+          matches = matchProperty(prop, propertyValues, undefined, propertyMatchingVersion, timeZone)
         }
 
         const negation = prop.negation || false

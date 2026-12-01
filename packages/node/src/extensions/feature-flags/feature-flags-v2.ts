@@ -1539,6 +1539,9 @@ type AbsoluteDate = {
 
 type DateValue = RelativeDate | AbsoluteDate
 
+/** What reading a date takes from the context. */
+type DateContext = Pick<ConfigV2Context, 'timeZone' | 'now'>
+
 // Epoch seconds that fall in the years 1 to 9999.
 const MIN_EPOCH_SECONDS = -62_135_596_800
 const MAX_EPOCH_SECONDS = 253_402_300_799
@@ -1706,7 +1709,7 @@ function roundHalfUp(value: number): number {
  * spring-forward transition skips has no instant. One that a fall-back transition repeats means
  * its earlier instant.
  */
-function resolveDate(date: DateValue, context: ConfigV2Context): Instant | null {
+function resolveDate(date: DateValue, context: DateContext): Instant | null {
   if (date.kind === 'relative') {
     const [wallClock, milliseconds] = relativeWallClock(date, context)
     return localInstant(wallClock, milliseconds * 1_000_000, context)
@@ -1717,7 +1720,7 @@ function resolveDate(date: DateValue, context: ConfigV2Context): Instant | null 
   return [wallClockSeconds(date.wallClock) - date.offset, date.nanoseconds]
 }
 
-function timeZoneOf(context: ConfigV2Context): string {
+function timeZoneOf(context: DateContext): string {
   if (context.timeZone === undefined) {
     throw unusableContext("The project's timezone is not known")
   }
@@ -1729,7 +1732,7 @@ function timeZoneOf(context: ConfigV2Context): string {
  * and its milliseconds. A day is a calendar day there, not 24 hours. Months and years go back one
  * at a time, and each step clamps the day to the end of its month.
  */
-function relativeWallClock(date: RelativeDate, context: ConfigV2Context): [WallClock, number] {
+function relativeWallClock(date: RelativeDate, context: DateContext): [WallClock, number] {
   const now = context.now ?? new Date()
   const nowMilliseconds = now.getTime()
   if (!Number.isFinite(nowMilliseconds)) {
@@ -1787,7 +1790,7 @@ function subtractYears(wallClock: WallClock, years: number): WallClock | null {
   return { ...wallClock, year, day }
 }
 
-function localInstant(wallClock: WallClock, nanoseconds: number, context: ConfigV2Context): Instant | null {
+function localInstant(wallClock: WallClock, nanoseconds: number, context: DateContext): Instant | null {
   const timeZone = timeZoneOf(context)
   const local = wallClockSeconds(wallClock)
   // At most one transition lies within a day of any wall clock, so the offsets a day before and
@@ -1901,6 +1904,34 @@ function offsetAt(seconds: number, timeZone: string): number {
     second: Number(parts.second),
   })
   return local - seconds
+}
+
+// --- Dates of version 1 flags ------------------------------------------------------------------
+
+/**
+ * For the version 1 evaluator, which compares `Date`s: the instant of a date without a UTC offset
+ * (`2024-03-31`, or a date and time joined by `T` or a space), and of a relative date such as
+ * `-7d` when `relative` is set, read in `timeZone` as the flags service reads it. A wall clock the
+ * timezone skips gives an invalid `Date`, which matches nothing, and one it repeats gives the
+ * earlier instant. `undefined` for any other text, a date with an offset among them, and for a
+ * relative date outside the years 1 to 9999; the caller reads those as before.
+ */
+export function dateInTimeZone(text: string, timeZone: string, relative: boolean): Date | undefined {
+  const date = parseDate(text)
+  if (date === null || (date.kind === 'relative' ? !relative : date.offset !== null)) {
+    return undefined
+  }
+  let instant: Instant | null
+  try {
+    instant = resolveDate(date, { timeZone })
+  } catch (error) {
+    if (error instanceof Halt) {
+      return undefined
+    }
+    throw error
+  }
+  // `Date` has milliseconds, and drops the rest of a fraction as it does when it parses one.
+  return instant === null ? new Date(NaN) : new Date(instant[0] * 1000 + Math.floor(instant[1] / 1_000_000))
 }
 
 // --- Local evaluation in the poller -------------------------------------------------------

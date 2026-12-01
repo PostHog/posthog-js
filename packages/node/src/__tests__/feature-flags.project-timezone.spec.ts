@@ -1,0 +1,196 @@
+import { PostHog } from '@/entrypoints/index.node'
+import { InconclusiveMatchError, matchProperty } from '@/extensions/feature-flags/feature-flags'
+import { apiImplementation } from './utils'
+
+// The flags service reads a date without a UTC offset, in a filter and in a person property, in the
+// project's timezone, and counts a relative filter back on that timezone's wall clock. When the
+// definitions name a timezone this runtime knows, version 1 local evaluation does the same. Without
+// one it reads dates as before: a date and time without an offset in the host's timezone (the tests
+// run in America/Los_Angeles), a bare date and a relative date in UTC. In Europe/Oslo, 2024-03-31
+// starts at 2024-03-30T23:00:00Z, the clocks skip 02:00 to 03:00 that night, and they repeat 02:00
+// to 03:00 on 2024-10-27.
+
+const OSLO = 'Europe/Oslo'
+
+const filter = (operator: string, value: unknown): any => ({ key: 'joined', type: 'person', operator, value })
+
+const inOslo = (operator: string, value: unknown, joined: unknown): boolean =>
+  matchProperty(filter(operator, value), { joined }, undefined, undefined, OSLO)
+
+describe('a version 1 date filter in the project timezone', () => {
+  beforeEach(() => {
+    vi.setSystemTime(new Date('2024-03-31T12:00:00Z'))
+  })
+
+  it('reads a bare date as midnight in the timezone', () => {
+    expect(inOslo('is_date_before', '2024-03-31', '2024-03-30T22:59:59Z')).toBe(true)
+    expect(inOslo('is_date_before', '2024-03-31', '2024-03-30T23:00:00Z')).toBe(false)
+    expect(inOslo('is_date_after', '2024-03-31', '2024-03-30T23:00:01Z')).toBe(true)
+    // Without the timezone, midnight UTC, as before.
+    expect(matchProperty(filter('is_date_before', '2024-03-31'), { joined: '2024-03-30T23:00:01Z' })).toBe(true)
+  })
+
+  it.each(['2024-03-31 01:30', '2024-03-31 01:30:00', '2024-03-31T01:30', '2024-03-31T01:30:00.000'])(
+    'reads the date and time %s in the timezone',
+    (value) => {
+      expect(inOslo('is_date_before', value, '2024-03-31T00:29:59Z')).toBe(true)
+      expect(inOslo('is_date_before', value, '2024-03-31T00:30:00Z')).toBe(false)
+      expect(inOslo('is_date_after', value, '2024-03-31T00:30:01Z')).toBe(true)
+    }
+  )
+
+  it('reads a person property without an offset in the timezone', () => {
+    expect(inOslo('is_date_before', '2024-03-31T00:00:00Z', '2024-03-31 00:59:59')).toBe(true)
+    expect(inOslo('is_date_before', '2024-03-31T00:00:00Z', '2024-03-31 01:00')).toBe(false)
+    expect(inOslo('is_date_after', '2024-03-30T22:59:59Z', '2024-03-31')).toBe(true)
+  })
+
+  it('honors an offset whatever the timezone', () => {
+    expect(inOslo('is_date_before', '2024-03-31T00:00:00+02:00', '2024-03-30T21:59:59Z')).toBe(true)
+    expect(inOslo('is_date_before', '2024-03-31T00:00:00+02:00', '2024-03-30T22:00:00Z')).toBe(false)
+    expect(inOslo('is_date_after', '2024-03-31T00:00:00Z', '2024-03-31 02:00:00 GMT')).toBe(true)
+  })
+
+  it('matches nothing at a wall clock the timezone skips', () => {
+    for (const operator of ['is_date_before', 'is_date_after']) {
+      expect(inOslo(operator, '2024-03-31 02:30', '2024-03-30T00:00:00Z')).toBe(false)
+      expect(inOslo(operator, '2024-03-31 02:30', '2024-04-30T00:00:00Z')).toBe(false)
+      expect(inOslo(operator, '2024-03-31T00:00:00Z', '2024-03-31 02:30')).toBe(false)
+    }
+  })
+
+  it('takes the earlier instant of a wall clock the timezone repeats', () => {
+    // 02:30 is 00:30Z in summer time and 01:30Z after the clocks go back.
+    expect(inOslo('is_date_after', '2024-10-27 02:30', '2024-10-27T00:45:00Z')).toBe(true)
+    expect(inOslo('is_date_before', '2024-10-27 02:30', '2024-10-27T00:29:59Z')).toBe(true)
+  })
+
+  it("counts a relative date back on the timezone's wall clock", () => {
+    // 14:00 in Oslo, summer time. A day earlier is 14:00 in winter time, 13:00Z.
+    expect(inOslo('is_date_after', '-1d', '2024-03-30T13:00:01Z')).toBe(true)
+    expect(inOslo('is_date_after', '-1d', '2024-03-30T12:30:00Z')).toBe(false)
+    expect(matchProperty(filter('is_date_after', '-1d'), { joined: '2024-03-30T12:30:00Z' })).toBe(true)
+    // Twelve hours before 14:00 is 02:00, which the clocks skip that night.
+    expect(inOslo('is_date_after', '-12h', '2024-03-30T00:00:00Z')).toBe(false)
+    expect(inOslo('is_date_before', '-12h', '2024-03-30T00:00:00Z')).toBe(false)
+    // A month earlier is February 29, 14:00 in winter time, 13:00Z.
+    expect(inOslo('is_date_before', '-1m', '2024-02-29T12:59:59Z')).toBe(true)
+    expect(inOslo('is_date_before', '-1m', '2024-02-29T13:00:00Z')).toBe(false)
+  })
+
+  it('reads a date and time without an offset in UTC whatever the host timezone', () => {
+    const inUtc = (joined: string): boolean =>
+      matchProperty(filter('is_date_before', '2024-03-31 10:00:00'), { joined }, undefined, undefined, 'UTC')
+
+    expect(inUtc('2024-03-31T09:59:59Z')).toBe(true)
+    expect(inUtc('2024-03-31T10:00:00Z')).toBe(false)
+    // Without the timezone, in the host's: 10:00 in Los Angeles is 17:00Z.
+    expect(matchProperty(filter('is_date_before', '2024-03-31 10:00:00'), { joined: '2024-03-31T16:59:59Z' })).toBe(
+      true
+    )
+  })
+
+  it('reads other values as before', () => {
+    expect(inOslo('is_date_before', '2024-03-31', new Date('2024-03-30T22:59:59Z'))).toBe(true)
+    // A number is milliseconds since the epoch, as `Date` reads it.
+    expect(inOslo('is_date_before', '2024-03-31', Date.parse('2024-03-30T22:59:59Z'))).toBe(true)
+    expect(inOslo('is_date_before', 'Sat, 30 Mar 2024 23:00:00 GMT', '2024-03-30T22:59:59Z')).toBe(true)
+    // A relative date in a person property is not read; the flags service decides.
+    expect(() => inOslo('is_date_before', '2024-03-31', '-1d')).toThrow(InconclusiveMatchError)
+    expect(() => inOslo('is_date_before', 'abcd123', '2024-03-30')).toThrow(InconclusiveMatchError)
+    expect(() => inOslo('is_date_before', true, '2024-03-30')).toThrow(InconclusiveMatchError)
+    expect(() => inOslo('is_date_before', '2024-03-31', undefined)).toThrow(InconclusiveMatchError)
+    expect(inOslo('is_date_before', '2024-03-31', null)).toBe(false)
+    expect(() => matchProperty(filter('is_date_before', '2024-03-31'), {}, undefined, undefined, OSLO)).toThrow(
+      expect.objectContaining({ reason: 'missing_context' })
+    )
+  })
+})
+
+// --- Through the client ------------------------------------------------------------------------
+
+const mockedFetch = vi.spyOn(globalThis, 'fetch')
+
+function dateFlag(key: string, properties: object[]): object {
+  return { id: 1, key, active: true, filters: { groups: [{ properties, rollout_percentage: 100 }] } }
+}
+
+const DEFINITIONS = {
+  flags: [
+    dateFlag('joined-before-march-31', [filter('is_date_before', '2024-03-31')]),
+    dateFlag('joined-before-ten', [filter('is_date_before', '2024-03-31 10:00:00')]),
+    dateFlag('in-recent-cohort', [{ key: 'id', type: 'cohort', value: 7 }]),
+  ],
+  cohorts: { '7': { type: 'AND', values: [{ type: 'AND', values: [filter('is_date_after', '2024-03-31')] }] } },
+  group_type_mapping: {},
+}
+
+describe('the project timezone of the definitions', () => {
+  let posthog: PostHog
+
+  beforeEach(() => {
+    vi.setSystemTime(new Date('2024-03-31T12:00:00Z'))
+  })
+
+  afterEach(async () => {
+    await posthog.shutdown()
+  })
+
+  const read = async (definitions: object, joined: string): Promise<Record<string, unknown>> => {
+    mockedFetch.mockImplementation(apiImplementation({ localFlags: definitions }))
+    posthog = new PostHog('TEST_API_KEY', {
+      host: 'http://example.com',
+      personalApiKey: 'TEST_PERSONAL_API_KEY',
+      fetchRetryCount: 0,
+    })
+    return await posthog.getAllFlags('reader', { personProperties: { joined }, onlyEvaluateLocally: true })
+  }
+
+  it('reads the dates of filters and cohorts in the timezone', async () => {
+    expect(await read({ ...DEFINITIONS, timezone: OSLO }, '2024-03-30T23:30:00Z')).toEqual({
+      'joined-before-march-31': false,
+      'joined-before-ten': true,
+      'in-recent-cohort': true,
+    })
+  })
+
+  it.each([
+    ['without a timezone', {}],
+    ['with a timezone this runtime does not know', { timezone: 'Mars/Olympus_Mons' }],
+    ['with a timezone that is not a string', { timezone: 60 }],
+  ])('reads dates as before %s', async (_name, fields) => {
+    // Midnight UTC for the bare date, 17:00Z for 10:00 in Los Angeles.
+    expect(await read({ ...DEFINITIONS, ...fields }, '2024-03-30T23:30:00Z')).toEqual({
+      'joined-before-march-31': true,
+      'joined-before-ten': true,
+      'in-recent-cohort': false,
+    })
+    expect(await read({ ...DEFINITIONS, ...fields }, '2024-03-31T16:59:59Z')).toEqual({
+      'joined-before-march-31': false,
+      'joined-before-ten': true,
+      'in-recent-cohort': true,
+    })
+  })
+
+  it('takes the timezone from cached definitions', async () => {
+    posthog = new PostHog('TEST_API_KEY', {
+      host: 'http://example.com',
+      personalApiKey: 'TEST_PERSONAL_API_KEY',
+      fetchRetryCount: 0,
+      flagDefinitionCacheProvider: {
+        getFlagDefinitions: () => ({ ...DEFINITIONS, groupTypeMapping: {}, timezone: OSLO }) as any,
+        shouldFetchFlagDefinitions: () => false,
+        onFlagDefinitionsReceived: () => {},
+        shutdown: () => {},
+      },
+    })
+
+    expect(
+      await posthog.getFeatureFlag('joined-before-march-31', 'reader', {
+        personProperties: { joined: '2024-03-30T23:30:00Z' },
+        onlyEvaluateLocally: true,
+      })
+    ).toBe(false)
+    expect(mockedFetch).not.toHaveBeenCalled()
+  })
+})
