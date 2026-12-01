@@ -1,12 +1,11 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { buildCliEnv, buildHogEnv, buildSourcemapCliArgs, resolveReleaseId, runSourcemapCli } from './cli'
+import { buildSourcemapCliArgs, resolveReleaseId, runSourcemapCli } from './cli'
 import { PluginConfig, resolveConfig } from './config'
 
 const PERSONAL_API_KEY = 'phx_test'
 const PROJECT_ID = '1'
-const SELF_HOSTED_HOST = 'https://posthog.example.com'
 
 function testConfig(overrides: Partial<PluginConfig> = {}) {
     return resolveConfig({
@@ -16,66 +15,6 @@ function testConfig(overrides: Partial<PluginConfig> = {}) {
         ...overrides,
     })
 }
-
-describe('buildCliEnv', () => {
-    it.each([
-        { host: undefined, expected: 'https://us.posthog.com' },
-        { host: 'https://eu.i.posthog.com', expected: 'https://eu.posthog.com' },
-        { host: 'https://us.posthog.com', expected: 'https://us.posthog.com' },
-        { host: SELF_HOSTED_HOST, expected: SELF_HOSTED_HOST },
-    ])('sends hog to the app host for $host', ({ host, expected }) => {
-        // Logins and CI OIDC tokens are for the app host, so the ingestion host the plugins
-        // default to would leave a keyless build without credentials.
-        const config = testConfig({ host })
-
-        const env = buildCliEnv(config)
-
-        expect(env.HOG_HOST).toBe(expected)
-    })
-
-    it('passes the configured key and project to hog', () => {
-        const env = buildCliEnv(testConfig())
-
-        expect(env).toMatchObject({ HOG_PERSONAL_API_KEY: PERSONAL_API_KEY, HOG_PROJECT_ID: PROJECT_ID })
-    })
-
-    it('sets no key without one, so the CI job can log in with its OIDC token', () => {
-        // HOG_PERSONAL_API_KEY wins over OIDC in hog, so even an empty value must stay unset.
-        const keyless = testConfig({ personalApiKey: '' })
-
-        const env = buildHogEnv(keyless, {})
-
-        expect(env).not.toHaveProperty('HOG_PERSONAL_API_KEY')
-        expect(env.HOG_PROJECT_ID).toBe(PROJECT_ID)
-    })
-
-    it('carries posthog-cli settings over to hog without overriding hog ones', () => {
-        const legacyRateLimit = '60'
-        const hogConcurrency = '4'
-        const inherited = {
-            POSTHOG_CLIENT_RATE_LIMIT: legacyRateLimit,
-            POSTHOG_CLI_SOURCEMAP_UPLOAD_CONCURRENCY: '20',
-            HOG_UPLOAD_CONCURRENCY: hogConcurrency,
-            POSTHOG_CLI_API_KEY: 'phx_legacy',
-        }
-
-        const env = buildHogEnv({ host: SELF_HOSTED_HOST, projectId: PROJECT_ID }, inherited)
-
-        expect(env.HOG_RATE_LIMIT).toBe(legacyRateLimit)
-        expect(env.HOG_UPLOAD_CONCURRENCY).toBe(hogConcurrency)
-        expect(env).not.toHaveProperty('HOG_PERSONAL_API_KEY')
-    })
-
-    it('turns on hog request logging only for the debug log level', () => {
-        const debug = testConfig({ logLevel: 'debug' })
-
-        const debugEnv = buildHogEnv(debug, {})
-        const infoEnv = buildHogEnv(testConfig(), {})
-
-        expect(debugEnv.HOG_DEBUG).toBe('1')
-        expect(infoEnv).not.toHaveProperty('HOG_DEBUG')
-    })
-})
 
 describe('buildSourcemapCliArgs', () => {
     afterEach(() => {

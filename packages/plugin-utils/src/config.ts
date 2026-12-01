@@ -1,3 +1,4 @@
+import { readHogEnvVar } from './env'
 import { resolveBinaryPath } from './utils'
 
 const DEFAULT_PLUGIN_HOST = 'https://us.i.posthog.com'
@@ -128,8 +129,10 @@ export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveCon
             build: userSourcemaps.build !== undefined ? String(userSourcemaps.build) : undefined,
             deleteAfterUpload: userSourcemaps.deleteAfterUpload ?? true,
             batchSize: userSourcemaps.batchSize,
+            // Only a build that uploads reads the environment, so one that doesn't never warns about
+            // a posthog-cli variable another tool in the repository may still need.
             releaseMode: normalizeReleaseMode(
-                userSourcemaps.releaseMode ?? (process.env.HOG_RELEASE_MODE || process.env.POSTHOG_RELEASE_MODE)
+                userSourcemaps.releaseMode ?? (enabled ? readHogEnvVar('HOG_RELEASE_MODE') : undefined)
             ),
         },
     }

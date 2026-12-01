@@ -1,0 +1,96 @@
+import type { LogLevel } from './config'
+
+// PostHog Cloud logins and CI OIDC tokens are for the app host, while the plugins default to the
+// ingestion host the SDK sends events to. A personal API key works with either.
+const CLOUD_APP_HOSTS: Record<string, string> = {
+    'us.i.posthog.com': 'https://us.posthog.com',
+    'eu.i.posthog.com': 'https://eu.posthog.com',
+}
+
+// hog variables, and the posthog-cli variables they replace. The credentials, host and project are
+// left out: the plugin config always overrode those, so they never reached posthog-cli through a
+// plugin, and a key mapped from the environment would win over the CI job's OIDC token. The
+// dotenv file is left out because it holds posthog-cli's names, which hog doesn't read, and hog
+// stops when the file it names has no key.
+const LEGACY_ENV_VARS = {
+    HOG_DRY_RUN: 'POSTHOG_CLI_DRY_RUN',
+    HOG_RATE_LIMIT: 'POSTHOG_CLIENT_RATE_LIMIT',
+    HOG_UPLOAD_CONCURRENCY: 'POSTHOG_CLI_SOURCEMAP_UPLOAD_CONCURRENCY',
+    HOG_RELEASE_MODE: 'POSTHOG_RELEASE_MODE',
+    HOG_HOME: 'POSTHOG_HOME',
+} as const
+
+export type HogEnvVar = keyof typeof LEGACY_ENV_VARS
+
+const MIGRATION_GUIDE = 'https://posthog.com/docs/cli/migrating'
+
+// One build calls hog several times, so each variable is warned about once per process.
+const warnedVars = new Set<HogEnvVar>()
+
+/**
+ * Reads a hog variable, falling back to the posthog-cli variable it replaces, with a warning to
+ * rename it. The hog variable wins when both are set.
+ */
+export function readHogEnvVar(name: HogEnvVar, env: NodeJS.ProcessEnv = process.env): string | undefined {
+    const legacy = LEGACY_ENV_VARS[name]
+    if (env[legacy] && !warnedVars.has(name)) {
+        warnedVars.add(name)
+        process.stderr.write(
+            `[PostHog] ${legacy} is a posthog-cli variable, and posthog-cli has been replaced by hog. Rename it to ${name}: ${MIGRATION_GUIDE}\n`
+        )
+    }
+    return env[name] || env[legacy]
+}
+
+/**
+ * Maps the host the plugin was given to the one hog should use: the app host for PostHog Cloud,
+ * and any other host unchanged.
+ */
+export function toHogHost(host: string): string {
+    let hostname: string
+    try {
+        hostname = new URL(host).host
+    } catch {
+        return host
+    }
+    return CLOUD_APP_HOSTS[hostname] ?? host
+}
+
+export interface HogEnvOptions {
+    host: string
+    projectId?: string
+    personalApiKey?: string
+    logLevel?: LogLevel
+}
+
+/**
+ * Builds the environment hog runs in. Plugin settings override inherited values, except an
+ * empty personal API key, which leaves hog to find credentials itself: the CI job's OIDC token
+ * after `hog ci setup`, `HOG_PERSONAL_API_KEY`, or a `hog auth login` on the machine.
+ */
+export function buildHogEnv(options: HogEnvOptions, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+    const hogEnv: NodeJS.ProcessEnv = { ...env }
+
+    for (const name of Object.keys(LEGACY_ENV_VARS) as HogEnvVar[]) {
+        const value = readHogEnvVar(name, env)
+        if (value) {
+            hogEnv[name] = value
+        }
+    }
+
+    hogEnv.HOG_HOST = toHogHost(options.host)
+
+    if (options.projectId) {
+        hogEnv.HOG_PROJECT_ID = options.projectId
+    }
+
+    if (options.personalApiKey) {
+        hogEnv.HOG_PERSONAL_API_KEY = options.personalApiKey
+    }
+
+    if (options.logLevel === 'debug') {
+        hogEnv.HOG_DEBUG = '1'
+    }
+
+    return hogEnv
+}

@@ -1,4 +1,5 @@
-import { LogLevel, ResolvedPluginConfig } from './config'
+import { ResolvedPluginConfig } from './config'
+import { buildHogEnv } from './env'
 import { spawnLocal, spawnLocalCapture } from './spawn-local'
 
 /**
@@ -11,26 +12,6 @@ export type SourcemapCliCommand = 'process' | 'upload'
 // hog prints JSON when its stdout is a pipe or an agent runs it, so every call pins the format:
 // build logs stay readable, and `release` prints only the id the plugin reads.
 const TEXT_OUTPUT = ['-o', 'text']
-
-// PostHog Cloud logins and CI OIDC tokens are for the app host, while the plugins default to the
-// ingestion host the SDK sends events to. A personal API key works with either.
-const CLOUD_APP_HOSTS: Record<string, string> = {
-    'us.i.posthog.com': 'https://us.posthog.com',
-    'eu.i.posthog.com': 'https://eu.posthog.com',
-}
-
-// posthog-cli variables a user may still set, and the hog variables that replace them. The
-// credentials, host and project are left out: the plugin config always overrode those, so they
-// never reached posthog-cli through a plugin, and a key mapped from the environment would win over
-// the CI job's OIDC token. The dotenv file is left out because it holds posthog-cli's names, which
-// hog doesn't read, and hog stops when the file it names has no key.
-const LEGACY_ENV_VARS: [legacy: string, hog: string][] = [
-    ['POSTHOG_CLI_DRY_RUN', 'HOG_DRY_RUN'],
-    ['POSTHOG_CLIENT_RATE_LIMIT', 'HOG_RATE_LIMIT'],
-    ['POSTHOG_CLI_SOURCEMAP_UPLOAD_CONCURRENCY', 'HOG_UPLOAD_CONCURRENCY'],
-    ['POSTHOG_RELEASE_MODE', 'HOG_RELEASE_MODE'],
-    ['POSTHOG_HOME', 'HOG_HOME'],
-]
 
 // The first hog with every command and flag the plugins pass.
 const MIN_HOG_VERSION = '1.0.0'
@@ -74,58 +55,6 @@ export async function describeCliMismatch(cliBinaryPath: string): Promise<string
         return `${cliBinaryPath} is hog ${version}, and the PostHog plugins need hog ${MIN_HOG_VERSION} or later. Run \`hog upgrade\`, or point cliBinaryPath at a newer hog.`
     }
     return undefined
-}
-
-export interface HogEnvOptions {
-    host: string
-    projectId?: string
-    personalApiKey?: string
-    logLevel?: LogLevel
-}
-
-/**
- * Maps the host the plugin was given to the one hog should use: the app host for PostHog Cloud,
- * and any other host unchanged.
- */
-export function toHogHost(host: string): string {
-    let hostname: string
-    try {
-        hostname = new URL(host).host
-    } catch {
-        return host
-    }
-    return CLOUD_APP_HOSTS[hostname] ?? host
-}
-
-/**
- * Builds the environment hog runs in. Plugin settings override inherited values, except an
- * empty personal API key, which leaves hog to find credentials itself: the CI job's OIDC token
- * after `hog ci setup`, `HOG_PERSONAL_API_KEY`, or a `hog auth login` on the machine.
- */
-export function buildHogEnv(options: HogEnvOptions, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-    const hogEnv: NodeJS.ProcessEnv = { ...env }
-
-    for (const [legacy, hog] of LEGACY_ENV_VARS) {
-        if (!hogEnv[hog] && env[legacy]) {
-            hogEnv[hog] = env[legacy]
-        }
-    }
-
-    hogEnv.HOG_HOST = toHogHost(options.host)
-
-    if (options.projectId) {
-        hogEnv.HOG_PROJECT_ID = options.projectId
-    }
-
-    if (options.personalApiKey) {
-        hogEnv.HOG_PERSONAL_API_KEY = options.personalApiKey
-    }
-
-    if (options.logLevel === 'debug') {
-        hogEnv.HOG_DEBUG = '1'
-    }
-
-    return hogEnv
 }
 
 /**
@@ -186,14 +115,6 @@ export function buildSourcemapCliArgs(
 }
 
 /**
- * Build environment variables for CLI invocation.
- * Plugin config values override any existing process.env values.
- */
-export function buildCliEnv(config: ResolvedPluginConfig): NodeJS.ProcessEnv {
-    return buildHogEnv(config)
-}
-
-/**
  * Spawn hog for sourcemap processing via stdin (file list).
  */
 export async function runSourcemapCli(
@@ -202,7 +123,7 @@ export async function runSourcemapCli(
 ): Promise<void> {
     const mode = 'filePaths' in options ? { stdin: true as const } : { directory: options.directory }
     const args = buildSourcemapCliArgs(config, mode, options.command ?? 'process')
-    const env = buildCliEnv(config)
+    const env = buildHogEnv(config)
 
     const spawnOptions: Parameters<typeof spawnLocal>[2] = {
         cwd: process.cwd(),
@@ -236,7 +157,7 @@ export async function resolveReleaseId(config: ResolvedPluginConfig): Promise<st
     const args = ['error-tracking', 'release', ...buildReleaseArgs(config), ...TEXT_OUTPUT]
     const { code, stdout, stderr } = await spawnLocalCapture(config.cliBinaryPath, args, {
         cwd: process.cwd(),
-        env: buildCliEnv(config),
+        env: buildHogEnv(config),
     })
 
     if (code !== 0) {

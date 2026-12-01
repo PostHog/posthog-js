@@ -70,17 +70,28 @@ describe('resolveConfig', () => {
             vi.stubEnv('HOG_RELEASE_MODE', hogEnv)
             vi.stubEnv('POSTHOG_RELEASE_MODE', legacyEnv)
 
-            const config = resolveConfig(
-                {
-                    personalApiKey: 'phx_personal_key',
-                    projectId: 'project-id',
-                    cliBinaryPath: '/tmp/hog',
-                    sourcemaps: { releaseMode: option as 'symbol-set' | 'event' | undefined },
-                },
-                { defaultEnabled: false }
-            )
+            const config = resolveConfig({
+                personalApiKey: 'phx_personal_key',
+                projectId: 'project-id',
+                cliBinaryPath: '/tmp/hog',
+                sourcemaps: { releaseMode: option as 'symbol-set' | 'event' | undefined },
+            })
 
             expect(config.sourcemaps.releaseMode).toBe(expected)
+        })
+
+        it("doesn't warn about posthog-cli's POSTHOG_RELEASE_MODE when sourcemaps are off", async () => {
+            // Another tool in the repository, such as a React Native build, may still run posthog-cli.
+            vi.stubEnv('POSTHOG_RELEASE_MODE', 'symbol-set')
+            const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+            // A fresh module, because the cases above already used up the once-per-process warning.
+            vi.resetModules()
+            const { resolveConfig: freshResolveConfig } = await import('./config')
+
+            freshResolveConfig({ cliBinaryPath: '/tmp/hog', sourcemaps: { enabled: false } })
+
+            expect(stderr).not.toHaveBeenCalled()
+            stderr.mockRestore()
         })
 
         it('rejects an unknown release mode instead of silently binding to a release', () => {
