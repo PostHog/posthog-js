@@ -30,6 +30,7 @@ Release `@posthog/react-native-plugin` 3.0. See the [migration guide](https://gi
 - Send the language set with `posthog-react-native`'s `setAppLanguage()` (4.86.0+) as `$app_language` on native events
 - Gzip `posthog-react-native`'s (5.0+) analytics, AI and log requests natively on iOS and Android, off the JS thread
 - Wait on iOS for a fatal JS exception's request before React Native aborts the app, so the next launch doesn't send the exception again
+- Leave `$is_identified` off an iOS fatal JS exception when `posthog-react-native` sends it as `null`, as on Android, instead of sending `null`
 - Pause iOS native uploads (session replay, native crash reports) while the device is on cellular and cellular data is turned off for the app, instead of sending requests that fail
 - Wait at most 30 seconds on `Retry-After` for session replay and native uploads, and double the wait after each failed upload up to 30 seconds
 - Drop native crashes recorded while the user was opted out instead of sending them after `optIn()`

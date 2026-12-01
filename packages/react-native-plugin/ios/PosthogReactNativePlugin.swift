@@ -395,8 +395,13 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 // `$process_person_profile` from `personProfiles: 'never'`, or any value the
                 // app's `before_send` rewrote.
                 // On Android, the module restores only `$process_person_profile` and `$is_identified`.
+                // A null `$is_identified` from JS removes native's value, as on Android.
                 for (key, value) in jsProperties {
-                    event.properties[key] = value
+                    if key == "$is_identified", value is NSNull {
+                        event.properties.removeValue(forKey: key)
+                    } else {
+                        event.properties[key] = value
+                    }
                 }
                 return event
             }
