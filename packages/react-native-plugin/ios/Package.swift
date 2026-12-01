@@ -33,7 +33,7 @@ let package = Package(
         // traits still turns it on, and the plugin then turns native surveys off at runtime.
         .package(
             url: "https://github.com/PostHog/posthog-ios.git",
-            .upToNextMinor(from: "4.2.1"),
+            .upToNextMinor(from: "4.2.2"),
             traits: ["SessionReplay", "CrashReporting"]
         ),
     ],
