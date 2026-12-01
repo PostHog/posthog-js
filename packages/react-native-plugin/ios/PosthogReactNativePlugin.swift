@@ -29,6 +29,10 @@ private func containsFatalJsErrorMarker(_ text: String?) -> Bool {
 
 private let fatalCaptureErrorCode = "PosthogReactNativePluginFatalCaptureError"
 
+/// How long a fatal capture waits for its request. JS gives the whole fatal path 2s
+/// (`FATAL_PERSISTENCE_TIMEOUT_MS`) before React Native aborts the app.
+private let fatalFlushTimeout: TimeInterval = 1.5
+
 /// Holds the JS-approved properties for the thread on which the JS layer's own fatal capture
 /// is running, so `beforeSend` can tell that capture apart from a native re-report of the same
 /// crash — and can put back the values native's own enrichment would otherwise win.
@@ -694,12 +698,18 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     /// promise while AsyncStorage is still draining. Delivery, retry and the relaunch flush
     /// are then the native SDK's job.
     ///
+    /// It resolves only after the request finishes, or after `fatalFlushTimeout`. React Native
+    /// aborts the app once this resolves; exiting before the request finished would leave the
+    /// event on disk, and the next launch would send it again. posthog-android sends a fatal
+    /// `$exception` the same way on its own. The capture runs on the module's method queue; the
+    /// wait runs on a background queue, so it doesn't hold the queue New Architecture modules share.
+    ///
     /// The JS side drops its own copy of the event when this path is taken, so this must not
     /// silently no-op: a rejection tells JS the capture did not happen.
     @objc(captureFatalException:timestamp:properties:resolve:reject:)
     func captureFatalException(
         distinctId: String, timestamp: String, properties: [String: Any],
-        resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock
+        resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock
     ) {
         guard let date = iso8601Formatter.date(from: timestamp) else {
             reject(
@@ -724,15 +734,20 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         // JS-approved properties for the duration of the call: it passes the event through
         // and restores those values over native's enrichment. A thread-local keeps a
         // concurrent native crash report on another thread subject to the filter as usual.
-        Thread.current.threadDictionary[jsFatalCaptureKey] = properties
-        defer { Thread.current.threadDictionary.removeObject(forKey: jsFatalCaptureKey) }
-        PostHogSDK.shared.capture(
-            "$exception",
-            distinctId: distinctId.isEmpty ? nil : distinctId,
-            properties: properties,
-            timestamp: date
-        )
-        resolve(nil)
+        do {
+            Thread.current.threadDictionary[jsFatalCaptureKey] = properties
+            defer { Thread.current.threadDictionary.removeObject(forKey: jsFatalCaptureKey) }
+            PostHogSDK.shared.capture(
+                "$exception",
+                distinctId: distinctId.isEmpty ? nil : distinctId,
+                properties: properties,
+                timestamp: date
+            )
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            PostHogSDK.shared.flushBeforeExit(timeout: fatalFlushTimeout)
+            resolve(nil)
+        }
     }
 
     /// Records that the JS fatal handler saw a crash, so the native report of that crash on the
