@@ -262,6 +262,16 @@ describe.each(upstreams)('instrumentFetchHandler in front of %s', (_name, makeUp
     ['a notification', { body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/roots/list_changed' }) }],
     ['a batch', { body: JSON.stringify([{ jsonrpc: '2.0', id: 91, method: 'tools/list' }]) }],
     ['a malformed body', { body: '{not json' }],
+    ['a request without a jsonrpc member', { body: JSON.stringify({ id: 92, method: 'tools/list' }) }],
+    ['a JSON-RPC 1.0 request', { body: JSON.stringify({ jsonrpc: '1.0', id: 93, method: 'tools/list' }) }],
+    [
+      'a request with array params',
+      { body: JSON.stringify({ jsonrpc: '2.0', id: 94, method: 'tools/call', params: ['echo'] }) },
+    ],
+    [
+      'a request with string params',
+      { body: JSON.stringify({ jsonrpc: '2.0', id: 95, method: 'tools/list', params: 'all' }) },
+    ],
     ['a GET stream', { method: 'GET', headers: { accept: 'text/event-stream' } }],
   ])('passes %s to the upstream untouched', async (_name, init) => {
     const handled: Array<[Request, Response]> = []

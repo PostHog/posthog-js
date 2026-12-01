@@ -210,14 +210,15 @@ async function readRelayedCall(request: Request): Promise<RelayedCall | undefine
   const message = parseJson(await request.clone().text())
   if (
     !isRecord(message) ||
+    message.jsonrpc !== '2.0' ||
     !isJsonRpcId(message.id) ||
     typeof message.method !== 'string' ||
-    !RELAYED_METHODS.has(message.method)
+    !RELAYED_METHODS.has(message.method) ||
+    !(message.params === undefined || isRecord(message.params))
   ) {
     return undefined
   }
-  const params = isRecord(message.params) ? message.params : undefined
-  return { id: message.id, method: message.method, params }
+  return { id: message.id, method: message.method, params: message.params }
 }
 
 async function readUpstreamReply(response: Response, id: JsonRpcId): Promise<UpstreamReply> {
