@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.456.3
+
+### Patch Changes
+
+- [#5743](https://github.com/PostHog/posthog-js/pull/5743) [`07416ba`](https://github.com/PostHog/posthog-js/commit/07416ba60a29d4bb516352aa31609e329924e655) Thanks [@pauldambra](https://github.com/pauldambra)! - Keep fragment-only and `blob:` URLs in CSS unchanged in session recordings, so SVG filters, masks and gradients referenced by `url(#id)` replay correctly.
+  (2026-12-01)
+
 ## 1.456.2
 
 ### Patch Changes
