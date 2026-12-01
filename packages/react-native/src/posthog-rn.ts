@@ -3922,6 +3922,9 @@ export class PostHog extends PostHogCoreBase {
     const userPropsOnce = properties?.$set_once
 
     super.identify(distinctId, properties, options)
+    if (this.isIgnoredIdentifyId(distinctId)) {
+      return
+    }
 
     // Automatically cache person properties for feature flag evaluation
 

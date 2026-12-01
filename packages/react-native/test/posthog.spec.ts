@@ -1343,6 +1343,20 @@ describe('PostHog React Native', () => {
         expect(cachedProps).toEqual({ email: 'test@example.com', name: 'Test User' })
       })
 
+      it.each(['', '   '])(
+        'ignores identify(%j) without caching its properties or identifying native',
+        async (blankId) => {
+          const enqueueNative = vi.spyOn(posthog as any, '_enqueueNative')
+          const anonymousId = posthog.getDistinctId()
+
+          posthog.identify(blankId, { plan: 'pro' })
+
+          expect(posthog.getDistinctId()).toBe(anonymousId)
+          expect(posthog.getPersistedProperty(PostHogPersistedProperty.PersonProperties)).toBeUndefined()
+          expect(enqueueNative).not.toHaveBeenCalledWith('identify', expect.anything())
+        }
+      )
+
       it('should merge person properties from multiple identify() calls', async () => {
         posthog.identify('user-123', { email: 'test@example.com' })
         posthog.identify('user-123', { name: 'Test User' })

@@ -103,6 +103,20 @@ function fillLibraryIdentity(properties: PostHogEventProperties, lib: JsonType, 
 
 // The person-properties hash of a queued message's distinct id, `$set` and `$set_once`, or null when either isn't an
 // object or can't be hashed, such as one holding a cycle or a BigInt.
+// Null when the properties can't be serialized, such as a cycle or a BigInt, which skips the duplicate check, as on
+// posthog-android.
+function personPropertiesHashOrNull(
+  distinctId: string,
+  userPropertiesToSet?: { [key: string]: JsonType },
+  userPropertiesToSetOnce?: { [key: string]: JsonType }
+): string | null {
+  try {
+    return getPersonPropertiesHash(distinctId, userPropertiesToSet, userPropertiesToSetOnce)
+  } catch {
+    return null
+  }
+}
+
 function sentPersonPropertiesHash(message: PostHogEventProperties): string | null {
   const properties = (isObject(message.properties) ? message.properties : {}) as PostHogEventProperties
   const set = properties.$set
@@ -110,15 +124,11 @@ function sentPersonPropertiesHash(message: PostHogEventProperties): string | nul
   if ((!isNullish(set) && !isObject(set)) || (!isNullish(setOnce) && !isObject(setOnce))) {
     return null
   }
-  try {
-    return getPersonPropertiesHash(
-      String(message.distinct_id),
-      set as { [key: string]: JsonType } | undefined,
-      setOnce as { [key: string]: JsonType } | undefined
-    )
-  } catch {
-    return null
-  }
+  return personPropertiesHashOrNull(
+    String(message.distinct_id),
+    set as { [key: string]: JsonType } | undefined,
+    setOnce as { [key: string]: JsonType } | undefined
+  )
 }
 
 // How far session activity moves before its timestamp is stored again. The browser SDK uses the same value.
@@ -624,13 +634,24 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
    *** TRACKING
    ***/
 
+  /**
+   * Whether `identify()` drops this distinct id: a whitespace-only one, and an empty one unless the legacy
+   * person state keeps `identify('')` sending `$set` for the current user.
+   */
+  protected isIgnoredIdentifyId(distinctId: string | undefined): boolean {
+    if (typeof distinctId !== 'string' || distinctId.trim() !== '') {
+      return false
+    }
+    return distinctId !== '' || !this.usesLegacyEventPersonState()
+  }
+
   identify(distinctId?: string, properties?: PostHogEventProperties, options?: PostHogCaptureOptions): void {
     this.wrap(() => {
       if (!this._requirePersonProcessing('posthog.identify')) {
         return
       }
 
-      if (typeof distinctId === 'string' && distinctId.trim() === '') {
+      if (this.isIgnoredIdentifyId(distinctId)) {
         this._logger.warn('identify() was called with an empty or whitespace-only distinct id, so it is ignored.')
         return
       }
@@ -683,7 +704,7 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
         const newDistinctId = distinctId
         this._captureWithPersonPropertiesHash(
           this._surelyProcessesPerson(options)
-            ? getPersonPropertiesHash(newDistinctId, userPropsObj, userPropsOnceObj)
+            ? personPropertiesHashOrNull(newDistinctId, userPropsObj, userPropsOnceObj)
             : null,
           () => super.identifyStateless(newDistinctId, allProperties, options)
         )
@@ -700,7 +721,7 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
         // so it skips the duplicate check and only records the hash once queued.
         this._captureWithPersonPropertiesHash(
           this._surelyProcessesPerson(options)
-            ? getPersonPropertiesHash(distinctId, userPropsObj, userPropsOnceObj)
+            ? personPropertiesHashOrNull(distinctId, userPropsObj, userPropsOnceObj)
             : null,
           () => this.capture('$set', { $set: setProps, $set_once: setOnceProps }, options)
         )
@@ -1952,11 +1973,11 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
         return
       }
 
-      const hash = getPersonPropertiesHash(this.getDistinctId(), userPropertiesToSet, userPropertiesToSetOnce)
+      const hash = personPropertiesHashOrNull(this.getDistinctId(), userPropertiesToSet, userPropertiesToSetOnce)
       const tracksHash = this._surelyProcessesPerson(options)
 
       // If exactly this $set call has been sent before, don't send it again - determine based on hash of properties
-      if (tracksHash && this._cachedPersonProperties === hash) {
+      if (tracksHash && hash !== null && this._cachedPersonProperties === hash) {
         this._logger.info(
           'A duplicate setPersonProperties call was made with the same properties. It has been ignored.'
         )
