@@ -27,6 +27,7 @@ exports[`PostHog RN session replay request headers > snapshots the complete lega
     "host": "https://us.i.posthog.com",
     "optOut": false,
     "preloadFeatureFlags": true,
+    "projectToken": "test-token",
     "requestHeaders": {
       "Authorization": "Bearer test-jwt",
     },
@@ -82,6 +83,7 @@ exports[`PostHog RN session replay request headers > snapshots the complete nati
     "host": "https://us.i.posthog.com",
     "optOut": false,
     "preloadFeatureFlags": true,
+    "projectToken": "test-token",
     "requestHeaders": {
       "Authorization": "Bearer test-jwt",
     },
