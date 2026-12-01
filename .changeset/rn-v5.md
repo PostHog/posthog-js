@@ -66,6 +66,7 @@
 - Report AI events dropped before sending (invalid, unserializable, too large, or pushed out of a full queue) on `posthog.on('error')`, like posthog-node
 - Keep a stored AI event whose file fails to read and read it again on the next send, dropping it after 3 failed reads, and drop and report stored AI events over a `captureAiMaxEventBytes` lowered since they were queued
 - Gzip analytics, AI and log requests on iOS and Android when `@posthog/react-native-plugin` 3.0 or later is installed; without it they're sent uncompressed, as in 4.x, and `posthog.debug(true)` logs once that they are
+- Send analytics events uncompressed when the plugin's gzip takes longer than `requestTimeout`, and never send them after `shutdown()` returns, even when a gzip still running then finishes
 - Send AI events again in batches half the size after a request reaches `captureAiRequestTimeoutMs`, so a slow network still delivers them, and return to full-size batches as later sends get through; a single AI event that still times out is kept and sent again after the AI events queued behind it
 - Warn once, even without `debug: true`, when the analytics or AI endpoint returns `404` (a reverse proxy or self-hosted instance that doesn't serve `/i/v1/analytics/events` or `/i/v1/ai/events`) or `401` (a proxy that doesn't forward the `Authorization` header), like posthog-ios and posthog-android
 - Send analytics events as soon as 5 MiB of them is queued, without waiting for `flushAt`, like posthog-ios and posthog-android

@@ -600,6 +600,8 @@ export class PostHog extends PostHogCoreBase {
   private _captureResend?: { uuids: string[]; request: V1RequestIdentity }
   // Set once shutdown() returns, so a capture response that lands later schedules no resend.
   private _captureShutDown = false
+  // Aborted once shutdown ends, so an analytics send still compressing or in flight then never reaches the network.
+  private readonly _captureSendAbort = new AbortController()
   // AI events emitted to listeners; debug mode logs only their name and uuid, since they carry prompts and outputs.
   private _emittedAiEvents = new WeakSet<object>()
   // While shutdown drains, its own hold waits out resends; a background timer would send outside that drain.
@@ -1055,6 +1057,7 @@ export class PostHog extends PostHogCoreBase {
       }
       this._captureResendAt = 0
       this._captureShutDown = true
+      this._captureSendAbort.abort()
       this._replayDebugBundleAcceptedAt = undefined
       this._replayDebugBundleClaimed = false
       this._errorTracking.shutdown()
@@ -1195,6 +1198,7 @@ export class PostHog extends PostHogCoreBase {
 
     let deferral: V1SendDeferral | undefined
     const kept = await this._getCaptureV1Sender().send([...batchIndices.keys()], {
+      signal: this._captureSendAbort.signal,
       keepUnsent: true,
       onDeferred: (reason) => {
         deferral = reason

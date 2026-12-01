@@ -46,6 +46,9 @@ async function raceAbort<T>(work: Promise<T>, signal: AbortSignal | undefined): 
   }
 }
 
+// What a compression that outlasts the request timeout resolves to in encodeBody.
+const COMPRESSION_TIMED_OUT = Symbol('compression timed out')
+
 function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     const onAbort = (): void => {
@@ -530,9 +533,22 @@ export class V1CaptureSender {
     if (codec === 'none') {
       return payload
     }
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const compressed = await this.compress(payload, codec)
-      if (compressed !== null) {
+      const compression = this.compress(payload, codec)
+      // A compressor that settles after the deadline is ignored, so it can't start a request late.
+      compression.catch(() => {})
+      const timedOut = new Promise<typeof COMPRESSION_TIMED_OUT>((resolve) => {
+        timer = setTimeout(() => resolve(COMPRESSION_TIMED_OUT), this.config.requestTimeoutMs)
+      })
+      const compressed = await Promise.race([compression, timedOut])
+      if (compressed === COMPRESSION_TIMED_OUT) {
+        if (this.config.isDebug) {
+          console.error(
+            `Capture request body ${codec} compression took over ${this.config.requestTimeoutMs}ms, sending it uncompressed`
+          )
+        }
+      } else if (compressed !== null) {
         headers['Content-Encoding'] = codec
         return compressed
       }
@@ -540,6 +556,8 @@ export class V1CaptureSender {
       if (this.config.isDebug) {
         console.error(`Failed to ${codec} compress the capture request body`, error)
       }
+    } finally {
+      clearTimeout(timer)
     }
     return payload
   }

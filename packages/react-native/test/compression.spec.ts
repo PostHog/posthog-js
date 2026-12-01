@@ -216,6 +216,42 @@ describe('React Native capture compression without CompressionStream', () => {
     }
   })
 
+  it('sends no analytics request once shutdown() times out while the plugin is still gzipping', async () => {
+    const logs = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let finishGzip: () => void = () => {}
+    const gzipHeld = new Promise<void>((resolve) => (finishGzip = resolve))
+    pluginGzip.mockImplementation(async (payload) => {
+      await gzipHeld
+      return gzipSync(payload).toString('base64')
+    })
+    const client = await newPostHog()
+    vi.spyOn((client as any)._logger, 'critical').mockImplementation(() => {})
+
+    try {
+      client.capture('signed_up', { large: LARGE })
+      await client.shutdown(30)
+      finishGzip()
+      await new Promise((resolve) => setTimeout(resolve, 100))
+
+      expect(requests.filter((r) => r.path === ANALYTICS_PATH)).toHaveLength(0)
+    } finally {
+      posthog = undefined
+      logs.mockRestore()
+    }
+  })
+
+  it('sends analytics uncompressed when the plugin is still gzipping at requestTimeout', async () => {
+    pluginGzip.mockImplementation(() => new Promise(() => {}))
+    const client = await newPostHog({ requestTimeout: 50 })
+
+    client.capture('signed_up', { large: LARGE })
+    await client.flush()
+
+    const request = requests.find((r) => r.path === ANALYTICS_PATH)!
+    expect(request.headers['Content-Encoding']).toBeUndefined()
+    expect(decoded(request.body).batch[0].event).toBe('signed_up')
+  })
+
   it('decodes base64 of every length', () => {
     for (let length = 0; length < 64; length++) {
       const bytes = Uint8Array.from({ length }, (_, i) => (i * 37 + length) & 255)
