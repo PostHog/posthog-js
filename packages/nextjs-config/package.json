@@ -1,6 +1,6 @@
 {
   "name": "@posthog/nextjs-config",
-  "version": "1.12.2",
+  "version": "1.13.0",
   "bugs": {
     "url": "https://github.com/PostHog/posthog-js/issues"
   },
