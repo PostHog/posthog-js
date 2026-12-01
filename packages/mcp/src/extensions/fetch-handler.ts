@@ -64,7 +64,8 @@ class UpstreamJsonRpcError extends Error {
   readonly data: unknown
 
   constructor(readonly body: JsonRpcErrorBody) {
-    super(`MCP error ${body.code}: ${body.message}`)
+    const prefix = `MCP error ${body.code}: `
+    super(body.message.startsWith(prefix) ? body.message : prefix + body.message)
     this.code = body.code
     this.data = body.data
   }

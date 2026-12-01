@@ -251,10 +251,9 @@ describe.each(upstreams)('instrumentFetchHandler in front of %s', (_name, makeUp
     const upstreamReply = await readReply(read.response, read.body.id)
     expect(upstreamReply.error).toEqual(expect.objectContaining({ code: expect.any(Number) }))
     expect(error).toEqual(upstreamReply.error)
-    expect(capture.findCapturesByEvent('$mcp_resource_read')[0].properties).toMatchObject({
-      $mcp_is_error: true,
-      $mcp_error_type: 'validation',
-    })
+    const { properties } = capture.findCapturesByEvent('$mcp_resource_read')[0]
+    expect(properties).toMatchObject({ $mcp_is_error: true, $mcp_error_type: 'validation' })
+    expect(properties.$mcp_error_message).toMatch(new RegExp(`^MCP error ${error!.code}: (?!MCP error)`))
   })
 
   it.each([
