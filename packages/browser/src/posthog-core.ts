@@ -1,6 +1,6 @@
 import Config from './config'
 import { getBundledExtensionLoader, LoadExternalDependency } from './utils/extension-loader'
-import { ConsentManager, ConsentStatus } from './consent'
+import { ConsentManager, ConsentStatus, isCookielessMode } from './consent'
 import {
     ALIAS_ID_KEY,
     COOKIELESS_MODE_FLAG_PROPERTY,
@@ -543,6 +543,7 @@ export class PostHog implements PostHogInterface {
     _initialPersonProfilesConfig: 'always' | 'never' | 'identified_only' | null
     // Keys registered via register_for_session — cleared when the PostHog session rotates
     _sessionRegisteredPropKeys: Set<string> = new Set()
+    _sessionRegisteredPropKeysUnsaved: boolean = false
     _sessionRegisteredPropertiesStorageKey: string = ''
     _cachedPersonProperties: string | null
 
@@ -580,10 +581,7 @@ export class PostHog implements PostHogInterface {
     }
 
     private _inCookielessMode(): boolean {
-        return (
-            this.config.cookieless_mode === COOKIELESS_ALWAYS ||
-            (this.config.cookieless_mode === COOKIELESS_ON_REJECT && this.consent.isRejected())
-        )
+        return isCookielessMode(this.config, this.consent)
     }
 
     // memory, sessionStorage, and disable_persistence all drop durable identity: the distinct ID lives in
@@ -1914,6 +1912,12 @@ export class PostHog implements PostHogInterface {
             )
         }
 
+        // Reconcile sibling-subdomain cookie identity changes before updating
+        // sessionPersistence so adopting an anonymous reset does not wipe the
+        // campaign, referrer, or search properties recorded for this event.
+        this.persistence.syncCookieProperties()
+        this._processCookieIdentityChange()
+
         // update persistence
         this.sessionPersistence.update_search_keyword()
 
@@ -1940,7 +1944,22 @@ export class PostHog implements PostHogInterface {
         let data: CaptureResult = {
             uuid,
             event: event_name,
-            properties: this.calculateEventProperties(event_name, properties || {}, timestamp, uuid),
+            properties: this._calculateEventProperties(event_name, properties || {}, timestamp, uuid, false, true),
+        }
+
+        // A config version 2 flag event never carries some properties, and the flags extension names
+        // them for the event it is capturing. They are dropped here, after the super properties are
+        // merged, so a registered property cannot add them.
+        const flagEventCapture = this.featureFlags?.flagEventCapture?.(properties)
+        if (flagEventCapture) {
+            each(flagEventCapture.omit, (name) => {
+                delete data.properties[name]
+            })
+            // The extension drops an exposure whose distinct ID, groups, session or person processing is not
+            // the one its call was captured with.
+            if (flagEventCapture.resolved?.(data.properties) === false) {
+                return
+            }
         }
 
         // Route pageviews to $bot_pageview when bot detected and preview flag enabled
@@ -2051,7 +2070,14 @@ export class PostHog implements PostHogInterface {
         // before_send runs after this filter and may deliberately re-add stripped properties;
         // the SDK itself must not enrich beyond allowlisted keys past this point.
         if (shouldSendMinimalFlagCalledEvent) {
-            data.properties = minimizeFlagCalledEventProperties(data.properties, FLAG_CALLED_TRANSPORT_PROPERTY_KEYS)
+            // A config version 2 call also keeps its attribution. A config version 1 call keeps the
+            // shared allowlist alone, even when a super property is named like the attribution.
+            data.properties = minimizeFlagCalledEventProperties(
+                data.properties,
+                flagEventCapture
+                    ? FLAG_CALLED_TRANSPORT_PROPERTY_KEYS.concat(flagEventCapture.keep)
+                    : FLAG_CALLED_TRANSPORT_PROPERTY_KEYS
+            )
         }
 
         if (event_name === SurveyEventName.DISMISSED || event_name === SurveyEventName.SENT) {
@@ -2090,7 +2116,8 @@ export class PostHog implements PostHogInterface {
         }
 
         if (!isNullish(this.config.before_send)) {
-            const beforeSendResult = this._runBeforeSend(data)
+            // A hook that throws is a failed capture of a flag event, not a discard.
+            const beforeSendResult = this._runBeforeSend(data, flagEventCapture?.failed)
             if (!beforeSendResult) {
                 return
             } else {
@@ -2261,6 +2288,17 @@ export class PostHog implements PostHogInterface {
         uuid?: string,
         readOnly?: boolean
     ): Properties {
+        return this._calculateEventProperties(eventName, eventProperties, timestamp, uuid, readOnly, false)
+    }
+
+    private _calculateEventProperties(
+        eventName: string,
+        eventProperties: Properties,
+        timestamp?: Date,
+        uuid?: string,
+        readOnly?: boolean,
+        skipCookieSync: boolean = false
+    ): Properties {
         timestamp = timestamp || new Date()
         if (!this.persistence || !this.sessionPersistence) {
             return eventProperties
@@ -2271,8 +2309,10 @@ export class PostHog implements PostHogInterface {
         // Cookies do not emit cross-origin storage events. Reconcile before
         // reading any event properties so already-open sibling subdomains pick
         // up identify/reset changes, including for replay snapshot events.
-        this.persistence.syncCookieProperties()
-        this._processCookieIdentityChange()
+        if (!skipCookieSync) {
+            this.persistence.syncCookieProperties()
+            this._processCookieIdentityChange()
+        }
 
         // set defaults
         const startTimestamp = readOnly ? undefined : this.persistence.remove_event_timer(eventName)
@@ -2606,9 +2646,17 @@ export class PostHog implements PostHogInterface {
     register_for_session(properties: Properties): void {
         this.persistence?.syncCookieProperties()
         this._processCookieIdentityChange()
-        this.sessionPersistence?.register(properties)
+        const propsSaved = this.sessionPersistence?.register(properties)
+        const trackedKeyCount = this._sessionRegisteredPropKeys.size
         Object.keys(properties).forEach((key) => this._sessionRegisteredPropKeys.add(key))
-        this._persistSessionRegisteredPropKeys()
+        // rewritten with every props save or after a failed write, so a lost key list is restored, and skipped otherwise
+        if (
+            propsSaved ||
+            this._sessionRegisteredPropKeysUnsaved ||
+            this._sessionRegisteredPropKeys.size !== trackedKeyCount
+        ) {
+            this._persistSessionRegisteredPropKeys()
+        }
     }
 
     /**
@@ -2672,6 +2720,7 @@ export class PostHog implements PostHogInterface {
     }
 
     _persistSessionRegisteredPropKeys(): void {
+        this._sessionRegisteredPropKeysUnsaved = false
         if (!this._sessionRegisteredPropertiesStorageKey) {
             return
         }
@@ -2688,7 +2737,10 @@ export class PostHog implements PostHogInterface {
         const registeredProperties: string[] = []
         this._sessionRegisteredPropKeys.forEach((property) => registeredProperties.push(property))
         if (registeredProperties.length > 0) {
-            sessionStore._set(this._sessionRegisteredPropertiesStorageKey, registeredProperties)
+            this._sessionRegisteredPropKeysUnsaved = !sessionStore._set(
+                this._sessionRegisteredPropertiesStorageKey,
+                registeredProperties
+            )
         } else {
             sessionStore._remove(this._sessionRegisteredPropertiesStorageKey)
         }
@@ -2726,7 +2778,7 @@ export class PostHog implements PostHogInterface {
      * @public
      *
      * @param {string} key Key of the feature flag.
-     * @param {FeatureFlagOptions} [options] Optional lookup settings. If `{ send_event: false }`, we won't send a `$feature_flag_called` event to PostHog. If `{ fresh: true }`, we won't return cached values from localStorage - only values loaded from the server.
+     * @param {FeatureFlagOptions} [options] Optional lookup settings. If `{ send_event: false }`, we won't send a `$feature_flag_called` event to PostHog, or the `$experiment_exposure` event of a config version 2 experiment split. If `{ fresh: true }`, we won't return cached values from localStorage - only values loaded from the server.
      * @returns {boolean | string | undefined} The feature flag value, or undefined if the flag is unavailable.
      */
     getFeatureFlag(key: string, options?: FeatureFlagOptions): boolean | string | undefined {
@@ -2765,7 +2817,8 @@ export class PostHog implements PostHogInterface {
      * evaluation is available for the key. This includes globally inactive flags, which are omitted
      * from the remote `/flags` response.
      *
-     * By default, this method emits the `$feature_flag_called` event.
+     * By default, this method emits the `$feature_flag_called` event, and also `$experiment_exposure` when a
+     * config version 2 experiment split supplies the value.
      *
      * {@label Feature flags}
      *
@@ -2790,7 +2843,7 @@ export class PostHog implements PostHogInterface {
      *
      * @param {string} key Key of the feature flag.
      * @param {Object} [options] Options for the feature flag lookup.
-     * @param {boolean} [options.send_event=true] If false, won't send the $feature_flag_called event.
+     * @param {boolean} [options.send_event=true] If false, won't send the $feature_flag_called or $experiment_exposure event.
      * @param {boolean} [options.fresh=false] If true, won't return cached values from localStorage - only values loaded from the server.
      * @returns {FeatureFlagResult | undefined} The feature flag result including key, enabled, variant, and payload.
      */
@@ -2842,7 +2895,7 @@ export class PostHog implements PostHogInterface {
      * @public
      *
      * @param {string} key Key of the feature flag.
-     * @param {IsFeatureEnabledOptions} [options] Optional lookup settings. If `{ send_event: false }`, we won't send a `$feature_flag_called` event to PostHog. If `{ fresh: true }`, we won't return cached values from localStorage - only values loaded from the server. If `{ defaultValue: false }`, we return that value instead of undefined when the flag has no value.
+     * @param {IsFeatureEnabledOptions} [options] Optional lookup settings. If `{ send_event: false }`, we won't send a `$feature_flag_called` event to PostHog, or the `$experiment_exposure` event of a config version 2 experiment split. If `{ fresh: true }`, we won't return cached values from localStorage - only values loaded from the server. If `{ defaultValue: false }`, we return that value instead of undefined when the flag has no value.
      * @returns {boolean | undefined} Whether the feature flag is enabled; when the flag has no value, defaultValue if given, otherwise undefined.
      */
     isFeatureEnabled(key: string, options: IsFeatureEnabledOptions & { defaultValue: boolean }): boolean
@@ -5360,7 +5413,9 @@ export class PostHog implements PostHogInterface {
         return migrateConfigField(originalConfig, 'advanced_disable_flags', 'advanced_disable_decide', false, logger)
     }
 
-    private _runBeforeSend(data: CaptureResult): CaptureResult | null {
+    // `onError` is called when a hook throws. A hook that returns null discards the event, which
+    // is not an error.
+    private _runBeforeSend(data: CaptureResult, onError?: () => void): CaptureResult | null {
         if (isNullish(this.config.before_send)) {
             return data
         }
@@ -5393,6 +5448,7 @@ export class PostHog implements PostHogInterface {
                 }
             } catch (e) {
                 logger.error(`Error in beforeSend function for event '${data.event}':`, e)
+                onError?.()
                 return null
             }
         }

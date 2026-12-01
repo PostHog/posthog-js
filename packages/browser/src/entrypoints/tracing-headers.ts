@@ -8,6 +8,7 @@ import type {
     TraceparentTargets,
     TracingHeadersDistinctId,
     TracingHeadersHostnames,
+    TracingHeadersSessionManagerProvider,
 } from '../extensions/tracing-headers-types'
 
 const SESSION_ID_HEADER = 'X-POSTHOG-SESSION-ID'
@@ -131,10 +132,15 @@ const createFetchInitWithHeaders = (init: RequestInit | undefined, headers: Head
 const getDistinctId = (distinctId: TracingHeadersDistinctId): string | undefined =>
     isFunction(distinctId) ? distinctId() : distinctId
 
+const sessionManagerProvider = (
+    sessionManager: SessionIdManager | undefined,
+    getSessionManager: TracingHeadersSessionManagerProvider | undefined
+): TracingHeadersSessionManagerProvider => (isFunction(getSessionManager) ? getSessionManager : () => sessionManager)
+
 const addTracingHeaders = (
     hostnames: TracingHeadersHostnames,
     distinctId: TracingHeadersDistinctId,
-    sessionManager: SessionIdManager | undefined,
+    getSessionManager: TracingHeadersSessionManagerProvider,
     url: string,
     headers: Headers
 ): boolean => {
@@ -154,19 +160,41 @@ const addTracingHeaders = (
         return false
     }
 
-    let hasAddedHeaders = false
+    // A request carries only the current PostHog IDs, so a header left over from an earlier request (a retry of an
+    // instrumented Request, or one captured before opting out) is removed when there is no current value for it.
+    let changed = false
+    const removeHeader = (name: string): void => {
+        if (headers.has(name)) {
+            headers.delete(name)
+            changed = true
+        }
+    }
+    // The distinct ID is set first so that, when it cannot be, none of the PostHog headers are added.
+    const currentDistinctId = getDistinctId(distinctId)
+    if (currentDistinctId && currentDistinctId !== COOKIELESS_SENTINEL_VALUE) {
+        try {
+            headers.set(DISTINCT_ID_HEADER, currentDistinctId)
+        } catch {
+            // A distinct ID can contain characters a header value cannot (for example non-Latin-1 text). Sending
+            // only the session headers would stop a server from finding the person another way, such as the cookie.
+            TRACING_HEADERS.forEach(removeHeader)
+            return changed
+        }
+        changed = true
+    } else {
+        removeHeader(DISTINCT_ID_HEADER)
+    }
+    const sessionManager = getSessionManager()
     if (sessionManager) {
         const { sessionId, windowId } = sessionManager.checkAndGetSessionAndWindowId(true)
         headers.set(SESSION_ID_HEADER, sessionId)
         headers.set(WINDOW_ID_HEADER, windowId)
-        hasAddedHeaders = true
+        changed = true
+    } else {
+        removeHeader(SESSION_ID_HEADER)
+        removeHeader(WINDOW_ID_HEADER)
     }
-    const currentDistinctId = getDistinctId(distinctId)
-    if (currentDistinctId && currentDistinctId !== COOKIELESS_SENTINEL_VALUE) {
-        headers.set(DISTINCT_ID_HEADER, currentDistinctId)
-        hasAddedHeaders = true
-    }
-    return hasAddedHeaders
+    return changed
 }
 
 const randomHex = (byteLength: number): string => {
@@ -306,8 +334,10 @@ const patchFetch = (
     hostnames: TracingHeadersHostnames,
     distinctId: TracingHeadersDistinctId,
     sessionManager?: SessionIdManager,
-    traceparentTargets?: TraceparentTargets
+    traceparentTargets?: TraceparentTargets,
+    getSessionManager?: TracingHeadersSessionManagerProvider
 ): (() => void) => {
+    const currentSessionManager = sessionManagerProvider(sessionManager, getSessionManager)
     // oxlint-disable-next-line typescript/ban-ts-comment
     // @ts-ignore
     return patch(window, 'fetch', (originalFetch: typeof fetch) => {
@@ -323,15 +353,35 @@ const patchFetch = (
                         // caller's Request is not mutated. For fetch(url, init), avoid this because it exposes string
                         // bodies as ReadableStreams to downstream wrappers in Safari.
                         const req = new Request(url, init)
-                        addTracingHeaders(hostnames, distinctId, sessionManager, req.url, req.headers)
-                        addTraceparentHeader(traceparentTargets, req.url, req.headers)
+                        // The new Request has taken the caller's body, so it is sent even when the tracing headers
+                        // cannot be prepared. They are matched against its destination, which a `url` property
+                        // override cannot change.
                         fetchArgs = [req]
+                        try {
+                            // Prepared on a copy so a failure part way leaves the request's headers as they were.
+                            const tracingHeaders = new Headers(req.headers)
+                            if (
+                                addTracingHeaders(hostnames, distinctId, currentSessionManager, req.url, tracingHeaders)
+                            ) {
+                                TRACING_HEADERS.forEach((name) => {
+                                    const value = tracingHeaders.get(name)
+                                    if (isNull(value)) {
+                                        req.headers.delete(name)
+                                    } else {
+                                        req.headers.set(name, value)
+                                    }
+                                })
+                            }
+                        } catch {
+                            // Send the request without tracing headers.
+                        }
+                        addTraceparentHeader(traceparentTargets, req.url, req.headers)
                     } else {
                         const headers = new Headers(isObjectLike(init) ? init.headers : undefined)
                         const addedTracingHeaders = addTracingHeaders(
                             hostnames,
                             distinctId,
-                            sessionManager,
+                            currentSessionManager,
                             requestUrl,
                             headers
                         )
@@ -357,8 +407,10 @@ const patchXHR = (
     hostnames: TracingHeadersHostnames,
     distinctId: TracingHeadersDistinctId,
     sessionManager?: SessionIdManager,
-    traceparentTargets?: TraceparentTargets
+    traceparentTargets?: TraceparentTargets,
+    getSessionManager?: TracingHeadersSessionManagerProvider
 ): (() => void) => {
+    const currentSessionManager = sessionManagerProvider(sessionManager, getSessionManager)
     // The app sets its own XHR headers after open(), and setRequestHeader appends rather than replaces,
     // so the request url is remembered in open() and traceparent is only decided and set in send(), against
     // the live target list, unless the app set one in between.
@@ -386,10 +438,15 @@ const patchXHR = (
                 // @ts-ignore
                 const xhr = this as XMLHttpRequest
 
-                const headers = new Headers()
+                let headers = new Headers()
                 const requestUrl = getRequestUrl(url)
                 if (requestUrl) {
-                    addTracingHeaders(hostnames, distinctId, sessionManager, requestUrl, headers)
+                    try {
+                        addTracingHeaders(hostnames, distinctId, currentSessionManager, requestUrl, headers)
+                    } catch {
+                        // Do not let tracing header preparation break the host app's XHR.
+                        headers = new Headers()
+                    }
                 }
                 if (pendingTraceparents) {
                     pendingTraceparents.delete(xhr)
@@ -463,7 +520,12 @@ const patchXHR = (
     )
 
     // patch() hands the wrapper a delegate, so read what sits beneath it from the installed layer.
-    const sendLayer = (xhrPrototype.send as unknown as PatchedFunction).__posthog_layer__
+    let sendLayer: PatchedFunction['__posthog_layer__']
+    try {
+        sendLayer = (xhrPrototype.send as PatchedFunction | undefined)?.__posthog_layer__
+    } catch {
+        // A browser shim may expose send through a getter that throws.
+    }
 
     return () => {
         restoreSend()

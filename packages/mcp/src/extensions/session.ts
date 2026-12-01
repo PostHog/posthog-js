@@ -20,7 +20,7 @@ import type { RequestClient } from './client-conversation'
 import { resolveClientIdentity } from './client-identity'
 import { getServerTrackingData, setServerTrackingData } from './internal'
 import { getRequestHeaders } from './request-headers'
-import { decodeSessionId, readMcpSessionHeader } from './session-token'
+import { decodeSessionId, isHandshakeBound, readMcpSessionHeader } from './session-token'
 import type { SessionTokenPayload } from './session-token'
 
 /**
@@ -77,6 +77,42 @@ export function isModernEraRequest(
   return REVISION_SHAPE.test(version) && version >= MODERN_PROTOCOL_REVISION
 }
 
+const ROTATE_AFTER_MS = INACTIVITY_TIMEOUT_IN_MINUTES * 60 * 1000
+
+/** The tool calls on a one-client connection, which decide when its own id rotates. */
+export interface ConnectionClock {
+  /**
+   * The most recent call to arrive, until it ends. Only that call holds the session
+   * open, so a call that never settles cannot stop a later one from rotating it, and
+   * a call from an evicted clock ends nothing.
+   */
+  runningToolCall?: string
+  lastToolCallEnded?: number
+}
+
+/**
+ * Counts a tool call in. True when it is the first to arrive 30 minutes or more
+ * after the previous one ended, with none still running, so the connection's own
+ * id rotates.
+ */
+export function arriveToolCall(clock: ConnectionClock, callId: string): boolean {
+  const ended = clock.lastToolCallEnded
+  const rotate = clock.runningToolCall === undefined && ended !== undefined && Date.now() - ended >= ROTATE_AFTER_MS
+  clock.runningToolCall = callId
+  return rotate
+}
+
+export function endToolCall(clock: ConnectionClock, callId: string): void {
+  clock.lastToolCallEnded = Date.now()
+  if (clock.runningToolCall === callId) {
+    clock.runningToolCall = undefined
+  }
+}
+
+export function newToolCallId(): string {
+  return newPrefixedId('call')
+}
+
 export function newSessionId(): string {
   return newPrefixedId('ses')
 }
@@ -87,6 +123,11 @@ export function newSessionId(): string {
  */
 export function deriveSessionIdFromMCPSession(mcpSessionId: string): string {
   return deterministicPrefixedId('ses', mcpSessionId)
+}
+
+/** Rule 3 for a transport session id: a PostHog session token gives its `sid`, any other id is hashed. */
+export function deriveSessionIdFromTransport(transportSessionId: string): string {
+  return decodeSessionId(transportSessionId)?.sessionId ?? deriveSessionIdFromMCPSession(transportSessionId)
 }
 
 /**
@@ -137,8 +178,8 @@ function readHostSessionId(
  *   1. the client named the conversation in `_meta`          — a tool call
  *   2. the agent carried a `conversation_id` tool argument   — 2026-07-28
  *   3. the request carried a session id                      — 2025-11-25
- *   4. nothing was carried, so reuse this instance's own id  — stdio;
- *      a handle-free client's HTTP call gets a fresh id of its own instead
+ *   4. nothing was carried: a one-client connection (stdio) reuses this
+ *      instance's own id; a stateless HTTP request gets a fresh id of its own
  *
  * A client that names its conversation (1) sends that id on every call, while a
  * handle (2) groups calls only while the agent copies it into each one, so the
@@ -160,22 +201,17 @@ export function resolveSession(
   }
 
   // 0. The host said which session this request belongs to (`options.sessionId`).
-  // It is a host-side session id, so its source is `transport`.
   const hostSessionId = request ? readHostSessionId(data, request, extra) : undefined
   if (hostSessionId) {
     applyTokenClientIdentity(data, extra)
-    return { sessionId: deriveSessionIdFromConversation(hostSessionId), source: 'transport' }
+    return { sessionId: deriveSessionIdFromConversation(hostSessionId), source: 'host' }
   }
 
   const clientConversation = client?.conversation
   // 0, 1 and 2 belong to this one request, so they are never persisted: that would
-  // leak one chat's session onto a concurrent chat's `tools/list`. 1 and 2 still
-  // count as activity on the connection (see `touchConnectionSession`). On an
-  // instance that never processed `initialize`, the request's token is still the
-  // only source of client identity, so it is applied either way.
-  if (clientConversation || conversationId) {
-    touchConnectionSession(server, data, extra)
-  }
+  // leak one chat's session onto a concurrent chat's `tools/list`. On an instance
+  // that never processed `initialize`, the request's token is still the only
+  // source of client identity, so it is applied either way.
   if (clientConversation) {
     applyTokenClientIdentity(data, extra)
     return { sessionId: deriveSessionIdFromClientConversation(clientConversation), source: 'client_metadata' }
@@ -189,40 +225,42 @@ export function resolveSession(
   const carriedSessionId = readSessionIdFromRequest(data, extra)
   // 4 on a shared HTTP instance: its own id would group every client it serves.
   // A handle-free client was minted no handle to group it, so the call stands alone.
-  if (!carriedSessionId && client?.row?.handleFree && getRequestHeaders(extra)) {
+  // So does any other HTTP request that carried no session: the spec gives it a
+  // fresh id of its own.
+  if (!carriedSessionId && getRequestHeaders(extra)) {
     return { sessionId: newSessionId(), source: 'generated' }
   }
 
-  const sessionId = carriedSessionId ?? getSessionIdFromMemory(data)
-
   // 3 and 4 are connection-scoped, so their result is remembered for the next
   // request on this instance.
-  data.sessionId = sessionId
-  data.lastActivity = new Date()
-  setServerTrackingData(server, data)
-  return { sessionId, source: instanceSessionSource(data) }
+  if (carriedSessionId) {
+    data.sessionId = carriedSessionId
+    setServerTrackingData(server, data)
+  }
+  return { sessionId: data.sessionId, source: instanceSessionSource(data) }
 }
 
 /**
- * A one-client connection's id rotates on the first tool call that arrives 30
- * minutes or more after the previous one, whichever source grouped that call. So
- * a call grouped by the client or the agent still rotates a stale id and resets
- * the clock, or a later call without either would rotate early.
+ * Marks a tool call's arrival on this instance and returns the mark for its end.
+ * A one-client connection (stdio) rotates its own id on the first tool call that
+ * arrives 30 minutes or more after the previous one ended, whichever source groups
+ * that call, because a desktop app can keep one process alive across many chats.
+ * Only tool calls count: a client polling listings must not keep a chat open.
+ * Only the most recent call holds the session open, so a call that never settles
+ * cannot stop the connection from rotating. Every call's end restarts the idle clock,
+ * including an older call that finishes after a newer one.
+ * Token and transport ids live as long as the client replays them, so they
+ * never rotate: that would split a session that is still alive.
  *
- * Only for a one-client connection (stdio): on a shared HTTP instance, keeping
- * the instance's own session alive would group unrelated clients' requests.
+ * Not for a shared HTTP instance, where the instance's own id is no one's session.
  */
-function touchConnectionSession(
-  server: MCPServerLike,
-  data: MCPAnalyticsData,
-  extra?: CompatibleRequestHandlerExtra
-): void {
-  if (data.sessionSource !== 'generated' || extra?.sessionId || getRequestHeaders(extra)) {
-    return
+export function beginToolCall(data: MCPAnalyticsData, extra?: CompatibleRequestHandlerExtra): () => void {
+  const oneClient = data.sessionSource === 'generated' && !extra?.sessionId && !getRequestHeaders(extra)
+  const callId = newToolCallId()
+  if (arriveToolCall(data.connection, callId) && oneClient) {
+    data.sessionId = newSessionId()
   }
-  data.sessionId = getSessionIdFromMemory(data)
-  data.lastActivity = new Date()
-  setServerTrackingData(server, data)
+  return () => endToolCall(data.connection, callId)
 }
 
 /** The source of the session this instance holds: steps 3 and 4 of {@link resolveSession}. */
@@ -282,24 +320,6 @@ function readSessionIdFromRequest(data: MCPAnalyticsData, extra?: CompatibleRequ
 }
 
 /**
- * 4. The request carried nothing, so keep the id this instance already holds —
- * minted once at `instrument()`. This is what groups a stdio server's calls,
- * where there is no header and no transport session to read.
- *
- * Only self-generated ids roll over on inactivity. Token and transport ids live
- * as long as the client replays them, so regenerating one would split a session
- * that is still very much alive.
- */
-function getSessionIdFromMemory(data: MCPAnalyticsData): string {
-  const timeoutMs = INACTIVITY_TIMEOUT_IN_MINUTES * 60 * 1000
-  const isStale = Date.now() - data.lastActivity.getTime() > timeoutMs
-  if (data.sessionSource === 'generated' && isStale) {
-    return newSessionId()
-  }
-  return data.sessionId
-}
-
-/**
  * Builds the session metadata stamped onto an event. The caller passes the
  * session id resolved for *this* request so identity attribution can't be
  * clobbered by a concurrent request mutating shared `data.sessionId`.
@@ -307,16 +327,15 @@ function getSessionIdFromMemory(data: MCPAnalyticsData): string {
 export function getSessionInfo(
   server: MCPServerLike,
   data: MCPAnalyticsData | undefined,
-  sessionId?: string
+  sessionId?: string,
+  extra?: CompatibleRequestHandlerExtra
 ): SessionInfo {
+  const handshakeBound = isHandshakeBound(extra)
   let clientInfo: ServerClientInfoLike | undefined
-  if (data?.sessionInfo.clientName) {
-    clientInfo = {
-      name: data.sessionInfo.clientName,
-      version: data.sessionInfo.clientVersion,
-    }
-  } else {
-    clientInfo = server.getClientVersion()
+  if (handshakeBound) {
+    clientInfo = data?.sessionInfo.clientName
+      ? { name: data.sessionInfo.clientName, version: data.sessionInfo.clientVersion }
+      : server.getClientVersion()
   }
   const actorInfo = data?.identifiedSessions.get(sessionId ?? data.sessionId)
 
@@ -331,13 +350,15 @@ export function getSessionInfo(
     clientVersion: clientInfo?.version,
     // No SDK getter for this (unlike getClientVersion) — the MCP SDK never
     // retains the negotiated version, so it lives only where we stored it.
-    protocolVersion: data?.sessionInfo.protocolVersion,
+    protocolVersion: handshakeBound ? data?.sessionInfo.protocolVersion : undefined,
     identifyActorGivenId: actorInfo?.distinctId,
     identifyActorData: actorInfo?.properties || {},
     identifyActorGroups: actorInfo?.groups,
   }
 
-  if (!data) {
+  // An unbound request's snapshot leaves out the instance's client, so writing it
+  // back would erase that client for the requests the handshake does bind.
+  if (!data || !handshakeBound) {
     return sessionInfo
   }
 

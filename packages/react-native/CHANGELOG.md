@@ -1,5 +1,49 @@
 # posthog-react-native
 
+## 4.88.2
+
+### Patch Changes
+
+- [#5930](https://github.com/PostHog/posthog-js/pull/5930) [`b000f22`](https://github.com/PostHog/posthog-js/commit/b000f22b277d2687b71d4b87de3592b42e6894b3) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Fix event delivery stopping when the stored event queue held a malformed entry, such as `null` or an entry whose event isn't an object: those entries are now dropped with a warning, and the rest of the queue is sent
+  (2026-12-01)
+- Updated dependencies [[`b000f22`](https://github.com/PostHog/posthog-js/commit/b000f22b277d2687b71d4b87de3592b42e6894b3)]:
+  - @posthog/core@1.69.6
+
+## 4.88.1
+
+### Patch Changes
+
+- [#5967](https://github.com/PostHog/posthog-js/pull/5967) [`6483da7`](https://github.com/PostHog/posthog-js/commit/6483da7af64c116dfaa17bfbba497807241cd045) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Store the session's last-activity timestamp at most once every 5 seconds instead of on every event or session id read, as the browser SDK does. posthog-js-lite writes to `localStorage` about half as often per captured event, and React Native no longer rewrites its persisted store each time `getSessionId()` is called. Sessions still expire on time.
+  (2026-11-30)
+- Updated dependencies [[`6483da7`](https://github.com/PostHog/posthog-js/commit/6483da7af64c116dfaa17bfbba497807241cd045)]:
+  - @posthog/core@1.69.5
+
+## 4.88.0
+
+### Minor Changes
+
+- [#5762](https://github.com/PostHog/posthog-js/pull/5762) [`a030387`](https://github.com/PostHog/posthog-js/commit/a030387a755f7a1d21abc6faf3064c10ca6315c5) Thanks [@dirgaydtm](https://github.com/dirgaydtm)! - Apply the survey's `fontFamily` appearance setting to built-in React Native surveys.
+  (2026-11-30)
+
+### Patch Changes
+
+- Updated dependencies [[`a030387`](https://github.com/PostHog/posthog-js/commit/a030387a755f7a1d21abc6faf3064c10ca6315c5)]:
+  - @posthog/core@1.69.4
+
+## 4.87.4
+
+### Patch Changes
+
+- [#5910](https://github.com/PostHog/posthog-js/pull/5910) [`8bc6d50`](https://github.com/PostHog/posthog-js/commit/8bc6d50dc14ded42211d5ab600b75652e9d7b8a7) Thanks [@ahmed-145](https://github.com/ahmed-145)! - The Expo config plugin and Metro config now declare the `@babel/runtime` they require.
+  (2026-11-30)
+
+## 4.87.3
+
+### Patch Changes
+
+- [#5808](https://github.com/PostHog/posthog-js/pull/5808) [`5dc32e4`](https://github.com/PostHog/posthog-js/commit/5dc32e4d620e4fb595e0d32cacb46a152b5499d8) Thanks [@kayahickindev](https://github.com/kayahickindev)! - `Application Opened`, `Application Backgrounded` and `Application Became Active` are still captured when `Linking.getInitialURL()` rejects.
+  (2026-11-25)
+
 ## 4.87.2
 
 ### Patch Changes

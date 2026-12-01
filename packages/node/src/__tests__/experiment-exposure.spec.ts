@@ -49,12 +49,8 @@ const EXPOSURE_LEAVES_OUT = [
 const ajv = new Ajv2020({ strict: false, allErrors: true })
 ajv.addFormat('uuid', /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
 
-function contractSchema(name: string, allowUnevaluated = false): (properties: Record<string, any>) => void {
+function contractSchema(name: string): (properties: Record<string, any>) => void {
   const schema = load(name)
-  if (allowUnevaluated) {
-    delete schema.$id
-    schema.required = schema.required.filter((key: string) => key !== '$feature_flag_response')
-  }
   const validate = ajv.compile(schema)
   const declared = new Set(Object.keys(schema.properties))
   return (properties) => {
@@ -68,9 +64,6 @@ function contractSchema(name: string, allowUnevaluated = false): (properties: Re
 }
 
 const checkFlagCalled = contractSchema('feature_flag_called_context.schema.json')
-// A failed record's $feature_flag_called omits $feature_flag_response (sdk-specs#211).
-// This validator drops only that requirement from the pinned schema.
-const checkUnevaluatedFlagCalled = contractSchema('feature_flag_called_context.schema.json', true)
 const checkExposure = contractSchema('experiment_exposure_properties.schema.json')
 
 // --- Responses ------------------------------------------------------------------------------
@@ -347,9 +340,7 @@ describe('$experiment_exposure', () => {
         const [called] = calls
         const configVersion = expected.error_code === 'PARSE_ERROR' ? null : expected.config_version
         expect(called.properties.$feature_flag_config_version).toBe(configVersion === 2 ? 2 : undefined)
-        if (called.properties.$feature_flag_response !== undefined) {
-          checkFlagCalled(called.properties)
-        }
+        checkFlagCalled(called.properties)
         for (const exposure of exposures) {
           checkExposure(exposure.properties)
           for (const name of EXPOSURE_LEAVES_OUT) {
@@ -440,10 +431,8 @@ describe('$experiment_exposure', () => {
           expect(called.properties.$feature_flag_error).toBe(
             body.errorsWhileComputingFlags ? 'errors_while_computing_flags,evaluation_failed' : 'evaluation_failed'
           )
-          checkUnevaluatedFlagCalled(called.properties)
-        } else {
-          checkFlagCalled(called.properties)
         }
+        checkFlagCalled(called.properties)
         expect(named(events, EXPOSURE, 'garden-layout')).toHaveLength(
           '$feature_flag_variant_key' in (expected as object) ? 1 : 0
         )
@@ -488,7 +477,11 @@ describe('$experiment_exposure', () => {
         if (record.failed === true) {
           expect(called.properties.$feature_flag_response).toBeUndefined()
           expect(called.properties.$feature_flag_error).toBe('evaluation_failed')
-          checkUnevaluatedFlagCalled(called.properties)
+          checkFlagCalled(called.properties)
+          // A config version 2 call without a value must say that the evaluation failed.
+          expect(() =>
+            checkFlagCalled({ ...called.properties, $feature_flag_error: 'errors_while_computing_flags' })
+          ).toThrow(/must match a schema in anyOf/)
         } else if (validOutcome) {
           checkFlagCalled(called.properties)
         }
