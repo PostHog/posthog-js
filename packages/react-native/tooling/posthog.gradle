@@ -448,22 +448,39 @@ abstract class PostHogCli {
         }
 
         // hog reads only HOG_ names from a dotenv file too, and stops at a file without
-        // HOG_PERSONAL_API_KEY. A file written for posthog-cli fills the HOG_ variables the
-        // environment leaves unset instead, so the environment still wins, as it does for
-        // posthog-cli. The whole file moves, because hog only takes a key from the environment with
-        // its project.
+        // HOG_PERSONAL_API_KEY. A file written for posthog-cli moves to the environment instead,
+        // because hog only takes a key from the environment with its project. The key, project and
+        // host stay bound to one source, so a key never goes to a host from somewhere else: the
+        // file supplies them only when the environment has no key, and then as one set, though an
+        // environment HOG_HOST still sets the host, as in hog. Other settings fill what the
+        // environment leaves unset.
         def dotenvFile = variables["HOG_DOTENV_FILE"] ?: env["HOG_DOTENV_FILE"]
         def fileValues = readDotenv(dotenvFile)
         if (!fileValues.isEmpty() && !fileValues["HOG_PERSONAL_API_KEY"]) {
+            def fileHasKey = unset("HOG_PERSONAL_API_KEY") && (fileValues["POSTHOG_CLI_API_KEY"] || fileValues["POSTHOG_CLI_TOKEN"])
+            Set<String> fileSet = new HashSet<String>()
             LEGACY_ENV_VARS.each { pair ->
                 def (legacy, hog) = pair
-                if (hog == "HOG_DOTENV_FILE" || !unset(hog)) {
+                def takeFromFile
+                if (hog == "HOG_DOTENV_FILE" || fileSet.contains(hog)) {
+                    takeFromFile = false
+                } else if (hog == "HOG_PERSONAL_API_KEY" || hog == "HOG_PROJECT_ID") {
+                    takeFromFile = fileHasKey
+                } else if (hog == "HOG_HOST") {
+                    takeFromFile = fileHasKey && unset(hog)
+                } else {
+                    takeFromFile = unset(hog)
+                }
+                if (!takeFromFile) {
                     return
                 }
+
                 if (fileValues[hog]) {
                     variables[hog] = fileValues[hog]
+                    fileSet << hog
                 } else if (fileValues[legacy]) {
                     variables[hog] = fileValues[legacy]
+                    fileSet << hog
                     carriedOver << ["${legacy} in ${dotenvFile}".toString(), hog]
                 }
             }

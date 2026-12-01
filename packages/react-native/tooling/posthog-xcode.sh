@@ -296,20 +296,46 @@ if [ "$POSTHOG_CLI_KIND" = "hog" ]; then
   done
 
   # hog reads only HOG_ names from a dotenv file too, and stops at a file without
-  # HOG_PERSONAL_API_KEY. A file written for posthog-cli fills the HOG_ variables the environment
-  # leaves unset instead, so the environment still wins, as it does for posthog-cli. The whole file
-  # moves to the environment, because hog only takes a key from the environment with its project.
+  # HOG_PERSONAL_API_KEY. A file written for posthog-cli moves to the environment instead, because
+  # hog only takes a key from the environment with its project. The key, project and host stay
+  # bound to one source, so a key never goes to a host from somewhere else: the file supplies them
+  # only when the environment has no key, and then as one set, though an environment HOG_HOST still
+  # sets the host, as in hog. Other settings fill what the environment leaves unset.
   if [ -n "${HOG_DOTENV_FILE:-}" ] && [ -f "$HOG_DOTENV_FILE" ] && ! posthog_dotenv_value "$HOG_DOTENV_FILE" HOG_PERSONAL_API_KEY >/dev/null; then
+    posthog_file_has_key=0
+    if [ -z "${HOG_PERSONAL_API_KEY:-}" ] && {
+      posthog_dotenv_value "$HOG_DOTENV_FILE" POSTHOG_CLI_API_KEY >/dev/null ||
+        posthog_dotenv_value "$HOG_DOTENV_FILE" POSTHOG_CLI_TOKEN >/dev/null
+    }; then
+      posthog_file_has_key=1
+    fi
+
+    posthog_file_set=" "
     for posthog_env_pair in "${POSTHOG_LEGACY_ENV_PAIRS[@]}"; do
       posthog_legacy_name=${posthog_env_pair%%:*}
       posthog_hog_name=${posthog_env_pair#*:}
-      if [ "$posthog_hog_name" = "HOG_DOTENV_FILE" ] || [ -n "${!posthog_hog_name:-}" ]; then
-        continue
-      fi
+      case "$posthog_file_set" in
+        *" $posthog_hog_name "*) continue ;;
+      esac
+      case "$posthog_hog_name" in
+        HOG_DOTENV_FILE) continue ;;
+        HOG_PERSONAL_API_KEY|HOG_PROJECT_ID)
+          [ "$posthog_file_has_key" = "1" ] || continue
+          ;;
+        HOG_HOST)
+          { [ "$posthog_file_has_key" = "1" ] && [ -z "${HOG_HOST:-}" ]; } || continue
+          ;;
+        *)
+          [ -z "${!posthog_hog_name:-}" ] || continue
+          ;;
+      esac
+
       if posthog_file_value=$(posthog_dotenv_value "$HOG_DOTENV_FILE" "$posthog_hog_name"); then
         export "$posthog_hog_name=$posthog_file_value"
+        posthog_file_set="$posthog_file_set$posthog_hog_name "
       elif posthog_file_value=$(posthog_dotenv_value "$HOG_DOTENV_FILE" "$posthog_legacy_name"); then
         export "$posthog_hog_name=$posthog_file_value"
+        posthog_file_set="$posthog_file_set$posthog_hog_name "
         posthog_legacy_variable_warning "$posthog_legacy_name in $HOG_DOTENV_FILE" "$posthog_hog_name"
       fi
     done

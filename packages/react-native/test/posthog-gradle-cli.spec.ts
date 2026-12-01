@@ -290,7 +290,7 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
     ])
   })
 
-  it('lets the environment win over a dotenv file written for posthog-cli', () => {
+  it('takes no credential from a posthog-cli dotenv file when the environment has a key', () => {
     const { cliEnv } = resolveCli(
       { hog: HOG },
       { HOG_PERSONAL_API_KEY: 'phx_env_key' },
@@ -298,7 +298,36 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
     )
 
     expect(cliEnv).not.toHaveProperty('HOG_PERSONAL_API_KEY')
-    expect(cliEnv.HOG_PROJECT_ID).toBe('7')
+    expect(cliEnv).not.toHaveProperty('HOG_PROJECT_ID')
+  })
+
+  it('sends a key from the environment to no host from a posthog-cli dotenv file', () => {
+    const { cliEnv } = resolveCli(
+      { hog: HOG },
+      { POSTHOG_CLI_API_KEY: 'phx_ci_key', POSTHOG_CLI_PROJECT_ID: '5' },
+      { dotenv: 'POSTHOG_CLI_HOST=https://file.example.com\n' }
+    )
+
+    expect(cliEnv.HOG_PERSONAL_API_KEY).toBe('phx_ci_key')
+    expect(cliEnv.HOG_PROJECT_ID).toBe('5')
+    expect(cliEnv).not.toHaveProperty('HOG_HOST')
+  })
+
+  it('moves the key, project and host of a posthog-cli dotenv file together', () => {
+    const { cliEnv } = resolveCli(
+      { hog: HOG },
+      { HOG_PROJECT_ID: '5' },
+      {
+        dotenv:
+          'POSTHOG_CLI_API_KEY=phx_file_key\nPOSTHOG_CLI_PROJECT_ID=7\nPOSTHOG_CLI_HOST=https://file.example.com\n',
+      }
+    )
+
+    expect(cliEnv).toMatchObject({
+      HOG_PERSONAL_API_KEY: 'phx_file_key',
+      HOG_PROJECT_ID: '7',
+      HOG_HOST: 'https://file.example.com',
+    })
   })
 
   it('leaves a dotenv file with HOG_PERSONAL_API_KEY for hog to read', () => {

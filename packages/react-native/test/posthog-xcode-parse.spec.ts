@@ -580,11 +580,11 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
     }
   }
 
-  // Records every call with the project and key hog would read, so a test can tell a hog call from
-  // a posthog-cli one and check what reached hog's environment.
+  // Records every call with the project, host and key hog would read, so a test can tell a hog call
+  // from a posthog-cli one and check what reached hog's environment.
   const HOG = [
     '#!/bin/sh',
-    'echo "hog $@ project=$HOG_PROJECT_ID key=$HOG_PERSONAL_API_KEY" >> "$CLI_TRACE_PATH"',
+    'echo "hog $@ project=$HOG_PROJECT_ID host=$HOG_HOST key=$HOG_PERSONAL_API_KEY" >> "$CLI_TRACE_PATH"',
     '',
   ].join('\n')
 
@@ -686,14 +686,14 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
 
     expect(status).toBe(0)
     expect(invocations).toHaveLength(2)
-    expect(invocations.every((line) => line.endsWith('project=7 key=phx_file_key'))).toBe(true)
+    expect(invocations.every((line) => line.endsWith('project=7 host= key=phx_file_key'))).toBe(true)
     expect(output).not.toContain('phx_file_key')
     expect(outputLines(output)).toContain(
       `warning: [PostHog] POSTHOG_CLI_API_KEY in ${dotenvPath} is a posthog-cli variable. hog reads it as HOG_PERSONAL_API_KEY for you, but a future major release will stop reading it. Rename it to HOG_PERSONAL_API_KEY. Migration guide: ${MIGRATION_GUIDE}`
     )
   })
 
-  it('lets the environment win over a dotenv file written for posthog-cli', () => {
+  it('takes no credential from a posthog-cli dotenv file when the environment has a key', () => {
     const { invocations } = runWrapper(
       [],
       { HOG_PERSONAL_API_KEY: 'phx_env_key' },
@@ -703,7 +703,37 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
       'POSTHOG_CLI_API_KEY=phx_file_key\nPOSTHOG_CLI_PROJECT_ID=7\n'
     )
 
-    expect(invocations.every((line) => line.endsWith('project=7 key=phx_env_key'))).toBe(true)
+    expect(invocations.every((line) => line.endsWith('project= host= key=phx_env_key'))).toBe(true)
+  })
+
+  it('sends a key from the environment to no host from a posthog-cli dotenv file', () => {
+    const { invocations } = runWrapper(
+      [],
+      { POSTHOG_CLI_API_KEY: 'phx_ci_key', POSTHOG_CLI_PROJECT_ID: '5' },
+      undefined,
+      null,
+      HOG,
+      'POSTHOG_CLI_HOST=https://file.example.com\n'
+    )
+
+    expect(invocations).toHaveLength(2)
+    expect(invocations.every((line) => line.endsWith('project=5 host= key=phx_ci_key'))).toBe(true)
+  })
+
+  it('moves the key, project and host of a posthog-cli dotenv file together', () => {
+    const { invocations } = runWrapper(
+      [],
+      { HOG_PROJECT_ID: '5' },
+      undefined,
+      null,
+      HOG,
+      'POSTHOG_CLI_API_KEY=phx_file_key\nPOSTHOG_CLI_PROJECT_ID=7\nPOSTHOG_CLI_HOST=https://file.example.com\n'
+    )
+
+    expect(invocations).toHaveLength(2)
+    expect(invocations.every((line) => line.endsWith('project=7 host=https://file.example.com key=phx_file_key'))).toBe(
+      true
+    )
   })
 
   it('leaves a dotenv file with HOG_PERSONAL_API_KEY for hog to read', () => {
@@ -716,7 +746,7 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
       'HOG_PERSONAL_API_KEY=phx_hog_key\nHOG_PROJECT_ID=1\nPOSTHOG_CLI_API_KEY=phx_old_key\nPOSTHOG_CLI_PROJECT_ID=2\n'
     )
 
-    expect(invocations.every((line) => line.endsWith('project= key='))).toBe(true)
+    expect(invocations.every((line) => line.endsWith('project= host= key='))).toBe(true)
     expect(output).not.toContain('is a posthog-cli variable')
   })
 
