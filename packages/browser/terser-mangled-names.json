@@ -392,6 +392,7 @@
         "_handleVisibilityChange",
         "_handleWidget",
         "_hasActionOrEventTriggeredSurvey",
+        "_hasCaptureHooks",
         "_hasCompletedInitialFlush",
         "_hasCrossTabFeatureFlagIdentityMismatch",
         "_hasExplicitRelease",

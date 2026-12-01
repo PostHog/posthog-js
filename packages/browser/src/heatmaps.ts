@@ -1,5 +1,5 @@
 import RageClick from './extensions/rageclick'
-import { DeadClickCandidate, Properties, RemoteConfig, RemoteConfigResult } from './types'
+import { CaptureResult, DeadClickCandidate, Properties, RemoteConfig, RemoteConfigResult } from './types'
 import { PostHog } from './posthog-core'
 
 import { document, window } from '@posthog/browser-common/utils/globals'
@@ -189,7 +189,7 @@ export class Heatmaps implements Extension {
         this._urlAllowlist = urlAllowlist
 
         const buffer = this._buffer
-        if (!urlAllowlist || !buffer) {
+        if (!urlAllowlist || !buffer || this._hasCaptureHooks) {
             return
         }
         for (const url of Object.keys(buffer)) {
@@ -199,12 +199,40 @@ export class Heatmaps implements Extension {
         }
     }
 
+    private get _hasCaptureHooks(): boolean {
+        return !!(this._config.sanitize_properties || this._config.before_send)
+    }
+
+    public filterHeatmapEvent(event: CaptureResult): CaptureResult | undefined {
+        const allowlist = this._urlAllowlist
+        if (!allowlist) {
+            return event
+        }
+        const pointsByUrl = event.properties['$heatmap_data']
+        if (!isObject(pointsByUrl)) {
+            return undefined
+        }
+        const urls = Object.keys(pointsByUrl)
+        const allowedUrls = urls.filter((url) => isUrlInHeatmapAllowlist(url, allowlist))
+        if (allowedUrls.length === 0) {
+            return undefined
+        }
+        if (allowedUrls.length === urls.length) {
+            return event
+        }
+        const allowedPoints: Record<string, unknown> = {}
+        for (const url of allowedUrls) {
+            allowedPoints[url] = pointsByUrl[url]
+        }
+        return { ...event, properties: { ...event.properties, $heatmap_data: allowedPoints } }
+    }
+
     private _heatmapUrlFor(href: string | undefined): string | undefined {
         if (isUndefined(href)) {
             return undefined
         }
         const url = this._buildHeatmapUrl(href)
-        if (this._urlAllowlist && !isUrlInHeatmapAllowlist(url, this._urlAllowlist)) {
+        if (this._urlAllowlist && !this._hasCaptureHooks && !isUrlInHeatmapAllowlist(url, this._urlAllowlist)) {
             logger.info('not capturing heatmap data, URL is not in the capture URL allowlist', url)
             return undefined
         }

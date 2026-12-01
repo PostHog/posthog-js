@@ -2127,6 +2127,14 @@ export class PostHog implements PostHogInterface {
             }
         }
 
+        if (event_name === '$$heatmap' && this.heatmaps?.filterHeatmapEvent) {
+            const filteredHeatmap = this.heatmaps.filterHeatmapEvent(data)
+            if (!filteredHeatmap) {
+                return
+            }
+            data = filteredHeatmap
+        }
+
         if (
             this.sessionRecording &&
             !this.sessionRecording.isReplayOff &&

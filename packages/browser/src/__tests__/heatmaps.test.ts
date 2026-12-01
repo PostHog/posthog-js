@@ -3,7 +3,7 @@ import './helpers/mock-logger'
 import { createPosthogInstance } from './helpers/posthog-instance'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { PostHog } from '../posthog-core'
-import { DeadClickCandidate, FlagsResponse } from '../types'
+import { DeadClickCandidate, FlagsResponse, Properties } from '../types'
 import { isObject } from '@posthog/core'
 import { beforeEach, expect } from 'vitest'
 import { HEATMAPS_ENABLED_SERVER_SIDE } from '../constants'
@@ -60,6 +60,8 @@ describe('heatmaps', () => {
     })
 
     afterEach(() => {
+        posthog.config.capture_heatmaps = false
+        posthog.heatmaps!.startIfEnabled()
         window.history.replaceState(null, '', '/')
         vi.clearAllTimers()
         vi.restoreAllMocks()
@@ -344,6 +346,18 @@ describe('heatmaps', () => {
 
     describe('capture URL allowlist', () => {
         const bothUrls = ['http://localhost/pricing', 'http://localhost/blog']
+        const sentHeatmaps = vi.fn()
+
+        beforeEach(() => {
+            posthog.config.sanitize_properties = null
+            posthog.config.before_send = null
+            sentHeatmaps.mockClear()
+            posthog.on('eventCaptured', (event) => {
+                if (event.event === '$$heatmap') {
+                    sentHeatmaps(event)
+                }
+            })
+        })
 
         const enforcedAllowlist = (urlAllowlist: unknown) => ({
             captureMode: 'url_allowlist',
@@ -362,7 +376,7 @@ describe('heatmaps', () => {
         const bufferedUrls = (heatmapsExtension = posthog.heatmaps!) =>
             Object.keys(heatmapsExtension.getAndClearBuffer() ?? {})
 
-        const sentUrls = () => Object.keys(beforeSendMock.mock.lastCall[0].properties.$heatmap_data)
+        const sentUrls = () => Object.keys(sentHeatmaps.mock.lastCall[0].properties.$heatmap_data)
 
         it.each([
             ['heatmaps is true', true, bothUrls],
@@ -420,8 +434,52 @@ describe('heatmaps', () => {
             clickAt('/blog')
             vi.advanceTimersByTime(posthog.heatmaps!.flushIntervalMilliseconds + 1)
 
-            expect(beforeSendMock).toBeCalledTimes(1)
-            expect(sentUrls()).toEqual(['http://replaced/pricing'])
+            expect(sentHeatmaps).toHaveBeenCalledTimes(1)
+            expect(sentUrls()).toEqual(['http://localhost/pricing'])
+        })
+
+        it.each(['sanitize_properties', 'before_send'] as const)('matches URLs rewritten by %s', (hook) => {
+            const rewriteHeatmapUrls = vi.fn((properties: Properties) => ({
+                ...properties,
+                $heatmap_data: Object.fromEntries(
+                    Object.entries(properties.$heatmap_data).map(([url, points]) => [
+                        url.replace('http://localhost', 'http://published'),
+                        points,
+                    ])
+                ),
+            }))
+            if (hook === 'sanitize_properties') {
+                posthog.config.sanitize_properties = rewriteHeatmapUrls
+            } else {
+                posthog.config.before_send = (event) =>
+                    event && { ...event, properties: rewriteHeatmapUrls(event.properties) }
+            }
+            applyHeatmapsConfig(enforcedAllowlist(['http://published/pricing']))
+
+            clickAt('/pricing')
+            clickAt('/blog')
+            vi.advanceTimersByTime(posthog.heatmaps!.flushIntervalMilliseconds + 1)
+
+            expect(rewriteHeatmapUrls).toHaveBeenCalledTimes(1)
+            expect(sentHeatmaps).toHaveBeenCalledTimes(1)
+            expect(sentUrls()).toEqual(['http://published/pricing'])
+        })
+
+        it('drops the event when before_send rewrites its only allowed URL to an excluded one', () => {
+            posthog.config.before_send = (event) => {
+                if (event) {
+                    event.properties.$heatmap_data = {
+                        'http://localhost/blog': event.properties.$heatmap_data['http://localhost/pricing'],
+                    }
+                }
+                return event
+            }
+            applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']))
+
+            clickAt('/pricing')
+            window.dispatchEvent(new Event('beforeunload'))
+
+            expect(sentHeatmaps).not.toHaveBeenCalled()
         })
 
         it.each([
@@ -492,35 +550,35 @@ describe('heatmaps', () => {
             let heatmaps: Heatmaps
 
             beforeEach(() => {
+                posthog.config.capture_heatmaps = false
+                posthog.heatmaps!.startIfEnabled()
+                posthog.config.capture_heatmaps = true
                 heatmaps = new Heatmaps(posthog)
+                posthog.heatmaps = heatmaps
                 heatmaps.startIfEnabled()
                 clickAt('/blog', heatmaps)
-            })
-
-            afterEach(() => {
-                heatmaps['_removeListeners']()
             })
 
             it('holds interval flushes until the config arrives, then sends only allowed urls', () => {
                 clickAt('/pricing', heatmaps)
                 vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
-                expect(beforeSendMock).toBeCalledTimes(0)
+                expect(sentHeatmaps).not.toHaveBeenCalled()
 
                 applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']), heatmaps)
                 vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
 
-                expect(beforeSendMock).toBeCalledTimes(1)
-                expect(sentUrls()).toEqual(['http://replaced/pricing'])
+                expect(sentHeatmaps).toHaveBeenCalledTimes(1)
+                expect(sentUrls()).toEqual(['http://localhost/pricing'])
             })
 
             it('releases interval flushes when the config fails to load', () => {
                 vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
-                expect(beforeSendMock).toBeCalledTimes(0)
+                expect(sentHeatmaps).not.toHaveBeenCalled()
 
                 heatmaps.onRemoteConfig({ ok: false })
                 vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
 
-                expect(beforeSendMock).toBeCalledTimes(1)
+                expect(sentHeatmaps).toHaveBeenCalledTimes(1)
             })
 
             it('flushes on interval when remote config is disabled', () => {
@@ -528,13 +586,13 @@ describe('heatmaps', () => {
 
                 vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
 
-                expect(beforeSendMock).toBeCalledTimes(1)
+                expect(sentHeatmaps).toHaveBeenCalledTimes(1)
             })
 
             it('still flushes on window unload', () => {
                 window.dispatchEvent(new Event('beforeunload'))
 
-                expect(beforeSendMock).toBeCalledTimes(1)
+                expect(sentHeatmaps).toHaveBeenCalledTimes(1)
             })
         })
     })
