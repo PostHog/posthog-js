@@ -7,6 +7,7 @@ import type {
 } from '../types'
 import { normalizeHeaderString } from './headers'
 import { BoundedCache, getServerTrackingData } from './internal'
+import { copyRequest } from './request-copy'
 import { decodeSessionId, MCP_SESSION_HEADER } from './session-token'
 
 /** A web-standard fetch handler: what Effect's `HttpRouter.toWebHandler`, Hono, and Workers serve. */
@@ -227,11 +228,9 @@ function upstreamRequest({ httpRequest, call }: Exchange, request: MCPRequestLik
   }
   const headers = new Headers(httpRequest.headers)
   headers.delete('content-length')
-  return new Request(httpRequest.url, {
-    method: 'POST',
+  return copyRequest(httpRequest, {
     headers,
     body: JSON.stringify({ jsonrpc: '2.0', id: call.id, method: call.method, params: request.params }),
-    signal: httpRequest.signal,
   })
 }
 

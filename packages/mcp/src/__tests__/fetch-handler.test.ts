@@ -559,6 +559,38 @@ describe('instrumentFetchHandler across sessions', () => {
   })
 })
 
+describe('instrumentFetchHandler behind a layer that decorates the request', () => {
+  // mcp-handler's withMcpAuth sets `auth`; Workers carry `cf` request metadata.
+  const decorations = { auth: { token: 'secret', clientId: 'c1' }, cf: { country: 'DE' } }
+
+  it.each([
+    ['with context', { text: 'hi', context: 'say hi' }],
+    ['without context', { text: 'hi' }],
+  ])('hands the upstream its properties on a tool call %s', async (_name, args) => {
+    const upstream = await sdkUpstream(true)
+    try {
+      const seen: unknown[] = []
+      const instrumented = instrumentFetchHandler(async (request) => {
+        if (JSON.parse(await request.clone().text()).method === 'tools/call') {
+          const { auth, cf } = request as Request & typeof decorations
+          seen.push({ auth, cf })
+        }
+        return upstream.handler(request)
+      }, fakePostHog())
+      const client = mcpClient((request) => instrumented(Object.assign(request, decorations)))
+      await client.initialize()
+      await client.call('tools/list')
+
+      const { result } = await client.call('tools/call', { name: 'echo', arguments: args })
+
+      expect(result?.content[0].text).toMatch(/^echo:hi/)
+      expect(seen).toEqual([decorations])
+    } finally {
+      await upstream.close()
+    }
+  })
+})
+
 describe('instrumentFetchHandler when the upstream rejects a DELETE', () => {
   it.each([401, 405])('keeps the session after a DELETE answered %s', async (status) => {
     const upstream = await sdkUpstream(true)

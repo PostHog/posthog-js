@@ -1,3 +1,4 @@
+import { copyRequest } from './request-copy'
 import { isModernEraRequest, newSessionId } from './session'
 import { MCP_SESSION_HEADER, encodeSessionId } from './session-token'
 
@@ -96,12 +97,7 @@ function withHeader(request: Request, token: string): Request {
   } catch {
     const headers = new Headers(request.headers)
     headers.set(MCP_SESSION_HEADER, token)
-    // Own string keys only: a runtime's request internals can be enumerable symbols.
-    const copy = new Request(request, { headers })
-    for (const key of Object.keys(request)) {
-      Reflect.set(copy, key, Reflect.get(request, key))
-    }
-    return copy
+    return copyRequest(request, { headers })
   }
 }
 
