@@ -567,6 +567,25 @@ describe('createPostHog().getPostHog', () => {
                 active: optedOut.getActiveSpan(),
             }))
             expect(noParentActive).toEqual({ traceparent: null, active: null })
+
+            // Concurrent opted-out proxies isolate pass-through spans across async boundaries
+            const secondOptedOut = createOptedOutPostHogProxy({
+                startSpan: singletonStartSpan,
+                withSpan: singletonWithSpan,
+            } as any)
+            const inboundB = '00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01'
+            const [concurrentA, concurrentB] = await Promise.all([
+                optedOut.withSpan('req-a', { parent: inbound }, async () => {
+                    await new Promise((r) => setTimeout(r, 10))
+                    return optedOut.getActiveSpan()?.traceparent()
+                }),
+                secondOptedOut.withSpan('req-b', { parent: inboundB }, async () => {
+                    await new Promise((r) => setTimeout(r, 5))
+                    return secondOptedOut.getActiveSpan()?.traceparent()
+                }),
+            ])
+            expect(concurrentA).toBe(inbound)
+            expect(concurrentB).toBe(inboundB)
             expect(singletonStartSpan).not.toHaveBeenCalled()
             expect(singletonWithSpan).not.toHaveBeenCalled()
         })

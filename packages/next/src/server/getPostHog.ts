@@ -109,6 +109,7 @@ function wrapOptedOutFlagEvaluations(evaluations: FeatureFlagEvaluations): Featu
 }
 
 const activeProxyScopes = new AsyncLocalStorage<ReadonlySet<symbol>>()
+const activePassThrough = new AsyncLocalStorage<Span | undefined>()
 
 function interceptSingletonMutator(prop: string | symbol): ((...args: unknown[]) => unknown) | undefined {
     if (SYNC_SINGLETON_MUTATORS.has(prop)) {
@@ -164,8 +165,6 @@ export function guardSingletonMutators(client: IPostHog): IPostHog {
  * explicit-`distinctId` flag evaluation, and never mutates the shared singleton.
  */
 export function createOptedOutPostHogProxy(client: IPostHog): IPostHog {
-    const activePassThrough = new AsyncLocalStorage<Span | undefined>()
-
     return new Proxy(client, {
         get(target, prop) {
             if (prop === 'optedOut') {

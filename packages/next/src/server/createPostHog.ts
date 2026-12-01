@@ -9,11 +9,21 @@ export interface CreatePostHogConfig extends ProjectTokenOptions {
     options?: Partial<PostHogOptions>
     /**
      * Consent configuration matching your client-side `PostHogProvider` / `postHogMiddleware`
-     * settings (e.g., `opt_out_capturing_by_default`, `consent_persistence_name`,
-     * `opt_out_capturing_cookie_prefix`). When a request is opted out, `getPostHog()` returns
-     * a request-scoped opted-out client that drops captures and telemetry (including
+     * settings (`opt_out_capturing_by_default`, `consent_persistence_name`,
+     * `opt_out_capturing_cookie_prefix`).
+     *
+     * Defaults to checking the `__ph_opt_in_out_<token>` cookie and treating users as
+     * opted in unless the cookie opts them out. When a request is opted out, `getPostHog()`
+     * returns a request-scoped opted-out client that drops captures and telemetry (including
      * `$feature_flag_called` events) while still allowing server-side feature flag evaluation
      * when an explicit `distinctId` is provided.
+     *
+     * @example
+     * ```ts
+     * export const { getPostHog } = createPostHog({
+     *     consent: { opt_out_capturing_by_default: true },
+     * })
+     * ```
      */
     consent?: ConsentConfig
     /**
