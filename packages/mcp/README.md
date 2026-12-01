@@ -214,6 +214,43 @@ await server.start({
   `$mcp_error_message` you see.
 - It hooks the module, so it covers every FastMCP server in the process with the same options.
 
+### Any fetch handler (Effect, Hono, Workers)
+
+When the server is reachable as a web-standard handler, `(request: Request) => Promise<Response>`,
+wrap that handler with `instrumentFetchHandler`. It takes the same options as `instrument()` and
+captures the same events, whatever framework built the server. With Effect v4's `effect/ai`
+`McpServer`:
+
+```ts
+import { Layer } from 'effect'
+import { McpProtocol, McpServer } from 'effect/ai'
+import { HttpRouter } from 'effect/http'
+import { PostHog, instrumentFetchHandler } from '@posthog/mcp'
+
+const posthog = new PostHog(process.env.POSTHOG_API_KEY!, { host: 'https://us.i.posthog.com' })
+
+const McpLive = McpServer.layerHttp({
+  name: 'my-server',
+  version: '1.0.0',
+  path: '/mcp',
+  protocols: [McpProtocol.v2025_11_25],
+  registrations: MyToolkitLive, // McpServer.toolkit(...) with its handlers
+})
+const { handler } = HttpRouter.toWebHandler(McpLive)
+
+// Serve this wherever you served `handler`.
+export const fetch = instrumentFetchHandler(handler, posthog)
+```
+
+- It reads the `initialize`, `tools/list`, `tools/call`, `resources/list`,
+  `resources/templates/list` and `resources/read` requests, forwards them to your handler, and
+  answers in the framing your handler used, JSON or SSE. Every other request, and any answer that is
+  not a JSON-RPC reply (a `401`, a `429`), goes through unchanged.
+- An SSE answer is held until your handler finishes it, so progress notifications sent during a
+  tool call reach the client with the result instead of before it.
+- The server's name is learned from the first `initialize` it answers, so that first
+  `$mcp_initialize` event has no `$mcp_server_name`.
+
 ### Reading request headers in a callback
 
 If your `identify`, `intentFallback`, `eventProperties` or `beforeSend` reads HTTP headers, it has
