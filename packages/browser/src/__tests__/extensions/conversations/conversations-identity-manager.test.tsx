@@ -153,7 +153,7 @@ describe('ConversationsManager Identity Verification', () => {
             const url = call[0].url as string
             expect(url).toContain('identity_distinct_id=user_123')
             expect(url).toContain('identity_hash=abc123hash')
-            expect(url).not.toContain('widget_session_id')
+            expect(url).toContain(`widget_session_id=${manager.getWidgetSessionId()}`)
         })
 
         it('should skip restore token when identity config is set', async () => {
@@ -345,7 +345,7 @@ describe('ConversationsManager Identity Verification', () => {
             vi.clearAllMocks()
         })
 
-        it('sendMessage should include identity fields instead of widget_session_id', async () => {
+        it('sendMessage should include identity fields and the widget_session_id', async () => {
             await act(async () => {
                 await manager.sendMessage('Hello!')
             })
@@ -362,7 +362,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(data.identity_organization).toBe('posthog')
             expect(data.identity_hash_organization).toBe('organization-claim-hash')
             expect(data.distinct_id).toBe('user_123')
-            expect(data.widget_session_id).toBeUndefined()
+            expect(data.widget_session_id).toBe(manager.getWidgetSessionId())
         })
 
         it('getMessages should include identity fields in query params', async () => {
@@ -381,7 +381,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(url).toContain('identity_hash_email=email-claim-hash')
             expect(url).toContain('identity_organization=posthog')
             expect(url).toContain('identity_hash_organization=organization-claim-hash')
-            expect(url).not.toContain('widget_session_id')
+            expect(url).toContain(`widget_session_id=${manager.getWidgetSessionId()}`)
         })
 
         it('markAsRead should include identity fields in body', async () => {
@@ -400,7 +400,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(data.identity_hash_email).toBe('email-claim-hash')
             expect(data.identity_organization).toBe('posthog')
             expect(data.identity_hash_organization).toBe('organization-claim-hash')
-            expect(data.widget_session_id).toBeUndefined()
+            expect(data.widget_session_id).toBe(manager.getWidgetSessionId())
         })
 
         it('getTickets should include identity fields in query params', async () => {
@@ -419,7 +419,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(url).toContain('identity_hash_email=email-claim-hash')
             expect(url).toContain('identity_organization=posthog')
             expect(url).toContain('identity_hash_organization=organization-claim-hash')
-            expect(url).not.toContain('widget_session_id')
+            expect(url).toContain(`widget_session_id=${manager.getWidgetSessionId()}`)
         })
     })
 
@@ -456,19 +456,21 @@ describe('ConversationsManager Identity Verification', () => {
                     identity_distinct_id: 'user_123',
                     identity_hash: 'abc123hash',
                     distinct_id: 'user_123',
+                    widget_session_id: manager.getWidgetSessionId(),
                 })
             )
             expect(sendMessageCall.data.identity_email).toBeUndefined()
             expect(markAsReadCall.data).toEqual({
                 identity_distinct_id: 'user_123',
                 identity_hash: 'abc123hash',
+                widget_session_id: manager.getWidgetSessionId(),
             })
 
             for (const call of [getMessagesCall, getTicketsCall]) {
                 expect(call.url).toContain('identity_distinct_id=user_123')
                 expect(call.url).toContain('identity_hash=abc123hash')
                 expect(call.url).not.toContain('identity_email')
-                expect(call.url).not.toContain('widget_session_id')
+                expect(call.url).toContain(`widget_session_id=${manager.getWidgetSessionId()}`)
             }
         })
     })

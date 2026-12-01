@@ -244,11 +244,13 @@ export class ConversationsManager implements ConversationsManagerInterface {
                 ticket_id: ticketId,
             }
 
+            // Identity mode also sends the session so the server can hand over tickets this browser
+            // opened before the user was identified. Only this browser holds the session ID.
+            payload.widget_session_id = this._widgetSessionId
             if (identity) {
                 Object.assign(payload, identity)
                 payload.distinct_id = identity.identity_distinct_id
             } else {
-                payload.widget_session_id = this._widgetSessionId
                 payload.distinct_id = this._posthog.get_distinct_id()
             }
 
@@ -367,12 +369,8 @@ export class ConversationsManager implements ConversationsManagerInterface {
             const identity = this._identityFields()
             const queryParams: Record<string, string> = {
                 limit: '50',
-            }
-
-            if (identity) {
-                Object.assign(queryParams, identity)
-            } else {
-                queryParams.widget_session_id = this._widgetSessionId
+                widget_session_id: this._widgetSessionId,
+                ...identity,
             }
 
             if (after) {
@@ -431,7 +429,7 @@ export class ConversationsManager implements ConversationsManagerInterface {
         // oxlint-disable-next-line compat/compat
         return new Promise((resolve, reject) => {
             const identity = this._identityFields()
-            const data = identity || { widget_session_id: this._widgetSessionId }
+            const data = { widget_session_id: this._widgetSessionId, ...identity }
 
             this._posthog._send_request({
                 url: this._posthog.requestRouter.endpointFor(
@@ -1522,12 +1520,8 @@ export class ConversationsManager implements ConversationsManagerInterface {
         const queryParams: Record<string, string> = {
             limit: String(options?.limit ?? 20),
             offset: String(options?.offset ?? 0),
-        }
-
-        if (identity) {
-            Object.assign(queryParams, identity)
-        } else {
-            queryParams.widget_session_id = this._widgetSessionId
+            widget_session_id: this._widgetSessionId,
+            ...identity,
         }
 
         if (options?.status) {
