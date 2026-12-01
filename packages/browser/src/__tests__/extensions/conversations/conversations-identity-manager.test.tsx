@@ -5,7 +5,11 @@ import { PostHog } from '../../../posthog-core'
 import '@testing-library/jest-dom'
 import { act } from '@testing-library/preact'
 
-const persistenceState = { restored: false, rotations: 0 }
+const persistenceState: { restored: boolean; rotations: number; owner: string | null } = {
+    restored: false,
+    rotations: 0,
+    owner: null,
+}
 
 vi.mock('../../../extensions/conversations/external/persistence', () => {
     return {
@@ -16,7 +20,18 @@ vi.mock('../../../extensions/conversations/external/persistence', () => {
                 isNewWidgetSession: vi.fn().mockReturnValue(false),
                 setWidgetSessionId: vi.fn(),
                 isRestoredWidgetSession: vi.fn(() => persistenceState.restored),
-                rotateWidgetSessionId: vi.fn(() => `rotated-widget-session-id-${++persistenceState.rotations}`),
+                markWidgetSessionRestored: vi.fn(() => {
+                    persistenceState.restored = true
+                }),
+                getWidgetSessionOwner: vi.fn(() => persistenceState.owner),
+                setWidgetSessionOwner: vi.fn((owner: string) => {
+                    persistenceState.owner = owner
+                }),
+                rotateWidgetSessionId: vi.fn(() => {
+                    persistenceState.owner = null
+                    persistenceState.restored = false
+                    return `rotated-widget-session-id-${++persistenceState.rotations}`
+                }),
                 loadTicketId: vi.fn(() => storedTicketId),
                 saveTicketId: vi.fn((ticketId: string) => {
                     storedTicketId = ticketId
@@ -50,6 +65,7 @@ describe('ConversationsManager Identity Verification', () => {
     beforeEach(() => {
         persistenceState.restored = false
         persistenceState.rotations = 0
+        persistenceState.owner = null
         document.body.innerHTML = ''
         localStorage.clear()
         vi.clearAllMocks()
@@ -316,11 +332,19 @@ describe('ConversationsManager Identity Verification', () => {
         }
 
         it.each([
-            ['the first login keeps the session and hands it over', false, null, 'test-widget-session-id'],
-            ['a session from a restore link is not handed over', true, null, null],
-            ['switching users hands over a new session', false, 'user_123', 'rotated-widget-session-id-1'],
-        ])('setIdentity: %s', (_name, restored, previousIdentity, expectedHandover) => {
+            ['the first login keeps the session and hands it over', false, null, null, 'test-widget-session-id'],
+            ['a session from a restore link is not handed over', true, null, null, null],
+            ['switching users hands over a new session', false, 'user_123', null, 'rotated-widget-session-id-1'],
+            [
+                'a session handed to another user on an earlier load is rotated',
+                false,
+                null,
+                'user_123',
+                'rotated-widget-session-id-1',
+            ],
+        ])('setIdentity: %s', (_name, restored, previousIdentity, storedOwner, expectedHandover) => {
             persistenceState.restored = restored
+            persistenceState.owner = storedOwner
             if (previousIdentity) {
                 ;(mockPosthog as any).config.identity_distinct_id = previousIdentity
                 ;(mockPosthog as any).config.identity_hash = 'abc123hash'

@@ -416,7 +416,6 @@
         "_holdFlushUntilInteraction",
         "_host",
         "_hostnamesForPatch",
-        "_identityDistinctId",
         "_identityFields",
         "_identityRequestFields",
         "_ignore",

@@ -12,7 +12,7 @@ import '@testing-library/jest-dom'
 import { act, fireEvent, screen } from '@testing-library/preact'
 import Config from '../../../config'
 
-const persistenceState = vi.hoisted(() => ({ isNewWidgetSession: false }))
+const persistenceState = vi.hoisted(() => ({ isNewWidgetSession: false, restored: false }))
 
 // Mock the persistence layer
 vi.mock('../../../extensions/conversations/external/persistence', () => {
@@ -21,7 +21,12 @@ vi.mock('../../../extensions/conversations/external/persistence', () => {
             let storedTicketId: string | null = null
             return {
                 getOrCreateWidgetSessionId: vi.fn().mockReturnValue('test-widget-session-id'),
-                isRestoredWidgetSession: vi.fn().mockReturnValue(false),
+                isRestoredWidgetSession: vi.fn(() => persistenceState.restored),
+                markWidgetSessionRestored: vi.fn(() => {
+                    persistenceState.restored = true
+                }),
+                getWidgetSessionOwner: vi.fn().mockReturnValue(null),
+                setWidgetSessionOwner: vi.fn(),
                 rotateWidgetSessionId: vi.fn().mockReturnValue('rotated-widget-session-id'),
                 isNewWidgetSession: vi.fn(() => persistenceState.isNewWidgetSession),
                 setWidgetSessionId: vi.fn(),
@@ -97,6 +102,7 @@ describe('ConversationsManager', () => {
     })
 
     beforeEach(() => {
+        persistenceState.restored = false
         // Clear DOM and mocks
         document.body.innerHTML = ''
         localStorage.clear()
@@ -429,6 +435,7 @@ describe('ConversationsManager', () => {
 
             expect(manager.getWidgetSessionId()).toBe('test-widget-session-id')
             expect(manager.getCurrentTicketId()).toBe('ticket-unchanged-session')
+            expect(manager['_persistence'].isRestoredWidgetSession()).toBe(true)
         })
 
         it('should clear restore token from URL when restore request fails', async () => {
