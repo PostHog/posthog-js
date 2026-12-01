@@ -197,9 +197,10 @@ async function runInstrumented(
     if (error instanceof UpstreamPassthrough) {
       return error.response
     }
-    const body: JsonRpcErrorBody =
-      error instanceof UpstreamJsonRpcError ? error.body : { code: -32603, message: String(error) }
-    return encodeReply({ jsonrpc: '2.0', id: call.id, error: body }, exchange.envelope)
+    if (error instanceof UpstreamJsonRpcError) {
+      return encodeReply({ jsonrpc: '2.0', id: call.id, error: error.body }, exchange.envelope)
+    }
+    throw error
   }
 }
 

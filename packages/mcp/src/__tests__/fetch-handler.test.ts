@@ -291,6 +291,26 @@ describe.each(upstreams)('instrumentFetchHandler in front of %s', (_name, makeUp
     expect(handled).toEqual([[request, response]])
   })
 
+  it.each([
+    ['tools/list', undefined],
+    ['tools/call', { name: 'echo', arguments: { text: 'hi' } }],
+    ['resources/read', { uri: RESOURCE_URI }],
+  ])('rejects with the error the upstream throws on %s', async (method, params) => {
+    const failure = new Error('pool exhausted: postgres://admin:secret@db:5432')
+    const client = mcpClient(
+      instrumentFetchHandler(async (request) => {
+        const body = await request.clone().text()
+        if (JSON.parse(body).method === method) {
+          throw failure
+        }
+        return upstream.handler(request)
+      }, fakePostHog())
+    )
+    await client.initialize()
+
+    await expect(client.rpc(method, params)).rejects.toBe(failure)
+  })
+
   it('returns an upstream 401 unchanged and captures the failed call', async () => {
     const unauthorized = new Response('{"error":"unauthorized"}', {
       status: 401,
