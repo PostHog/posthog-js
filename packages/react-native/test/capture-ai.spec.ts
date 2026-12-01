@@ -632,6 +632,35 @@ describe('React Native captureAi', () => {
     expect(storedFiles()).toEqual([])
   })
 
+  it('arms the resend timer for a stored AI event whose read failed while the rest of its batch sent', async () => {
+    await queueStoredAiEvents(2)
+    const [failing] = storedFiles()
+    expoFiles.failingReads.add(failing)
+    const next = await newPostHog()
+    vi.spyOn((next as any)._logger, 'error').mockImplementation(() => {})
+
+    await next.flush()
+
+    expect(requests.flatMap((request) => request.body.batch.map((event) => event.properties?.index))).toEqual([1])
+    expect(storedFiles()).toEqual([failing])
+    expect((next as any)._aiLane._resendTimer).toBeDefined()
+  })
+
+  it('reads a failed stored AI event once per flush, even when the flush sends several batches', async () => {
+    await queueStoredAiEvents(3)
+    const [failing] = storedFiles()
+    expoFiles.failingReads.add(failing)
+    expoFiles.read.mockClear()
+    const next = await newPostHog({ maxBatchSize: 2, flushAt: 1 })
+    vi.spyOn((next as any)._logger, 'error').mockImplementation(() => {})
+
+    await next.flush()
+
+    expect(expoFiles.read.mock.calls.filter(([path]) => path === failing)).toHaveLength(1)
+    expect(requests.flatMap((request) => request.body.batch.map((event) => event.properties?.index))).toEqual([1, 2])
+    expect(storedFiles()).toEqual([failing])
+  })
+
   it('drops a stored AI event once reading its file has failed three times', async () => {
     await queueStoredAiEvents(1)
     const [file] = storedFiles()
@@ -1174,6 +1203,37 @@ describe('React Native captureAi', () => {
     await client.flush()
 
     expect(requests.filter((r) => r.path === AI_PATH).map((r) => r.body.batch.length)).toEqual([4, 2, 1, 1, 1, 1])
+  })
+
+  it('grows the AI batch back only to the size a 413 set before a timeout lowered it', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let slow = true
+    respond = (request) => {
+      if (request.path !== AI_PATH) {
+        return { status: 200, body: { results: {} } }
+      }
+      if (request.body.batch.length > 4) {
+        return { status: 413 }
+      }
+      return slow && request.body.batch.length > 2
+        ? new Promise<never>(() => {})
+        : { status: 200, body: { results: {} } }
+    }
+    const client = await newPostHog({ flushAt: 20, captureAiRequestTimeoutMs: 20 })
+
+    for (let index = 0; index < 8; index++) {
+      client.captureAi('$ai_generation', { index })
+    }
+    await client.flush()
+    endResendWait(client)
+    slow = false
+    await client.flush()
+    for (let index = 0; index < 8; index++) {
+      client.captureAi('$ai_generation', { index })
+    }
+    await client.flush()
+
+    expect(requests.filter((r) => r.path === AI_PATH).map((r) => r.body.batch.length)).toEqual([8, 4, 2, 4, 2, 4, 4])
   })
 
   it('moves a lone AI event that keeps timing out behind the queued events, and keeps it', async () => {

@@ -69,8 +69,8 @@ export class CaptureAiLane {
   private _resend?: { events: QueuedAiEvent[]; request: V1RequestIdentity }
   private _shutdownWait?: { timer: ReturnType<typeof setTimeout>; resolve: () => void }
   private _batchSize: number
-  // Set while a timeout keeps the batch size below `maxBatchSize`; each delivered batch then doubles it back.
-  private _batchSizeLoweredByTimeout = false
+  // The batch size before a timeout lowered it; each delivered batch doubles `_batchSize` back towards it.
+  private _batchSizeBeforeTimeout: number | undefined
   private _stopped = false
   // Aborts the request in flight, including one still being compressed, when the lane stops.
   private _sendAbort?: AbortController
@@ -232,6 +232,8 @@ export class CaptureAiLane {
       return
     }
     let remaining = this._events.length
+    // Events whose read failed in this drain wait for the resend timer instead of being read again at once.
+    const failedReads = new Set<QueuedAiEvent>()
     // stop() can run while a request is in flight, when the shutdown deadline passes.
     while (remaining > 0 && !this._stopped) {
       const resend = this._resend
@@ -241,20 +243,19 @@ export class CaptureAiLane {
         resend !== undefined &&
         this._events.length >= resend.events.length &&
         resend.events.every((item, index) => this._events[index] === item)
-      const queued = exactResend ? resend.events : this._takeBatch(this._events)
+      const queued = exactResend
+        ? resend.events
+        : this._takeBatch(failedReads.size > 0 ? this._events.filter((event) => !failedReads.has(event)) : this._events)
       if (queued.length === 0) {
-        return
+        break
       }
-      const { batch, readFailed } = await this._readBatch(queued)
+      const { batch, retried } = await this._readBatch(queued)
       if (this._stopped) {
         return
       }
+      retried.forEach((event) => failedReads.add(event))
       remaining -= queued.length - batch.size
       if (batch.size === 0) {
-        if (readFailed) {
-          this._scheduleResend(undefined)
-          return
-        }
         await this.waitForPersist()
         continue
       }
@@ -278,9 +279,11 @@ export class CaptureAiLane {
       await this.waitForPersist()
 
       if (!deferral) {
-        if (this._batchSizeLoweredByTimeout) {
-          this._batchSize = Math.min(this._settings.maxBatchSize, this._batchSize * 2)
-          this._batchSizeLoweredByTimeout = this._batchSize < this._settings.maxBatchSize
+        if (this._batchSizeBeforeTimeout !== undefined) {
+          this._batchSize = Math.min(this._batchSizeBeforeTimeout, this._batchSize * 2)
+          if (this._batchSize >= this._batchSizeBeforeTimeout) {
+            this._batchSizeBeforeTimeout = undefined
+          }
         }
         this._resendCount = 0
         this._resendAt = 0
@@ -290,19 +293,24 @@ export class CaptureAiLane {
       }
       if (deferral.tooLarge) {
         this._batchSize = Math.max(1, Math.floor(batch.size / 2))
-        this._batchSizeLoweredByTimeout = false
+        this._batchSizeBeforeTimeout = undefined
         continue
       }
       // The whole request has one deadline, so a batch too big for the network to upload in time is resent in halves.
       if (deferral.timedOut && batch.size > 1) {
+        this._batchSizeBeforeTimeout ??= this._batchSize
         this._batchSize = Math.max(1, Math.floor(batch.size / 2))
-        this._batchSizeLoweredByTimeout = true
         this._scheduleResend(deferral.retryAfterMs)
         return
       }
       const keptInOrder = [...batch].filter(([event]) => keptEvents.has(event)).map(([, item]) => item)
       // A lone event that keeps timing out goes to the back of the queue, so the events behind it still go out.
-      if (deferral.timedOut && keptInOrder.length === 1 && this._events.length > 1) {
+      if (
+        deferral.timedOut &&
+        keptInOrder.length === 1 &&
+        this._events.length > 1 &&
+        this._events.includes(keptInOrder[0])
+      ) {
         const [stuck] = keptInOrder
         // In memory only: after a relaunch the folder's order puts it back where it was captured.
         this._setQueue([...this._events.filter((event) => event !== stuck), stuck])
@@ -314,6 +322,9 @@ export class CaptureAiLane {
       }
       this._scheduleResend(deferral.retryAfterMs)
       return
+    }
+    if (!this._stopped && this._events.some((event) => failedReads.has(event))) {
+      this._scheduleResend(undefined)
     }
   }
 
@@ -333,16 +344,18 @@ export class CaptureAiLane {
   /**
    * The batch's events as sent, each with its queued event. Events whose file is missing or cut off are dropped from
    * the queue. An event whose read threw moves to the back of the queue to be read again, and is dropped once
-   * reading it has failed `MAX_FILE_READ_ATTEMPTS` times; `readFailed` is true when any read threw.
+   * reading it has failed `MAX_FILE_READ_ATTEMPTS` times; `retried` lists those still queued to be read again. An
+   * event evicted while its read was pending stays out of the queue.
    */
   private async _readBatch(
     queued: QueuedAiEvent[]
-  ): Promise<{ batch: Map<SerializedV1Event, QueuedAiEvent>; readFailed: boolean }> {
+  ): Promise<{ batch: Map<SerializedV1Event, QueuedAiEvent>; retried: QueuedAiEvent[] }> {
     const jsons = await Promise.all(queued.map((item) => item.json ?? this._readFile(item)))
     const batch = new Map<SerializedV1Event, QueuedAiEvent>()
     if (this._stopped) {
-      return { batch, readFailed: false }
+      return { batch, retried: [] }
     }
+    const stillQueued = new Set(this._events)
     const unreadable = new Set<QueuedAiEvent>()
     const retried: QueuedAiEvent[] = []
     queued.forEach((item, i) => {
@@ -351,7 +364,7 @@ export class CaptureAiLane {
         const failures = (this._failedReads.get(item) ?? 0) + 1
         if (failures >= MAX_FILE_READ_ATTEMPTS) {
           unreadable.add(item)
-        } else {
+        } else if (stillQueued.has(item)) {
           this._failedReads.set(item, failures)
           retried.push(item)
         }
@@ -369,7 +382,7 @@ export class CaptureAiLane {
       // In memory only: after a relaunch the folder's order puts them back where they were captured.
       this._setQueue([...this._events.filter((item) => !unreadable.has(item) && !moved.has(item)), ...retried])
     }
-    return { batch, readFailed: retried.length > 0 }
+    return { batch, retried }
   }
 
   private _scheduleFlush(): void {
