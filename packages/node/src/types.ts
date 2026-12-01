@@ -614,6 +614,7 @@ export type PostHogOptions = Omit<
    * @deprecated Use `beforeSend` instead. This property will be removed in the next major version.
    */
   before_send?: BeforeSendFn | BeforeSendFn[]
+  aiTraceSampleRate?: number
   /**
    * Evaluation contexts for feature flags.
    * When set, only feature flags that have at least one matching evaluation tag
