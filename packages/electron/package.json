@@ -1,6 +1,6 @@
 {
     "name": "@posthog/electron",
-    "version": "0.1.3",
+    "version": "0.1.4",
     "description": "PostHog analytics and feature flags for Electron applications",
     "license": "MIT",
     "repository": {
