@@ -276,6 +276,42 @@ describe('V1CaptureSender', () => {
       expect(fetch).not.toHaveBeenCalled()
     })
 
+    it('clears the compression deadline when the external signal aborts', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const compress = vi.fn(() => new Promise<null>(() => {}))
+        const { sender } = makeSender({ compression: 'gzip', isDebug: true }, { compress })
+        const controller = new AbortController()
+
+        const sending = sender.send(v1Events([msg('u1')]), { signal: controller.signal, keepUnsent: true })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(compress).toHaveBeenCalledTimes(1)
+        controller.abort(new Error('shutdown deadline'))
+        await sending
+
+        expect(vi.getTimerCount()).toBe(0)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(errorSpy).not.toHaveBeenCalled()
+      } finally {
+        errorSpy.mockRestore()
+      }
+    })
+
+    it('stamps PostHog-Request-Timestamp after compression', async () => {
+      const clockRef: { clock?: { value: number } } = {}
+      const compress = vi.fn(async () => {
+        clockRef.clock!.value += 500
+        return compressed
+      })
+      const { sender, fetch, clock } = makeSender({ compression: 'gzip' }, { compress })
+      clockRef.clock = clock
+      fetch.mockResolvedValueOnce(makeResponse(200, { results: {} }))
+
+      await sender.send(v1Events([msg('u1')]))
+
+      expect(headersOf(fetch, 0)['PostHog-Request-Timestamp']).toBe(new Date(CLOCK_START + 500).toISOString())
+    })
+
     it('does not compress when compression is none', async () => {
       const compress = vi.fn()
       const { sender, fetch } = makeSender({ compression: 'none' }, { compress })

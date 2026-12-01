@@ -391,9 +391,13 @@ export class V1CaptureSender {
     requestId: string,
     externalSignal: AbortSignal | undefined
   ): Promise<V1CaptureAttempt> {
-    const headers = this.buildHeaders(attempt, requestId)
     // Compression runs on the libuv pool, so a busy pool must not hold the request past an external deadline.
-    const body = await raceAbort(this.encodeBody(payload, headers), externalSignal)
+    const { body, contentEncoding } = await this.encodeBody(payload, externalSignal)
+    // Built after compression, so the request timestamp is when the request starts.
+    const headers = this.buildHeaders(attempt, requestId)
+    if (contentEncoding) {
+      headers['Content-Encoding'] = contentEncoding
+    }
 
     const controller = new AbortController()
     let timeoutPhase = 'waiting for response headers'
@@ -533,11 +537,14 @@ export class V1CaptureSender {
     }
   }
 
-  /** Compresses `payload` with the configured codec and sets `Content-Encoding` to match. */
-  private async encodeBody(payload: string, headers: PostHogFetchOptions['headers']): Promise<string | Uint8Array> {
+  /** Compresses `payload` with the configured codec; `contentEncoding` names the codec when it compressed. */
+  private async encodeBody(
+    payload: string,
+    signal: AbortSignal | undefined
+  ): Promise<{ body: string | Uint8Array; contentEncoding?: string }> {
     const codec = this.config.compression
     if (codec === 'none') {
-      return payload
+      return { body: payload }
     }
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
@@ -547,7 +554,7 @@ export class V1CaptureSender {
       const timedOut = new Promise<typeof COMPRESSION_TIMED_OUT>((resolve) => {
         timer = setTimeout(() => resolve(COMPRESSION_TIMED_OUT), this.config.requestTimeoutMs)
       })
-      const compressed = await Promise.race([compression, timedOut])
+      const compressed = await raceAbort(Promise.race([compression, timedOut]), signal)
       if (compressed === COMPRESSION_TIMED_OUT) {
         if (this.config.isDebug) {
           console.error(
@@ -555,17 +562,19 @@ export class V1CaptureSender {
           )
         }
       } else if (compressed !== null) {
-        headers['Content-Encoding'] = codec
-        return compressed
+        return { body: compressed, contentEncoding: codec }
       }
     } catch (error) {
+      if (signal?.aborted) {
+        throw error
+      }
       if (this.config.isDebug) {
         console.error(`Failed to ${codec} compress the capture request body`, error)
       }
     } finally {
       clearTimeout(timer)
     }
-    return payload
+    return { body: payload }
   }
 
   private buildHeaders(attempt: number, requestId: string): PostHogFetchOptions['headers'] {
