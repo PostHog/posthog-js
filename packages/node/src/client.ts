@@ -1021,7 +1021,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     return {
       host: this.host,
       path,
-      apiKey: this.apiKey,
+      projectToken: this.projectToken,
       libraryId: this.getLibraryId(),
       libraryVersion: this.getLibraryVersion(),
       userAgent: this.getCustomUserAgent() || undefined,

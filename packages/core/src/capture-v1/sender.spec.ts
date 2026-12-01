@@ -57,7 +57,7 @@ function makeSender(
     {
       host: 'https://t.posthog.com',
       path: '/i/v1/analytics/events',
-      apiKey: 'phc_test',
+      projectToken: 'phc_test',
       libraryId: 'posthog-node',
       libraryVersion: '1.2.3',
       userAgent: 'posthog-node/1.2.3',
@@ -135,6 +135,15 @@ describe('V1CaptureSender', () => {
       expect(headers['PostHog-Request-Id']).toBe('req-fixed')
       expect(headers['PostHog-Request-Timestamp']).toBe('2024-01-01T00:00:00.000Z')
       expect(headers['User-Agent']).toBe('posthog-node/1.2.3')
+    })
+
+    it('authenticates with the deprecated apiKey when an older SDK build passes no projectToken', async () => {
+      const { sender, fetch } = makeSender({ projectToken: undefined as unknown as string, apiKey: 'phc_legacy' })
+      fetch.mockResolvedValueOnce(makeResponse(200, { results: {} }))
+
+      await sender.send(v1Events([msg('u1')]))
+
+      expect(headersOf(fetch, 0)['Authorization']).toBe('Bearer phc_legacy')
     })
 
     it('omits User-Agent when not configured', async () => {
@@ -1151,7 +1160,7 @@ describe('V1CaptureSender', () => {
     const baseConfig: V1CaptureSenderConfig = {
       host: 'https://t.posthog.com',
       path: '/i/v1/analytics/events',
-      apiKey: 'phc_test',
+      projectToken: 'phc_test',
       libraryId: 'posthog-node',
       libraryVersion: '1.2.3',
       historicalMigration: false,

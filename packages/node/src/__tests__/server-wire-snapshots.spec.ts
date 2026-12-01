@@ -77,7 +77,7 @@ describe('server wire snapshots', () => {
       {
         host: 'https://us.example.test',
         path: '/i/v1/analytics/events',
-        apiKey: 'phc_capture_secret',
+        projectToken: 'phc_capture_secret',
         libraryId: 'posthog-node',
         libraryVersion: '1.2.3',
         userAgent: 'posthog-node/1.2.3',

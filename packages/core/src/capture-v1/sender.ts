@@ -81,7 +81,13 @@ export interface V1CaptureSenderConfig {
   host: string
   /** The capture lane this sender posts to. */
   path: CaptureEndpoint
-  apiKey: string
+  /** The project token, sent as `Authorization: Bearer <projectToken>`. */
+  projectToken: string
+  /**
+   * @deprecated Pass `projectToken`. Read only when `projectToken` is missing, for SDK builds
+   * published before the rename.
+   */
+  apiKey?: string
   /** The `PostHog-Sdk-Info` library name. PostHog fills `$lib` from it only for an event that has no `$lib`. */
   libraryId: string
   libraryVersion: string
@@ -566,7 +572,7 @@ export class V1CaptureSender {
     const sdkInfo = `${this.config.libraryId}/${this.config.libraryVersion}`
     const headers: { [key: string]: string } = {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${this.config.apiKey}`,
+      Authorization: `Bearer ${this.config.projectToken ?? this.config.apiKey}`,
       'PostHog-Sdk-Info': sdkInfo,
       'PostHog-Attempt': String(attempt),
       'PostHog-Request-Id': requestId,

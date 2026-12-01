@@ -1373,7 +1373,7 @@ export class PostHog extends PostHogCoreBase {
       {
         host: this.host,
         path,
-        apiKey: this.projectToken,
+        projectToken: this.projectToken,
         libraryId: this.getLibraryId(),
         libraryVersion: this.getLibraryVersion(),
         userAgent: this.getCustomUserAgent() || undefined,

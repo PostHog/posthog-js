@@ -47,7 +47,7 @@ describe('capture redirects through Node fetch', () => {
       {
         host,
         path: '/i/v1/analytics/events',
-        apiKey: 'phc_test',
+        projectToken: 'phc_test',
         libraryId: 'posthog-node',
         libraryVersion: '1.2.3',
         historicalMigration: false,
