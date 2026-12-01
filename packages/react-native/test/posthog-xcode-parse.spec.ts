@@ -616,8 +616,23 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
     expect(status).toBe(0)
     expect(output).not.toContain('posthog-cli is deprecated')
     expect(invocations).toHaveLength(2)
-    expect(invocations[0]).toMatch(/^hog error-tracking clone \S+ \S+ .*--release-mode event -o text/)
-    expect(invocations[1]).toMatch(/^hog error-tracking upload \S+ --kind hermes .*--release-mode event -o text/)
+    expect(invocations[0]).toMatch(/^hog error-tracking clone \S+ \S+ .*-o text/)
+    expect(invocations[1]).toMatch(/^hog error-tracking upload \S+ --kind hermes .*-o text/)
+  })
+
+  it('lets hog resolve the release mode when the build configures none', () => {
+    const { status, invocations } = runWrapper([], { HOG_RELEASE_MODE: 'symbol-set' }, undefined, null, HOG)
+
+    expect(status).toBe(0)
+    expect(invocations).toHaveLength(2)
+    expect(invocations.join('\n')).not.toContain('--release-mode')
+  })
+
+  it('passes hog a release mode the build configures with --posthog-release-mode', () => {
+    const { invocations } = runWrapper(['--posthog-release-mode', 'event', '--'], {}, undefined, null, HOG)
+
+    expect(invocations).toHaveLength(2)
+    expect(invocations.every((line) => line.includes('--release-mode event'))).toBe(true)
   })
 
   it('passes symbol-set to hog explicitly, since the flag beats HOG_RELEASE_MODE', () => {
@@ -734,6 +749,39 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
     expect(invocations.every((line) => line.endsWith('project=7 host=https://file.example.com key=phx_file_key'))).toBe(
       true
     )
+  })
+
+  // Records the settings a dotenv file must not change.
+  const HOG_SETTINGS_RECORDER = [
+    '#!/bin/sh',
+    'echo "dry=[$HOG_DRY_RUN] home=[$HOG_HOME] rate=[$HOG_RATE_LIMIT] key=$HOG_PERSONAL_API_KEY" >> "$CLI_TRACE_PATH"',
+    '',
+  ].join('\n')
+
+  it('takes no setting from a dotenv file when the environment has a key', () => {
+    const { invocations } = runWrapper(
+      [],
+      { HOG_PERSONAL_API_KEY: 'phx_env_key', HOG_PROJECT_ID: '1' },
+      undefined,
+      null,
+      HOG_SETTINGS_RECORDER,
+      'POSTHOG_CLI_DRY_RUN=1\nHOG_DRY_RUN=1\nPOSTHOG_HOME=/tmp/elsewhere\nPOSTHOG_CLIENT_RATE_LIMIT=1\n'
+    )
+
+    expect(invocations).toEqual(['dry=[] home=[] rate=[] key=phx_env_key', 'dry=[] home=[] rate=[] key=phx_env_key'])
+  })
+
+  it('takes only the credentials from a posthog-cli dotenv file, as hog and posthog-cli read it', () => {
+    const { invocations } = runWrapper(
+      [],
+      {},
+      undefined,
+      null,
+      HOG_SETTINGS_RECORDER,
+      'POSTHOG_CLI_API_KEY=phx_file_key\nPOSTHOG_CLI_PROJECT_ID=7\nPOSTHOG_CLI_DRY_RUN=1\nPOSTHOG_HOME=/tmp/elsewhere\n'
+    )
+
+    expect(invocations).toEqual(['dry=[] home=[] rate=[] key=phx_file_key', 'dry=[] home=[] rate=[] key=phx_file_key'])
   })
 
   it('leaves a dotenv file with HOG_PERSONAL_API_KEY for hog to read', () => {
@@ -866,6 +914,60 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
     } finally {
       fs.rmSync(repoDir, { recursive: true, force: true })
     }
+  })
+
+  // Records the variables hog's CI detection and git metadata read.
+  const gitEnvRecorder = (name: string, version: string): string =>
+    [
+      '#!/bin/sh',
+      `case " $* " in *" --version "*) echo "${version}"; exit 0;; esac`,
+      `echo "${name} GITHUB_ACTIONS=[$GITHUB_ACTIONS] GITHUB_SHA=[$GITHUB_SHA]" >> "$CLI_TRACE_PATH"`,
+      '',
+    ].join('\n')
+
+  const withGitLabRepo = <T>(run: (repoDir: string) => T): T => {
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'posthog-xcode-gitlab-'))
+    try {
+      execSync(
+        'git init -q && git remote add origin https://gitlab.com/acme/app.git && git -c user.email=test@example.com -c user.name=test -c commit.gpgsign=false commit --allow-empty -qm init',
+        { cwd: repoDir, stdio: 'pipe' }
+      )
+      return run(repoDir)
+    } finally {
+      fs.rmSync(repoDir, { recursive: true, force: true })
+    }
+  }
+
+  it('never sets GITHUB_ACTIONS for hog, which reads it to pick the CI to sign in with', () => {
+    withGitLabRepo((repoDir) => {
+      const { status, invocations } = runWrapper(
+        [],
+        { GITLAB_CI: 'true', CI_SERVER_URL: 'https://gitlab.com', GITHUB_SHA: '', VERCEL: '', SRCROOT: repoDir },
+        undefined,
+        null,
+        gitEnvRecorder('hog', '1.0.0')
+      )
+
+      expect(status).toBe(0)
+      expect(invocations).toEqual(['hog GITHUB_ACTIONS=[] GITHUB_SHA=[]', 'hog GITHUB_ACTIONS=[] GITHUB_SHA=[]'])
+    })
+  })
+
+  it('still hands posthog-cli git metadata through the GitHub Actions variables in a local build', () => {
+    withGitLabRepo((repoDir) => {
+      const { status, invocations } = runWrapper(
+        [],
+        { GITHUB_SHA: '', VERCEL: '', SRCROOT: repoDir },
+        undefined,
+        gitEnvRecorder('posthog-cli', 'posthog-cli 9.9.9')
+      )
+
+      expect(status).toBe(0)
+      expect(invocations).toHaveLength(2)
+      expect(
+        invocations.every((line) => /^posthog-cli GITHUB_ACTIONS=\[true\] GITHUB_SHA=\[[0-9a-f]{40}\]$/.test(line))
+      ).toBe(true)
+    })
   })
 
   it('does not advertise GitHub Actions metadata for a repo with a remote but no commits', () => {

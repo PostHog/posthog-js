@@ -1290,11 +1290,12 @@ type PostHogPluginProps = {
    *
    * When this prop is absent, the prebuild reads `POSTHOG_RELEASE_MODE`; set the variable before
    * you run the prebuild. A configured mode is written into the build files and beats the variable
-   * at build time. With neither configured, the prebuild writes nothing, the build scripts apply
-   * the `event` default at build time, and `POSTHOG_RELEASE_MODE` also still works there.
+   * at build time. With neither configured, the prebuild writes nothing, and `POSTHOG_RELEASE_MODE`
+   * still works at build time. Without any of them, hog takes the mode from `HOG_RELEASE_MODE` or
+   * `posthog.json` and otherwise uses `event`, and posthog-cli gets the `event` default.
    *
-   * The build scripts run hog when it is installed: hog 1.0.0 and later take `--release-mode`
-   * on every command. Without hog, event mode needs posthog-cli >= 0.16.0, which carries
+   * The build scripts run hog when it is installed, and pass it `--release-mode` only for a mode
+   * configured here or in `POSTHOG_RELEASE_MODE`. Without hog, event mode needs posthog-cli >= 0.16.0, which carries
    * `--release-mode` on the `hermes` commands. A configured `event` fails the build on an older one and names the upgrade. The
    * unconfigured default softens instead: the build warns and uploads the maps bound to the
    * release, as it did before the default changed. That floor lives in posthog-xcode.sh and

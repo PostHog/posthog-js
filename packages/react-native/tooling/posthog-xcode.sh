@@ -295,21 +295,17 @@ if [ "$POSTHOG_CLI_KIND" = "hog" ]; then
     fi
   done
 
-  # hog reads only HOG_ names from a dotenv file too, and stops at a file without
-  # HOG_PERSONAL_API_KEY. A file written for posthog-cli moves to the environment instead, because
-  # hog only takes a key from the environment with its project. The key, project and host stay
-  # bound to one source, so a key never goes to a host from somewhere else: the file supplies them
-  # only when the environment has no key, and then as one set, though an environment HOG_HOST still
-  # sets the host, as in hog. Other settings fill what the environment leaves unset.
-  if [ -n "${HOG_DOTENV_FILE:-}" ] && [ -f "$HOG_DOTENV_FILE" ] && ! posthog_dotenv_value "$HOG_DOTENV_FILE" HOG_PERSONAL_API_KEY >/dev/null; then
-    posthog_file_has_key=0
-    if [ -z "${HOG_PERSONAL_API_KEY:-}" ] && {
-      posthog_dotenv_value "$HOG_DOTENV_FILE" POSTHOG_CLI_API_KEY >/dev/null ||
-        posthog_dotenv_value "$HOG_DOTENV_FILE" POSTHOG_CLI_TOKEN >/dev/null
-    }; then
-      posthog_file_has_key=1
-    fi
-
+  # hog reads only HOG_ names from a dotenv file, and stops at a file without HOG_PERSONAL_API_KEY.
+  # A file written for posthog-cli moves to the environment instead, because hog only takes a key
+  # from the environment with its project. Like hog and posthog-cli, this reads only the
+  # credentials, and only when the environment has no key. The key, project and host then move as
+  # one set, so a key never goes to a host from another source, though an environment HOG_HOST
+  # still sets the host, as in hog.
+  if [ -z "${HOG_PERSONAL_API_KEY:-}" ] && [ -n "${HOG_DOTENV_FILE:-}" ] && [ -f "$HOG_DOTENV_FILE" ] && [ -r "$HOG_DOTENV_FILE" ] &&
+    ! posthog_dotenv_value "$HOG_DOTENV_FILE" HOG_PERSONAL_API_KEY >/dev/null && {
+    posthog_dotenv_value "$HOG_DOTENV_FILE" POSTHOG_CLI_API_KEY >/dev/null ||
+      posthog_dotenv_value "$HOG_DOTENV_FILE" POSTHOG_CLI_TOKEN >/dev/null
+  }; then
     posthog_file_set=" "
     for posthog_env_pair in "${POSTHOG_LEGACY_ENV_PAIRS[@]}"; do
       posthog_legacy_name=${posthog_env_pair%%:*}
@@ -318,16 +314,11 @@ if [ "$POSTHOG_CLI_KIND" = "hog" ]; then
         *" $posthog_hog_name "*) continue ;;
       esac
       case "$posthog_hog_name" in
-        HOG_DOTENV_FILE) continue ;;
-        HOG_PERSONAL_API_KEY|HOG_PROJECT_ID)
-          [ "$posthog_file_has_key" = "1" ] || continue
-          ;;
+        HOG_PERSONAL_API_KEY|HOG_PROJECT_ID) ;;
         HOG_HOST)
-          { [ "$posthog_file_has_key" = "1" ] && [ -z "${HOG_HOST:-}" ]; } || continue
+          [ -z "${HOG_HOST:-}" ] || continue
           ;;
-        *)
-          [ -z "${!posthog_hog_name:-}" ] || continue
-          ;;
+        *) continue ;;
       esac
 
       if posthog_file_value=$(posthog_dotenv_value "$HOG_DOTENV_FILE" "$posthog_hog_name"); then
@@ -348,10 +339,11 @@ if [ "$POSTHOG_CLI_KIND" = "hog" ]; then
   set -x
 
   # hog takes --release-mode and --info-plist on every command, so the version floors below only
-  # apply to posthog-cli. Symbol-set passes the flag too, since it beats HOG_RELEASE_MODE.
+  # apply to posthog-cli. The flag beats HOG_RELEASE_MODE and posthog.json, so hog gets it only for
+  # a mode the build configured, and otherwise resolves the mode itself.
   POSTHOG_CLI_SUPPORTS_INFO_PLIST=1
   POSTHOG_RELEASE_MODE_ARGS=()
-  if [ -n "$POSTHOG_RELEASE_MODE_VALUE" ]; then
+  if [ "$POSTHOG_RELEASE_MODE_EXPLICIT" = "1" ]; then
     POSTHOG_RELEASE_MODE_ARGS=(--release-mode "$POSTHOG_RELEASE_MODE_VALUE")
   fi
 fi
@@ -528,9 +520,9 @@ set -x -e
 # (the sourcemap location). For Xcode, that's ~/Library/Developer/Xcode/DerivedData/
 # which is outside the project tree, so .git is never found.
 #
-# Workaround for local builds: populate GITHUB_* env vars from the local git
+# Workaround for posthog-cli on local builds: populate GITHUB_* env vars from the local git
 # remote so the CLI's GitHub Actions detection path picks them up. The CLI
-# doesn't validate the host — it builds the remote URL as
+# doesn't validate the host. It builds the remote URL as
 # "{GITHUB_SERVER_URL}/{GITHUB_REPOSITORY}.git", so this works regardless of
 # the user's actual git provider (GitHub, GitLab, Bitbucket, self-hosted, ...).
 #
@@ -538,8 +530,12 @@ set -x -e
 # natively (GitHub Actions, Vercel). Those runners inject the real variables
 # themselves, and we don't want to overwrite them with locally-derived ones.
 #
+# hog never gets these variables: it reads GITHUB_ACTIONS to pick the CI whose OIDC token it
+# signs in with, so a faked value breaks GitLab.com OIDC and stored logins for a self-hosted
+# instance. Its uploads from outside a GitHub Actions or Vercel build carry no git metadata.
+#
 set +e # best-effort git metadata; failures must not abort the build
-if [ -z "$GITHUB_SHA" ] && [ -z "$VERCEL" ]; then
+if [ "$POSTHOG_CLI_KIND" = "posthog-cli" ] && [ -z "$GITHUB_SHA" ] && [ -z "$VERCEL" ]; then
   GIT_TOPLEVEL=$(git -C "${SRCROOT:-$(pwd)}" rev-parse --show-toplevel 2>/dev/null)
   if [ -n "$GIT_TOPLEVEL" ]; then
     GIT_REMOTE_URL=$(git -C "$GIT_TOPLEVEL" config --get remote.origin.url 2>/dev/null)
