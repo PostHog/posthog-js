@@ -2,7 +2,7 @@ import { ErrorTracking, isArray, isFunction, isNull, isUndefined, removeTrailing
 import type { PostHog } from 'posthog-node'
 import { cookieStoreFromHeader, isOptedOut, readPostHogCookie } from '../shared/cookie.js'
 import type { PostHogCookieState } from '../shared/cookie.js'
-import { resolveApiKey, resolveHostOrDefault } from '../shared/config.js'
+import { getProjectTokenOption, resolveHostOrDefault, resolveProjectToken } from '../shared/config.js'
 import {
     buildContextData,
     POSTHOG_DISTINCT_ID_HEADER,
@@ -31,7 +31,7 @@ interface PostHogExceptionCaptureClient {
 
 type ServerOptions = NonNullable<OnRequestErrorOptions['serverOptions']>
 
-type GetOrCreateClient = (apiKey: string, options?: ServerOptions) => Promise<PostHogExceptionCaptureClient>
+type GetOrCreateClient = (projectToken: string, options?: ServerOptions) => Promise<PostHogExceptionCaptureClient>
 
 type HeaderValue = string | string[] | null | undefined
 
@@ -85,18 +85,18 @@ export async function sendNextRequestError(
         return
     }
 
-    const apiKey = resolveApiKey(options.apiKey)
-    if (!apiKey) {
+    const projectToken = resolveProjectToken(getProjectTokenOption(options))
+    if (!projectToken) {
         return
     }
 
     const cookieHeader = getHeader(request.headers, 'cookie')
     const cookieStore = cookieStoreFromHeader(cookieHeader ?? '')
-    if (isOptedOut(cookieStore, apiKey, options.consent)) {
+    if (isOptedOut(cookieStore, projectToken, options.consent)) {
         return
     }
 
-    const identity = resolveRequestIdentity(request.headers, readPostHogCookie(cookieStore, apiKey))
+    const identity = resolveRequestIdentity(request.headers, readPostHogCookie(cookieStore, projectToken))
     const distinctId = identity.distinctId
     const shouldStripUrlHash =
         (options.serverOptions?.disableCaptureUrlHashes ?? options.serverOptions?.disable_capture_url_hashes) === true
@@ -120,7 +120,7 @@ export async function sendNextRequestError(
     let client: PostHogExceptionCaptureClient
     try {
         const host = resolveHostOrDefault(options.host ?? options.serverOptions?.host)
-        client = await getOrCreateClient(apiKey, {
+        client = await getOrCreateClient(projectToken, {
             ...options.serverOptions,
             host,
         })
