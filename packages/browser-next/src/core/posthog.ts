@@ -24,7 +24,7 @@ import { ExtensionRegistry, type AutomaticExtension, type ExtensionLoader } from
 import { deepFreeze } from '../primitives/immutable'
 import { createLogger, type LogState } from '../platform/logger'
 import { snapshotPersonProfileMode } from '../products/analytics/properties/person-processing'
-import { sendRequest, type RequestRuntime } from '../platform/request'
+import { KEEPALIVE_BUDGET_BYTES, sendRequest, type RequestRuntime } from '../platform/request'
 import { BrowserState, CLIENT_KV_NAMESPACE, getDefaultSessionStorage, getDefaultStorage } from './state/state'
 import type {
     BrowserFetch,
@@ -79,6 +79,11 @@ const getAssetsHost = (apiHost: string): string => {
     }
     return apiHost
 }
+/** The PostHog app origin, as posthog-js resolves `ui_host`: Cloud ingestion hosts map to their app host. */
+export const getUiHost = (uiHost: string | undefined, apiHost: string): string => {
+    const host = normalizeHost(uiHost || apiHost.replace('.i.posthog.com', '.posthog.com'))
+    return host === 'https://app.posthog.com' ? 'https://us.posthog.com' : host
+}
 const getDefaultFetch = (): BrowserFetch | undefined => {
     try {
         return globalThis.fetch?.bind(globalThis)
@@ -101,6 +106,11 @@ class PostHog implements IPostHog {
     declare readonly logs?: BrowserProducts['logs']
     declare readonly surveys?: BrowserProducts['surveys']
     declare readonly autocapture?: BrowserProducts['autocapture']
+    declare readonly webVitals?: BrowserProducts['webVitals']
+    declare readonly errorTracking?: BrowserProducts['errorTracking']
+    declare readonly toolbar?: BrowserProducts['toolbar']
+    declare readonly conversations?: BrowserProducts['conversations']
+    declare readonly sessionRecording?: BrowserProducts['sessionRecording']
     readonly logger: Client['logger']
     readonly kv: Client['kv']
     readonly library = Object.freeze({ name: 'web', version })
@@ -121,13 +131,15 @@ class PostHog implements IPostHog {
     private readonly _logState: LogState
     private readonly _remoteConfigPublisher: Publisher<RemoteConfigResult>
     readonly _registry: ExtensionRegistry<IPostHog>
+    /** Whether setup bootstrap supplied a distinct ID, which takes precedence over a conversations identity. */
+    readonly _hasBootstrapDistinctId: boolean
     readonly _requestRuntime: RequestRuntime
     readonly _analytics: Analytics
     readonly _state: BrowserState
     readonly _sessionKv: KeyValueStore
     private readonly _consentObservation: Disposable
     private readonly _blocked: boolean
-    private readonly _capturePageview: boolean
+    readonly _capturePageview: boolean
     private readonly _remoteConfigTimeoutMs: number
     private _remoteConfig: RemoteConfig | undefined
     private _latestRemoteConfigResult: RemoteConfigResult | undefined
@@ -233,10 +245,12 @@ class PostHog implements IPostHog {
                 api: apiHost,
                 flags: normalizeHost(options.flagsHost ?? apiHost),
                 assets: getAssetsHost(apiHost),
+                ui: getUiHost(options.uiHost, apiHost),
             },
             projectToken,
             browserFetch,
             browserNavigator,
+            { remaining: KEEPALIVE_BUDGET_BYTES },
         ]
         this._remoteConfig = options.remoteConfig
         this._remoteConfigTimeoutMs =
@@ -297,6 +311,7 @@ class PostHog implements IPostHog {
             return subscription
         }
         this._registry = new ExtensionRegistry<IPostHog>(this, this.logger, loaders, () => this._canMutate())
+        this._hasBootstrapDistinctId = !!options.bootstrap?.distinctId
         if (options.bootstrap) this._analytics.bootstrap(options.bootstrap)
     }
 
@@ -356,6 +371,8 @@ class PostHog implements IPostHog {
     reset(options?: boolean | ResetOptions): void {
         // Nothing resets during shutdown, so the stored choice stays with the identity it belongs to.
         if (!this._canMutate()) return
+        // Before-reset hooks, such as the replay flush, still see the previous identity and consent.
+        this._analytics.prepareReset()
         // Consent is user state, so reset forgets the stored choice, as in posthog-js, iOS and Android. It is
         // forgotten before the identity reset, so a choice an `onReset` listener makes for the new identity stands.
         // Consent listeners hear of it afterwards, so what they capture belongs to the new identity.
@@ -491,17 +508,18 @@ class PostHog implements IPostHog {
     sendRequest(path: string, init?: SendRequestInit): Promise<ApiResponse> {
         // Untyped callers may pass null, so normalize before reading options.
         const options = init ?? {}
-        // As in posthog-js, flags evaluate while opted out. The early-access catalogue carries no person data, so it
-        // stays available too. Capture consent gates every other request.
+        // As in posthog-js, flags evaluate and the conversations widget works while opted out. The early-access
+        // catalogue carries no person data, so it stays available too. Capture consent gates every other request.
         const resolvedPath = resolveRequestPath(this._requestRuntime[0][options.target ?? 'api'], path)
         const allowedWhileOptedOut =
-            (options.target === 'flags'
+            (options.target !== 'flags' && resolvedPath?.startsWith('/api/conversations/')) ||
+            ((options.target === 'flags'
                 ? resolvedPath === '/flags/'
                 : EARLY_ACCESS_CATALOGUE_PATH.test(path) &&
                   (options.method ?? 'GET') === 'GET' &&
                   options.body === undefined) &&
-            !options.query &&
-            !options.headers
+                !options.query &&
+                !options.headers)
         return sendRequest(
             this._requestRuntime,
             path,

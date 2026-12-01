@@ -51,6 +51,50 @@ describe('property utils', () => {
             }
         )
 
+        it('does not match a not_regex filter whose pattern is rejected as unsafe', () => {
+            const filters = [
+                {
+                    key: '$current_url',
+                    value: '^https://example\\.com/admin(?:/.+)*$',
+                    operator: 'not_regex' as const,
+                },
+            ]
+
+            expect(
+                matchTriggerPropertyFilters(filters, { $current_url: 'https://example.com/admin/customer' }, undefined)
+            ).toBe(false)
+            expect(
+                matchTriggerPropertyFilters(filters, { $current_url: 'https://example.com/pricing' }, undefined)
+            ).toBe(false)
+        })
+
+        it('evaluates a delimiter-split not_regex pattern normally', () => {
+            const filters = [
+                {
+                    key: '$current_url',
+                    value: '^https://example\\.com/admin(?:/[^/]+)*$',
+                    operator: 'not_regex' as const,
+                },
+            ]
+
+            expect(
+                matchTriggerPropertyFilters(filters, { $current_url: 'https://example.com/pricing' }, undefined)
+            ).toBe(true)
+            expect(
+                matchTriggerPropertyFilters(filters, { $current_url: 'https://example.com/admin/users' }, undefined)
+            ).toBe(false)
+        })
+
+        it('does not match a not_regex filter with an unsafe pattern when the property is an empty array', () => {
+            expect(
+                matchTriggerPropertyFilters(
+                    [{ key: 'roles', operator: 'not_regex' as const, value: '^(admin\\w+)+$' }],
+                    { roles: [] },
+                    undefined
+                )
+            ).toBe(false)
+        })
+
         it('treats missing properties as non-matches for positive operators', () => {
             expect(
                 matchTriggerPropertyFilters(

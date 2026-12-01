@@ -1,5 +1,23 @@
 # posthog-react-native
 
+## 4.88.3
+
+### Patch Changes
+
+- [#5914](https://github.com/PostHog/posthog-js/pull/5914) [`82658c3`](https://github.com/PostHog/posthog-js/commit/82658c3d5f82e6cb80f2a979f57d9cd8e1e34b59) Thanks [@ioannisj](https://github.com/ioannisj)! - Stop property, survey, action, and web experiment regex filters with nested repetition, such as `(a+)+`, from stalling event capture. Filters using these patterns no longer match, under both `regex` and `not_regex`, and log a warning.
+  (2026-12-01)
+- Updated dependencies [[`82658c3`](https://github.com/PostHog/posthog-js/commit/82658c3d5f82e6cb80f2a979f57d9cd8e1e34b59)]:
+  - @posthog/core@1.69.7
+
+## 4.88.2
+
+### Patch Changes
+
+- [#5930](https://github.com/PostHog/posthog-js/pull/5930) [`b000f22`](https://github.com/PostHog/posthog-js/commit/b000f22b277d2687b71d4b87de3592b42e6894b3) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Fix event delivery stopping when the stored event queue held a malformed entry, such as `null` or an entry whose event isn't an object: those entries are now dropped with a warning, and the rest of the queue is sent
+  (2026-12-01)
+- Updated dependencies [[`b000f22`](https://github.com/PostHog/posthog-js/commit/b000f22b277d2687b71d4b87de3592b42e6894b3)]:
+  - @posthog/core@1.69.6
+
 ## 4.88.1
 
 ### Patch Changes

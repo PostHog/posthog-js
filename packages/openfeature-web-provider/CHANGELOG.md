@@ -1,5 +1,12 @@
 # @posthog/openfeature-web-provider
 
+## 0.1.3
+
+### Patch Changes
+
+- [#5959](https://github.com/PostHog/posthog-js/pull/5959) [`7f3bb56`](https://github.com/PostHog/posthog-js/commit/7f3bb56aeeb1db0dfe9809dc2fea65eab8237c3c) Thanks [@wenayy](https://github.com/wenayy)! - Reload feature flags when a context attribute changes between an array, a date, and a record with the same enumerable keys.
+  (2026-12-01)
+
 ## 0.1.2
 
 ### Patch Changes
