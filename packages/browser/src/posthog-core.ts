@@ -1014,15 +1014,6 @@ export class PostHog implements PostHogInterface {
             })
         }
 
-        // Exception hooks must be ready before init returns, even when other extensions are deferred.
-        const ext = { ...PostHog.__defaultExtensionClasses, ...this.config.__extensionClasses }
-        if (ext.exceptions) {
-            this._extensions.push((this.exceptions = this.exceptions ?? new ext.exceptions(this)))
-        }
-        if (ext.exceptionObserver) {
-            this._extensions.push((this.exceptionObserver = new ext.exceptionObserver(this)))
-        }
-
         this._enrollFeatureFlags()
 
         // Conditionally defer extension initialization based on config
@@ -1140,6 +1131,17 @@ export class PostHog implements PostHogInterface {
             // distinct id == $device_id is a proxy for anonymous user
             this.persistence.set_property(USER_STATE, USER_STATE_ANONYMOUS)
         }
+
+        // Exception hooks must be ready before init returns, even when other extensions are deferred,
+        // and after initial identity is established so synchronous console errors carry a distinct_id.
+        const ext = { ...PostHog.__defaultExtensionClasses, ...this.config.__extensionClasses }
+        if (ext.exceptions) {
+            this._extensions.push((this.exceptions = this.exceptions ?? new ext.exceptions(this)))
+        }
+        if (ext.exceptionObserver) {
+            this._extensions.push((this.exceptionObserver = new ext.exceptionObserver(this)))
+        }
+
         // Set up event handler for pageleave
         // Use `onpagehide` if available, see https://calendar.perfplanet.com/2020/beaconing-in-practice/#beaconing-reliability-avoiding-abandons
         //
@@ -1879,13 +1881,6 @@ export class PostHog implements PostHogInterface {
         }
 
         this._syncCookielessIdentity()
-        if (capturedProperties) {
-            this.persistence.syncCookieProperties()
-            const adoptedIdentityChange = this._processCookieIdentityChange()
-            if (adoptedIdentityChange && this.persistence.get_property(USER_STATE) === USER_STATE_ANONYMOUS) {
-                return
-            }
-        }
         if (event_name === '$snapshot' && this._inCookielessMode()) {
             return
         }
@@ -1936,7 +1931,14 @@ export class PostHog implements PostHogInterface {
         // sessionPersistence so adopting an anonymous reset does not wipe the
         // campaign, referrer, or search properties recorded for this event.
         this.persistence.syncCookieProperties()
-        this._processCookieIdentityChange()
+        const adoptedIdentityChange = this._processCookieIdentityChange()
+        if (
+            capturedProperties &&
+            adoptedIdentityChange &&
+            this.persistence.get_property(USER_STATE) === USER_STATE_ANONYMOUS
+        ) {
+            return
+        }
 
         // update persistence
         this.sessionPersistence.update_search_keyword()
@@ -1961,6 +1963,13 @@ export class PostHog implements PostHogInterface {
 
         // codeql[js/insecure-randomness] Event UUIDs are identifiers for deduplication, not secrets.
         const uuid = getEventUuid(options?.uuid, uuidv7)
+        if (
+            capturedProperties &&
+            capturedProperties['$process_person_profile'] === true &&
+            this._hasPersonProcessing()
+        ) {
+            this._requirePersonProcessing('_calculate_event_properties')
+        }
         let data: CaptureResult = {
             uuid,
             event: event_name,
@@ -2073,9 +2082,11 @@ export class PostHog implements PostHogInterface {
         // Minimal flag-called events must not carry $set_once. Skipping the calculation (rather
         // than dropping its result) avoids marking the initial person props as sent, so they
         // still go out with the next full event.
-        const setOnceProperties = shouldSendMinimalFlagCalledEvent
-            ? undefined
-            : this._calculate_set_once_properties(options?.$set_once, markSetOnceAsSent, forceIncludeInitialProps)
+        const setOnceProperties =
+            shouldSendMinimalFlagCalledEvent ||
+            (capturedProperties && data.properties.$process_person_profile === false)
+                ? undefined
+                : this._calculate_set_once_properties(options?.$set_once, markSetOnceAsSent, forceIncludeInitialProps)
         if (setOnceProperties) {
             data.$set_once = setOnceProperties
         }
@@ -4513,7 +4524,7 @@ export class PostHog implements PostHogInterface {
 
             this.featureFlags?.updateConfig?.(this.config, this._shouldDisableFlags())
 
-            this.exceptionObserver?.onConfigChange(updatedConfig)
+            this.exceptionObserver?.onConfigChange(updatedConfig, oldConfig)
             this.exceptions?.onConfigChange()
             this.metrics?.onConfigChange()
             this.webMCP?.startIfEnabled()

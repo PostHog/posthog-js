@@ -85,25 +85,43 @@ export class PostHogExceptions implements Extension {
     }
 
     /** @internal Snapshot properties for exceptions awaiting remote enablement. */
-    prepareExceptionProperties(properties: Properties, timestamp: Date): Properties {
-        const injectedReleaseId = ErrorTracking.getInjectedReleaseId()
-        return this._instance.calculateEventProperties(
-            '$exception',
+    prepareExceptionProperties(
+        properties: Properties,
+        timestamp: Date
+    ): { properties: Properties; lastAttachedStep?: ErrorTracking.ExceptionStep } {
+        const hadExplicitSteps = !isNullish(properties.$exception_steps)
+        const hasExplicitRelease = this._hasExplicitRelease(properties)
+        const preparedProperties = withExceptionContext(
+            properties,
+            this._exceptionStepsConfig.enabled ? this._exceptionStepsBuffer : undefined,
+            logger,
             {
-                ...properties,
-                $exception_steps: this._exceptionStepsConfig.enabled ? this._exceptionStepsBuffer.getAttachable() : [],
-                ...(injectedReleaseId ? { $release_id: injectedReleaseId } : {}),
-            },
-            timestamp,
-            undefined,
-            true
+                hasExplicitRelease,
+                configuredRelease: hasExplicitRelease ? undefined : this._configuredReleaseProperties(),
+            }
         )
+        const attachedSteps =
+            !hadExplicitSteps && isArray(preparedProperties.$exception_steps)
+                ? (preparedProperties.$exception_steps as ErrorTracking.ExceptionStep[])
+                : undefined
+        const lastAttachedStep = attachedSteps?.length ? attachedSteps[attachedSteps.length - 1] : undefined
+        return {
+            properties: this._instance.calculateEventProperties(
+                '$exception',
+                preparedProperties,
+                timestamp,
+                undefined,
+                true
+            ),
+            lastAttachedStep,
+        }
     }
 
     sendExceptionEvent(
         properties: Properties,
         timestamp?: Date,
-        capturedProperties?: Properties
+        capturedProperties?: Properties,
+        lastAttachedStep?: ErrorTracking.ExceptionStep
     ): CaptureResult | undefined {
         try {
             const drop = getExceptionDrop(
@@ -123,16 +141,19 @@ export class PostHogExceptions implements Extension {
                 return
             }
 
-            const hasExplicitRelease = this._hasExplicitRelease(properties)
-            const propertiesForExceptionCapture = withExceptionContext(
-                properties,
-                this._exceptionStepsConfig.enabled ? this._exceptionStepsBuffer : undefined,
-                logger,
-                {
-                    hasExplicitRelease,
-                    configuredRelease: hasExplicitRelease ? undefined : this._configuredReleaseProperties(),
-                }
-            )
+            let propertiesForExceptionCapture = properties
+            if (!capturedProperties) {
+                const hasExplicitRelease = this._hasExplicitRelease(properties)
+                propertiesForExceptionCapture = withExceptionContext(
+                    properties,
+                    this._exceptionStepsConfig.enabled ? this._exceptionStepsBuffer : undefined,
+                    logger,
+                    {
+                        hasExplicitRelease,
+                        configuredRelease: hasExplicitRelease ? undefined : this._configuredReleaseProperties(),
+                    }
+                )
+            }
 
             try {
                 const options = {
@@ -152,9 +173,8 @@ export class PostHogExceptions implements Extension {
 
                 if (result) {
                     if (capturedProperties) {
-                        const steps = capturedProperties.$exception_steps
-                        if (isArray(steps) && steps.length) {
-                            this._exceptionStepsBuffer.clearThrough(steps[steps.length - 1])
+                        if (lastAttachedStep) {
+                            this._exceptionStepsBuffer.clearThrough(lastAttachedStep)
                         }
                     } else {
                         this._exceptionStepsBuffer.clear()

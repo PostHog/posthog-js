@@ -1,5 +1,8 @@
 import { window } from '@posthog/browser-common/utils/globals'
-import { createErrorWrappingFunctions, type ErrorWrappingFunctions } from '@posthog/browser-common/exception-autocapture'
+import {
+    createErrorWrappingFunctions,
+    type ErrorWrappingFunctions,
+} from '@posthog/browser-common/exception-autocapture'
 import { assignableWindow } from '../../utils/globals'
 import { ConsentStatus } from '../../consent'
 import { PostHog } from '../../posthog-core'
@@ -39,8 +42,9 @@ export class ExceptionObserver {
     private _buffer: {
         properties: ErrorTracking.ErrorProperties
         timestamp: Date
-        captureType: ExceptionCaptureType
+        captureType?: ExceptionCaptureType
         capturedProperties: Properties
+        lastAttachedStep?: ErrorTracking.ExceptionStep
         consent: ConsentStatus
         cookielessMode: PostHogConfig['cookieless_mode']
     }[] = []
@@ -96,7 +100,8 @@ export class ExceptionObserver {
                         pending.properties,
                         pending.captureType,
                         pending.timestamp,
-                        pending.capturedProperties
+                        pending.capturedProperties,
+                        pending.lastAttachedStep
                     )
                 }
             }
@@ -128,19 +133,28 @@ export class ExceptionObserver {
         const { wrapOnError, wrapUnhandledRejection, wrapConsoleError } = getErrorWrappingFunctions()
 
         try {
-            // Re-wrap the current handlers in case application code replaced them after init.
-            this._stopCapturing()
-            if (this._config.capture_unhandled_errors) {
+            // Reconcile each handler individually so unchanged handlers stay in place
+            // and do not strand dormant wrappers beneath handlers chained after ours.
+            if (!this._config.capture_unhandled_errors) {
+                this._unwrapOnError?.()
+                this._unwrapOnError = undefined
+            } else if (!this._unwrapOnError) {
                 this._unwrapOnError = wrapOnError((properties) =>
                     this.captureException(properties, 'capture_unhandled_errors')
                 )
             }
-            if (this._config.capture_unhandled_rejections) {
+            if (!this._config.capture_unhandled_rejections) {
+                this._unwrapUnhandledRejection?.()
+                this._unwrapUnhandledRejection = undefined
+            } else if (!this._unwrapUnhandledRejection) {
                 this._unwrapUnhandledRejection = wrapUnhandledRejection((properties) =>
                     this.captureException(properties, 'capture_unhandled_rejections')
                 )
             }
-            if (this._config.capture_console_errors) {
+            if (!this._config.capture_console_errors) {
+                this._unwrapConsoleError?.()
+                this._unwrapConsoleError = undefined
+            } else if (!this._unwrapConsoleError) {
                 this._unwrapConsoleError = wrapConsoleError((properties) =>
                     this.captureException(properties, 'capture_console_errors')
                 )
@@ -178,7 +192,7 @@ export class ExceptionObserver {
         this.startIfEnabledOrStop()
     }
 
-    onConfigChange(config: Partial<PostHogConfig> = {}) {
+    onConfigChange(config: Partial<PostHogConfig> = {}, oldConfig?: Partial<PostHogConfig>) {
         if (
             [
                 'property_denylist',
@@ -186,7 +200,9 @@ export class ExceptionObserver {
                 'mask_personal_data_properties',
                 'custom_personal_data_properties',
                 'disable_capture_url_hashes',
-            ].some((key) => key in config)
+                'error_tracking',
+            ].some((key) => key in config) ||
+            ('person_profiles' in config && config.person_profiles !== oldConfig?.person_profiles)
         ) {
             this.reset()
         }
@@ -195,29 +211,28 @@ export class ExceptionObserver {
 
     captureException(
         errorProperties: ErrorTracking.ErrorProperties,
-        captureType: ExceptionCaptureType = 'capture_unhandled_errors',
+        captureType?: ExceptionCaptureType,
         timestamp?: Date,
-        capturedProperties?: Properties
+        capturedProperties?: Properties,
+        lastAttachedStep?: ErrorTracking.ExceptionStep
     ) {
         try {
             if (!this._instance.is_capturing()) {
                 this.reset()
                 return
             }
-            if (!this.isEnabled || !this._config[captureType]) {
+            if (!this.isEnabled || (captureType && !this._config[captureType])) {
                 return
             }
             if (this._isWaitingForRemoteConfig()) {
                 if (this._buffer.length < MAX_BUFFERED_EXCEPTIONS) {
                     const occurredAt = timestamp ?? new Date()
-                    const properties = this._instance.exceptions?.prepareExceptionProperties(
-                        errorProperties,
-                        occurredAt
-                    )
-                    if (properties) {
+                    const prepared = this._instance.exceptions?.prepareExceptionProperties(errorProperties, occurredAt)
+                    if (prepared) {
                         this._buffer.push({
                             properties: errorProperties,
-                            capturedProperties: properties,
+                            capturedProperties: prepared.properties,
+                            lastAttachedStep: prepared.lastAttachedStep,
                             timestamp: occurredAt,
                             captureType,
                             consent: this._instance.consent.consent,
@@ -238,7 +253,12 @@ export class ExceptionObserver {
                 return
             }
 
-            this._instance.exceptions?.sendExceptionEvent(errorProperties, timestamp, capturedProperties)
+            this._instance.exceptions?.sendExceptionEvent(
+                errorProperties,
+                timestamp,
+                capturedProperties,
+                lastAttachedStep
+            )
         } catch {
             // Exception autocapture must never throw into customer code. Do not log here because
             // console.error may be instrumented and would re-enter this method.

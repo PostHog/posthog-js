@@ -16829,16 +16829,6 @@
                                 "path": "/array/phc_COMPAT/config",
                                 "query": {},
                                 "status": 200
-                            },
-                            {
-                                "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
                             }
                         ],
                         "snapshots": []
@@ -99103,16 +99093,6 @@
                                 "path": "/array/phc_COMPAT/config",
                                 "query": {},
                                 "status": 200
-                            },
-                            {
-                                "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
                             }
                         ],
                         "snapshots": []
@@ -181280,16 +181260,6 @@
                                 "method": "GET",
                                 "path": "/array/phc_COMPAT/config",
                                 "query": {},
-                                "status": 200
-                            },
-                            {
-                                "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
                                 "status": 200
                             }
                         ],

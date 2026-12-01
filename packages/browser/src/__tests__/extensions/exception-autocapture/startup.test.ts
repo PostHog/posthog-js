@@ -6,7 +6,7 @@ import { CaptureResult, PostHogConfig, RemoteConfig } from '../../../types'
 import { ExceptionObserver } from '../../../extensions/exception-autocapture'
 import { EXCEPTION_CAPTURE_ENABLED_SERVER_SIDE } from '../../../constants'
 import { RemoteConfigLoader } from '../../../remote-config'
-import { isUndefined } from '@posthog/core'
+import { isArray, isUndefined } from '@posthog/core'
 
 describe('exception autocapture during startup', () => {
     let instance: PostHog | undefined
@@ -273,7 +273,7 @@ describe('exception autocapture during startup', () => {
         triggerError()
         instance!.addExceptionStep('after error')
         remote(true)
-        expect(beforeSend.mock.calls[0][0]!.properties.$exception_steps).toEqual([])
+        expect(beforeSend.mock.calls[0][0]!.properties.$exception_steps).toBeUndefined()
     })
 
     it('preserves newer breadcrumbs after successfully sending a buffered exception', async () => {
@@ -288,6 +288,44 @@ describe('exception autocapture during startup', () => {
         expect(beforeSend.mock.calls[1][0]!.properties.$exception_steps).toEqual([
             { $message: 'after error', $timestamp: expect.any(String) },
         ])
+    })
+
+    it('clears delivered breadcrumbs even when sanitize_properties clones $exception_steps', async () => {
+        await init({
+            capture_exceptions: undefined,
+            sanitize_properties: (properties) => ({
+                ...properties,
+                ...(isArray(properties.$exception_steps)
+                    ? { $exception_steps: properties.$exception_steps.map((step) => ({ ...step })) }
+                    : {}),
+            }),
+        })
+        instance!.addExceptionStep('before error')
+        triggerError()
+        instance!.addExceptionStep('after error')
+        beforeSend.mockImplementationOnce((event) => event)
+        vi.spyOn(instance!, '_send_retriable_request').mockImplementation(() => {})
+        remote(true)
+        triggerError()
+        expect(beforeSend.mock.calls[1][0]!.properties.$exception_steps).toEqual([
+            { $message: 'after error', $timestamp: expect.any(String) },
+        ])
+    })
+
+    it('attaches configured runtime release metadata to buffered startup exceptions', async () => {
+        await init({
+            capture_exceptions: undefined,
+            error_tracking: {
+                release: { name: 'web-app', version: '2.3.4', build: 'abc123' },
+            },
+        })
+        triggerError()
+        remote(true)
+        expect(beforeSend.mock.calls[0][0]!.properties).toMatchObject({
+            $app_namespace: 'web-app',
+            $app_version: '2.3.4',
+            $app_build: 'abc123',
+        })
     })
 
     it.each([false, true])('uses normal delivery and hooks with request_batching=%s', async (batching) => {
@@ -320,10 +358,13 @@ describe('exception autocapture during startup', () => {
     it('does not commit person-property bookkeeping while buffering', async () => {
         await init({ capture_exceptions: undefined, person_profiles: 'always' })
         const calculateSetOnce = vi.spyOn(instance!, '_calculate_set_once_properties')
+        const requirePersonProcessing = vi.spyOn(instance!, '_requirePersonProcessing')
         triggerError()
         expect(calculateSetOnce).not.toHaveBeenCalled()
+        expect(requirePersonProcessing).not.toHaveBeenCalled()
         remote(true)
         expect(calculateSetOnce).toHaveBeenCalledTimes(1)
+        expect(requirePersonProcessing).toHaveBeenCalledTimes(1)
     })
 
     it('applies property sanitization once when preparing buffered exceptions', async () => {
@@ -346,15 +387,33 @@ describe('exception autocapture during startup', () => {
         { mask_personal_data_properties: true },
         { custom_personal_data_properties: ['email'] },
         { disable_capture_url_hashes: true },
+        { person_profiles: 'never' as const },
+        { error_tracking: { exception_steps: { enabled: false } } },
+        { error_tracking: {} },
     ])('discards snapshots when privacy configuration changes: %j', async (config) => {
         await init({ capture_exceptions: undefined })
         instance!.register({ email: 'user@example.test' })
+        instance!.addExceptionStep('before config change')
         triggerError()
         instance!.set_config(config)
         remote(true)
         expect(beforeSend).not.toHaveBeenCalled()
         triggerError()
         expect(beforeSend).toHaveBeenCalledTimes(1)
+        if ('error_tracking' in config && config.error_tracking?.exception_steps?.enabled === false) {
+            expect(beforeSend.mock.calls[0][0]!.properties.$exception_steps).toBeUndefined()
+        }
+    })
+
+    it('discards snapshots when person_profiles is disabled before explicit enablement', async () => {
+        await init({ capture_exceptions: undefined, person_profiles: 'always' })
+        triggerError()
+        instance!.set_config({ person_profiles: 'never' })
+        instance!.set_config({ capture_exceptions: true })
+        expect(beforeSend).not.toHaveBeenCalled()
+        triggerError()
+        expect(beforeSend).toHaveBeenCalledTimes(1)
+        expect(beforeSend.mock.calls[0][0]!.properties.$process_person_profile).toBe(false)
     })
 
     it('discards snapshots when a caller mutates and resupplies the same privacy array', async () => {
@@ -535,30 +594,76 @@ describe('exception autocapture during startup', () => {
         }
     })
 
-    it('wraps application handlers assigned after init when remote enablement arrives', async () => {
+    it('preserves chained handlers installed after init across remote enablement and config updates', async () => {
         const originalOnError = window!.onerror
         const originalRejection = window!.onunhandledrejection
-        const onerror = vi.fn(() => true)
-        const onrejection = vi.fn(() => false)
+        const foreignOnErrorCalls = vi.fn()
+        const foreignRejectionCalls = vi.fn()
+        let foreignOnError: OnErrorEventHandler = null
+        let foreignRejection: ((ev: PromiseRejectionEvent) => any) | null = null
         try {
             await init({
                 capture_exceptions: undefined,
                 loaded: () => {
-                    window!.onerror = onerror
-                    window!.onunhandledrejection = onrejection
+                    const posthogOnError = window!.onerror
+                    const posthogRejection = window!.onunhandledrejection
+                    foreignOnError = function (event, source, lineno, colno, error) {
+                        foreignOnErrorCalls(event, source, lineno, colno, error)
+                        return posthogOnError?.(event, source, lineno, colno, error) ?? false
+                    }
+                    foreignRejection = function (ev) {
+                        foreignRejectionCalls(ev)
+                        return posthogRejection?.call(window!, ev) ?? false
+                    }
+                    window!.onerror = foreignOnError
+                    window!.onunhandledrejection = foreignRejection
                 },
             })
             remote(true)
-            expect(triggerError()).toBe(true)
-            expect(triggerRejection()).toBe(false)
-            expect(beforeSend).toHaveBeenCalledTimes(2)
-            expect(onerror).toHaveBeenCalledTimes(1)
-            expect(onrejection).toHaveBeenCalledTimes(1)
+            expect(window!.onerror).toBe(foreignOnError)
+            expect(window!.onunhandledrejection).toBe(foreignRejection)
+            instance!.set_config({
+                capture_exceptions: {
+                    capture_unhandled_errors: true,
+                    capture_unhandled_rejections: false,
+                    capture_console_errors: true,
+                },
+            })
+            // Unchanged onerror handler stays beneath the foreign wrapper without stacking a new layer.
+            expect(window!.onerror).toBe(foreignOnError)
+            triggerError()
+            expect(foreignOnErrorCalls).toHaveBeenCalledTimes(1)
+            expect(beforeSend).toHaveBeenCalledTimes(1)
+            // Disabled rejection handler stops capturing while preserving the foreign wrapper.
+            triggerRejection()
+            expect(foreignRejectionCalls).toHaveBeenCalledTimes(1)
+            expect(beforeSend).toHaveBeenCalledTimes(1)
         } finally {
             instance?.exceptionObserver?.dispose()
             window!.onerror = originalOnError
             window!.onunhandledrejection = originalRejection
         }
+    })
+
+    it('captures direct captureException calls without a captureType whenever any source is enabled', async () => {
+        await init({ capture_exceptions: { capture_unhandled_rejections: true } })
+        instance!.exceptionObserver!.captureException({
+            $exception_list: [{ type: 'Error', value: 'webmcp tool error', mechanism: { handled: false } }],
+        })
+        expect(beforeSend).toHaveBeenCalledTimes(1)
+        expect(beforeSend.mock.calls[0][0]!.properties.$exception_list[0].value).toBe('webmcp tool error')
+    })
+
+    it('does not attach $set_once or consume initial person properties when draining a personless snapshot', async () => {
+        await init({ capture_exceptions: undefined, person_profiles: 'identified_only' })
+        triggerError()
+        instance!.group('company', 'acme')
+        const calculateSetOnce = vi.spyOn(instance!, '_calculate_set_once_properties')
+        remote(true)
+        const drainedException = beforeSend.mock.calls.find(([event]) => event?.event === '$exception')?.[0]
+        expect(drainedException?.properties.$process_person_profile).toBe(false)
+        expect(drainedException?.$set_once).toBeUndefined()
+        expect(calculateSetOnce).not.toHaveBeenCalled()
     })
 
     it('stops capturing when disabled through set_config', async () => {
