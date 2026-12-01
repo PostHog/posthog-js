@@ -192,6 +192,7 @@
         "_currentView",
         "_cursor",
         "_deactivateItems",
+        "_deadClickPoints",
         "_deadClicksCapture",
         "_deadSwipesCaptured",
         "_debugEventEmitter",

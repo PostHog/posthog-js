@@ -283,14 +283,15 @@ describe('heatmaps', () => {
 
         it('discards points held at opt-out when another tab grants consent again', () => {
             const clickedAt = Date.now()
-            posthog.heatmaps?.['_onClick']?.(createMockMouseEvent({ clientX: 1, clientY: 1 }))
+            const click = createMockMouseEvent({ clientX: 1, clientY: 1 })
+            posthog.heatmaps?.['_onClick']?.(click)
             posthog.heatmaps?.['_onMouseMove']?.(createMockMouseEvent({ clientX: 3, clientY: 3 }))
 
             vi.advanceTimersByTime(100)
             posthog.opt_out_capturing()
             posthog.consent.optInOut(true)
             posthog.heatmaps?.['_onDeadClick']?.({
-                originalEvent: createMockMouseEvent({ clientX: 4, clientY: 4 }),
+                originalEvent: click,
                 timestamp: clickedAt,
             } as DeadClickCandidate)
             vi.advanceTimersByTime(posthog.heatmaps!.flushIntervalMilliseconds + 1)
@@ -496,6 +497,25 @@ describe('heatmaps', () => {
             vi.advanceTimersByTime(500)
 
             expect(bufferedUrls()).toEqual(expectedUrls)
+        })
+
+        it.each([
+            ['/pricing', '/blog', [{ x: 10, y: 20, target_fixed: false, type: 'deadclick' }]],
+            ['/blog', '/pricing', undefined],
+        ])('keys a dead click on %s to that url when the route changes to %s', (from, to, expectedPoints) => {
+            applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']))
+            const click = new MouseEvent('click', { clientX: 10, clientY: 20, bubbles: true })
+            window.history.replaceState(null, '', from)
+            document.body.dispatchEvent(click)
+            posthog.heatmaps!.getAndClearBuffer()
+
+            window.history.replaceState(null, '', to)
+            posthog.heatmaps!['_deadClicksCapture']!.onCapture!(
+                { originalEvent: click, node: document.body, timestamp: Date.now() },
+                {}
+            )
+
+            expect(posthog.heatmaps!.getAndClearBuffer()?.['http://localhost/pricing']).toEqual(expectedPoints)
         })
 
         it('matches the masked url when personal data is masked', () => {
@@ -809,9 +829,12 @@ describe('heatmaps', () => {
     it('starts dead clicks autocapture with the correct config', () => {
         const heatmapsDeadClicksInstance = posthog.heatmaps['_deadClicksCapture']
         expect(heatmapsDeadClicksInstance.isEnabled(heatmapsDeadClicksInstance)).toBe(true)
+        const click = createMockMouseEvent()
+        posthog.heatmaps['_onClick'](click)
+        posthog.heatmaps.getAndClearBuffer()
         heatmapsDeadClicksInstance.onCapture(
             {
-                originalEvent: createMockMouseEvent(),
+                originalEvent: click,
                 node: document.body,
                 timestamp: Date.now(),
             },

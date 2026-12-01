@@ -118,6 +118,7 @@ export class Heatmaps implements Extension {
     private _consentChangedAt = 0
     private _flushInterval: ReturnType<typeof setInterval> | null = null
     private _deadClicksCapture: DeadClicksAutocapture | undefined
+    private _deadClickPoints = new WeakMap<MouseEvent, { url: string; properties: Properties }>()
     private _onClickHandler: ((e: Event) => void) | undefined
     private _onMouseMoveHandler: ((e: Event) => void) | undefined
     private _flushHandler: (() => void) | undefined
@@ -290,6 +291,7 @@ export class Heatmaps implements Extension {
 
     public discardPending(): void {
         this._consentChangedAt = Date.now()
+        this._deadClickPoints = new WeakMap()
         clearTimeout(this._mouseMoveTimeout)
         this._mouseMoveTimeout = undefined
         this.getAndClearBuffer()
@@ -298,10 +300,18 @@ export class Heatmaps implements Extension {
     private _onDeadClick(click: DeadClickCandidate): void {
         // heatmaps only plots click coordinates; this also rejects swipe candidates (never
         // expected on this path), since a swipe's TouchEvent has no clientX/clientY
-        if (!isValidMouseEvent(click.originalEvent) || click.timestamp <= this._consentChangedAt) {
+        if (
+            !isValidMouseEvent(click.originalEvent) ||
+            click.timestamp <= this._consentChangedAt ||
+            !this.instance.is_capturing()
+        ) {
             return
         }
-        this._onClick(click.originalEvent, 'deadclick')
+        const point = this._deadClickPoints.get(click.originalEvent)
+        if (point) {
+            this._deadClickPoints.delete(click.originalEvent)
+            this._capture(point.url, { ...point.properties, type: 'deadclick' })
+        }
     }
 
     private _onVisibilityChange(): void {
@@ -367,6 +377,7 @@ export class Heatmaps implements Extension {
         this._mouseMoveTimeout = undefined
 
         this._deadClicksCapture?.stop()
+        this._deadClickPoints = new WeakMap()
 
         this._initialized = false
     }
@@ -390,7 +401,7 @@ export class Heatmaps implements Extension {
         }
     }
 
-    private _onClick(e: MouseEvent, type: string = 'click'): void {
+    private _onClick(e: MouseEvent): void {
         if (isElementInToolbar(e.target) || !isValidMouseEvent(e) || !this.instance.is_capturing()) {
             return
         }
@@ -400,7 +411,8 @@ export class Heatmaps implements Extension {
             return
         }
 
-        const properties = this._getProperties(e, type)
+        const properties = this._getProperties(e, 'click')
+        this._deadClickPoints.set(e, { url, properties })
 
         if (
             this.rageclicks?.isRageClick(e.clientX, e.clientY, new Date().getTime(), getEventTarget(e)) &&
