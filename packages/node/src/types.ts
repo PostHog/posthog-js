@@ -497,20 +497,26 @@ export type PostHogOptions = Omit<
    *
    * Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not
    * receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or
-   * `https://eu.posthog.com` from `host`.
+   * `https://eu.posthog.com` from `host`. When `host` is not PostHog Cloud and `appHost` is not set,
+   * every `posthog.emails` call returns `missing_app_host` and sends nothing. A self-hosted PostHog
+   * needs a version from 2026-11-18 or later, and an older one answers email calls with a 404.
+   *
+   * With `enableLocalEvaluation` on, the client still polls flag definitions from `host` with
+   * `secretKey`. When `host` is a proxy that must not see the key, set `enableLocalEvaluation: false`.
    */
   appHost?: string
   /**
-   * Timeout in milliseconds for each `emails.send` request. Each attachment upload is one request,
-   * so raise it when large files upload slowly.
+   * Timeout in milliseconds for each `posthog.emails` request: a send, a status read, a preferences
+   * change, or one attachment upload. Raise it when large files upload slowly. Rendering a `react`
+   * element has the same limit.
    *
    * @default 15000
    */
   emailRequestTimeoutMs?: number
   /**
-   * Number of retries for an `emails.send` after a network error, a rate limit, or an
-   * unavailable service. Every retry sends the same idempotency key. Set to 0 when a job
-   * runner already retries the send.
+   * Number of retries for a `posthog.emails` call after a network error, a rate limit, or an
+   * unavailable service. Every retry of a send carries the same idempotency key. Set to 0 when a
+   * job runner already retries the send. A send's own `maxRetries` overrides it.
    *
    * @default 2
    */
@@ -521,7 +527,7 @@ export type PostHogOptions = Omit<
    * Renders the `react` element of an `emails.send`. Set it when you bundle your app, such as
    * for Cloudflare Workers, Convex, or Vercel Edge: posthog-node doesn't bundle `@react-email/render`,
    * so apps that never send `react` don't carry it. Without it, posthog-node loads
-   * `@react-email/render` from `node_modules` when a send has `react`.
+   * `@react-email/render` from `node_modules` when a send has `react`. Needs posthog-node 6.2.0 or later.
    *
    * @example
    * ```ts
