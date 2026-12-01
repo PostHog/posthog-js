@@ -65,6 +65,26 @@ describe('React Native capture v1 delivery', () => {
     createdAt: (request.body as any).created_at,
   })
 
+  it('takes event uuid random bits from crypto.getRandomValues when the runtime has it', async () => {
+    const cryptoSpy = vi
+      .spyOn(globalThis.crypto, 'getRandomValues')
+      .mockImplementation(<T extends ArrayBufferView | null>(array: T): T => {
+        new Uint32Array((array as unknown as Uint32Array).buffer).fill(0xaaaaaaaa)
+        return array
+      })
+
+    for (let i = 0; i < 20; i++) {
+      posthog.capture(`event-${i}`)
+    }
+    cryptoSpy.mockRestore()
+    await posthog.flush()
+
+    // The last 32 bits of a v7 uuid are one random word; the generator buffers eight words.
+    const uuids = requests.flatMap((request) => request.body.batch.map((event) => event.uuid))
+    expect(uuids).toHaveLength(20)
+    expect(uuids.filter((uuid) => uuid.endsWith('aaaaaaaa')).length).toBeGreaterThan(10)
+  })
+
   it('sends person processing only as a false option, on personless events', async () => {
     posthog.capture('anonymous')
     posthog.identify('user-123')

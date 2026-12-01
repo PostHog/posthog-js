@@ -27,7 +27,6 @@ import {
   isEnabledFlagValue,
   isObject,
   PostHogFeatureFlagDetails,
-  uuidv7,
   type PostHogFetchBodyBytes,
   type SendBatchOutcome,
   withoutNullMembers,
@@ -39,6 +38,7 @@ import {
   type CaptureDroppedEvent,
   V1CaptureSender,
   canonicalizeUuid,
+  eventUuidv7,
   serializeV1Event,
   wireProblem,
   type SerializedV1Event,
@@ -1106,6 +1106,11 @@ export class PostHog extends PostHogCoreBase {
     return `${this.getLibraryId()}/${this.getLibraryVersion()}`
   }
 
+  // crypto.getRandomValues when the runtime has it, e.g. with react-native-get-random-values; Math.random otherwise.
+  protected generateEventUuid(): string {
+    return eventUuidv7()
+  }
+
   protected describeDebugPayload(payload: any): any {
     if (payload && typeof payload === 'object' && this._emittedAiEvents.has(payload)) {
       return { event: payload.event, uuid: payload.uuid }
@@ -1265,7 +1270,7 @@ export class PostHog extends PostHogCoreBase {
     let serialized = this._serializedForCapture.get(message)
     if (!serialized) {
       const queuedUuid = typeof message.uuid === 'string' ? message.uuid : undefined
-      const uuid = (queuedUuid !== undefined ? canonicalizeUuid(queuedUuid) : undefined) ?? uuidv7()
+      const uuid = (queuedUuid !== undefined ? canonicalizeUuid(queuedUuid) : undefined) ?? eventUuidv7()
       serialized = serializeV1Event({ ...message, uuid })
       this._serializedForCapture.set(message, serialized)
     }
@@ -2112,7 +2117,7 @@ export class PostHog extends PostHogCoreBase {
     if (!event.startsWith('$ai_')) {
       this._logger.debug(`captureAi() called with non-AI event "${event}"; PostHog drops it on the AI endpoint.`)
     }
-    const uuid = (typeof options?.uuid === 'string' ? canonicalizeUuid(options.uuid) : undefined) ?? uuidv7()
+    const uuid = (typeof options?.uuid === 'string' ? canonicalizeUuid(options.uuid) : undefined) ?? eventUuidv7()
     const initialized = this._isInitialized
     const admission: { uuid?: string } = {}
     const aiOptions: CaptureAiOptions = { ...options, uuid, _captureAi: true, _admission: admission }

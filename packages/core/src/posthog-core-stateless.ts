@@ -1467,7 +1467,7 @@ export abstract class PostHogCoreStateless {
       sanitizedMessage.properties = properties
     }
 
-    sanitizedMessage.uuid = getEventUuid(sanitizedMessage.uuid, uuidv7)
+    sanitizedMessage.uuid = getEventUuid(sanitizedMessage.uuid, () => this.generateEventUuid())
 
     return sanitizedMessage
   }
@@ -1487,11 +1487,16 @@ export abstract class PostHogCoreStateless {
       : normalized
   }
 
+  /** A new event uuid. */
+  protected generateEventUuid(): string {
+    return uuidv7()
+  }
+
   protected prepareMessage(_message: any, options?: PostHogCaptureOptions): PostHogEventProperties {
     const message = {
       ..._message,
       timestamp: options?.timestamp ? options?.timestamp : currentISOTime(),
-      uuid: getEventUuid(options?.uuid, uuidv7),
+      uuid: getEventUuid(options?.uuid, () => this.generateEventUuid()),
     }
 
     const addGeoipDisableProperty = options?.disableGeoip ?? this.disableGeoip
