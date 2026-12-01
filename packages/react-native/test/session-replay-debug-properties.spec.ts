@@ -713,6 +713,71 @@ describe('PostHog RN session replay debug properties', () => {
       expect(V2_KEYS.filter((key) => nextWindow[key] !== undefined)).toEqual(V2_KEYS)
     })
 
+    const purchasesGroup = {
+      id: 'g1',
+      name: 'Purchases',
+      sampleRate: 1,
+      conditions: { matchType: 'all', events: [{ name: 'purchase' }] },
+    }
+
+    it('reports the trigger status keys for a manual start its group holds before native is set up', async () => {
+      currentSessionRecording = { version: 2, triggerGroups: [purchasesGroup], endpoint: '/s/' }
+      await warmup()
+
+      const client = await readyClient({ enableSessionReplay: false })
+      await client.startSessionRecording()
+
+      const { properties } = captureOne(client, '$screen')
+      expect(properties.$sdk_debug_replay_remote_trigger_matching_config).toBe('v2_trigger_groups')
+      expect(properties.$sdk_debug_replay_trigger_groups_count).toBe(1)
+      expect(properties.$sdk_debug_replay_event_trigger_status).toBe('trigger_disabled')
+      expect(properties.$sdk_debug_replay_linked_flag_trigger_status).toBe('trigger_disabled')
+      expect(properties.$sdk_debug_replay_pending_trigger_conditions).toEqual([
+        'trigger group "Purchases": event condition not matched',
+      ])
+    })
+
+    it('drops the trigger status keys once the app stops a start its group holds', async () => {
+      currentSessionRecording = { version: 2, triggerGroups: [purchasesGroup], endpoint: '/s/' }
+      await warmup()
+
+      const client = await readyClient({ enableSessionReplay: false })
+      await client.startSessionRecording()
+      await client.stopSessionRecording()
+
+      const { properties } = captureOne(client, '$screen')
+      expect(properties.$sdk_debug_replay_event_trigger_status).toBeUndefined()
+      expect(properties.$sdk_debug_replay_linked_flag_trigger_status).toBeUndefined()
+      expect(properties.$sdk_debug_replay_pending_trigger_conditions).toBeUndefined()
+    })
+
+    it('drops the trigger group keys after a stop, a v1 config and a new manual start with replay off', async () => {
+      currentSessionRecording = { version: 2, triggerGroups: [everyoneGroup], endpoint: '/s/' }
+      await warmup()
+
+      const client = await readyClient({ enableSessionReplay: false })
+      pluginMock.isEnabled.mockResolvedValue(true)
+      await client.startSessionRecording()
+      await waitForNativeChain(client)
+      advanceClock(WINDOW_MS)
+      expect(captureOne(client, '$screen').properties.$sdk_debug_replay_remote_trigger_matching_config).toBe(
+        'v2_trigger_groups'
+      )
+
+      await client.stopSessionRecording()
+      currentSessionRecording = { endpoint: '/s/' }
+      currentRemoteConfig = { hasFeatureFlags: true, sessionRecording: { endpoint: '/s/' } }
+      await client.reloadRemoteConfigAsync?.()
+      await client.reloadFeatureFlagsAsync()
+      await waitForNativeChain(client)
+      await client.startSessionRecording()
+      await waitForNativeChain(client)
+      advanceClock(WINDOW_MS)
+
+      const { properties } = captureOne(client, '$screen')
+      expect(V2_KEYS.filter((key) => properties[key] !== undefined)).toEqual([])
+    })
+
     it('carries the trigger group keys on a manual recording with replay off', async () => {
       currentSessionRecording = { version: 2, triggerGroups: [everyoneGroup], endpoint: '/s/' }
       await warmup()
@@ -730,6 +795,23 @@ describe('PostHog RN session replay debug properties', () => {
       expect(properties.$sdk_debug_replay_matched_recording_trigger_groups).toEqual([
         { id: 'g1', name: 'Everyone', matched: true, sampled: true },
       ])
+    })
+
+    it('keeps the trigger group keys when the native stop for an app stop fails with replay off', async () => {
+      currentSessionRecording = { version: 2, triggerGroups: [everyoneGroup], endpoint: '/s/' }
+      await warmup()
+
+      const client = await readyClient({ enableSessionReplay: false })
+      pluginMock.isEnabled.mockResolvedValue(true)
+      await client.startSessionRecording()
+      await waitForNativeChain(client)
+      pluginMock.stopRecording.mockRejectedValueOnce(new Error('bridge down'))
+
+      await client.stopSessionRecording()
+      advanceClock(WINDOW_MS)
+
+      const { properties } = captureOne(client, '$screen')
+      expect(properties.$sdk_debug_replay_remote_trigger_matching_config).toBe('v2_trigger_groups')
     })
 
     it('leaves the previous session trigger group keys off the first event of a new session', async () => {

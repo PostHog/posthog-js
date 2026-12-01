@@ -58,7 +58,7 @@ describe('parseSessionRecordingTriggerGroups', () => {
 
     const evaluator = new SessionReplayTriggerGroupsEvaluator()
     evaluator.onConfig([])
-    expect(evaluator.evaluate('s1', null, undefined)).toMatchObject({
+    expect(evaluator.evaluate('s1', null)).toMatchObject({
       shouldRecord: false,
       hasPendingGroups: false,
       groupsCount: 0,
@@ -87,7 +87,7 @@ describe('parseSessionRecordingTriggerGroups', () => {
     })
     const evaluator = new SessionReplayTriggerGroupsEvaluator()
     evaluator.onConfig(groups!)
-    const sampled = evaluator.evaluate('s1', {}, undefined).matchedGroups.map((g) => [g.id, g.sampled])
+    const sampled = evaluator.evaluate('s1', {}).matchedGroups.map((g) => [g.id, g.sampled])
     expect(sampled).toEqual([
       ['garbage', true],
       ['blank', false],
@@ -106,7 +106,7 @@ describe('parseSessionRecordingTriggerGroups', () => {
 
     const evaluator = new SessionReplayTriggerGroupsEvaluator()
     evaluator.onConfig(groups!)
-    const sampled = evaluator.evaluate('s1', {}, undefined).matchedGroups.map((g) => [g.id, g.sampled])
+    const sampled = evaluator.evaluate('s1', {}).matchedGroups.map((g) => [g.id, g.sampled])
     expect(sampled).toEqual([
       ['null-rate', false],
       ['no-rate', true],
@@ -133,7 +133,7 @@ describe('parseSessionRecordingTriggerGroups', () => {
 
     const evaluator = new SessionReplayTriggerGroupsEvaluator()
     evaluator.onConfig(groups!)
-    const decision = evaluator.evaluate('s1', {}, undefined)
+    const decision = evaluator.evaluate('s1', {})
     expect(decision.shouldRecord).toBe(false)
     expect(decision.hasPendingGroups).toBe(true)
   })
@@ -362,10 +362,18 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
     const evaluator = new SessionReplayTriggerGroupsEvaluator()
     evaluator.onConfig([group()])
 
-    const decision = evaluator.evaluate('s1', null, undefined)
+    const decision = evaluator.evaluate('s1', null)
     expect(decision.shouldRecord).toBe(true)
     expect(decision.hasPendingGroups).toBe(false)
     expect(decision.matchedGroups).toEqual([{ id: 'g1', name: 'Group 1', matched: true, sampled: true }])
+  })
+
+  it('never lets a $snapshot event activate a group, even one that lists it', () => {
+    const evaluator = new SessionReplayTriggerGroupsEvaluator()
+    evaluator.onConfig([group({ conditions: conditions({ events: [{ name: '$snapshot', properties: [] }] }) })])
+
+    expect(evaluator.onEvent('s1', '$snapshot', {}, undefined)).toEqual({ anyMatched: false, newlyActivated: false })
+    expect(evaluator.evaluate('s1', {}).shouldRecord).toBe(false)
   })
 
   describe('any/all combining with disabled legs', () => {
@@ -376,7 +384,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       ])
 
       // Flag off (PENDING) and no events/urls (DISABLED) -> pending, not disabled.
-      expect(evaluator.evaluate('s1', { 'off-flag': false }, undefined).hasPendingGroups).toBe(true)
+      expect(evaluator.evaluate('s1', { 'off-flag': false }).hasPendingGroups).toBe(true)
 
       evaluator.onConfig([
         group({
@@ -390,7 +398,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       ])
       // Event leg ACTIVATED beats the still-pending flag leg.
       evaluator.onEvent('s1', 'purchase', undefined, undefined)
-      const decision = evaluator.evaluate('s1', { 'off-flag': false }, undefined)
+      const decision = evaluator.evaluate('s1', { 'off-flag': false })
       expect(decision.shouldRecord).toBe(true)
       expect(decision.hasPendingGroups).toBe(false)
     })
@@ -408,13 +416,13 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       ])
 
       // Event pending, url pending -> pending.
-      expect(evaluator.evaluate('s1', null, undefined).hasPendingGroups).toBe(true)
+      expect(evaluator.evaluate('s1', null).hasPendingGroups).toBe(true)
       // Event activated only -> still pending.
       evaluator.onEvent('s1', 'purchase', undefined, undefined)
-      expect(evaluator.evaluate('s1', null, undefined).hasPendingGroups).toBe(true)
+      expect(evaluator.evaluate('s1', null).hasPendingGroups).toBe(true)
       // Screen matching the url regex activates the second leg.
       evaluator.onEvent('s1', '$screen', { $screen_name: '/checkout/step-2' }, undefined)
-      expect(evaluator.evaluate('s1', null, undefined).shouldRecord).toBe(true)
+      expect(evaluator.evaluate('s1', null).shouldRecord).toBe(true)
     })
 
     it('all: a single configured leg decides alone', () => {
@@ -423,9 +431,9 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
         group({ conditions: conditions({ matchType: 'all', events: [{ name: 'purchase', properties: [] }] }) }),
       ])
 
-      expect(evaluator.evaluate('s1', null, undefined).hasPendingGroups).toBe(true)
+      expect(evaluator.evaluate('s1', null).hasPendingGroups).toBe(true)
       evaluator.onEvent('s1', 'purchase', undefined, undefined)
-      expect(evaluator.evaluate('s1', null, undefined).shouldRecord).toBe(true)
+      expect(evaluator.evaluate('s1', null).shouldRecord).toBe(true)
     })
   })
 
@@ -533,14 +541,14 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
         const evaluator = new SessionReplayTriggerGroupsEvaluator()
         evaluator.onConfig([screenGroup([{ key: '$screen_name', operator: 'exact', value: 'X' }])])
         expect(evaluator.onEvent('s1', '$screen', { $screen_name: 'X' }, undefined).anyMatched).toBe(false)
-        expect(evaluator.evaluate('s1', {}, undefined).shouldRecord).toBe(false)
+        expect(evaluator.evaluate('s1', {}).shouldRecord).toBe(false)
       })
 
       it('matches a negative event filter', () => {
         const evaluator = new SessionReplayTriggerGroupsEvaluator()
         evaluator.onConfig([screenGroup([{ key: '$screen_name', operator: 'is_not', value: 'X' }])])
         expect(evaluator.onEvent('s1', '$screen', { $screen_name: 'X' }, undefined).newlyActivated).toBe(true)
-        expect(evaluator.evaluate('s1', {}, undefined).shouldRecord).toBe(true)
+        expect(evaluator.evaluate('s1', {}).shouldRecord).toBe(true)
       })
 
       it('still applies person filters', () => {
@@ -579,12 +587,12 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       evaluator.onConfig([group({ conditions: conditions({ flag: { flag: 'replay-flag', variant: null } }) })])
 
       // Flags not loaded -> pending.
-      expect(evaluator.evaluate('s1', null, undefined).hasPendingGroups).toBe(true)
-      expect(evaluator.evaluate('s1', undefined, undefined).hasPendingGroups).toBe(true)
+      expect(evaluator.evaluate('s1', null).hasPendingGroups).toBe(true)
+      expect(evaluator.evaluate('s1', undefined).hasPendingGroups).toBe(true)
       // Loaded but off -> still pending.
-      expect(evaluator.evaluate('s1', { 'replay-flag': false }, undefined).hasPendingGroups).toBe(true)
+      expect(evaluator.evaluate('s1', { 'replay-flag': false }).hasPendingGroups).toBe(true)
       // On -> activated.
-      expect(evaluator.evaluate('s1', { 'replay-flag': true }, undefined).shouldRecord).toBe(true)
+      expect(evaluator.evaluate('s1', { 'replay-flag': true }).shouldRecord).toBe(true)
     })
 
     it('activates on a specific variant, any non-empty variant, or a flag+variant pair', () => {
@@ -594,11 +602,11 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
         group({ id: 'fixed-variant', conditions: conditions({ flag: { flag: 'multivariant', variant: 'beta' } }) }),
       ])
 
-      const beta = evaluator.evaluate('s1', { multivariant: 'beta' }, undefined)
+      const beta = evaluator.evaluate('s1', { multivariant: 'beta' })
       expect(beta.shouldRecord).toBe(true)
       expect(beta.matchedGroups.map((match) => match.id)).toEqual(['any-variant', 'fixed-variant'])
 
-      const alpha = evaluator.evaluate('s1', { multivariant: 'alpha' }, undefined)
+      const alpha = evaluator.evaluate('s1', { multivariant: 'alpha' })
       expect(alpha.matchedGroups.map((match) => match.id)).toEqual(['any-variant'])
     })
 
@@ -610,10 +618,10 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       const evaluator = new SessionReplayTriggerGroupsEvaluator()
       evaluator.onConfig(groups!)
 
-      const control = evaluator.evaluate('s1', { multivariant: 'control' }, undefined)
+      const control = evaluator.evaluate('s1', { multivariant: 'control' })
       expect(control.shouldRecord).toBe(false)
       expect(control.hasPendingGroups).toBe(true)
-      expect(evaluator.evaluate('s1', { multivariant: true }, undefined).shouldRecord).toBe(true)
+      expect(evaluator.evaluate('s1', { multivariant: true }).shouldRecord).toBe(true)
     })
   })
 
@@ -628,10 +636,10 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       const evaluator = new SessionReplayTriggerGroupsEvaluator()
       evaluator.onConfig([group({ sampleRate: 0.1 })])
 
-      expect(evaluator.evaluate(SAMPLED_IN_SESSION, null, undefined).shouldRecord).toBe(true)
-      expect(evaluator.evaluate(SAMPLED_OUT_SESSION, null, undefined).shouldRecord).toBe(false)
+      expect(evaluator.evaluate(SAMPLED_IN_SESSION, null).shouldRecord).toBe(true)
+      expect(evaluator.evaluate(SAMPLED_OUT_SESSION, null).shouldRecord).toBe(false)
       // A sampled-out activated group is still reported as matched, just not sampled.
-      expect(evaluator.evaluate(SAMPLED_OUT_SESSION, null, undefined).matchedGroups).toEqual([
+      expect(evaluator.evaluate(SAMPLED_OUT_SESSION, null).matchedGroups).toEqual([
         { id: 'g1', name: 'Group 1', matched: true, sampled: false },
       ])
     })
@@ -640,21 +648,21 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       const evaluator = new SessionReplayTriggerGroupsEvaluator()
       evaluator.onConfig([group({ sampleRate: 1 })])
 
-      const first = evaluator.evaluate(SAMPLED_IN_SESSION, null, undefined)
+      const first = evaluator.evaluate(SAMPLED_IN_SESSION, null)
       expect(first.matchedGroups[0].sampled).toBe(true)
       // Same session, same rate: stable decision.
-      expect(evaluator.evaluate(SAMPLED_IN_SESSION, null, undefined).matchedGroups[0].sampled).toBe(true)
+      expect(evaluator.evaluate(SAMPLED_IN_SESSION, null).matchedGroups[0].sampled).toBe(true)
 
       // Rate change to 0 re-decides (and excludes).
       evaluator.onConfig([group({ sampleRate: 0 })])
-      expect(evaluator.evaluate(SAMPLED_IN_SESSION, null, undefined).matchedGroups[0].sampled).toBe(false)
+      expect(evaluator.evaluate(SAMPLED_IN_SESSION, null).matchedGroups[0].sampled).toBe(false)
 
       // Session change re-decides with the original include-everything rate.
       evaluator.onConfig([group({ sampleRate: 1 })])
       const stored = (evaluator as unknown as { samplingDecisions: Map<string, { sessionId: string }> })
         .samplingDecisions
       expect(Array.from(stored.values()).every((entry) => entry.sessionId === SAMPLED_IN_SESSION)).toBe(true)
-      evaluator.evaluate(SAMPLED_OUT_SESSION, null, undefined)
+      evaluator.evaluate(SAMPLED_OUT_SESSION, null)
       expect(Array.from(stored.values()).every((entry) => entry.sessionId === SAMPLED_OUT_SESSION)).toBe(true)
     })
 
@@ -662,7 +670,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       const evaluator = new SessionReplayTriggerGroupsEvaluator()
       evaluator.onConfig([group({ sampleRate: null })])
 
-      expect(evaluator.evaluate(SAMPLED_OUT_SESSION, null, undefined).shouldRecord).toBe(true)
+      expect(evaluator.evaluate(SAMPLED_OUT_SESSION, null).shouldRecord).toBe(true)
     })
   })
 
@@ -675,7 +683,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
         group({ id: 'sampled-in', sampleRate: 1 }),
       ])
 
-      const decision = evaluator.evaluate('s1', { off: false }, undefined)
+      const decision = evaluator.evaluate('s1', { off: false })
       expect(decision.shouldRecord).toBe(true)
       expect(decision.hasPendingGroups).toBe(true)
       expect(decision.matchedGroups.map((match) => match.id)).toEqual(['sampled-out', 'sampled-in'])
@@ -687,7 +695,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
         group({ id: 'pending', conditions: conditions({ events: [{ name: 'purchase', properties: [] }] }) }),
       ])
 
-      const decision = evaluator.evaluate('s1', null, undefined)
+      const decision = evaluator.evaluate('s1', null)
       expect(decision.shouldRecord).toBe(false)
       expect(decision.hasPendingGroups).toBe(true)
     })
@@ -696,7 +704,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       const evaluator = new SessionReplayTriggerGroupsEvaluator()
       evaluator.onConfig([group({ sampleRate: 0 })])
 
-      const decision = evaluator.evaluate(SAMPLED_IN_SESSION, null, undefined)
+      const decision = evaluator.evaluate(SAMPLED_IN_SESSION, null)
       expect(decision.shouldRecord).toBe(false)
       expect(decision.hasPendingGroups).toBe(false)
     })
@@ -713,7 +721,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
         group({ id: 'c', minDurationMs: 300 }),
       ])
 
-      expect(evaluator.evaluate('s1', null, undefined).minDurationMs).toBe(300)
+      expect(evaluator.evaluate('s1', null).minDurationMs).toBe(300)
 
       // Only the activated group's duration counts once the others are gone.
       evaluator.onConfig([
@@ -724,7 +732,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
         }),
       ])
       evaluator.onEvent('s1', 'purchase', undefined, undefined)
-      expect(evaluator.evaluate('s1', null, undefined).minDurationMs).toBe(5000)
+      expect(evaluator.evaluate('s1', null).minDurationMs).toBe(5000)
     })
 
     it('reports null minDurationMs when no activated group sets one', () => {
@@ -738,7 +746,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
         group({ id: 'b' }),
       ])
 
-      expect(evaluator.evaluate('s1', null, undefined).minDurationMs).toBeNull()
+      expect(evaluator.evaluate('s1', null).minDurationMs).toBeNull()
     })
   })
 
@@ -749,10 +757,10 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
     expect(evaluator.onEvent('s1', 'purchase', undefined, undefined).newlyActivated).toBe(true)
     // Sticky: a later non-matching event does not report a match or deactivate.
     expect(evaluator.onEvent('s1', 'other', undefined, undefined).anyMatched).toBe(false)
-    expect(evaluator.evaluate('s1', null, undefined).shouldRecord).toBe(true)
+    expect(evaluator.evaluate('s1', null).shouldRecord).toBe(true)
 
     // New session: activation is gone until a fresh matching event.
-    const decision = evaluator.evaluate('s2', null, undefined)
+    const decision = evaluator.evaluate('s2', null)
     expect(decision.shouldRecord).toBe(false)
     expect(decision.hasPendingGroups).toBe(true)
     expect(evaluator.onEvent('s2', 'purchase', undefined, undefined).newlyActivated).toBe(true)
@@ -768,10 +776,10 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       evaluator.onEvent('s1', '$screen', { $screen_name: 'checkout-step-1' }, undefined)
 
       expect(evaluator.checkScreenOnNewSession('s1', undefined)).toBe(false)
-      expect(evaluator.evaluate('s2', null, undefined).shouldRecord).toBe(false)
+      expect(evaluator.evaluate('s2', null).shouldRecord).toBe(false)
 
       expect(evaluator.checkScreenOnNewSession('s2', undefined)).toBe(true)
-      expect(evaluator.evaluate('s2', null, undefined).shouldRecord).toBe(true)
+      expect(evaluator.evaluate('s2', null).shouldRecord).toBe(true)
       expect(evaluator.getActivation()).toEqual({ sessionId: 's2', eventGroupIds: [], screenGroupIds: ['g1'] })
       // Once per session.
       expect(evaluator.checkScreenOnNewSession('s2', undefined)).toBe(false)
@@ -783,7 +791,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       evaluator.onEvent('s1', '$screen', { $screen_name: 'checkout-step-1' }, undefined)
 
       expect(evaluator.onEvent('s2', 'other', undefined, undefined)).toEqual({ anyMatched: true, newlyActivated: true })
-      expect(evaluator.evaluate('s2', null, undefined).shouldRecord).toBe(true)
+      expect(evaluator.evaluate('s2', null).shouldRecord).toBe(true)
       expect(evaluator.onEvent('s2', 'other', undefined, undefined).anyMatched).toBe(false)
     })
 
@@ -808,7 +816,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       evaluator.onEvent('s1', '$screen', { $screen_name: 'checkout-step-1' }, undefined)
 
       expect(evaluator.onEvent('s2', '$screen', { $screen_name: 'Home' }, undefined).anyMatched).toBe(false)
-      expect(evaluator.evaluate('s2', null, undefined).shouldRecord).toBe(false)
+      expect(evaluator.evaluate('s2', null).shouldRecord).toBe(false)
     })
 
     it('applies the group-level filters like a live $screen event, with the current person properties', () => {
@@ -837,7 +845,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
 
       evaluator.clearActivation()
       expect(evaluator.checkScreenOnNewSession('s1', undefined)).toBe(false)
-      expect(evaluator.evaluate('s1', null, undefined).shouldRecord).toBe(false)
+      expect(evaluator.evaluate('s1', null).shouldRecord).toBe(false)
       expect(evaluator.checkScreenOnNewSession('s2', undefined)).toBe(true)
     })
   })
@@ -865,7 +873,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       evaluator.onEvent('s1', '$screen', { $screen_name: 'checkout-step-1' }, { plan: 'free' })
 
       expect(evaluator.checkScreenOnStart('s1', { plan: 'pro' })).toBe(false)
-      expect(evaluator.evaluate('s1', null, { plan: 'pro' }).shouldRecord).toBe(false)
+      expect(evaluator.evaluate('s1', null).shouldRecord).toBe(false)
       expect(evaluator.checkScreenOnStart('s2', { plan: 'pro' })).toBe(true)
     })
   })
@@ -888,7 +896,7 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
       expect(evaluator.getActivation()).toEqual({ sessionId: 's1', eventGroupIds: [], screenGroupIds: ['g1'] })
       // Already activated: stays so, and is not reported again.
       expect(evaluator.checkScreenOnGroupsLoad('s1', { plan: 'free' })).toBe(false)
-      expect(evaluator.evaluate('s1', null, { plan: 'free' }).shouldRecord).toBe(true)
+      expect(evaluator.evaluate('s1', null).shouldRecord).toBe(true)
     })
 
     it('counts as the check of the screen for a later explicit start', () => {
@@ -922,26 +930,26 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
     const restored = new SessionReplayTriggerGroupsEvaluator()
     restored.onConfig([purchase])
     restored.restoreActivation('s2', persisted)
-    expect(restored.evaluate('s2', null, undefined).shouldRecord).toBe(false)
+    expect(restored.evaluate('s2', null).shouldRecord).toBe(false)
     restored.restoreActivation('s1', persisted)
-    expect(restored.evaluate('s1', null, undefined).shouldRecord).toBe(true)
+    expect(restored.evaluate('s1', null).shouldRecord).toBe(true)
 
     const malformed = new SessionReplayTriggerGroupsEvaluator()
     malformed.onConfig([purchase])
     expect(() => malformed.restoreActivation('s1', { sessionId: 's1' } as any)).not.toThrow()
-    expect(malformed.evaluate('s1', null, undefined).hasPendingGroups).toBe(true)
+    expect(malformed.evaluate('s1', null).hasPendingGroups).toBe(true)
   })
 
   it('clearActivation drops the session activation so the same session stops recording', () => {
     const evaluator = new SessionReplayTriggerGroupsEvaluator()
     evaluator.onConfig([group({ conditions: conditions({ events: [{ name: 'purchase', properties: [] }] }) })])
     expect(evaluator.onEvent('s1', 'purchase', undefined, undefined).newlyActivated).toBe(true)
-    expect(evaluator.evaluate('s1', null, undefined).shouldRecord).toBe(true)
+    expect(evaluator.evaluate('s1', null).shouldRecord).toBe(true)
 
     evaluator.clearActivation()
     expect(evaluator.getActivation()).toBeNull()
     // Same session id, activation gone: pending again instead of recording.
-    const decision = evaluator.evaluate('s1', null, undefined)
+    const decision = evaluator.evaluate('s1', null)
     expect(decision.shouldRecord).toBe(false)
     expect(decision.hasPendingGroups).toBe(true)
 
@@ -955,8 +963,8 @@ describe('SessionReplayTriggerGroupsEvaluator', () => {
     evaluator.onConfig([group({ conditions: conditions({ events: [{ name: 'purchase', properties: [] }] }) })])
     evaluator.onEvent('s2', 'purchase', undefined, undefined)
 
-    expect(evaluator.evaluate('s1', null, undefined).shouldRecord).toBe(false)
-    expect(evaluator.evaluate('s2', null, undefined).shouldRecord).toBe(true)
+    expect(evaluator.evaluate('s1', null).shouldRecord).toBe(false)
+    expect(evaluator.evaluate('s2', null).shouldRecord).toBe(true)
   })
 
   describe('pendingConditions', () => {

@@ -1024,7 +1024,10 @@ export class PostHog extends PostHogCore {
       const hasNativeReplay = !!OptionalReactNativePlugin && (platformOS === 'ios' || platformOS === 'android')
       // A manual startSessionRecording() brings native replay up without the option, so the
       // trigger keys follow the initialized state as well.
-      const replayEnabled = this._isEnableSessionReplay() || this._sessionReplayNativeInitialized
+      const replayEnabled =
+        this._isEnableSessionReplay() ||
+        this._sessionReplayNativeInitialized ||
+        !!this._manualRecordingStartRequest?.pending
       // Native's replay state is authoritative once known; JS only knows whether it asked
       // native to start. Trigger and capture-mode keys stay JS-owned even when native has a map.
       const cached = this._nativeSessionReplayDebugProperties
@@ -2188,13 +2191,17 @@ export class PostHog extends PostHogCore {
     )
   }
 
-  // With replay off, a load still evaluates for a pending start, and for a recording the app started
-  // (or is still starting) under trigger groups, whose minimum duration follows the groups. The cached
-  // config counts too: a recording started under v1 has no armed groups when a v2 config arrives.
+  // With replay off, a load still evaluates for a pending start, for a recording the app started that
+  // the project has since turned off, and for one the app started (or is still starting) under trigger
+  // groups, whose minimum duration follows the groups. The cached config counts too: a recording
+  // started under v1 has no armed groups when a v2 config arrives.
   private _shouldEvaluateSessionReplay(): boolean {
     return (
       this._isEnableSessionReplay() ||
       !!this._manualRecordingStartRequest?.pending ||
+      this._isProjectDisabledAppRecording(
+        this.getPersistedProperty<Omit<PostHogRemoteConfig, 'surveys'>>(PostHogPersistedProperty.RemoteConfig)
+      ) ||
       ((this._sessionReplayStartedByApp || this._manualRecordingStartRequest !== undefined) &&
         (this._sessionReplayTriggerGroups !== null ||
           parseSessionRecordingTriggerGroups(this.getPersistedProperty(PostHogPersistedProperty.SessionReplay)) !==
@@ -2415,6 +2422,18 @@ export class PostHog extends PostHogCore {
       this._scheduleReplayConfigLoadRetry(!wasAwaitingReplayConfig)
       return false
     }
+    // The project switch wins over an explicit start, as in posthog-js. The request waits like one
+    // for a first config, so the config that turns replay back on starts it.
+    if (
+      this._isReplayDisabledForProject(
+        this.getPersistedProperty<Omit<PostHogRemoteConfig, 'surveys'>>(PostHogPersistedProperty.RemoteConfig)
+      )
+    ) {
+      request.pending = true
+      request.awaitReplayConfig = true
+      request.heldByGroups = false
+      return false
+    }
     // An explicit start keeps the v2 trigger group gates. A pending group holds the request, and a
     // matching event or flags load retries it.
     const groupsDecision = await this._evaluateTriggerGroupsForManualStart(request)
@@ -2427,11 +2446,14 @@ export class PostHog extends PostHogCore {
       request.pending = true
       request.heldByGroups = true
       // Native optIn() restarts the recorder by itself.
-      if (this._sessionReplayNativeInitialized && (await this._stopSessionRecording())) {
+      const stopped = this._sessionReplayNativeInitialized ? await this._stopSessionRecording() : undefined
+      if (stopped) {
         this._markRecorderActive(false)
       }
-      // Lowering the minimum while recording would release the held buffer, so only after the stop.
-      await this._syncNativeMinimumDuration(groupsDecision)
+      // Lowering the minimum while recording would release the held buffer, so only after a stop that held.
+      if (stopped !== false) {
+        await this._syncNativeMinimumDuration(groupsDecision)
+      }
       return false
     }
     if (groupsDecision) {
@@ -2508,11 +2530,7 @@ export class PostHog extends PostHogCore {
       )
     )
     this._checkTriggerGroupsScreen(sessionId, explicitStart)
-    const decision = this._triggerGroupsEvaluator.evaluate(
-      sessionId,
-      this.getKnownFeatureFlags(),
-      this.getPersistedProperty(PostHogPersistedProperty.PersonProperties)
-    )
+    const decision = this._triggerGroupsEvaluator.evaluate(sessionId, this.getKnownFeatureFlags())
     this._registerTriggerGroupsDebugProperties(sessionId, decision)
     return decision
   }
@@ -2522,6 +2540,32 @@ export class PostHog extends PostHogCore {
       this.getPersistedProperty(PostHogPersistedProperty.SessionReplay) == null &&
       remoteConfig?.sessionRecording === false
     )
+  }
+
+  private _isProjectDisabledAppRecording(remoteConfig: Omit<PostHogRemoteConfig, 'surveys'> | undefined): boolean {
+    return (
+      this._sessionReplayStartedByApp &&
+      this._sessionReplayNativeInitialized &&
+      this._isReplayDisabledForProject(remoteConfig)
+    )
+  }
+
+  // The project switch also ends a recording the app started, as in posthog-js. A stop that held parks
+  // the start like one made while replay is off for the project, so turning it back on resumes it. A
+  // failed stop leaves the recording the app's, so the next config or flags load retries the stop.
+  private async _stopProjectDisabledAppRecording(): Promise<boolean> {
+    const stopped = await this._stopSessionRecording()
+    // stopSessionRecording() and optOut() during the native stop both clear the app's start.
+    if (stopped && this._sessionReplayStartedByApp) {
+      this._sessionReplayStartedByApp = false
+      this._manualRecordingStartRequest ??= {
+        pending: true,
+        retryCount: 0,
+        resumeCurrent: true,
+        awaitReplayConfig: true,
+      }
+    }
+    return stopped
   }
 
   // A v1 manual start these gates allow joins the automatic recording, so a later gate off pauses it;
@@ -2710,11 +2754,16 @@ export class PostHog extends PostHogCore {
     this._sessionReplayEvalChain = this._sessionReplayEvalChain
       .catch(() => {})
       .then(async () => {
-        await this._stopSessionRecording(true)
+        const stopped = await this._stopSessionRecording(true)
         // With replay off the groups only followed the app's recording, which has ended.
         if (!this._isEnableSessionReplay()) {
           this._sessionReplayTriggerGroups = null
-          await this._syncNativeMinimumDuration(null)
+          // A failed stop may leave native recording: its debug keys stay, and lowering the minimum
+          // would release its buffer.
+          if (stopped || !this._sessionReplayNativeInitialized) {
+            this._unregisterTriggerGroupsDebugProperties()
+            await this._syncNativeMinimumDuration(null)
+          }
         }
       })
     await this._sessionReplayEvalChain
@@ -3774,8 +3823,13 @@ export class PostHog extends PostHogCore {
     // owns flags, and the fatal path only uses native as a durable queue. Native error
     // tracking's autocapture kill-switch does need it, as does replay, so only skip when
     // those two are not why we are here. Remote config isn't skippable: both native SDKs
-    // deprecated that option to a no-op.
-    const pushOnlyInit = (enablePush || enableFatalJsCapture) && !enableSessionReplay && !enableNativeErrorTracking
+    // deprecated that option to a no-op. Replay the app enabled counts even when this setup leaves it
+    // off (a first launch still waiting on the config): native's linked flag needs those flags.
+    const pushOnlyInit =
+      (enablePush || enableFatalJsCapture) &&
+      !enableSessionReplay &&
+      !this._isEnableSessionReplay() &&
+      !enableNativeErrorTracking
 
     const sdkOptions = {
       apiKey: this.projectToken,
@@ -4056,17 +4110,20 @@ export class PostHog extends PostHogCore {
         await this._syncNativeMinimumDuration(null)
         await this._restoreAppRecording()
       } else {
-        if (
+        let stopped: boolean | undefined
+        if (!this.optedOut && this._isProjectDisabledAppRecording(remoteConfig)) {
+          stopped = await this._stopProjectDisabledAppRecording()
+        } else if (
           // Opt-out ends any recording, including one the app started by hand. Opt-in stops the
           // recorder posthog-ios optIn() restarts when it reinstalls its integrations, unless the
           // app has started one since.
           this._sessionReplayNativeInitialized &&
           (this.optedOut || (freshSession && !this._sessionReplayStartedByApp))
         ) {
-          await this._stopSessionRecording(this.optedOut)
+          stopped = await this._stopSessionRecording(this.optedOut)
         }
         // After the stop: lowering the minimum while recording would release the held buffer.
-        if (!appRecordingGroups) {
+        if (!appRecordingGroups && stopped !== false) {
           await this._syncNativeMinimumDuration(null)
         }
       }
@@ -4156,10 +4213,11 @@ export class PostHog extends PostHogCore {
         await this.initializeNativePlugin(options, remoteConfig, !replayConfigUnknown)
       }
       // Also ends a manual recording, which _sessionReplayRecordingActive doesn't track.
-      if (this._sessionReplayNativeInitialized) {
-        await this._stopSessionRecording(true)
+      const stopped = this._sessionReplayNativeInitialized ? await this._stopSessionRecording(true) : undefined
+      // After a stop that held: lowering the minimum while recording would release the held buffer.
+      if (stopped !== false) {
+        await this._syncNativeMinimumDuration(null)
       }
-      await this._syncNativeMinimumDuration(null)
       // Mark the recorder stopped only when opt-in should restart it, so the opt-in evaluation starts it
       // if the gates above pass. Otherwise _sessionReplayRecordingActive is left as it was, so opt-in
       // doesn't restart a recording the app stopped.
@@ -4173,13 +4231,16 @@ export class PostHog extends PostHogCore {
     // Also undoes the restart native optIn() makes when it reinstalls its integrations. Once native
     // confirms the stop, later reloads skip it; a failed stop is retried on the next evaluation.
     if (this._isReplayExplicitlyStopped()) {
+      let stopped: boolean | undefined
       if (this._sessionReplayNativeInitialized && (freshSession || this._sessionReplayRecordingActive !== false)) {
-        const stopped = await this._stopSessionRecording(true)
+        stopped = await this._stopSessionRecording(true)
         this._sessionReplayRecordingActive = !stopped
       } else {
         this._sessionReplayRecordingActive = false
       }
-      await this._syncNativeMinimumDuration(triggerGroupsDecision)
+      if (stopped !== false) {
+        await this._syncNativeMinimumDuration(triggerGroupsDecision)
+      }
       this._sessionReplayStartFailed = false
       if (enableNativeErrorTracking || enablePush || enableFatalJsCapture) {
         await this.initializeNativePlugin(options, remoteConfig, false)
@@ -4223,23 +4284,29 @@ export class PostHog extends PostHogCore {
       const wasActive = this._sessionReplayRecordingActive === true
       this._sessionReplayStartFailed = false
 
-      if (wasActive || (startFailed && this._sessionReplayNativeInitialized)) {
+      let stopped: boolean | undefined
+      if (this._isProjectDisabledAppRecording(remoteConfig)) {
+        stopped = await this._stopProjectDisabledAppRecording()
+        this._sessionReplayRecordingActive = wasActive && !stopped
+      } else if (wasActive || (startFailed && this._sessionReplayNativeInitialized)) {
         // Linked flag turned off — pause so a gated-off user isn't recorded. If the native stop
         // fails, keep whichever flag was set so the next reload retries: marking a refused start
         // active would turn the next flag-on into "Already recording" and never start it.
-        const stopped = await this._stopSessionRecording()
+        stopped = await this._stopSessionRecording()
         this._sessionReplayRecordingActive = wasActive && !stopped
         this._sessionReplayStartFailed = !wasActive && !stopped
       } else {
         // posthog-ios optIn() restarts the recorder, so opt-in ends any recording the app hasn't
         // started since.
         if (freshSession && !this._sessionReplayStartedByApp && this._sessionReplayNativeInitialized) {
-          await this._stopSessionRecording()
+          stopped = await this._stopSessionRecording()
         }
         this._sessionReplayRecordingActive = false
       }
-      // After the stop: lowering the minimum while recording would release the held buffer.
-      await this._syncNativeMinimumDuration(triggerGroupsDecision)
+      // After a stop that held: lowering the minimum while recording would release the held buffer.
+      if (stopped !== false) {
+        await this._syncNativeMinimumDuration(triggerGroupsDecision)
+      }
 
       if (enableNativeErrorTracking || enablePush || enableFatalJsCapture) {
         await this.initializeNativePlugin(options, remoteConfig, false)

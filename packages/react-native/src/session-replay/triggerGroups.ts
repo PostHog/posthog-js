@@ -322,6 +322,9 @@ export class SessionReplayTriggerGroupsEvaluator {
     eventProperties: Record<string, unknown> | undefined,
     personProperties: Record<string, unknown> | undefined
   ): TriggerGroupsEventResult {
+    if (eventName === '$snapshot') {
+      return { anyMatched: false, newlyActivated: false }
+    }
     if (this.rememberScreen(sessionId, eventName, eventProperties)) {
       this.lastScreenEvaluated = true
     }
@@ -466,8 +469,7 @@ export class SessionReplayTriggerGroupsEvaluator {
   // activation to a new session.
   evaluate(
     sessionId: string,
-    flags: Record<string, FeatureFlagValue> | null | undefined,
-    personProperties: Record<string, unknown> | undefined
+    flags: Record<string, FeatureFlagValue> | null | undefined
   ): SessionReplayTriggerGroupsDecision {
     const activatedSession = this.activationSessionId === sessionId
 
