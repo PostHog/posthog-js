@@ -3833,6 +3833,7 @@ export class PostHog extends PostHogCore {
 
     const sdkOptions = {
       apiKey: this.projectToken,
+      projectToken: this.projectToken,
       host: this.host,
       debug: this.isDebug,
       distinctId: this.getDistinctId(),
