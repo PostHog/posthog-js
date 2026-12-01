@@ -1600,6 +1600,14 @@ describe('emails', () => {
       ['headers as a list', { headers: [['X-Entity-Ref-ID', 'order-1234']] }, 'invalid_header', 'headers'],
       ['tags as a string', { tags: 'plan=pro' }, 'invalid_tag', 'tags'],
       ['tags as null', { tags: null }, 'invalid_tag', 'tags'],
+      [
+        'headers as a Fetch Headers object',
+        { headers: new Headers({ 'X-Entity-Ref-ID': 'a' }) },
+        'invalid_header',
+        'headers',
+      ],
+      ['headers as a Map', { headers: new Map([['X-Entity-Ref-ID', 'a']]) }, 'invalid_header', 'headers'],
+      ['tags as a Map', { tags: new Map([['plan', 'pro']]) }, 'invalid_tag', 'tags'],
     ])('refuses %s before sending', async (_name, fields, code, field) => {
       const { data, error } = await sendForm({ ...CODE_SEND, ...fields })
 

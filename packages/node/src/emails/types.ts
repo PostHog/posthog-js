@@ -104,8 +104,9 @@ interface CodeEmailFields {
    *
    * PostHog refuses a header it doesn't take with code `invalid_header`, and the client refuses a
    * value that isn't an object with the same code. A send with `templateId` doesn't take headers,
-   * and the PostHog test sender refuses them with `sandbox_fields_unsupported`. Needs posthog-node
-   * 6.3.0 or later.
+   * and the PostHog test sender refuses them with `sandbox_fields_unsupported`. A PostHog that
+   * doesn't take headers yet refuses them with `field_not_accepted`. Needs posthog-node 6.3.0 or
+   * later.
    */
   headers?: Record<string, string>
   /**
@@ -120,8 +121,8 @@ interface CodeEmailFields {
    *
    * PostHog refuses a tag it doesn't take with code `invalid_tag`, and the client refuses a value
    * that isn't an object with the same code. A send with `templateId` doesn't take tags, and the
-   * PostHog test sender refuses them with `sandbox_fields_unsupported`. Needs posthog-node 6.3.0
-   * or later.
+   * PostHog test sender refuses them with `sandbox_fields_unsupported`. A PostHog that doesn't take
+   * tags yet refuses them with `field_not_accepted`. Needs posthog-node 6.3.0 or later.
    */
   tags?: Record<string, string>
 }

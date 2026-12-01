@@ -2,6 +2,7 @@ import {
   type Logger,
   type PostHogFetchOptions,
   type PostHogFetchResponse,
+  isPlainObject,
   parseRetryAfterMs,
   removeTrailingSlash,
   safeJsonStringify,
@@ -642,7 +643,7 @@ function codeFormFields(send: UncheckedSend): Record<string, unknown> {
 
 // PostHog owns the names, values and limits, so the client only checks the shape.
 function unlessEmptyObject(field: string, value: unknown, code: string): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (!isPlainObject(value)) {
     throw invalid(code, `${field} must be an object of names to string values.`, field)
   }
   return Object.keys(value).length === 0 ? {} : { [field]: value }
