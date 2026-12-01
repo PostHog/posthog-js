@@ -19,6 +19,10 @@ export const CAPTURE_AI_DEFAULT_TIMEOUT_MS = 60_000
 const CAPTURE_AI_MAX_QUEUE_BYTES = 50 * 1024 * 1024
 const CAPTURE_AI_BATCH_BYTE_TARGET = 5 * 1024 * 1024
 const MAX_RESEND_WAIT_MS = 30_000
+// How many times reading an event's file may fail before the event is dropped.
+const MAX_FILE_READ_ATTEMPTS = 3
+// What _readFile returns when reading the file threw, so the event stays queued to be read again.
+const READ_FAILED = Symbol('read failed')
 
 export interface CaptureAiLaneSettings {
   flushAt: number
@@ -81,6 +85,8 @@ export class CaptureAiLane {
   private _fileOps: Promise<void> = Promise.resolve()
   // JSON for a file whose write hasn't started; deleting the file first drops it, so an evicted event's JSON isn't kept.
   private _unwritten = new Map<string, string>()
+  // How many times reading each event's file has failed.
+  private _failedReads = new WeakMap<QueuedAiEvent, number>()
 
   constructor(
     private readonly _files: CaptureAiEventFiles | undefined,
@@ -239,12 +245,16 @@ export class CaptureAiLane {
       if (queued.length === 0) {
         return
       }
-      const batch = await this._readBatch(queued)
+      const { batch, readFailed } = await this._readBatch(queued)
       if (this._stopped) {
         return
       }
       remaining -= queued.length - batch.size
       if (batch.size === 0) {
+        if (readFailed) {
+          this._scheduleResend(undefined)
+          return
+        }
         await this.waitForPersist()
         continue
       }
@@ -320,17 +330,32 @@ export class CaptureAiLane {
     return batch
   }
 
-  /** The batch's events as sent, each with its queued event; events whose file can't be read are dropped from the queue. */
-  private async _readBatch(queued: QueuedAiEvent[]): Promise<Map<SerializedV1Event, QueuedAiEvent>> {
+  /**
+   * The batch's events as sent, each with its queued event. Events whose file is missing or cut off are dropped from
+   * the queue. An event whose read threw moves to the back of the queue to be read again, and is dropped once
+   * reading it has failed `MAX_FILE_READ_ATTEMPTS` times; `readFailed` is true when any read threw.
+   */
+  private async _readBatch(
+    queued: QueuedAiEvent[]
+  ): Promise<{ batch: Map<SerializedV1Event, QueuedAiEvent>; readFailed: boolean }> {
     const jsons = await Promise.all(queued.map((item) => item.json ?? this._readFile(item)))
-    if (this._stopped) {
-      return new Map()
-    }
     const batch = new Map<SerializedV1Event, QueuedAiEvent>()
+    if (this._stopped) {
+      return { batch, readFailed: false }
+    }
     const unreadable = new Set<QueuedAiEvent>()
+    const retried: QueuedAiEvent[] = []
     queued.forEach((item, i) => {
       const json = jsons[i]
-      if (json === undefined) {
+      if (json === READ_FAILED) {
+        const failures = (this._failedReads.get(item) ?? 0) + 1
+        if (failures >= MAX_FILE_READ_ATTEMPTS) {
+          unreadable.add(item)
+        } else {
+          this._failedReads.set(item, failures)
+          retried.push(item)
+        }
+      } else if (json === undefined) {
         unreadable.add(item)
       } else {
         batch.set({ uuid: item.uuid, json, bytes: item.bytes, propertiesBytes: item.propertiesBytes }, item)
@@ -338,9 +363,13 @@ export class CaptureAiLane {
     })
     if (unreadable.size > 0) {
       this._logger.warn(`Dropping ${unreadable.size} stored AI event(s) that could not be read back.`)
-      this._setQueue(this._events.filter((item) => !unreadable.has(item)))
     }
-    return batch
+    if (unreadable.size > 0 || retried.length > 0) {
+      const moved = new Set(retried)
+      // In memory only: after a relaunch the folder's order puts them back where they were captured.
+      this._setQueue([...this._events.filter((item) => !unreadable.has(item) && !moved.has(item)), ...retried])
+    }
+    return { batch, readFailed: retried.length > 0 }
   }
 
   private _scheduleFlush(): void {
@@ -393,16 +422,29 @@ export class CaptureAiLane {
 
   private async _load(): Promise<void> {
     const restored: QueuedAiEvent[] = []
+    const tooLarge: CaptureDroppedEvent[] = []
     try {
       if (this._files) {
         for (const file of (await this._listFiles()).sort()) {
           const [, bytes, propertiesBytes, uuid] = FILE_NAME.exec(file)!
+          // An earlier launch can have queued it under a higher `captureAiMaxEventBytes`.
+          if (Number(bytes) > this._settings.maxEventBytes) {
+            tooLarge.push({ uuid, details: 'event too large' })
+            this._removeFile(file)
+            continue
+          }
           const item: QueuedAiEvent = { uuid, bytes: Number(bytes), propertiesBytes: Number(propertiesBytes) }
           this._fileNames.set(item, file)
           restored.push(item)
         }
       }
     } finally {
+      if (tooLarge.length > 0) {
+        this._logger.warn(
+          `Dropping ${tooLarge.length} stored AI event(s) over the ${this._settings.maxEventBytes}-byte limit.`
+        )
+        this._onLocalDrops(tooLarge)
+      }
       this._loaded = true
       // Events captured while stored events loaded go after the earlier launch's, and get their files now.
       if (!this._stopped && (restored.length > 0 || this._events.length > 0)) {
@@ -415,17 +457,18 @@ export class CaptureAiLane {
     }
   }
 
-  /** The event's JSON from its file, or undefined when the file is missing or was cut off mid-write. */
-  private async _readFile(item: QueuedAiEvent): Promise<string | undefined> {
+  /** The event's JSON from its file, undefined when the file is missing or was cut off mid-write, or READ_FAILED. */
+  private async _readFile(item: QueuedAiEvent): Promise<string | undefined | typeof READ_FAILED> {
     const file = this._fileNames.get(item)
     if (!this._files || file === undefined) {
       return undefined
     }
-    let json: string | null = null
+    let json: string | null
     try {
       json = await this._files.storage.getItem(file + this._files.suffix)
     } catch (e) {
       this._logger.error('Reading a stored AI event failed:', e)
+      return READ_FAILED
     }
     // A file cut off mid-write is shorter than the size its name records.
     return typeof json === 'string' && utf8Length(json) === item.bytes ? json : undefined

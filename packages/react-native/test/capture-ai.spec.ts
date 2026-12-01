@@ -601,6 +601,82 @@ describe('React Native captureAi', () => {
     expect(storedFiles()).toEqual([])
   })
 
+  const queueStoredAiEvents = async (count: number): Promise<void> => {
+    respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
+    const earlier = await newPostHog({ flushAt: 10 })
+    for (let index = 0; index < count; index++) {
+      earlier.captureAi('$ai_generation', { index, blob: 'x'.repeat(index * 1000) })
+    }
+    await earlier.flush()
+    await earlier.shutdown()
+    posthog = undefined
+    respond = () => ({ status: 200, body: { results: {} } })
+    requests = []
+  }
+
+  it('keeps a stored AI event whose file fails to read, and sends it once a read succeeds', async () => {
+    await queueStoredAiEvents(1)
+    const [file] = storedFiles()
+    expoFiles.failingReads.add(file)
+    const next = await newPostHog()
+    vi.spyOn((next as any)._logger, 'error').mockImplementation(() => {})
+
+    await next.flush()
+    expect(sent(AI_PATH)).toEqual([])
+    expect(storedFiles()).toEqual([file])
+
+    expoFiles.failingReads.clear()
+    ;(next as any)._aiLane._resendAt = 0
+    await next.flush()
+    expect(sent(AI_PATH)).toEqual([['$ai_generation']])
+    expect(storedFiles()).toEqual([])
+  })
+
+  it('drops a stored AI event once reading its file has failed three times', async () => {
+    await queueStoredAiEvents(1)
+    const [file] = storedFiles()
+    expoFiles.failingReads.add(file)
+    const next = await newPostHog()
+    vi.spyOn((next as any)._logger, 'error').mockImplementation(() => {})
+    vi.spyOn((next as any)._logger, 'warn').mockImplementation(() => {})
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      ;(next as any)._aiLane._resendAt = 0
+      await next.flush()
+    }
+    await (next as any)._aiLane.waitForPersist()
+
+    expect(sent(AI_PATH)).toEqual([])
+    expect(storedFiles()).toEqual([])
+  })
+
+  it('drops and reports stored AI events over a captureAiMaxEventBytes lowered since they were queued', async () => {
+    await queueStoredAiEvents(3)
+    const [small, , large] = storedFiles()
+    const client = new PostHog('test-token', {
+      flushInterval: 0,
+      preloadFeatureFlags: false,
+      captureAppLifecycleEvents: false,
+      captureAiCompression: 'none',
+      disableCompression: true,
+      captureAiMaxEventBytes: 1500,
+    })
+    posthog = client
+    vi.spyOn((client as any)._logger, 'warn').mockImplementation(() => {})
+    const errors: any[] = []
+    client.on('error', (error) => errors.push(error))
+    await client.ready()
+    await client.flush()
+
+    expect(requests.flatMap((request) => request.body.batch.map((event) => event.properties?.index))).toEqual([0])
+    expect(errors.flatMap((error) => error.drops ?? [])).toEqual([
+      { uuid: expect.any(String), details: 'event too large' },
+      { uuid: expect.any(String), details: 'event too large' },
+    ])
+    expect(storedFiles()).not.toContain(large)
+    expect(storedFiles()).not.toContain(small)
+  })
+
   it('sends no AI events once shutdown() times out while stored events are being read', async () => {
     respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
     const earlier = await newPostHog({ flushAt: 10 })

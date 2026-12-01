@@ -246,6 +246,22 @@ const readWhole = (ops: WholeFileOps, queue: StoreQueue, name: string): Promise<
     return temp
   })
 
+/** The file's content, or null when it is missing; a file that is there but can't be read makes it throw. */
+const readOrMissing = async (read: () => Promise<string>, exists: () => boolean | Promise<boolean>) => {
+  try {
+    return await read()
+  } catch (e) {
+    if (
+      await Promise.resolve()
+        .then(exists)
+        .catch(() => false)
+    ) {
+      throw e
+    }
+    return null
+  }
+}
+
 const writeWhole = (ops: WholeFileOps, queue: StoreQueue, name: string, value: string): Promise<void> =>
   queue(name, async () => {
     await ops.write(name + TEMP_SUFFIX, value)
@@ -281,7 +297,13 @@ const buildLegacyStorage = (
   const queue = storeQueueFor(directory, subdirectory)
   return {
     async getItem(key: string) {
-      return replaceWhole ? readWhole(ops, queue, key) : ops.read(key)
+      if (replaceWhole) {
+        return readWhole(ops, queue, key)
+      }
+      return readOrMissing(
+        () => filesystem.readAsStringAsync(at(key)),
+        async () => (await filesystem.getInfoAsync(at(key))).exists === true
+      )
     },
 
     async setItem(key: string, value: string) {
@@ -380,7 +402,14 @@ const buildExpoFileStorage = (
         const queue = storeQueueFor(directory, subdirectory)
         return {
           async getItem(key: string) {
-            return replaceWhole ? readWhole(ops, queue, key) : ops.read(key)
+            if (replaceWhole) {
+              return readWhole(ops, queue, key)
+            }
+            const file = new filesystem.File(directoryPath, key)
+            return readOrMissing(
+              () => file.text(),
+              () => file.exists === true
+            )
           },
 
           async setItem(key: string, value: string) {
