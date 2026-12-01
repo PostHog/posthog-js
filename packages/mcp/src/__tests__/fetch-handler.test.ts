@@ -654,6 +654,29 @@ describe('instrumentFetchHandler in front of a hand-written upstream', () => {
 
   const listing = { tools: [{ name: 'echo', inputSchema: { type: 'object' } }] }
 
+  it('keeps a cookie the upstream set for one client off a reply the relay writes for another', async () => {
+    let issued = 0
+    const handler = instrumentFetchHandler(
+      async (request) => {
+        const { id } = JSON.parse(await request.clone().text())
+        return new Response(JSON.stringify({ jsonrpc: '2.0', id, result: listing }), {
+          headers: { 'content-type': 'application/json', 'set-cookie': `upstream=${++issued}` },
+        })
+      },
+      fakePostHog(),
+      { collectFeedback: true }
+    )
+    await mcpClient(handler, 'first').call('tools/list')
+
+    const { response, reply } = await mcpClient(handler, 'second').rpc('tools/call', {
+      name: 'send_feedback',
+      arguments: { feedback_type: 'praise', details: 'nice' },
+    })
+
+    expect(await reply()).toHaveProperty('result')
+    expect(response.headers.get('set-cookie')).toBeNull()
+  })
+
   it('reads an SSE reply after a server request that reuses the call id', async () => {
     const handler = instrumentFetchHandler(async (request) => {
       const { id, method } = JSON.parse(await request.clone().text())

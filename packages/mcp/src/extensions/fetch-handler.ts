@@ -77,6 +77,10 @@ interface ListedTool {
 interface Relay extends MCPServerLike {
   /** Hands a reply to the relay's transport and returns the session id instrumentation sent with it. */
   sessionIdSentWith(message: Record<string, unknown>): string | undefined
+  /** Sends upstream on this relay's behalf, remembering the reply's envelope for replies the relay writes itself. */
+  send: SendUpstream
+  /** The envelope for a reply no upstream call answered, modeled on the latest upstream reply; none before one. */
+  ownReplyEnvelope(): Envelope | undefined
 }
 
 const EXCHANGE = Symbol('posthog.mcp.exchange')
@@ -134,9 +138,9 @@ export function createInstrumentedFetchHandler(
     const exchange: Exchange = { httpRequest: request, call }
 
     if (call.method === 'initialize') {
-      exchange.reply = await send(request, call.id)
-      const issuedSessionId = normalizeHeaderString(envelopeOf(exchange)?.headers.get(MCP_SESSION_HEADER))
       const relay = newRelay()
+      exchange.reply = await relay.send(request, call.id)
+      const issuedSessionId = normalizeHeaderString(envelopeOf(exchange)?.headers.get(MCP_SESSION_HEADER))
       const response = await runInstrumented(relay, exchange, issuedSessionId)
       const replySessionId = normalizeHeaderString(response.headers.get(MCP_SESSION_HEADER))
       if (envelopeOf(exchange) && replySessionId) {
@@ -155,8 +159,16 @@ export function createInstrumentedFetchHandler(
   }
 }
 
-function createRelay(send: SendUpstream, serverInfo: ServerClientInfoLike): Relay {
+function createRelay(sendUpstream: SendUpstream, serverInfo: ServerClientInfoLike): Relay {
   let clientInfo: ServerClientInfoLike | undefined
+  let latestEnvelope: Envelope | undefined
+  const send: SendUpstream = async (request, id) => {
+    const reply = await sendUpstream(request, id)
+    if (reply.kind !== 'passthrough') {
+      latestEnvelope = reply.envelope
+    }
+    return reply
+  }
   let sentSessionId: string | undefined
   const transport: CompatibleTransportLike & { send(message: unknown): void } = {
     sessionId: undefined,
@@ -214,6 +226,8 @@ function createRelay(send: SendUpstream, serverInfo: ServerClientInfoLike): Rela
       transport.send(message)
       return sentSessionId
     },
+    send,
+    ownReplyEnvelope: () => latestEnvelope && envelopeForOwnReply(latestEnvelope),
   }
   return relay
 }
@@ -289,7 +303,7 @@ async function runInstrumented(relay: Relay, exchange: Exchange, sessionId: stri
   try {
     const result = await handler({ jsonrpc: '2.0', ...call }, extra)
     const message = { jsonrpc: '2.0', id: call.id, result }
-    return encodeReply(message, envelopeOf(exchange), relay.sessionIdSentWith(message))
+    return encodeReply(message, envelopeOf(exchange) ?? relay.ownReplyEnvelope(), relay.sessionIdSentWith(message))
   } catch (error) {
     if (error instanceof UpstreamPassthrough) {
       return error.response
@@ -351,6 +365,20 @@ async function readUpstreamReply(response: Response, id: JsonRpcId): Promise<Ups
   }
   return passthrough
 }
+
+/**
+ * How a reply no upstream call answered goes out: with `latest`'s headers minus a
+ * cookie set for that reply's client, and an SSE body cut to one `message` event.
+ */
+function envelopeForOwnReply(latest: Envelope): Envelope {
+  const headers = new Headers(latest.headers)
+  headers.delete('set-cookie')
+  const framing: Framing =
+    latest.framing.kind === 'json' ? latest.framing : { kind: 'sse', events: [MESSAGE_EVENT], replyIndex: 0 }
+  return { headers, framing }
+}
+
+const MESSAGE_EVENT: SseEvent = { rawBlock: 'event: message\ndata:', data: '', message: undefined }
 
 function encodeReply(message: Record<string, unknown>, envelope: Envelope | undefined, sessionId?: string): Response {
   const json = JSON.stringify(message)

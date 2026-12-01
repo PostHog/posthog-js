@@ -46,7 +46,49 @@ async function sdkHandler(mode: Mode, json: boolean, options?: MCPAnalyticsOptio
   return async (request) => (await connect()).handleRequest(request)
 }
 
-async function traffic(handler: FetchHandler): Promise<void> {
+interface ClientVisibleReply {
+  status: number
+  headerNames: string[]
+  hasSessionHeader: boolean
+  body: unknown
+}
+
+const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
+
+/** JSON with keys sorted and random ids masked, so two encodings of one message compare equal. */
+function comparableJson(text: string): unknown {
+  const sorted = JSON.stringify(JSON.parse(text), (_key, value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value
+  )
+  return JSON.parse(sorted.replace(UUID, 'UUID'))
+}
+
+/** A JSON body as one message; an SSE body as its events, each a list of fields with `data` parsed. */
+function comparableBody(contentType: string, body: string): unknown {
+  if (!body) {
+    return body
+  }
+  if (!contentType.includes('text/event-stream')) {
+    return comparableJson(body)
+  }
+  return body
+    .split('\n\n')
+    .filter(Boolean)
+    .map((event) => event.split('\n').map((line) => (line.startsWith('data:') ? comparableJson(line.slice(5)) : line)))
+}
+
+async function clientVisible(response: Response): Promise<ClientVisibleReply> {
+  return {
+    status: response.status,
+    headerNames: [...response.headers.keys()].filter((name) => name !== 'mcp-session-id').sort(),
+    hasSessionHeader: response.headers.has('mcp-session-id'),
+    body: comparableBody(response.headers.get('content-type') ?? '', await response.text()),
+  }
+}
+
+async function traffic(handler: FetchHandler): Promise<ClientVisibleReply[]> {
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     accept: 'application/json, text/event-stream',
@@ -55,6 +97,7 @@ async function traffic(handler: FetchHandler): Promise<void> {
     'user-agent': 'parity-agent/1.0',
   }
   let id = 1
+  const replies: ClientVisibleReply[] = []
   const send = async (message: Record<string, unknown>): Promise<Response> => {
     const response = await handler(
       new Request('http://localhost/mcp', {
@@ -63,7 +106,7 @@ async function traffic(handler: FetchHandler): Promise<void> {
         body: JSON.stringify({ jsonrpc: '2.0', ...message }),
       })
     )
-    await response.text()
+    replies.push(await clientVisible(response.clone()))
     return response
   }
   const call = (method: string, params?: Record<string, unknown>): Promise<Response> =>
@@ -95,6 +138,7 @@ async function traffic(handler: FetchHandler): Promise<void> {
   await call('resources/templates/list')
   await call('resources/read', { uri: 'memo://greeting' })
   await call('resources/read', { uri: 'memo://missing' })
+  return replies
 }
 
 const VOLATILE = new Set(['$mcp_duration_ms', '$mcp_latency_ms', '$mcp_event_id', '$mcp_tool_call_id'])
@@ -155,7 +199,7 @@ const TRANSPORTS: Array<[Mode, boolean]> = [
   ['stateless', false],
 ]
 
-describe('instrumentFetchHandler around an SDK server captures what instrument() captures', () => {
+describe('instrumentFetchHandler around an SDK server answers and captures what instrument() does', () => {
   let capture: EventCapture
 
   beforeEach(async () => {
@@ -169,13 +213,14 @@ describe('instrumentFetchHandler around an SDK server captures what instrument()
 
   describe.each(TRANSPORTS)('%s, JSON replies %s', (mode, json) => {
     it.each(OPTION_SETS)('with %s', async (_name, options) => {
-      await traffic(await sdkHandler(mode, json, options))
-      const expected = normalize(capture)
+      const expectedReplies = await traffic(await sdkHandler(mode, json, options))
+      const expectedEvents = normalize(capture)
       capture.clear()
 
-      await traffic(instrumentFetchHandler(await sdkHandler(mode, json), fakePostHog(), options))
+      const replies = await traffic(instrumentFetchHandler(await sdkHandler(mode, json), fakePostHog(), options))
 
-      expect(normalize(capture)).toEqual(expected)
+      expect(replies).toEqual(expectedReplies)
+      expect(normalize(capture)).toEqual(expectedEvents)
     })
   })
 })
