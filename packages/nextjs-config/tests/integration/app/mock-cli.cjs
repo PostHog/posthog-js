@@ -8,6 +8,12 @@ const args = process.argv.slice(2)
 const log = (entry) => fs.appendFileSync(process.env.FIXTURE_CLI_LOG, JSON.stringify(entry) + '\n')
 
 async function main() {
+  // The plugins ask a configured CLI for its version to tell posthog-cli from hog, outside the env they build for hog.
+  if (args[0] === '--version') {
+    console.log('hog 1.0.0')
+    return
+  }
+
   // The plugins pin hog's text output through the environment, so `release` prints only the id.
   assert.equal(process.env.HOG_OUTPUT, 'text')
   if (args[0] === 'error-tracking' && args[1] === 'release') {
