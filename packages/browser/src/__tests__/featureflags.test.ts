@@ -1069,6 +1069,15 @@ describe('minimal $feature_flag_called events', () => {
                 // session-level attribution props survive minimization so a flag-called
                 // event firing first doesn't null out the session's UTM/channel
                 '$referring_domain',
+                // session-level device context survives minimization so a flag-called
+                // event firing first doesn't blank the session's initial browser/OS/device
+                '$browser',
+                '$browser_version',
+                '$os',
+                '$os_version',
+                '$device_type',
+                '$viewport_width',
+                '$viewport_height',
                 '$session_id',
                 '$window_id',
                 '$lib',
@@ -1123,6 +1132,32 @@ describe('minimal $feature_flag_called events', () => {
         expect(event.properties).not.toHaveProperty('unrelated_superproperty')
     })
 
+    it('keeps the device and browser properties the sessions table reads from the first event of a session', async () => {
+        const { posthog, events } = await createInstanceWithCapturedEvents()
+        posthog.featureFlags.receivedFeatureFlags(
+            gatedFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false })
+        )
+
+        posthog.capture('full event')
+        expect(posthog.getFeatureFlag('test-flag')).toBe(true)
+
+        const fullEvent = events.find((e) => e.event === 'full event')
+        const flagCalled = findFlagCalledEvent(events)
+        expect(flagCalled.properties).not.toHaveProperty('$screen_width')
+        for (const key of [
+            '$browser',
+            '$browser_version',
+            '$os',
+            '$os_version',
+            '$device_type',
+            '$viewport_width',
+            '$viewport_height',
+        ]) {
+            expect(fullEvent.properties[key]).toBeTruthy()
+            expect(flagCalled.properties[key]).toEqual(fullEvent.properties[key])
+        }
+    })
+
     it('strips the timestamp-override props when captured with an explicit timestamp', async () => {
         const { posthog, events } = await createInstanceWithCapturedEvents()
         posthog.featureFlags.receivedFeatureFlags(
@@ -1151,6 +1186,13 @@ describe('minimal $feature_flag_called events', () => {
                 '$current_url',
                 '$pathname',
                 '$referring_domain',
+                '$browser',
+                '$browser_version',
+                '$os',
+                '$os_version',
+                '$device_type',
+                '$viewport_width',
+                '$viewport_height',
                 '$session_id',
                 '$window_id',
                 '$lib',
@@ -1247,6 +1289,6 @@ describe('minimal $feature_flag_called events', () => {
         expect(event.properties).not.toHaveProperty('$feature/test-flag')
         expect(event.properties).not.toHaveProperty('$active_feature_flags')
         expect(event.properties).not.toHaveProperty('$used_bootstrap_value')
-        expect(event.properties).not.toHaveProperty('$browser')
+        expect(event.properties).not.toHaveProperty('$raw_user_agent')
     })
 })

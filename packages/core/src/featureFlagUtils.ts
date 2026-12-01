@@ -263,6 +263,18 @@ export const MINIMAL_FLAG_CALLED_EVENT_PROPERTIES: readonly string[] = [
   // prefix). This list is kept in sync with the browser SDK's canonical `CAMPAIGN_PARAMS`
   // by an exhaustive browser regression test. Entries are inert on SDKs that never set them.
   ...MINIMAL_FLAG_CALLED_EVENT_CAMPAIGN_PROPERTIES,
+  // Session-level device context. The server session table takes a session's initial
+  // browser, OS, device type and viewport from the first event in the session. It stores
+  // a missing value as an empty string, so a minimal event without these keys blanks them.
+  '$browser',
+  '$browser_version',
+  '$os',
+  // Ingestion copies `$os_name` into `$os` for SDKs that report only `$os_name`, such as React Native.
+  '$os_name',
+  '$os_version',
+  '$device_type',
+  '$viewport_width',
+  '$viewport_height',
   // Linkage / SDK identity
   '$session_id',
   '$window_id',
