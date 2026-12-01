@@ -12,6 +12,7 @@ import {
 } from './constants'
 import {
     isArray,
+    isBoolean,
     isNumber,
     isNullish,
     isEmptyObject,
@@ -108,10 +109,13 @@ export class Heatmaps implements Extension {
     private _flushHandler: (() => void) | undefined
     private _onVisibilityChange_handler: (() => void) | undefined
     private _urlAllowlist: string[] | null = null
+    private _remoteConfigLoaded: boolean
 
     constructor(instance: PostHog) {
         this.instance = instance
-        this._enabledServerSide = !!this.instance.persistence?.props[HEATMAPS_ENABLED_SERVER_SIDE]
+        const persistedEnabledServerSide = this.instance.persistence?.props[HEATMAPS_ENABLED_SERVER_SIDE]
+        this._enabledServerSide = !!persistedEnabledServerSide
+        this._remoteConfigLoaded = isBoolean(persistedEnabledServerSide)
         this._urlAllowlist = sanitizeAllowlist(this.instance.persistence?.props[HEATMAPS_CAPTURE_URL_ALLOWLIST])
         this.rageclicks = new RageClick(instance.config.rageclick)
     }
@@ -160,6 +164,8 @@ export class Heatmaps implements Extension {
     }
 
     public onRemoteConfig(response: RemoteConfig) {
+        this._remoteConfigLoaded = true
+
         if (!('heatmaps' in response)) {
             return
         }
@@ -240,7 +246,7 @@ export class Heatmaps implements Extension {
         }
 
         this._flushInterval = shouldPoll(document)
-            ? setInterval(this._flush.bind(this), this.flushIntervalMilliseconds)
+            ? setInterval(this._onFlushInterval.bind(this), this.flushIntervalMilliseconds)
             : null
     }
 
@@ -367,6 +373,12 @@ export class Heatmaps implements Extension {
         }
 
         this._buffer[url].push(properties)
+    }
+
+    private _onFlushInterval(): void {
+        if (this._remoteConfigLoaded || this.instance._shouldDisableFlags()) {
+            this._flush()
+        }
     }
 
     private _flush(): void {

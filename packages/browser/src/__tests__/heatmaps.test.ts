@@ -551,6 +551,66 @@ describe('heatmaps', () => {
 
             expect(Object.keys(lastHeatmapData())).toEqual([expectedKey])
         })
+
+        describe('before remote config has loaded on a first visit', () => {
+            let heatmaps: Heatmaps
+
+            const heatmapEventUrlKeys = () =>
+                beforeSendMock.mock.calls
+                    .filter(([event]) => event.event === '$$heatmap')
+                    .map(([event]) => Object.keys(event.properties.$heatmap_data))
+
+            beforeEach(() => {
+                posthog.persistence!.unregister(HEATMAPS_ENABLED_SERVER_SIDE)
+                posthog.persistence!.unregister(HEATMAPS_CAPTURE_URL_ALLOWLIST)
+                heatmaps = new Heatmaps(posthog)
+                heatmaps.startIfEnabled()
+                setHref('https://example.com/blog')
+                heatmaps['_onClick'](createMockMouseEvent())
+            })
+
+            afterEach(() => {
+                posthog.config.capture_heatmaps = false
+                heatmaps.startIfEnabled()
+            })
+
+            it('holds buffered data instead of flushing on the interval', () => {
+                flush()
+
+                expect(heatmapEventUrlKeys()).toEqual([])
+            })
+
+            it('drops disallowed urls and resumes flushing once an allowlist arrives', () => {
+                setHref('https://example.com/pricing')
+                heatmaps['_onClick'](createMockMouseEvent())
+                flush()
+
+                heatmaps.onRemoteConfig(enforcedAllowlist(['https://example.com/pricing']))
+                flush()
+
+                expect(heatmapEventUrlKeys()).toEqual([['http://replaced/pricing']])
+            })
+
+            it('resumes flushing when remote config fails to load', () => {
+                heatmaps.onRemoteConfig({} as FlagsResponse)
+                flush()
+
+                expect(heatmapEventUrlKeys()).toEqual([['http://replaced/blog']])
+            })
+
+            it('flushes on page unload', () => {
+                window.dispatchEvent(new Event('beforeunload'))
+
+                expect(heatmapEventUrlKeys()).toEqual([['http://replaced/blog']])
+            })
+
+            it('flushes on the interval when remote config is disabled', () => {
+                posthog.config.advanced_disable_flags = true
+                flush()
+
+                expect(heatmapEventUrlKeys()).toEqual([['http://replaced/blog']])
+            })
+        })
     })
 
     describe.each([
