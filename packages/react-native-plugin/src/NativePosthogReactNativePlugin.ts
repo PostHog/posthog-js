@@ -17,6 +17,8 @@ export interface Spec extends TurboModule {
   captureFatalException(distinctId: string, timestamp: string, properties: UnsafeObject): Promise<void>
   markFatalExceptionHandled(message: string): Promise<void>
   getSessionReplayDebugProperties(): Promise<UnsafeObject>
+  // `{ minimumDurationMs: number | null }`: a bare nullable number crashes the old Android bridge on null.
+  setSessionReplayMinimumDuration(options: UnsafeObject): Promise<void>
   setAppLanguage(language: string | null): Promise<void>
   gzip(payload: string): Promise<string | null>
   registerPushNotificationToken(deviceToken: string, appId: string | null): Promise<void>

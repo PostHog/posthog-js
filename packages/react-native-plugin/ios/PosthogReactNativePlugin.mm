@@ -19,6 +19,10 @@ RCT_EXTERN_METHOD(isEnabled:(RCTPromiseResolveBlock)resolve
 RCT_EXTERN_METHOD(getSessionReplayDebugProperties:(RCTPromiseResolveBlock)resolve
                  reject:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(setSessionReplayMinimumDuration:(NSDictionary)options
+                 resolve:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(endSession:(RCTPromiseResolveBlock)resolve
                  reject:(RCTPromiseRejectBlock)reject)
 

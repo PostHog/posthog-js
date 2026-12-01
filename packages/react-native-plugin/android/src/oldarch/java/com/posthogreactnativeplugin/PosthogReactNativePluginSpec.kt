@@ -65,6 +65,11 @@ abstract class PosthogReactNativePluginSpec(
 
   abstract fun getSessionReplayDebugProperties(promise: Promise)
 
+  abstract fun setSessionReplayMinimumDuration(
+    options: ReadableMap,
+    promise: Promise,
+  )
+
   abstract fun setAppLanguage(
     language: String?,
     promise: Promise,

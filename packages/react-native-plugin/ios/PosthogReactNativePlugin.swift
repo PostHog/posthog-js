@@ -580,6 +580,17 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         #endif
     }
 
+    @objc(setSessionReplayMinimumDuration:resolve:reject:)
+    func setSessionReplayMinimumDuration(
+        options: NSDictionary, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
+    ) {
+        #if os(iOS)
+            PostHogSDK.shared.setSessionReplayMinimumDuration((options["minimumDurationMs"] as? NSNumber)?.intValue)
+        #endif
+        // JS sends one after every setup, including on macOS where replay is unsupported, so no log here.
+        resolve(nil)
+    }
+
     @objc(endSession:reject:)
     func endSession(resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock) {
         PostHogSDK.shared.endSession()

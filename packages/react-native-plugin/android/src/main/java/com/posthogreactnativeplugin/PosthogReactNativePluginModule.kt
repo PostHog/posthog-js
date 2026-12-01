@@ -20,6 +20,7 @@ import com.posthog.PostHogConfig
 import com.posthog.PostHogEvent
 import com.posthog.android.PostHogAndroid
 import com.posthog.android.PostHogAndroidConfig
+import com.posthog.android.replay.PostHogInternalReplayApi
 import com.posthog.android.replay.PostHogReplayIntegration
 import com.posthog.android.replay.PostHogScreenshotColorMode
 import com.posthog.android.replay.PostHogSessionReplayConfig
@@ -267,6 +268,26 @@ class PosthogReactNativePluginModule(
     } catch (e: Throwable) {
       logError("getSessionReplayDebugProperties", e)
       promise.resolve(Arguments.createMap())
+    }
+  }
+
+  @OptIn(PostHogInternalReplayApi::class)
+  @ReactMethod
+  override fun setSessionReplayMinimumDuration(
+    options: ReadableMap,
+    promise: Promise,
+  ) {
+    try {
+      val integration =
+        PostHog.getConfig<PostHogAndroidConfig>()
+          ?.integrations
+          ?.filterIsInstance<PostHogReplayIntegration>()
+          ?.firstOrNull()
+      applySessionReplayMinimumDuration(minimumDurationFromOptions(options), integration?.let { it::setSessionReplayMinimumDuration })
+    } catch (e: Throwable) {
+      logError("setSessionReplayMinimumDuration", e)
+    } finally {
+      promise.resolve(null)
     }
   }
 
@@ -912,6 +933,17 @@ private fun getDoubleOrNull(
   map: ReadableMap?,
   key: String,
 ): Double? = runCatching { if (hasKey(map, key)) map?.getDouble(key) else null }.getOrNull()
+
+// Wrapped in a map because a bare nullable number arg crashes the old bridge's Double unboxing on a JS null.
+internal fun minimumDurationFromOptions(options: ReadableMap?): Double? = getDoubleOrNull(options, "minimumDurationMs")
+
+// JS numbers cross the bridge as doubles; null clears the override. With no replay integration there is nothing to set.
+internal fun applySessionReplayMinimumDuration(
+  minimumDurationMs: Double?,
+  setMinimumDuration: ((Long?) -> Unit)?,
+) {
+  setMinimumDuration?.invoke(minimumDurationMs?.toLong())
+}
 
 internal fun PostHogAndroidConfig.applyBeforeSend(fatalExceptionMarker: Boolean) {
   // React Native rethrows fatal JS errors natively as JavascriptException.

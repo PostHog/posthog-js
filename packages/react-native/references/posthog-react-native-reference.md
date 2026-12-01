@@ -1574,6 +1574,9 @@ Note: The event queue (`PostHogPersistedProperty.Queue`) and logs queue
 (`PostHogPersistedProperty.LogsQueue`) are always preserved regardless of
 what is passed in `propertiesToKeep`, to ensure in-flight data is not lost.
 
+A start that trigger groups hold, one still waiting for the first remote config, and a recording
+the app started that the groups paused are kept and re-gated for the new session.
+
 The project-level remote config (`PostHogPersistedProperty.RemoteConfig`,
 `PostHogPersistedProperty.SessionReplay`, `PostHogPersistedProperty.Surveys`) is also
 always preserved — it is not user data — so session replay and surveys keep working
@@ -1886,8 +1889,12 @@ This method will have no effect if PostHog is not enabled, or if session replay 
 A refused manual start is retried with successive delays of 1, 2, 4, 8, and 16 seconds,
 and on subsequent feature flags loads while pending. This promise resolves after the
 initial attempt, without waiting for retries or guaranteeing recording is active.
-A newer start supersedes an unfinished request. Stop, reset, opt-out, and shutdown
-cancel pending starts. Use `isSessionReplayActive()` to check the current recording state.
+A newer start supersedes an unfinished request. Stop, opt-out, and shutdown cancel pending
+starts, including one trigger groups hold. `reset()` cancels any other pending start, but keeps
+one trigger groups hold, one still waiting for the first remote config, and a recording the app
+started that the groups paused: each is re-gated for the new session. A start is only waiting
+for the config once this call has run, so await it before a `reset()` in the same tick.
+Use `isSessionReplayActive()` to check the current recording state.
 
 Note: This is only available on iOS and Android. On web/macOS, this is a no-op.
 
@@ -1926,6 +1933,8 @@ Stops the current session recording if one is in progress.
 Note: This is only available on iOS and Android. On web/macOS, this is a no-op.
 
 Requires `posthog-react-native-session-replay` version 1.3.0 or higher.
+
+It also cancels a start that trigger groups hold.
 
 #### Returns
 
@@ -3148,6 +3157,7 @@ Props for the PostHogMaskView component.
 | <a id="enumeration-member-sessionlasttimestamp"></a> `SessionLastTimestamp` | `"session_timestamp"` |
 | <a id="enumeration-member-sessionreplay"></a> `SessionReplay` | `"session_replay"` |
 | <a id="enumeration-member-sessionreplayeventtriggeractivatedsession"></a> `SessionReplayEventTriggerActivatedSession` | `"session_replay_event_trigger_activated_session"` |
+| <a id="enumeration-member-sessionreplaytriggergroupsactivation"></a> `SessionReplayTriggerGroupsActivation` | `"session_replay_trigger_groups_activation"` |
 | <a id="enumeration-member-sessionstarttimestamp"></a> `SessionStartTimestamp` | `"session_start_timestamp"` |
 | <a id="enumeration-member-surveylastseendate"></a> `SurveyLastSeenDate` | `"survey_last_seen_date"` |
 | <a id="enumeration-member-surveys"></a> `Surveys` | `"surveys"` |
@@ -3321,7 +3331,7 @@ Common types shared across PostHog SDKs
 | Property | Type |
 | ------ | ------ |
 | <a id="index"></a> `index` | `number` |
-| <a id="type-4"></a> `type` | *typeof* `SurveyQuestionBranchingType.SpecificQuestion` |
+| <a id="type-5"></a> `type` | *typeof* `SurveyQuestionBranchingType.SpecificQuestion` |
 
 ### `Survey`
 
@@ -3370,8 +3380,8 @@ Common types shared across PostHog SDKs
 
 | Property | Type |
 | ------ | ------ |
-| <a id="id-1"></a> `id` | `number` |
-| <a id="name"></a> `name?` | `string` |
+| <a id="id-3"></a> `id` | `number` |
+| <a id="name-3"></a> `name?` | `string` |
 | <a id="steps"></a> `steps?` | `ActionStepType`[] |
 
 ### `SurveyAppearance`
@@ -3543,7 +3553,7 @@ React Native survey appearance, including native-only text scaling options.
 | <a id="buttontext"></a> `buttonText?` | `string` |
 | <a id="description-2"></a> `description?` | `string` \| `null` |
 | <a id="descriptioncontenttype"></a> `descriptionContentType?` | `SurveyQuestionDescriptionContentType` |
-| <a id="id-2"></a> `id` | `string` |
+| <a id="id-4"></a> `id` | `string` |
 | <a id="optional"></a> `optional?` | `boolean` |
 | <a id="originalquestionindex"></a> `originalQuestionIndex` | `number` |
 | <a id="question"></a> `question` | `string` |
