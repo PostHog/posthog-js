@@ -333,15 +333,6 @@ if [ "$POSTHOG_CLI_KIND" = "hog" ]; then
     posthog_file_value=""
   fi
 
-  # HOG_DRY_RUN, after the posthog-cli carry-over, read as hog reads it: trimmed, any case.
-  posthog_dry_run="${HOG_DRY_RUN:-}"
-  posthog_dry_run="${posthog_dry_run#"${posthog_dry_run%%[![:space:]]*}"}"
-  posthog_dry_run="${posthog_dry_run%"${posthog_dry_run##*[![:space:]]}"}"
-  case "$(printf '%s' "$posthog_dry_run" | tr '[:upper:]' '[:lower:]')" in
-    1|true|yes|on) POSTHOG_HOG_DRY_RUN=1 ;;
-    *) POSTHOG_HOG_DRY_RUN=0 ;;
-  esac
-
   if [ -n "$POSTHOG_OIDC_CI_NAME" ] && [ -n "${HOG_PERSONAL_API_KEY:-}" ]; then
     echo "warning: [PostHog] This build runs in $POSTHOG_OIDC_CI_NAME, which can upload with the job's OIDC token instead of a personal API key. Run \`hog ci setup --scope error_tracking:write\` once in the repository, then remove the key. Migration guide: $POSTHOG_MIGRATION_GUIDE"
   fi
@@ -522,13 +513,6 @@ set +x +e
 if [[ "$SKIP_BUNDLING" ]]; then
   echo "SKIP_BUNDLING enabled; skipping $POSTHOG_CLI_KIND upload calls."
   exit 0;
-fi
-
-# hog's dry-run clone writes no composed map, so its dry-run upload then finds no chunk ID and
-# fails the build. posthog-cli exits 0 from both steps in a dry run, so a hog dry run skips both.
-if [ "${POSTHOG_HOG_DRY_RUN:-0}" = "1" ]; then
-  echo "[PostHog] HOG_DRY_RUN is on, so the build skipped the Hermes source map upload."
-  exit 0
 fi
 set -x -e
 

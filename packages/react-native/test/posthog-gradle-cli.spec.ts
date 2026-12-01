@@ -125,7 +125,6 @@ function buildHarness(directory: string): string {
       '  println "clone=${PostHogCli.cloneCommand(kind, command, "PACKAGER_MAP", "COMPOSED_MAP", ["--release-name", "app"], releaseModeArgs).join(" ")}"',
       '  println "upload=${PostHogCli.uploadCommand(kind, command, "MAPS_DIR", ["--release-name", "app"], ["--skip-on-conflict"], releaseModeArgs).join(" ")}"',
       '  PostHogCli.cliEnvironment(kind, dotenvFilePath, System.getenv(), args[0]).each { name, value -> println "env=${name}=${value}" }',
-      '  println "dryRun=${PostHogCli.hogDryRun(kind, dotenvFilePath, System.getenv(), args[0])}"',
       '  log.warnings.each { println "warning=${it}" }',
       '} catch (RuntimeException error) {',
       '  println "error=${error.message}"',
@@ -198,8 +197,6 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
     upload?: string
     // The variables the upload adds to the CLI's environment.
     cliEnv: Record<string, string>
-    // Whether the task skips both steps as a hog dry run.
-    dryRun: boolean
     dotenvPath: string
   }
 
@@ -281,12 +278,11 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
         })
     )
     return {
-      lines: output.filter((line) => !/^(command|clone|upload|env|dryRun)=/.test(line)),
+      lines: output.filter((line) => !/^(command|clone|upload|env)=/.test(line)),
       command: withProject('command='),
       clone: withProject('clone='),
       upload: withProject('upload='),
       cliEnv,
-      dryRun: output.includes('dryRun=true'),
       dotenvPath,
     }
   }
@@ -558,23 +554,18 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
     )
   })
 
+  // The exec inherits the build's environment, so HOG_DRY_RUN reaches hog as the build set it, and
+  // a posthog-cli one arrives as an added HOG_DRY_RUN.
   it.each([
-    ['POSTHOG_CLI_DRY_RUN=1', { POSTHOG_CLI_DRY_RUN: '1' }],
-    ['HOG_DRY_RUN=1', { HOG_DRY_RUN: '1' }],
-    ['HOG_DRY_RUN= Yes ', { HOG_DRY_RUN: ' Yes ' }],
-  ])('skips both hog steps in a dry run with %s, as posthog-cli exits 0 from both', (_case, env) => {
-    const { dryRun } = resolveCli({ hog: HOG }, env)
+    ['HOG_DRY_RUN=1', { HOG_DRY_RUN: '1' }, undefined],
+    ['POSTHOG_CLI_DRY_RUN=1', { POSTHOG_CLI_DRY_RUN: '1' }, '1'],
+  ])("leaves a dry run with %s to hog's own dry run, building both steps", (_case, env, addedDryRun) => {
+    const { lines, clone, upload, cliEnv } = resolveCli({ hog: HOG }, env)
 
-    expect(dryRun).toBe(true)
-  })
-
-  it.each([
-    ['hog with HOG_DRY_RUN=0', { hog: HOG }, { HOG_DRY_RUN: '0' }],
-    ['posthog-cli with POSTHOG_CLI_DRY_RUN=1', { posthogCli: POSTHOG_CLI }, { POSTHOG_CLI_DRY_RUN: '1' }],
-  ])('runs both steps for %s', (_case, stubs, env) => {
-    const { dryRun } = resolveCli(stubs, env)
-
-    expect(dryRun).toBe(false)
+    expect(lines[0]).toBe('kind=hog')
+    expect(clone).toContain('error-tracking clone')
+    expect(upload).toContain('error-tracking upload')
+    expect(cliEnv.HOG_DRY_RUN).toBe(addedDryRun)
   })
 
   it('names hog when neither CLI is installed', () => {
@@ -628,12 +619,11 @@ describe('posthog.gradle upload task wiring', () => {
     expect(doFirst).not.toContain('posthogUploadArgs')
   })
 
-  it('skips both steps for a hog dry run before the clone', () => {
-    expect(doFirst).toMatch(
-      /it\.ext\.posthogDryRunSkip = PostHogCli\.hogDryRun\(cliKind, posthogDotenvFilePath, System\.getenv\(\), reactRoot\)\s*if \(it\.ext\.posthogDryRunSkip\) \{[^}]*return\s*\}/
-    )
-    expect(doFirst.indexOf('posthogDryRunSkip')).toBeLessThan(doFirst.indexOf('PostHogCli.cloneCommand('))
-    expect(doLast).toMatch(/^doLast \{\s*if \(it\.ext\.posthogDryRunSkip\) \{\s*return\s*\}/)
+  it.each([
+    ['doFirst', doFirst],
+    ['doLast', doLast],
+  ])('runs its step in every build, dry runs included, in %s', (_action, body) => {
+    expect(body).not.toMatch(/\breturn\b/)
   })
 
   it('uploads in doLast with the conflict flags', () => {
