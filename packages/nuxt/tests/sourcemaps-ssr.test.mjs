@@ -84,9 +84,8 @@ function loadModule({
     addImportsDir: () => {},
     createResolver: () => ({ resolve: (p) => p }),
     getNuxtVersion: () => nuxtVersion,
-    installedHogPath: () => '/fake/hog',
     buildHogEnv: (options) => buildHogEnv(options, {}),
-    resolveCliBinaryPath: (configured, installedHog) => configured ?? installedHog(),
+    resolveCliBinaryPath: (configured) => configured ?? '/fake/hog',
     hogStdio: () => 'inherit',
     spawnLocal: async (bin, args, { env }) => {
       spawnCalls.push({ bin, args: [...args], env })

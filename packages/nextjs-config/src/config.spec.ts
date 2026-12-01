@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
-import { createRequire } from 'node:module'
 import path from 'node:path'
 import { runInNewContext } from 'node:vm'
 import type { NextConfig } from 'next'
 import * as utils from './utils'
 import { PosthogWebpackPlugin, type PluginConfig } from '@posthog/webpack-plugin'
+import { installedHogPath } from '@posthog/plugin-utils'
 import { withPostHogConfig } from './config'
 
 vi.mock('next/package.json', () => ({ default: { version: '16.3.8' } }))
@@ -383,7 +383,7 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
     expect(processMaps).toHaveBeenCalledTimes(2)
   })
 
-  it('uses its own CLI dependency instead of a workspace binary for release resolution and upload', async () => {
+  it('uses the hog plugin-utils installs instead of a workspace binary for release resolution and upload', async () => {
     vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
     const resolveRelease = vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue('release-id')
     const processMaps = vi.spyOn(utils, 'processSourceMaps').mockResolvedValue(undefined)
@@ -392,7 +392,7 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
     await fs.writeFile(path.join(workspaceBinDir, 'hog'), 'outdated workspace CLI')
     vi.spyOn(process, 'cwd').mockReturnValue(distDir)
     vi.stubEnv('PATH', workspaceBinDir)
-    const ownCliPath = createRequire(new URL('../package.json', import.meta.url)).resolve('hog/bin/hog.cjs')
+    const ownCliPath = installedHogPath()
 
     const config = await resolveNextConfig({}, { ...pluginConfig, cliBinaryPath: undefined })
     await config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })

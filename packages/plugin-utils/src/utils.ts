@@ -4,9 +4,6 @@ import { createRequire } from 'node:module'
 import { sync as spawnSync } from 'cross-spawn'
 import { MIGRATION_GUIDE } from './env'
 
-// The first hog with every command and flag the plugins pass.
-const MIN_HOG_VERSION = '1.0.0'
-
 const getLocalPaths = (startPath: string): string[] => {
     const paths: string[] = []
     let currentPath = startPath
@@ -64,45 +61,28 @@ export function installedHogPath(): string {
     return createRequire(import.meta.url).resolve('hog/bin/hog.cjs')
 }
 
-/**
- * Why `binaryPath` can't run the plugins' commands, or undefined when it can or doesn't answer
- * `--version`, which leaves the build to report the failure itself.
- */
-function describeCliMismatch(binaryPath: string): string | undefined {
+/** Whether `binaryPath` is posthog-cli. False when it doesn't answer `--version`, which leaves the build to report that. */
+function isPosthogCli(binaryPath: string): boolean {
     const result = spawnSync(binaryPath, ['--version'], { encoding: 'utf8' })
-    if (result.error || result.status !== 0) {
-        return undefined
-    }
-
-    const output = `${result.stdout}${result.stderr}`
-    if (output.includes('posthog-cli')) {
-        return 'posthog-cli, which the plugins no longer run'
-    }
-    const version = /(\d+)\.\d+\.\d+/.exec(output)
-    if (version && Number(version[1]) < 1) {
-        return `hog ${version[0]}, and the plugins need hog ${MIN_HOG_VERSION} or later`
-    }
-    return undefined
+    return !result.error && result.status === 0 && `${result.stdout}${result.stderr}`.includes('posthog-cli')
 }
 
 /**
- * The binary a build runs: `configured` when it is hog 1.0.0 or later, and otherwise the installed
- * hog. posthog-cli would fail every command, so the build warns and keeps uploading instead, whether
- * the user set it or a plugin from before hog passes its own.
+ * The binary a build runs: `configured` when it is set, and otherwise the installed hog. posthog-cli
+ * would fail every command the plugins pass, so a `configured` posthog-cli gives way to the installed
+ * hog with a warning, whether the user set it or a plugin from before hog passes its own.
  */
-export function resolveCliBinaryPath(configured: string | undefined, installedHog: () => string): string {
+export function resolveCliBinaryPath(configured: string | undefined): string {
     if (!configured) {
-        return installedHog()
+        return installedHogPath()
     }
 
-    const mismatch = describeCliMismatch(configured)
-    if (!mismatch) {
+    if (!isPosthogCli(configured)) {
         return configured
     }
 
-    const installed = installedHog()
     process.stderr.write(
-        `[PostHog] cliBinaryPath ${configured} is ${mismatch}, so the build runs hog instead. Update the PostHog plugin, and remove cliBinaryPath if you set it: ${MIGRATION_GUIDE}\n`
+        `[PostHog] cliBinaryPath ${configured} is posthog-cli, which the plugins no longer run, so the build runs hog instead. Point cliBinaryPath at hog or remove it, because the next major release will fail the build. If you didn't set it, update the PostHog plugin: ${MIGRATION_GUIDE}\n`
     )
-    return installed
+    return installedHogPath()
 }

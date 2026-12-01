@@ -89,8 +89,6 @@ export interface ResolveConfigOptions {
     defaultEnabled?: boolean
     /** @deprecated hog comes from this package's own dependency, so the cwd no longer matters. */
     cwd?: string
-    /** The hog the plugin installs, for a plugin that resolves its own. This package's hog otherwise. */
-    installedCliBinaryPath?: string
 }
 
 export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveConfigOptions): ResolvedPluginConfig {
@@ -106,11 +104,10 @@ export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveCon
         throw new Error('projectId is required when sourcemaps are enabled (envId is deprecated)')
     }
 
-    const installedHog = (): string => resolveOptions?.installedCliBinaryPath ?? installedHogPath()
     // Only a build that uploads checks a configured binary, so one that doesn't spawns nothing.
     const cliBinaryPath = enabled
-        ? resolveCliBinaryPath(options.cliBinaryPath, installedHog)
-        : (options.cliBinaryPath ?? installedHog())
+        ? resolveCliBinaryPath(options.cliBinaryPath)
+        : (options.cliBinaryPath ?? installedHogPath())
 
     return {
         personalApiKey,

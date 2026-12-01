@@ -1,6 +1,4 @@
 import type { NextConfig } from 'next'
-import { createRequire } from 'node:module'
-import path from 'node:path'
 import { PosthogWebpackPlugin, PluginConfig, resolveConfig, ResolvedPluginConfig } from '@posthog/webpack-plugin'
 import * as utils from './utils'
 import { deleteSourceMapFiles, stripDanglingSourceMapComments } from './strip-sourcemap-comments'
@@ -17,9 +15,7 @@ type TurbopackConfigWithDebugIds = NonNullable<NextConfig['turbopack']> & { debu
 const INVOCATION_TIMEOUT_MS = 5000
 
 export function withPostHogConfig(userNextConfig: UserProvidedConfig, posthogConfig: PluginConfig): NextConfig {
-  const resolvedConfig = resolveConfig(posthogConfig, {
-    installedCliBinaryPath: createRequire(path.join(__dirname, '../package.json')).resolve('hog/bin/hog.cjs'),
-  })
+  const resolvedConfig = resolveConfig(posthogConfig)
   const sourceMapEnabled = resolvedConfig.sourcemaps.enabled
   const isCompilerHookSupported = utils.hasCompilerHook()
   // Select the integration once per wrapper. Hook builders must not independently redetect

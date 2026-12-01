@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { resolveConfig } from './config'
+import { installedHogPath } from './utils'
 
 describe('resolveConfig', () => {
     it.each([
@@ -125,7 +126,6 @@ describe('resolveConfig', () => {
     })
 
     describe('cliBinaryPath', () => {
-        const INSTALLED_HOG = '/plugin/node_modules/.bin/hog'
         let directory: string
 
         // Prints `version` for --version, like each CLI does.
@@ -145,31 +145,22 @@ describe('resolveConfig', () => {
             vi.restoreAllMocks()
         })
 
-        it.each([
-            // A plugin from before hog passes its own posthog-cli, and plugin-utils updates without it.
-            { name: 'posthog-cli', version: 'posthog-cli 0.20.2', warning: 'is posthog-cli' },
-            { name: 'hog older than 1.0.0', version: 'hog 0.3.0', warning: 'is hog 0.3.0' },
-        ])('runs the installed hog with a warning when it points at $name', ({ version, warning }) => {
-            // posthog-cli rejects every command the plugins pass, so keeping it would fail a build that used to upload.
+        it('runs the installed hog with a warning when it points at posthog-cli', () => {
+            // posthog-cli rejects every command the plugins pass, so keeping it would fail a build that used
+            // to upload. A plugin from before hog passes its own posthog-cli the same way.
             const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
 
-            const config = resolveConfig(
-                { projectId: 'project-id', cliBinaryPath: fakeCli(version) },
-                { installedCliBinaryPath: INSTALLED_HOG }
-            )
+            const config = resolveConfig({ projectId: 'project-id', cliBinaryPath: fakeCli('posthog-cli 0.20.2') })
 
-            expect(config.cliBinaryPath).toBe(INSTALLED_HOG)
-            expect(stderr).toHaveBeenCalledWith(expect.stringContaining(warning))
+            expect(config.cliBinaryPath).toBe(installedHogPath())
+            expect(stderr).toHaveBeenCalledWith(expect.stringContaining('is posthog-cli'))
         })
 
-        it('keeps a hog 1.0.0 or later', () => {
+        it('keeps a path to hog', () => {
             const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
             const configured = fakeCli('hog 1.2.0')
 
-            const config = resolveConfig(
-                { projectId: 'project-id', cliBinaryPath: configured },
-                { installedCliBinaryPath: INSTALLED_HOG }
-            )
+            const config = resolveConfig({ projectId: 'project-id', cliBinaryPath: configured })
 
             expect(config.cliBinaryPath).toBe(configured)
             expect(stderr).not.toHaveBeenCalled()
