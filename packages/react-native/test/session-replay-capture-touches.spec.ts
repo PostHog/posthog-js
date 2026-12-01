@@ -1,7 +1,7 @@
 import { AppState, Linking } from 'react-native'
 import { PostHog, PostHogSessionReplayConfig } from '../src'
 import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
-import { waitForExpect } from './test-utils'
+import { setupReplayV1ConfigFetch, waitForExpect } from './test-utils'
 
 vi.mock('../src/optional/OptionalPlugin', () => ({
   OptionalReactNativePluginVersion: '3.0.0',
@@ -21,6 +21,13 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
 
 const replay = OptionalReactNativePlugin as unknown as { setup: vi.Mock }
 
+// Push or native error tracking would bring native up with replay off before the config arrives.
+const replayOnlyOptions = {
+  capturePushNotificationSubscriptions: false,
+  capturePushNotificationOpened: false,
+  errorTracking: { autocapture: false },
+}
+
 Linking.getInitialURL = vi.fn(() => Promise.resolve(null))
 AppState.addEventListener = vi.fn()
 
@@ -30,6 +37,7 @@ describe('replay touch configuration through native setup', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    setupReplayV1ConfigFetch()
   })
 
   afterEach(async () => {
@@ -43,6 +51,7 @@ describe('replay touch configuration through native setup', () => {
         persistence: 'memory',
         enableSessionReplay: true,
         flushInterval: 0,
+        ...replayOnlyOptions,
         sessionReplayConfig: captureTouches === undefined ? undefined : { captureTouches },
       })
       await posthog.ready()
@@ -67,6 +76,7 @@ describe('replay touch configuration through native setup', () => {
       persistence: 'memory',
       enableSessionReplay: true,
       flushInterval: 0,
+      ...replayOnlyOptions,
       sessionReplayConfig,
     })
     await posthog.ready()

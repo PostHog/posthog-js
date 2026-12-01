@@ -1,7 +1,7 @@
 import { AppState, Linking } from 'react-native'
 import { PostHog, PostHogSessionReplayConfig } from '../src'
 import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
-import { waitForExpect } from './test-utils'
+import { setupReplayV1ConfigFetch, waitForExpect } from './test-utils'
 
 vi.mock('../src/optional/OptionalPlugin', () => ({
   OptionalReactNativePluginVersion: '3.0.0',
@@ -31,6 +31,7 @@ describe('screenshot configuration through native setup', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    setupReplayV1ConfigFetch()
   })
 
   afterEach(async () => {
@@ -42,6 +43,9 @@ describe('screenshot configuration through native setup', () => {
       persistence: 'memory',
       enableSessionReplay: true,
       flushInterval: 0,
+      capturePushNotificationSubscriptions: false,
+      capturePushNotificationOpened: false,
+      errorTracking: { autocapture: false },
       sessionReplayConfig,
     })
     await posthog.ready()

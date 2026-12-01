@@ -1,5 +1,28 @@
 # posthog-react-native
 
+## 4.89.0
+
+### Minor Changes
+
+- [#5194](https://github.com/PostHog/posthog-js/pull/5194) [`c4fb72a`](https://github.com/PostHog/posthog-js/commit/c4fb72ab3811a016ed8bf6e8cad25628cc881bfb) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Support session replay v2 trigger groups, whose minimum duration needs `@posthog/react-native-plugin` 3.0 or later, and wait for the remote config before starting replay on a cold first launch
+  (2026-12-01)
+
+- [#5194](https://github.com/PostHog/posthog-js/pull/5194) [`c4fb72a`](https://github.com/PostHog/posthog-js/commit/c4fb72ab3811a016ed8bf6e8cad25628cc881bfb) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Add `sessionReplayConfig.iOSCaptureMethod` (`'standard'` or experimental `'gpu'`) to choose how iOS captures replay screenshots, and deprecate `screenshotModeBackgroundCapture`, which `@posthog/react-native-plugin` 3.0 ignores
+  (2026-12-01)
+
+### Patch Changes
+
+- Updated dependencies [[`c4fb72a`](https://github.com/PostHog/posthog-js/commit/c4fb72ab3811a016ed8bf6e8cad25628cc881bfb), [`c4fb72a`](https://github.com/PostHog/posthog-js/commit/c4fb72ab3811a016ed8bf6e8cad25628cc881bfb)]:
+  - @posthog/react-native-plugin@3.0.0
+  - @posthog/core@1.69.8
+
+## 4.88.4
+
+### Patch Changes
+
+- [#5999](https://github.com/PostHog/posthog-js/pull/5999) [`00ecee6`](https://github.com/PostHog/posthog-js/commit/00ecee6a9958634bdd9902f4de2ff155156e5b2e) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Pass `projectToken` to `@posthog/react-native-plugin` next to the deprecated `apiKey`, which `@posthog/react-native-plugin` 3.0 no longer reads
+  (2026-12-01)
+
 ## 4.88.3
 
 ### Patch Changes

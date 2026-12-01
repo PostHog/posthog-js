@@ -2,7 +2,7 @@ import { PostHog, PostHogCustomStorage } from '../src'
 import { PostHogPersistedProperty } from '@posthog/core'
 import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
 import { Linking, AppState, Platform } from 'react-native'
-import { waitForExpect } from './test-utils'
+import { waitForExpect, waitForRemoteConfig } from './test-utils'
 
 // Same native bridge mock as the manual recording spec: isEnabled() reports whether the
 // recorder is actually running, which is how the SDK confirms a start or a stop.
@@ -12,7 +12,7 @@ let nativeRecording = false
 let nativeOptedOut = false
 
 vi.mock('../src/optional/OptionalPlugin', () => ({
-  OptionalReactNativePluginVersion: '1.4.0',
+  OptionalReactNativePluginVersion: '3.0.0',
   OptionalReactNativePlugin: {
     setup: vi.fn(async () => {}),
     startSession: vi.fn(async () => {}),
@@ -174,6 +174,7 @@ describe('PostHog RN session replay follows consent', () => {
   it('stops a recording the app started by hand when the user opts out', async () => {
     posthog = newPostHog({ enableSessionReplay: false })
     await posthog.ready()
+    await waitForRemoteConfig(posthog)
     await posthog.startSessionRecording()
     expect(nativeRecording).toBe(true)
 
@@ -376,7 +377,41 @@ describe('PostHog RN session replay follows consent', () => {
     await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
   })
 
+  it.each([
+    ['accepts it', false],
+    ['refuses it once', true],
+  ])(
+    'records an app start made right after an unawaited optIn() without waiting for the event trigger when native %s',
+    async (_, refuseOnce) => {
+      currentSessionRecording = { eventTriggers: ['purchase'], endpoint: '/s/' }
+      await warmCache()
+
+      posthog = newPostHog({ enableSessionReplay: false })
+      await posthog.ready()
+      await posthog.startSessionRecording()
+      await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
+      await posthog.optOut()
+      expect(nativeRecording).toBe(false)
+
+      let refusalsLeft = refuseOnce ? 1 : 0
+      replay.startRecording.mockImplementation(async () => {
+        if (refusalsLeft > 0) {
+          refusalsLeft--
+          return
+        }
+        if (!nativeOptedOut) {
+          nativeRecording = true
+        }
+      })
+      void posthog.optIn()
+      void posthog.startSessionRecording()
+
+      await waitForExpect(3000, () => expect(nativeRecording).toBe(true))
+    }
+  )
+
   it('restarts replay on opt-in when an evaluation queued before optOut() stopped it', async () => {
+    await warmCache()
     let releaseStart: () => void = () => {}
     replay.setup.mockImplementation(
       () =>
@@ -626,7 +661,7 @@ describe('PostHog RN session replay follows consent', () => {
     expect(nativeRecording).toBe(false)
   })
 
-  it('leaves replay the app stopped off on opt-in even after a linked flag restarted it', async () => {
+  it('leaves replay the app stopped off across linked flag reloads and on opt-in', async () => {
     currentSessionRecording = { linkedFlag: 'replay-flag', endpoint: '/s/' }
     currentFlags = { 'replay-flag': true }
     await warmCache()
@@ -639,7 +674,8 @@ describe('PostHog RN session replay follows consent', () => {
     await posthog.reloadFeatureFlagsAsync()
     currentFlags = { 'replay-flag': true }
     await posthog.reloadFeatureFlagsAsync()
-    await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(nativeRecording).toBe(false)
     mockNativeOptInRestartsRecorder()
 
     await posthog.optOut()
@@ -807,6 +843,7 @@ describe('PostHog RN session replay follows consent', () => {
   it('retries a manual recording native refuses to restart on opt-in, on the opt-in session', async () => {
     posthog = newPostHog({ enableSessionReplay: false })
     await posthog.ready()
+    await waitForRemoteConfig(posthog)
     await posthog.startSessionRecording()
     await posthog.optOut()
     replay.startRecording.mockImplementationOnce(async () => {})
@@ -1170,5 +1207,34 @@ describe('PostHog RN session replay follows consent', () => {
     await posthog.optIn()
 
     expect(nativeRecording).toBe(true)
+  })
+
+  it('retries a rejected explicit stop on every later evaluation until native stops', async () => {
+    posthog = newPostHog({ enableSessionReplay: true })
+    await posthog.ready()
+    await waitForExpect(2000, () => expect(nativeRecording).toBe(true))
+    replay.stopRecording.mockReset()
+    replay.stopRecording.mockRejectedValue(new Error('bridge down'))
+
+    await posthog.stopSessionRecording()
+    expect(replay.stopRecording).toHaveBeenCalledTimes(1)
+
+    await posthog.reloadFeatureFlagsAsync()
+    await waitForExpect(2000, () => expect(replay.stopRecording.mock.calls.length).toBeGreaterThanOrEqual(2))
+    await posthog.reloadFeatureFlagsAsync()
+    await posthog.reloadFeatureFlagsAsync()
+
+    replay.stopRecording.mockReset()
+    replay.stopRecording.mockImplementation(async () => {
+      nativeRecording = false
+    })
+    await posthog.reloadFeatureFlagsAsync()
+    await posthog.reloadFeatureFlagsAsync()
+    expect(nativeRecording).toBe(false)
+
+    const stopsAfterConfirmed = replay.stopRecording.mock.calls.length
+    await posthog.reloadFeatureFlagsAsync()
+    await posthog.reloadFeatureFlagsAsync()
+    expect(replay.stopRecording).toHaveBeenCalledTimes(stopsAfterConfirmed)
   })
 })

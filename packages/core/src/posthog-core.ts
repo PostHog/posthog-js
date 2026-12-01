@@ -151,6 +151,9 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
   // Counts reset() calls, so a /flags response requested for the previous identity isn't stored for the next.
   private _flagsResetCount = 0
 
+  // The cached /config sessionRecording that a /flags `false` replaced, so a later /flags object can restore it.
+  private _sessionRecordingReplacedByFlags?: { value: PostHogRemoteConfig['sessionRecording'] }
+
   // person profiles
   protected _personProfiles: 'always' | 'identified_only' | 'never'
 
@@ -1013,6 +1016,39 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
     }
   }
 
+  // SDKs read the project's replay switch from the cached /config, which a newer /flags can turn off.
+  // Only the off switch is copied: a /flags object may omit settings /config carries (console logs,
+  // sample rate), and a /config off stays until the next /config says otherwise. A later /flags object
+  // undoes only an off that /flags itself wrote.
+  private syncRemoteConfigSessionRecording(response: PostHogRemoteConfig): void {
+    const remoteConfig = this.getPersistedProperty<Omit<PostHogRemoteConfig, 'surveys'>>(
+      PostHogPersistedProperty.RemoteConfig
+    )
+    if (response.sessionRecording === false) {
+      if (remoteConfig?.sessionRecording === false) {
+        return
+      }
+      this._sessionRecordingReplacedByFlags = { value: remoteConfig?.sessionRecording }
+      this.setPersistedProperty<Omit<PostHogRemoteConfig, 'surveys'>>(PostHogPersistedProperty.RemoteConfig, {
+        ...remoteConfig,
+        sessionRecording: false,
+      })
+      return
+    }
+    const replaced = this._sessionRecordingReplacedByFlags
+    if (!response.sessionRecording || !replaced) {
+      return
+    }
+    this._sessionRecordingReplacedByFlags = undefined
+    if (remoteConfig?.sessionRecording !== false) {
+      return
+    }
+    this.setPersistedProperty<Omit<PostHogRemoteConfig, 'surveys'>>(PostHogPersistedProperty.RemoteConfig, {
+      ...remoteConfig,
+      sessionRecording: replaced.value,
+    })
+  }
+
   private async _remoteConfigAsync(): Promise<PostHogRemoteConfig | undefined> {
     this._remoteConfigResponsePromise = this._initPromise
       .then(() => {
@@ -1058,6 +1094,7 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
               PostHogPersistedProperty.RemoteConfig,
               remoteConfigWithoutSurveys
             )
+            this._sessionRecordingReplacedByFlags = undefined
 
             this.cacheSessionReplay('remote config', response)
 
@@ -1181,6 +1218,7 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
         if (res?.featureFlags) {
           if (this.disableRemoteFeatureFlags || isForPreviousIdentity) {
             this.cacheSessionReplay('flags', res)
+            this.syncRemoteConfigSessionRecording(res)
             this.maybeNotifyRemoteConfig(triggerOnRemoteConfig, res)
             return isForPreviousIdentity ? undefined : res
           }
@@ -1208,6 +1246,7 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
           // emits 'featureflags' — listeners (e.g. RN session replay re-evaluation) read this
           // config and must see the version matching the new flag values.
           this.cacheSessionReplay('flags', res)
+          this.syncRemoteConfigSessionRecording(res)
           this.setKnownFeatureFlagDetails({
             flags: newFeatureFlagDetails.flags,
             requestId: res.requestId,

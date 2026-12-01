@@ -18,7 +18,9 @@ exports[`PostHog RN session replay request headers > snapshots the complete nati
       "pushIdentityProviderEnabled": false,
     },
     "sessionReplay": {
-      "decideReplayConfig": {},
+      "decideReplayConfig": {
+        "endpoint": "/s/",
+      },
       "enabled": true,
       "sdkReplayConfig": {
         "captureLog": true,

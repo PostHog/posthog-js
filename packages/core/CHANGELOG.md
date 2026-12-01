@@ -1,5 +1,12 @@
 # @posthog/core
 
+## 1.69.8
+
+### Patch Changes
+
+- [#5194](https://github.com/PostHog/posthog-js/pull/5194) [`c4fb72a`](https://github.com/PostHog/posthog-js/commit/c4fb72ab3811a016ed8bf6e8cad25628cc881bfb) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Turn session replay off when a `/flags` response returns `sessionRecording: false`, even if the cached remote config still holds a replay config
+  (2026-12-01)
+
 ## 1.69.7
 
 ### Patch Changes

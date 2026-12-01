@@ -4,12 +4,9 @@ import { Platform } from 'react-native'
 import type PostHogReactNativePlugin from '@posthog/react-native-plugin'
 
 /**
- * The `@posthog/react-native-plugin` 3.x API: `setAppLanguage` and `gzip` are 3.0 methods.
+ * The `@posthog/react-native-plugin` 3.x API.
  */
-export type PostHogReactNativePluginExtended = typeof PostHogReactNativePlugin & {
-  setAppLanguage: (language: string | null) => Promise<void>
-  gzip: (payload: string) => Promise<string | null>
-}
+export type PostHogReactNativePluginExtended = typeof PostHogReactNativePlugin
 
 export type OptionalPluginLoaders = {
   loadPrimary: () => PostHogReactNativePluginExtended
