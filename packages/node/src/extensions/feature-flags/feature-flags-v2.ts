@@ -1539,7 +1539,6 @@ type AbsoluteDate = {
 
 type DateValue = RelativeDate | AbsoluteDate
 
-/** What reading a date takes from the context. */
 type DateContext = Pick<ConfigV2Context, 'timeZone' | 'now'>
 
 // Epoch seconds that fall in the years 1 to 9999.

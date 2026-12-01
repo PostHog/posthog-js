@@ -62,20 +62,23 @@ describe('a version 1 date filter in the project timezone', () => {
   })
 
   it.each(['is_date_before', 'is_date_after'])('leaves a wall clock the timezone skips undecided (%s)', (operator) => {
-    const reasonOf = (value: unknown, properties: Record<string, unknown>): unknown =>
-      outcomeInOslo(operator, value, properties)
-
-    expect(reasonOf('2024-03-31 02:30', { joined: '2024-03-30T00:00:00Z' })).toBe('unsupported_definition')
-    expect(reasonOf('2024-03-31T02:00:00', { joined: '2024-04-30T00:00:00Z' })).toBe('unsupported_definition')
-    expect(reasonOf('2024-03-31T00:00:00Z', { joined: '2024-03-31 02:30' })).toBe('missing_context')
+    expect(outcomeInOslo(operator, '2024-03-31 02:30', { joined: '2024-03-30T00:00:00Z' })).toBe(
+      'unsupported_definition'
+    )
+    expect(outcomeInOslo(operator, '2024-03-31T02:00:00', { joined: '2024-04-30T00:00:00Z' })).toBe(
+      'unsupported_definition'
+    )
+    expect(outcomeInOslo(operator, '2024-03-31T00:00:00Z', { joined: '2024-03-31 02:30' })).toBe('missing_context')
     // The filter value is checked before the property value, as for any date filter.
-    expect(reasonOf('2024-03-31 02:30', { joined: '2024-03-31 02:30' })).toBe('unsupported_definition')
-    expect(reasonOf('abcd123', { joined: '2024-03-31 02:30' })).toBe('unsupported_definition')
+    expect(outcomeInOslo(operator, '2024-03-31 02:30', { joined: '2024-03-31 02:30' })).toBe('unsupported_definition')
+    expect(outcomeInOslo(operator, 'abcd123', { joined: '2024-03-31 02:30' })).toBe('unsupported_definition')
     // An absent property is missing context and a null one does not match, as for any date filter.
-    expect(reasonOf('2024-03-31 02:30', {})).toBe('missing_context')
-    expect(reasonOf('2024-03-31 02:30', { joined: null })).toBe(false)
+    expect(outcomeInOslo(operator, '2024-03-31 02:30', {})).toBe('missing_context')
+    expect(outcomeInOslo(operator, '2024-03-31 02:30', { joined: null })).toBe(false)
     // 03:00 is the first wall clock after the skipped hour.
-    expect(reasonOf('2024-03-31 03:00', { joined: '2024-03-31T00:59:59Z' })).toBe(operator === 'is_date_before')
+    expect(outcomeInOslo(operator, '2024-03-31 03:00', { joined: '2024-03-31T00:59:59Z' })).toBe(
+      operator === 'is_date_before'
+    )
   })
 
   it('takes the earlier instant of a wall clock the timezone repeats', () => {
@@ -122,9 +125,7 @@ describe('a version 1 date filter in the project timezone', () => {
     expect(() => inOslo('is_date_before', true, '2024-03-30')).toThrow(InconclusiveMatchError)
     expect(() => inOslo('is_date_before', '2024-03-31', undefined)).toThrow(InconclusiveMatchError)
     expect(inOslo('is_date_before', '2024-03-31', null)).toBe(false)
-    expect(() => matchProperty(filter('is_date_before', '2024-03-31'), {}, undefined, undefined, OSLO)).toThrow(
-      expect.objectContaining({ reason: 'missing_context' })
-    )
+    expect(outcomeInOslo('is_date_before', '2024-03-31', {})).toBe('missing_context')
   })
 
   it('drops the digits of a fraction past nanoseconds, as the flags service does', () => {
@@ -202,25 +203,31 @@ const DEFINITIONS = {
 }
 
 describe('the project timezone of the definitions', () => {
-  let posthog: PostHog
+  const clients: PostHog[] = []
 
   beforeEach(() => {
     vi.setSystemTime(new Date('2024-03-31T12:00:00Z'))
   })
 
   afterEach(async () => {
-    await posthog.shutdown()
+    await Promise.all(clients.splice(0).map((client) => client.shutdown()))
   })
 
-  const read = async (definitions: object, joined: string): Promise<Record<string, unknown>> => {
-    mockedFetch.mockImplementation(apiImplementation({ localFlags: definitions }))
-    posthog = new PostHog('TEST_API_KEY', {
+  /** A client with local evaluation of `localFlags`, whose `/flags` answers with `decideFlags`. */
+  const setUp = (localFlags: object | undefined, options: object = {}, decideFlags?: object): PostHog => {
+    mockedFetch.mockImplementation(apiImplementation({ localFlags, decideFlags }))
+    const client = new PostHog('TEST_API_KEY', {
       host: 'http://example.com',
       personalApiKey: 'TEST_PERSONAL_API_KEY',
       fetchRetryCount: 0,
+      ...options,
     })
-    return await posthog.getAllFlags('reader', { personProperties: { joined }, onlyEvaluateLocally: true })
+    clients.push(client)
+    return client
   }
+
+  const read = (definitions: object, joined: string): Promise<Record<string, unknown>> =>
+    setUp(definitions).getAllFlags('reader', { personProperties: { joined }, onlyEvaluateLocally: true })
 
   it('reads the dates of filters and cohorts in the timezone', async () => {
     expect(await read({ ...DEFINITIONS, timezone: OSLO }, '2024-03-30T23:30:00Z')).toEqual({
@@ -237,14 +244,7 @@ describe('the project timezone of the definitions', () => {
       group_type_mapping: {},
       timezone: OSLO,
     }
-    mockedFetch.mockImplementation(
-      apiImplementation({ localFlags: definitions, decideFlags: { 'joined-in-skipped-hour': 'server-result' } })
-    )
-    posthog = new PostHog('TEST_API_KEY', {
-      host: 'http://example.com',
-      personalApiKey: 'TEST_PERSONAL_API_KEY',
-      fetchRetryCount: 0,
-    })
+    const posthog = setUp(definitions, {}, { 'joined-in-skipped-hour': 'server-result' })
     const personProperties = { joined: '2024-03-30T00:00:00Z' }
 
     const snapshot = await posthog.evaluateFlags('reader', { personProperties, onlyEvaluateLocally: true })
@@ -271,12 +271,9 @@ describe('the project timezone of the definitions', () => {
   })
 
   it('takes the timezone from cached definitions', async () => {
-    posthog = new PostHog('TEST_API_KEY', {
-      host: 'http://example.com',
-      personalApiKey: 'TEST_PERSONAL_API_KEY',
-      fetchRetryCount: 0,
+    const posthog = setUp(undefined, {
       flagDefinitionCacheProvider: {
-        getFlagDefinitions: () => ({ ...DEFINITIONS, groupTypeMapping: {}, timezone: OSLO }) as any,
+        getFlagDefinitions: () => ({ ...DEFINITIONS, groupTypeMapping: {}, timezone: OSLO }),
         shouldFetchFlagDefinitions: () => false,
         onFlagDefinitionsReceived: () => {},
         shutdown: () => {},

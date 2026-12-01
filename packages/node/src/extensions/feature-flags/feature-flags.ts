@@ -1608,31 +1608,23 @@ function matchProperty(
   timeZone?: string
 ): boolean {
   assertPropertyFilterTypeSupported(property)
-  const options = { warnFunction, propertyMatchingVersion }
   if (timeZone !== undefined && (property.operator === 'is_date_after' || property.operator === 'is_date_before')) {
-    return matchDateInTimeZone(property, propertyValues, timeZone, options)
+    ;[property, propertyValues] = readDatesInTimeZone(property, propertyValues, timeZone)
   }
-  return matchFeatureFlagProperty(property, propertyValues, options)
+  return matchFeatureFlagProperty(property, propertyValues, { warnFunction, propertyMatchingVersion })
 }
 
 /**
- * Reads a date without a UTC offset in the project's timezone, in the filter and in the person
- * property, and counts a relative filter back on that timezone's wall clock. Each such date is
- * replaced by its `Date`, which the shared matcher compares as given. A date with a zone is left
- * to the shared matcher, which reads every date with `Date` when the project's timezone is not
- * known.
- *
- * A date without a zone that has no instant in the timezone, such as a wall clock it skips, or
- * that only `Date` reads, leaves the filter undecided, in the shared matcher's order: an absent
- * property is missing context and a `null` one does not match, as for any filter; then the filter
- * value is one it cannot read, and then the property value.
+ * Replaces each date that `dateInTimeZone` reads with its `Date`, which the shared matcher compares
+ * as given. A date with no instant in the timezone leaves the filter undecided, in the shared
+ * matcher's order: an absent property is missing context and a `null` one does not match, as for
+ * any filter; then the filter value is one it cannot read, and then the property value.
  */
-function matchDateInTimeZone(
+function readDatesInTimeZone(
   property: FlagProperty,
   propertyValues: Record<string, any>,
-  timeZone: string,
-  options: { warnFunction?: (msg: string) => void; propertyMatchingVersion?: number }
-): boolean {
+  timeZone: string
+): [FlagProperty, Record<string, any>] {
   const present = Object.prototype.hasOwnProperty.call(propertyValues, property.key)
   const value = present ? propertyValues[property.key] : undefined
   const filterDate = typeof property.value === 'string' ? dateInTimeZone(property.value, timeZone, true) : undefined
@@ -1645,11 +1637,8 @@ function matchDateInTimeZone(
     assertFeatureFlagFilterSupported(filter)
     throw new InconclusiveMatchError(`The date ${value} can't be read in ${timeZone} locally`, 'missing_context')
   }
-  return matchFeatureFlagProperty(
-    filter,
-    subjectDate ? { ...propertyValues, [property.key]: subjectDate } : propertyValues,
-    options
-  )
+  // The shared matcher reads only the filter's key.
+  return [filter, subjectDate ? { [property.key]: subjectDate } : propertyValues]
 }
 
 function parseSemver(value: string): [number, number, number] {
