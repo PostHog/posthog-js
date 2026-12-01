@@ -224,6 +224,7 @@ export const defaultSurveyAppearance: SurveyAppearanceTheme = {
   surveyPopupDelaySeconds: 0,
   allowGoBack: false,
   backButtonText: 'Back',
+  skipButtonText: 'Skip',
 }
 
 // The confirmation message needs both the setting in PostHog and some copy to put on the screen,

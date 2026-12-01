@@ -2,7 +2,12 @@ import React from 'react'
 import { Linking, Text, TouchableOpacity, View } from 'react-native'
 
 import { createSafeStyleSheet } from '../safeStyleSheet'
-import { getFontFamily, getMaxFontSizeMultiplier, SurveyAppearanceTheme } from '../surveys-utils'
+import {
+  getContrastingTextColor,
+  getFontFamily,
+  getMaxFontSizeMultiplier,
+  SurveyAppearanceTheme,
+} from '../surveys-utils'
 
 export function BottomSection({
   text,
@@ -11,6 +16,7 @@ export function BottomSection({
   onSubmit,
   link,
   skipSubmitButton,
+  onSkip,
 }: {
   text: string
   submitDisabled: boolean
@@ -18,41 +24,60 @@ export function BottomSection({
   onSubmit: () => void
   link?: string | null
   skipSubmitButton?: boolean
+  onSkip?: () => void
 }): JSX.Element {
-  if (skipSubmitButton) {
+  if (skipSubmitButton && !onSkip) {
     return <></>
   }
 
   return (
     <View style={styles.bottomSection}>
-      <TouchableOpacity
-        style={[
-          styles.button,
-          { backgroundColor: appearance.submitButtonColor },
-          submitDisabled && styles.buttonDisabled,
-        ]}
-        disabled={submitDisabled}
-        onPress={() => {
-          onSubmit()
-          if (link) {
-            Linking.canOpenURL(link).then((supported) => {
-              if (supported) {
-                Linking.openURL(link)
-              }
-            })
-          }
-        }}
-      >
-        <Text
-          maxFontSizeMultiplier={getMaxFontSizeMultiplier(appearance, 'button')}
+      {!skipSubmitButton && (
+        <TouchableOpacity
           style={[
-            styles.buttonText,
-            { color: appearance.submitButtonTextColor, fontFamily: getFontFamily(appearance) },
+            styles.button,
+            { backgroundColor: appearance.submitButtonColor },
+            submitDisabled && styles.buttonDisabled,
           ]}
+          disabled={submitDisabled}
+          onPress={() => {
+            onSubmit()
+            if (link) {
+              Linking.canOpenURL(link).then((supported) => {
+                if (supported) {
+                  Linking.openURL(link)
+                }
+              })
+            }
+          }}
         >
-          {text}
-        </Text>
-      </TouchableOpacity>
+          <Text
+            maxFontSizeMultiplier={getMaxFontSizeMultiplier(appearance, 'button')}
+            style={[
+              styles.buttonText,
+              { color: appearance.submitButtonTextColor, fontFamily: getFontFamily(appearance) },
+            ]}
+          >
+            {text}
+          </Text>
+        </TouchableOpacity>
+      )}
+      {onSkip && (
+        <TouchableOpacity accessibilityRole="button" style={styles.skipButton} onPress={onSkip}>
+          <Text
+            maxFontSizeMultiplier={getMaxFontSizeMultiplier(appearance, 'button')}
+            style={[
+              styles.skipButtonText,
+              {
+                color: appearance.textColor ?? getContrastingTextColor(appearance.backgroundColor),
+                fontFamily: getFontFamily(appearance),
+              },
+            ]}
+          >
+            {appearance.skipButtonText || 'Skip'}
+          </Text>
+        </TouchableOpacity>
+      )}
     </View>
   )
 }
@@ -71,5 +96,16 @@ const styles = createSafeStyleSheet({
   },
   buttonDisabled: {
     opacity: 0.5,
+  },
+  skipButton: {
+    alignSelf: 'center',
+    marginTop: 8,
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+  },
+  skipButtonText: {
+    fontSize: 14,
+    opacity: 0.7,
+    textDecorationLine: 'underline',
   },
 })

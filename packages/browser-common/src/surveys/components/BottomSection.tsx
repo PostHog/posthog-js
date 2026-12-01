@@ -68,7 +68,7 @@ export function BottomSection({
                     type="button"
                     onClick={() => (isPreviewMode ? onPreviewSkip?.() : onSkip())}
                 >
-                    Skip
+                    {appearance.skipButtonText || 'Skip'}
                 </button>
             )}
             {!appearance.whiteLabel && <PostHogLogo urlParams={{ utm_source: 'survey-footer' }} />}

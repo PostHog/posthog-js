@@ -4,6 +4,7 @@ import { createSurveyRenderContext } from '../helpers/survey-render-context'
 
 import '@testing-library/jest-dom'
 import { cleanup, fireEvent, render, screen } from '@testing-library/preact'
+import { applySurveyTranslation } from '@posthog/core/surveys'
 import { SurveyPopup } from '../../src/surveys-renderer'
 import { SurveyQuestionType, SurveyType } from '../../src/survey-constants'
 import type { Survey, SurveyQuestion } from '../../src/types/surveys'
@@ -145,6 +146,48 @@ describe('Surveys: skip button', () => {
 
         expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull()
         expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled()
+    })
+
+    test('skipButtonText relabels Skip', () => {
+        render(
+            <SurveyPopup
+                survey={{
+                    ...buildSurvey({ type: SurveyQuestionType.Open, question: 'Why?', id: 'q1', optional: true }),
+                    appearance: { whiteLabel: true, skipButtonText: 'Not now' },
+                }}
+                removeSurveyFromFocus={vi.fn()}
+                isPopup
+                posthog={host as any}
+            />
+        )
+
+        expect(screen.getByRole('button', { name: 'Not now' })).toBeEnabled()
+        expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull()
+    })
+
+    test('translated survey shows the translated Skip label', () => {
+        const survey = {
+            ...buildSurvey({
+                type: SurveyQuestionType.Open,
+                question: 'Why?',
+                id: 'q1',
+                optional: true,
+                buttonText: 'Submit',
+                translations: { fr: { question: 'Pourquoi ?', buttonText: 'Envoyer' } },
+            } as SurveyQuestion),
+            appearance: { submitButtonText: 'Submit', whiteLabel: true },
+            translations: { fr: { submitButtonText: 'Envoyer', skipButtonText: 'Passer' } },
+        } as unknown as Survey
+        const { survey: translated } = applySurveyTranslation(survey as any, 'fr')
+
+        render(
+            <SurveyPopup survey={translated as Survey} removeSurveyFromFocus={vi.fn()} isPopup posthog={host as any} />
+        )
+
+        expect(screen.getByText('Pourquoi ?')).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Envoyer' })).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Passer' })).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Skip' })).toBeNull()
     })
 
     test('custom buttonText labels Submit and leaves Skip alone', () => {
