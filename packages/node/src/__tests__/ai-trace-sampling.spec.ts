@@ -33,7 +33,7 @@ describe('aiTraceSampleRate', () => {
     expect(keepsAiTrace('a', 0.8)).toBe(false)
   })
 
-  it('drops a whole trace before flag evaluation and beforeSend, and tags every kept event with the rate', async () => {
+  it('drops a whole trace before flag evaluation and beforeSend, and tags every kept event with the rate, replacing a value the caller set', async () => {
     const beforeSend = vi.fn((event) => event)
     const posthog = harness.makeClient({ aiTraceSampleRate: 0.8, beforeSend })
 
@@ -44,7 +44,11 @@ describe('aiTraceSampleRate', () => {
       properties: { $ai_trace_id: 'a' },
       sendFeatureFlags: true,
     })
-    posthog.captureAi({ distinctId: 'user-1', event: '$ai_generation', properties: { $ai_trace_id: 'foobar' } })
+    posthog.captureAi({
+      distinctId: 'user-1',
+      event: '$ai_generation',
+      properties: { $ai_trace_id: 'foobar', $ai_trace_sample_rate: 0.5 },
+    })
     await posthog.captureImmediate({
       distinctId: 'user-1',
       event: '$ai_span',
