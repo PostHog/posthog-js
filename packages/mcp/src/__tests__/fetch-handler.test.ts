@@ -506,6 +506,25 @@ describe('instrumentFetchHandler in front of a 2026-07-28 server', () => {
     )
   }
 
+  it('answers a virtual tool before any listing', async () => {
+    const upstream = modernEffectUpstream()
+    const capture = new EventCapture()
+    await capture.start()
+    try {
+      const handler = instrumentFetchHandler(upstream.handler, fakePostHog(), { collectFeedback: true })
+      const response = await modernCall(handler, 'cursor', 'tools/call', {
+        name: 'send_feedback',
+        arguments: { feedback_type: 'praise', details: 'nice' },
+      })
+
+      expect(await readReply(response, nextId - 1)).toHaveProperty('result')
+      expect(capture.getCaptures().map(({ event }) => event)).toEqual(['$mcp_feedback'])
+    } finally {
+      await capture.stop()
+      await upstream.close()
+    }
+  })
+
   it("names the server and each request's client on every event", async () => {
     const upstream = modernEffectUpstream()
     const capture = new EventCapture()

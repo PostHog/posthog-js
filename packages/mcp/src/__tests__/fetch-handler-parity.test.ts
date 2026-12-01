@@ -179,3 +179,80 @@ describe('instrumentFetchHandler around an SDK server captures what instrument()
     })
   })
 })
+
+const VIRTUAL_CALLS: Array<[string, Record<string, unknown>]> = [
+  ['send_feedback', { feedback_type: 'praise', details: 'nice' }],
+  ['get_more_tools', { context: 'want more', description: 'x' }],
+]
+
+/** The client lists tools first or not; the tool call then lands on the last of the handlers. */
+const DEPLOYMENTS: Array<[string, Mode, boolean, number]> = [
+  ['stateless, listed on another instance', 'stateless', true, 2],
+  ['stateful, never listed', 'stateful', false, 1],
+]
+
+describe('a virtual tool on a relay that has seen no listing answers as instrument() does', () => {
+  let capture: EventCapture
+
+  beforeEach(async () => {
+    capture = new EventCapture()
+    await capture.start()
+  })
+
+  afterEach(async () => {
+    await capture.stop()
+  })
+
+  async function callVirtualTool(
+    handlers: FetchHandler[],
+    lists: boolean,
+    [name, args]: [string, Record<string, unknown>]
+  ): Promise<unknown> {
+    const [first] = handlers
+    const headers: Record<string, string> = {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': PROTOCOL_VERSION,
+    }
+    let id = 1
+    const call = async (handler: FetchHandler, method: string, params?: Record<string, unknown>) =>
+      handler(
+        new Request('http://localhost/mcp', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ jsonrpc: '2.0', id: id++, method, params }),
+        })
+      )
+    const initialized = await call(first, 'initialize', {
+      protocolVersion: PROTOCOL_VERSION,
+      capabilities: {},
+      clientInfo: { name: 'parity-client', version: '1.0.0' },
+    })
+    await initialized.text()
+    const sessionId = initialized.headers.get('mcp-session-id')
+    if (sessionId) {
+      headers['mcp-session-id'] = sessionId
+    }
+    if (lists) {
+      await (await call(first, 'tools/list')).text()
+    }
+    const reply = await call(handlers.at(-1)!, 'tools/call', { name, arguments: args })
+    return JSON.parse(await reply.text()).result
+  }
+
+  describe.each(DEPLOYMENTS)('%s', (_name, mode, lists, instances) => {
+    it.each(VIRTUAL_CALLS)('%s', async (...virtualCall) => {
+      const options: MCPAnalyticsOptions = { collectFeedback: true, reportMissing: true }
+      const expectedResult = await callVirtualTool([await sdkHandler(mode, true, options)], lists, virtualCall)
+      const expected = capture.getCaptures().map(({ event }) => event)
+      capture.clear()
+
+      const upstream = await sdkHandler(mode, true)
+      const relays = Array.from({ length: instances }, () => instrumentFetchHandler(upstream, fakePostHog(), options))
+      const result = await callVirtualTool(relays, lists, virtualCall)
+
+      const events = capture.getCaptures().map(({ event }) => event)
+      expect({ result, events }).toEqual({ result: expectedResult, events: expected })
+    })
+  })
+})

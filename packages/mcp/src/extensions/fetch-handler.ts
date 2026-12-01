@@ -1,3 +1,5 @@
+import { uuidv7 } from '@posthog/core'
+
 import type {
   CompatibleRequestHandlerExtra,
   CompatibleTransportLike,
@@ -24,6 +26,8 @@ const RELAYED_METHODS = new Set<string>(['initialize', ...FORWARDED_METHODS])
 const MAX_SESSIONS = 1000
 const STATELESS_SESSION = ''
 const SERVER_INFO_META_KEY = 'io.modelcontextprotocol/serverInfo'
+const MCP_METHOD_HEADER = 'mcp-method'
+const MCP_NAME_HEADER = 'mcp-name'
 
 type JsonRpcId = string | number
 
@@ -161,6 +165,16 @@ function createRelay(send: SendUpstream, serverInfo: ServerClientInfoLike): Rela
     },
   }
   let listedTools: Map<string, ListedTool> | undefined
+  const rememberListing = (result: unknown): void => {
+    listedTools ??= new Map()
+    for (const tool of readListedTools(result)) {
+      listedTools.set(tool.name, tool)
+    }
+    const options = getServerTrackingData(relay)?.options
+    if (options) {
+      options.resolveOriginalTool ??= (name) => listedTools?.get(name)
+    }
+  }
   const handlers: MCPServerLike['_requestHandlers'] = new Map()
   for (const method of FORWARDED_METHODS) {
     handlers.set(method, (request, extra) => forward(send, request, extra))
@@ -170,20 +184,20 @@ function createRelay(send: SendUpstream, serverInfo: ServerClientInfoLike): Rela
     return forward(send, request, extra)
   })
   handlers.set('tools/list', async (request, extra) => {
-    const askedByInstrumentation = (extra as RelayExtra)[EXCHANGE].call.method !== 'tools/list'
-    if (askedByInstrumentation) {
-      return listedTools ? { tools: [...listedTools.values()] } : {}
+    const exchange = (extra as RelayExtra)[EXCHANGE]
+    if (exchange.call.method === 'tools/list') {
+      const result = await forward(send, request, extra)
+      rememberListing(result)
+      return result
     }
-    const result = await forward(send, request, extra)
-    listedTools ??= new Map()
-    for (const tool of readListedTools(result)) {
-      listedTools.set(tool.name, tool)
+    if (!listedTools) {
+      const id = `posthog-tools-list-${uuidv7()}`
+      const reply = await send(listingRequest(exchange, id), id)
+      if (reply.kind === 'result') {
+        rememberListing(reply.result)
+      }
     }
-    const options = getServerTrackingData(relay)?.options
-    if (options) {
-      options.resolveOriginalTool ??= (name) => listedTools?.get(name)
-    }
-    return result
+    return listedTools ? { tools: [...listedTools.values()] } : {}
   })
   const relay: Relay = {
     _requestHandlers: handlers,
@@ -223,15 +237,24 @@ async function forward(
 }
 
 function upstreamRequest({ httpRequest, call }: Exchange, request: MCPRequestLike): Request {
-  if (request.params === call.params) {
-    return httpRequest
-  }
+  return request.params === call.params ? httpRequest : withBody(httpRequest, { ...call, params: request.params })
+}
+
+/** A `tools/list` of the relay's own, sent as the client that made `exchange`'s call. */
+function listingRequest({ httpRequest, call }: Exchange, id: JsonRpcId): Request {
   const headers = new Headers(httpRequest.headers)
+  if (headers.has(MCP_METHOD_HEADER)) {
+    headers.set(MCP_METHOD_HEADER, 'tools/list')
+    headers.delete(MCP_NAME_HEADER)
+  }
+  const meta = call.params?._meta
+  const params = meta === undefined ? undefined : { _meta: meta }
+  return withBody(httpRequest, { id, method: 'tools/list', params }, headers)
+}
+
+function withBody(httpRequest: Request, call: RelayedCall, headers = new Headers(httpRequest.headers)): Request {
   headers.delete('content-length')
-  return copyRequest(httpRequest, {
-    headers,
-    body: JSON.stringify({ jsonrpc: '2.0', id: call.id, method: call.method, params: request.params }),
-  })
+  return copyRequest(httpRequest, { headers, body: JSON.stringify({ jsonrpc: '2.0', ...call }) })
 }
 
 function envelopeOf({ reply }: Exchange): Envelope | undefined {
