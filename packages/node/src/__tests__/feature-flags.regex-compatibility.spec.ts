@@ -71,6 +71,64 @@ describe('local regex compatibility', () => {
     }
   )
 
+  // The service matches nested repetition in linear time, and it cannot compile 210 copies of \w,
+  // so it matches that pattern under neither operator.
+  it.each(
+    ['regex', 'not_regex'].flatMap((operator) => [
+      { operator, pattern: '^(a+)+$', value: 'aaaaaaaaaaaaaaaaaaaaaaaaaaa\n', served: operator === 'not_regex' },
+      { operator, pattern: '\\w{210}', value: 'a'.repeat(210), served: false },
+    ])
+  )(
+    'defers $operator $pattern outside the portable subset to the server unless local-only',
+    async ({ operator, pattern, value, served }) => {
+      const flag = variantFlag({
+        groups: [{ properties: [{ key: 'plan', type: 'person', operator, value: pattern }], rollout_percentage: 100 }],
+      })
+      mockedFetch.mockImplementation(
+        apiImplementation({ localFlags: { flags: [flag] }, decideFlags: { 'regex-variant': served } })
+      )
+      posthog = new PostHog('TEST_API_KEY', {
+        host: 'http://example.com',
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        fetchRetryCount: 0,
+      })
+      const personProperties = { plan: value }
+
+      const flags = await posthog.evaluateFlags('user', { personProperties, onlyEvaluateLocally: true })
+      expect(flags.unresolvedFlags['regex-variant']).toBe('unsupported_definition')
+      expect(mockedFetch).not.toHaveBeenCalledWith(...anyFlagsCall)
+
+      expect(await posthog.getFeatureFlag('regex-variant', 'user', { personProperties })).toBe(served)
+      expect(mockedFetch.mock.calls.filter(([url]) => url === 'http://example.com/flags/?v=4')).toHaveLength(1)
+    }
+  )
+
+  it.each([
+    { pattern: '^(a+)+$', value: 'aaaaaaaaaaaaaaaaaaaaaaaaaaa\n' },
+    { pattern: '\\w{210}', value: 'b' },
+  ])('does not negate the deferred pattern $pattern into a cohort match', async ({ pattern, value }) => {
+    const cohorts: Record<string, PropertyGroup> = {
+      negated: {
+        type: 'AND',
+        values: [{ key: 'plan', type: 'person', operator: 'regex', value: pattern, negation: true }],
+      },
+    }
+    const flag = variantFlag({
+      groups: [{ properties: [{ key: 'id', type: 'cohort', value: 'negated' }], rollout_percentage: 100 }],
+    })
+    mockedFetch.mockImplementation(apiImplementation({ localFlags: { flags: [flag], cohorts } }))
+    posthog = new PostHog('TEST_API_KEY', {
+      host: 'http://example.com',
+      personalApiKey: 'TEST_PERSONAL_API_KEY',
+      fetchRetryCount: 0,
+    })
+
+    const flags = await posthog.evaluateFlags('user', { personProperties: { plan: value }, onlyEvaluateLocally: true })
+    expect(flags.unresolvedFlags['regex-variant']).toBe('unsupported_definition')
+    expect(flags.isEnabled('regex-variant')).toBe(false)
+    expect(mockedFetch).not.toHaveBeenCalledWith(...anyFlagsCall)
+  })
+
   it.each(['regex', 'not_regex'])('preserves an earlier deferred %s variant before a catch-all', async (operator) => {
     mockedFetch.mockImplementation(
       apiImplementation({
