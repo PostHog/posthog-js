@@ -4,6 +4,7 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
     readAsStringAsync: vi.fn(),
     writeAsStringAsync: vi.fn(),
     deleteAsync: vi.fn(),
+    moveAsync: vi.fn(),
     readDirectoryAsync: vi.fn().mockResolvedValue(['a', 'b']),
     makeDirectoryAsync: vi.fn(),
     getInfoAsync: vi.fn().mockResolvedValue({ exists: true }),
@@ -27,8 +28,12 @@ describe('PostHog React Native', () => {
 
   describe('storage', () => {
     let storage: PostHogRNStorage
-    beforeEach(() => {
-      mockedOptionalFileSystem!.readAsStringAsync.mockImplementation(() => {
+    beforeEach(async () => {
+      mockedOptionalFileSystem!.readAsStringAsync.mockImplementation((uri: string) => {
+        // A store's temporary file exists only after an interrupted write.
+        if (uri.endsWith('.tmp')) {
+          return Promise.reject(new Error('missing file'))
+        }
         const res = Promise.resolve(
           JSON.stringify({
             version: 'v1',
@@ -41,6 +46,8 @@ describe('PostHog React Native', () => {
       })
 
       storage = createEventsStorage(buildOptimisticAsyncStorage())
+      // Settled first: every storage shares one queue per store file, so a test's own reads would wait behind this one.
+      await storage.preloadPromise
     })
 
     it('should load storage from the file system', async () => {
@@ -64,7 +71,11 @@ describe('PostHog React Native', () => {
         })
       )
       await storage.preloadPromise
-      expect(mockedOptionalFileSystem!.readAsStringAsync).toHaveBeenCalledTimes(1)
+      expect(
+        mockedOptionalFileSystem!.readAsStringAsync.mock.calls.filter(
+          ([uri]) => uri === '/mock-doc-dir/.posthog-rn.json'
+        )
+      ).toHaveLength(1)
       expect(storage.getItem('foo')).toEqual('bar')
     })
 
@@ -128,7 +139,7 @@ describe('PostHog React Native', () => {
       expect(storage.getItem('foo')).toEqual('bar2')
       await storage.waitForPersist()
       expect(mockedOptionalFileSystem!.writeAsStringAsync).toHaveBeenCalledWith(
-        '/mock-doc-dir/.posthog-rn.json',
+        '/mock-doc-dir/.posthog-rn.json.tmp',
         JSON.stringify({
           version: 'v1',
           content: {
@@ -136,6 +147,10 @@ describe('PostHog React Native', () => {
           },
         })
       )
+      expect((mockedOptionalFileSystem as any).moveAsync).toHaveBeenCalledWith({
+        from: '/mock-doc-dir/.posthog-rn.json.tmp',
+        to: '/mock-doc-dir/.posthog-rn.json',
+      })
     })
 
     it('should wait for async persist to complete with waitForPersist', async () => {

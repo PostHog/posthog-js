@@ -83,6 +83,10 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
         expoFiles.remove(this.path)
         delete expoFiles.files[this.path]
       }
+      async move(destination: { path: string }): Promise<void> {
+        expoFiles.files[destination.path] = expoFiles.files[this.path]
+        delete expoFiles.files[this.path]
+      }
     },
   },
 }))
@@ -94,6 +98,8 @@ import { PostHog, PostHogCustomStorage, PostHogOptions } from '../src'
 const AI_DIR = 'cache/posthog-ai/test-token/'
 const aiFile = (file: string): string => `${AI_DIR}${file}.event`
 const isAiEventFile = (path: string): boolean => path.startsWith(AI_DIR) && path.endsWith('.event')
+/** The AI event files deleted so far. */
+const aiFileRemovals = (): string[] => expoFiles.remove.mock.calls.map(([key]) => key).filter(isAiEventFile)
 /** The AI event files written so far, in the order their writes started. */
 const aiFileWrites = (): string[] => expoFiles.write.mock.calls.map(([key]) => key).filter(isAiEventFile)
 /** The AI event files on disk, in the order the events were queued. */
@@ -431,14 +437,14 @@ describe('React Native captureAi', () => {
 
     expect(written).toHaveLength(2)
     expect(new Set(written).size).toBe(2)
-    expect(expoFiles.remove).not.toHaveBeenCalled()
+    expect(aiFileRemovals()).toEqual([])
 
     respond = () => ({ status: 200, body: { results: {} } })
     endResendWait(client)
     await client.flush()
 
     expect(aiFileWrites()).toEqual(written)
-    expect(expoFiles.remove.mock.calls.map(([key]) => key)).toEqual(written)
+    expect(aiFileRemovals()).toEqual(written)
     expect(storedFiles()).toEqual([])
   })
 
@@ -456,7 +462,7 @@ describe('React Native captureAi', () => {
     await (unreadable as any)._aiLane.waitForPersist()
     await unreadable.shutdown()
     posthog = undefined
-    expect(expoFiles.remove).not.toHaveBeenCalled()
+    expect(aiFileRemovals()).toEqual([])
 
     expoFiles.failingLists = false
     respond = () => ({ status: 200, body: { results: {} } })
@@ -659,7 +665,7 @@ describe('React Native captureAi', () => {
     await (client as any)._aiLane.waitForPersist()
 
     expect(aiFileWrites()).toHaveLength(2)
-    expect(expoFiles.remove).not.toHaveBeenCalled()
+    expect(aiFileRemovals()).toEqual([])
     expect(aiFileWrites().map((file) => JSON.parse(cache[file]).properties.index)).toEqual([18, 19])
   })
 
@@ -683,7 +689,7 @@ describe('React Native captureAi', () => {
 
     expect(expoFiles.read.mock.calls.filter(([path]) => path.includes('-ai-'))).toEqual([])
     expect(expoFiles.write.mock.calls.filter(([path]) => path.includes('-ai-'))).toEqual([])
-    expect(expoFiles.remove).not.toHaveBeenCalled()
+    expect(aiFileRemovals()).toEqual([])
     expect(errors).toEqual([])
 
     respond = () => ({ status: 200, body: { results: {} } })

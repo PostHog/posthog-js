@@ -171,29 +171,124 @@ export type ExpoFileStorage = PostHogCustomStorage & {
   keys: () => Promise<string[]>
 }
 
+/** Where a store is written in full before it replaces the store, so a write cut off mid-way leaves the store intact. */
+const TEMP_SUFFIX = '.tmp'
+
+/** The file operations a store replaced whole needs, by file name within its directory. */
+interface WholeFileOps {
+  read(name: string): Promise<string | null>
+  write(name: string, value: string): Promise<void>
+  remove(name: string): Promise<void>
+  move(from: string, to: string): Promise<void>
+}
+
+/** Runs operations on one store file one at a time, so two never share its temporary file; one starts at once when none is pending. */
+type StoreQueue = <T>(name: string, op: () => Promise<T>) => Promise<T>
+
+/** Pending operations by store file, shared by every storage, so two clients writing one file take turns too. */
+const pendingStoreOps = new Map<string, Promise<void>>()
+
+/** The queue for the store files in one directory, keyed by where the file is rather than by the storage using it. */
+const storeQueueFor =
+  (directory: ExpoDirectory, subdirectory?: string): StoreQueue =>
+  (name, op) => {
+    const file = `${directory}/${subdirectory ?? ''}/${name}`
+    const previous = pendingStoreOps.get(file)
+    const result = previous ? previous.then(op) : op()
+    const settled = result.then(
+      () => {},
+      () => {}
+    )
+    pendingStoreOps.set(file, settled)
+    void settled.then(() => {
+      if (pendingStoreOps.get(file) === settled) {
+        pendingStoreOps.delete(file)
+      }
+    })
+    return result
+  }
+
+const isCompleteJson = (content: string | null): content is string => {
+  if (content === null) {
+    return false
+  }
+  try {
+    JSON.parse(content)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// In the queue, so a read never lands between a write deleting the store and moving the new one in, and no write can
+// overwrite a temporary file that is the only complete copy before it is put back in place.
+const readWhole = (ops: WholeFileOps, queue: StoreQueue, name: string): Promise<string | null> =>
+  queue(name, async () => {
+    const [current, temp] = await Promise.all([ops.read(name), ops.read(name + TEMP_SUFFIX)])
+    // A temporary file is left only when a write was interrupted.
+    if (temp === null) {
+      return current
+    }
+    // Killed while writing the temporary file, the store is complete and the temporary file is stale.
+    if (isCompleteJson(current)) {
+      await ops.remove(name + TEMP_SUFFIX).catch(() => {})
+      return current
+    }
+    // Killed while it replaced the store, the store is missing or, where a move copies, cut off, and the temporary
+    // file is complete: it is moved back into place.
+    if (!isCompleteJson(temp)) {
+      return current ?? temp
+    }
+    await ops
+      .remove(name)
+      .then(() => ops.move(name + TEMP_SUFFIX, name))
+      .catch(() => {})
+    return temp
+  })
+
+const writeWhole = (ops: WholeFileOps, queue: StoreQueue, name: string, value: string): Promise<void> =>
+  queue(name, async () => {
+    await ops.write(name + TEMP_SUFFIX, value)
+    // Deleted first: older expo-file-system versions have no option to move over an existing file.
+    await ops.remove(name)
+    await ops.move(name + TEMP_SUFFIX, name)
+  })
+
 const buildLegacyStorage = (
   filesystem: any,
   directory: ExpoDirectory,
-  subdirectory?: string
+  subdirectory?: string,
+  replaceWhole = false
 ): ExpoFileStorage | undefined => {
   const baseUri = directory === 'document' ? filesystem.documentDirectory : filesystem.cacheDirectory
   if ((directory === 'cache' || subdirectory) && !baseUri) {
     return undefined
   }
   const directoryUri = subdirectory ? `${baseUri}${subdirectory}/` : baseUri
-  return {
-    async getItem(key: string) {
+  const at = (name: string): string => (directoryUri || '') + name
+  const ops: WholeFileOps = {
+    async read(name) {
       try {
-        const uri = (directoryUri || '') + key
-        const stringContent = await filesystem.readAsStringAsync(uri)
-        return stringContent
+        return await filesystem.readAsStringAsync(at(name))
       } catch (e) {
         return null
       }
     },
+    write: (name, value) => filesystem.writeAsStringAsync(at(name), value),
+    remove: (name) => filesystem.deleteAsync(at(name), { idempotent: true }),
+    move: (from, to) => filesystem.moveAsync({ from: at(from), to: at(to) }),
+  }
+  const queue = storeQueueFor(directory, subdirectory)
+  return {
+    async getItem(key: string) {
+      return replaceWhole ? readWhole(ops, queue, key) : ops.read(key)
+    },
 
     async setItem(key: string, value: string) {
-      const uri = (directoryUri || '') + key
+      const uri = at(key)
+      if (replaceWhole) {
+        return writeWhole(ops, queue, key, value)
+      }
       try {
         await filesystem.writeAsStringAsync(uri, value)
       } catch (e) {
@@ -221,9 +316,15 @@ const buildLegacyStorage = (
 
 /**
  * Storage in one of Expo's app directories, or in `subdirectory` of it, which a write creates when it is
- * missing. Undefined where expo-file-system isn't available.
+ * missing. With `replaceWhole`, each write goes to a temporary file that then replaces the stored one, because
+ * neither Expo API writes atomically: an app killed mid-write keeps its last complete value. Undefined where
+ * expo-file-system isn't available.
  */
-const buildExpoFileStorage = (directory: ExpoDirectory, subdirectory?: string): ExpoFileStorage | undefined => {
+const buildExpoFileStorage = (
+  directory: ExpoDirectory,
+  subdirectory?: string,
+  replaceWhole = false
+): ExpoFileStorage | undefined => {
   // expo-file-system is not supported on web and macos, so we need to use the react-native-async-storage package instead
   // see https://github.com/PostHog/posthog-js-lite/blob/5fb7bee96f739b243dfea5589e2027f16629e8cd/posthog-react-native/src/optional/OptionalExpoFileSystem.ts#L7-L11
   const supportedPlatform = !isWeb() && !isMacOS()
@@ -253,17 +354,33 @@ const buildExpoFileStorage = (directory: ExpoDirectory, subdirectory?: string): 
         if (!directoryPath) {
           return undefined
         }
-        return {
-          async getItem(key: string) {
+        const ops: WholeFileOps = {
+          async read(name) {
             try {
               // File constructor accepts Directory instances and joins path segments
               // See https://docs.expo.dev/versions/latest/sdk/filesystem/
-              const file = new filesystem.File(directoryPath, key)
-              const stringContent = await file.text()
-              return stringContent
+              return await new filesystem.File(directoryPath, name).text()
             } catch (e) {
               return null
             }
+          },
+          write: async (name, value) => {
+            await new filesystem.File(directoryPath, name).write(value)
+          },
+          remove: async (name) => {
+            const file = new filesystem.File(directoryPath, name)
+            if (file.exists) {
+              file.delete()
+            }
+          },
+          move: async (from, to) => {
+            await new filesystem.File(directoryPath, from).move(new filesystem.File(directoryPath, to))
+          },
+        }
+        const queue = storeQueueFor(directory, subdirectory)
+        return {
+          async getItem(key: string) {
+            return replaceWhole ? readWhole(ops, queue, key) : ops.read(key)
           },
 
           async setItem(key: string, value: string) {
@@ -272,8 +389,10 @@ const buildExpoFileStorage = (directory: ExpoDirectory, subdirectory?: string): 
             if (subdirectory && !directoryPath.exists) {
               directoryPath.create({ intermediates: true, idempotent: true })
             }
-            const file = new filesystem.File(directoryPath, key)
-            await file.write(value)
+            if (replaceWhole) {
+              return writeWhole(ops, queue, key, value)
+            }
+            await ops.write(key, value)
           },
 
           async removeItem(key: string) {
@@ -300,7 +419,7 @@ const buildExpoFileStorage = (directory: ExpoDirectory, subdirectory?: string): 
     const legacyModule = (OptionalExpoFileSystemLegacy || OptionalExpoFileSystem) as any
     try {
       if (legacyModule && typeof legacyModule.readAsStringAsync === 'function') {
-        return buildLegacyStorage(legacyModule, directory, subdirectory)
+        return buildLegacyStorage(legacyModule, directory, subdirectory, replaceWhole)
       }
     } catch (e) {}
   }
@@ -326,7 +445,7 @@ export const buildOptimisticAsyncStorage = (): PostHogCustomStorage | undefined 
     return undefined
   }
 
-  const fileStorage = buildExpoFileStorage('document')
+  const fileStorage = buildExpoFileStorage('document', undefined, true)
   if (fileStorage) {
     return fileStorage
   }

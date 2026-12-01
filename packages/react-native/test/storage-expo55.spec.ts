@@ -46,6 +46,7 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
       text: mockFileText,
       write: mockFileWrite,
       delete: mockFileDelete,
+      move: vi.fn(),
       exists: key !== 'missing-key',
     })),
   },
@@ -79,14 +80,15 @@ describe('Expo SDK 55 - prefers new File API over working legacy subpath', () =>
     mockFileText.mockResolvedValue('stored-value')
   })
 
-  it('should use new File/Paths API even when legacy subpath is available', () => {
+  it('should use new File/Paths API even when legacy subpath is available', async () => {
     const storage = buildOptimisticAsyncStorage()
     expect(storage).toBeDefined()
 
     // Verify it uses new API
-    storage!.setItem('test-key', 'test-value')
+    await storage!.setItem('test-key', 'test-value')
     expect((OptionalExpoFileSystem as any).File).toHaveBeenCalledWith(mockDocument, 'test-key')
     expect(mockFileWrite).toHaveBeenCalledWith('test-value')
+    expect((OptionalExpoFileSystem as any).File).toHaveBeenCalledWith(mockDocument, 'test-key.tmp')
 
     // Legacy methods should NOT be called
     expect(mockLegacyReadAsStringAsync).not.toHaveBeenCalled()
