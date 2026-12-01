@@ -79,6 +79,7 @@ const EXCHANGE = Symbol('posthog.mcp.exchange')
 type RelayExtra = CompatibleRequestHandlerExtra & { [EXCHANGE]: Exchange }
 
 class UpstreamJsonRpcError extends Error {
+  override readonly name = 'McpError'
   readonly code: number
   readonly data: unknown
 
