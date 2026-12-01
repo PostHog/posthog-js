@@ -2,4 +2,4 @@
 'posthog-react-native': patch
 ---
 
-Document that the project's mobile session replay masking setting can turn masking on
+Document that, with `@posthog/react-native-plugin` 3.0, the project's mobile masking setting can turn `maskAllTextInputs` and `maskAllImages` on but never off
