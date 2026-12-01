@@ -64,7 +64,7 @@ describe('hogStdio', () => {
         { logLevel: 'info' as const, expected: { stdout: 'inherit', stderr: 'inherit' } },
         { logLevel: 'warn' as const, expected: { stdout: 'ignore', stderr: 'inherit' } },
         { logLevel: 'error' as const, expected: { stdout: 'ignore', stderr: 'inherit' } },
-        { logLevel: 'silent' as const, expected: { stdout: 'ignore', stderr: 'ignore' } },
+        { logLevel: 'silent' as const, expected: { stdout: 'ignore', stderr: 'inherit' } },
     ])("keeps hog's upload report out of a $logLevel build log", ({ logLevel, expected }) => {
         expect(hogStdio(logLevel)).toEqual(expected)
     })

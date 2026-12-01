@@ -14,18 +14,11 @@ const MIN_HOG_VERSION = '1.0.0'
 
 /**
  * Where hog's output goes for a plugin log level. hog writes its upload report to stdout, and its
- * warnings and errors to stderr.
+ * warnings and errors to stderr. stderr always reaches the build log, even when silent, because a
+ * failed upload otherwise fails the build with no reason.
  */
 export function hogStdio(logLevel: LogLevel): OutputStdio {
-    switch (logLevel) {
-        case 'silent':
-            return { stdout: 'ignore', stderr: 'ignore' }
-        case 'warn':
-        case 'error':
-            return { stdout: 'ignore', stderr: 'inherit' }
-        default:
-            return { stdout: 'inherit', stderr: 'inherit' }
-    }
+    return { stdout: logLevel === 'debug' || logLevel === 'info' ? 'inherit' : 'ignore', stderr: 'inherit' }
 }
 
 /**

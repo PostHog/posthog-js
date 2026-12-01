@@ -8,6 +8,8 @@ const args = process.argv.slice(2)
 const log = (entry) => fs.appendFileSync(process.env.FIXTURE_CLI_LOG, JSON.stringify(entry) + '\n')
 
 async function main() {
+  // The plugins pin hog's text output through the environment, so `release` prints only the id.
+  assert.equal(process.env.HOG_OUTPUT, 'text')
   if (args[0] === 'error-tracking' && args[1] === 'release') {
     assert(process.env.FIXTURE_RELEASE, 'No release resolution is expected outside production builds')
     log({ command: 'release', args, releaseId: process.env.FIXTURE_RELEASE })
@@ -16,7 +18,7 @@ async function main() {
   }
   if (process.env.FIXTURE_TURBOPACK === '1') {
     assert.deepEqual(args.slice(0, 2), ['error-tracking', 'upload'])
-    assert.deepEqual(args.slice(3), ['--kind', 'js', '--release-mode', 'event', '-o', 'text'])
+    assert.deepEqual(args.slice(3), ['--kind', 'js', '--release-mode', 'event'])
     const directory = args[2]
     const files = fs.globSync('**/*.js.map', { cwd: directory }).flatMap((relative) => {
       const file = path.join(directory, relative.slice(0, -'.map'.length))
@@ -41,7 +43,7 @@ async function main() {
     log({ command: 'upload', args, files })
     return
   }
-  assert.deepEqual(args, ['error-tracking', 'upload', '-', '--kind', 'js', '--release-mode', 'event', '-o', 'text'])
+  assert.deepEqual(args, ['error-tracking', 'upload', '-', '--kind', 'js', '--release-mode', 'event'])
   let input = ''
   for await (const chunk of process.stdin) input += chunk
   const files = input
