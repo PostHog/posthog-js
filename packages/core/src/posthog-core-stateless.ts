@@ -2,6 +2,7 @@ import type { OtlpLogsPayload, OtlpMetricsPayload, OtlpTracesPayload } from '@po
 import type { SendMetricsBatchOutcome } from './metrics/types'
 import type { SendTracesBatchOutcome } from './traces/types'
 import { SimpleEventEmitter } from './eventemitter'
+import { EVENT_OPTION_LEGACY_PROPERTIES } from './event-options'
 import { getFeatureFlagValue, minimizeFlagCalledEventProperties, normalizeFlagsResponse } from './featureFlagUtils'
 import { gzipCompress, isGzipSupported } from './gzip'
 import {
@@ -156,6 +157,9 @@ type RequiredResponseHandling<T> = {
 type SuccessfulWriteResponseHandling = {
   type: 'successful-write'
 }
+
+/** Properties that set a per-event option, kept on a minimal `$feature_flag_called` event so it keeps the option. */
+const FLAG_CALLED_OPTION_PROPERTIES: readonly string[] = Object.values(EVENT_OPTION_LEGACY_PROPERTIES)
 
 export const maybeAdd = (key: string, value: JsonType | undefined): Record<string, JsonType> =>
   value !== undefined ? { [key]: value } : {}
@@ -629,7 +633,7 @@ export abstract class PostHogCoreStateless {
       properties.$feature_flag_has_experiment === false &&
       this.isMinimalFlagCalledEventsEnabled()
     ) {
-      properties = minimizeFlagCalledEventProperties(properties)
+      properties = minimizeFlagCalledEventProperties(properties, FLAG_CALLED_OPTION_PROPERTIES)
     }
     return {
       distinct_id: payload.distinct_id,

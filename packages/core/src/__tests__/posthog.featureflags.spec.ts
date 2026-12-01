@@ -1014,6 +1014,20 @@ describe('PostHog Feature Flags v4', () => {
           })
         })
 
+        it('keeps registered option properties on a minimal event', async () => {
+          mockFlagsEndpoint({ minimalFlagCalledEvents: true, hasExperiment: false })
+          posthog.register({ $cookieless_mode: true, $ignore_sent_at: true, $product_tour_id: 'tour-1' })
+
+          const properties = await getFlagCalledProperties()
+
+          expect(properties).toMatchObject({
+            $cookieless_mode: true,
+            $ignore_sent_at: true,
+            $product_tour_id: 'tour-1',
+          })
+          expect(properties).not.toHaveProperty('super_prop')
+        })
+
         it('should send the full event when gated but the flag has an experiment', async () => {
           mockFlagsEndpoint({ minimalFlagCalledEvents: true, hasExperiment: true })
 
