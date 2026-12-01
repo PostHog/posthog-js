@@ -70,7 +70,8 @@ function findGroovyJar(): string | undefined {
       subdirectories(root).filter((directory) => /^gradle(-[\d.]+)?$/.test(path.basename(directory)))
     ),
   ]
-  const gradleOnPath = spawnSync('sh', ['-c', 'command -v gradle'], { encoding: 'utf8' }).stdout.trim()
+  // stdout is null where sh is missing, as on Windows.
+  const gradleOnPath = spawnSync('sh', ['-c', 'command -v gradle'], { encoding: 'utf8' }).stdout?.trim()
   if (gradleOnPath) {
     installedHomes.push(path.resolve(path.dirname(fs.realpathSync(gradleOnPath)), '..'))
   }
@@ -87,6 +88,8 @@ function findGroovyJar(): string | undefined {
 const java = findJava()
 const groovyJar = findGroovyJar()
 
+// Writes the harness and compiles it once, which leaves each case a plain JVM start. Returns the
+// class path that runs it.
 function buildHarness(directory: string): string {
   const contents = fs.readFileSync(GRADLE_PATH, 'utf8')
   const start = contents.indexOf('abstract class PostHogCli {')
@@ -122,6 +125,7 @@ function buildHarness(directory: string): string {
       '  println "clone=${PostHogCli.cloneCommand(kind, command, "PACKAGER_MAP", "COMPOSED_MAP", ["--release-name", "app"], releaseModeArgs).join(" ")}"',
       '  println "upload=${PostHogCli.uploadCommand(kind, command, "MAPS_DIR", ["--release-name", "app"], ["--skip-on-conflict"], releaseModeArgs).join(" ")}"',
       '  PostHogCli.cliEnvironment(kind, dotenvFilePath, System.getenv(), args[0]).each { name, value -> println "env=${name}=${value}" }',
+      '  println "dryRun=${PostHogCli.hogDryRun(kind, dotenvFilePath, System.getenv(), args[0])}"',
       '  log.warnings.each { println "warning=${it}" }',
       '} catch (RuntimeException error) {',
       '  println "error=${error.message}"',
@@ -129,7 +133,17 @@ function buildHarness(directory: string): string {
       '',
     ].join('\n')
   )
-  return harness
+
+  const classes = path.join(directory, 'classes')
+  const compiled = spawnSync(
+    java!,
+    ['-cp', groovyJar!, 'org.codehaus.groovy.tools.FileSystemCompiler', '-d', classes, harness],
+    { encoding: 'utf8' }
+  )
+  if (compiled.status !== 0) {
+    throw new Error(`Could not compile the posthog.gradle harness:\n${compiled.stdout}${compiled.stderr}`)
+  }
+  return [groovyJar!, classes].join(path.delimiter)
 }
 
 const versionStub = (versionLine: string): string =>
@@ -137,11 +151,11 @@ const versionStub = (versionLine: string): string =>
 
 describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
   let directory: string
-  let harness: string
+  let harnessClasspath: string
 
   beforeAll(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'posthog-gradle-cli-'))
-    harness = buildHarness(directory)
+    harnessClasspath = buildHarness(directory)
   })
 
   afterAll(() => {
@@ -184,6 +198,8 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
     upload?: string
     // The variables the upload adds to the CLI's environment.
     cliEnv: Record<string, string>
+    // Whether the task skips both steps as a hog dry run.
+    dryRun: boolean
     dotenvPath: string
   }
 
@@ -241,7 +257,8 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
 
     const dotenvArg = options.dotenv !== undefined && options.dotenvProperty !== false ? dotenvPath : ''
     const harnessArgs = [project, options.windows ? 'windows' : 'unix', dotenvArg, options.releaseMode ?? '']
-    const result = spawnSync(java!, ['-cp', groovyJar!, 'groovy.ui.GroovyMain', harness, ...harnessArgs], {
+    // A short-lived JVM starts faster without the optimizing compiler.
+    const result = spawnSync(java!, ['-XX:TieredStopAtLevel=1', '-cp', harnessClasspath, 'harness', ...harnessArgs], {
       // A clean environment: pnpm's NODE_PATH and npm_config_* variables would let node and npm
       // find the workspace's own CLIs, and a runner's CI variables would change the warnings.
       env: { HOME: os.homedir(), PATH: [pathBin, ISOLATED_PATH].join(path.delimiter), ...env },
@@ -264,11 +281,12 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
         })
     )
     return {
-      lines: output.filter((line) => !/^(command|clone|upload|env)=/.test(line)),
+      lines: output.filter((line) => !/^(command|clone|upload|env|dryRun)=/.test(line)),
       command: withProject('command='),
       clone: withProject('clone='),
       upload: withProject('upload='),
       cliEnv,
+      dryRun: output.includes('dryRun=true'),
       dotenvPath,
     }
   }
@@ -540,6 +558,25 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
     )
   })
 
+  it.each([
+    ['POSTHOG_CLI_DRY_RUN=1', { POSTHOG_CLI_DRY_RUN: '1' }],
+    ['HOG_DRY_RUN=1', { HOG_DRY_RUN: '1' }],
+    ['HOG_DRY_RUN= Yes ', { HOG_DRY_RUN: ' Yes ' }],
+  ])('skips both hog steps in a dry run with %s, as posthog-cli exits 0 from both', (_case, env) => {
+    const { dryRun } = resolveCli({ hog: HOG }, env)
+
+    expect(dryRun).toBe(true)
+  })
+
+  it.each([
+    ['hog with HOG_DRY_RUN=0', { hog: HOG }, { HOG_DRY_RUN: '0' }],
+    ['posthog-cli with POSTHOG_CLI_DRY_RUN=1', { posthogCli: POSTHOG_CLI }, { POSTHOG_CLI_DRY_RUN: '1' }],
+  ])('runs both steps for %s', (_case, stubs, env) => {
+    const { dryRun } = resolveCli(stubs, env)
+
+    expect(dryRun).toBe(false)
+  })
+
   it('names hog when neither CLI is installed', () => {
     const { lines } = resolveCli({})
 
@@ -589,6 +626,14 @@ describe('posthog.gradle upload task wiring', () => {
       /PostHogCli\.cloneCommand\(\s*cliKind, cliCommand, packagerSourcemapOutput, sourcemapOutput, extraArgs, posthogReleaseModeArgs\)/
     )
     expect(doFirst).not.toContain('posthogUploadArgs')
+  })
+
+  it('skips both steps for a hog dry run before the clone', () => {
+    expect(doFirst).toMatch(
+      /it\.ext\.posthogDryRunSkip = PostHogCli\.hogDryRun\(cliKind, posthogDotenvFilePath, System\.getenv\(\), reactRoot\)\s*if \(it\.ext\.posthogDryRunSkip\) \{[^}]*return\s*\}/
+    )
+    expect(doFirst.indexOf('posthogDryRunSkip')).toBeLessThan(doFirst.indexOf('PostHogCli.cloneCommand('))
+    expect(doLast).toMatch(/^doLast \{\s*if \(it\.ext\.posthogDryRunSkip\) \{\s*return\s*\}/)
   })
 
   it('uploads in doLast with the conflict flags', () => {

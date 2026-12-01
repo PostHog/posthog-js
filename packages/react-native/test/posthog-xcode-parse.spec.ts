@@ -866,6 +866,57 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
     }
   })
 
+  // Behaves like hog in a dry run: the clone writes no composed map, and the upload then finds no
+  // chunk ID and fails.
+  const HOG_DRY_RUN_STUB = [
+    '#!/bin/sh',
+    'echo "hog $1 $2 dry=$HOG_DRY_RUN" >> "$CLI_TRACE_PATH"',
+    'case "$1 $2" in',
+    '  "error-tracking clone")',
+    '    case "$HOG_DRY_RUN" in 1|true) ;; *) echo cloned > "$4.cloned" ;; esac',
+    '    exit 0',
+    '    ;;',
+    '  "error-tracking upload")',
+    '    if [ ! -f "$3/main.jsbundle.map.cloned" ]; then',
+    '      echo "None of the Hermes maps has a chunk ID, so nothing was uploaded." >&2',
+    '      exit 1',
+    '    fi',
+    '    exit 0',
+    '    ;;',
+    'esac',
+    '',
+  ].join('\n')
+
+  it.each([
+    ['POSTHOG_CLI_DRY_RUN=1', { POSTHOG_CLI_DRY_RUN: '1' }],
+    ['HOG_DRY_RUN=1', { HOG_DRY_RUN: '1' }],
+    ['HOG_DRY_RUN= Yes ', { HOG_DRY_RUN: ' Yes ' }],
+  ])('skips both hog steps in a dry run with %s, as posthog-cli exits 0 from both', (_case, env) => {
+    const { status, invocations, output } = runWrapper([], env, undefined, null, HOG_DRY_RUN_STUB)
+
+    expect(status).toBe(0)
+    expect(invocations).toEqual([])
+    expect(outputLines(output)).toContain(
+      '[PostHog] HOG_DRY_RUN is on, so the build skipped the Hermes source map upload.'
+    )
+    expect(output).not.toContain('None of the Hermes maps has a chunk ID')
+  })
+
+  it('runs both hog steps when HOG_DRY_RUN is off', () => {
+    const { status, invocations } = runWrapper([], { HOG_DRY_RUN: '0' }, undefined, null, HOG_DRY_RUN_STUB)
+
+    expect(status).toBe(0)
+    expect(invocations).toEqual(['hog error-tracking clone dry=0', 'hog error-tracking upload dry=0'])
+  })
+
+  it('leaves a posthog-cli dry run to posthog-cli', () => {
+    const { status, invocations, output } = runWrapper([], { POSTHOG_CLI_DRY_RUN: '1' }, undefined, CLI_NEW_ENOUGH)
+
+    expect(status).toBe(0)
+    expect(invocations).toHaveLength(2)
+    expect(output).not.toContain('HOG_DRY_RUN is on')
+  })
+
   it('names hog when neither CLI is installed', () => {
     const { status, output } = runWrapper([], {}, undefined, null)
 

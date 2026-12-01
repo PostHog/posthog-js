@@ -161,6 +161,14 @@ plugins.withId('com.android.application') {
                             // lives for hours, and a memo there would miss a CLI upgrade.
                             def (cliKind, _, cliCommand) = PostHogCli.resolveCli(
                                 rootDirFile, reactRoot, osCompatibility, posthogDotenvFilePath, System.getenv(), logger)
+                            // hog's dry-run clone writes no composed map, so its dry-run upload then
+                            // finds no chunk ID and fails the build. posthog-cli exits 0 from both
+                            // steps in a dry run, so a hog dry run skips both.
+                            it.ext.posthogDryRunSkip = PostHogCli.hogDryRun(cliKind, posthogDotenvFilePath, System.getenv(), reactRoot)
+                            if (it.ext.posthogDryRunSkip) {
+                                logger.lifecycle("[PostHog] HOG_DRY_RUN is on, so the build skipped the Hermes source map upload.")
+                                return
+                            }
                             def posthogReleaseModeArgs = PostHogCli.releaseModeArgsFor(
                                 cliKind, cliCommand, posthogReleaseMode, posthogReleaseModeExplicit, logger)
                             it.ext.posthogCliKind = cliKind
@@ -185,6 +193,9 @@ plugins.withId('com.android.application') {
                         }
 
                         doLast {
+                            if (it.ext.posthogDryRunSkip) {
+                                return
+                            }
                             def cliKind = it.ext.posthogCliKind
                             def cliCommand = it.ext.posthogCliCommand
                             def posthogReleaseModeArgs = it.ext.posthogReleaseModeArgs
@@ -431,6 +442,20 @@ abstract class PostHogCli {
             return explicit ? ["--release-mode", mode] : []
         }
         return releaseModeArgs(cliCommand, mode, explicit, logger)
+    }
+
+    static final Set<String> TRUE_VALUES = new HashSet<String>(["1", "true", "yes", "on"])
+
+    /**
+     * Whether hog runs as a dry run: HOG_DRY_RUN, after the posthog-cli carry-over, read as hog
+     * reads it, trimmed and in any case. Always false for posthog-cli.
+     */
+    static boolean hogDryRun(String cliKind, String dotenvFilePath, Map<String, String> env, baseDir) {
+        if (cliKind != "hog") {
+            return false
+        }
+        def value = cliEnvironment("hog", dotenvFilePath, env, baseDir)["HOG_DRY_RUN"] ?: env["HOG_DRY_RUN"]
+        return value != null && TRUE_VALUES.contains(value.trim().toLowerCase())
     }
 
     /** hog prints JSON when its output is not a terminal, so the build log asks for text. */
