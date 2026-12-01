@@ -52,8 +52,10 @@ type UpstreamReply =
 interface Exchange {
   httpRequest: Request
   call: RelayedCall
-  envelope?: Envelope
+  reply?: UpstreamReply
 }
+
+type SendUpstream = (request: Request, id: JsonRpcId) => Promise<UpstreamReply>
 
 const EXCHANGE = Symbol('posthog.mcp.exchange')
 
@@ -82,8 +84,15 @@ export function createInstrumentedFetchHandler(
   instrument: (server: MCPServerLike) => unknown
 ): FetchHandler {
   const serverInfo: ServerClientInfoLike = { name: undefined }
+  const send: SendUpstream = async (request, id) => {
+    const reply = await readUpstreamReply(await upstream(request), id)
+    if (reply.kind === 'result') {
+      Object.assign(serverInfo, readServerInfo(reply.result))
+    }
+    return reply
+  }
   const newRelay = (): MCPServerLike => {
-    const relay = createRelay(upstream, serverInfo)
+    const relay = createRelay(send, serverInfo)
     instrument(relay)
     return relay
   }
@@ -98,30 +107,38 @@ export function createInstrumentedFetchHandler(
     if (!call) {
       return upstream(request)
     }
-
-    const sessionKey = call.method === 'initialize' ? undefined : (sessionId ?? STATELESS_SESSION)
-    const relay = (sessionKey !== undefined && relays.get(sessionKey)) || newRelay()
     const exchange: Exchange = { httpRequest: request, call }
+
+    if (call.method === 'initialize') {
+      exchange.reply = await send(request, call.id)
+      const issuedSessionId = normalizeHeaderString(envelopeOf(exchange)?.headers.get(MCP_SESSION_HEADER))
+      const relay = newRelay()
+      const response = await runInstrumented(relay, exchange, issuedSessionId)
+      if (issuedSessionId) {
+        relays.set(issuedSessionId, relay)
+      }
+      return response
+    }
+
+    const sessionKey = sessionId ?? STATELESS_SESSION
+    const relay = relays.get(sessionKey) ?? newRelay()
     const response = await runInstrumented(relay, exchange, sessionId)
-    const answeredSessionKey = sessionKey ?? normalizeHeaderString(exchange.envelope?.headers.get(MCP_SESSION_HEADER))
-    if (exchange.envelope && answeredSessionKey !== undefined) {
-      relays.set(answeredSessionKey, relay)
+    if (envelopeOf(exchange)) {
+      relays.set(sessionKey, relay)
     }
     return response
   }
 }
 
-function createRelay(upstream: FetchHandler, serverInfo: ServerClientInfoLike): MCPServerLike {
+function createRelay(send: SendUpstream, serverInfo: ServerClientInfoLike): MCPServerLike {
   let clientInfo: ServerClientInfoLike | undefined
   const handlers: MCPServerLike['_requestHandlers'] = new Map()
   for (const method of FORWARDED_METHODS) {
-    handlers.set(method, (request, extra) => forward(upstream, request, extra))
+    handlers.set(method, (request, extra) => forward(send, request, extra))
   }
-  handlers.set('initialize', async (request, extra) => {
+  handlers.set('initialize', (request, extra) => {
     clientInfo = request.params?.clientInfo as ServerClientInfoLike | undefined
-    const result = await forward(upstream, request, extra)
-    Object.assign(serverInfo, (result as { serverInfo?: ServerClientInfoLike }).serverInfo)
-    return result
+    return forward(send, request, extra)
   })
   return {
     _requestHandlers: handlers,
@@ -136,18 +153,17 @@ function createRelay(upstream: FetchHandler, serverInfo: ServerClientInfoLike): 
 }
 
 async function forward(
-  upstream: FetchHandler,
+  send: SendUpstream,
   request: MCPRequestLike,
   extra: CompatibleRequestHandlerExtra | undefined
 ): Promise<unknown> {
   const exchange = (extra as RelayExtra)[EXCHANGE]
-  const reply = await readUpstreamReply(await upstream(upstreamRequest(exchange, request)), exchange.call.id)
+  exchange.reply ??= await send(upstreamRequest(exchange, request), exchange.call.id)
+  const { reply } = exchange
   switch (reply.kind) {
     case 'result':
-      exchange.envelope = reply.envelope
       return reply.result
     case 'error':
-      exchange.envelope = reply.envelope
       throw new UpstreamJsonRpcError(reply.error)
     case 'passthrough':
       throw new UpstreamPassthrough(reply.response)
@@ -168,6 +184,17 @@ function upstreamRequest({ httpRequest, call }: Exchange, request: MCPRequestLik
   })
 }
 
+function envelopeOf({ reply }: Exchange): Envelope | undefined {
+  return reply && reply.kind !== 'passthrough' ? reply.envelope : undefined
+}
+
+function readServerInfo(result: unknown): ServerClientInfoLike | undefined {
+  const info = isRecord(result) ? result.serverInfo : undefined
+  return isRecord(info) && typeof info.name === 'string'
+    ? { name: info.name, version: typeof info.version === 'string' ? info.version : undefined }
+    : undefined
+}
+
 async function runInstrumented(
   relay: MCPServerLike,
   exchange: Exchange,
@@ -184,13 +211,13 @@ async function runInstrumented(
   const handler = relay._requestHandlers.get(call.method)!
   try {
     const result = await handler({ jsonrpc: '2.0', ...call }, extra)
-    return encodeReply({ jsonrpc: '2.0', id: call.id, result }, exchange.envelope)
+    return encodeReply({ jsonrpc: '2.0', id: call.id, result }, envelopeOf(exchange))
   } catch (error) {
     if (error instanceof UpstreamPassthrough) {
       return error.response
     }
     if (error instanceof UpstreamJsonRpcError) {
-      return encodeReply({ jsonrpc: '2.0', id: call.id, error: error.body }, exchange.envelope)
+      return encodeReply({ jsonrpc: '2.0', id: call.id, error: error.body }, envelopeOf(exchange))
     }
     throw error
   }

@@ -185,6 +185,20 @@ describe.each(upstreams)('instrumentFetchHandler in front of %s', (_name, makeUp
     ])
   })
 
+  it('captures initialize in the session and server of the requests that follow it', async () => {
+    const client = mcpClient(instrumentFetchHandler(upstream.handler, fakePostHog()))
+    await client.initialize()
+    await client.call('tools/list')
+
+    const [initialize, listing] = capture.getCaptures().map(({ properties }) => properties)
+    expect(initialize).toMatchObject({
+      $session_id: listing.$session_id,
+      $mcp_session_source: listing.$mcp_session_source,
+      $mcp_server_name: 'upstream',
+      $mcp_server_version: '1.0.0',
+    })
+  })
+
   it('forwards a tool call without context and captures it for the session and client', async () => {
     const upstreamCalls = recording(upstream.handler)
     const client = mcpClient(instrumentFetchHandler(upstreamCalls.handler, fakePostHog()))
