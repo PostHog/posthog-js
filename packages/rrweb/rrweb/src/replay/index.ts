@@ -206,6 +206,26 @@ function indicatesTouchDevice(e: eventWithTime) {
   );
 }
 
+/**
+ * Whether two serialized trees are the same node for node, as when the
+ * recorder serializes an unchanged document twice.
+ */
+function isSameSerializedTree(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every(
+    (key) =>
+      key in b &&
+      isSameSerializedTree(
+        (a as Record<string, unknown>)[key],
+        (b as Record<string, unknown>)[key],
+      ),
+  );
+}
+
 export class Replayer {
   public wrapper: HTMLDivElement;
   public iframe: HTMLIFrameElement;
@@ -267,6 +287,13 @@ export class Replayer {
 
   // The last document attached to each iframe, by the iframe element's id.
   private attachedIframeDocuments: Map<number, addedNodeMutation> = new Map();
+
+  // The attach that built the last iframe document, kept only until another
+  // event can change that document.
+  private lastIframeAttach: {
+    mutation: addedNodeMutation;
+    iframeEl: HTMLIFrameElement | RRIFrameElement;
+  } | null = null;
 
   private mousePos: mouseMovePos | null = null;
   private touchActive: boolean | null = null;
@@ -484,6 +511,7 @@ export class Replayer {
       this.firstFullSnapshot = null;
       this.mirror.reset();
       this.attachedIframeDocuments.clear();
+      this.lastIframeAttach = null;
       this.styleMirror.reset();
       this.cssomStyles.clear();
       this.pendingAdoptedStyleSheets.clear();
@@ -779,6 +807,7 @@ export class Replayer {
     // Reset caches and mirrors
     this.mirror.reset();
     this.attachedIframeDocuments.clear();
+    this.lastIframeAttach = null;
     this.styleMirror.reset();
     this.cssomStyles.clear();
     this.pendingAdoptedStyleSheets.clear();
@@ -1216,6 +1245,7 @@ export class Replayer {
 
     this.mirror.reset();
     this.attachedIframeDocuments.clear();
+    this.lastIframeAttach = null;
     rebuild(event.data.node, {
       doc: this.iframe.contentDocument,
       afterAppend,
@@ -1295,6 +1325,20 @@ export class Replayer {
     type TNode = typeof mirror extends Mirror ? Node : RRNode;
     type TMirror = typeof mirror extends Mirror ? Mirror : RRDOMMirror;
 
+    // The recorder can send the same copy of a document several times in a
+    // row. The document is already built from it and nothing has changed it
+    // since, so building it again would only repeat the work.
+    const last = this.lastIframeAttach;
+    if (
+      last &&
+      last.iframeEl === iframeEl &&
+      last.mutation.parentId === mutation.parentId &&
+      (mirror as TMirror).has(mutation.node.id) &&
+      isSameSerializedTree(last.mutation.node, mutation.node)
+    ) {
+      return;
+    }
+
     // The recorder can attach a document that was attached before, for example
     // again after a full snapshot. The new content replaces the old, so the old
     // nodes leave the mirror first. Otherwise the build takes each one as
@@ -1371,6 +1415,8 @@ export class Replayer {
     }
 
     collectedDialogs.forEach((d) => applyDialogToTopLevel(d));
+    // set last, after the documents of the iframes inside have been attached
+    this.lastIframeAttach = { mutation, iframeEl };
   }
 
   /**
@@ -1551,6 +1597,13 @@ export class Replayer {
     if (!this.iframe.contentDocument) {
       return;
     }
+    // An attach compares itself with the one before it, and the recorder sends
+    // a document's adopted stylesheets after each attach. Any other event can
+    // change the document, so the next attach has to build it again.
+    const keepsLastIframeAttach =
+      d.source === IncrementalSource.AdoptedStyleSheet ||
+      (d.source === IncrementalSource.Mutation && d.isAttachIframe === true);
+    if (!keepsLastIframeAttach) this.lastIframeAttach = null;
     switch (d.source) {
       case IncrementalSource.Mutation: {
         try {

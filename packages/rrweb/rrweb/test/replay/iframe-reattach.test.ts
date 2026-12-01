@@ -120,11 +120,16 @@ describe('attaching an iframe document that was attached before', () => {
     document.body.innerHTML = '';
   });
 
-  async function replay(events: eventWithTime[], mode: string) {
+  async function replay(
+    events: eventWithTime[],
+    mode: string,
+    onBuild?: (node: Node, context: { id: number }) => void,
+  ) {
     warn = vi.fn();
     replayer = new Replayer(events, {
       logger: { ...console, warn },
       useVirtualDom: mode === 'fast-forward in the virtual DOM',
+      plugins: onBuild ? [{ onBuild }] : [],
     });
     vi.spyOn(replayer.iframe.contentWindow!, 'scrollTo').mockImplementation(
       () => {},
@@ -292,4 +297,69 @@ describe('attaching an iframe document that was attached before', () => {
     const later = attached.body.querySelector('iframe')!;
     expect(replayer.getMirror().getId(later.contentDocument)).toBe(-1);
   });
+
+  const sameDocument = () =>
+    outerDocument([outer.element('p', 14, [outer.text('same', 15)])]);
+
+  // Each full snapshot leaves another load listener on an iframe, so one
+  // navigation makes the recorder send the same document several times.
+  it.each(['live', 'fast-forward'])(
+    'builds a document once when the same copy is attached again (%s)',
+    async (mode) => {
+      let builds = 0;
+      const attached = await replay(
+        [
+          fullSnapshot,
+          attach(1010, IFRAME_ID, sameDocument()),
+          attach(1011, IFRAME_ID, sameDocument()),
+          attach(1012, IFRAME_ID, sameDocument()),
+          lastEvent,
+        ],
+        mode,
+        (_node, { id }) => {
+          if (id === 14) builds++;
+        },
+      );
+
+      expect(builds).toBe(1);
+      expect(attached.body.textContent).toBe('same');
+      expect(replayer.getMirror().getNode(14)).toBe(
+        attached.body.querySelector('p'),
+      );
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['live', 'fast-forward', 'fast-forward in the virtual DOM'])(
+    'builds the same copy again when the document changed in between (%s)',
+    async (mode) => {
+      const attached = await replay(
+        [
+          fullSnapshot,
+          attach(1010, IFRAME_ID, sameDocument()),
+          {
+            type: EventType.IncrementalSnapshot,
+            timestamp: 1015,
+            data: {
+              source: IncrementalSource.Mutation,
+              texts: [],
+              attributes: [],
+              removes: [],
+              adds: [
+                { parentId: 13, nextId: null, node: outer.element('span', 25) },
+              ],
+            },
+          },
+          attach(1020, IFRAME_ID, sameDocument()),
+          lastEvent,
+        ],
+        mode,
+      );
+
+      expect(attached.body.querySelector('span')).toBeNull();
+      expect(attached.body.textContent).toBe('same');
+      expect(replayer.getMirror().has(25)).toBe(false);
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
 });
