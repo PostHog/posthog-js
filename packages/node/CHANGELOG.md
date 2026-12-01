@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.2.3
+
+### Patch Changes
+
+- [#6006](https://github.com/PostHog/posthog-js/pull/6006) [`921cbf8`](https://github.com/PostHog/posthog-js/commit/921cbf879aa3b4c62fa4bd17784d806bc8e0e7ee) Thanks [@mayteio](https://github.com/mayteio)! - Document `posthog.emails` retries, idempotency key retention, `appHost`, and the version each email option needs in the SDK reference.
+  (2026-12-01)
+
 ## 6.2.2
 
 ### Patch Changes
