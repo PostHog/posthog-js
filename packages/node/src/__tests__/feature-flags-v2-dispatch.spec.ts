@@ -1043,13 +1043,107 @@ describe('flag events of a local config version 2 result', () => {
 
     expect(events).toEqual([])
   })
+})
 
-  it('look a payload up for a match value from the evaluated record', async () => {
-    const { client, remoteCalls } = setUp({ definitions: definitionsBody([NUMBER, SPLIT]) })
+// --- Payload reads with a match value ----------------------------------------------------------
 
-    expect(await client.getFeatureFlagPayload('page-size', DISTINCT_ID, true)).toBe(25)
-    expect(await client.getFeatureFlagPayload('shelf-order', DISTINCT_ID, 'title')).toBeNull()
+// A caller passes the value it already has so that the payload read evaluates nothing. A config
+// version 2 definition has no payloads to look the value up in: only a number or object value has
+// a payload, the value itself, which the legacy getters render as `true`. So only `true` on such a
+// flag is evaluated.
+
+const STRING_NEEDS_PLAN = definition(
+  'shelf-colour',
+  filters([targeted('green', [person('plan', 'exact', 'pro')])], 'string', 'grey')
+)
+const NUMBER_NEEDS_PLAN = definition(
+  'page-size',
+  filters([targeted(25, [person('plan', 'exact', 'pro')])], 'number', null)
+)
+const V1_NEEDS_PLAN = v1Definition(
+  'legacy-colour',
+  {},
+  {
+    groups: [{ properties: [person('plan', 'exact', 'pro')], rollout_percentage: 100, variant: 'green' }],
+    multivariate: { variants: [{ key: 'green', rollout_percentage: 100 }] },
+    payloads: { green: '{"hex":"#0f0"}' },
+  }
+)
+
+const PAYLOAD_READS: [string, Json][] = [
+  ['', {}],
+  [' evaluating only locally', { onlyEvaluateLocally: true }],
+]
+
+const NO_PAYLOAD_MATCHES: [string, PostHogFeatureFlag, boolean | string][] = [
+  ['a string flag', STRING_NEEDS_PLAN, 'green'],
+  ['a string flag', STRING_NEEDS_PLAN, false],
+  ['an experiment', SPLIT, 'title'],
+  ['a boolean flag', NEEDS_PLAN, true],
+  ['an inactive flag', definition('shelf-colour', STRING_NEEDS_PLAN.filters, { active: false }), 'green'],
+  ['a number flag', NUMBER, false],
+  ['a number flag', NUMBER, 'wide'],
+  ['a number flag', NUMBER_NEEDS_PLAN, false],
+  ['an object flag', OBJECT, false],
+  ['an object flag', OBJECT, 'wide'],
+]
+
+describe('a payload read with a match value', () => {
+  it.each(PAYLOAD_READS)('looks the payload of a version 1 flag up without evaluating it%s', async (_mode, options) => {
+    const { client, remoteCalls } = setUp({ definitions: definitionsBody([V1_NEEDS_PLAN]) })
+
+    expect(await client.getFeatureFlagPayload('legacy-colour', DISTINCT_ID, 'green', options)).toEqual({ hex: '#0f0' })
     expect(remoteCalls()).toBe(0)
+  })
+
+  it.each(
+    PAYLOAD_READS.flatMap(([mode, options]) =>
+      NO_PAYLOAD_MATCHES.map(([name, flag, matchValue]) => [name, matchValue, mode, flag, options] as const)
+    )
+  )('gives %s no payload for %j without evaluating it%s', async (_name, matchValue, _mode, flag, options) => {
+    const { client, remoteCalls } = setUp({ definitions: definitionsBody([flag]) })
+
+    expect(await client.getFeatureFlagPayload(flag.key, DISTINCT_ID, matchValue, options)).toBeNull()
+    expect(remoteCalls()).toBe(0)
+    expect(v2.evaluateConfigV2Definition).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a number flag', NUMBER, {}, 25],
+    ['an object flag', OBJECT, {}, { columns: 2, sidebar: { open: true } }],
+    ['a number flag that evaluates to null', NUMBER_NEEDS_PLAN, { plan: 'free' }, null],
+    ['an inactive number flag', definition('page-size', NUMBER.filters, { active: false }), {}, null],
+  ])('evaluates %s for `true` and gives its payload', async (_name, flag, personProperties, payload) => {
+    const { client, remoteCalls } = setUp({ definitions: definitionsBody([flag]) })
+
+    expect(await client.getFeatureFlagPayload(flag.key, DISTINCT_ID, true, { personProperties })).toEqual(payload)
+    expect(remoteCalls()).toBe(0)
+  })
+
+  it('falls back for `true` on a number flag it cannot decide', async () => {
+    const remote = remoteResponse({
+      'page-size': { value: 50, reason: { code: 'targeting_match', condition_index: 0 } },
+    })
+    const { client, remoteCalls } = setUp({ definitions: definitionsBody([NUMBER_NEEDS_PLAN]), remote })
+
+    const options = { onlyEvaluateLocally: true }
+    expect(await client.getFeatureFlagPayload('page-size', DISTINCT_ID, true, options)).toBeUndefined()
+    expect(remoteCalls()).toBe(0)
+    expect(await client.getFeatureFlagPayload('page-size', DISTINCT_ID, true)).toBe(50)
+    expect(remoteCalls()).toBe(1)
+  })
+
+  it.each([
+    ['an unknown config version', UNKNOWN_VERSION],
+    ['an unreadable document', definition('future-format', filters([{ ...targeted(true), rule_type: 'scheduled' }]))],
+  ])('falls back for %s, as without a match value', async (_name, flag) => {
+    const { client, remoteCalls } = setUp({ definitions: definitionsBody([flag]) })
+
+    const options = { onlyEvaluateLocally: true }
+    expect(await client.getFeatureFlagPayload(flag.key, DISTINCT_ID, 'green', options)).toBeUndefined()
+    expect(remoteCalls()).toBe(0)
+    await client.getFeatureFlagPayload(flag.key, DISTINCT_ID, 'green')
+    expect(remoteCalls()).toBe(1)
   })
 })
 

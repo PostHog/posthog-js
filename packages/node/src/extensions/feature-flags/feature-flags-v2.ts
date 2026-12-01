@@ -1966,6 +1966,15 @@ export function configV2UnresolvedReason(
 }
 
 /**
+ * Whether a config version 2 flag returns a number or an object, the only values with a payload:
+ * the value itself, which the legacy getters render as `true`.
+ */
+export function configV2HasPayloads(flag: PostHogFeatureFlag): boolean {
+  const filters: unknown = flag.filters
+  return isJsonObject(filters) && (filters.return_type === 'number' || filters.return_type === 'object')
+}
+
+/**
  * Evaluates a config version 2 definition for one person.
  *
  * Returns the record a `/flags?v=4` response gives for the same result, so the client reads it and
