@@ -86,7 +86,7 @@ function loadModule({
     getNuxtVersion: () => nuxtVersion,
     resolveBinaryPath: () => '/fake/hog',
     buildHogEnv: (options) => buildHogEnv(options, {}),
-    describeCliMismatch: async () => undefined,
+    resolveCliBinaryPath: (configured, installedHog) => configured ?? installedHog(),
     hogStdio: () => 'inherit',
     spawnLocal: async (bin, args, { env }) => {
       spawnCalls.push({ bin, args: [...args], env })
@@ -461,6 +461,8 @@ const keyedCalls = await runLifecycle({ ssr: true })
 assert.ok(keyedCalls.length > 0)
 for (const call of keyedCalls) {
   assert.equal(call.env.HOG_PERSONAL_API_KEY, 'phx_test')
+  // A key works on the ingestion host the build already talks to, which an egress allowlist may admit.
+  assert.equal(call.env.HOG_HOST, 'https://us.i.posthog.com')
 }
 
 console.log('ok sourcemaps-ssr.test.mjs')

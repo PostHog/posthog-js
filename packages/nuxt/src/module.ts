@@ -3,7 +3,7 @@ import type { Nitro, NitroConfig } from 'nitropack/types'
 import type { PostHogConfig } from 'posthog-js'
 import type { PostHogOptions } from 'posthog-node'
 import type {} from 'nuxt/app'
-import { buildHogEnv, describeCliMismatch, hogStdio, resolveBinaryPath, spawnLocal } from '@posthog/plugin-utils'
+import { buildHogEnv, hogStdio, resolveBinaryPath, resolveCliBinaryPath, spawnLocal } from '@posthog/plugin-utils'
 import { fileURLToPath } from 'node:url'
 import { dirname, sep } from 'node:path'
 import { existsSync } from 'node:fs'
@@ -158,12 +158,12 @@ export default defineNuxtModule<ModuleOptions>({
     let sourcemapsError: unknown
 
     const hogRunner = () => {
-      const cliBinaryPath =
-        options.cliBinaryPath ||
+      const cliBinaryPath = resolveCliBinaryPath(options.cliBinaryPath || undefined, () =>
         resolveBinaryPath('hog', {
           path: process.env.PATH ?? '',
           cwd: resolvedDirname,
         })
+      )
       const cliEnv = buildHogEnv({
         host: normalizedHost,
         projectId: sourcemapsConfig.projectId ?? sourcemapsConfig.envId,
@@ -171,19 +171,11 @@ export default defineNuxtModule<ModuleOptions>({
         logLevel: sourcemapsConfig.logLevel,
       })
       return async (args: string[]) => {
-        try {
-          await spawnLocal(cliBinaryPath, args, {
-            env: cliEnv,
-            cwd: process.cwd(),
-            stdio: hogStdio(sourcemapsConfig.logLevel ?? 'info'),
-          })
-        } catch (error) {
-          const hint = await describeCliMismatch(cliBinaryPath)
-          if (hint && error instanceof Error) {
-            error.message = `${error.message}. ${hint}`
-          }
-          throw error
-        }
+        await spawnLocal(cliBinaryPath, args, {
+          env: cliEnv,
+          cwd: process.cwd(),
+          stdio: hogStdio(sourcemapsConfig.logLevel ?? 'info'),
+        })
       }
     }
 

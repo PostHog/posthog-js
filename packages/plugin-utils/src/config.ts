@@ -1,5 +1,5 @@
 import { DEFAULT_PLUGIN_HOST, readHogEnvVar } from './env'
-import { resolveBinaryPath } from './utils'
+import { resolveBinaryPath, resolveCliBinaryPath } from './utils'
 
 function normalizeApiKey(value?: unknown): string {
     return typeof value === 'string' ? value.trim() : ''
@@ -89,6 +89,8 @@ export interface ResolveConfigOptions {
     defaultEnabled?: boolean
     /** The cwd used for resolving the CLI binary path. Defaults to process.cwd(). */
     cwd?: string
+    /** The hog the plugin installs, for a plugin that resolves its own. Found from `cwd` otherwise. */
+    installedCliBinaryPath?: string
 }
 
 export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveConfigOptions): ResolvedPluginConfig {
@@ -97,13 +99,6 @@ export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveCon
     const host = normalizeHost(options.host)
     const logLevel = options.logLevel ?? 'info'
     const cwd = resolveOptions?.cwd ?? process.cwd()
-    const cliBinaryPath =
-        options.cliBinaryPath ??
-        resolveBinaryPath('hog', {
-            path: process.env.PATH ?? '',
-            cwd,
-        })
-
     const userSourcemaps = options.sourcemaps ?? {}
     const defaultEnabled = resolveOptions?.defaultEnabled ?? true
     const enabled = userSourcemaps.enabled ?? defaultEnabled
@@ -111,6 +106,13 @@ export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveCon
     if (enabled && !projectId) {
         throw new Error('projectId is required when sourcemaps are enabled (envId is deprecated)')
     }
+
+    const installedHog = (): string =>
+        resolveOptions?.installedCliBinaryPath ?? resolveBinaryPath('hog', { path: process.env.PATH ?? '', cwd })
+    // Only a build that uploads checks a configured binary, so one that doesn't spawns nothing.
+    const cliBinaryPath = enabled
+        ? resolveCliBinaryPath(options.cliBinaryPath, installedHog)
+        : (options.cliBinaryPath ?? installedHog())
 
     return {
         personalApiKey,

@@ -17,10 +17,8 @@ type TurbopackConfigWithDebugIds = NonNullable<NextConfig['turbopack']> & { debu
 const INVOCATION_TIMEOUT_MS = 5000
 
 export function withPostHogConfig(userNextConfig: UserProvidedConfig, posthogConfig: PluginConfig): NextConfig {
-  const resolvedConfig = resolveConfig({
-    ...posthogConfig,
-    cliBinaryPath:
-      posthogConfig.cliBinaryPath ?? createRequire(path.join(__dirname, '../package.json')).resolve('hog/bin/hog.cjs'),
+  const resolvedConfig = resolveConfig(posthogConfig, {
+    installedCliBinaryPath: createRequire(path.join(__dirname, '../package.json')).resolve('hog/bin/hog.cjs'),
   })
   const sourceMapEnabled = resolvedConfig.sourcemaps.enabled
   const isCompilerHookSupported = utils.hasCompilerHook()

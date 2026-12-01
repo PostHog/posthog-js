@@ -9,9 +9,6 @@ import { OutputStdio, spawnLocal, spawnLocalCapture } from './spawn-local'
  */
 export type SourcemapCliCommand = 'process' | 'upload'
 
-// The first hog with every command and flag the plugins pass.
-const MIN_HOG_VERSION = '1.0.0'
-
 /**
  * Where hog's output goes for a plugin log level. hog writes its upload report to stdout, and its
  * warnings and errors to stderr. stderr always reaches the build log, even when silent, because a
@@ -19,36 +16,6 @@ const MIN_HOG_VERSION = '1.0.0'
  */
 export function hogStdio(logLevel: LogLevel): OutputStdio {
     return { stdout: logLevel === 'debug' || logLevel === 'info' ? 'inherit' : 'ignore', stderr: 'inherit' }
-}
-
-/**
- * Explains a failed run when `cliBinaryPath` points at posthog-cli or at a hog older than 1.0.0,
- * which reject the plugins' commands with a bare parser error. Only runs after a failure, so a
- * working build never spawns the extra `--version`.
- */
-export async function describeCliMismatch(cliBinaryPath: string): Promise<string | undefined> {
-    let output: string
-    try {
-        const { code, stdout, stderr } = await spawnLocalCapture(cliBinaryPath, ['--version'], {
-            cwd: process.cwd(),
-            env: process.env,
-        })
-        if (code !== 0) {
-            return undefined
-        }
-        output = `${stdout}${stderr}`
-    } catch {
-        return undefined
-    }
-
-    if (output.includes('posthog-cli')) {
-        return `${cliBinaryPath} is posthog-cli, and the PostHog plugins run hog ${MIN_HOG_VERSION} or later. Point cliBinaryPath at hog, or remove it to use the hog the plugin installs.`
-    }
-    const version = /(\d+)\.\d+\.\d+/.exec(output)
-    if (version && Number(version[1]) < 1) {
-        return `${cliBinaryPath} is hog ${version[0]}, and the PostHog plugins need hog ${MIN_HOG_VERSION} or later. Run \`hog upgrade\`, or point cliBinaryPath at a newer hog.`
-    }
-    return undefined
 }
 
 /**
@@ -127,15 +94,7 @@ export async function runSourcemapCli(
         spawnOptions.stdin = options.filePaths.join('\n') + '\n'
     }
 
-    try {
-        await spawnLocal(config.cliBinaryPath, args, spawnOptions)
-    } catch (error) {
-        const hint = await describeCliMismatch(config.cliBinaryPath)
-        if (hint && error instanceof Error) {
-            error.message = `${error.message}. ${hint}`
-        }
-        throw error
-    }
+    await spawnLocal(config.cliBinaryPath, args, spawnOptions)
 }
 
 /**
@@ -153,10 +112,7 @@ export async function resolveReleaseId(config: ResolvedPluginConfig): Promise<st
     })
 
     if (code !== 0) {
-        const hint = await describeCliMismatch(config.cliBinaryPath)
-        throw new Error(
-            `hog error-tracking release failed with code ${code}.${hint ? ` ${hint}` : ''}\n${stderr.trim()}`
-        )
+        throw new Error(`hog error-tracking release failed with code ${code}.\n${stderr.trim()}`)
     }
 
     // hog writes warnings to stderr and only the id to stdout, so forward its warnings rather

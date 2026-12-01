@@ -4,7 +4,8 @@ import type { LogLevel } from './config'
 export const DEFAULT_PLUGIN_HOST = 'https://us.i.posthog.com'
 
 // PostHog Cloud logins and CI OIDC tokens are for the app host, while the plugins default to the
-// ingestion host the SDK sends events to. A personal API key works with either.
+// ingestion host the SDK sends events to. A personal API key works with either, so a build with one
+// keeps the host it names, which an egress allowlist may already admit.
 const CLOUD_APP_HOSTS: Record<string, string> = {
     'us.i.posthog.com': 'https://us.posthog.com',
     'eu.i.posthog.com': 'https://eu.posthog.com',
@@ -25,7 +26,7 @@ const LEGACY_ENV_VARS = {
 
 type HogEnvVar = keyof typeof LEGACY_ENV_VARS
 
-const MIGRATION_GUIDE = 'https://posthog.com/docs/cli/migrating'
+export const MIGRATION_GUIDE = 'https://posthog.com/docs/cli/migrating'
 
 // One build calls hog several times, so each variable is warned about once per process.
 const warnedVars = new Set<HogEnvVar>()
@@ -88,7 +89,11 @@ export function buildHogEnv(options: HogEnvOptions, env: NodeJS.ProcessEnv = pro
 
     // A host the config names wins. The default yields to an inherited HOG_HOST, so a key or login
     // for another region isn't sent to US Cloud.
-    hogEnv.HOG_HOST = options.host === DEFAULT_PLUGIN_HOST && env.HOG_HOST ? env.HOG_HOST : toHogHost(options.host)
+    if (options.host === DEFAULT_PLUGIN_HOST && env.HOG_HOST) {
+        hogEnv.HOG_HOST = env.HOG_HOST
+    } else {
+        hogEnv.HOG_HOST = options.personalApiKey ? options.host : toHogHost(options.host)
+    }
 
     if (options.projectId) {
         hogEnv.HOG_PROJECT_ID = options.projectId
