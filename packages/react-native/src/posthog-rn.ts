@@ -602,8 +602,6 @@ export class PostHog extends PostHogCoreBase {
   private _captureShutDown = false
   // Aborted once shutdown ends, so an analytics send still compressing or in flight then never reaches the network.
   private readonly _captureSendAbort = new AbortController()
-  // AI events emitted to listeners; debug mode logs only their name and uuid, since they carry prompts and outputs.
-  private _emittedAiEvents = new WeakSet<object>()
   // While shutdown drains, its own hold waits out resends; a background timer would send outside that drain.
   private _captureShuttingDown = false
 
@@ -1111,11 +1109,21 @@ export class PostHog extends PostHogCoreBase {
     return eventUuidv7()
   }
 
+  // Events carry user data, AI events also prompts and outputs, so debug mode logs only names, uuids and counts.
   protected describeDebugPayload(payload: any): any {
-    if (payload && typeof payload === 'object' && this._emittedAiEvents.has(payload)) {
-      return { event: payload.event, uuid: payload.uuid }
+    if (Array.isArray(payload)) {
+      return `${payload.length} item(s)`
     }
-    return super.describeDebugPayload(payload)
+    if (payload instanceof Error) {
+      return `${payload.name}: ${payload.message}`
+    }
+    if (typeof payload === 'string') {
+      return payload
+    }
+    if (payload && typeof payload === 'object' && typeof payload.event === 'string') {
+      return payload.uuid === undefined ? { event: payload.event } : { event: payload.event, uuid: payload.uuid }
+    }
+    return undefined
   }
 
   debug(enabled: boolean = true): void {
@@ -1524,7 +1532,6 @@ export class PostHog extends PostHogCoreBase {
         } catch (e) {
           this._logger.error(`Session replay event trigger check failed: ${e}.`)
         }
-        this._emittedAiEvents.add(normalized)
         this._events.emit(type, normalized)
       }
     })

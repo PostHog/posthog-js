@@ -2151,7 +2151,9 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
           return null
         }
       } catch (e) {
-        this._logger.error(`Error in before_send function for event '${captureEvent.event}':`, e)
+        // The error's message can carry the data the hook was redacting, so only its type is logged.
+        const errorType = e instanceof Error ? e.name : typeof e
+        this._logger.error(`Error in before_send function for event '${captureEvent.event}' (${errorType})`)
         return null
       }
     }

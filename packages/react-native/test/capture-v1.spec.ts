@@ -85,6 +85,20 @@ describe('React Native capture v1 delivery', () => {
     expect(uuids.filter((uuid) => uuid.endsWith('aaaaaaaa')).length).toBeGreaterThan(10)
   })
 
+  it('logs only the name and uuid of an analytics event in debug mode', async () => {
+    const info = vi.spyOn((posthog as any)._logger, 'info').mockImplementation(() => {})
+    posthog.debug()
+
+    posthog.capture('checkout', { email: 'private@example.com' })
+    await posthog.flush()
+    posthog.debug(false)
+
+    const uuid = requests[0].body.batch[0].uuid
+    expect(JSON.stringify(info.mock.calls)).not.toContain('private@example.com')
+    expect(info).toHaveBeenCalledWith('capture', { event: 'checkout', uuid })
+    expect(info).toHaveBeenCalledWith('flush', '1 item(s)')
+  })
+
   it('sends person processing only as a false option, on personless events', async () => {
     posthog.capture('anonymous')
     posthog.identify('user-123')
