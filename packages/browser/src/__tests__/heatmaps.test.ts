@@ -7,7 +7,7 @@ import { DeadClickCandidate, FlagsResponse } from '../types'
 import { isObject } from '@posthog/core'
 import { beforeEach, expect } from 'vitest'
 import { HEATMAPS_ENABLED_SERVER_SIDE } from '../constants'
-import { Heatmaps } from '../heatmaps'
+import { Heatmaps, MAX_BUFFERED_POINTS } from '../heatmaps'
 import { DEFAULT_CONTENT_IGNORELIST_WITH_STEPPERS } from '@posthog/browser-common/utils/autocapture-utils'
 
 vi.useFakeTimers()
@@ -339,6 +339,238 @@ describe('heatmaps', () => {
             heatmaps.onRemoteConfig({ ok: true, config: { heatmaps: false } as FlagsResponse })
 
             expect(posthog.persistence!.props[HEATMAPS_ENABLED_SERVER_SIDE]).toBe(false)
+        })
+    })
+
+    describe('capture URL allowlist', () => {
+        const bothUrls = ['http://localhost/pricing', 'http://localhost/blog']
+
+        const enforcedAllowlist = (urlAllowlist: unknown) => ({
+            captureMode: 'url_allowlist',
+            urlAllowlist,
+            urlAllowlistEnforced: true,
+        })
+
+        const applyHeatmapsConfig = (heatmaps: unknown, heatmapsExtension = posthog.heatmaps!) =>
+            heatmapsExtension.onRemoteConfig({ ok: true, config: { heatmaps } as FlagsResponse })
+
+        const clickAt = (path: string, heatmapsExtension = posthog.heatmaps!, event = createMockMouseEvent()) => {
+            window.history.replaceState(null, '', path)
+            heatmapsExtension['_onClick'](event)
+        }
+
+        const bufferedUrls = (heatmapsExtension = posthog.heatmaps!) =>
+            Object.keys(heatmapsExtension.getAndClearBuffer() ?? {})
+
+        const sentUrls = () => Object.keys(beforeSendMock.mock.lastCall[0].properties.$heatmap_data)
+
+        it.each([
+            ['heatmaps is true', true, bothUrls],
+            ['capture mode is all', { captureMode: 'all', urlAllowlist: [], urlAllowlistEnforced: true }, bothUrls],
+            [
+                'the allowlist is not enforced',
+                {
+                    captureMode: 'url_allowlist',
+                    urlAllowlist: ['http://localhost/pricing'],
+                    urlAllowlistEnforced: false,
+                },
+                bothUrls,
+            ],
+            [
+                'the capture mode is unknown',
+                {
+                    captureMode: 'something_new',
+                    urlAllowlist: ['http://localhost/pricing'],
+                    urlAllowlistEnforced: true,
+                },
+                bothUrls,
+            ],
+            ['the allowlist is malformed', enforcedAllowlist('http://localhost/pricing'), bothUrls],
+            [
+                'the allowlist is enforced',
+                enforcedAllowlist(['http://localhost/pricing']),
+                ['http://localhost/pricing'],
+            ],
+            ['the allowlist uses a wildcard', enforcedAllowlist(['http://localhost/b*']), ['http://localhost/blog']],
+        ])('when %s, captures on %p', (_name, heatmaps, expectedUrls) => {
+            applyHeatmapsConfig(heatmaps)
+
+            clickAt('/pricing')
+            clickAt('/blog')
+
+            expect(bufferedUrls()).toEqual(expectedUrls)
+        })
+
+        it('does not compute positions for a url outside the allowlist', () => {
+            applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']))
+            const getComputedStyle = vi.spyOn(window, 'getComputedStyle')
+            const el = document.createElement('div')
+            document.body.appendChild(el)
+
+            clickAt('/blog', posthog.heatmaps!, createMockMouseEvent({ target: el }))
+
+            expect(getComputedStyle).not.toHaveBeenCalled()
+            expect(posthog.heatmaps!.getAndClearBuffer()).toBeUndefined()
+        })
+
+        it('sends only allowed urls after an SPA navigation', () => {
+            applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']))
+
+            clickAt('/pricing')
+            clickAt('/blog')
+            vi.advanceTimersByTime(posthog.heatmaps!.flushIntervalMilliseconds + 1)
+
+            expect(beforeSendMock).toBeCalledTimes(1)
+            expect(sentUrls()).toEqual(['http://replaced/pricing'])
+        })
+
+        it.each([
+            ['/pricing', '/blog', ['http://localhost/pricing']],
+            ['/blog', '/pricing', []],
+        ])('keys a mousemove on %s to that url when the route changes to %s', (from, to, expectedUrls) => {
+            applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']))
+
+            window.history.replaceState(null, '', from)
+            posthog.heatmaps!['_onMouseMove'](createMockMouseEvent())
+            window.history.replaceState(null, '', to)
+            vi.advanceTimersByTime(500)
+
+            expect(bufferedUrls()).toEqual(expectedUrls)
+        })
+
+        it('matches the masked url when personal data is masked', () => {
+            posthog.config.mask_personal_data_properties = true
+            applyHeatmapsConfig(enforcedAllowlist(['http://localhost/?gclid=<masked>']))
+
+            clickAt('/?gclid=12345')
+
+            expect(bufferedUrls()).toEqual(['http://localhost/?gclid=<masked>'])
+        })
+
+        it('matches the url without its hash when hashes are not captured', () => {
+            posthog.config.disable_capture_url_hashes = true
+            applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']))
+
+            clickAt('/pricing#plans')
+
+            expect(bufferedUrls()).toEqual(['http://localhost/pricing'])
+        })
+
+        it('drops buffered urls outside the allowlist when the config arrives', () => {
+            clickAt('/pricing')
+            clickAt('/blog')
+
+            applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']))
+
+            expect(bufferedUrls()).toEqual(['http://localhost/pricing'])
+        })
+
+        it('stops capturing when the enforced allowlist is empty, even when capture_heatmaps is true', () => {
+            clickAt('/pricing')
+
+            applyHeatmapsConfig(enforcedAllowlist([]))
+            clickAt('/pricing')
+
+            expect(posthog.config.capture_heatmaps).toBe(true)
+            expect(posthog.heatmaps!.isEnabled).toBe(false)
+            expect(posthog.heatmaps!.getAndClearBuffer()).toBeUndefined()
+            expect(posthog.persistence!.props[HEATMAPS_ENABLED_SERVER_SIDE]).toBe(false)
+        })
+
+        it('captures everywhere again when a later config no longer enforces an allowlist', () => {
+            applyHeatmapsConfig(enforcedAllowlist([]))
+            applyHeatmapsConfig(true)
+
+            clickAt('/blog')
+
+            expect(posthog.heatmaps!.isEnabled).toBe(true)
+            expect(bufferedUrls()).toEqual(['http://localhost/blog'])
+            expect(posthog.persistence!.props[HEATMAPS_ENABLED_SERVER_SIDE]).toBe(true)
+        })
+
+        describe('before remote config resolves', () => {
+            let heatmaps: Heatmaps
+
+            beforeEach(() => {
+                heatmaps = new Heatmaps(posthog)
+                heatmaps.startIfEnabled()
+                clickAt('/blog', heatmaps)
+            })
+
+            afterEach(() => {
+                heatmaps['_removeListeners']()
+            })
+
+            it('holds interval flushes until the config arrives, then sends only allowed urls', () => {
+                clickAt('/pricing', heatmaps)
+                vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
+                expect(beforeSendMock).toBeCalledTimes(0)
+
+                applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']), heatmaps)
+                vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
+
+                expect(beforeSendMock).toBeCalledTimes(1)
+                expect(sentUrls()).toEqual(['http://replaced/pricing'])
+            })
+
+            it('releases interval flushes when the config fails to load', () => {
+                vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
+                expect(beforeSendMock).toBeCalledTimes(0)
+
+                heatmaps.onRemoteConfig({ ok: false })
+                vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
+
+                expect(beforeSendMock).toBeCalledTimes(1)
+            })
+
+            it('flushes on interval when remote config is disabled', () => {
+                vi.spyOn(posthog, '_shouldDisableFlags').mockReturnValue(true)
+
+                vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
+
+                expect(beforeSendMock).toBeCalledTimes(1)
+            })
+
+            it('still flushes on window unload', () => {
+                window.dispatchEvent(new Event('beforeunload'))
+
+                expect(beforeSendMock).toBeCalledTimes(1)
+            })
+        })
+    })
+
+    describe('buffer cap', () => {
+        const clickTimes = (count: number, heatmapsExtension: Heatmaps) => {
+            for (let i = 0; i < count; i++) {
+                heatmapsExtension['_onClick'](createMockMouseEvent({ clientX: i * 100 }))
+            }
+        }
+
+        const sentPointCounts = () =>
+            beforeSendMock.mock.calls
+                .map(([event]) => event)
+                .filter((event) => event.event === '$$heatmap')
+                .map((event) => Object.values(event.properties.$heatmap_data).flat().length)
+
+        it('sends as soon as the buffer reaches the cap', () => {
+            clickTimes(MAX_BUFFERED_POINTS, posthog.heatmaps!)
+
+            expect(sentPointCounts()).toEqual([MAX_BUFFERED_POINTS])
+            expect(posthog.heatmaps!.getAndClearBuffer()).toBeUndefined()
+        })
+
+        it('stops growing at the cap before remote config resolves, then sends what it held', () => {
+            const heatmaps = new Heatmaps(posthog)
+            heatmaps.startIfEnabled()
+
+            clickTimes(MAX_BUFFERED_POINTS + 50, heatmaps)
+            expect(sentPointCounts()).toEqual([])
+
+            heatmaps.onRemoteConfig({ ok: false })
+            vi.advanceTimersByTime(heatmaps.flushIntervalMilliseconds + 1)
+
+            expect(sentPointCounts()).toEqual([MAX_BUFFERED_POINTS])
+            heatmaps['_removeListeners']()
         })
     })
 

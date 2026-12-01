@@ -1,5 +1,5 @@
 import RageClick from './extensions/rageclick'
-import { DeadClickCandidate, Properties, RemoteConfigResult } from './types'
+import { DeadClickCandidate, Properties, RemoteConfig, RemoteConfigResult } from './types'
 import { PostHog } from './posthog-core'
 
 import { document, window } from '@posthog/browser-common/utils/globals'
@@ -9,7 +9,16 @@ import {
     shouldCaptureRageclick,
 } from '@posthog/browser-common/utils/autocapture-utils'
 import { DOM_EVENT_BEFOREUNLOAD, DOM_EVENT_VISIBILITYCHANGE, HEATMAPS_ENABLED_SERVER_SIDE } from './constants'
-import { isNumber, isNullish, isEmptyObject, isObject, isUndefined, stripUrlHash } from '@posthog/core'
+import {
+    isArray,
+    isNumber,
+    isNullish,
+    isEmptyObject,
+    isObject,
+    isString,
+    isUndefined,
+    stripUrlHash,
+} from '@posthog/core'
 import { createLogger } from '@posthog/browser-common/utils/logger'
 import { isElementInToolbar, isElementNode, isTag } from '@posthog/browser-common/utils/element-utils'
 import { DeadClicksAutocapture, isDeadClicksEnabledForHeatmaps } from './extensions/dead-clicks-autocapture'
@@ -18,8 +27,10 @@ import { addEventListener } from '@posthog/browser-common/utils/general-utils'
 import { maskQueryParams } from '@posthog/browser-common/utils/request-utils'
 import { PERSONAL_DATA_URL_PARAMS, MASKED } from '@posthog/browser-common/utils/event-utils'
 import type { Extension } from './extensions/types'
+import { isUrlInHeatmapAllowlist } from './utils/heatmap-url-allowlist'
 
 const DEFAULT_FLUSH_INTERVAL = 5000
+export const MAX_BUFFERED_POINTS = 1000
 
 const logger = /* @__PURE__ */ createLogger('[Heatmaps]')
 
@@ -62,6 +73,18 @@ function shouldPoll(document: Document | undefined): boolean {
     return document?.visibilityState === 'visible'
 }
 
+function parseEnforcedUrlAllowlist(value: RemoteConfig['heatmaps']): string[] | null {
+    if (
+        !isObject(value) ||
+        value.urlAllowlistEnforced !== true ||
+        value.captureMode !== 'url_allowlist' ||
+        !isArray(value.urlAllowlist)
+    ) {
+        return null
+    }
+    return value.urlAllowlist.filter((pattern): pattern is string => isString(pattern) && pattern.length > 0)
+}
+
 export class Heatmaps implements Extension {
     instance: PostHog
     rageclicks: RageClick
@@ -83,6 +106,8 @@ export class Heatmaps implements Extension {
     private _onMouseMoveHandler: ((e: Event) => void) | undefined
     private _flushHandler: (() => void) | undefined
     private _onVisibilityChange_handler: (() => void) | undefined
+    private _urlAllowlist: string[] | null = null
+    private _remoteConfigResolved = false
 
     constructor(instance: PostHog) {
         this.instance = instance
@@ -103,6 +128,9 @@ export class Heatmaps implements Extension {
     }
 
     public get isEnabled(): boolean {
+        if (this._urlAllowlist?.length === 0) {
+            return false
+        }
         if (!isNullish(this._config.capture_heatmaps)) {
             return this._config.capture_heatmaps !== false
         }
@@ -131,6 +159,8 @@ export class Heatmaps implements Extension {
     }
 
     public onRemoteConfig(result: RemoteConfigResult) {
+        this._remoteConfigResolved = true
+
         if (!result.ok) {
             // Failure behaves like a response without a heatmaps key.
             return
@@ -141,7 +171,8 @@ export class Heatmaps implements Extension {
             return
         }
 
-        const optIn = !!response['heatmaps']
+        const urlAllowlist = parseEnforcedUrlAllowlist(response['heatmaps'])
+        const optIn = !!response['heatmaps'] && urlAllowlist?.length !== 0
 
         if (this.instance.persistence) {
             this.instance.persistence.register({
@@ -150,7 +181,48 @@ export class Heatmaps implements Extension {
         }
         // store this in-memory in case persistence is disabled
         this._enabledServerSide = optIn
+        this._setUrlAllowlist(urlAllowlist)
         this.startIfEnabled()
+    }
+
+    private _setUrlAllowlist(urlAllowlist: string[] | null): void {
+        this._urlAllowlist = urlAllowlist
+
+        const buffer = this._buffer
+        if (!urlAllowlist || !buffer) {
+            return
+        }
+        for (const url of Object.keys(buffer)) {
+            if (!isUrlInHeatmapAllowlist(url, urlAllowlist)) {
+                delete buffer[url]
+            }
+        }
+    }
+
+    private _heatmapUrlFor(href: string | undefined): string | undefined {
+        if (isUndefined(href)) {
+            return undefined
+        }
+        const url = this._buildHeatmapUrl(href)
+        if (this._urlAllowlist && !isUrlInHeatmapAllowlist(url, this._urlAllowlist)) {
+            logger.info('not capturing heatmap data, URL is not in the capture URL allowlist', url)
+            return undefined
+        }
+        return url
+    }
+
+    private _buildHeatmapUrl(href: string): string {
+        const rawUrl = this._config.disable_capture_url_hashes ? stripUrlHash(href) : href
+
+        // mask url query params
+        const maskPersonalDataProperties = this._config.mask_personal_data_properties
+        const customPersonalDataProperties = this._config.custom_personal_data_properties
+
+        const paramsToMask = maskPersonalDataProperties
+            ? [...PERSONAL_DATA_URL_PARAMS, ...(customPersonalDataProperties || [])]
+            : []
+
+        return maskQueryParams(rawUrl, paramsToMask, MASKED)
     }
 
     public getAndClearBuffer(): HeatmapEventBuffer {
@@ -182,7 +254,7 @@ export class Heatmaps implements Extension {
         }
 
         this._flushInterval = shouldPoll(document)
-            ? setInterval(this._flush.bind(this), this.flushIntervalMilliseconds)
+            ? setInterval(this._flushIfAllowed.bind(this), this.flushIntervalMilliseconds)
             : null
     }
 
@@ -266,19 +338,24 @@ export class Heatmaps implements Extension {
             return
         }
 
+        const url = this._heatmapUrlFor(window?.location.href)
+        if (isUndefined(url)) {
+            return
+        }
+
         const properties = this._getProperties(e, type)
 
         if (
             this.rageclicks?.isRageClick(e.clientX, e.clientY, new Date().getTime(), getEventTarget(e)) &&
             shouldCaptureRageclick(getEventTarget(e), this.instance.config.rageclick)
         ) {
-            this._capture({
+            this._capture(url, {
                 ...properties,
                 type: 'rageclick',
             })
         }
 
-        this._capture(properties)
+        this._capture(url, properties)
     }
 
     private _onMouseMove(e: Event): void {
@@ -292,30 +369,24 @@ export class Heatmaps implements Extension {
 
         clearTimeout(this._mouseMoveTimeout)
 
+        const href = window?.location.href
         this._mouseMoveTimeout = setTimeout(() => {
             this._mouseMoveTimeout = undefined
-            if (this._mouseMoveCapturing && this.instance.is_capturing()) {
-                this._capture(this._getProperties(e as MouseEvent, 'mousemove'))
+            if (!this._mouseMoveCapturing || !this.instance.is_capturing()) {
+                return
             }
+            const url = this._heatmapUrlFor(href)
+            if (isUndefined(url)) {
+                return
+            }
+            this._capture(url, this._getProperties(e as MouseEvent, 'mousemove'))
         }, 500)
     }
 
-    private _capture(properties: Properties): void {
-        if (!window) {
+    private _capture(url: string, properties: Properties): void {
+        if (this._bufferedPointCount() >= MAX_BUFFERED_POINTS && !this._canFlush()) {
             return
         }
-
-        const href = this._config.disable_capture_url_hashes ? stripUrlHash(window.location.href) : window.location.href
-
-        // mask url query params
-        const maskPersonalDataProperties = this._config.mask_personal_data_properties
-        const customPersonalDataProperties = this._config.custom_personal_data_properties
-
-        const paramsToMask = maskPersonalDataProperties
-            ? [...PERSONAL_DATA_URL_PARAMS, ...(customPersonalDataProperties || [])]
-            : []
-
-        const url = maskQueryParams(href, paramsToMask, MASKED)
 
         this._buffer = this._buffer || {}
 
@@ -324,6 +395,32 @@ export class Heatmaps implements Extension {
         }
 
         this._buffer[url].push(properties)
+
+        if (this._bufferedPointCount() >= MAX_BUFFERED_POINTS) {
+            this._flushIfAllowed()
+        }
+    }
+
+    private _bufferedPointCount(): number {
+        const buffer = this._buffer
+        if (!buffer) {
+            return 0
+        }
+        let count = 0
+        for (const url of Object.keys(buffer)) {
+            count += buffer[url].length
+        }
+        return count
+    }
+
+    private _canFlush(): boolean {
+        return this._remoteConfigResolved || this.instance._shouldDisableFlags()
+    }
+
+    private _flushIfAllowed(): void {
+        if (this._canFlush()) {
+            this._flush()
+        }
     }
 
     private _flush(): void {
