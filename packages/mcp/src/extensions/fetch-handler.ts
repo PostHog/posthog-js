@@ -19,7 +19,6 @@ const STATELESS_SESSION = ''
 
 type JsonRpcId = string | number
 
-/** A single JSON-RPC request for a method the relay instruments. */
 interface RelayedCall {
   id: JsonRpcId
   method: string
@@ -33,15 +32,13 @@ interface JsonRpcErrorBody {
 }
 
 interface SseEvent {
-  /** The event as the upstream wrote it, without its trailing blank line. */
-  block: string
+  rawBlock: string
   data: string
   message: unknown
 }
 
 type Framing = { kind: 'json' } | { kind: 'sse'; events: SseEvent[]; replyIndex: number }
 
-/** How the upstream framed its reply, so the instrumented reply goes back the same way. */
 interface Envelope {
   headers: Headers
   framing: Framing
@@ -52,7 +49,6 @@ type UpstreamReply =
   | { kind: 'error'; error: JsonRpcErrorBody; envelope: Envelope }
   | { kind: 'passthrough'; response: Response }
 
-/** One intercepted HTTP request, threaded through the instrumented handler to the relay. */
 interface Exchange {
   httpRequest: Request
   id: JsonRpcId
@@ -63,7 +59,6 @@ const EXCHANGE = Symbol('posthog.mcp.exchange')
 
 type RelayExtra = CompatibleRequestHandlerExtra & { [EXCHANGE]: Exchange }
 
-/** A JSON-RPC error the upstream answered with, shaped like the SDK's `McpError` so error classification reads it. */
 class UpstreamJsonRpcError extends Error {
   readonly code: number
   readonly data: unknown
@@ -75,7 +70,6 @@ class UpstreamJsonRpcError extends Error {
   }
 }
 
-/** The upstream answered with something other than a JSON-RPC reply (a 401, a 429, a 202); it goes back to the client as is. */
 class UpstreamPassthrough extends Error {
   constructor(readonly response: Response) {
     super(`Upstream MCP server answered HTTP ${response.status}`)
@@ -125,10 +119,6 @@ export function createInstrumentedFetchHandler(
   }
 }
 
-/**
- * An `MCPServerLike` whose handlers forward each request to the upstream fetch
- * handler, so `instrument()` can patch them exactly as it patches an SDK server.
- */
 function createRelay(upstream: FetchHandler, serverInfo: ServerClientInfoLike): MCPServerLike {
   let clientInfo: ServerClientInfoLike | undefined
   const handlers: MCPServerLike['_requestHandlers'] = new Map()
@@ -213,7 +203,6 @@ async function runInstrumented(
   }
 }
 
-/** The request, if it is a single JSON-RPC request for a relayed method. Reads a clone, so the original body stays intact. */
 async function readRelayedCall(request: Request): Promise<RelayedCall | undefined> {
   if (request.method !== 'POST') {
     return undefined
@@ -264,7 +253,6 @@ async function readUpstreamReply(response: Response, id: JsonRpcId): Promise<Ups
   return passthrough
 }
 
-/** Writes a reply in the upstream's framing. Without an envelope (the upstream was never called), plain JSON. */
 function encodeReply(message: Record<string, unknown>, envelope: Envelope | undefined): Response {
   const json = JSON.stringify(message)
   if (!envelope) {
@@ -277,7 +265,9 @@ function encodeReply(message: Record<string, unknown>, envelope: Envelope | unde
     framing.kind === 'json'
       ? json
       : framing.events
-          .map((event, index) => `${index === framing.replyIndex ? withData(event.block, json) : event.block}\n\n`)
+          .map(
+            (event, index) => `${index === framing.replyIndex ? withData(event.rawBlock, json) : event.rawBlock}\n\n`
+          )
           .join('')
   return new Response(body, { headers })
 }
@@ -292,11 +282,10 @@ function parseSse(body: string): SseEvent[] {
         .filter((line) => line.startsWith('data:'))
         .map((line) => line.slice('data:'.length).replace(/^ /, ''))
         .join('\n')
-      return { block, data, message: parseJson(data) }
+      return { rawBlock: block, data, message: parseJson(data) }
     })
 }
 
-/** The event with its data lines replaced by one line carrying `data`, where the first data line was. */
 function withData(block: string, data: string): string {
   const lines = block.split(/\r?\n/)
   const at = lines.findIndex((line) => line.startsWith('data:'))

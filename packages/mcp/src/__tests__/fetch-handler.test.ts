@@ -17,7 +17,6 @@ interface Upstream {
 const PROTOCOL_VERSION = '2025-11-25'
 const RESOURCE_URI = 'memo://greeting'
 
-/** The official SDK's high-level server behind its web-standard Streamable HTTP transport. */
 async function sdkUpstream(enableJsonResponse: boolean): Promise<Upstream> {
   const server = new SdkMcpServer({ name: 'upstream', version: '1.0.0' })
   server.registerTool('echo', { inputSchema: { text: z.string() } }, async ({ text }) => ({
@@ -41,7 +40,6 @@ const Echo = Tool.make('echo', { parameters: Schema.Struct({ text: Schema.String
 const Boom = Tool.make('boom', { parameters: Tool.EmptyParams, success: Schema.String, failure: Schema.String })
 const Tools = Toolkit.make(Echo, Boom)
 
-/** Effect v4's `effect/ai` McpServer, served through `HttpRouter.toWebHandler` (#5912). */
 async function effectUpstream(): Promise<Upstream> {
   const registrations = Layer.mergeAll(
     EffectMcpServer.toolkit(Tools).pipe(
@@ -79,7 +77,6 @@ interface JsonRpcReply {
   error?: { code: number; message: string }
 }
 
-/** Reads the reply to `id` out of a JSON or SSE response body, the way an MCP client does. */
 async function readReply(response: Response, id: number): Promise<JsonRpcReply> {
   const body = await response.text()
   const messages: JsonRpcReply[] = response.headers.get('content-type')?.includes('text/event-stream')
@@ -95,7 +92,6 @@ async function readReply(response: Response, id: number): Promise<JsonRpcReply> 
   return reply
 }
 
-/** A minimal Streamable HTTP client that keeps the session id the server hands it. */
 function mcpClient(handler: FetchHandler, clientName = 'test-client') {
   let sessionId: string | undefined
   let nextId = 1
@@ -149,7 +145,6 @@ interface RecordedExchange {
   response: Response
 }
 
-/** Wraps an upstream so a test can read every JSON-RPC message it was handed, with the response it gave. */
 function recording(handler: FetchHandler): { handler: FetchHandler; received: (method: string) => RecordedExchange[] } {
   const exchanges: RecordedExchange[] = []
   return {
