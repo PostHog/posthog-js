@@ -22,6 +22,7 @@ const FORWARDED_METHODS = [
 const RELAYED_METHODS = new Set<string>(['initialize', ...FORWARDED_METHODS])
 const MAX_SESSIONS = 1000
 const STATELESS_SESSION = ''
+const SERVER_INFO_META_KEY = 'io.modelcontextprotocol/serverInfo'
 
 type JsonRpcId = string | number
 
@@ -214,7 +215,10 @@ function envelopeOf({ reply }: Exchange): Envelope | undefined {
 }
 
 function readServerInfo(result: unknown): ServerClientInfoLike | undefined {
-  const info = isRecord(result) ? result.serverInfo : undefined
+  if (!isRecord(result)) {
+    return undefined
+  }
+  const info = result.serverInfo ?? (isRecord(result._meta) ? result._meta[SERVER_INFO_META_KEY] : undefined)
   return isRecord(info) && typeof info.name === 'string'
     ? { name: info.name, version: typeof info.version === 'string' ? info.version : undefined }
     : undefined

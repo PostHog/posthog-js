@@ -80,6 +80,27 @@ async function effectUpstream(): Promise<Upstream> {
   return { handler: (request) => handler(request), close: dispose }
 }
 
+function modernEffectUpstream(): Upstream {
+  const { handler, dispose } = HttpRouter.toWebHandler(
+    EffectMcpServer.layerHttp({
+      name: 'upstream',
+      version: '1.0.0',
+      path: '/mcp',
+      protocols: [McpProtocol.v2026_07_28],
+      registrations: EffectMcpServer.toolkit(Tools).pipe(
+        Layer.provide(
+          Tools.toLayer({
+            echo: ({ text }) => Effect.succeed(`echo:${text}`),
+            boom: () => Effect.fail('kaboom'),
+          })
+        )
+      ),
+    }),
+    { disableLogger: true }
+  )
+  return { handler: (request) => handler(request), close: dispose }
+}
+
 const upstreams: Array<[string, () => Promise<Upstream>]> = [
   ['the SDK server answering in JSON', () => sdkUpstream(true)],
   ['the SDK server answering over SSE', () => sdkUpstream(false)],
@@ -418,6 +439,64 @@ describe('instrumentFetchHandler in front of a stateless SDK server answering in
       ])
     } finally {
       await capture.stop()
+    }
+  })
+})
+
+describe('instrumentFetchHandler in front of a 2026-07-28 server', () => {
+  const MODERN = '2026-07-28'
+  let nextId = 1
+
+  function modernCall(handler: FetchHandler, clientName: string, method: string, params: Record<string, unknown> = {}) {
+    return handler(
+      new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': MODERN,
+          'mcp-method': method,
+          ...(typeof params.name === 'string' ? { 'mcp-name': params.name } : {}),
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: nextId++,
+          method,
+          params: {
+            ...params,
+            _meta: {
+              'io.modelcontextprotocol/protocolVersion': MODERN,
+              'io.modelcontextprotocol/clientInfo': { name: clientName, version: '1.2.3' },
+              'io.modelcontextprotocol/clientCapabilities': {},
+            },
+          },
+        }),
+      })
+    )
+  }
+
+  it("names the server and each request's client on every event", async () => {
+    const upstream = modernEffectUpstream()
+    const capture = new EventCapture()
+    await capture.start()
+    try {
+      const handler = instrumentFetchHandler(upstream.handler, fakePostHog())
+      await modernCall(handler, 'cursor', 'tools/list')
+      await modernCall(handler, 'claude-code', 'tools/list')
+      await modernCall(handler, 'cursor', 'tools/call', { name: 'echo', arguments: { text: 'a', context: 'x' } })
+      await modernCall(handler, 'claude-code', 'tools/call', { name: 'echo', arguments: { text: 'b', context: 'y' } })
+
+      const events = capture.getCaptures().map(({ properties }) => properties)
+      expect(events.map((event) => event.$mcp_client_name)).toEqual(['cursor', 'claude-code', 'cursor', 'claude-code'])
+      expect(events.map((event) => [event.$mcp_server_name, event.$mcp_server_version])).toEqual([
+        ['upstream', '1.0.0'],
+        ['upstream', '1.0.0'],
+        ['upstream', '1.0.0'],
+        ['upstream', '1.0.0'],
+      ])
+    } finally {
+      await capture.stop()
+      await upstream.close()
     }
   })
 })
