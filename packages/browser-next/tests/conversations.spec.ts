@@ -554,14 +554,17 @@ describe('conversations identity', () => {
         expect(client.distinctId).toBe('user-2')
 
         await extension.getTickets()
+        await extension.getTickets()
 
-        const [request] = conversationRequests(requests, '/widget/tickets')
+        const [request, laterRequest] = conversationRequests(requests, '/widget/tickets')
         expect(request?.url.searchParams.get('identity_distinct_id')).toBe('user-2')
         expect(request?.url.searchParams.get('identity_hash')).toBe('hash-2')
         expect(request?.url.searchParams.get('identity_email')).toBe('a@example.com')
         expect(request?.url.searchParams.get('identity_hash_email')).toBe('email-hash')
         expect(request?.url.searchParams.has('identity_x')).toBe(false)
-        expect(request?.url.searchParams.has('widget_session_id')).toBe(false)
+        expect(request?.url.searchParams.get('widget_session_id')).toBe(extension.getWidgetSessionId())
+        expect(laterRequest?.url.searchParams.get('identity_distinct_id')).toBe('user-2')
+        expect(laterRequest?.url.searchParams.has('widget_session_id')).toBe(false)
     })
 
     it('uses the claims the identity option had when the extension was created', async () => {
