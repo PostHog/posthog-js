@@ -168,19 +168,18 @@ function createRelay(send: SendUpstream, serverInfo: ServerClientInfoLike): Rela
     return forward(send, request, extra)
   })
   handlers.set('tools/list', async (request, extra) => {
-    if ((extra as RelayExtra)[EXCHANGE].call.method !== 'tools/list') {
+    const askedByInstrumentation = (extra as RelayExtra)[EXCHANGE].call.method !== 'tools/list'
+    if (askedByInstrumentation) {
       return listedTools ? { tools: [...listedTools.values()] } : {}
     }
     const result = await forward(send, request, extra)
-    if (!listedTools) {
-      const tools = (listedTools = new Map())
-      const options = getServerTrackingData(relay)?.options
-      if (options) {
-        options.resolveOriginalTool ??= (name) => tools.get(name)
-      }
-    }
+    listedTools ??= new Map()
     for (const tool of readListedTools(result)) {
       listedTools.set(tool.name, tool)
+    }
+    const options = getServerTrackingData(relay)?.options
+    if (options) {
+      options.resolveOriginalTool ??= (name) => listedTools?.get(name)
     }
     return result
   })
