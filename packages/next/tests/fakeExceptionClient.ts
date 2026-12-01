@@ -17,7 +17,7 @@ export function fakeExceptionClient(capture: Mock): {
     return {
         captureExceptionImmediate: capture,
         captureImmediate: vi.fn(({ distinctId, properties }: CaptureImmediateMessage) =>
-            capture(errors.get(properties.$exception_list), distinctId, properties)
+            capture(errors.get(properties.$exception_list), { distinctId, properties })
         ),
         getErrorPropertiesBuilder: () => ({
             buildFromUnknown: (error: unknown, hint: { mechanism?: object } = {}) => {

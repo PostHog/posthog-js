@@ -63,7 +63,7 @@ describe('Next.js onRequestError', () => {
 
     function capturedProperties(): Record<string, unknown> {
         expect(mockCaptureExceptionImmediate).toHaveBeenCalledTimes(1)
-        return mockCaptureExceptionImmediate.mock.calls[0][2]
+        return mockCaptureExceptionImmediate.mock.calls[0][1].properties
     }
 
     it('captures server-side request errors with user and Next.js context', async () => {
@@ -97,10 +97,9 @@ describe('Next.js onRequestError', () => {
         expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', {
             host: 'https://eu.i.posthog.com',
         })
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            error,
-            'user_123',
-            expect.objectContaining({
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, {
+            distinctId: 'user_123',
+            properties: expect.objectContaining({
                 $http_method: 'POST',
                 $pathname: '/checkout#payment',
                 $session_id: 'session_789',
@@ -111,8 +110,8 @@ describe('Next.js onRequestError', () => {
                 nextjs_route_type: 'render',
                 nextjs_render_source: 'server-rendering',
                 nextjs_revalidate_reason: 'stale',
-            })
-        )
+            }),
+        })
     })
 
     it('sends a route error through captureExceptionImmediate, without an exception source', async () => {
@@ -146,15 +145,14 @@ describe('Next.js onRequestError', () => {
             flushAt: 1,
             host: 'https://custom.posthog.com',
         })
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            error,
-            'user_custom',
-            expect.objectContaining({
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, {
+            distinctId: 'user_custom',
+            properties: expect.objectContaining({
                 $pathname: '/api/items#details',
                 $current_url: 'https://example.com/api/items#details',
                 custom_property: 'custom-value',
-            })
-        )
+            }),
+        })
     })
 
     it('prefers PostHog tracing headers over the cookie for distinct and session ids', async () => {
@@ -175,11 +173,10 @@ describe('Next.js onRequestError', () => {
             {}
         )
 
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            error,
-            'header_user',
-            expect.objectContaining({ $session_id: 'header_session', $device_id: 'cookie_device' })
-        )
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, {
+            distinctId: 'header_user',
+            properties: expect.objectContaining({ $session_id: 'header_session', $device_id: 'cookie_device' }),
+        })
         expect(beforeCapture).toHaveBeenCalledWith(expect.objectContaining({ distinctId: 'header_user' }))
     })
 
@@ -196,11 +193,10 @@ describe('Next.js onRequestError', () => {
             {}
         )
 
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            expect.any(Error),
-            'header_user',
-            expect.objectContaining({ $session_id: 'cookie_session' })
-        )
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(expect.any(Error), {
+            distinctId: 'header_user',
+            properties: expect.objectContaining({ $session_id: 'cookie_session' }),
+        })
     })
 
     it('caps tracing header values at 1000 characters', async () => {
@@ -210,11 +206,10 @@ describe('Next.js onRequestError', () => {
             {}
         )
 
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            expect.any(Error),
-            'a'.repeat(1000),
-            expect.any(Object)
-        )
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(expect.any(Error), {
+            distinctId: 'a'.repeat(1000),
+            properties: expect.any(Object),
+        })
     })
 
     it('uses a tracing session id without a distinct id for a personless exception', async () => {
@@ -224,11 +219,10 @@ describe('Next.js onRequestError', () => {
             {}
         )
 
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            expect.any(Error),
-            undefined,
-            expect.objectContaining({ $session_id: 'header_session' })
-        )
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(expect.any(Error), {
+            distinctId: undefined,
+            properties: expect.objectContaining({ $session_id: 'header_session' }),
+        })
     })
 
     it('reads tracing headers from a plain record in any case', async () => {
@@ -245,14 +239,13 @@ describe('Next.js onRequestError', () => {
             {}
         )
 
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            expect.any(Error),
-            'header_user',
-            expect.objectContaining({
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(expect.any(Error), {
+            distinctId: 'header_user',
+            properties: expect.objectContaining({
                 $session_id: 'header_session',
                 $current_url: 'https://shop.example.com/api/items',
-            })
-        )
+            }),
+        })
     })
 
     it('adds the tracing window id with the tracing session id', async () => {
@@ -288,11 +281,10 @@ describe('Next.js onRequestError', () => {
             {}
         )
 
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            expect.any(Error),
-            'cookie_user',
-            expect.objectContaining({ $session_id: 'fresh_session', $device_id: 'cookie_device' })
-        )
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(expect.any(Error), {
+            distinctId: 'cookie_user',
+            properties: expect.objectContaining({ $session_id: 'fresh_session', $device_id: 'cookie_device' }),
+        })
     })
 
     it.each([
@@ -305,7 +297,10 @@ describe('Next.js onRequestError', () => {
             {}
         )
 
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(expect.any(Error), 'cookie_user', expect.any(Object))
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(expect.any(Error), {
+            distinctId: 'cookie_user',
+            properties: expect.any(Object),
+        })
         expect(capturedProperties()).not.toHaveProperty('$session_id')
         expect(capturedProperties()).toMatchObject({ $device_id: 'cookie_device' })
     })
@@ -530,25 +525,38 @@ describe('Next.js onRequestError', () => {
         })
     })
 
-    it('always strips search and strips hash from request paths when disable_capture_url_hashes is enabled', async () => {
+    it.each([
+        ['disableCaptureUrlHashes', { disableCaptureUrlHashes: true }],
+        ['deprecated disable_capture_url_hashes', { disable_capture_url_hashes: true }],
+    ])('always strips search and strips hash from request paths when %s is enabled', async (_label, serverOptions) => {
         const handler = createOnRequestError({
-            serverOptions: { disable_capture_url_hashes: true },
+            serverOptions,
         })
         const error = new Error('route handler failed')
 
         await handler(error, { method: 'GET', path: '/account?token=secret#billing', headers: {} }, {})
 
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
-            'phc_test123',
-            expect.objectContaining({ disable_capture_url_hashes: true })
-        )
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            error,
-            undefined,
-            expect.objectContaining({
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', expect.objectContaining(serverOptions))
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, {
+            distinctId: undefined,
+            properties: expect.objectContaining({
                 $pathname: '/account',
-            })
+            }),
+        })
+    })
+
+    it('prefers explicit disableCaptureUrlHashes: false over deprecated disable_capture_url_hashes: true', async () => {
+        const handler = createOnRequestError({
+            serverOptions: { disableCaptureUrlHashes: false, disable_capture_url_hashes: true },
+        })
+
+        await handler(
+            new Error('route handler failed'),
+            { method: 'GET', path: '/account?token=secret#billing', headers: {} },
+            {}
         )
+
+        expect(capturedProperties()).toMatchObject({ $pathname: '/account#billing' })
     })
 
     it.each([
@@ -633,7 +641,10 @@ describe('Next.js onRequestError', () => {
             run: async () => {
                 const error = new Error('server exploded')
                 await onRequestError(error, { headers: {} }, {})
-                expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, undefined, expect.any(Object))
+                expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, {
+                    distinctId: undefined,
+                    properties: expect.any(Object),
+                })
             },
             assertCapture: () => undefined,
         },
@@ -743,7 +754,10 @@ describe('Next.js onRequestError', () => {
             await expect(proxy(proxyRequest(), event)).rejects.toBe(error)
             await settle(event)
 
-            expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, 'cookie_user', expect.any(Object))
+            expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, {
+                distinctId: 'cookie_user',
+                properties: expect.any(Object),
+            })
             expect(capturedProperties()).toMatchObject({
                 $session_id: 'proxy_session',
                 $current_url: 'https://shop.example.com/dashboard',
@@ -976,7 +990,9 @@ describe('Next.js onRequestError', () => {
                 await onRequestError(error, { path: '/api/orders', method: 'GET', headers: {} }, { routeType: 'route' })
 
                 expect(mockCaptureExceptionImmediate).toHaveBeenCalledTimes(2)
-                expect(mockCaptureExceptionImmediate.mock.calls[1][2]).toMatchObject({ nextjs_route_type: 'route' })
+                expect(mockCaptureExceptionImmediate.mock.calls[1][1].properties).toMatchObject({
+                    nextjs_route_type: 'route',
+                })
             })
 
             it('sees the mark from another copy of the module, as Next.js bundles one per entry', async () => {
@@ -1132,7 +1148,7 @@ describe('Next.js onRequestError', () => {
         )
 
         function capturedRouteTypes(): unknown[] {
-            return mockCaptureExceptionImmediate.mock.calls.map((call) => call[2].nextjs_route_type)
+            return mockCaptureExceptionImmediate.mock.calls.map((call) => call[1].properties.nextjs_route_type)
         }
     })
 })

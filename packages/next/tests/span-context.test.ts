@@ -33,7 +33,11 @@ describe('Next.js optional span context', () => {
     beforeEach(() => {
         client = new PostHog('phc_test', {
             disableCompression: true,
-            fetch: async () => ({ status: 200, text: async () => '{}', json: async () => ({}) }),
+            fetch: async () => ({
+                status: 200,
+                text: async () => '{"results":{}}',
+                json: async () => ({ results: {} }),
+            }),
         })
         cachedClient.mockResolvedValue(client)
         const defaultHeaders = new Headers({

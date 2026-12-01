@@ -827,8 +827,8 @@ importers:
         specifier: workspace:^
         version: link:../browser
       posthog-node:
-        specifier: ^5.58.0
-        version: 5.58.0(@opentelemetry/api@1.9.0)(rxjs@7.8.2)
+        specifier: workspace:^
+        version: link:../node
       server-only:
         specifier: ^0.0.1
         version: 0.0.1
