@@ -1054,7 +1054,9 @@ export function disableUserScriptSandboxing(xcodeProject: any): void {
   }
 }
 
-const POSTHOG_DOTENV_BUILD_SETTING = 'POSTHOG_CLI_DOTENV_FILE'
+// posthog-cli reads the first and hog the second. Setting both keeps posthog-xcode.sh from warning
+// that a setting the plugin owns is a posthog-cli variable to rename.
+const POSTHOG_DOTENV_BUILD_SETTINGS = ['POSTHOG_CLI_DOTENV_FILE', 'HOG_DOTENV_FILE']
 const POSTHOG_DOTENV_GRADLE_PROPERTY = 'posthog.dotenvFile'
 
 // Strips a leading ./ so relative props join cleanly onto their per-platform prefix.
@@ -1083,20 +1085,22 @@ export function buildIosDotenvFileBuildSetting(dotenvFile: string): string {
   return '"' + value.replace(/(["\\])/g, '\\$1') + '"'
 }
 
-// Xcode exports build settings as env vars to every Run Script phase, so one
-// setting feeds both the bundle-phase hermes upload and the dSYM upload phase;
-// posthog-cli (>= 0.8.4) reads POSTHOG_CLI_DOTENV_FILE itself, and
-// posthog-xcode.sh hands it to hog as HOG_DOTENV_FILE. Removing the prop removes the setting again so changes take
-// effect without a clean prebuild.
+// Xcode exports build settings as env vars to every Run Script phase, so the
+// settings feed both the bundle-phase hermes upload and the dSYM upload phase;
+// posthog-cli (>= 0.8.4) reads POSTHOG_CLI_DOTENV_FILE and hog HOG_DOTENV_FILE.
+// Removing the prop removes the settings again so changes take effect without
+// a clean prebuild.
 export function applyDotenvFileBuildSetting(xcodeProject: any, dotenvFile?: string): void {
   const configurations = xcodeProject.pbxXCBuildConfigurationSection()
   for (const key in configurations) {
     const configuration = configurations[key]
     if (configuration && configuration.buildSettings) {
-      if (dotenvFile) {
-        configuration.buildSettings[POSTHOG_DOTENV_BUILD_SETTING] = buildIosDotenvFileBuildSetting(dotenvFile)
-      } else {
-        delete configuration.buildSettings[POSTHOG_DOTENV_BUILD_SETTING]
+      for (const setting of POSTHOG_DOTENV_BUILD_SETTINGS) {
+        if (dotenvFile) {
+          configuration.buildSettings[setting] = buildIosDotenvFileBuildSetting(dotenvFile)
+        } else {
+          delete configuration.buildSettings[setting]
+        }
       }
     }
   }
@@ -1242,15 +1246,15 @@ type PostHogPluginProps = {
    * names (`HOG_PERSONAL_API_KEY`, `HOG_PROJECT_ID`, `HOG_HOST`) and posthog-cli
    * the `POSTHOG_CLI_*` ones, so a file shared by both lists both.
    *
-   * The path reaches every upload hook as POSTHOG_CLI_DOTENV_FILE: on iOS as a
-   * build setting (Xcode exports it to the bundle and dSYM script phases), on
-   * Android as a `posthog.dotenvFile` entry in android/gradle.properties read
-   * by the SDK's `posthog.gradle` hermes upload and, on gradle plugin >= 1.4.0,
-   * by the `com.posthog.android` mapping upload. Process env always wins inside
+   * The path reaches every upload hook: on iOS as the POSTHOG_CLI_DOTENV_FILE
+   * and HOG_DOTENV_FILE build settings (Xcode exports them to the bundle and
+   * dSYM script phases), on Android as a `posthog.dotenvFile` entry in
+   * android/gradle.properties read by the SDK's `posthog.gradle` hermes upload
+   * and, on gradle plugin >= 1.4.0, by the `com.posthog.android` mapping upload. Process env always wins inside
    * the CLI; a missing file is a warning, not a build failure.
    *
-   * The Hermes upload hands the path to hog as HOG_DOTENV_FILE. Without hog,
-   * it requires posthog-cli >= 0.8.4 — older CLIs ignore the variable and fall
+   * hog reads the path as HOG_DOTENV_FILE. Without hog, the Hermes upload
+   * requires posthog-cli >= 0.8.4. Older CLIs ignore the variable and fall
    * back to their other credential sources. With `disableSandboxing: false`,
    * Xcode's script sandbox can block reading the file, which is a hard CLI
    * error (an unreadable-but-present file does not fall through).

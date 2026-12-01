@@ -73,7 +73,7 @@ function buildHarness(directory: string): string {
       cliClass,
       'def log = new Log()',
       'try {',
-      '  def (kind, cliPath) = PostHogCli.resolveCli(new File(args[0]), args[0], [], log)',
+      '  def (kind, cliPath) = PostHogCli.resolveCli(new File(args[0]), args[0], [], null, System.getenv(), log)',
       '  println "kind=${kind}"',
       '  log.warnings.each { println "warning=${it}" }',
       '} catch (RuntimeException error) {',
@@ -101,8 +101,9 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
     fs.rmSync(directory, { recursive: true, force: true })
   })
 
-  // Installs the given stubs in a fresh project's node_modules/.bin and resolves the CLI for it.
-  function resolveCli(stubs: { hog?: string; posthogCli?: string }): string[] {
+  // Installs the given stubs in a fresh project's node_modules/.bin and resolves the CLI for it,
+  // with the given variables as the build's environment.
+  function resolveCli(stubs: { hog?: string; posthogCli?: string }, env: Record<string, string> = {}): string[] {
     const project = fs.mkdtempSync(path.join(directory, 'project-'))
     const bin = path.join(project, 'node_modules', '.bin')
     fs.mkdirSync(bin, { recursive: true })
@@ -115,49 +116,107 @@ describe.skipIf(!java || !groovyJar)('posthog.gradle CLI selection', () => {
 
     const result = spawnSync(java!, ['-cp', groovyJar!, 'groovy.ui.GroovyMain', harness, project], {
       // A clean environment: pnpm's NODE_PATH and npm_config_* variables would let node and npm
-      // find the workspace's own CLIs.
-      env: { HOME: os.homedir(), PATH: ISOLATED_PATH },
+      // find the workspace's own CLIs, and a runner's CI variables would change the warnings.
+      env: { HOME: os.homedir(), PATH: ISOLATED_PATH, ...env },
       encoding: 'utf8',
     })
 
     return result.stdout.trim().split('\n')
   }
 
+  const HOG = versionStub('1.0.0')
   const POSTHOG_CLI = versionStub('posthog-cli 0.19.3')
 
-  it('runs hog 1.0.0 or later', () => {
-    const lines = resolveCli({ hog: versionStub('1.0.0'), posthogCli: POSTHOG_CLI })
+  const MIGRATION_GUIDE = 'https://posthog.com/docs/cli/migrating'
+  const DEPRECATION = `warning=[PostHog] posthog-cli is deprecated and replaced by hog, PostHog's new CLI. Install hog to keep uploading: ${MIGRATION_GUIDE}`
+  const SETUP_HOG =
+    'In GitHub Actions, install hog with the PostHog/setup-hog action, and the job can upload with its OIDC token instead of a personal API key.'
+  const oidcHint = (ciName: string): string =>
+    `warning=[PostHog] This build runs in ${ciName}, which can upload with the job's OIDC token instead of a personal API key. Run \`hog ci setup --scope error_tracking:write\` once in the repository, then remove the key. Migration guide: ${MIGRATION_GUIDE}`
+
+  it('runs hog when it is installed', () => {
+    const lines = resolveCli({ hog: HOG, posthogCli: POSTHOG_CLI })
+
+    expect(lines).toEqual(['kind=hog'])
+  })
+
+  it('warns once for each posthog-cli variable hog reads, naming the rename', () => {
+    const lines = resolveCli(
+      { hog: HOG },
+      { POSTHOG_CLI_HOST: 'https://eu.posthog.com', POSTHOG_CLI_PROJECT_ID: '1', POSTHOG_CLI_ENV_ID: '2' }
+    )
+
+    expect(lines).toEqual([
+      'kind=hog',
+      `warning=[PostHog] POSTHOG_CLI_PROJECT_ID is a posthog-cli variable. hog reads it as HOG_PROJECT_ID for you, but a future major release will stop reading it. Rename it to HOG_PROJECT_ID. Migration guide: ${MIGRATION_GUIDE}`,
+      `warning=[PostHog] POSTHOG_CLI_HOST is a posthog-cli variable. hog reads it as HOG_HOST for you, but a future major release will stop reading it. Rename it to HOG_HOST. Migration guide: ${MIGRATION_GUIDE}`,
+    ])
+  })
+
+  it('does not warn about a posthog-cli variable when its hog one is set', () => {
+    const lines = resolveCli(
+      { hog: HOG },
+      { POSTHOG_CLI_HOST: 'https://eu.posthog.com', HOG_HOST: 'https://eu.posthog.com' }
+    )
 
     expect(lines).toEqual(['kind=hog'])
   })
 
   it.each([
-    ['older than 1.0.0', versionStub('0.3.0'), 'reports version 0.3.0'],
-    ['of unreadable version', versionStub('unknown'), 'reports version unknown'],
-  ])('falls back to posthog-cli with a warning when the hog found is %s', (_case, hog, found) => {
-    const lines = resolveCli({ hog, posthogCli: POSTHOG_CLI })
+    ['Depot CI', { DEPOT_JOB_URL: 'https://depot.dev/orgs/example/jobs/1', GITHUB_ACTIONS: 'true' }],
+    ['GitHub Actions', { GITHUB_ACTIONS: 'true' }],
+    ['GitLab.com', { GITLAB_CI: 'true', CI_SERVER_URL: 'https://gitlab.com' }],
+  ])('suggests OIDC when hog runs with a personal API key in %s', (ciName, ciEnv) => {
+    const lines = resolveCli({ hog: HOG }, { ...ciEnv, HOG_PERSONAL_API_KEY: 'phx_key' })
 
-    expect(lines[0]).toBe('kind=posthog-cli')
-    expect(lines).toHaveLength(2)
-    expect(lines[1]).toContain(found)
-    expect(lines[1]).toContain('Run `hog upgrade`')
+    expect(lines).toEqual(['kind=hog', oidcHint(ciName)])
   })
 
-  it('fails with the upgrade to run when an old hog is the only CLI', () => {
-    const lines = resolveCli({ hog: versionStub('0.3.0') })
+  it('suggests OIDC for a posthog-cli key handed to hog', () => {
+    const lines = resolveCli({ hog: HOG }, { GITHUB_ACTIONS: 'true', POSTHOG_CLI_API_KEY: 'phx_key' })
 
-    expect(lines).toHaveLength(1)
-    expect(lines[0]).toMatch(/^error=hog at .* reports version 0\.3\.0, .*Run `hog upgrade`\.$/)
+    expect(lines).toContain(oidcHint('GitHub Actions'))
+  })
+
+  it.each([
+    ['without a personal API key', { GITHUB_ACTIONS: 'true' }],
+    ['outside CI', { HOG_PERSONAL_API_KEY: 'phx_key' }],
+    [
+      'in self-managed GitLab',
+      { GITLAB_CI: 'true', CI_SERVER_URL: 'https://gitlab.example.com', HOG_PERSONAL_API_KEY: 'phx_key' },
+    ],
+    ['with GITHUB_ACTIONS set to something other than true', { GITHUB_ACTIONS: '1', HOG_PERSONAL_API_KEY: 'phx_key' }],
+  ])('does not suggest OIDC %s', (_case, env) => {
+    const lines = resolveCli({ hog: HOG }, env)
+
+    expect(lines).toEqual(['kind=hog'])
   })
 
   it('keeps using posthog-cli when hog is not installed, and says posthog-cli is deprecated', () => {
     const lines = resolveCli({ posthogCli: POSTHOG_CLI })
 
-    expect(lines[0]).toBe('kind=posthog-cli')
-    expect(lines.slice(1)).toEqual([
-      expect.stringMatching(
-        /^warning=\[PostHog\] posthog-cli is deprecated and has been replaced by hog\. .*posthog\.com\/docs\/cli\/migrating/
-      ),
-    ])
+    expect(lines).toEqual(['kind=posthog-cli', DEPRECATION])
+  })
+
+  it('points a GitHub Actions build that falls back to posthog-cli at setup-hog', () => {
+    const lines = resolveCli({ posthogCli: POSTHOG_CLI }, { GITHUB_ACTIONS: 'true' })
+
+    expect(lines).toEqual(['kind=posthog-cli', `${DEPRECATION} ${SETUP_HOG}`])
+  })
+
+  it.each([
+    ['Depot CI', { DEPOT_JOB_URL: 'https://depot.dev/orgs/example/jobs/1', GITHUB_ACTIONS: 'true' }],
+    ['GitLab.com', { GITLAB_CI: 'true', CI_SERVER_URL: 'https://gitlab.com' }],
+  ])('does not point a %s build at setup-hog', (_ciName, ciEnv) => {
+    const lines = resolveCli({ posthogCli: POSTHOG_CLI }, ciEnv)
+
+    expect(lines).toEqual(['kind=posthog-cli', DEPRECATION])
+  })
+
+  it('names hog when neither CLI is installed', () => {
+    const lines = resolveCli({})
+
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/^error=hog not found\./)
   })
 })

@@ -24,6 +24,16 @@ const PATH_WITHOUT_CLIS = (process.env.PATH ?? '')
   .filter((directory) => !['hog', 'posthog-cli'].some((name) => fs.existsSync(path.join(directory, name))))
   .join(path.delimiter)
 
+// The runner's own CI and CLI variables would change which warnings the wrapper prints, for
+// example GITHUB_ACTIONS on a GitHub Actions runner, so the CLI runs below start without them.
+const ENV_WITHOUT_CI_OR_CLI_VARIABLES = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([name]) =>
+      !/^(HOG_|POSTHOG_CLI)/.test(name) &&
+      !['DEPOT_JOB_URL', 'GITHUB_ACTIONS', 'GITLAB_CI', 'CI_SERVER_URL', 'POSTHOG_HOME'].includes(name)
+  )
+)
+
 const extractSed = (label: 'GIT_HOST' | 'GIT_REPO_PATH'): string => {
   const contents = fs.readFileSync(SCRIPT_PATH, 'utf8')
   // Match lines like:   GIT_HOST=$(echo "$GIT_REMOTE_URL" | sed -E '<expr>')
@@ -511,7 +521,7 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
       const result = spawnSync(SCRIPT_PATH, [...args, '/bin/sh', reactNativePath], {
         cwd: iosDir,
         env: {
-          ...process.env,
+          ...ENV_WITHOUT_CI_OR_CLI_VARIABLES,
           PATH: `${hogDir}${path.delimiter}${PATH_WITHOUT_CLIS}`,
           CLI_TRACE_PATH: cliTracePath,
           CONFIGURATION_BUILD_DIR: configurationDir,
@@ -536,28 +546,34 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
     }
   }
 
-  // Answers --version like hog and records every other call, with the key hog would read, so a
-  // test can tell a hog call from a posthog-cli one and check what reached hog's environment.
-  const hogStub = (version: string): string =>
-    [
-      '#!/bin/sh',
-      `case " $* " in *" --version "*) echo "${version}"; exit 0;; esac`,
-      'echo "hog $@ key=$HOG_PERSONAL_API_KEY" >> "$CLI_TRACE_PATH"',
-      '',
-    ].join('\n')
-  const HOG_NEW_ENOUGH = hogStub('1.0.0')
-  const HOG_TOO_OLD = hogStub('0.3.0')
-  const HOG_WITHOUT_VERSION = hogStub('unknown')
+  // Records every call with the key hog would read, so a test can tell a hog call from a
+  // posthog-cli one and check what reached hog's environment.
+  const HOG = ['#!/bin/sh', 'echo "hog $@ key=$HOG_PERSONAL_API_KEY" >> "$CLI_TRACE_PATH"', ''].join('\n')
 
-  it('says posthog-cli is deprecated when it uploads without hog', () => {
-    const { status, output } = runWrapper([], {}, undefined, CLI_NEW_ENOUGH)
+  const MIGRATION_GUIDE = 'https://posthog.com/docs/cli/migrating'
+  const DEPRECATION = `warning: [PostHog] posthog-cli is deprecated and replaced by hog, PostHog's new CLI. Install hog to keep uploading: ${MIGRATION_GUIDE}`
+  const SETUP_HOG =
+    'In GitHub Actions, install hog with the PostHog/setup-hog action, and the job can upload with its OIDC token instead of a personal API key.'
+  const oidcHint = (ciName: string): string =>
+    `warning: [PostHog] This build runs in ${ciName}, which can upload with the job's OIDC token instead of a personal API key. Run \`hog ci setup --scope error_tracking:write\` once in the repository, then remove the key. Migration guide: ${MIGRATION_GUIDE}`
 
-    expect(status).toBe(0)
-    expect(output).toContain('warning: posthog-cli is deprecated and has been replaced by hog.')
-  })
+  const CI_ENVIRONMENTS: [string, Record<string, string>][] = [
+    ['Depot CI', { DEPOT_JOB_URL: 'https://depot.dev/orgs/example/jobs/1', GITHUB_ACTIONS: 'true' }],
+    ['GitHub Actions', { GITHUB_ACTIONS: 'true' }],
+    ['GitLab.com', { GITLAB_CI: 'true', CI_SERVER_URL: 'https://gitlab.com' }],
+  ]
+  const NON_OIDC_ENVIRONMENTS: [string, Record<string, string>][] = [
+    ['outside CI', {}],
+    ['in self-managed GitLab', { GITLAB_CI: 'true', CI_SERVER_URL: 'https://gitlab.example.com' }],
+    ['with GITHUB_ACTIONS set to something other than true', { GITHUB_ACTIONS: '1' }],
+  ]
 
-  it('runs hog 1.0.0 or later instead of posthog-cli', () => {
-    const { status, invocations, output } = runWrapper([], {}, undefined, CLI_NEW_ENOUGH, HOG_NEW_ENOUGH)
+  const outputLines = (output: string): string[] => output.split('\n')
+  // The shell trace prints variable names such as POSTHOG_OIDC_CI_NAME, so match the hint itself.
+  const OIDC_HINT_START = 'warning: [PostHog] This build runs in'
+
+  it('runs hog instead of posthog-cli when both are installed', () => {
+    const { status, invocations, output } = runWrapper([], {}, undefined, CLI_NEW_ENOUGH, HOG)
 
     expect(status).toBe(0)
     expect(output).not.toContain('posthog-cli is deprecated')
@@ -572,7 +588,7 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
       { POSTHOG_RELEASE_MODE: 'symbol-set', HOG_RELEASE_MODE: 'event' },
       undefined,
       null,
-      HOG_NEW_ENOUGH
+      HOG
     )
 
     expect(invocations).toHaveLength(2)
@@ -583,42 +599,94 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
   it('hands hog the posthog-cli key a build already sets, without printing it', () => {
     const legacyKey = 'phx_legacy_key'
 
-    const { status, invocations, output } = runWrapper(
-      [],
-      { POSTHOG_CLI_API_KEY: legacyKey },
-      undefined,
-      null,
-      HOG_NEW_ENOUGH
-    )
+    const { status, invocations, output } = runWrapper([], { POSTHOG_CLI_API_KEY: legacyKey }, undefined, null, HOG)
 
     expect(status).toBe(0)
     expect(invocations.every((line) => line.endsWith(`key=${legacyKey}`))).toBe(true)
     expect(output).not.toContain(legacyKey)
   })
 
-  it.each([
-    ['older than 1.0.0', HOG_TOO_OLD, 'reports version 0.3.0'],
-    ['of unreadable version', HOG_WITHOUT_VERSION, 'reports version unknown'],
-  ])('falls back to posthog-cli with a warning when the hog found is %s', (_case, hog, found) => {
-    const { status, invocations, output } = runWrapper([], {}, undefined, CLI_NEW_ENOUGH, hog)
+  it('warns once for each posthog-cli variable it hands to hog, naming the rename', () => {
+    const { status, output } = runWrapper(
+      [],
+      { POSTHOG_CLI_HOST: 'https://eu.posthog.com', POSTHOG_CLI_PROJECT_ID: '1', POSTHOG_CLI_ENV_ID: '2' },
+      undefined,
+      null,
+      HOG
+    )
 
     expect(status).toBe(0)
-    expect(output).toContain(`warning: hog at`)
-    expect(output).toContain(found)
-    expect(output).toContain('Run `hog upgrade`')
-    expect(invocations).toHaveLength(2)
-    expect(invocations[0]).toMatch(/^hermes clone/)
-    expect(invocations[1]).toMatch(/^hermes upload/)
+    const warnings = outputLines(output).filter((line) => line.includes('is a posthog-cli variable'))
+    expect(warnings).toEqual([
+      `warning: [PostHog] POSTHOG_CLI_PROJECT_ID is a posthog-cli variable. hog reads it as HOG_PROJECT_ID for you, but a future major release will stop reading it. Rename it to HOG_PROJECT_ID. Migration guide: ${MIGRATION_GUIDE}`,
+      `warning: [PostHog] POSTHOG_CLI_HOST is a posthog-cli variable. hog reads it as HOG_HOST for you, but a future major release will stop reading it. Rename it to HOG_HOST. Migration guide: ${MIGRATION_GUIDE}`,
+    ])
+    expect(output).not.toContain('https://eu.posthog.com')
   })
 
-  it('fails with the upgrade to run when an old hog is the only CLI', () => {
-    const { status, invocations, output } = runWrapper([], {}, undefined, null, HOG_TOO_OLD)
+  it('does not warn about a posthog-cli variable when its hog one is set', () => {
+    const { output } = runWrapper(
+      [],
+      { POSTHOG_CLI_HOST: 'https://eu.posthog.com', HOG_HOST: 'https://eu.posthog.com' },
+      undefined,
+      null,
+      HOG
+    )
 
-    expect(status).not.toBe(0)
-    expect(output).toContain('error: hog at')
-    expect(output).toContain('reports version 0.3.0')
-    expect(output).toContain('Run `hog upgrade`')
-    expect(invocations).toHaveLength(0)
+    expect(output).not.toContain('is a posthog-cli variable')
+  })
+
+  it.each(CI_ENVIRONMENTS)('suggests OIDC when hog runs with a personal API key in %s', (ciName, ciEnv) => {
+    const { status, output } = runWrapper([], { ...ciEnv, HOG_PERSONAL_API_KEY: 'phx_key' }, undefined, null, HOG)
+
+    expect(status).toBe(0)
+    expect(outputLines(output).filter((line) => line.startsWith(OIDC_HINT_START))).toEqual([oidcHint(ciName)])
+  })
+
+  it('suggests OIDC for a posthog-cli key handed to hog', () => {
+    const { output } = runWrapper([], { GITHUB_ACTIONS: 'true', POSTHOG_CLI_API_KEY: 'phx_key' }, undefined, null, HOG)
+
+    expect(outputLines(output)).toContain(oidcHint('GitHub Actions'))
+  })
+
+  it('does not suggest OIDC without a personal API key', () => {
+    const { status, output } = runWrapper([], { GITHUB_ACTIONS: 'true' }, undefined, null, HOG)
+
+    expect(status).toBe(0)
+    expect(output).not.toContain(OIDC_HINT_START)
+  })
+
+  it.each(NON_OIDC_ENVIRONMENTS)('does not suggest OIDC %s', (_case, ciEnv) => {
+    const { status, output } = runWrapper([], { ...ciEnv, HOG_PERSONAL_API_KEY: 'phx_key' }, undefined, null, HOG)
+
+    expect(status).toBe(0)
+    expect(output).not.toContain(OIDC_HINT_START)
+  })
+
+  it('says posthog-cli is deprecated when it uploads without hog', () => {
+    const { status, invocations, output } = runWrapper([], {}, undefined, CLI_NEW_ENOUGH)
+
+    expect(status).toBe(0)
+    expect(outputLines(output)).toContain(DEPRECATION)
+    expect(output).not.toContain(SETUP_HOG)
+    expect(invocations[0]).toMatch(/^hermes clone/)
+  })
+
+  it('points a GitHub Actions build that falls back to posthog-cli at setup-hog', () => {
+    const { status, output } = runWrapper([], { GITHUB_ACTIONS: 'true' }, undefined, CLI_NEW_ENOUGH)
+
+    expect(status).toBe(0)
+    expect(outputLines(output)).toContain(`${DEPRECATION} ${SETUP_HOG}`)
+  })
+
+  it.each([
+    ['Depot CI', { DEPOT_JOB_URL: 'https://depot.dev/orgs/example/jobs/1', GITHUB_ACTIONS: 'true' }],
+    ['GitLab.com', { GITLAB_CI: 'true', CI_SERVER_URL: 'https://gitlab.com' }],
+  ])('does not point a %s build at setup-hog', (_ciName, ciEnv) => {
+    const { output } = runWrapper([], ciEnv, undefined, CLI_NEW_ENOUGH)
+
+    expect(outputLines(output)).toContain(DEPRECATION)
+    expect(output).not.toContain(SETUP_HOG)
   })
 
   it('names hog when neither CLI is installed', () => {
@@ -626,16 +694,6 @@ describe('posthog-xcode.sh posthog-cli invocation', () => {
 
     expect(status).not.toBe(0)
     expect(output).toContain('error: hog not found')
-  })
-
-  it('pins the same hog floor as posthog.gradle', () => {
-    const shellFloor = fs.readFileSync(SCRIPT_PATH, 'utf8').match(/^MIN_HOG_VERSION="([^"]+)"$/m)?.[1]
-    const gradleFloor = fs
-      .readFileSync(path.join(path.dirname(SCRIPT_PATH), 'posthog.gradle'), 'utf8')
-      .match(/MIN_HOG_VERSION = "([^"]+)"/)?.[1]
-
-    expect(shellFloor).toBe('1.0.0')
-    expect(gradleFloor).toBe(shellFloor)
   })
 
   it('uploads from the directory of a preset SOURCEMAP_FILE rather than DERIVED_FILE_DIR', () => {

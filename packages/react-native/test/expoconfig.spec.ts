@@ -842,20 +842,26 @@ describe('buildIosDotenvFileBuildSetting', () => {
 })
 
 describe('applyDotenvFileBuildSetting', () => {
-  it('sets POSTHOG_CLI_DOTENV_FILE on every build configuration', () => {
+  it('sets POSTHOG_CLI_DOTENV_FILE and HOG_DOTENV_FILE on every build configuration', () => {
     const xp = mockXcodeProject()
+
     applyDotenvFileBuildSetting(xp, '.env')
+
     for (const key of Object.keys(xp.configs)) {
       expect(xp.configs[key].buildSettings.POSTHOG_CLI_DOTENV_FILE).toBe('"$(SRCROOT)/../.env"')
+      expect(xp.configs[key].buildSettings.HOG_DOTENV_FILE).toBe('"$(SRCROOT)/../.env"')
     }
   })
 
-  it('removes the setting again when the prop is absent', () => {
+  it('removes the settings again when the prop is absent', () => {
     const xp = mockXcodeProject()
+
     applyDotenvFileBuildSetting(xp, '.env')
     applyDotenvFileBuildSetting(xp)
+
     for (const key of Object.keys(xp.configs)) {
       expect(xp.configs[key].buildSettings).not.toHaveProperty('POSTHOG_CLI_DOTENV_FILE')
+      expect(xp.configs[key].buildSettings).not.toHaveProperty('HOG_DOTENV_FILE')
     }
   })
 

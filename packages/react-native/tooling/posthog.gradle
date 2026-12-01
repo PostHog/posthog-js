@@ -159,7 +159,8 @@ plugins.withId('com.android.application') {
                             // state is safe under the configuration cache, which serializes each
                             // action's captured state separately. Not a static: a Gradle daemon
                             // lives for hours, and a memo there would miss a CLI upgrade.
-                            def (cliKind, cliPackage) = PostHogCli.resolveCli(rootDirFile, reactRoot, osCompatibility, logger)
+                            def (cliKind, cliPackage) = PostHogCli.resolveCli(
+                                rootDirFile, reactRoot, osCompatibility, posthogDotenvFilePath, System.getenv(), logger)
                             // hog takes --release-mode on every command, so only posthog-cli has a
                             // version floor. Symbol-set passes the flag to hog too, since the flag
                             // beats HOG_RELEASE_MODE.
@@ -270,11 +271,7 @@ plugins.withId('com.android.application') {
 // configuration cache. Uses its own logger (not `project.logger`) and takes
 // rootDir as a parameter so it never touches `Task.project` at execution time.
 abstract class PostHogCli {
-    /**
-     * hog is PostHog's CLI and replaces posthog-cli. hog 1.0.0 is the first release with the
-     * commands this script runs. Keep this in step with MIN_HOG_VERSION in posthog-xcode.sh.
-     */
-    static final String MIN_HOG_VERSION = "1.0.0"
+    static final String MIGRATION_GUIDE = "https://posthog.com/docs/cli/migrating"
 
     /**
      * posthog-cli variables a build may still set, and the hog variables that replace them. hog
@@ -294,33 +291,60 @@ abstract class PostHogCli {
     ]
 
     /**
-     * Picks the CLI for the upload: hog >= MIN_HOG_VERSION when installed, and posthog-cli with its
-     * old commands otherwise. An older hog defers to posthog-cli when that runs, with a warning,
-     * and fails the build with the upgrade to run when it doesn't. Returns [kind, path].
+     * Picks the CLI for the upload: hog when installed, and posthog-cli with its old commands
+     * otherwise. Logs the warnings that go with the choice. Returns [kind, path].
      */
-    static List resolveCli(File rootDir, reactRoot, List osCompatibility, def logger) {
+    static List resolveCli(File rootDir, reactRoot, List osCompatibility, String dotenvFilePath, Map<String, String> env, def logger) {
         def hogPath = resolveHogPath(rootDir, reactRoot)
-        if (hogPath == null) {
-            def cliPackage = resolveCliPackagePath(rootDir, reactRoot)
-            // The bare name is the last resort, so neither CLI was found in the project or by npm.
-            if (cliPackage == "posthog-cli" && resolveVersion([*osCompatibility, cliPackage]) == null) {
-                throw new org.gradle.api.GradleException("hog not found. Install it with `npm install --save-dev hog` or `npm install -g hog`, then log in with `hog auth login`.")
-            }
-            logger.warn("[PostHog] posthog-cli is deprecated and has been replaced by hog. You can upgrade by following https://posthog.com/docs/cli/migrating.")
-            return ["posthog-cli", cliPackage]
-        }
-        def hogVersion = resolveVersion([*osCompatibility, hogPath])
-        if (hogVersion != null && meetsMinimumVersion(hogVersion, MIN_HOG_VERSION)) {
-            logger.info("using hog ${hogVersion}: `${hogPath}`")
+        if (hogPath != null) {
+            logger.info("using hog: `${hogPath}`")
+            hogWarnings(dotenvFilePath, env).each { logger.warn(it) }
             return ["hog", hogPath]
         }
-        def found = "hog at ${hogPath} reports version ${hogVersion ?: 'unknown'}, and the source map upload needs hog ${MIN_HOG_VERSION} or later"
+
         def cliPackage = resolveCliPackagePath(rootDir, reactRoot)
-        if (resolveVersion([*osCompatibility, cliPackage]) == null) {
-            throw new org.gradle.api.GradleException("${found}. Run `hog upgrade`.")
+        // The bare name is the last resort, so neither CLI was found in the project or by npm.
+        if (cliPackage == "posthog-cli" && resolveVersion([*osCompatibility, cliPackage]) == null) {
+            throw new org.gradle.api.GradleException("hog not found. Install it with `npm install --save-dev hog` or `npm install -g hog`, then log in with `hog auth login`.")
         }
-        logger.warn("[PostHog] ${found}, so it uses posthog-cli. Run `hog upgrade`.")
+
+        def deprecation = "[PostHog] posthog-cli is deprecated and replaced by hog, PostHog's new CLI. Install hog to keep uploading: ${MIGRATION_GUIDE}"
+        if (oidcCiName(env) == "GitHub Actions") {
+            deprecation += " In GitHub Actions, install hog with the PostHog/setup-hog action, and the job can upload with its OIDC token instead of a personal API key."
+        }
+        logger.warn(deprecation)
         return ["posthog-cli", cliPackage]
+    }
+
+    /**
+     * Names the CI the build runs in when hog can upload there with the job's OIDC token, checked
+     * the way hog detects it, or null.
+     */
+    static String oidcCiName(Map<String, String> env) {
+        if (env["DEPOT_JOB_URL"]) {
+            return "Depot CI"
+        }
+        if (env["GITHUB_ACTIONS"] == "true") {
+            return "GitHub Actions"
+        }
+        if (env["GITLAB_CI"] == "true" && env["CI_SERVER_URL"] == "https://gitlab.com") {
+            return "GitLab.com"
+        }
+        return null
+    }
+
+    /** The warnings for a hog upload: each posthog-cli variable it carries over, then the OIDC hint. */
+    static List<String> hogWarnings(String dotenvFilePath, Map<String, String> env) {
+        def warnings = carriedOverEnvVars(dotenvFilePath, env).collect { legacy, hog ->
+            "[PostHog] ${legacy} is a posthog-cli variable. hog reads it as ${hog} for you, but a future major release will stop reading it. Rename it to ${hog}. Migration guide: ${MIGRATION_GUIDE}".toString()
+        }
+
+        def ciName = oidcCiName(env)
+        def apiKey = env["HOG_PERSONAL_API_KEY"] ?: cliEnvironment("hog", dotenvFilePath, env)["HOG_PERSONAL_API_KEY"]
+        if (ciName != null && apiKey) {
+            warnings << "[PostHog] This build runs in ${ciName}, which can upload with the job's OIDC token instead of a personal API key. Run `hog ci setup --scope error_tracking:write` once in the repository, then remove the key. Migration guide: ${MIGRATION_GUIDE}".toString()
+        }
+        return warnings
     }
 
     /** The hog launcher, or null when neither the project nor the machine has hog. */
@@ -388,13 +412,30 @@ abstract class PostHogCli {
         if (dotenvFilePath != null) {
             result["HOG_DOTENV_FILE"] = dotenvFilePath
         }
-        LEGACY_ENV_VARS.each { pair ->
-            def (legacy, hog) = pair
-            if (!env[hog] && !result[hog] && env[legacy]) {
-                result[hog] = env[legacy]
-            }
+        carriedOverEnvVars(dotenvFilePath, env).each { legacy, hog ->
+            result[hog] = env[legacy]
         }
         return result
+    }
+
+    /**
+     * The [posthog-cli name, hog name] pairs hog gets from posthog-cli variables: the first set
+     * one for each hog variable that neither the build environment nor posthog.dotenvFile sets.
+     */
+    static List<List<String>> carriedOverEnvVars(String dotenvFilePath, Map<String, String> env) {
+        Set<String> taken = new HashSet<String>()
+        if (dotenvFilePath != null) {
+            taken << "HOG_DOTENV_FILE"
+        }
+        def carried = []
+        LEGACY_ENV_VARS.each { pair ->
+            def (legacy, hog) = pair
+            if (!env[hog] && !taken.contains(hog) && env[legacy]) {
+                carried << pair
+                taken << hog
+            }
+        }
+        return carried
     }
 
     static String resolveCliPackagePath(File rootDir, reactRoot) {

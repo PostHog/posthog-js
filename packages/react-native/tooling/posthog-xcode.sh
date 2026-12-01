@@ -191,55 +191,47 @@ find_posthog_tool() {
   command -v "$name" 2>/dev/null || true
 }
 
-# Succeeds when version $1 is at least $2. If the minimum sorts first, the found version is at or
-# above it.
-posthog_version_at_least() {
-  [ -n "$1" ] || return 1
-  local lowest
-  lowest=$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)
-  [ "$lowest" = "$2" ]
+POSTHOG_MIGRATION_GUIDE="https://posthog.com/docs/cli/migrating"
+
+# Names the CI the build runs in when hog can upload there with the job's OIDC token, checked the way
+# hog detects it. Read here, before the git metadata step below sets GITHUB_ACTIONS for local builds.
+posthog_oidc_ci_name() {
+  if [ -n "${DEPOT_JOB_URL:-}" ]; then
+    echo "Depot CI"
+  elif [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    echo "GitHub Actions"
+  elif [ "${GITLAB_CI:-}" = "true" ] && [ "${CI_SERVER_URL:-}" = "https://gitlab.com" ]; then
+    echo "GitLab.com"
+  fi
 }
+POSTHOG_OIDC_CI_NAME=$(posthog_oidc_ci_name)
 
 # hog is PostHog's CLI and replaces posthog-cli. Builds use hog when it is installed, and keep
-# working with posthog-cli and its old commands when it is not. hog 1.0.0 is the first release
-# with the commands below, so an older hog defers to posthog-cli when that is installed, and
-# otherwise fails the build with the upgrade to run.
-MIN_HOG_VERSION="1.0.0"
+# working with posthog-cli and its old commands when it is not.
 POSTHOG_CLI_KIND=""
-HOG_FOUND_PATH=$(find_posthog_tool hog)
-HOG_FOUND_VERSION=""
-if [ -n "$HOG_FOUND_PATH" ] && [ -x "$HOG_FOUND_PATH" ]; then
-  HOG_FOUND_VERSION=$("$HOG_FOUND_PATH" --version 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+)+' | head -n1 || true)
-  if posthog_version_at_least "$HOG_FOUND_VERSION" "$MIN_HOG_VERSION"; then
-    POSTHOG_CLI_KIND="hog"
-    PH_CLI_PATH="$HOG_FOUND_PATH"
-  fi
+PH_CLI_PATH=$(find_posthog_tool hog)
+if [ -n "$PH_CLI_PATH" ] && [ -x "$PH_CLI_PATH" ]; then
+  POSTHOG_CLI_KIND="hog"
 else
-  HOG_FOUND_PATH=""
-fi
-
-if [ -z "$POSTHOG_CLI_KIND" ]; then
   PH_CLI_PATH=$(find_posthog_tool posthog-cli)
   if [ -z "$PH_CLI_PATH" ] || [ ! -x "$PH_CLI_PATH" ]; then
-    if [ -n "$HOG_FOUND_PATH" ]; then
-      echo "error: hog at $HOG_FOUND_PATH reports version ${HOG_FOUND_VERSION:-unknown}, and the source map upload needs hog $MIN_HOG_VERSION or later. Run \`hog upgrade\`."
-    else
-      echo "error: hog not found. Install it with \`npm install -g hog\` or \`brew install posthog/tap/hog\`, then log in with \`hog auth login\`."
-    fi
+    echo "error: hog not found. Install it with \`npm install -g hog\` or \`brew install posthog/tap/hog\`, then log in with \`hog auth login\`."
     exit 1
   fi
-  if [ -n "$HOG_FOUND_PATH" ]; then
-    echo "warning: hog at $HOG_FOUND_PATH reports version ${HOG_FOUND_VERSION:-unknown}, and the source map upload needs hog $MIN_HOG_VERSION or later, so it uses posthog-cli. Run \`hog upgrade\`."
-  else
-    echo "warning: posthog-cli is deprecated and has been replaced by hog. You can upgrade by following https://posthog.com/docs/cli/migrating."
+
+  set +x
+  POSTHOG_CLI_DEPRECATION="[PostHog] posthog-cli is deprecated and replaced by hog, PostHog's new CLI. Install hog to keep uploading: $POSTHOG_MIGRATION_GUIDE"
+  if [ "$POSTHOG_OIDC_CI_NAME" = "GitHub Actions" ]; then
+    POSTHOG_CLI_DEPRECATION="$POSTHOG_CLI_DEPRECATION In GitHub Actions, install hog with the PostHog/setup-hog action, and the job can upload with its OIDC token instead of a personal API key."
   fi
+  echo "warning: $POSTHOG_CLI_DEPRECATION"
+  set -x
   POSTHOG_CLI_KIND="posthog-cli"
 fi
 
 if [ "$POSTHOG_CLI_KIND" = "hog" ]; then
-  # hog reads only HOG_ variables. Carry over the posthog-cli ones a build already sets, such as
-  # POSTHOG_CLI_DOTENV_FILE from the Expo plugin, without overriding a HOG_ one. Tracing is off so
-  # the build log never shows a key.
+  # hog reads only HOG_ variables. Carry over the posthog-cli ones a build already sets without
+  # overriding a HOG_ one, and name the rename. Tracing is off so the build log never shows a key.
   set +x
   for posthog_env_pair in \
     POSTHOG_CLI_API_KEY:HOG_PERSONAL_API_KEY \
@@ -256,8 +248,13 @@ if [ "$POSTHOG_CLI_KIND" = "hog" ]; then
     posthog_hog_name=${posthog_env_pair#*:}
     if [ -z "${!posthog_hog_name:-}" ] && [ -n "${!posthog_legacy_name:-}" ]; then
       export "$posthog_hog_name=${!posthog_legacy_name}"
+      echo "warning: [PostHog] $posthog_legacy_name is a posthog-cli variable. hog reads it as $posthog_hog_name for you, but a future major release will stop reading it. Rename it to $posthog_hog_name. Migration guide: $POSTHOG_MIGRATION_GUIDE"
     fi
   done
+
+  if [ -n "$POSTHOG_OIDC_CI_NAME" ] && [ -n "${HOG_PERSONAL_API_KEY:-}" ]; then
+    echo "warning: [PostHog] This build runs in $POSTHOG_OIDC_CI_NAME, which can upload with the job's OIDC token instead of a personal API key. Run \`hog ci setup --scope error_tracking:write\` once in the repository, then remove the key. Migration guide: $POSTHOG_MIGRATION_GUIDE"
+  fi
   set -x
 
   # hog takes --release-mode and --info-plist on every command, so the version floors below only
