@@ -132,6 +132,16 @@ describe('ConversationsPersistence', () => {
             expect(persistence.isRestoredWidgetSession()).toBe(true)
         })
 
+        it('should keep a restored widget_session_id marked when storage writes fail', () => {
+            ;(window.localStorage.setItem as VitestMock).mockImplementation(() => {
+                throw new Error('QuotaExceededError')
+            })
+
+            persistence.setWidgetSessionId('restored-session-id-123')
+
+            expect(persistence.isRestoredWidgetSession()).toBe(true)
+        })
+
         it('should rotate a restored widget_session_id into a new, unrestored one and keep other state', () => {
             persistence.setWidgetSessionId('restored-session-id-123')
             persistence.saveWidgetState('open')

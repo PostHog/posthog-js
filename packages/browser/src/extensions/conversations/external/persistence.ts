@@ -41,6 +41,8 @@ function storageKey(posthog: PostHog): string | null {
  */
 export class ConversationsPersistence {
     private _cachedWidgetSessionId: string | null = null
+    // Kept in memory as well, so a failed storage write cannot clear the mark for this page.
+    private _cachedWidgetSessionRestored: boolean = false
     private _createdWidgetSessionId: boolean = false
     private _storageKey: string | null
 
@@ -87,6 +89,7 @@ export class ConversationsPersistence {
      */
     setWidgetSessionId(id: string): void {
         this._cachedWidgetSessionId = id
+        this._cachedWidgetSessionRestored = true
         this._createdWidgetSessionId = false
         const data = this._read() || {}
         this._write({ ...data, widgetSessionId: id, widgetSessionRestored: true })
@@ -97,7 +100,7 @@ export class ConversationsPersistence {
      * Anyone can send a restore link, so such a session must not be handed to a verified user.
      */
     isRestoredWidgetSession(): boolean {
-        return this._read()?.widgetSessionRestored === true
+        return this._cachedWidgetSessionRestored || this._read()?.widgetSessionRestored === true
     }
 
     /**
@@ -109,6 +112,7 @@ export class ConversationsPersistence {
         delete data.widgetSessionRestored
         this._write({ ...data, widgetSessionId: sessionId })
         this._cachedWidgetSessionId = sessionId
+        this._cachedWidgetSessionRestored = false
         this._createdWidgetSessionId = true
         return sessionId
     }
@@ -119,6 +123,7 @@ export class ConversationsPersistence {
      */
     clearWidgetSessionId(): void {
         this._cachedWidgetSessionId = null
+        this._cachedWidgetSessionRestored = false
         const data = this._read()
         if (data) {
             delete data.widgetSessionId
@@ -174,6 +179,7 @@ export class ConversationsPersistence {
 
     clearAll(): void {
         this._cachedWidgetSessionId = null
+        this._cachedWidgetSessionRestored = false
         if (this._storageKey) {
             try {
                 window?.localStorage?.removeItem(this._storageKey)
