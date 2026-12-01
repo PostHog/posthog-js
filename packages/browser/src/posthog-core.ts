@@ -1,6 +1,6 @@
 import Config from './config'
 import { getBundledExtensionLoader, LoadExternalDependency } from './utils/extension-loader'
-import { ConsentManager, ConsentStatus } from './consent'
+import { ConsentManager, ConsentStatus, isCookielessMode } from './consent'
 import {
     ALIAS_ID_KEY,
     COOKIELESS_MODE_FLAG_PROPERTY,
@@ -543,6 +543,7 @@ export class PostHog implements PostHogInterface {
     _initialPersonProfilesConfig: 'always' | 'never' | 'identified_only' | null
     // Keys registered via register_for_session — cleared when the PostHog session rotates
     _sessionRegisteredPropKeys: Set<string> = new Set()
+    _sessionRegisteredPropKeysUnsaved: boolean = false
     _sessionRegisteredPropertiesStorageKey: string = ''
     _cachedPersonProperties: string | null
 
@@ -580,10 +581,7 @@ export class PostHog implements PostHogInterface {
     }
 
     private _inCookielessMode(): boolean {
-        return (
-            this.config.cookieless_mode === COOKIELESS_ALWAYS ||
-            (this.config.cookieless_mode === COOKIELESS_ON_REJECT && this.consent.isRejected())
-        )
+        return isCookielessMode(this.config, this.consent)
     }
 
     // memory, sessionStorage, and disable_persistence all drop durable identity: the distinct ID lives in
@@ -2648,9 +2646,17 @@ export class PostHog implements PostHogInterface {
     register_for_session(properties: Properties): void {
         this.persistence?.syncCookieProperties()
         this._processCookieIdentityChange()
-        this.sessionPersistence?.register(properties)
+        const propsSaved = this.sessionPersistence?.register(properties)
+        const trackedKeyCount = this._sessionRegisteredPropKeys.size
         Object.keys(properties).forEach((key) => this._sessionRegisteredPropKeys.add(key))
-        this._persistSessionRegisteredPropKeys()
+        // rewritten with every props save or after a failed write, so a lost key list is restored, and skipped otherwise
+        if (
+            propsSaved ||
+            this._sessionRegisteredPropKeysUnsaved ||
+            this._sessionRegisteredPropKeys.size !== trackedKeyCount
+        ) {
+            this._persistSessionRegisteredPropKeys()
+        }
     }
 
     /**
@@ -2714,6 +2720,7 @@ export class PostHog implements PostHogInterface {
     }
 
     _persistSessionRegisteredPropKeys(): void {
+        this._sessionRegisteredPropKeysUnsaved = false
         if (!this._sessionRegisteredPropertiesStorageKey) {
             return
         }
@@ -2730,7 +2737,10 @@ export class PostHog implements PostHogInterface {
         const registeredProperties: string[] = []
         this._sessionRegisteredPropKeys.forEach((property) => registeredProperties.push(property))
         if (registeredProperties.length > 0) {
-            sessionStore._set(this._sessionRegisteredPropertiesStorageKey, registeredProperties)
+            this._sessionRegisteredPropKeysUnsaved = !sessionStore._set(
+                this._sessionRegisteredPropertiesStorageKey,
+                registeredProperties
+            )
         } else {
             sessionStore._remove(this._sessionRegisteredPropertiesStorageKey)
         }

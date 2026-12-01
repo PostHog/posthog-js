@@ -145,7 +145,7 @@ export class ShadowDomManager {
     callSafely(() => {
       const iframeWindow = iframeElement.contentWindow as
         (Window & { Element: { prototype: Element } }) | null;
-      const iframeDocument = iframeElement.contentDocument;
+      const iframeDocument = dom.iframeDocument(iframeElement);
       if (!iframeWindow || !iframeDocument) return;
 
       this.patchAttachShadow(iframeWindow.Element, iframeDocument);

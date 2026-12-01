@@ -3697,6 +3697,7 @@ per-type allowance, and are shared between the browser and Node SDKs.
 | <a id="property-exception_steps"></a> `exception_steps?` | `ExceptionStepsConfig` | Controls buffering and payload limits for exception steps added via `addExceptionStep`. | - |
 | <a id="property-exceptionratelimiterbucketsize"></a> `exceptionRateLimiterBucketSize?` | `number` | ADVANCED: alters the bucket size for the error tracking rate limiter's token bucket. Normally only altered alongside PostHog support guidance. Accepts values between 0 and 100. **Default** `10` | `ExceptionRateLimiterConfig`.`exceptionRateLimiterBucketSize` |
 | <a id="property-exceptionratelimiterrefillrate"></a> `exceptionRateLimiterRefillRate?` | `number` | ADVANCED: alters the refill rate for the error tracking rate limiter's token bucket. Normally only altered alongside PostHog support guidance. Accepts values between 0 and 100. **Default** `1` | `ExceptionRateLimiterConfig`.`exceptionRateLimiterRefillRate` |
+| <a id="property-release"></a> `release?` | \{ `build?`: `undefined`; `id`: `string`; `name?`: `undefined`; `version?`: `undefined`; \} \| \{ `build?`: `string`; `id?`: `undefined`; `name`: `string`; `version`: `string`; \} | Release identity for manual and automatically captured exceptions only. Supply either a PostHog release id, or the name and version of a release that already exists in the project, as given to `posthog-cli` through `--release-name`, `--release-version`, and optional `--build`. A Git commit SHA can be used as the version. This option does not create releases. Create the release first, for example with `posthog-cli release resolve`. Explicit event, session, or super-property release identity takes precedence over this option, which takes precedence over a build-injected release id. Name/version configuration sends `$app_namespace`, `$app_version`, and optional `$app_build` instead of `$release_id`. Blank or incomplete configuration is ignored. Values are trimmed. **Example** `error_tracking: { release: { name: 'my-app', version: gitSha } }` **Default** `undefined` | - |
 
 ### `ErrorTrackingSuppressionRule`
 
@@ -8764,51 +8765,51 @@ Browser survey appearance, including browser-only placement and rendering option
 
 #### Properties
 
-| Property | Type | Description | Inherited from |
-| ------ | ------ | ------ | ------ |
-| <a id="property-allowgoback"></a> `allowGoBack?` | `boolean` | - | `Omit.allowGoBack` |
-| <a id="property-autodisappear"></a> `autoDisappear?` | `boolean` | - | `Omit.autoDisappear` |
-| <a id="property-backbuttontext-1"></a> `backButtonText?` | `string` | - | `Omit.backButtonText` |
-| <a id="property-backgroundcolor-1"></a> `backgroundColor?` | `string` | - | `Omit.backgroundColor` |
-| <a id="property-bordercolor-1"></a> `borderColor?` | `string` | - | `Omit.borderColor` |
-| <a id="property-boxpadding"></a> `boxPadding?` | `string` | - | - |
-| <a id="property-descriptiontextcolor"></a> ~~`descriptionTextColor?`~~ | `string` | **Deprecated** Not currently used. | - |
-| <a id="property-disableautofocus"></a> `disableAutofocus?` | `boolean` | - | - |
-| <a id="property-disabledbuttonopacity"></a> `disabledButtonOpacity?` | `string` | - | - |
-| <a id="property-displayintroscreen"></a> `displayIntroScreen?` | `boolean` | - | `Omit.displayIntroScreen` |
-| <a id="property-displaythankyoumessage"></a> `displayThankYouMessage?` | `boolean` | - | `Omit.displayThankYouMessage` |
-| <a id="property-fontfamily-2"></a> `fontFamily?` | `string` | - | - |
-| <a id="property-hidecancelbutton"></a> `hideCancelButton?` | `boolean` | - | - |
-| <a id="property-inputbackground"></a> `inputBackground?` | `string` | - | `Omit.inputBackground` |
-| <a id="property-inputbackgroundcolor"></a> ~~`inputBackgroundColor?`~~ | `string` | **Deprecated** Use `inputBackground` instead. | - |
-| <a id="property-inputtextcolor"></a> `inputTextColor?` | `string` | - | `Omit.inputTextColor` |
-| <a id="property-introscreenbuttontext"></a> `introScreenButtonText?` | `string` | - | `Omit.introScreenButtonText` |
-| <a id="property-introscreendescription"></a> `introScreenDescription?` | `string` | - | `Omit.introScreenDescription` |
-| <a id="property-introscreendescriptioncontenttype"></a> `introScreenDescriptionContentType?` | `SurveyQuestionDescriptionContentType` | - | `Omit.introScreenDescriptionContentType` |
-| <a id="property-introscreenheader"></a> `introScreenHeader?` | `string` | - | `Omit.introScreenHeader` |
-| <a id="property-maxwidth-1"></a> `maxWidth?` | `string` | - | - |
-| <a id="property-placeholder"></a> `placeholder?` | `string` | - | `Omit.placeholder` |
-| <a id="property-position-1"></a> `position?` | `SurveyPosition` | - | - |
-| <a id="property-ratingbuttonactivecolor"></a> `ratingButtonActiveColor?` | `string` | - | `Omit.ratingButtonActiveColor` |
-| <a id="property-ratingbuttoncolor"></a> `ratingButtonColor?` | `string` | - | `Omit.ratingButtonColor` |
-| <a id="property-ratingbuttonhovercolor"></a> `ratingButtonHoverColor?` | `string` | - | - |
-| <a id="property-shufflequestions"></a> `shuffleQuestions?` | `boolean` | - | `Omit.shuffleQuestions` |
-| <a id="property-submitbuttoncolor"></a> `submitButtonColor?` | `string` | - | `Omit.submitButtonColor` |
-| <a id="property-submitbuttontext-1"></a> `submitButtonText?` | `string` | - | `Omit.submitButtonText` |
-| <a id="property-submitbuttontextcolor"></a> `submitButtonTextColor?` | `string` | - | `Omit.submitButtonTextColor` |
-| <a id="property-surveypopupdelayseconds"></a> `surveyPopupDelaySeconds?` | `number` | - | `Omit.surveyPopupDelaySeconds` |
-| <a id="property-tabposition"></a> `tabPosition?` | `SurveyTabPosition` | - | - |
-| <a id="property-textcolor-1"></a> `textColor?` | `string` | - | `Omit.textColor` |
-| <a id="property-thankyoumessageclosebuttontext"></a> `thankYouMessageCloseButtonText?` | `string` | - | `Omit.thankYouMessageCloseButtonText` |
-| <a id="property-thankyoumessagedescription"></a> `thankYouMessageDescription?` | `string` | - | `Omit.thankYouMessageDescription` |
-| <a id="property-thankyoumessagedescriptioncontenttype"></a> `thankYouMessageDescriptionContentType?` | `SurveyQuestionDescriptionContentType` | - | `Omit.thankYouMessageDescriptionContentType` |
-| <a id="property-thankyoumessageheader"></a> `thankYouMessageHeader?` | `string` | - | `Omit.thankYouMessageHeader` |
-| <a id="property-whitelabel-1"></a> `whiteLabel?` | `boolean` | - | - |
-| <a id="property-widgetcolor"></a> `widgetColor?` | `string` | - | `Omit.widgetColor` |
-| <a id="property-widgetlabel"></a> `widgetLabel?` | `string` | - | `Omit.widgetLabel` |
-| <a id="property-widgetselector"></a> `widgetSelector?` | `string` | - | `Omit.widgetSelector` |
-| <a id="property-widgettype"></a> `widgetType?` | `SurveyWidgetType` | - | - |
-| <a id="property-zindex-1"></a> `zIndex?` | `string` | - | - |
+| Property | Type | Description | Overrides | Inherited from |
+| ------ | ------ | ------ | ------ | ------ |
+| <a id="property-allowgoback"></a> `allowGoBack?` | `boolean` | - | - | `Omit.allowGoBack` |
+| <a id="property-autodisappear"></a> `autoDisappear?` | `boolean` | - | - | `Omit.autoDisappear` |
+| <a id="property-backbuttontext-1"></a> `backButtonText?` | `string` | - | - | `Omit.backButtonText` |
+| <a id="property-backgroundcolor-1"></a> `backgroundColor?` | `string` | - | - | `Omit.backgroundColor` |
+| <a id="property-bordercolor-1"></a> `borderColor?` | `string` | - | - | `Omit.borderColor` |
+| <a id="property-boxpadding"></a> `boxPadding?` | `string` | - | - | - |
+| <a id="property-descriptiontextcolor"></a> ~~`descriptionTextColor?`~~ | `string` | **Deprecated** Not currently used. | - | - |
+| <a id="property-disableautofocus"></a> `disableAutofocus?` | `boolean` | - | - | - |
+| <a id="property-disabledbuttonopacity"></a> `disabledButtonOpacity?` | `string` | - | - | - |
+| <a id="property-displayintroscreen"></a> `displayIntroScreen?` | `boolean` | - | - | `Omit.displayIntroScreen` |
+| <a id="property-displaythankyoumessage"></a> `displayThankYouMessage?` | `boolean` | - | - | `Omit.displayThankYouMessage` |
+| <a id="property-fontfamily-2"></a> `fontFamily?` | `string` | - | `Omit.fontFamily` | - |
+| <a id="property-hidecancelbutton"></a> `hideCancelButton?` | `boolean` | - | - | - |
+| <a id="property-inputbackground"></a> `inputBackground?` | `string` | - | - | `Omit.inputBackground` |
+| <a id="property-inputbackgroundcolor"></a> ~~`inputBackgroundColor?`~~ | `string` | **Deprecated** Use `inputBackground` instead. | - | - |
+| <a id="property-inputtextcolor"></a> `inputTextColor?` | `string` | - | - | `Omit.inputTextColor` |
+| <a id="property-introscreenbuttontext"></a> `introScreenButtonText?` | `string` | - | - | `Omit.introScreenButtonText` |
+| <a id="property-introscreendescription"></a> `introScreenDescription?` | `string` | - | - | `Omit.introScreenDescription` |
+| <a id="property-introscreendescriptioncontenttype"></a> `introScreenDescriptionContentType?` | `SurveyQuestionDescriptionContentType` | - | - | `Omit.introScreenDescriptionContentType` |
+| <a id="property-introscreenheader"></a> `introScreenHeader?` | `string` | - | - | `Omit.introScreenHeader` |
+| <a id="property-maxwidth-1"></a> `maxWidth?` | `string` | - | - | - |
+| <a id="property-placeholder"></a> `placeholder?` | `string` | - | - | `Omit.placeholder` |
+| <a id="property-position-1"></a> `position?` | `SurveyPosition` | - | - | - |
+| <a id="property-ratingbuttonactivecolor"></a> `ratingButtonActiveColor?` | `string` | - | - | `Omit.ratingButtonActiveColor` |
+| <a id="property-ratingbuttoncolor"></a> `ratingButtonColor?` | `string` | - | - | `Omit.ratingButtonColor` |
+| <a id="property-ratingbuttonhovercolor"></a> `ratingButtonHoverColor?` | `string` | - | - | - |
+| <a id="property-shufflequestions"></a> `shuffleQuestions?` | `boolean` | - | - | `Omit.shuffleQuestions` |
+| <a id="property-submitbuttoncolor"></a> `submitButtonColor?` | `string` | - | - | `Omit.submitButtonColor` |
+| <a id="property-submitbuttontext-1"></a> `submitButtonText?` | `string` | - | - | `Omit.submitButtonText` |
+| <a id="property-submitbuttontextcolor"></a> `submitButtonTextColor?` | `string` | - | - | `Omit.submitButtonTextColor` |
+| <a id="property-surveypopupdelayseconds"></a> `surveyPopupDelaySeconds?` | `number` | - | - | `Omit.surveyPopupDelaySeconds` |
+| <a id="property-tabposition"></a> `tabPosition?` | `SurveyTabPosition` | - | - | - |
+| <a id="property-textcolor-1"></a> `textColor?` | `string` | - | - | `Omit.textColor` |
+| <a id="property-thankyoumessageclosebuttontext"></a> `thankYouMessageCloseButtonText?` | `string` | - | - | `Omit.thankYouMessageCloseButtonText` |
+| <a id="property-thankyoumessagedescription"></a> `thankYouMessageDescription?` | `string` | - | - | `Omit.thankYouMessageDescription` |
+| <a id="property-thankyoumessagedescriptioncontenttype"></a> `thankYouMessageDescriptionContentType?` | `SurveyQuestionDescriptionContentType` | - | - | `Omit.thankYouMessageDescriptionContentType` |
+| <a id="property-thankyoumessageheader"></a> `thankYouMessageHeader?` | `string` | - | - | `Omit.thankYouMessageHeader` |
+| <a id="property-whitelabel-1"></a> `whiteLabel?` | `boolean` | - | - | - |
+| <a id="property-widgetcolor"></a> `widgetColor?` | `string` | - | - | `Omit.widgetColor` |
+| <a id="property-widgetlabel"></a> `widgetLabel?` | `string` | - | - | `Omit.widgetLabel` |
+| <a id="property-widgetselector"></a> `widgetSelector?` | `string` | - | - | `Omit.widgetSelector` |
+| <a id="property-widgettype"></a> `widgetType?` | `SurveyWidgetType` | - | - | - |
+| <a id="property-zindex-1"></a> `zIndex?` | `string` | - | - | - |
 
 ### `SurveyAppearance`
 
@@ -8825,6 +8826,7 @@ Browser survey appearance, including browser-only placement and rendering option
 | <a id="bordercolor"></a> `borderColor?` | `string` |
 | <a id="displayintroscreen"></a> `displayIntroScreen?` | `boolean` |
 | <a id="displaythankyoumessage"></a> `displayThankYouMessage?` | `boolean` |
+| <a id="fontfamily"></a> `fontFamily?` | `string` |
 | <a id="inputbackground"></a> `inputBackground?` | `string` |
 | <a id="inputtextcolor"></a> `inputTextColor?` | `string` |
 | <a id="introscreenbuttontext"></a> `introScreenButtonText?` | `string` |
