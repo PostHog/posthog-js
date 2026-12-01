@@ -1892,8 +1892,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * Capture an AI event on the dedicated AI capture endpoint.
    *
    * Beta: the signature is stable; operational limits (per-event size cap,
-   * batching, endpoint) may change without notice. Delivery is async, and no
-   * redaction or truncation is applied to the payload.
+   * batching, endpoint) may change without notice. Delivery is async. The
+   * payload is sent as given, except that an event whose properties exceed the
+   * per-event size cap is sent without its content properties.
    *
    * {@label Capture}
    *

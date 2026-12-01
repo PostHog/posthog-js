@@ -170,7 +170,7 @@ describe('CaptureLane', () => {
       const sentProperties = (send: ReturnType<typeof makeLane>['send']): Record<string, unknown>[] =>
         send.mock.calls.flatMap(([events]) => events.map((event) => JSON.parse(event.json).properties))
 
-      it('accepts properties of exactly the limit, measuring properties only, and strips one byte more', async () => {
+      it('accepts properties of exactly the limit, measuring properties only, and strips an event over the limit', async () => {
         const { lane, send, batches, localDrops, removals } = makeLane(aiConfig)
         const atLimit = msgWithPropertiesBytes('at-limit', AI_MAX_PROPERTIES_BYTES)
         // The whole event is larger than the limit, which must not matter.

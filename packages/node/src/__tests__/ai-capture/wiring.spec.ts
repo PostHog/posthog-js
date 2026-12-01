@@ -139,6 +139,36 @@ describe('AI capture lane wiring (Node SDK)', () => {
     expect(warning).not.toContain('secret-content')
   })
 
+  it('captureAiImmediate sends an over-limit event without its content and reports no error', async () => {
+    const posthog = harness.makeClient()
+    const onError = vi.fn()
+    posthog.on('error', onError)
+    await posthog.captureAiImmediate({
+      distinctId: 'u',
+      event: '$ai_generation',
+      properties: { $ai_model: 'm', $ai_input: 'x'.repeat(9 * 1024 * 1024) },
+    })
+    const calls = harness.callsTo(AI_CAPTURE_PATH)
+    expect(calls).toHaveLength(1)
+    const [event] = JSON.parse(calls[0][1].body).batch
+    expect(event.properties).not.toHaveProperty('$ai_input')
+    expect(event.properties.$ai_content_removal_reason).toBe('event_too_large')
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('emits the stripped message on flush and leaves the caller properties untouched', async () => {
+    const posthog = harness.makeClient()
+    const onFlush = vi.fn()
+    posthog.on('flush', onFlush)
+    const properties = { $ai_model: 'm', $ai_input: 'x'.repeat(9 * 1024 * 1024) }
+    posthog.captureAi({ distinctId: 'u', event: '$ai_generation', properties })
+    await posthog.flush()
+    expect(properties).toHaveProperty('$ai_input')
+    const flushed = onFlush.mock.calls.flatMap(([messages]) => messages)
+    expect(flushed).toHaveLength(1)
+    expect(flushed[0].properties).not.toHaveProperty('$ai_input')
+  })
+
   it('warns once on the console for local drops when nothing listens for errors', async () => {
     const posthog = harness.makeClient()
     const pad = 'x'.repeat(9 * 1024 * 1024)
