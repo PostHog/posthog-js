@@ -268,6 +268,7 @@ export class PosthogWebpackPlugin {
         }
 
         const filePaths: string[] = []
+        const mapDirectories = new Set<string>()
         chunkArray.forEach((chunk) =>
             chunk.files.forEach((file) => {
                 if (!JS_CHUNK_REGEX.test(file)) return
@@ -275,14 +276,23 @@ export class PosthogWebpackPlugin {
                 // webpack replaces emitted sources with SizeOnlySource before `done`.
                 // Asset info survives emission and content-hash renames.
                 if (!asset?.info.posthogChunkId) return
-                filePaths.push(path.resolve(outputDirectory, file))
+                const filePath = path.resolve(outputDirectory, file)
+                filePaths.push(filePath)
+
+                // hog follows a map's sourceMappingURL only into the selected paths, so a map that
+                // output.sourceMapFilename puts in another directory adds that directory.
+                const related = asset.info.related?.sourceMap
+                for (const mapFile of Array.isArray(related) ? related : related ? [related] : []) {
+                    const mapDirectory = path.dirname(path.resolve(outputDirectory, mapFile))
+                    if (mapDirectory !== path.dirname(filePath)) mapDirectories.add(mapDirectory)
+                }
             })
         )
 
         if (filePaths.length > 0) {
             // Files are final: `process` and `--delete-after` rewrite JS and invalidate SRI.
             try {
-                await runSourcemapCli(config, { filePaths, command: 'upload' })
+                await runSourcemapCli(config, { filePaths: [...filePaths, ...mapDirectories], command: 'upload' })
             } catch (error) {
                 await this.deleteSourceMapsWithoutUpload(compilation, config)
                 throw error

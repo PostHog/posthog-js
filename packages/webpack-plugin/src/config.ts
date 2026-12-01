@@ -26,10 +26,7 @@ export type ResolvedPluginConfig = CoreResolvedPluginConfig & {
  * Defaults sourcemaps.enabled to `true`, matching the other PostHog bundler plugins.
  */
 export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveConfigOptions): ResolvedPluginConfig {
-    const resolved = coreResolveConfig(options, {
-        cwd: __dirname,
-        ...resolveOptions,
-    })
+    const resolved = coreResolveConfig(options, resolveOptions)
     return {
         ...resolved,
         sourcemaps: { ...resolved.sourcemaps, failOnError: options.sourcemaps?.failOnError ?? true },
