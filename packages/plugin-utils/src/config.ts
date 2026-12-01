@@ -1,5 +1,5 @@
 import { DEFAULT_PLUGIN_HOST, readHogEnvVar } from './env'
-import { resolveBinaryPath, resolveCliBinaryPath } from './utils'
+import { installedHogPath, resolveCliBinaryPath } from './utils'
 
 function normalizeApiKey(value?: unknown): string {
     return typeof value === 'string' ? value.trim() : ''
@@ -87,9 +87,9 @@ export interface ResolvedPluginConfig extends Omit<PluginConfig, 'envId' | 'proj
 export interface ResolveConfigOptions {
     /** Default value for sourcemaps.enabled when not explicitly set. Defaults to true. */
     defaultEnabled?: boolean
-    /** The cwd used for resolving the CLI binary path. Defaults to process.cwd(). */
+    /** @deprecated hog comes from this package's own dependency, so the cwd no longer matters. */
     cwd?: string
-    /** The hog the plugin installs, for a plugin that resolves its own. Found from `cwd` otherwise. */
+    /** The hog the plugin installs, for a plugin that resolves its own. This package's hog otherwise. */
     installedCliBinaryPath?: string
 }
 
@@ -98,7 +98,6 @@ export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveCon
     const personalApiKey = normalizeApiKey(options.personalApiKey)
     const host = normalizeHost(options.host)
     const logLevel = options.logLevel ?? 'info'
-    const cwd = resolveOptions?.cwd ?? process.cwd()
     const userSourcemaps = options.sourcemaps ?? {}
     const defaultEnabled = resolveOptions?.defaultEnabled ?? true
     const enabled = userSourcemaps.enabled ?? defaultEnabled
@@ -107,8 +106,7 @@ export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveCon
         throw new Error('projectId is required when sourcemaps are enabled (envId is deprecated)')
     }
 
-    const installedHog = (): string =>
-        resolveOptions?.installedCliBinaryPath ?? resolveBinaryPath('hog', { path: process.env.PATH ?? '', cwd })
+    const installedHog = (): string => resolveOptions?.installedCliBinaryPath ?? installedHogPath()
     // Only a build that uploads checks a configured binary, so one that doesn't spawns nothing.
     const cliBinaryPath = enabled
         ? resolveCliBinaryPath(options.cliBinaryPath, installedHog)

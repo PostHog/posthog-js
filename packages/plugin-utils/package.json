@@ -38,7 +38,8 @@
         "package": "pnpm pack --out $PACKAGE_DEST/%s.tgz"
     },
     "dependencies": {
-        "cross-spawn": "^7.0.6"
+        "cross-spawn": "^7.0.6",
+        "hog": "catalog:"
     },
     "devDependencies": {
         "@posthog-tooling/tsconfig-base": "workspace:*",

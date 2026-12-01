@@ -146,6 +146,7 @@ describe('resolveConfig', () => {
         })
 
         it.each([
+            // A plugin from before hog passes its own posthog-cli, and plugin-utils updates without it.
             { name: 'posthog-cli', version: 'posthog-cli 0.20.2', warning: 'is posthog-cli' },
             { name: 'hog older than 1.0.0', version: 'hog 0.3.0', warning: 'is hog 0.3.0' },
         ])('runs the installed hog with a warning when it points at $name', ({ version, warning }) => {
@@ -172,19 +173,6 @@ describe('resolveConfig', () => {
 
             expect(config.cliBinaryPath).toBe(configured)
             expect(stderr).not.toHaveBeenCalled()
-        })
-
-        it('names posthog-cli when no hog is installed to run instead', () => {
-            vi.stubEnv('PATH', '')
-
-            const resolving = () =>
-                resolveConfig(
-                    { projectId: 'project-id', cliBinaryPath: fakeCli('posthog-cli 0.20.2') },
-                    { cwd: directory }
-                )
-
-            expect(resolving).toThrow("is posthog-cli, which the plugins no longer run, and hog isn't installed")
-            vi.unstubAllEnvs()
         })
     })
 })

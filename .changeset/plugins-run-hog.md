@@ -1,5 +1,5 @@
 ---
-'@posthog/plugin-utils': major
+'@posthog/plugin-utils': minor
 '@posthog/webpack-plugin': minor
 '@posthog/rollup-plugin': minor
 '@posthog/nextjs-config': minor

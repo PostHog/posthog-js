@@ -1,5 +1,6 @@
 import path from 'node:path'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import { sync as spawnSync } from 'cross-spawn'
 import { MIGRATION_GUIDE } from './env'
 
@@ -56,6 +57,14 @@ export function resolveBinaryPath(
 }
 
 /**
+ * The hog this package depends on. A plugin released before the move to hog depends on posthog-cli
+ * and not on hog, so it gets its hog from here.
+ */
+export function installedHogPath(): string {
+    return createRequire(import.meta.url).resolve('hog/bin/hog.cjs')
+}
+
+/**
  * Why `binaryPath` can't run the plugins' commands, or undefined when it can or doesn't answer
  * `--version`, which leaves the build to report the failure itself.
  */
@@ -77,9 +86,9 @@ function describeCliMismatch(binaryPath: string): string | undefined {
 }
 
 /**
- * The binary a build runs: `configured` when it is hog 1.0.0 or later, and otherwise the hog the
- * plugin installs. A `cliBinaryPath` set for posthog-cli would fail every command, so the build
- * warns and keeps uploading instead.
+ * The binary a build runs: `configured` when it is hog 1.0.0 or later, and otherwise the installed
+ * hog. posthog-cli would fail every command, so the build warns and keeps uploading instead, whether
+ * the user set it or a plugin from before hog passes its own.
  */
 export function resolveCliBinaryPath(configured: string | undefined, installedHog: () => string): string {
     if (!configured) {
@@ -91,16 +100,9 @@ export function resolveCliBinaryPath(configured: string | undefined, installedHo
         return configured
     }
 
-    let installed: string
-    try {
-        installed = installedHog()
-    } catch {
-        throw new Error(
-            `cliBinaryPath ${configured} is ${mismatch}, and hog isn't installed. Point cliBinaryPath at hog ${MIN_HOG_VERSION} or later: ${MIGRATION_GUIDE}`
-        )
-    }
+    const installed = installedHog()
     process.stderr.write(
-        `[PostHog] cliBinaryPath ${configured} is ${mismatch}, so the build runs the hog the plugin installs. Remove cliBinaryPath, or point it at hog ${MIN_HOG_VERSION} or later: ${MIGRATION_GUIDE}\n`
+        `[PostHog] cliBinaryPath ${configured} is ${mismatch}, so the build runs hog instead. Update the PostHog plugin, and remove cliBinaryPath if you set it: ${MIGRATION_GUIDE}\n`
     )
     return installed
 }

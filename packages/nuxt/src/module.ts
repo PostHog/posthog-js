@@ -3,14 +3,11 @@ import type { Nitro, NitroConfig } from 'nitropack/types'
 import type { PostHogConfig } from 'posthog-js'
 import type { PostHogOptions } from 'posthog-node'
 import type {} from 'nuxt/app'
-import { buildHogEnv, hogStdio, resolveBinaryPath, resolveCliBinaryPath, spawnLocal } from '@posthog/plugin-utils'
-import { fileURLToPath } from 'node:url'
-import { dirname, sep } from 'node:path'
+import { buildHogEnv, hogStdio, installedHogPath, resolveCliBinaryPath, spawnLocal } from '@posthog/plugin-utils'
+import { sep } from 'node:path'
 import { existsSync } from 'node:fs'
 import { readdir, rm } from 'node:fs/promises'
 
-const filename = fileURLToPath(import.meta.url)
-const resolvedDirname = dirname(filename)
 const DEFAULT_NUXT_HOST = 'https://us.i.posthog.com'
 
 function normalizeApiKey(value?: unknown): string {
@@ -158,12 +155,7 @@ export default defineNuxtModule<ModuleOptions>({
     let sourcemapsError: unknown
 
     const hogRunner = () => {
-      const cliBinaryPath = resolveCliBinaryPath(options.cliBinaryPath || undefined, () =>
-        resolveBinaryPath('hog', {
-          path: process.env.PATH ?? '',
-          cwd: resolvedDirname,
-        })
-      )
+      const cliBinaryPath = resolveCliBinaryPath(options.cliBinaryPath || undefined, installedHogPath)
       const cliEnv = buildHogEnv({
         host: normalizedHost,
         projectId: sourcemapsConfig.projectId ?? sourcemapsConfig.envId,
