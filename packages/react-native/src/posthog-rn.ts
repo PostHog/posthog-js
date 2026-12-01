@@ -1289,7 +1289,8 @@ export class PostHog extends PostHogCoreBase {
       try {
         serialized = this._serializeForCapture(message)
       } catch (error) {
-        drop('unserializable event', `it can't be serialized (${String(error)})`)
+        // The error's message can carry event data, so only its type is logged.
+        drop('unserializable event', `it can't be serialized (${error instanceof Error ? error.name : typeof error})`)
         continue
       }
       batchIndices.set(serialized, index)

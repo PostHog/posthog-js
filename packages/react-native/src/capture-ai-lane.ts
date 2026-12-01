@@ -131,7 +131,9 @@ export class CaptureAiLane {
     try {
       event = serializeV1Event({ ...message, uuid })
     } catch (e) {
-      this._logger.error(`Dropping AI event "${name}": it could not be serialized.`, e)
+      // The error's message can carry event data, such as a prompt, so only its type is logged.
+      const errorType = e instanceof Error ? e.name : typeof e
+      this._logger.error(`Dropping AI event "${name}": it could not be serialized (${errorType}).`)
       return drop('unserializable event')
     }
     const { maxEventBytes, flushAt } = this._settings
