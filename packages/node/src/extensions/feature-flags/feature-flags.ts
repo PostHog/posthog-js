@@ -1620,13 +1620,14 @@ function matchProperty(
 /**
  * Reads a date without a UTC offset in the project's timezone, in the filter and in the person
  * property, and counts a relative filter back on that timezone's wall clock. Each such date is
- * replaced by its `Date`, which the shared matcher compares as given. Any other value is left to
- * the shared matcher, which reads a date and time without an offset in the host's timezone, as it
- * does for every date when the project's timezone is not known.
+ * replaced by its `Date`, which the shared matcher compares as given. A date with a zone is left
+ * to the shared matcher, which reads every date with `Date` when the project's timezone is not
+ * known.
  *
- * A wall clock the timezone skips has no instant, so the filter is undecided, in the shared
- * matcher's order: an absent property is missing context and a `null` one does not match, as for
- * any filter; then the filter value is one it cannot read, and then the property value.
+ * A date without a zone that has no instant in the timezone, such as a wall clock it skips, or
+ * that only `Date` reads, leaves the filter undecided, in the shared matcher's order: an absent
+ * property is missing context and a `null` one does not match, as for any filter; then the filter
+ * value is one it cannot read, and then the property value.
  */
 function matchDateInTimeZone(
   property: FlagProperty,
@@ -1638,13 +1639,13 @@ function matchDateInTimeZone(
   const value = present ? propertyValues[property.key] : undefined
   const filterDate = typeof property.value === 'string' ? dateInTimeZone(property.value, timeZone, true) : undefined
   if (filterDate === null && present && value !== null) {
-    throw new InconclusiveMatchError(`${property.value} is a time that does not exist in ${timeZone}`)
+    throw new InconclusiveMatchError(`The date ${property.value} can't be read in ${timeZone} locally`)
   }
   const filter = filterDate ? { ...property, value: filterDate as unknown as FlagPropertyValue } : property
   const subjectDate = typeof value === 'string' ? dateInTimeZone(value, timeZone, false) : undefined
   if (subjectDate === null) {
     assertFeatureFlagFilterSupported(filter)
-    throw new InconclusiveMatchError(`${value} is a time that does not exist in ${timeZone}`, 'missing_context')
+    throw new InconclusiveMatchError(`The date ${value} can't be read in ${timeZone} locally`, 'missing_context')
   }
   return matchFeatureFlagProperty(
     filter,

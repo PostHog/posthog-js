@@ -1908,17 +1908,27 @@ function offsetAt(seconds: number, timeZone: string): number {
 
 // --- Dates of version 1 flags ------------------------------------------------------------------
 
+// A time of day and then a zone that `Date` reads: `Z`, a numeric offset, or a zone name with an
+// optional offset, and optionally a comment, as `Date.prototype.toString` writes one.
+const EXPLICIT_ZONE =
+  /\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}(?::?\d{2})?|(?:UTC?|GMT|[ECMP][SD]T)(?:[+-]\d{1,2}(?::?\d{2})?)?)(?:\s*\([^)]*\))?$/i
+
 /**
- * For the version 1 evaluator, which compares `Date`s: the instant of a date without a UTC offset
- * (`2024-03-31`, or a date and time joined by `T` or a space), and of a relative date such as
- * `-7d` when `relative` is set, read in `timeZone`. A wall clock the timezone repeats gives the
- * earlier instant, and one it skips gives `null`, since it has no instant. `undefined` for any
- * other text, a date with an offset among them, and for a relative date outside the years 1 to
- * 9999; the caller reads those as before.
+ * For the version 1 evaluator, which compares `Date`s, when the project's timezone is known: the
+ * instant of a date without a UTC offset (`2024-03-31`, or a date and time joined by `T` or a
+ * space), and of a relative date such as `-7d` when `relative` is set, read in `timeZone`. A wall
+ * clock the timezone repeats gives the earlier instant. `null` when the text has no instant there:
+ * a wall clock the timezone skips, a relative date outside the years 1 to 9999, and any other form
+ * without a zone that `Date` would read in the host's timezone or in UTC. `undefined` for a date
+ * with a zone and for text `Date` cannot read; the caller reads those as before.
  */
 export function dateInTimeZone(text: string, timeZone: string, relative: boolean): Date | null | undefined {
-  const date = parseDate(text)
-  if (date === null || (date.kind === 'relative' ? !relative : date.offset !== null)) {
+  // The flags service drops the digits of a fraction past nanoseconds.
+  const date = parseDate(text.replace(/(\.[0-9]{9})[0-9]+/, '$1'))
+  if (date === null || (date.kind === 'relative' && !relative)) {
+    return Number.isNaN(Date.parse(text)) || EXPLICIT_ZONE.test(text) ? undefined : null
+  }
+  if (date.kind === 'absolute' && date.offset !== null) {
     return undefined
   }
   let instant: Instant | null
@@ -1926,7 +1936,7 @@ export function dateInTimeZone(text: string, timeZone: string, relative: boolean
     instant = resolveDate(date, { timeZone })
   } catch (error) {
     if (error instanceof Halt) {
-      return undefined
+      return null
     }
     throw error
   }

@@ -17,6 +17,16 @@ const filter = (operator: string, value: unknown): any => ({ key: 'joined', type
 const inOslo = (operator: string, value: unknown, joined: unknown): boolean =>
   matchProperty(filter(operator, value), { joined }, undefined, undefined, OSLO)
 
+/** The match in Oslo, or the reason it is undecided. */
+function outcomeInOslo(operator: string, value: unknown, properties: Record<string, unknown>): unknown {
+  try {
+    return matchProperty(filter(operator, value), properties, undefined, undefined, OSLO)
+  } catch (error) {
+    expect(error).toBeInstanceOf(InconclusiveMatchError)
+    return (error as InconclusiveMatchError).reason
+  }
+}
+
 describe('a version 1 date filter in the project timezone', () => {
   beforeEach(() => {
     vi.setSystemTime(new Date('2024-03-31T12:00:00Z'))
@@ -52,14 +62,8 @@ describe('a version 1 date filter in the project timezone', () => {
   })
 
   it.each(['is_date_before', 'is_date_after'])('leaves a wall clock the timezone skips undecided (%s)', (operator) => {
-    const reasonOf = (value: unknown, properties: Record<string, unknown>): unknown => {
-      try {
-        return matchProperty(filter(operator, value), properties, undefined, undefined, OSLO)
-      } catch (error) {
-        expect(error).toBeInstanceOf(InconclusiveMatchError)
-        return (error as InconclusiveMatchError).reason
-      }
-    }
+    const reasonOf = (value: unknown, properties: Record<string, unknown>): unknown =>
+      outcomeInOslo(operator, value, properties)
 
     expect(reasonOf('2024-03-31 02:30', { joined: '2024-03-30T00:00:00Z' })).toBe('unsupported_definition')
     expect(reasonOf('2024-03-31T02:00:00', { joined: '2024-04-30T00:00:00Z' })).toBe('unsupported_definition')
@@ -121,6 +125,61 @@ describe('a version 1 date filter in the project timezone', () => {
     expect(() => matchProperty(filter('is_date_before', '2024-03-31'), {}, undefined, undefined, OSLO)).toThrow(
       expect.objectContaining({ reason: 'missing_context' })
     )
+  })
+
+  it('drops the digits of a fraction past nanoseconds, as the flags service does', () => {
+    const tenDigits = '2024-03-31T01:30:00.1234567890'
+    // 00:30Z in Oslo; `Date` would read 08:30Z in the host's timezone.
+    expect(inOslo('is_date_before', tenDigits, '2024-03-31T05:00:00Z')).toBe(false)
+    expect(inOslo('is_date_before', tenDigits, '2024-03-31T00:30:00.122Z')).toBe(true)
+    expect(inOslo('is_date_after', '2024-03-31T00:30:00Z', '2024-03-31 01:30:00.1234567890')).toBe(true)
+    expect(inOslo('is_date_before', '2024-03-31T00:31:00Z', '2024-03-31 01:30:00.1234567890')).toBe(true)
+    expect(outcomeInOslo('is_date_before', '2024-03-31 02:30:00.1234567890', { joined: '2024-03-30' })).toBe(
+      'unsupported_definition'
+    )
+    expect(outcomeInOslo('is_date_before', '2024-03-31T00:00:00Z', { joined: '2024-03-31 02:30:00.1234567890' })).toBe(
+      'missing_context'
+    )
+  })
+
+  it.each([
+    '2024-3-31',
+    '2024-02-30',
+    '2024',
+    '2024-03',
+    '2024/03/31',
+    'March 31, 2024',
+    '2024-03-31T24:00',
+    '2024-03-31 1:30',
+  ])('leaves %j undecided, a form without a zone that only `Date` reads', (text) => {
+    expect(outcomeInOslo('is_date_before', text, { joined: '2024-03-30T00:00:00Z' })).toBe('unsupported_definition')
+    expect(outcomeInOslo('is_date_before', '2024-03-31T00:00:00Z', { joined: text })).toBe('missing_context')
+    expect(outcomeInOslo('is_date_before', text, { joined: null })).toBe(false)
+  })
+
+  it.each([
+    ['2024-03-31T10:00:00.123+02:00', '2024-03-31T08:00:00.123Z'],
+    ['2024-03-31T01:30:00.1234567890Z', '2024-03-31T01:30:00.123Z'],
+    ['2024-03-31 10:00:00+02:00', '2024-03-31T08:00:00Z'],
+    ['2024-03-31 10:00:00 +01:00', '2024-03-31T09:00:00Z'],
+    ['2024-03-31T10:00:00+0200', '2024-03-31T08:00:00Z'],
+    ['2024-03-31 10:00:00+02', '2024-03-31T08:00:00Z'],
+    ['2024-03-31 10:00 Z', '2024-03-31T10:00:00Z'],
+    ['2022-05-01 00:00:00 GMT', '2022-05-01T00:00:00Z'],
+    ['Sat, 30 Mar 2024 23:00:00 GMT', '2024-03-30T23:00:00Z'],
+    ['Sat Mar 30 2024 16:00:00 GMT-0700 (Pacific Daylight Time)', '2024-03-30T23:00:00Z'],
+    ['31 March 2024 10:00 UTC', '2024-03-31T10:00:00Z'],
+    ['2024-03-31 10:00:00 UTC+2', '2024-03-31T08:00:00Z'],
+    ['2024-03-31 10:00 PST', '2024-03-31T18:00:00Z'],
+  ])('reads %j, a form with a zone, as `Date` does', (text, instant) => {
+    const before = new Date(Date.parse(instant) - 1).toISOString()
+    expect(inOslo('is_date_before', text, before)).toBe(true)
+    expect(inOslo('is_date_before', text, instant)).toBe(false)
+    expect(inOslo('is_date_before', '2099-01-01T00:00:00Z', text)).toBe(true)
+  })
+
+  it('leaves a relative date before the year 1 undecided', () => {
+    expect(outcomeInOslo('is_date_before', '-9999y', { joined: '2024-03-30T00:00:00Z' })).toBe('unsupported_definition')
   })
 })
 
