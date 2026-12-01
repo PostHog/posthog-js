@@ -2685,10 +2685,13 @@ export class PostHog extends PostHogCoreBase {
         this._logger.info(`Skipping ${event} for flag "${flag}": the flag has no value.`)
         return
       }
-      // The event sets a person property, so it processes the person, as on posthog-ios.
-      this._requirePersonProcessing(
-        `posthog.${event === '$feature_view' ? 'captureFeatureView' : 'captureFeatureInteraction'}`
-      )
+      // The event sets a person property, so it processes the person, as on posthog-ios. With
+      // personProfiles 'never' it is still captured, personless, as on posthog-android.
+      if (this._personProfiles !== 'never') {
+        this._requirePersonProcessing(
+          `posthog.${event === '$feature_view' ? 'captureFeatureView' : 'captureFeatureInteraction'}`
+        )
+      }
       this.capture(event, {
         feature_flag: flag,
         ...(typeof variant === 'string' ? { feature_flag_variant: variant } : {}),

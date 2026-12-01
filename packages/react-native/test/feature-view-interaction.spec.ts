@@ -2,8 +2,9 @@ import { PostHog, PostHogPersistedProperty } from '../src'
 
 vi.useRealTimers()
 const clients: PostHog[] = []
-const newPostHog = (): PostHog => {
+const newPostHog = (options: Record<string, unknown> = {}): PostHog => {
   const client = new PostHog('test-token', {
+    ...options,
     persistence: 'memory',
     flushInterval: 0,
     captureAppLifecycleEvents: false,
@@ -35,6 +36,31 @@ describe.each([
     const [message] = queuedEvents(client)
     expect(message.options?.process_person_profile).not.toBe(false)
     expect(client.getPersistedProperty(PostHogPersistedProperty.EnablePersonProcessing)).toBe(true)
+  })
+
+  it('captures personless without the ignored-call error when personProfiles is never', async () => {
+    // Debug mode routes every log level to the console, which the test setup otherwise rejects.
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const client = newPostHog({ personProfiles: 'never' })
+      client.debug(true)
+      await client.ready()
+      client[method]('multi')
+
+      const [message] = queuedEvents(client)
+      expect(message.event).toBe(event)
+      expect(message.options?.process_person_profile).toBe(false)
+      expect([...errorSpy.mock.calls, ...logSpy.mock.calls].flat().join(' ')).not.toContain(
+        'personProfiles is set to "never"'
+      )
+      await client.shutdown()
+    } finally {
+      errorSpy.mockRestore()
+      logSpy.mockRestore()
+      warnSpy.mockRestore()
+    }
   })
 
   it('captures the current variant without $feature_flag_called', async () => {
