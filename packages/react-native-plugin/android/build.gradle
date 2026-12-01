@@ -71,6 +71,7 @@ dependencies {
   // newer posthog-android, and this plugin, compiled against 4.2.x, then crashes at runtime. It calls
   // posthog-android internals, which can change in a minor, so stay on 4.2.x like posthog-ios.
   // 4.2.2 is the first where the gzip helper the plugin calls is the SDK's own request gzip code.
+  // 4.2.3 keeps flags from a /flags response when session replay has a linked flag.
   // api: PosthogReactNativePlugin.addBeforeSend takes posthog-android types, so the app compiles against them.
   api("com.posthog:posthog-android") {
     version {
