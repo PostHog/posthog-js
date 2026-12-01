@@ -118,12 +118,13 @@ export function createInstrumentedFetchHandler(
 
   return async (request) => {
     const sessionId = normalizeHeaderString(request.headers.get(MCP_SESSION_HEADER))
-    if (request.method === 'DELETE' && sessionId) {
-      relays.delete(sessionId)
-    }
     const call = await readRelayedCall(request)
     if (!call) {
-      return upstream(request)
+      const response = await upstream(request)
+      if (request.method === 'DELETE' && sessionId && response.ok) {
+        relays.delete(sessionId)
+      }
+      return response
     }
     const exchange: Exchange = { httpRequest: request, call }
 

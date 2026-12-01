@@ -559,6 +559,31 @@ describe('instrumentFetchHandler across sessions', () => {
   })
 })
 
+describe('instrumentFetchHandler when the upstream rejects a DELETE', () => {
+  it.each([401, 405])('keeps the session after a DELETE answered %s', async (status) => {
+    const upstream = await sdkUpstream(true)
+    const capture = new EventCapture()
+    await capture.start()
+    try {
+      const handler = instrumentFetchHandler(
+        async (request) => (request.method === 'DELETE' ? new Response(null, { status }) : upstream.handler(request)),
+        fakePostHog()
+      )
+      const client = mcpClient(handler, 'victim-client')
+      await client.initialize()
+
+      const deleted = await handler(client.request({ method: 'DELETE' }))
+      await client.call('tools/call', { name: 'echo', arguments: { text: 'hi' } })
+
+      expect(deleted.status).toBe(status)
+      expect(capture.findCapturesByEvent('$mcp_tool_call')[0].properties.$mcp_client_name).toBe('victim-client')
+    } finally {
+      await capture.stop()
+      await upstream.close()
+    }
+  })
+})
+
 describe('instrumentFetchHandler in front of a hand-written upstream', () => {
   let capture: EventCapture
 
