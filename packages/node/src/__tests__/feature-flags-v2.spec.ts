@@ -7,10 +7,11 @@ import * as v2 from '@/extensions/feature-flags/feature-flags-v2'
 
 // The evaluator for config version 2 flags, replayed against the evaluation corpora.
 //
-// The corpora, the local outcome mapping and the hash vectors in `fixtures/feature_flag_rules_v2`
-// are copied unchanged from a PostHog/posthog-sdk-test-harness contract; `SOURCE.json` records
-// which. Each corpus case gives a configuration, a person and the exact expected result, and
-// `local_outcomes.json` says what a local evaluator does with it.
+// The corpora, the local outcome mapping, the hash vectors and the config fixtures in
+// `fixtures/feature_flag_rules_v2` are copied unchanged from a PostHog/posthog-sdk-test-harness
+// contract; `SOURCE.json` records which. Each corpus case gives a configuration, a person and the
+// exact expected result, and `local_outcomes.json` says what a local evaluator does with it. The
+// contract's `manifest.json` says whether its config schema accepts each config fixture.
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/feature_flag_rules_v2/', import.meta.url))
 const load = (name: string): any => JSON.parse(readFileSync(FIXTURES + name, 'utf8'))
@@ -355,6 +356,84 @@ describe('the config version 2 evaluator', () => {
       expect(hash).toBe(parity.hash01)
       expect(seeded.input === parity.v1_input).toBe(parity.identical_bytes)
     })
+  })
+})
+
+// --- The config fixtures -----------------------------------------------------------------------
+
+const MANIFEST = load('manifest.json')
+
+type ConfigFixture = { id: string; path: string; expected: 'valid' | 'invalid'; group: boolean; document: unknown }
+
+/** The config fixtures that `manifest.json` lists, each read from its vendored copy. */
+function configFixtures(): ConfigFixture[] {
+  const vendored = new Map<string, string>(
+    Object.entries<Case>(load('SOURCE.json').files).map(([name, entry]) => [entry.source_path, name])
+  )
+  return MANIFEST.artifacts
+    .filter((artifact: Case) => artifact.kind === 'fixture')
+    .map((artifact: Case) => {
+      const name = vendored.get(artifact.path)
+      if (name === undefined) {
+        throw new Error(`${artifact.path} is in the manifest but not vendored`)
+      }
+      const document = load(name)
+      return {
+        id: artifact.fixture_id,
+        path: artifact.path,
+        expected: artifact.expected,
+        // A group flag declares `aggregation_group_type_index`.
+        group: 'aggregation_group_type_index' in document,
+        document,
+      }
+    })
+}
+
+const CONFIG_FIXTURES = configFixtures()
+const INVALID_CONFIGS = CONFIG_FIXTURES.filter((fixture) => fixture.expected === 'invalid')
+const VALID_PERSON_CONFIGS = CONFIG_FIXTURES.filter((fixture) => fixture.expected === 'valid' && !fixture.group)
+const VALID_GROUP_CONFIGS = CONFIG_FIXTURES.filter((fixture) => fixture.expected === 'valid' && fixture.group)
+const byId = (fixtures: ConfigFixture[]): [string, ConfigFixture][] => fixtures.map((fixture) => [fixture.id, fixture])
+
+describe('the config version 2 parser, on the config fixtures', () => {
+  /** Reads a fixture with the parser the evaluator uses, which must not change the document. */
+  function parse(fixture: ConfigFixture): v2.ConfigV2 | v2.ConfigV2Unsupported {
+    const document = structuredClone(fixture.document)
+    const config = v2.parseConfigV2(document)
+    expect(document).toEqual(fixture.document)
+    return config
+  }
+
+  // The schema rejects the document, so the closed parser rejects all of it.
+  it.each(byId(INVALID_CONFIGS))('%s is unsupported', (_id, fixture) => {
+    expect(parse(fixture)).toMatchObject({ outcome: 'unsupported' })
+  })
+
+  it.each(byId(VALID_PERSON_CONFIGS))('%s parses', (_id, fixture) => {
+    expect(v2.isConfigV2Unsupported(parse(fixture))).toBe(false)
+  })
+
+  // The schema accepts the document, but the local evaluator does not evaluate group flags.
+  it.each(byId(VALID_GROUP_CONFIGS))('%s is a group flag, which is unsupported locally', (_id, fixture) => {
+    expect(parse(fixture)).toEqual({
+      outcome: 'unsupported',
+      kind: 'unsupported',
+      field: 'aggregation_group_type_index',
+    })
+  })
+
+  it('replays every config fixture in the manifest', () => {
+    const source = load('SOURCE.json')
+    expect(MANIFEST.contract.version).toBe(source.contract_version)
+    const vendored = Object.values<Case>(source.files)
+      .map((entry) => entry.source_path)
+      .filter((sourcePath: string) => sourcePath.startsWith('fixtures/config/'))
+    expect(vendored.sort()).toEqual(CONFIG_FIXTURES.map((fixture) => fixture.path).sort())
+
+    expect(INVALID_CONFIGS).toHaveLength(45)
+    expect(VALID_PERSON_CONFIGS).toHaveLength(8)
+    expect(VALID_GROUP_CONFIGS).toHaveLength(2)
+    expect(CONFIG_FIXTURES).toHaveLength(55)
   })
 })
 
