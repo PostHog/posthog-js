@@ -93,9 +93,8 @@ describe('shared config', () => {
         expect(resolveHostOrDefault({ value: 'https://custom.posthog.com' })).toBe(DEFAULT_API_HOST)
     })
 
-    it('enables capture_pageleave in NEXTJS_CLIENT_DEFAULTS alongside capture_pageview: false', () => {
+    it('disables automatic capture_pageview in NEXTJS_CLIENT_DEFAULTS so PostHogPageView owns pageviews', () => {
         expect(NEXTJS_CLIENT_DEFAULTS.capture_pageview).toBe(false)
-        expect(NEXTJS_CLIENT_DEFAULTS.capture_pageleave).toBe(true)
     })
 
     it.each([

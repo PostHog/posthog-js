@@ -4,7 +4,7 @@ import { Suspense, useEffect } from 'react'
 import { useParams, usePathname, useSearchParams } from 'next/navigation.js'
 import { usePostHog } from '@posthog/react'
 import { isArray } from '@posthog/core'
-import { getCurrentUrl } from '../shared/browser.js'
+import { acquirePageleaveCapture, getCurrentUrl, getNextBasePath, hasNextTrailingSlash } from '../shared/browser.js'
 
 export interface PostHogPageViewProps {
     /**
@@ -24,7 +24,9 @@ export interface PostHogPageViewProps {
  * Tracks pageviews on route change in Next.js App Router.
  *
  * Place this component inside your `PostHogProvider` (typically in `app/layout.tsx`).
- * It will automatically capture a `$pageview` event whenever the route changes.
+ * It will automatically capture a `$pageview` event whenever the route changes
+ * and enables `$pageleave` capture while mounted unless `capture_pageleave: false`
+ * is explicitly configured.
  *
  * Includes its own Suspense boundary (required by `useSearchParams()`), so you
  * don't need to wrap it in one yourself.
@@ -138,27 +140,13 @@ interface PageViewTrackerProps {
     params?: RouteParams
 }
 
-function getNextBasePath(): string | undefined {
-    try {
-        return process.env.__NEXT_ROUTER_BASEPATH
-    } catch {
-        return undefined
-    }
-}
-
-function hasNextTrailingSlash(): boolean {
-    try {
-        return String(process.env.__NEXT_TRAILING_SLASH) === 'true'
-    } catch {
-        return false
-    }
-}
-
 function PageViewTracker({ params }: PageViewTrackerProps = {}) {
     const pathname = usePathname()
     const searchParams = useSearchParams()
     const posthog = usePostHog()
     const routeTemplate = params && pathname ? computeRouteTemplate(pathname, params) : undefined
+
+    useEffect(() => acquirePageleaveCapture(posthog), [posthog])
 
     useEffect(() => {
         if (!posthog || pathname == null) {

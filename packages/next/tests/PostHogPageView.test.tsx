@@ -32,7 +32,8 @@ vi.mock('next/navigation.js', () => ({
 describe('PostHogPageView', () => {
     beforeEach(() => {
         mockCapture.mockClear()
-        mockUsePostHog.mockClear()
+        mockUsePostHog.mockReset()
+        mockUsePostHog.mockReturnValue({ capture: mockCapture })
         mockNavigation.pathname = '/initial'
         mockNavigation.searchParams = new URLSearchParams()
         mockNavigation.params = {}
@@ -204,5 +205,73 @@ describe('PostHogPageView', () => {
         mockNavigation.pathname = null as unknown as string
         render(<PostHogPageView />)
         expect(mockCapture).not.toHaveBeenCalled()
+    })
+
+    describe('pageleave capture', () => {
+        function createConfigurableClient(initialCapturePageleave: boolean | 'if_capture_pageview') {
+            const config: { capture_pageleave: boolean | 'if_capture_pageview' } = {
+                capture_pageleave: initialCapturePageleave,
+            }
+            const setConfig = vi.fn((next: Partial<typeof config>) => {
+                Object.assign(config, next)
+            })
+            return { capture: mockCapture, config, set_config: setConfig }
+        }
+
+        it('enables capture_pageleave on mount and restores it on unmount when on default if_capture_pageview', () => {
+            const client = createConfigurableClient('if_capture_pageview')
+            mockUsePostHog.mockReturnValue(client as any)
+
+            const { unmount } = render(<PostHogPageView />)
+            expect(client.set_config).toHaveBeenCalledWith({ capture_pageleave: true })
+            expect(client.config.capture_pageleave).toBe(true)
+
+            unmount()
+            expect(client.set_config).toHaveBeenLastCalledWith({ capture_pageleave: 'if_capture_pageview' })
+            expect(client.config.capture_pageleave).toBe('if_capture_pageview')
+        })
+
+        it('respects explicit capture_pageleave: false and capture_pageleave: true', () => {
+            const disabledClient = createConfigurableClient(false)
+            mockUsePostHog.mockReturnValue(disabledClient as any)
+            const first = render(<PostHogPageView />)
+            expect(disabledClient.set_config).not.toHaveBeenCalled()
+            first.unmount()
+            expect(disabledClient.set_config).not.toHaveBeenCalled()
+
+            const enabledClient = createConfigurableClient(true)
+            mockUsePostHog.mockReturnValue(enabledClient as any)
+            const second = render(<PostHogPageView />)
+            expect(enabledClient.set_config).not.toHaveBeenCalled()
+            second.unmount()
+            expect(enabledClient.set_config).not.toHaveBeenCalled()
+            expect(enabledClient.config.capture_pageleave).toBe(true)
+        })
+
+        it('keeps capture_pageleave enabled until the last PostHogPageView unmounts', () => {
+            const client = createConfigurableClient('if_capture_pageview')
+            mockUsePostHog.mockReturnValue(client as any)
+
+            const first = render(<PostHogPageView />)
+            const second = render(<PostHogPageView />)
+            expect(client.set_config).toHaveBeenCalledTimes(1)
+            expect(client.config.capture_pageleave).toBe(true)
+
+            first.unmount()
+            expect(client.config.capture_pageleave).toBe(true)
+
+            second.unmount()
+            expect(client.config.capture_pageleave).toBe('if_capture_pageview')
+        })
+
+        it('does not mutate an uninitialized posthog client (__loaded === false)', () => {
+            const client = { ...createConfigurableClient('if_capture_pageview'), __loaded: false }
+            mockUsePostHog.mockReturnValue(client as any)
+
+            const { unmount } = render(<PostHogPageView />)
+            expect(client.set_config).not.toHaveBeenCalled()
+            unmount()
+            expect(client.set_config).not.toHaveBeenCalled()
+        })
     })
 })

@@ -2,4 +2,4 @@
 '@posthog/next': patch
 ---
 
-Block secret keys in `PostHogProvider`, enable `$pageleave` by default, derive `ui_host` for relative proxy paths, and preserve `basePath` in `PostHogPageView`
+Block secret keys in `PostHogProvider` and `postHogMiddleware`, enable `$pageleave` when `PostHogPageView` is mounted, derive `ui_host` for relative proxy paths, and preserve `basePath` in `PostHogPageView`

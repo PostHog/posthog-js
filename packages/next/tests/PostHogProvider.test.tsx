@@ -211,7 +211,6 @@ describe('PostHogProvider', () => {
                 options: expect.objectContaining({
                     api_host: '/ingest',
                     ui_host: 'https://eu.posthog.com',
-                    capture_pageleave: true,
                 }),
             })
         )

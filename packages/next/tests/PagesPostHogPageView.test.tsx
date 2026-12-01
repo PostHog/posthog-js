@@ -181,4 +181,28 @@ describe('Pages PostHogPageView', () => {
             }
         }
     )
+
+    it('enables capture_pageleave while mounted when on default if_capture_pageview and respects explicit false', () => {
+        const config: { disable_capture_url_hashes: boolean; capture_pageleave: boolean | 'if_capture_pageview' } = {
+            disable_capture_url_hashes: false,
+            capture_pageleave: 'if_capture_pageview',
+        }
+        const setConfig = vi.fn((next: Partial<typeof config>) => {
+            Object.assign(config, next)
+        })
+        mockUsePostHog.mockReturnValue({ capture: mockCapture, config, set_config: setConfig } as any)
+
+        const first = render(<PostHogPageView />)
+        expect(setConfig).toHaveBeenCalledWith({ capture_pageleave: true })
+        expect(config.capture_pageleave).toBe(true)
+        first.unmount()
+        expect(config.capture_pageleave).toBe('if_capture_pageview')
+
+        setConfig.mockClear()
+        config.capture_pageleave = false
+        const second = render(<PostHogPageView />)
+        expect(setConfig).not.toHaveBeenCalled()
+        second.unmount()
+        expect(setConfig).not.toHaveBeenCalled()
+    })
 })

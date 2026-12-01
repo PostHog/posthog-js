@@ -1,3 +1,5 @@
+import type { PostHogConfig } from 'posthog-js'
+
 function normalizeBasePath(basePath?: string): string {
     if (!basePath) {
         return ''
@@ -23,10 +25,73 @@ function withBasePath(path: string, basePath?: string, trailingSlash?: boolean):
     return `${normalizedBase}${path.startsWith('/') ? path : `/${path}`}`
 }
 
+export function getNextBasePath(): string | undefined {
+    try {
+        return process.env.__NEXT_ROUTER_BASEPATH
+    } catch {
+        return undefined
+    }
+}
+
+export function hasNextTrailingSlash(): boolean {
+    try {
+        return String(process.env.__NEXT_TRAILING_SLASH) === 'true'
+    } catch {
+        return false
+    }
+}
+
 export function getCurrentUrl(path: string, basePath?: string, trailingSlash?: boolean): string | undefined {
     if (typeof window === 'undefined') {
         return undefined
     }
 
     return `${window.location.origin}${withBasePath(path, basePath, trailingSlash)}`
+}
+
+interface PageleaveConfigurableClient {
+    __loaded?: boolean
+    config?: Partial<PostHogConfig>
+    set_config?: (config: Partial<PostHogConfig>) => void
+}
+
+const activePageleaveMounts = new WeakMap<object, number>()
+
+/**
+ * Enables `$pageleave` capture while at least one `PostHogPageView` is mounted
+ * when `posthog-js` is still on its default `'if_capture_pageview'` mode.
+ * Respects explicit `capture_pageleave: false` or `capture_pageleave: true`.
+ */
+export function acquirePageleaveCapture(posthog?: PageleaveConfigurableClient | null): (() => void) | undefined {
+    if (!posthog || posthog.__loaded === false || typeof posthog.set_config !== 'function') {
+        return undefined
+    }
+
+    const activeCount = activePageleaveMounts.get(posthog) ?? 0
+    if (activeCount === 0) {
+        if (posthog.config?.capture_pageleave !== 'if_capture_pageview') {
+            return undefined
+        }
+        posthog.set_config({ capture_pageleave: true })
+        activePageleaveMounts.set(posthog, 1)
+    } else {
+        activePageleaveMounts.set(posthog, activeCount + 1)
+    }
+
+    let released = false
+    return () => {
+        if (released) {
+            return
+        }
+        released = true
+        const remaining = (activePageleaveMounts.get(posthog) ?? 1) - 1
+        if (remaining > 0) {
+            activePageleaveMounts.set(posthog, remaining)
+            return
+        }
+        activePageleaveMounts.delete(posthog)
+        if (posthog.config?.capture_pageleave === true) {
+            posthog.set_config?.({ capture_pageleave: 'if_capture_pageview' })
+        }
+    }
 }

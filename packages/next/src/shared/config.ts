@@ -135,7 +135,7 @@ export function isUsableClientProjectToken(projectToken: string, shouldWarn: boo
             const prefix = projectToken.slice(0, 4)
             // oxlint-disable-next-line no-console
             console.warn(
-                `[PostHog Next.js] projectToken starts with "${prefix}", which is a secret key and must not be used in the browser — PostHog will not be initialized. Use your project token ("phc_") instead.`
+                `[PostHog Next.js] projectToken starts with "${prefix}", which is a secret key and must not be used in the browser — PostHog will not be initialized. Revoke this key if it may have been exposed and use your project token ("phc_") instead.`
             )
         }
         return false
@@ -156,9 +156,8 @@ export function isUsableClientProjectToken(projectToken: string, shouldWarn: boo
  *
  * These ensure the server can read both identity and consent state from cookies:
  * - `capture_pageview: false` — disables posthog-js automatic pageviews so the
- *   `PostHogPageView` component can handle them without duplicates
- * - `capture_pageleave: true` — keeps pageleave capture enabled despite
- *   `capture_pageview: false` (posthog-js defaults to `'if_capture_pageview'`)
+ *   `PostHogPageView` component can handle them without duplicates (mounting
+ *   `PostHogPageView` enables `$pageleave` capture unless `capture_pageleave: false`)
  * - `capture_exceptions: true` — enables browser-side unhandled error and
  *   rejection capture by default for Next.js apps
  * - `persistence: 'localStorage+cookie'` — already the posthog-js default, made explicit
@@ -172,7 +171,6 @@ export function isUsableClientProjectToken(projectToken: string, shouldWarn: boo
  */
 export const NEXTJS_CLIENT_DEFAULTS: Partial<PostHogConfig> = {
     capture_pageview: false,
-    capture_pageleave: true,
     capture_exceptions: true,
     persistence: 'localStorage+cookie',
     opt_out_capturing_persistence_type: 'cookie',
