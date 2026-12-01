@@ -34,6 +34,7 @@ import {
   configV2UnresolvedReason,
   evaluateConfigV2Definition,
   isConfigVersion1,
+  knownTimeZone,
   ParsedConfigV2Definition,
   parseConfigV2Definitions,
 } from './feature-flags-v2'
@@ -151,6 +152,8 @@ type FlagEvaluationSnapshot = {
   cohorts: Record<string, PropertyGroup>
   filteredOutFlagKeys: Set<string>
   propertyMatchingVersion?: number
+  // The project's timezone when the definitions name one this runtime knows.
+  timeZone?: string
   // The config version 2 definitions of `featureFlagsByKey`, parsed when they loaded.
   parsedConfigV2Definitions: ReadonlyMap<string, ParsedConfigV2Definition>
 }
@@ -189,6 +192,8 @@ class FeatureFlagsPoller {
   cohorts: Record<string, PropertyGroup>
   loadedSuccessfullyOnce: boolean
   propertyMatchingVersion?: number
+  // The project's timezone when the definitions name one this runtime knows.
+  timeZone?: string
   timeout?: number
   host: FeatureFlagsPollerOptions['host']
   poller?: NodeJS.Timeout
@@ -264,6 +269,7 @@ class FeatureFlagsPoller {
       cohorts: this.cohorts,
       filteredOutFlagKeys: this.filteredOutFlagKeys,
       propertyMatchingVersion: this.propertyMatchingVersion,
+      timeZone: this.timeZone,
       parsedConfigV2Definitions: this.parsedConfigV2Definitions,
     }
   }
@@ -430,6 +436,7 @@ class FeatureFlagsPoller {
         distinctId: evaluationContext.distinctId,
         properties: evaluationContext.personProperties,
         propertyMatchingVersion: evaluationContext.definitions!.propertyMatchingVersion,
+        timeZone: evaluationContext.definitions!.timeZone,
       })
       if (matchValue !== undefined) {
         // The payload of `true`, without the record's attribution.
@@ -1000,6 +1007,7 @@ class FeatureFlagsPoller {
     this.groupTypeMapping = flagData.group_type_mapping ?? flagData.groupTypeMapping ?? {}
     this.cohorts = flagData.cohorts
     this.propertyMatchingVersion = flagData.property_matching_version ?? flagData.propertyMatchingVersion
+    this.timeZone = knownTimeZone(flagData.timezone)
     this.loadedSuccessfullyOnce = true
     // Absence of the field (older cached data, older servers) always means full events.
     this.onMinimalFlagCalledEvents?.((flagData.minimal_flag_called_events ?? flagData.minimalFlagCalledEvents) === true)
@@ -1273,6 +1281,7 @@ class FeatureFlagsPoller {
           this.groupTypeMapping = {}
           this.cohorts = {}
           this.propertyMatchingVersion = undefined
+          this.timeZone = undefined
           this.onMinimalFlagCalledEvents?.(false)
           return
 
@@ -1316,6 +1325,10 @@ class FeatureFlagsPoller {
             // Keep existing providers and older Node SDKs compatible with newly written entries.
             groupTypeMapping,
             minimalFlagCalledEvents,
+          }
+          if (typeof responseJson.timezone === 'string') {
+            // Kept as the payload gives it, and left out without one; readers check it on load.
+            flagData.timezone = responseJson.timezone
           }
           const configV2Flags = flags.filter((flag) => !isConfigVersion1(flag))
           if (configV2Flags.length > 0) {

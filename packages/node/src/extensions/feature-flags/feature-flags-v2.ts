@@ -1841,11 +1841,8 @@ function civilFromDays(days: number): [number, number, number] {
 
 const timeZoneFormats = new Map<string, Intl.DateTimeFormat>()
 
-/** The UTC offset of a timezone at an instant, in seconds east of UTC. */
-function offsetAt(seconds: number, timeZone: string): number {
-  if (timeZone === 'UTC') {
-    return 0
-  }
+/** The format that gives the wall clock of a timezone, or `undefined` if `Intl` does not know it. */
+function timeZoneFormat(timeZone: string): Intl.DateTimeFormat | undefined {
   let format = timeZoneFormats.get(timeZone)
   if (format === undefined) {
     try {
@@ -1862,9 +1859,33 @@ function offsetAt(seconds: number, timeZone: string): number {
         hourCycle: 'h23',
       })
     } catch {
-      throw unusableContext(`The timezone '${timeZone}' is not known`)
+      return undefined
     }
     timeZoneFormats.set(timeZone, format)
+  }
+  return format
+}
+
+/**
+ * The project's timezone of a definitions payload when this runtime knows it: a non-empty IANA
+ * name that `Intl` resolves. `undefined` otherwise, also for a value that is not a string, so a
+ * name this runtime does not know never fails the load.
+ */
+export function knownTimeZone(value: unknown): string | undefined {
+  if (typeof value !== 'string' || value === '') {
+    return undefined
+  }
+  return value === 'UTC' || timeZoneFormat(value) !== undefined ? value : undefined
+}
+
+/** The UTC offset of a timezone at an instant, in seconds east of UTC. */
+function offsetAt(seconds: number, timeZone: string): number {
+  if (timeZone === 'UTC') {
+    return 0
+  }
+  const format = timeZoneFormat(timeZone)
+  if (format === undefined) {
+    throw unusableContext(`The timezone '${timeZone}' is not known`)
   }
   const parts: Record<string, string> = {}
   for (const part of format.formatToParts(new Date(seconds * 1000))) {
@@ -1984,13 +2005,19 @@ export function configV2HasPayloads(flag: PostHogFeatureFlag): boolean {
  * inactive.
  *
  * The flags service evaluates these flags with the distinct ID only, so experience continuity and
- * device bucketing do not apply. The caller never knows that its properties are complete, and
- * dates without an offset are read in UTC, as version 1 local evaluation reads them.
+ * device bucketing do not apply. The caller never knows that its properties are complete. Dates
+ * without an offset and relative dates are read in `timeZone`, the project's timezone from the
+ * definitions; without it, a rule that needs one is undecided.
  */
 export async function evaluateConfigV2Definition(
   flag: PostHogFeatureFlag,
   parsed: ReadonlyMap<string, ParsedConfigV2Definition>,
-  context: { distinctId: string; properties: Record<string, unknown>; propertyMatchingVersion: number | undefined }
+  context: {
+    distinctId: string
+    properties: Record<string, unknown>
+    propertyMatchingVersion: number | undefined
+    timeZone: string | undefined
+  }
 ): Promise<ConfigV2LocalResult> {
   const version = configVersionOf(flag)
   if (version !== CONFIG_VERSION) {
@@ -2006,7 +2033,7 @@ export async function evaluateConfigV2Definition(
       properties: context.properties,
       propertiesComplete: false,
       explicitExactMatching: context.propertyMatchingVersion === 2,
-      timeZone: 'UTC',
+      timeZone: context.timeZone,
     },
     { active: Boolean(flag.active) }
   )
