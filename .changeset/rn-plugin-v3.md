@@ -12,6 +12,7 @@ Release `@posthog/react-native-plugin` 3.0. See the [migration guide](https://gi
 - **Breaking:** resolve posthog-ios through Swift Package Manager instead of CocoaPods trunk and ignore the `posthog.useSpm` Podfile property
 - **Breaking:** fail `pod install` for Podfiles that also include `posthog-react-native-session-replay` or the `PostHog` pod — remove them
 - **Breaking:** fail `pod install` for Podfiles that use `generate_multiple_pod_projects`, `deduplicate_targets => false`, or plugin targets with different platforms or `use_frameworks!` linkage
+- **Breaking:** require posthog-react-native 4.88.4 or later, and read the project token in `setup()` only from `projectToken`, not the deprecated `apiKey`. With an older posthog-react-native, native PostHog stays off and the plugin logs an error
 - **Breaking:** remove the legacy `start()` method — call `setup()` instead
 - **Breaking:** ignore `iOSdebouncerDelayMs` and `androidDebouncerDelayMs` when calling `setup()` directly — pass `throttleDelayMs` instead
 - **Breaking:** send native iOS and Android events (crash reports, fatal JavaScript errors, iOS rage clicks, push notification opens) to capture v1 (`/i/v1/analytics/events`) with `Authorization: Bearer <projectToken>`, replacing any `Authorization` from `requestHeaders` — serve this path on reverse proxies and self-hosted instances
@@ -22,7 +23,6 @@ Release `@posthog/react-native-plugin` 3.0. See the [migration guide](https://gi
 - **Breaking:** ignore `screenshotModeBackgroundCapture` on iOS, because posthog-ios 4.0 removed background screenshot capture. Remove it, or set `iOSCaptureMethod: 'gpu'`
 - Always record session replay as masked screenshots on iOS and Android, the mode the plugin already used
 - Apply the project's mobile session replay masking setting on iOS and Android, which can add text and image masking but never remove it
-- Accept `projectToken` as well as `apiKey` in `setup()` options on Android
 - Add `PosthogReactNativePlugin.addBeforeSend` in Swift and Kotlin to filter or edit events the native SDKs send, such as crash reports from the previous launch, which the JS `before_send` never sees
 - Load the native module as a TurboModule on React Native's New Architecture, and keep loading it as a bridge module on the old architecture
 - Add `iOSCaptureMethod` (`'standard'` or experimental `'gpu'`) to choose how iOS captures replay screenshots, set through `posthog-react-native`'s `sessionReplayConfig` (4.89.0+)

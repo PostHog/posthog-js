@@ -36,7 +36,7 @@ describe('native module', () => {
   })
 
   it.each([
-    ['setup', ['sid-1', { apiKey: 'phc_test' }, null], ['sid-1', { apiKey: 'phc_test' }, {}]],
+    ['setup', ['sid-1', { projectToken: 'phc_test' }, null], ['sid-1', { projectToken: 'phc_test' }, {}]],
     ['setAppLanguage', [undefined], [null]],
     ['registerPushNotificationToken', ['tok-1', undefined], ['tok-1', null]],
   ] as const)('%s passes a missing optional argument as a value native accepts', async (method, args, expected) => {

@@ -108,7 +108,14 @@ class PosthogReactNativePluginModule(
           PostHogSessionManager.setSessionId(uuid)
 
           val context = this.reactApplicationContext
-          val projectToken = getString(sdkOptions, "projectToken", "").ifEmpty { getString(sdkOptions, "apiKey", "") }
+          val projectToken = getString(sdkOptions, "projectToken", "")
+          if (projectToken.isEmpty()) {
+            Log.e(
+              POSTHOG_TAG,
+              "setup() needs sdkOptions.projectToken, which posthog-react-native sends from 4.88.4. Native PostHog stays off.",
+            )
+            return@Runnable
+          }
           val host = getString(sdkOptions, "host", PostHogConfig.DEFAULT_HOST)
           val debugValue = getBoolean(sdkOptions, "debug", false)
           val distinctId = getString(sdkOptions, "distinctId", "")

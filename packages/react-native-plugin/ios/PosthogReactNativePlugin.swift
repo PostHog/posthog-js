@@ -326,10 +326,11 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             return
         }
 
-        let projectToken =
-            (sdkOptions["projectToken"] as? String)
-                ?? (sdkOptions["apiKey"] as? String)
-                ?? ""
+        guard let projectToken = sdkOptions["projectToken"] as? String, !projectToken.isEmpty else {
+            hedgeLog("setup() needs sdkOptions.projectToken, which posthog-react-native sends from 4.88.4. Native PostHog stays off.")
+            resolve(nil)
+            return
+        }
         let host = sdkOptions["host"] as? String ?? PostHogConfig.defaultHost
         let debug = sdkOptions["debug"] as? Bool ?? false
 
