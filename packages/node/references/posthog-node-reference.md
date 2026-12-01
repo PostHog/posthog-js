@@ -1318,7 +1318,7 @@ failure. The message never contains the secret key or the request body.
 | <a id="name-1"></a> `name` | `public` | `EmailErrorName` | A coarse category of the failure, such as `rate_limit_exceeded`. | `Error.name` |
 | <a id="retryafterms"></a> `retryAfterMs?` | `readonly` | `number` | How long PostHog asked the client to wait before it sends again, in milliseconds. | - |
 | <a id="statuscode"></a> `statusCode?` | `readonly` | `number` | The HTTP status, when PostHog or its file storage answered. | - |
-| <a id="why"></a> `why?` | `readonly` | `string` | Why PostHog refused the call, when PostHog said. | - |
+| <a id="why"></a> `why?` | `readonly` | `string` | Why PostHog or the client refused the call, when PostHog or the client said. | - |
 
 ## Flush
 
@@ -3571,13 +3571,15 @@ not that it was delivered. `error` is an `EmailError`: branch on its `code`.
 
 The client retries a network error, a 429 rate limit (not `quota_limited` or `upload_quota_exceeded`),
 a 409 `idempotency_key_in_flight`, a 503, and a failed attachment upload with a 429 or 5xx. It
-retries up to the send's `maxRetries` or the client's `emailRequestMaxRetries` times (default 2),
-with the same idempotency key. It waits about 1 second, then 2, doubling up to 30 seconds, or
+retries each request up to the send's `maxRetries` or the client's `emailRequestMaxRetries` times
+(default 2), so a send with attachments can retry more times overall. Every retry of the send
+carries the same idempotency key. It waits about 1 second, then 2, doubling up to 30 seconds, or
 longer when the `Retry-After` header asks. When `Retry-After` asks for more than 30 seconds, it
 returns the error at once. Each request times out after `emailRequestTimeoutMs` (default 15000).
 
 A `network_error` or a 503 doesn't mean the email failed: PostHog may have queued it. Retry with
-the same idempotency key, and don't resend it through another email provider.
+the same `idempotencyKey` (pass your own, such as `welcome:user_123`, so a retry outside this
+call can reuse it), and don't resend it through another email provider.
 
 ###### Parameters
 
@@ -5484,7 +5486,7 @@ differently for cellular cost vs tab-suspension behavior).
 | ------ | ------ | ------ |
 | `__preview_capture_bot_pageviews?` | `boolean` | **Deprecated** Use `__previewCaptureBotPageviews` instead. This property will be removed in the next major version. |
 | `__previewCaptureBotPageviews?` | `boolean` | PREVIEW - MAY CHANGE WITHOUT WARNING - DO NOT USE IN PRODUCTION Enables collection of bot traffic as $bot_pageview events instead of dropping them. When enabled, events with a $raw_user_agent property that matches the bot detection list will have their $pageview event renamed to $bot_pageview. To use this feature, pass the user agent in event properties: `client.capture({ distinctId: 'user_123', event: '$pageview', properties: { $raw_user_agent: req.headers['user-agent'] } })` |
-| `appHost?` | `string` | Your PostHog app host, such as `https://posthog.example.com`. `emails.send` sends there. Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or `https://eu.posthog.com` from `host`. When `host` is not PostHog Cloud and `appHost` is not set, every `posthog.emails` call returns `missing_app_host` and sends nothing. A self-hosted PostHog needs a version from 2026-11-18 or later, and an older one answers email calls with a 404. With `enableLocalEvaluation` on, the client still polls flag definitions from `host` with `secretKey`. When `host` is a proxy that must not see the key, set `enableLocalEvaluation: false`. |
+| `appHost?` | `string` | Your PostHog app host, such as `https://posthog.example.com`. `emails.send` sends there. Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or `https://eu.posthog.com` from `host`. When `host` is not PostHog Cloud and `appHost` is not set, every `posthog.emails` call fails with `missing_app_host` and sends nothing. A self-hosted PostHog needs a version from 2026-11-18 or later, and an older one answers email calls with a 404. With `enableLocalEvaluation` on, the client polls flag definitions from `host` with `secretKey`, and `getRemoteConfigPayload()` always sends `secretKey` to `host`. When `host` is a proxy that must not see the key, set `enableLocalEvaluation: false` and don't call `getRemoteConfigPayload()` on this client. |
 | `before_send?` | `BeforeSendFn` \| `BeforeSendFn`[] | **Deprecated** Use `beforeSend` instead. This property will be removed in the next major version. |
 | `beforeSend?` | `BeforeSendFn` \| `BeforeSendFn`[] | Allows modification or dropping of events before they're sent to PostHog. If an array is provided, the functions are run in order. If a function returns null, the event will be dropped. **Remarks** The hook gets a copy of the finished event: the event's own values, then the values filled from context, `register()` and `registerOptions()`, then the values the SDK adds (such as `$is_server`, `$geoip_disable`, feature flag properties and `options.process_person_profile`). It has the final say: it can change or remove any of them, and nothing is added after it. Set `$geoip_disable` in `properties` to change GeoIP; the `disableGeoip` and `groups` fields are already applied to the properties it sees. On `$identify`, `$create_alias`, `$merge_dangerously`, `$groupidentify`, `$set` and `$set_once` events it sees `options.process_person_profile` and no `$process_person_profile` property. Those events get their default from the event name the call used, so a hook that renames an event to one of them must set `options.process_person_profile` itself. |
 | `captureAiCompression?` | `"none"` \| `"gzip"` \| `"deflate"` \| `"zstd"` | How `captureAi` requests compress their body, with the same values as `captureCompression`. It does not read `captureCompression` or `disableCompression`. **Default** `'gzip'` |

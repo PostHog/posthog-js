@@ -498,11 +498,13 @@ export type PostHogOptions = Omit<
    * Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not
    * receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or
    * `https://eu.posthog.com` from `host`. When `host` is not PostHog Cloud and `appHost` is not set,
-   * every `posthog.emails` call returns `missing_app_host` and sends nothing. A self-hosted PostHog
+   * every `posthog.emails` call fails with `missing_app_host` and sends nothing. A self-hosted PostHog
    * needs a version from 2026-11-18 or later, and an older one answers email calls with a 404.
    *
-   * With `enableLocalEvaluation` on, the client still polls flag definitions from `host` with
-   * `secretKey`. When `host` is a proxy that must not see the key, set `enableLocalEvaluation: false`.
+   * With `enableLocalEvaluation` on, the client polls flag definitions from `host` with `secretKey`,
+   * and `getRemoteConfigPayload()` always sends `secretKey` to `host`. When `host` is a proxy that
+   * must not see the key, set `enableLocalEvaluation: false` and don't call `getRemoteConfigPayload()`
+   * on this client.
    */
   appHost?: string
   /**

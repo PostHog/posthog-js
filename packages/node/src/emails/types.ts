@@ -290,13 +290,15 @@ export interface Emails {
    *
    * The client retries a network error, a 429 rate limit (not `quota_limited` or `upload_quota_exceeded`),
    * a 409 `idempotency_key_in_flight`, a 503, and a failed attachment upload with a 429 or 5xx. It
-   * retries up to the send's `maxRetries` or the client's `emailRequestMaxRetries` times (default 2),
-   * with the same idempotency key. It waits about 1 second, then 2, doubling up to 30 seconds, or
+   * retries each request up to the send's `maxRetries` or the client's `emailRequestMaxRetries` times
+   * (default 2), so a send with attachments can retry more times overall. Every retry of the send
+   * carries the same idempotency key. It waits about 1 second, then 2, doubling up to 30 seconds, or
    * longer when the `Retry-After` header asks. When `Retry-After` asks for more than 30 seconds, it
    * returns the error at once. Each request times out after `emailRequestTimeoutMs` (default 15000).
    *
    * A `network_error` or a 503 doesn't mean the email failed: PostHog may have queued it. Retry with
-   * the same idempotency key, and don't resend it through another email provider.
+   * the same `idempotencyKey` (pass your own, such as `welcome:user_123`, so a retry outside this
+   * call can reuse it), and don't resend it through another email provider.
    */
   send(options: SendEmailOptions): Promise<SendEmailResponse>
 

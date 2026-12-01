@@ -41,7 +41,7 @@ export class EmailError extends Error {
   readonly code: string
   /** The HTTP status, when PostHog or its file storage answered. */
   readonly statusCode?: number
-  /** Why PostHog refused the call, when PostHog said. */
+  /** Why PostHog or the client refused the call, when PostHog or the client said. */
   readonly why?: string
   /** What to change before you call again, when PostHog or the client said. */
   readonly fix?: string
