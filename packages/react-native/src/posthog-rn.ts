@@ -278,7 +278,7 @@ export interface PostHogOptions extends Omit<PostHogCoreOptions, 'evaluationEnvi
   requestHeaders?: { [header_name: string]: string }
 
   /**
-   * Captures app lifecycle events such as Application Installed, Application Updated, Application Opened, Application Became Active and Application Backgrounded.
+   * Captures app lifecycle events such as Application Installed, Application Updated, Application Opened and Application Backgrounded. Application Opened carries `from_background`: `false` at launch, `true` when the app returns from the background.
    * Application Installed and Application Updated events are not supported with persistence set to 'memory'.
    * On by default from 4.39.0.
    *
@@ -579,6 +579,9 @@ export class PostHog extends PostHogCoreBase {
   // happened in foreground or background. Updated by the AppState listener
   // and seeded from `AppState.currentState` at construction.
   private _currentAppState?: 'foreground' | 'background'
+  // Whether the app has been active since this instance was created, so a launch that started in the
+  // foreground and backgrounded during async startup still captures its launch Application Opened.
+  private _hasBeenActive: boolean
   private _surveysReadyPromise: Promise<void> | null = null
   private _surveysReady: boolean = false
   private _setDefaultPersonProperties: boolean
@@ -766,6 +769,7 @@ export class PostHog extends PostHogCoreBase {
     // RN's broader status set into the OTLP `app.state` enum's
     // foreground/background dichotomy.
     this._currentAppState = mapAppStateForLogs(AppState.currentState)
+    this._hasBeenActive = AppState.currentState === 'active'
 
     this._resolvedLogsConfig = resolveLogsConfig(options?.logs)
     this._logs = new PostHogLogs(
@@ -803,6 +807,9 @@ export class PostHog extends PostHogCoreBase {
       // ignore unknown state (usually initial state, the app might not be ready yet)
       if (state === 'unknown') {
         return
+      }
+      if (state === 'active') {
+        this._hasBeenActive = true
       }
 
       // Update before kicking off the flush — captures that race the flush
@@ -4951,15 +4958,36 @@ export class PostHog extends PostHogCoreBase {
       this._logger.warn('Could not read the initial URL for Application Opened:', e)
     }
 
-    this.capture('Application Opened', {
+    const launchProperties: PostHogEventProperties = {
       ...properties,
+      from_background: false,
       ...maybeAdd('url', initialUrl),
-    })
+    }
 
+    // A launch in the background (background fetch, headless JS, or an Android cold start before the
+    // activity resumes) captures its Application Opened at the first foreground, like posthog-ios and
+    // posthog-android. A launch that was active and backgrounded during startup captures its Application
+    // Opened and Application Backgrounded here. Repeated callbacks for the state the app is already in emit nothing.
+    const isCurrentlyBackgrounded = AppState.currentState === 'background'
+    let isLaunchOpenedPending = isCurrentlyBackgrounded && !this._hasBeenActive
+    let isBackgrounded = isCurrentlyBackgrounded
+    if (!isLaunchOpenedPending) {
+      this.capture('Application Opened', launchProperties)
+      if (isCurrentlyBackgrounded) {
+        this.capture('Application Backgrounded')
+      }
+    }
     AppState.addEventListener('change', (state) => {
-      if (state === 'active') {
-        this.capture('Application Became Active')
-      } else if (state === 'background') {
+      if (state === 'active' && isBackgrounded) {
+        isBackgrounded = false
+        if (isLaunchOpenedPending) {
+          isLaunchOpenedPending = false
+          this.capture('Application Opened', launchProperties)
+        } else {
+          this.capture('Application Opened', { from_background: true })
+        }
+      } else if (state === 'background' && !isBackgrounded) {
+        isBackgrounded = true
         this.capture('Application Backgrounded')
       }
     })

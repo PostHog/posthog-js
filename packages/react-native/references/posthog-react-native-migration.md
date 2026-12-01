@@ -34,6 +34,7 @@ You need to change code or configuration if your app does any of these:
 - calls `identify()` without a distinct ID (see [`identify()`](#identify))
 - filters insights on `$used_bootstrap_value` (see [Event properties](#event-properties))
 - sends distinct IDs or event names over 200 UTF-8 bytes, such as a JWT as the distinct ID (see [Event delivery](#event-delivery))
+- uses `Application Opened`, `Application Became Active` or `Application Backgrounded` events in insights, cohorts, actions, survey display conditions, session replay event triggers, `before_send` or `on('capture')` (see [App lifecycle events](#app-lifecycle-events))
 
 ## Reverse proxies and self-hosted PostHog
 
@@ -48,7 +49,7 @@ posthog-react-native 5.0 sends events to new paths:
 Feature flag, remote config, survey and session replay requests are unchanged.
 
 If you send events to a self-hosted PostHog, check that it serves `/i/v1/analytics/events`, and `/i/v1/ai/events` if you use `captureAi()`, `captureTraceFeedback()` or `captureTraceMetric()`, before you upgrade.
-A `404` keeps events queued: the SDK resends them with backoff until the queue is full, then drops the oldest. A `400`, `401`, `403` or `405` drops them. With `debug: true`, the SDK logs why, such as `HTTP 404`.
+A `404` keeps events queued: the SDK resends them with backoff until the queue is full, then drops the oldest. A `400`, `401`, `403` or `405` drops them. The first `404` and the first `401` from each endpoint print a warning even without `debug: true`, naming the path your proxy must serve or the `Authorization` header it must forward. With `debug: true`, the SDK also logs why it keeps events, such as `HTTP 404`.
 
 If you send events through your own reverse proxy, update it before you upgrade:
 
@@ -226,6 +227,8 @@ For a flag that isn't in the loaded flags, `useFeatureFlagVariantKey()` and `use
 - Event uuids are sent in lowercase, and a `uuid` you pass that isn't a valid UUID is replaced with a new one.
 - PostHog drops an event whose distinct ID or name is over 200 UTF-8 bytes (`distinct_id_too_large`, `event_name_too_long`), and `posthog.on('error')` reports it. 4.x capture shortened the distinct ID and kept the event.
 - Each request carries up to 5 MiB of events. A batch that gets a `413` is split and sent again; a single event that gets a `413` is dropped.
+- The SDK sends as soon as 5 MiB of events is queued, without waiting for `flushAt`.
+- A batch whose request reaches `requestTimeout` is sent again in batches half the size, so a slow network still delivers it.
 
 ## `identify()`
 
@@ -276,6 +279,19 @@ posthog.capture('signed_up', {}, { options: { process_person_profile: false } })
 | `product_tour_id`         | `$product_tour_id`        |
 
 The legacy properties still work, and an option wins over its property. `before_send` reads and changes options through `event.options`. A hook that returns a new event keeps them unless it sets `options`, and `options: {}` removes the ones passed on the call.
+
+## App lifecycle events
+
+5.0 captures app lifecycle events the way posthog-ios and posthog-android do:
+
+- A return from the background captures `Application Opened` with `from_background: true`. In 4.x it captured `Application Became Active`, which 5.0 no longer sends. The `Application Opened` captured at launch carries `from_background: false`, so charts of `Application Opened` count more events after the upgrade.
+- A launch in the background, such as a background fetch on iOS, captures its `Application Opened` when the app first comes to the foreground, and none if it never does. In 4.x it was captured at launch on iOS. On Android, 4.x already waited for the first foreground.
+- `Application Backgrounded` is captured once each time the app goes to the background. In 4.x a repeated `background` AppState callback captured it again.
+- Returning to `active` from `inactive` without going to the background, such as closing Control Center or a system dialog on iOS, captures nothing. In 4.x it captured `Application Became Active`. On Android, React Native reports an activity pause, such as a permission dialog, as going to the background, so it captures `Application Backgrounded` and then `Application Opened` with `from_background: true`. posthog-android captures neither.
+
+Replace `Application Became Active` in insights, cohorts and actions with `Application Opened` where `from_background` is `true`. To keep counting launches only, filter `Application Opened` on `from_background` is not `true`; 4.x events have no `from_background`, so filtering on `false` drops them. Data captured by 4.x keeps its `Application Became Active` events, so cover both events for date ranges that span the upgrade.
+
+Survey display conditions and session replay event triggers match these events by name. One on `Application Became Active` no longer fires, and one on `Application Opened` also fires on every return from the background. A `from_background` is not `true` property filter limits a survey to launches, but add it only once your users have upgraded: survey property filters never match an event that lacks the property, even with is not, so 4.x installs stop showing that survey. During the rollout, use separate surveys for 4.x and 5.0 instead. Session replay event triggers can't filter on properties, so a trigger on `Application Opened` also starts recording on returns from the background. Update `before_send` and `on('capture')` code that checks these event names the same way.
 
 ## AI events
 
