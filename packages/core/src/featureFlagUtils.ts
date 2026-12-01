@@ -265,7 +265,7 @@ export const MINIMAL_FLAG_CALLED_EVENT_PROPERTIES: readonly string[] = [
   ...MINIMAL_FLAG_CALLED_EVENT_CAMPAIGN_PROPERTIES,
   // Session-level device context. The server session table takes a session's initial
   // browser, OS, device type and viewport from the first event in the session. It stores
-  // a missing value as an empty string, so a minimal event without these keys blanks them.
+  // a missing value as an empty string. A minimal event without these keys therefore blanks them.
   '$browser',
   '$browser_version',
   '$os',

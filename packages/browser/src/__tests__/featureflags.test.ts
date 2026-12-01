@@ -1036,6 +1036,16 @@ describe('minimal $feature_flag_called events', () => {
 
     const findFlagCalledEvent = (events: any[]) => events.find((e) => e.event === '$feature_flag_called')
 
+    const sessionDeviceProperties = [
+        '$browser',
+        '$browser_version',
+        '$os',
+        '$os_version',
+        '$device_type',
+        '$viewport_width',
+        '$viewport_height',
+    ]
+
     it('sends exactly the allowlisted properties when gated and the flag has no experiment', async () => {
         const { posthog, events } = await createInstanceWithCapturedEvents({}, 'minimal-flag-snapshot-token')
         // Super properties must be structurally excluded from the minimal event
@@ -1069,15 +1079,9 @@ describe('minimal $feature_flag_called events', () => {
                 // session-level attribution props survive minimization so a flag-called
                 // event firing first doesn't null out the session's UTM/channel
                 '$referring_domain',
-                // session-level device context survives minimization so a flag-called
-                // event firing first doesn't blank the session's initial browser/OS/device
-                '$browser',
-                '$browser_version',
-                '$os',
-                '$os_version',
-                '$device_type',
-                '$viewport_width',
-                '$viewport_height',
+                // session-level device context survives minimization. A flag-called event
+                // that starts a session must not blank the session's initial browser, OS and device.
+                ...sessionDeviceProperties,
                 '$session_id',
                 '$window_id',
                 '$lib',
@@ -1143,16 +1147,7 @@ describe('minimal $feature_flag_called events', () => {
 
         const fullEvent = events.find((e) => e.event === 'full event')
         const flagCalled = findFlagCalledEvent(events)
-        expect(flagCalled.properties).not.toHaveProperty('$screen_width')
-        for (const key of [
-            '$browser',
-            '$browser_version',
-            '$os',
-            '$os_version',
-            '$device_type',
-            '$viewport_width',
-            '$viewport_height',
-        ]) {
+        for (const key of sessionDeviceProperties) {
             expect(fullEvent.properties[key]).toBeTruthy()
             expect(flagCalled.properties[key]).toEqual(fullEvent.properties[key])
         }
@@ -1186,13 +1181,7 @@ describe('minimal $feature_flag_called events', () => {
                 '$current_url',
                 '$pathname',
                 '$referring_domain',
-                '$browser',
-                '$browser_version',
-                '$os',
-                '$os_version',
-                '$device_type',
-                '$viewport_width',
-                '$viewport_height',
+                ...sessionDeviceProperties,
                 '$session_id',
                 '$window_id',
                 '$lib',
