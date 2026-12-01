@@ -10,7 +10,7 @@ import {
     isStackOverflowError,
     withExceptionContext,
 } from '@posthog/browser-common/error-tracking'
-import { ErrorTracking, isNullish, isObject, isString, isUndefined } from '@posthog/core'
+import { ErrorTracking, isArray, isNullish, isObject, isString, isUndefined } from '@posthog/core'
 
 const logger = /* @__PURE__ */ createLogger('[Error tracking]')
 
@@ -84,7 +84,45 @@ export class PostHogExceptions implements Extension {
         }
     }
 
-    sendExceptionEvent(properties: Properties): CaptureResult | undefined {
+    /** @internal Snapshot properties for exceptions awaiting remote enablement. */
+    prepareExceptionProperties(
+        properties: Properties,
+        timestamp: Date
+    ): { properties: Properties; lastAttachedStep?: ErrorTracking.ExceptionStep } {
+        const hadExplicitSteps = !isNullish(properties.$exception_steps)
+        const hasExplicitRelease = this._hasExplicitRelease(properties)
+        const preparedProperties = withExceptionContext(
+            properties,
+            this._exceptionStepsConfig.enabled ? this._exceptionStepsBuffer : undefined,
+            logger,
+            {
+                hasExplicitRelease,
+                configuredRelease: hasExplicitRelease ? undefined : this._configuredReleaseProperties(),
+            }
+        )
+        const attachedSteps =
+            !hadExplicitSteps && isArray(preparedProperties.$exception_steps)
+                ? (preparedProperties.$exception_steps as ErrorTracking.ExceptionStep[])
+                : undefined
+        const lastAttachedStep = attachedSteps?.length ? attachedSteps[attachedSteps.length - 1] : undefined
+        return {
+            properties: this._instance.calculateEventProperties(
+                '$exception',
+                preparedProperties,
+                timestamp,
+                undefined,
+                true
+            ),
+            lastAttachedStep,
+        }
+    }
+
+    sendExceptionEvent(
+        properties: Properties,
+        timestamp?: Date,
+        capturedProperties?: Properties,
+        lastAttachedStep?: ErrorTracking.ExceptionStep
+    ): CaptureResult | undefined {
         try {
             const drop = getExceptionDrop(
                 properties.$exception_list,
@@ -103,26 +141,44 @@ export class PostHogExceptions implements Extension {
                 return
             }
 
-            const hasExplicitRelease = this._hasExplicitRelease(properties)
-            const propertiesForExceptionCapture = withExceptionContext(
-                properties,
-                this._exceptionStepsConfig.enabled ? this._exceptionStepsBuffer : undefined,
-                logger,
-                {
-                    hasExplicitRelease,
-                    configuredRelease: hasExplicitRelease ? undefined : this._configuredReleaseProperties(),
-                }
-            )
+            let propertiesForExceptionCapture = properties
+            if (!capturedProperties) {
+                const hasExplicitRelease = this._hasExplicitRelease(properties)
+                propertiesForExceptionCapture = withExceptionContext(
+                    properties,
+                    this._exceptionStepsConfig.enabled ? this._exceptionStepsBuffer : undefined,
+                    logger,
+                    {
+                        hasExplicitRelease,
+                        configuredRelease: hasExplicitRelease ? undefined : this._configuredReleaseProperties(),
+                    }
+                )
+            }
 
             try {
-                const result = this._instance.capture('$exception', propertiesForExceptionCapture, {
+                const options = {
                     _noTruncate: true,
                     _batchKey: 'exceptionEvent',
                     _originatedFromCaptureException: true,
-                })
+                    timestamp,
+                }
+                const result = capturedProperties
+                    ? this._instance._captureEvent(
+                          '$exception',
+                          propertiesForExceptionCapture,
+                          options,
+                          capturedProperties
+                      )
+                    : this._instance.capture('$exception', propertiesForExceptionCapture, options)
 
                 if (result) {
-                    this._exceptionStepsBuffer.clear()
+                    if (capturedProperties) {
+                        if (lastAttachedStep) {
+                            this._exceptionStepsBuffer.clearThrough(lastAttachedStep)
+                        }
+                    } else {
+                        this._exceptionStepsBuffer.clear()
+                    }
                 }
 
                 return result
@@ -130,7 +186,9 @@ export class PostHogExceptions implements Extension {
                 if (!isStackOverflowError(error)) {
                     logger.error('Failed to capture exception event. Dropping this exception.', error)
                 }
-                this._exceptionStepsBuffer.clear()
+                if (!capturedProperties) {
+                    this._exceptionStepsBuffer.clear()
+                }
                 return
             }
         } catch (error) {
