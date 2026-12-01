@@ -82,6 +82,8 @@ const CODE_FIELDS: EveryField<CodeEmailForm> = {
   attachments: true,
   sensitive: true,
   tracking: true,
+  headers: true,
+  tags: true,
   html: true,
   text: true,
   react: true,
@@ -624,7 +626,7 @@ function codeContent(send: UncheckedSend, distinctId: string | undefined): SendC
 }
 
 function codeFormFields(send: UncheckedSend): Record<string, unknown> {
-  const { from, replyTo, cc, bcc, captureEngagement, sensitive, tracking } = send
+  const { from, replyTo, cc, bcc, captureEngagement, sensitive, tracking, headers, tags } = send
   return {
     ...(from !== undefined && { from }),
     ...(replyTo !== undefined && unlessEmpty('reply_to', addressList(replyTo))),
@@ -633,7 +635,17 @@ function codeFormFields(send: UncheckedSend): Record<string, unknown> {
     ...(captureEngagement !== undefined && { capture_engagement: captureEngagement }),
     ...(sensitive !== undefined && { sensitive }),
     ...(tracking !== undefined && { tracking }),
+    ...(headers !== undefined && unlessEmptyObject('headers', headers, 'invalid_header')),
+    ...(tags !== undefined && unlessEmptyObject('tags', tags, 'invalid_tag')),
   }
+}
+
+// PostHog owns the names, values and limits, so the client only checks the shape.
+function unlessEmptyObject(field: string, value: unknown, code: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw invalid(code, `${field} must be an object of names to string values.`, field)
+  }
+  return Object.keys(value).length === 0 ? {} : { [field]: value }
 }
 
 function unlessEmpty(field: string, list: unknown): Record<string, unknown> {

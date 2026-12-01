@@ -283,6 +283,28 @@ describe('emails', () => {
         html: '<p>Reset</p>',
       },
     ],
+    [
+      'headers and tags, which it sends as given',
+      {
+        templateKey: 'order-shipped',
+        subject: 'Shipped',
+        html: '<p>Shipped</p>',
+        headers: { 'X-Entity-Ref-ID': 'order-1234' },
+        tags: { plan: 'pro', flow: 'order-shipped' },
+      },
+      {
+        template_key: 'order-shipped',
+        subject: 'Shipped',
+        html: '<p>Shipped</p>',
+        headers: { 'X-Entity-Ref-ID': 'order-1234' },
+        tags: { plan: 'pro', flow: 'order-shipped' },
+      },
+    ],
+    [
+      'empty headers and tags, which it leaves out',
+      { templateKey: 'order-shipped', subject: 'Shipped', html: '<p>Shipped</p>', headers: {}, tags: {} },
+      { template_key: 'order-shipped', subject: 'Shipped', html: '<p>Shipped</p>' },
+    ],
   ])('posts content from code with %s to the same send URL', async (_name, content, body) => {
     replies = [accepted()]
 
@@ -1553,6 +1575,8 @@ describe('emails', () => {
         { templateId: TEMPLATE_ID, captureEngagement: false },
         'captureEngagement',
       ],
+      ['headers on the template form', { templateId: TEMPLATE_ID, headers: { 'X-Entity-Ref-ID': 'a' } }, 'headers'],
+      ['tags on the template form', { templateId: TEMPLATE_ID, tags: { plan: 'pro' } }, 'tags'],
       ['a code send without a subject', { templateKey: 'welcome', html: '<p>Hi</p>' }, 'subject'],
       ['a code send without html or text', { templateKey: 'welcome', subject: 'Hi' }, 'html'],
       ['a code send with html that is not a string', { ...CODE_SEND, html: 1 }, 'html'],
@@ -1568,6 +1592,19 @@ describe('emails', () => {
 
       expect(data).toBeNull()
       expect(error).toMatchObject({ code: 'invalid_form', name: 'validation_error', field })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['headers as a string', { headers: 'X-Entity-Ref-ID: order-1234' }, 'invalid_header', 'headers'],
+      ['headers as a list', { headers: [['X-Entity-Ref-ID', 'order-1234']] }, 'invalid_header', 'headers'],
+      ['tags as a string', { tags: 'plan=pro' }, 'invalid_tag', 'tags'],
+      ['tags as null', { tags: null }, 'invalid_tag', 'tags'],
+    ])('refuses %s before sending', async (_name, fields, code, field) => {
+      const { data, error } = await sendForm({ ...CODE_SEND, ...fields })
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({ code, name: 'validation_error', field })
       expect(fetch).not.toHaveBeenCalled()
     })
 
