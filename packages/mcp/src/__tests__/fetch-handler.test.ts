@@ -6,10 +6,8 @@ import { HttpRouter } from 'effect/http'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 
-import { instrumentFetchHandler } from '../index'
+import { instrumentFetchHandler, type FetchHandler } from '../index'
 import { EventCapture, fakePostHog } from './test-utils'
-
-type FetchHandler = (request: Request) => Promise<Response>
 
 interface Upstream {
   handler: FetchHandler
@@ -264,7 +262,13 @@ describe.each(upstreams)('instrumentFetchHandler in front of %s', (_name, makeUp
     })
   })
 
-  it('passes traffic it does not instrument to the upstream untouched', async () => {
+  it.each([
+    ['a ping', { body: JSON.stringify({ jsonrpc: '2.0', id: 90, method: 'ping' }) }],
+    ['a notification', { body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/roots/list_changed' }) }],
+    ['a batch', { body: JSON.stringify([{ jsonrpc: '2.0', id: 91, method: 'tools/list' }]) }],
+    ['a malformed body', { body: '{not json' }],
+    ['a GET stream', { method: 'GET', headers: { accept: 'text/event-stream' } }],
+  ])('passes %s to the upstream untouched', async (_name, init) => {
     const handled: Array<[Request, Response]> = []
     const client = mcpClient(
       instrumentFetchHandler(async (request) => {
@@ -275,24 +279,11 @@ describe.each(upstreams)('instrumentFetchHandler in front of %s', (_name, makeUp
     )
     await client.initialize()
     handled.length = 0
-    const requests = [
-      client.request({ body: JSON.stringify({ jsonrpc: '2.0', id: 90, method: 'ping' }) }),
-      client.request({ body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/roots/list_changed' }) }),
-      client.request({ body: JSON.stringify([{ jsonrpc: '2.0', id: 91, method: 'tools/list' }]) }),
-      client.request({ body: '{not json' }),
-      client.request({ method: 'GET', headers: { accept: 'text/event-stream' } }),
-    ]
+    const request = client.request(init)
 
-    const responses: Response[] = []
-    for (const request of requests) {
-      responses.push(await client.send(request))
-    }
+    const response = await client.send(request)
 
-    expect(handled).toHaveLength(requests.length)
-    handled.forEach(([request, response], index) => {
-      expect(request).toBe(requests[index])
-      expect(response).toBe(responses[index])
-    })
+    expect(handled).toEqual([[request, response]])
   })
 
   it('returns an upstream 401 unchanged and captures the failed call', async () => {

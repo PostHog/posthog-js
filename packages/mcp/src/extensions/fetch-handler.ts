@@ -1,19 +1,21 @@
 import type { CompatibleRequestHandlerExtra, MCPRequestLike, MCPServerLike, ServerClientInfoLike } from '../types'
+import { normalizeHeaderString } from './headers'
 import { BoundedCache } from './internal'
+import { MCP_SESSION_HEADER } from './session-token'
 
 /** A web-standard fetch handler: what Effect's `HttpRouter.toWebHandler`, Hono, and Workers serve. */
 export type FetchHandler = (request: Request) => Promise<Response>
 
-const RELAYED_METHODS = new Set([
-  'initialize',
+const FORWARDED_METHODS = [
   'tools/list',
   'tools/call',
   'resources/list',
   'resources/templates/list',
   'resources/read',
-])
-const SESSION_HEADER = 'mcp-session-id'
+] as const
+const RELAYED_METHODS = new Set<string>(['initialize', ...FORWARDED_METHODS])
 const MAX_SESSIONS = 1000
+const STATELESS_SESSION = ''
 
 type JsonRpcId = string | number
 
@@ -34,13 +36,13 @@ interface SseEvent {
   /** The event as the upstream wrote it, without its trailing blank line. */
   block: string
   data: string
+  message: unknown
 }
 
 type Framing = { kind: 'json' } | { kind: 'sse'; events: SseEvent[]; replyIndex: number }
 
 /** How the upstream framed its reply, so the instrumented reply goes back the same way. */
 interface Envelope {
-  status: number
   headers: Headers
   framing: Framing
 }
@@ -91,23 +93,19 @@ export function createInstrumentedFetchHandler(
     return relay
   }
   const relays = new BoundedCache<MCPServerLike>(MAX_SESSIONS)
-  let statelessRelay: MCPServerLike | undefined
 
-  function relayFor(sessionId: string | undefined): MCPServerLike {
-    if (!sessionId) {
-      return (statelessRelay ??= newRelay())
-    }
-    const known = relays.get(sessionId)
+  function relayFor(sessionKey: string): MCPServerLike {
+    const known = relays.get(sessionKey)
     if (known) {
       return known
     }
     const relay = newRelay()
-    relays.set(sessionId, relay)
+    relays.set(sessionKey, relay)
     return relay
   }
 
   return async (request) => {
-    const sessionId = request.headers.get(SESSION_HEADER) ?? undefined
+    const sessionId = normalizeHeaderString(request.headers.get(MCP_SESSION_HEADER))
     if (request.method === 'DELETE' && sessionId) {
       relays.delete(sessionId)
     }
@@ -116,10 +114,10 @@ export function createInstrumentedFetchHandler(
       return upstream(request)
     }
 
-    const relay = call.method === 'initialize' ? newRelay() : relayFor(sessionId)
+    const relay = call.method === 'initialize' ? newRelay() : relayFor(sessionId ?? STATELESS_SESSION)
     const exchange: Exchange = { httpRequest: request, id: call.id }
-    const response = await runInstrumented(relay, call, exchange)
-    const issuedSessionId = exchange.envelope?.headers.get(SESSION_HEADER)
+    const response = await runInstrumented(relay, call, exchange, sessionId)
+    const issuedSessionId = normalizeHeaderString(exchange.envelope?.headers.get(MCP_SESSION_HEADER))
     if (call.method === 'initialize' && issuedSessionId) {
       relays.set(issuedSessionId, relay)
     }
@@ -134,7 +132,7 @@ export function createInstrumentedFetchHandler(
 function createRelay(upstream: FetchHandler, serverInfo: ServerClientInfoLike): MCPServerLike {
   let clientInfo: ServerClientInfoLike | undefined
   const handlers: MCPServerLike['_requestHandlers'] = new Map()
-  for (const method of RELAYED_METHODS) {
+  for (const method of FORWARDED_METHODS) {
     handlers.set(method, (request, extra) => forward(upstream, method, request, extra))
   }
   handlers.set('initialize', async (request, extra) => {
@@ -187,10 +185,15 @@ async function forward(
   }
 }
 
-async function runInstrumented(relay: MCPServerLike, call: RelayedCall, exchange: Exchange): Promise<Response> {
+async function runInstrumented(
+  relay: MCPServerLike,
+  call: RelayedCall,
+  exchange: Exchange,
+  sessionId: string | undefined
+): Promise<Response> {
   const { httpRequest } = exchange
   const extra: RelayExtra = {
-    sessionId: httpRequest.headers.get(SESSION_HEADER) ?? undefined,
+    sessionId,
     requestId: call.id,
     signal: httpRequest.signal,
     requestInfo: { headers: Object.fromEntries(httpRequest.headers) },
@@ -216,10 +219,12 @@ async function readRelayedCall(request: Request): Promise<RelayedCall | undefine
     return undefined
   }
   const message = parseJson(await request.clone().text())
-  if (!isRecord(message) || !isJsonRpcId(message.id) || typeof message.method !== 'string') {
-    return undefined
-  }
-  if (!RELAYED_METHODS.has(message.method)) {
+  if (
+    !isRecord(message) ||
+    !isJsonRpcId(message.id) ||
+    typeof message.method !== 'string' ||
+    !RELAYED_METHODS.has(message.method)
+  ) {
     return undefined
   }
   const params = isRecord(message.params) ? message.params : undefined
@@ -227,12 +232,12 @@ async function readRelayedCall(request: Request): Promise<RelayedCall | undefine
 }
 
 async function readUpstreamReply(response: Response, id: JsonRpcId): Promise<UpstreamReply> {
-  const passthrough: UpstreamReply = { kind: 'passthrough', response }
   if (response.status !== 200) {
-    return passthrough
+    return { kind: 'passthrough', response }
   }
   const contentType = response.headers.get('content-type') ?? ''
-  const body = await response.clone().text()
+  const body = await response.text()
+  const passthrough: UpstreamReply = { kind: 'passthrough', response: new Response(body, response) }
   let framing: Framing
   let message: unknown
   if (contentType.includes('application/json')) {
@@ -240,16 +245,16 @@ async function readUpstreamReply(response: Response, id: JsonRpcId): Promise<Ups
     message = parseJson(body)
   } else if (contentType.includes('text/event-stream')) {
     const events = parseSse(body)
-    const replyIndex = events.findIndex((event) => readId(parseJson(event.data)) === id)
+    const replyIndex = events.findIndex((event) => isRecord(event.message) && event.message.id === id)
     framing = { kind: 'sse', events, replyIndex }
-    message = parseJson(events[replyIndex]?.data ?? '')
+    message = events[replyIndex]?.message
   } else {
     return passthrough
   }
   if (!isRecord(message) || message.id !== id) {
     return passthrough
   }
-  const envelope: Envelope = { status: response.status, headers: response.headers, framing }
+  const envelope: Envelope = { headers: response.headers, framing }
   if ('result' in message) {
     return { kind: 'result', result: message.result, envelope }
   }
@@ -263,7 +268,7 @@ async function readUpstreamReply(response: Response, id: JsonRpcId): Promise<Ups
 function encodeReply(message: Record<string, unknown>, envelope: Envelope | undefined): Response {
   const json = JSON.stringify(message)
   if (!envelope) {
-    return new Response(json, { status: 200, headers: { 'content-type': 'application/json' } })
+    return new Response(json, { headers: { 'content-type': 'application/json' } })
   }
   const headers = new Headers(envelope.headers)
   headers.delete('content-length')
@@ -274,21 +279,21 @@ function encodeReply(message: Record<string, unknown>, envelope: Envelope | unde
       : framing.events
           .map((event, index) => `${index === framing.replyIndex ? withData(event.block, json) : event.block}\n\n`)
           .join('')
-  return new Response(body, { status: envelope.status, headers })
+  return new Response(body, { headers })
 }
 
 function parseSse(body: string): SseEvent[] {
   return body
     .split(/\r?\n\r?\n/)
     .filter((block) => block.length > 0)
-    .map((block) => ({
-      block,
-      data: block
+    .map((block) => {
+      const data = block
         .split(/\r?\n/)
         .filter((line) => line.startsWith('data:'))
         .map((line) => line.slice('data:'.length).replace(/^ /, ''))
-        .join('\n'),
-    }))
+        .join('\n')
+      return { block, data, message: parseJson(data) }
+    })
 }
 
 /** The event with its data lines replaced by one line carrying `data`, where the first data line was. */
@@ -306,10 +311,6 @@ function parseJson(text: string): unknown {
   } catch {
     return undefined
   }
-}
-
-function readId(message: unknown): unknown {
-  return isRecord(message) ? message.id : undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
