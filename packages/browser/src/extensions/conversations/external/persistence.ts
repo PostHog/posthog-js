@@ -113,6 +113,15 @@ export class ConversationsPersistence {
      * Anyone can send a restore link, so such a session must not be handed to a verified user.
      */
     isRestoredWidgetSession(): boolean {
+        if (!this._cachedWidgetSessionRestored) {
+            // Another tab may have restored into the session this tab holds. Latch the mark so a
+            // later rotation in another tab cannot clear it while this tab still holds the ID.
+            const stored = this._read()
+            this._cachedWidgetSessionRestored =
+                !!this._cachedWidgetSessionId &&
+                stored?.widgetSessionId === this._cachedWidgetSessionId &&
+                stored?.widgetSessionRestored === true
+        }
         return this._cachedWidgetSessionRestored
     }
 

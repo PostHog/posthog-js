@@ -152,6 +152,17 @@ describe('ConversationsPersistence', () => {
             expect(tabWithRestoredSession.isRestoredWidgetSession()).toBe(true)
         })
 
+        it('should see a restore that another tab made into the session this tab holds', () => {
+            const sessionId = persistence.getOrCreateWidgetSessionId()
+            const otherTab = new ConversationsPersistence(mockPosthog)
+            otherTab.getOrCreateWidgetSessionId()
+
+            otherTab.markWidgetSessionRestored()
+
+            expect(persistence.getOrCreateWidgetSessionId()).toBe(sessionId)
+            expect(persistence.isRestoredWidgetSession()).toBe(true)
+        })
+
         it('should not bring back the old widget_session_id on the next load when rotation cannot be stored', () => {
             const oldSessionId = persistence.getOrCreateWidgetSessionId()
             ;(window.localStorage.setItem as VitestMock).mockImplementation(() => {
