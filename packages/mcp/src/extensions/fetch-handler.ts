@@ -310,13 +310,13 @@ async function readUpstreamReply(response: Response, id: JsonRpcId): Promise<Ups
     message = parseJson(body)
   } else if (contentType.includes('text/event-stream')) {
     const events = parseSse(body)
-    const replyIndex = events.findIndex((event) => isRecord(event.message) && event.message.id === id)
+    const replyIndex = events.findIndex((event) => isResponseTo(event.message, id))
     framing = { kind: 'sse', events, replyIndex }
     message = events[replyIndex]?.message
   } else {
     return passthrough
   }
-  if (!isRecord(message) || message.id !== id) {
+  if (!isResponseTo(message, id)) {
     return passthrough
   }
   const envelope: Envelope = { headers: response.headers, framing }
@@ -381,6 +381,10 @@ function parseJson(text: string): unknown {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isResponseTo(message: unknown, id: JsonRpcId): message is Record<string, unknown> {
+  return isRecord(message) && message.id === id && !('method' in message) && ('result' in message || 'error' in message)
 }
 
 function isJsonRpcId(value: unknown): value is JsonRpcId {

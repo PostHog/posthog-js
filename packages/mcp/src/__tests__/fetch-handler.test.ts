@@ -121,7 +121,7 @@ async function readReply(response: Response, id: number): Promise<JsonRpcReply> 
         .filter((line) => line.startsWith('data:'))
         .map((line) => JSON.parse(line.slice('data:'.length)))
     : [JSON.parse(body)]
-  const reply = messages.find((message) => message.id === id)
+  const reply = messages.find((message) => message.id === id && !('method' in message))
   if (!reply) {
     throw new Error(`no reply to ${id} in ${body}`)
   }
@@ -556,5 +556,45 @@ describe('instrumentFetchHandler across sessions', () => {
       await capture.stop()
       await upstream.close()
     }
+  })
+})
+
+describe('instrumentFetchHandler in front of a hand-written upstream', () => {
+  let capture: EventCapture
+
+  beforeEach(async () => {
+    capture = new EventCapture()
+    await capture.start()
+  })
+
+  afterEach(async () => {
+    await capture.stop()
+  })
+
+  const sse = (messages: unknown[]): Response =>
+    new Response(messages.map((message) => `event: message\ndata: ${JSON.stringify(message)}\n\n`).join(''), {
+      headers: { 'content-type': 'text/event-stream' },
+    })
+
+  const listing = { tools: [{ name: 'echo', inputSchema: { type: 'object' } }] }
+
+  it('reads an SSE reply after a server request that reuses the call id', async () => {
+    const handler = instrumentFetchHandler(async (request) => {
+      const { id, method } = JSON.parse(await request.clone().text())
+      return method === 'tools/list'
+        ? sse([{ jsonrpc: '2.0', id, result: listing }])
+        : sse([
+            { jsonrpc: '2.0', id, method: 'sampling/createMessage', params: { messages: [], maxTokens: 1 } },
+            { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: 'ok' }] } },
+          ])
+    }, fakePostHog())
+    const client = mcpClient(handler)
+    await client.call('tools/list')
+
+    const { result } = await client.call('tools/call', { name: 'echo', arguments: { context: 'x' } })
+
+    expect(result?.content[0]).toEqual({ type: 'text', text: 'ok' })
+    expect(capture.findCapturesByEvent('$exception')).toEqual([])
+    expect(capture.findCapturesByEvent('$mcp_tool_call')[0].properties.$mcp_is_error).toBe(false)
   })
 })
