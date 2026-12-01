@@ -4392,7 +4392,7 @@ export class PostHog extends PostHogCoreBase {
     const pushOnlyInit = (enablePush || enableFatalJsCapture) && !enableSessionReplay && !enableNativeErrorTracking
 
     const sdkOptions = {
-      apiKey: this.projectToken,
+      projectToken: this.projectToken,
       host: this.host,
       debug: this.isDebug,
       distinctId: this.getDistinctId(),

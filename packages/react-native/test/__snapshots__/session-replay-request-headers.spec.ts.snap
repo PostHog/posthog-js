@@ -36,7 +36,6 @@ exports[`PostHog RN session replay request headers > snapshots the complete nati
   },
   "sdkOptions": {
     "anonymousId": "replay-snapshot-id",
-    "apiKey": "test-token",
     "appLanguage": null,
     "debug": false,
     "distinctId": "replay-snapshot-id",
@@ -44,6 +43,7 @@ exports[`PostHog RN session replay request headers > snapshots the complete nati
     "host": "https://us.i.posthog.com",
     "optOut": false,
     "preloadFeatureFlags": true,
+    "projectToken": "test-token",
     "requestHeaders": {
       "Authorization": "Bearer test-jwt",
     },
