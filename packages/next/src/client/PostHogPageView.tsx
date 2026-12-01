@@ -4,7 +4,13 @@ import { Suspense, useEffect } from 'react'
 import { useParams, usePathname, useSearchParams } from 'next/navigation.js'
 import { usePostHog } from '@posthog/react'
 import { isArray } from '@posthog/core'
-import { acquirePageleaveCapture, getCurrentUrl, getNextBasePath, hasNextTrailingSlash } from '../shared/browser.js'
+import {
+    acquirePageleaveCapture,
+    getCurrentUrl,
+    getNextBasePath,
+    hasNextTrailingSlash,
+    maskUrlQueryParams,
+} from '../shared/browser.js'
 
 export interface PostHogPageViewProps {
     /**
@@ -189,7 +195,7 @@ function PageViewTracker({ params, search }: PageViewTrackerProps = {}) {
         }
 
         posthog.capture('$pageview', {
-            $current_url: currentUrl,
+            $current_url: search ? maskUrlQueryParams(currentUrl, posthog.config) : currentUrl,
             ...(routeTemplate ? { $route: routeTemplate } : {}),
         })
     }, [pathname, search, posthog, routeTemplate])

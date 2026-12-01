@@ -87,6 +87,35 @@ describe('PostHogPageView', () => {
         })
     })
 
+    it('applies posthog-js mask_personal_data_properties and custom_personal_data_properties when captureQueryParams is true', () => {
+        mockNavigation.searchParams = new URLSearchParams('gclid=abc123&email=alice@example.com&tab=overview')
+        mockUsePostHog.mockReturnValue({
+            capture: mockCapture,
+            config: {
+                mask_personal_data_properties: true,
+                custom_personal_data_properties: ['email'],
+            },
+        } as any)
+
+        render(<PostHogPageView captureQueryParams />)
+        expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+            $current_url: 'http://localhost/initial?gclid=<masked>&email=<masked>&tab=overview',
+        })
+
+        mockCapture.mockClear()
+        mockUsePostHog.mockReturnValue({
+            capture: mockCapture,
+            config: {
+                mask_personal_data_properties: false,
+                custom_personal_data_properties: ['email'],
+            },
+        } as any)
+        render(<PostHogPageView captureQueryParams />)
+        expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+            $current_url: 'http://localhost/initial?gclid=abc123&email=alice%40example.com&tab=overview',
+        })
+    })
+
     it.each([
         ['a dynamic segment', '/users/123', { id: '123' }, '/users/[id]'],
         [

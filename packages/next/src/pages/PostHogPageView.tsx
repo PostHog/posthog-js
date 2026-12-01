@@ -2,7 +2,13 @@ import { useEffect } from 'react'
 import { useRouter } from 'next/router.js'
 import { usePostHog } from '@posthog/react'
 import { stripUrlHash } from '@posthog/core'
-import { acquirePageleaveCapture, getCurrentUrl, hasNextTrailingSlash, stripUrlSearch } from '../shared/browser.js'
+import {
+    acquirePageleaveCapture,
+    getCurrentUrl,
+    hasNextTrailingSlash,
+    maskUrlQueryParams,
+    stripUrlSearch,
+} from '../shared/browser.js'
 
 export interface PostHogPageViewProps {
     /**
@@ -77,10 +83,18 @@ export function PostHogPageView({
         }
 
         posthog.capture('$pageview', {
-            $current_url: currentUrl,
+            $current_url: captureQueryParams ? maskUrlQueryParams(currentUrl, posthog.config) : currentUrl,
             ...(captureRouteTemplate ? { $route: router.pathname.replace(/\[\[\.\.\.([^\]]+)\]\]/g, '[...$1]') } : {}),
         })
-    }, [trackedPath, router.basePath, router.pathname, router.isReady, posthog, captureRouteTemplate])
+    }, [
+        trackedPath,
+        router.basePath,
+        router.pathname,
+        router.isReady,
+        posthog,
+        captureRouteTemplate,
+        captureQueryParams,
+    ])
 
     return null
 }

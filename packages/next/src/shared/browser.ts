@@ -1,3 +1,5 @@
+import { maskQueryParams } from '@posthog/browser-common/utils/request-utils'
+import { MASKED, PERSONAL_DATA_URL_PARAMS } from '@posthog/browser-common/utils/event-utils'
 import type { PostHogConfig } from 'posthog-js'
 
 function normalizeBasePath(basePath?: string): string {
@@ -51,6 +53,14 @@ export function stripUrlSearch(path: string): string {
         return path
     }
     return `${path.slice(0, searchIndex)}${hashIndex === -1 ? '' : path.slice(hashIndex)}`
+}
+
+export function maskUrlQueryParams(url: string, config?: Partial<PostHogConfig>): string {
+    if (!config?.mask_personal_data_properties) {
+        return url
+    }
+    const paramsToMask = [...PERSONAL_DATA_URL_PARAMS, ...(config.custom_personal_data_properties ?? [])]
+    return maskQueryParams(url, paramsToMask, MASKED)
 }
 
 export function getCurrentUrl(path: string, basePath?: string, trailingSlash?: boolean): string | undefined {

@@ -106,6 +106,27 @@ describe('Pages PostHogPageView', () => {
         })
     })
 
+    it('applies posthog-js mask_personal_data_properties and custom_personal_data_properties when captureQueryParams is true', () => {
+        mockUsePostHog.mockReturnValue({
+            capture: mockCapture,
+            config: {
+                disable_capture_url_hashes: false,
+                mask_personal_data_properties: true,
+                custom_personal_data_properties: ['email'],
+            },
+        } as any)
+        mockRouterState.current = {
+            asPath: '/search?gclid=abc123&email=alice@example.com&tab=overview#section',
+            pathname: '/search',
+            isReady: true,
+        }
+
+        render(<PostHogPageView captureQueryParams />)
+        expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+            $current_url: 'http://localhost/search?gclid=<masked>&email=<masked>&tab=overview#section',
+        })
+    })
+
     it('preserves percent-encoded %3F in path and ? inside hash fragments when stripping query params', () => {
         mockRouterState.current = { asPath: '/files/a%3Fb?token=secret', pathname: '/files/[name]', isReady: true }
         render(<PostHogPageView />)
