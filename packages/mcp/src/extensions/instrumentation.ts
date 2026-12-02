@@ -151,6 +151,12 @@ interface TraceToolCallParams {
   execute: ToolExecutor
   /** Optional schema-derived ownership override for adapters with direct registry access. */
   parameterOwnership?: AnalyticsParameterOwnership
+  /**
+   * Whether the server's own listing would declare `_mcp_instructions` for this
+   * tool. Called only when no listing on this instance answered and the handle
+   * could be mirrored, because answering may convert the whole output schema.
+   */
+  resolveOutputInstructions?: () => boolean
   inputSchema?: unknown
   /**
    * Event type to capture. Defaults to a tool call; the `get_more_tools` virtual
@@ -216,6 +222,7 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
     extra,
     execute,
     parameterOwnership,
+    resolveOutputInstructions,
     inputSchema,
     eventType,
     explicitContextIntent,
@@ -236,7 +243,8 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
     request.params?.name,
     parameterOwnership,
     isVirtualAnalyticsTool,
-    client
+    client,
+    resolveOutputInstructions
   )
   // Reading the argument and removing it are separate questions: deleting one the
   // application declared costs the customer their call, so the strip below still
@@ -450,7 +458,8 @@ function getActiveAnalyticsParameterOwnership(
   toolName: string | undefined,
   override: AnalyticsParameterOwnership | undefined,
   isVirtualAnalyticsTool: boolean,
-  client: RequestClient
+  client: RequestClient,
+  resolveOutputInstructions?: () => boolean
 ): ActiveAnalyticsParameterOwnership {
   const listed = toolName ? data.toolAnalyticsParameterOwnership.get(toolName) : undefined
   const ownership = override ?? listed
@@ -462,7 +471,7 @@ function getActiveAnalyticsParameterOwnership(
   return {
     strip: enabledArgumentOwnership(enabled, ownership, false),
     read: enabledArgumentOwnership(enabled, ownership, true),
-    // A listing served on this instance wins; otherwise only an override that
+    // A listing served on this instance wins; otherwise only a resolver that
     // reads the registry the way the MCP SDK advertises it (the high-level path)
     // may answer. With neither, fail closed — writing an undeclared key fails the
     // customer's entire tool result under `additionalProperties: false` (ADR-0004).
@@ -470,7 +479,7 @@ function getActiveAnalyticsParameterOwnership(
     outputInstructions:
       enabled.conversationId &&
       !client.row?.handleFree &&
-      (listed ? listed.outputInstructions : override?.outputInstructions) === true,
+      (listed ? listed.outputInstructions === true : resolveOutputInstructions?.() === true),
   }
 }
 

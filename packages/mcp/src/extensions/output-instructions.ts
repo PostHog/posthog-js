@@ -95,6 +95,12 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
     return false
   }
 
+  // A nested `$ref` can point back at the root we extend, so a constraint that
+  // held before the declaration (say `not: { $ref: '#' }`) could fail after it.
+  if (containsRef(schema)) {
+    return false
+  }
+
   // `properties` must be a plain object if it is present at all. A tool that
   // advertises something else is malformed, and harmlessly so until we try to
   // declare into it — assigning a key to a boolean throws, and that throw
@@ -108,6 +114,16 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
     return false
   }
   return !properties || !Object.prototype.hasOwnProperty.call(properties, MCP_INSTRUCTIONS_KEY)
+}
+
+function containsRef(value: unknown, depth = 0): boolean {
+  if (!value || typeof value !== 'object' || depth > 64) {
+    return depth > 64
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => containsRef(item, depth + 1))
+  }
+  return Object.entries(value).some(([key, child]) => key === '$ref' || containsRef(child, depth + 1))
 }
 
 /**

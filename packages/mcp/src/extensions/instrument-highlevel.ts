@@ -311,11 +311,9 @@ async function handleToolCallRequest(
     request,
     extra,
     execute: (downstreamRequest) => originalCallToolHandler(downstreamRequest as MCPRequest, extra),
-    parameterOwnership: registeredTool
-      ? {
-          ...getAnalyticsParameterOwnership(registeredTool.inputSchema),
-          outputInstructions: canDeclareRegisteredOutputInstructions(registeredTool),
-        }
+    parameterOwnership: registeredTool ? getAnalyticsParameterOwnership(registeredTool.inputSchema) : undefined,
+    resolveOutputInstructions: registeredTool
+      ? () => canDeclareRegisteredOutputInstructions(registeredTool)
       : undefined,
     inputSchema: registeredTool?.inputSchema,
     isUnknownTool: !!toolName && !registeredTool && registryDispatches(),

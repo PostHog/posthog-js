@@ -3,6 +3,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolResultSchema, ListToolsResultSchema } from '@modelcontextprotocol/sdk/types.js'
 import { McpServer as V2McpServer } from '@modelcontextprotocol/server'
+import { vi } from 'vitest'
 import { z } from 'zod'
 import { z as z4 } from 'zod4'
 import { instrument } from '../index'
@@ -72,6 +73,15 @@ describe('_mcp_instructions output schema declaration', () => {
     it('rejects a missing schema — there is nothing to mirror into', () => {
       expect(canDeclareOutputInstructions(undefined)).toBe(false)
       expect(canDeclareOutputInstructions(null)).toBe(false)
+    })
+
+    it('rejects a schema with a $ref that could point back at the root', () => {
+      const recursive = {
+        type: 'object',
+        properties: { payload: { not: { $ref: '#' } } },
+        additionalProperties: false,
+      }
+      expect(canDeclareOutputInstructions(recursive)).toBe(false)
     })
 
     it('rejects an open schema, which already accepts any value under the key', () => {
@@ -584,6 +594,19 @@ describe('per-request high-level instances', () => {
   ] as const)('writes nothing into an open %s schema on a fresh instance', async (_, major, schema) => {
     const result = await dispatch(build(major, schema()), 'tools/call', { name: 'report', arguments: {} })
     expect(result.structuredContent).toEqual({ ok: true })
+  })
+
+  it('never converts the output schema when conversation ids are off', async () => {
+    const outputSchema = z4.object({ ok: z4.boolean() })
+    const convert = vi.spyOn(outputSchema['~standard'].jsonSchema, 'output')
+    const server = new McpServer({ name: 'off', version: '1.0.0' })
+    server.registerTool('report', { inputSchema: {}, outputSchema } as any, async () => ({
+      content: [],
+      structuredContent: { ok: true },
+    }))
+    instrument(server, fakePostHog(), { enableConversationId: false })
+    await dispatch(server as unknown as HighLevel, 'tools/call', { name: 'report', arguments: {} })
+    expect(convert).not.toHaveBeenCalled()
   })
 
   it('writes nothing for ChatGPT, whose listing never declared the key', async () => {
