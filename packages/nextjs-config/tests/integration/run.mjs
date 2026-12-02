@@ -40,7 +40,7 @@ console.log(`Next.js integration artifacts: ${artifacts}\nWorkspace: ${workspace
 function cleanEnv(extra = {}) {
   const env = { ...process.env }
   for (const key of Object.keys(env)) {
-    if (/^(POSTHOG_|NEXT_PUBLIC_|NEXT_PRIVATE_|WEBPACK$|TURBOPACK$|FIXTURE_)/.test(key)) delete env[key]
+    if (/^(POSTHOG_|HOG_|NEXT_PUBLIC_|NEXT_PRIVATE_|WEBPACK$|TURBOPACK$|FIXTURE_)/.test(key)) delete env[key]
   }
   return { ...env, NEXT_TELEMETRY_DISABLED: '1', ...extra }
 }

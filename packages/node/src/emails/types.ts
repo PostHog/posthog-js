@@ -90,6 +90,19 @@ interface CodeEmailFields {
    */
   tracking?: boolean | EmailTracking
   /**
+   * The key of one of the project's message categories, such as `'newsletter'`, for the email
+   * your code rendered. A marketing category skips recipients who opted out of it or of all
+   * marketing email, fills `{{ unsubscribe_url }}` with the recipient's preferences link, and
+   * adds List-Unsubscribe headers. A marketing email can't have `cc` or `bcc`.
+   *
+   * PostHog refuses the send with `category_not_found` when the project has no category with this
+   * key, `marketing_copies_unsupported` when a marketing email has `cc` or `bcc`, and
+   * `sandbox_fields_unsupported` when a marketing email would go out from PostHog's test sender
+   * because the project has no verified sending domain. A marketing email with `attachments` is
+   * refused with `workflow_can_wait` (verified sender) or `sandbox_fields_unsupported` (test sender).
+   */
+  category?: string
+  /**
    * Email headers that PostHog puts on the email itself, not on the request, such as
    * `{ 'X-Entity-Ref-ID': 'order-1234' }`. The client leaves an empty object out and sends the
    * rest as given. PostHog checks the names and values:
@@ -105,7 +118,7 @@ interface CodeEmailFields {
    * PostHog refuses a header it doesn't take with code `invalid_header`, and the client refuses a
    * value that isn't an object with the same code. A send with `templateId` doesn't take headers,
    * and the PostHog test sender refuses them with `sandbox_fields_unsupported`. A PostHog that
-   * doesn't take headers yet refuses them with `field_not_accepted`. Needs posthog-node 6.3.0 or
+   * doesn't take headers yet refuses them with `field_not_accepted`. Needs posthog-node 6.4.0 or
    * later.
    */
   headers?: Record<string, string>
@@ -122,7 +135,7 @@ interface CodeEmailFields {
    * PostHog refuses a tag it doesn't take with code `invalid_tag`, and the client refuses a value
    * that isn't an object with the same code. A send with `templateId` doesn't take tags, and the
    * PostHog test sender refuses them with `sandbox_fields_unsupported`. A PostHog that doesn't take
-   * tags yet refuses them with `field_not_accepted`. Needs posthog-node 6.3.0 or later.
+   * tags yet refuses them with `field_not_accepted`. Needs posthog-node 6.4.0 or later.
    */
   tags?: Record<string, string>
 }
@@ -313,13 +326,14 @@ export interface EmailPreferences {
 export type SetEmailPreferencesResponse = { data: EmailPreferences; error: null } | { data: null; error: EmailError }
 
 /**
- * The `posthog.emails` API: sends transactional email from PostHog email templates or from
- * content your code rendered, reads the status of each email it sent, and sets a recipient's
- * topic preferences.
+ * The `posthog.emails` API: sends transactional email from PostHog email templates, or
+ * transactional and marketing email from content your code rendered, reads the status of each
+ * email it sent, and sets a recipient's topic preferences.
  */
 export interface Emails {
   /**
-   * Queue one email, from a transactional email template or from content your code rendered.
+   * Queue one email: a transactional email from a PostHog email template, or a transactional or
+   * marketing email from content your code rendered.
    *
    * Resolves to `{ data, error }` and does not reject. `data` means PostHog queued the email,
    * not that it was delivered. `error` is an `EmailError`: branch on its `code`.

@@ -14,8 +14,8 @@ test('uploads client chunks after Vite 8 Oxc output minification', async (t) => 
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-rollup-plugin-vite-'))
     t.after(() => fs.rm(root, { recursive: true, force: true }))
 
-    const capturePath = path.join(root, 'posthog-cli-call.json')
-    const cliPath = path.join(root, 'posthog-cli.mjs')
+    const capturePath = path.join(root, 'hog-call.json')
+    const cliPath = path.join(root, 'hog.mjs')
     await fs.writeFile(
         cliPath,
         `#!/usr/bin/env node
@@ -24,7 +24,7 @@ let stdin = ''
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (chunk) => { stdin += chunk })
 process.stdin.on('end', () => {
-    fs.writeFileSync(process.env.POSTHOG_CLI_CAPTURE_PATH, JSON.stringify({ args: process.argv.slice(2), stdin }))
+    fs.writeFileSync(process.env.HOG_CAPTURE_PATH, JSON.stringify({ args: process.argv.slice(2), stdin }))
 })
 `
     )
@@ -32,13 +32,13 @@ process.stdin.on('end', () => {
     await fs.writeFile(path.join(root, 'index.html'), '<script type="module" src="/src.ts"></script>')
     await fs.writeFile(path.join(root, 'src.ts'), 'console.log("app")')
 
-    const previousCapturePath = process.env.POSTHOG_CLI_CAPTURE_PATH
-    process.env.POSTHOG_CLI_CAPTURE_PATH = capturePath
+    const previousCapturePath = process.env.HOG_CAPTURE_PATH
+    process.env.HOG_CAPTURE_PATH = capturePath
     t.after(() => {
         if (previousCapturePath === undefined) {
-            delete process.env.POSTHOG_CLI_CAPTURE_PATH
+            delete process.env.HOG_CAPTURE_PATH
         } else {
-            process.env.POSTHOG_CLI_CAPTURE_PATH = previousCapturePath
+            process.env.HOG_CAPTURE_PATH = previousCapturePath
         }
     })
 
@@ -58,7 +58,7 @@ process.stdin.on('end', () => {
     })
 
     const cliCall = JSON.parse(await fs.readFile(capturePath, 'utf8'))
-    assert.deepEqual(cliCall.args.slice(0, 3), ['sourcemap', 'upload', '--stdin'])
+    assert.deepEqual(cliCall.args.slice(0, 3), ['error-tracking', 'upload', '-'])
 
     const uploadedChunks = cliCall.stdin.trim().split('\n')
     assert.equal(uploadedChunks.length, 1)
@@ -73,13 +73,13 @@ process.stdin.on('end', () => {
     )
 })
 
-test('keeps the release snippet exactly as posthog-cli matches it through Vite 8 Oxc minification', async (t) => {
+test('keeps the release snippet exactly as hog matches it through Vite 8 Oxc minification', async (t) => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-rollup-plugin-vite-'))
     t.after(() => fs.rm(root, { recursive: true, force: true }))
 
-    // Answers `release resolve` with the release the build is for; nothing is uploaded, since
+    // Answers `error-tracking release` with the release the build is for; nothing is uploaded, since
     // write: false skips writeBundle.
-    const cliPath = path.join(root, 'posthog-cli.mjs')
+    const cliPath = path.join(root, 'hog.mjs')
     await fs.writeFile(
         cliPath,
         `#!/usr/bin/env node\nprocess.stdout.write(process.env.POSTHOG_TEST_RELEASE_ID + '\\n')\n`
@@ -157,7 +157,7 @@ test('keeps a "use client" directive first, ahead of the snippet', async (t) => 
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-rollup-plugin-vite-'))
     t.after(() => fs.rm(root, { recursive: true, force: true }))
 
-    const cliPath = path.join(root, 'posthog-cli.mjs')
+    const cliPath = path.join(root, 'hog.mjs')
     await fs.writeFile(cliPath, `#!/usr/bin/env node\nprocess.stdout.write('release-a\\n')\n`)
     await fs.chmod(cliPath, 0o755)
     await fs.writeFile(
@@ -215,7 +215,7 @@ test('lets generateBundle hooks that run after the swap read the final snippet, 
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-rollup-plugin-vite-'))
     t.after(() => fs.rm(root, { recursive: true, force: true }))
 
-    const cliPath = path.join(root, 'posthog-cli.mjs')
+    const cliPath = path.join(root, 'hog.mjs')
     await fs.writeFile(cliPath, `#!/usr/bin/env node\nprocess.stdout.write('release-a\\n')\n`)
     await fs.chmod(cliPath, 0o755)
     await fs.writeFile(path.join(root, 'index.html'), '<script type="module" src="/src.ts"></script>')

@@ -1,5 +1,19 @@
 # posthog-react-native
 
+## 4.90.1
+
+### Patch Changes
+
+- [#5962](https://github.com/PostHog/posthog-js/pull/5962) [`138b3b5`](https://github.com/PostHog/posthog-js/commit/138b3b5fcc2ed7281ee197c546f62ec73ba49af6) Thanks [@ioannisj](https://github.com/ioannisj)! - Document that, with `@posthog/react-native-plugin` 3.0, the project's mobile masking setting can turn `maskAllTextInputs` and `maskAllImages` on but never off
+  (2026-12-02)
+
+## 4.90.0
+
+### Minor Changes
+
+- [#5961](https://github.com/PostHog/posthog-js/pull/5961) [`c33987d`](https://github.com/PostHog/posthog-js/commit/c33987d9a3b93ebddf3e880ead90d8b1700c8c23) Thanks [@rafaeelaudibert](https://github.com/rafaeelaudibert)! - The iOS and Android Hermes source map uploads use hog, PostHog's new CLI, when it is installed, and keep using posthog-cli otherwise, with a warning that posthog-cli is deprecated. With hog, the build warns about each posthog-cli variable it still reads, and suggests the job's OIDC token when a CI that supports it uploads with a personal API key. Expo's config plugin now injects Android Gradle plugin 1.9.0, so native symbol uploads on Android use hog too.
+  (2026-12-02)
+
 ## 4.89.0
 
 ### Minor Changes

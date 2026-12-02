@@ -908,8 +908,9 @@ await client.aliasImmediate({
 Capture an AI event on the dedicated AI capture endpoint.
 
 Beta: the signature is stable; operational limits (per-event size cap,
-batching, endpoint) may change without notice. Delivery is async, and no
-redaction or truncation is applied to the payload.
+batching, endpoint) may change without notice. Delivery is async. The
+payload is sent as given, except that an event whose properties exceed the
+per-event size cap is sent without its content properties.
 
 #### Parameters
 
@@ -1243,7 +1244,8 @@ client.debug(false)
 
 > **get** **emails**(): `Emails`
 
-Send transactional email from PostHog templates or inline code, read send status, and update topic preferences.
+Send transactional email from PostHog templates, or transactional and marketing email from inline code, read send
+status, and update topic preferences.
 
 - **Credentials and scopes.** Needs `secretKey` (`phs_...`). `send` needs `transactional_email:write`, `get` needs `transactional_email:read` or `transactional_email:write`, `setPreferences` needs `messaging_preference:write`, and `hog_flow:write` keys cover all three. Set `enableLocalEvaluation: false` when the key is only for email.
 - **Routing and retries.** Requests go to `appHost`, or the PostHog Cloud app host for `host`. Configure `emailRequestTimeoutMs` and `emailRequestMaxRetries` per client.
@@ -1374,12 +1376,14 @@ globally inactive flags, so the result depends on which evaluation path is avail
 | ------ | ------ | ------ |
 | `key` | `string` | The feature flag key |
 | `distinctId` | `string` | The user's distinct ID |
-| `options?` | \{ `disableGeoip?`: `boolean`; `groupProperties?`: `Record`\<`string`, `Properties`\>; `groups?`: `Record`\<`string`, `string`\>; `onlyEvaluateLocally?`: `boolean`; `personProperties?`: `Properties`; `sendFeatureFlagEvents?`: `boolean`; \} | Optional configuration for flag evaluation |
+| `options?` | \{ `disableGeoip?`: `boolean`; `groupProperties?`: `Record`\<`string`, `Properties`\>; `groupPropertyKeysKnownAbsent?`: `Record`\<`string`, `string`[]\>; `groups?`: `Record`\<`string`, `string`\>; `onlyEvaluateLocally?`: `boolean`; `personProperties?`: `Properties`; `personPropertyKeysKnownAbsent?`: `string`[]; `sendFeatureFlagEvents?`: `boolean`; \} | Optional configuration for flag evaluation |
 | `options.disableGeoip?` | `boolean` | - |
 | `options.groupProperties?` | `Record`\<`string`, `Properties`\> | - |
+| `options.groupPropertyKeysKnownAbsent?` | `Record`\<`string`, `string`[]\> | - |
 | `options.groups?` | `Record`\<`string`, `string`\> | - |
 | `options.onlyEvaluateLocally?` | `boolean` | - |
 | `options.personProperties?` | `Properties` | - |
+| `options.personPropertyKeysKnownAbsent?` | `string`[] | - |
 | `options.sendFeatureFlagEvents?` | `boolean` | - |
 
 #### Returns
@@ -1440,12 +1444,14 @@ Get the payload for a feature flag.
 | `key` | `string` | The feature flag key |
 | `distinctId` | `string` | The user's distinct ID |
 | `matchValue?` | `FeatureFlagValue` | Optional match value to get payload for |
-| `options?` | \{ `disableGeoip?`: `boolean`; `groupProperties?`: `Record`\<`string`, `Properties`\>; `groups?`: `Record`\<`string`, `string`\>; `onlyEvaluateLocally?`: `boolean`; `personProperties?`: `Properties`; `sendFeatureFlagEvents?`: `boolean`; \} | Optional configuration for flag evaluation |
+| `options?` | \{ `disableGeoip?`: `boolean`; `groupProperties?`: `Record`\<`string`, `Properties`\>; `groupPropertyKeysKnownAbsent?`: `Record`\<`string`, `string`[]\>; `groups?`: `Record`\<`string`, `string`\>; `onlyEvaluateLocally?`: `boolean`; `personProperties?`: `Properties`; `personPropertyKeysKnownAbsent?`: `string`[]; `sendFeatureFlagEvents?`: `boolean`; \} | Optional configuration for flag evaluation |
 | `options.disableGeoip?` | `boolean` | - |
 | `options.groupProperties?` | `Record`\<`string`, `Properties`\> | - |
+| `options.groupPropertyKeysKnownAbsent?` | `Record`\<`string`, `string`[]\> | - |
 | `options.groups?` | `Record`\<`string`, `string`\> | - |
 | `options.onlyEvaluateLocally?` | `boolean` | - |
 | `options.personProperties?` | `Properties` | - |
+| `options.personPropertyKeysKnownAbsent?` | `string`[] | - |
 | `options.sendFeatureFlagEvents?` | `boolean` | **Deprecated** THIS OPTION HAS NO EFFECT, kept here for backwards compatibility reasons. |
 
 #### Returns
@@ -2060,12 +2066,14 @@ Check if a feature flag is enabled for a specific user.
 | ------ | ------ | ------ |
 | `key` | `string` | The feature flag key |
 | `distinctId` | `string` | The user's distinct ID |
-| `options?` | \{ `disableGeoip?`: `boolean`; `groupProperties?`: `Record`\<`string`, `Properties`\>; `groups?`: `Record`\<`string`, `string`\>; `onlyEvaluateLocally?`: `boolean`; `personProperties?`: `Properties`; `sendFeatureFlagEvents?`: `boolean`; \} | Optional configuration for flag evaluation |
+| `options?` | \{ `disableGeoip?`: `boolean`; `groupProperties?`: `Record`\<`string`, `Properties`\>; `groupPropertyKeysKnownAbsent?`: `Record`\<`string`, `string`[]\>; `groups?`: `Record`\<`string`, `string`\>; `onlyEvaluateLocally?`: `boolean`; `personProperties?`: `Properties`; `personPropertyKeysKnownAbsent?`: `string`[]; `sendFeatureFlagEvents?`: `boolean`; \} | Optional configuration for flag evaluation |
 | `options.disableGeoip?` | `boolean` | - |
 | `options.groupProperties?` | `Record`\<`string`, `Properties`\> | - |
+| `options.groupPropertyKeysKnownAbsent?` | `Record`\<`string`, `string`[]\> | - |
 | `options.groups?` | `Record`\<`string`, `string`\> | - |
 | `options.onlyEvaluateLocally?` | `boolean` | - |
 | `options.personProperties?` | `Properties` | - |
+| `options.personPropertyKeysKnownAbsent?` | `string`[] | - |
 | `options.sendFeatureFlagEvents?` | `boolean` | - |
 
 #### Returns
@@ -3160,9 +3168,11 @@ Sync with plugin-server/src/types.ts
 | ------ | ------ | ------ |
 | <a id="disablegeoip"></a> `disableGeoip?` | `boolean` | Overrides the client's `disableGeoip` setting for this evaluation call. |
 | <a id="groupproperties"></a> `groupProperties?` | `Record`\<`string`, `Properties`\> | Group properties keyed by group type for evaluating group-targeted flags. |
+| <a id="grouppropertykeysknownabsent"></a> `groupPropertyKeysKnownAbsent?` | `Record`\<`string`, `string`[]\> | Group property keys you know each group doesn't have, by group type name. A key applies only to its own group type. Otherwise follows `personPropertyKeysKnownAbsent`, with the 1000-key limit applying to each group type's list. |
 | <a id="groups"></a> `groups?` | `Record`\<`string`, `string`\> | Group types and keys to evaluate group-targeted flags against (for example `{ company: 'acme' }`). |
 | <a id="onlyevaluatelocally"></a> `onlyEvaluateLocally?` | `boolean` | Skip remote fallback and omit flags that local definitions cannot resolve. |
 | <a id="personproperties"></a> `personProperties?` | `Properties` | Person properties used instead of stored server properties. Include `$geoip_*` keys (such as `$geoip_country_code` and `$geoip_subdivision_1_code`) to evaluate GeoIP flags using the client's location. |
+| <a id="personpropertykeysknownabsent"></a> `personPropertyKeysKnownAbsent?` | `string`[] | Person property keys you know this person doesn't have. Local evaluation treats a listed key as absent even when `personProperties` has a value for it, so `is_not_set` and the negated operators match and every other supported operator doesn't, without a `/flags` request. A filter with an operator the SDK can't evaluate locally, or with an operator that needs a value but has none, still falls back to `/flags`. The list is sent to `/flags` when evaluation falls back to it. At most 1000 keys, counting duplicates; a longer list throws an error and no flags are evaluated. |
 
 ### `BasicSurveyQuestion`
 
@@ -3360,6 +3370,7 @@ Options accepted by `posthog.metrics.count/gauge/histogram`.
 | <a id="property-attachments"></a> `attachments?` | `EmailAttachment`[] | Files sent with the email: at most 10, and at most 40 MB for the whole email after Base64 encoding, about 29 MB of files. The SDK checks both before any request. It uploads each file PostHog doesn't have yet, then sends the email. When an upload fails, it sends nothing. Needs posthog-node 5.72.0 or later. |
 | <a id="property-bcc"></a> `bcc?` | `string` \| `string`[] | Bare addresses that get a copy the other recipients never see. Needs posthog-node 5.72.0 or later. |
 | <a id="property-captureengagement"></a> ~~`captureEngagement?`~~ | `boolean` | Whether PostHog captures the email's engagement events (sent, delivered, opened, clicked, bounced) as events of the recipient. Defaults to `true`. A project whose admin turned engagement capture off captures nothing, whatever the send asks. A template made in PostHog follows the project's setting. **Deprecated** Use `tracking: { engagement: false }`. It keeps working, but PostHog refuses a send that sets both `captureEngagement` and `tracking`. |
+| <a id="property-category"></a> `category?` | `string` | The key of one of the project's message categories, such as `'newsletter'`, for the email your code rendered. A marketing category skips recipients who opted out of it or of all marketing email, fills `{{ unsubscribe_url }}` with the recipient's preferences link, and adds List-Unsubscribe headers. A marketing email can't have `cc` or `bcc`. PostHog refuses the send with `category_not_found` when the project has no category with this key, `marketing_copies_unsupported` when a marketing email has `cc` or `bcc`, and `sandbox_fields_unsupported` when a marketing email would go out from PostHog's test sender because the project has no verified sending domain. A marketing email with `attachments` is refused with `workflow_can_wait` (verified sender) or `sandbox_fields_unsupported` (test sender). |
 | <a id="property-cc"></a> `cc?` | `string` \| `string`[] | Bare addresses, such as `'finance@example.com'`, that get a copy. Needs posthog-node 5.72.0 or later. |
 | <a id="property-from"></a> `from?` | `string` | A verified sender, such as `'Acme <security@example.com>'`. Without it, the project's default sender. |
 | <a id="property-headers"></a> `headers?` | `Record`\<`string`, `string`\> | Email headers that PostHog puts on the email itself, not on the request, such as `{ 'X-Entity-Ref-ID': 'order-1234' }`. The client leaves an empty object out and sends the rest as given. PostHog checks the names and values: - At most 8 headers. Allowed names are `In-Reply-To`, `References`, `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, and any name that starts with `X-`, except `X-PostHog-` and `X-SES-`. - Each value is at most 870 ASCII characters, without line breaks. Only an `X-` header takes non-ASCII text, up to 200 UTF-8 bytes. - A header that PostHog sets itself, such as `List-Unsubscribe` on marketing email, keeps PostHog's value. PostHog refuses a header it doesn't take with code `invalid_header`, and the client refuses a value that isn't an object with the same code. A send with `templateId` doesn't take headers, and the PostHog test sender refuses them with `sandbox_fields_unsupported`. A PostHog that doesn't take headers yet refuses them with `field_not_accepted`. Needs posthog-node 6.3.0 or later. |
@@ -3532,9 +3543,9 @@ Renders a React element to HTML. Typed as `any` because `@react-email/render` ta
 
 ### `Emails`
 
-The `posthog.emails` API: sends transactional email from PostHog email templates or from
-content your code rendered, reads the status of each email it sent, and sets a recipient's
-topic preferences.
+The `posthog.emails` API: sends transactional email from PostHog email templates, or
+transactional and marketing email from content your code rendered, reads the status of each
+email it sent, and sets a recipient's topic preferences.
 
 #### Methods
 
@@ -3566,7 +3577,8 @@ are retried.
 
 > **send**(`options`): `Promise`\<`SendEmailResponse`\>
 
-Queue one email, from a transactional email template or from content your code rendered.
+Queue one email: a transactional email from a PostHog email template, or a transactional or
+marketing email from content your code rendered.
 
 Resolves to `{ data, error }` and does not reject. `data` means PostHog queued the email,
 not that it was delivered. `error` is an `EmailError`: branch on its `code`.
@@ -4232,7 +4244,7 @@ Queue a custom event in memory to send asynchronously.
 
 Capture an AI event on the dedicated AI capture endpoint (`/i/v1/ai/events`).
 
-Beta: the signature is stable, while operational limits (per-event size cap, batching, endpoint) may change without notice. Delivery is async with no redaction or truncation.
+Beta: the signature is stable, while operational limits (per-event size cap, batching, endpoint) may change without notice. Delivery is async. The payload is sent as given, except that an event whose properties exceed the per-event size cap is sent without its content properties.
 
 ###### Parameters
 
@@ -4501,11 +4513,13 @@ Get the current context data.
 | ------ | ------ | ------ |
 | `key` | `string` | the unique key of your feature flag |
 | `distinctId` | `string` | the current unique id |
-| `options?` | \{ `groupProperties?`: `Record`\<`string`, `Properties`\>; `groups?`: `Record`\<`string`, `string`\>; `onlyEvaluateLocally?`: `boolean`; `personProperties?`: `Properties`; `sendFeatureFlagEvents?`: `boolean`; \} | - |
+| `options?` | \{ `groupProperties?`: `Record`\<`string`, `Properties`\>; `groupPropertyKeysKnownAbsent?`: `Record`\<`string`, `string`[]\>; `groups?`: `Record`\<`string`, `string`\>; `onlyEvaluateLocally?`: `boolean`; `personProperties?`: `Properties`; `personPropertyKeysKnownAbsent?`: `string`[]; `sendFeatureFlagEvents?`: `boolean`; \} | - |
 | `options.groupProperties?` | `Record`\<`string`, `Properties`\> | - |
+| `options.groupPropertyKeysKnownAbsent?` | `Record`\<`string`, `string`[]\> | - |
 | `options.groups?` | `Record`\<`string`, `string`\> | - |
 | `options.onlyEvaluateLocally?` | `boolean` | - |
 | `options.personProperties?` | `Properties` | - |
+| `options.personPropertyKeysKnownAbsent?` | `string`[] | - |
 | `options.sendFeatureFlagEvents?` | `boolean` | - |
 
 ###### Returns
@@ -4537,8 +4551,10 @@ Use IPostHog.evaluateFlags and call `flags.getFlag(key)` on the
 | `key` | `string` | the unique key of your feature flag |
 | `distinctId` | `string` | the current unique id |
 | `matchValue?` | `FeatureFlagValue` | The flag value previously obtained from calling `getFeatureFlag()`. Can be a string or boolean. To avoid extra network calls, pass this parameter when you can. |
-| `options?` | \{ `onlyEvaluateLocally?`: `boolean`; \} | - |
+| `options?` | \{ `groupPropertyKeysKnownAbsent?`: `Record`\<`string`, `string`[]\>; `onlyEvaluateLocally?`: `boolean`; `personPropertyKeysKnownAbsent?`: `string`[]; \} | - |
+| `options.groupPropertyKeysKnownAbsent?` | `Record`\<`string`, `string`[]\> | - |
 | `options.onlyEvaluateLocally?` | `boolean` | - |
+| `options.personPropertyKeysKnownAbsent?` | `string`[] | - |
 
 ###### Returns
 
@@ -4698,11 +4714,13 @@ Send an `$identify` event immediately and wait for the HTTP send attempt to sett
 | ------ | ------ | ------ |
 | `key` | `string` | the unique key of your feature flag |
 | `distinctId` | `string` | the current unique id |
-| `options?` | \{ `groupProperties?`: `Record`\<`string`, `Properties`\>; `groups?`: `Record`\<`string`, `string`\>; `onlyEvaluateLocally?`: `boolean`; `personProperties?`: `Properties`; `sendFeatureFlagEvents?`: `boolean`; \} | - |
+| `options?` | \{ `groupProperties?`: `Record`\<`string`, `Properties`\>; `groupPropertyKeysKnownAbsent?`: `Record`\<`string`, `string`[]\>; `groups?`: `Record`\<`string`, `string`\>; `onlyEvaluateLocally?`: `boolean`; `personProperties?`: `Properties`; `personPropertyKeysKnownAbsent?`: `string`[]; `sendFeatureFlagEvents?`: `boolean`; \} | - |
 | `options.groupProperties?` | `Record`\<`string`, `Properties`\> | - |
+| `options.groupPropertyKeysKnownAbsent?` | `Record`\<`string`, `string`[]\> | - |
 | `options.groups?` | `Record`\<`string`, `string`\> | - |
 | `options.onlyEvaluateLocally?` | `boolean` | - |
 | `options.personProperties?` | `Properties` | - |
+| `options.personPropertyKeysKnownAbsent?` | `string`[] | - |
 | `options.sendFeatureFlagEvents?` | `boolean` | - |
 
 ###### Returns
@@ -5706,8 +5724,10 @@ The queued email. A result means PostHog queued the email, not that it was deliv
 | ------ | ------ | ------ |
 | <a id="flagkeys"></a> `flagKeys?` | `string`[] | Restrict evaluation to these flag keys. |
 | <a id="groupproperties-1"></a> `groupProperties?` | `Record`\<`string`, `Properties`\> | Group properties keyed by group type for evaluating group-targeted flags. |
+| <a id="grouppropertykeysknownabsent-1"></a> `groupPropertyKeysKnownAbsent?` | `Record`\<`string`, `string`[]\> | Group property keys you know each group doesn't have, by group type name. A key applies only to its own group type. Otherwise follows `personPropertyKeysKnownAbsent`, with the 1000-key limit applying to each group type's list. |
 | <a id="onlyevaluatelocally-1"></a> `onlyEvaluateLocally?` | `boolean` | Skip remote `/flags` fallback and evaluate only against locally loaded flag definitions. |
 | <a id="personproperties-1"></a> `personProperties?` | `Properties` | Person properties used during flag evaluation instead of stored server properties. |
+| <a id="personpropertykeysknownabsent-1"></a> `personPropertyKeysKnownAbsent?` | `string`[] | Person property keys you know this person doesn't have. Local evaluation treats a listed key as absent even when `personProperties` has a value for it, so `is_not_set` and the negated operators match and every other supported operator doesn't, without a `/flags` request. A filter with an operator the SDK can't evaluate locally, or with an operator that needs a value but has none, still falls back to `/flags`. The list is sent to `/flags` when evaluation falls back to it. At most 1000 keys, counting duplicates; with a longer list no flags are evaluated and the event is sent without flag properties. |
 
 ### `SendTemplateEmailOptions`
 
