@@ -157,6 +157,30 @@ describe('PostHog RN session replay trigger group flags as called', () => {
     expect(callsFor('replay-flag')[1].$feature_flag_response).toBe(false)
   })
 
+  it('lets its own report match a group event leg on $feature_flag_called', async () => {
+    currentSessionRecording = v2Config([
+      {
+        id: 'g1',
+        name: 'g1',
+        sampleRate: 1,
+        conditions: {
+          matchType: 'all',
+          events: [{ name: '$feature_flag_called' }],
+          flag: { flag: 'replay-flag', variant: null },
+        },
+      },
+    ])
+    currentFlags = { 'replay-flag': true }
+    await start()
+
+    await waitForExpect(2000, () =>
+      expect((posthog as any).sessionProps.$sdk_debug_replay_matched_recording_trigger_groups).toEqual([
+        { id: 'g1', name: 'g1', matched: true, sampled: true },
+      ])
+    )
+    expect(callsFor('replay-flag')).toHaveLength(1)
+  })
+
   it('sends nothing for a group flag with no value', async () => {
     currentSessionRecording = v2Config([flagGroup('g1', { flag: 'replay-flag', variant: null })])
     currentFlags = { other: true }
