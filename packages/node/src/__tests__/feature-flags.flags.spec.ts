@@ -1530,6 +1530,37 @@ describe('minimal $feature_flag_called events', () => {
       await posthog.shutdown()
     })
 
+    it.each([
+      ['outside cookieless mode', {}],
+      ['with cookieless_mode registered as an option', { cookieless_mode: true }],
+    ])('keeps the ingestion inputs that a context sets %s', async (_, options) => {
+      mockedFetch.mockImplementation(
+        apiImplementationV4(remoteFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false }))
+      )
+      const { posthog, captured } = createClient()
+      await posthog.registerOptions(options)
+      const ingestionInputs = {
+        $ip: '203.0.113.7',
+        $raw_user_agent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)',
+        $host: 'app.example.com',
+        $timezone: 'Europe/Berlin',
+        $cookieless_extra: 'tenant-42',
+      }
+
+      await posthog.withContext({ properties: ingestionInputs }, () =>
+        posthog.getFeatureFlagResult('test-flag', 'some-distinct-id')
+      )
+      await waitForPromises()
+
+      const message = findFlagCalledEvent(captured)
+      expect(message).toBeDefined()
+      expect(message.properties.$feature_flag_has_experiment).toBe(false)
+      expect(message.properties).not.toHaveProperty('$feature/test-flag')
+      expect(message.properties).toMatchObject(ingestionInputs)
+
+      await posthog.shutdown()
+    })
+
     it('keeps every campaign attribution property on the remote-evaluation minimization path', async () => {
       mockedFetch.mockImplementation(
         apiImplementationV4(remoteFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false }))
