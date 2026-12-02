@@ -73,6 +73,12 @@ export function getNextSurveyStep(
     } else if (question.branching.type === SurveyQuestionBranchingType.ResponseBased) {
         // Single choice
         if (question.type === SurveyQuestionType.SingleChoice) {
+            if (question.optional && isNullish(response)) {
+                return nextQuestionIndex === survey.questions.length
+                    ? SurveyQuestionBranchingType.End
+                    : nextQuestionIndex
+            }
+
             // KLUDGE: for now, look up the choiceIndex based on the response
             // TODO: once QuestionTypes.MultipleChoiceQuestion is refactored, pass the selected choiceIndex into this method
             let selectedChoiceIndex = question.choices.indexOf(`${response}`)

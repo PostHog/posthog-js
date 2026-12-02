@@ -8,6 +8,7 @@ import {
   SurveyAppearance as CoreSurveyAppearance,
   SurveyPosition,
   SurveyQuestionDescriptionContentType,
+  isNullish,
 } from '@posthog/core'
 import { Platform } from 'react-native'
 
@@ -409,6 +410,10 @@ export function getNextSurveyStep(
   } else if (question.branching.type === SurveyQuestionBranchingType.ResponseBased) {
     // Single choice
     if (question.type === SurveyQuestionType.SingleChoice) {
+      if (question.optional && isNullish(response)) {
+        return nextQuestionIndex === survey.questions.length ? SurveyQuestionBranchingType.End : nextQuestionIndex
+      }
+
       // Look up the choiceIndex based on the response
       let selectedChoiceIndex = question.choices.indexOf(`${response}`)
 
