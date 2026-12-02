@@ -39,7 +39,7 @@ const storageNameFor = (prefix: string, projectToken: string): string => {
  */
 const LEGACY_TAKEN_BY_FIELD = 'taken_by'
 
-/** The token that took each 4.x entry in this runtime when writing its `taken_by` mark failed. */
+/** The token that took each 4.x entry in this runtime when writing its `taken_by` mark failed, until the entry is removed. */
 const unmarkedTakeovers = new Map<string, string>()
 
 // Takeovers run one at a time in the runtime, so a client that loads while another copies the 4.x entry finds it
@@ -212,10 +212,17 @@ export class PostHogRNStorage {
       }
       return thenMaybe(this._write(this._storageKey, legacyContent, 'copy'), (copied) => {
         // A failed copy keeps the 4.x entry, marked for this token, for its next launch.
-        if (copied) {
-          this._removeLegacy(name)
+        if (!copied) {
+          return legacyContent
         }
-        return legacyContent
+        // Without a mark, the entry stays this token's in the runtime until it's gone, so other stores' entries of the
+        // same name are taken over again after that.
+        return thenMaybe(this._removeLegacy(name), (removed) => {
+          if (removed && !markLanded) {
+            unmarkedTakeovers.delete(name)
+          }
+          return legacyContent
+        })
       })
     })
   }
@@ -251,18 +258,17 @@ export class PostHogRNStorage {
 
   // Storages without removeItem, such as a customStorage, get an empty value, which reads as missing. A failed
   // removal is tried again on the next launch.
-  private _removeLegacy(name: string): void {
-    const failed = (err: unknown): void => {
+  private _removeLegacy(name: string): boolean | Promise<boolean> {
+    const failed = (err: unknown): false => {
       console.warn('PostHog failed to remove the storage entry 4.x shared between tokens:', err)
+      return false
     }
     try {
       const result =
         typeof this.storage.removeItem === 'function' ? this.storage.removeItem(name) : this.storage.setItem(name, '')
-      if (isPromise(result)) {
-        void result.then(undefined, failed)
-      }
+      return isPromise(result) ? result.then(() => true, failed) : true
     } catch (err) {
-      failed(err)
+      return failed(err)
     }
   }
 

@@ -380,6 +380,30 @@ describe('4.x entry ownership across clients', () => {
     expect([a.getItem('queue'), b.getItem('queue')].filter(Boolean)).toEqual([['old-event']])
   })
 
+  it("gives another store's 4.x entry to its token once a token whose mark failed removed its own", async () => {
+    const otherEntries: Record<string, string> = {}
+    entries[LEGACY_EVENTS] = stored({ distinct_id: 'user-a' })
+    otherEntries[LEGACY_EVENTS] = stored({ distinct_id: 'user-b', opted_out: true })
+    const markFails = storageOver(entries)
+    const write = markFails.setItem
+    markFails.setItem = async (key, value) => {
+      if (key === LEGACY_EVENTS) {
+        throw new Error('write failed')
+      }
+      await write(key, value)
+    }
+
+    const a = storageModule.createEventsStorage(markFails, 'phc_a')
+    await a.preloadPromise
+    const b = storageModule.createEventsStorage(storageOver(otherEntries), 'phc_b')
+    await b.preloadPromise
+
+    expect(a.getItem('distinct_id')).toBe('user-a')
+    expect(entries[LEGACY_EVENTS]).toBeUndefined()
+    expect(b.getItem('distinct_id')).toBe('user-b')
+    expect(b.getItem('opted_out')).toBe(true)
+  })
+
   it('gives the 4.x entry to one token when the storage reads synchronously and writes asynchronously', async () => {
     entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user', queue: ['old-event'] })
     const mixed: PostHogCustomStorage = {
