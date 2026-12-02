@@ -1,7 +1,7 @@
 import { AppState, Linking } from 'react-native'
 import { PostHog } from '../src'
 import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
-import { waitForExpect } from './test-utils'
+import { setupReplayV1ConfigFetch, waitForExpect } from './test-utils'
 
 vi.mock('../src/optional/OptionalPlugin', () => ({
   OptionalReactNativePluginVersion: undefined,
@@ -27,6 +27,7 @@ describe('replay mask flags through native setup', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
+    setupReplayV1ConfigFetch()
   })
 
   afterEach(async () => {
