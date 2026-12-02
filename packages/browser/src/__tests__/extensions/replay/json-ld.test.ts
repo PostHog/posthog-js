@@ -58,15 +58,10 @@ describe('JSON-LD replay capture', () => {
             '@id': 'product-id',
             name: 'Camera: Pro',
             category: ['Books/Fiction', 'Visit https://example.com', '', 0, false, null, 'masked'],
-            offers: [{ '@type': 'Offer', availability: 'masked', price: 10 }],
+            offers: [{ '@type': 'Offer', availability: 'InStock', price: 10 }],
             '@graph': [{ '@type': 'Product' }],
         })
-        expect(maskUrl.mock.calls.map(([url]) => url)).toEqual([
-            '/drop',
-            '/keep',
-            'https://schema.org/InStock',
-            '/drop',
-        ])
+        expect(maskUrl.mock.calls.map(([url]) => url)).toEqual(['/drop', '/keep', '/drop'])
     })
 
     it.each(['throws', 'exceeds output limit'])('drops a script when URL masking %s', (failure) => {
@@ -214,6 +209,135 @@ describe('JSON-LD replay capture', () => {
             capture.stop()
         }
     )
+
+    it('drops free-text fields when maskTextFn is set while keeping structured fields', () => {
+        document.body.append(
+            jsonLdScript({
+                '@context': 'https://schema.org',
+                '@graph': [
+                    {
+                        '@type': 'BreadcrumbList',
+                        itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Account' }],
+                    },
+                    {
+                        '@type': 'WebApplication',
+                        name: 'Acme App',
+                        headline: 'Workspace for Jane',
+                        applicationCategory: 'BusinessApplication',
+                    },
+                    {
+                        '@type': 'FAQPage',
+                        headline: 'Private FAQ',
+                        mainEntity: [
+                            {
+                                '@type': 'Question',
+                                name: 'Secret?',
+                                acceptedAnswer: { '@type': 'Answer', text: 'Answer' },
+                            },
+                        ],
+                    },
+                ],
+            })
+        )
+        const emit = vi.fn(() => true)
+        const capture = startJsonLdCapture(document, MutationObserver, {
+            maskTextFn: () => '***',
+            emit,
+        })
+
+        capture.scan()
+
+        expect(emit).toHaveBeenCalledWith({
+            '@context': 'https://schema.org',
+            '@graph': [
+                {
+                    '@type': 'BreadcrumbList',
+                    itemListElement: [{ '@type': 'ListItem', position: 1 }],
+                },
+                {
+                    '@type': 'WebApplication',
+                    name: 'Acme App',
+                    applicationCategory: 'BusinessApplication',
+                },
+                {
+                    '@type': 'FAQPage',
+                },
+            ],
+        })
+        capture.stop()
+    })
+
+    it('keeps free-text fields when maskTextSelector does not match the script element', () => {
+        document.body.append(
+            jsonLdScript({
+                '@context': 'https://schema.org',
+                '@type': 'BreadcrumbList',
+                itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Catalog' }],
+            })
+        )
+        const emit = vi.fn(() => true)
+        const capture = startJsonLdCapture(document, MutationObserver, {
+            maskTextSelector: '.pii',
+            emit,
+        })
+
+        capture.scan()
+
+        expect(emit).toHaveBeenCalledWith({
+            '@context': 'https://schema.org',
+            '@type': 'BreadcrumbList',
+            itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Catalog' }],
+        })
+        capture.stop()
+    })
+
+    it('supports scalar MonetaryAmount values and PriceSpecification on JobPosting.baseSalary', () => {
+        const result = sanitizeJsonLd(
+            JSON.stringify([
+                {
+                    '@context': 'https://schema.org',
+                    '@type': 'JobPosting',
+                    baseSalary: {
+                        '@type': 'MonetaryAmount',
+                        currency: 'GBP',
+                        value: 95000,
+                    },
+                },
+                {
+                    '@context': 'https://schema.org',
+                    '@type': 'JobPosting',
+                    baseSalary: {
+                        '@type': 'PriceSpecification',
+                        priceCurrency: 'EUR',
+                        minPrice: 80000,
+                        maxPrice: 100000,
+                    },
+                },
+            ])
+        )
+
+        expect(result?.[0]).toEqual([
+            {
+                '@context': 'https://schema.org',
+                '@type': 'JobPosting',
+                baseSalary: {
+                    '@type': 'MonetaryAmount',
+                    currency: 'GBP',
+                    value: 95000,
+                },
+            },
+            {
+                '@context': 'https://schema.org',
+                '@type': 'JobPosting',
+                baseSalary: {
+                    '@type': 'PriceSpecification',
+                    priceCurrency: 'EUR',
+                    minPrice: 80000,
+                    maxPrice: 100000,
+                },
+            },
+        ])
+    })
 
     it('emits initial, added, and changed JSON-LD without duplicates', async () => {
         const emit = vi.fn(() => true)

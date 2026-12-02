@@ -1,7 +1,7 @@
 import { hasOwnProperty, isArray, isNull, isObject, isUndefined, isUrl } from '@posthog/core'
 
 type JsonLdScalar = string | number | boolean | null
-type JsonLdPropertyRule = true | readonly string[]
+type JsonLdPropertyRule = true | 0 | 1 | readonly string[] | readonly [readonly string[]]
 type JsonLdEntityRules = Record<string, JsonLdPropertyRule>
 type JsonLdRuleGroup = readonly [readonly string[], JsonLdEntityRules]
 type IsCapturedDomId = (id: string) => boolean
@@ -14,22 +14,44 @@ const SCHEMA_TERM_PATTERN = /^[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*$/
 const MAX_JSON_LD_TYPES = 20
 const MAX_JSON_LD_NODES = 2_048
 const SCHEMA_CONTEXT = 'https://schema.org'
+const ENUM_RULE = 0
+const FREE_TEXT_RULE = 1
 const ANY_ENTITY_TYPES: readonly string[] = []
+const AGGREGATE_RATING_TYPES = ['AggregateRating']
+const OFFER_TYPES = ['AggregateOffer', 'Offer']
+const QUANTITATIVE_VALUE_TYPES = ['QuantitativeValue']
+const FREE_TEXT_QUESTION_TYPES: readonly [readonly string[]] = [['Question']]
+const FREE_TEXT_ANSWER_TYPES: readonly [readonly string[]] = [['Answer']]
 const NO_CAPTURED_DOM_IDS: IsCapturedDomId = () => false
-const UNIVERSALLY_ALLOWED_PROPERTIES =
-    '@type @id actionStatus availability bestRating contentRating encodingFormat eventAttendanceMode eventStatus highPrice inLanguage isAccessibleForFree isFamilyFriendly itemCondition itemListOrder lowPrice maximumAttendeeCapacity nonprofitStatus numberOfItems offerCount position price priceCurrency priceValidUntil publicAccess ratingCount ratingValue reviewCount smokingAllowed worstRating'.split(
+const UNIVERSAL_ENUM_PROPERTIES =
+    'actionStatus availability eventAttendanceMode eventStatus itemCondition itemListOrder nonprofitStatus'.split(' ')
+const UNIVERSAL_SCALAR_PROPERTIES =
+    'bestRating contentRating encodingFormat highPrice inLanguage isAccessibleForFree isFamilyFriendly lowPrice maximumAttendeeCapacity numberOfItems offerCount position price priceCurrency priceValidUntil publicAccess ratingCount ratingValue reviewCount smokingAllowed worstRating'.split(
         ' '
     )
 const ACTION_TYPES = 'Action BorrowAction ReadAction SearchAction SeekToAction SolveMathAction WatchAction'.split(' ')
-const ORGANIZATION_TYPES =
-    'AutoDealer Bakery BarOrPub CafeOrCoffeeShop CollegeOrUniversity Corporation DaySpa Dentist EducationalOrganization Electrician FoodEstablishment GovernmentOrganization HealthClub Hotel LegalService Library LibrarySystem LocalBusiness Locksmith LodgingBusiness MedicalBusiness NGO OnlineStore Organization PerformingGroup Pharmacy Physician Plumber RealEstateAgent Restaurant School SportsOrganization Store'.split(
+const FOOD_ESTABLISHMENT_TYPES = 'Bakery BarOrPub CafeOrCoffeeShop FoodEstablishment Restaurant'.split(' ')
+const LOCAL_BUSINESS_TYPES = [
+    ...FOOD_ESTABLISHMENT_TYPES,
+    ...'AutoDealer DaySpa Dentist Electrician HealthClub Hotel LegalService Library LocalBusiness Locksmith LodgingBusiness MedicalBusiness OnlineStore Pharmacy Physician Plumber RealEstateAgent Store'.split(
         ' '
-    )
+    ),
+]
+const ORGANIZATION_TYPES = [
+    ...LOCAL_BUSINESS_TYPES,
+    ...'CollegeOrUniversity Corporation EducationalOrganization GovernmentOrganization LibrarySystem NGO Organization PerformingGroup School SportsOrganization'.split(
+        ' '
+    ),
+]
 const PLACE_TYPES = 'Accommodation AdministrativeArea Country Place State'.split(' ')
+const SOFTWARE_APPLICATION_TYPES = 'MobileApplication SoftwareApplication WebApplication'.split(' ')
 
 const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
     AggregateOffer: {
         offers: ['Offer'],
+    },
+    Answer: {
+        text: FREE_TEXT_RULE,
     },
     Brand: {
         name: true,
@@ -38,6 +60,8 @@ const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
         itemListElement: ['ListItem'],
     },
     CreativeWork: {
+        name: FREE_TEXT_RULE,
+        headline: FREE_TEXT_RULE,
         genre: true,
         dateCreated: true,
         dateModified: true,
@@ -47,36 +71,82 @@ const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
         educationalLevel: true,
         educationalUse: true,
         interactivityType: true,
-        aggregateRating: ['AggregateRating'],
+        aggregateRating: AGGREGATE_RATING_TYPES,
         potentialAction: ACTION_TYPES,
         publisher: ORGANIZATION_TYPES,
     },
     Event: {
+        name: FREE_TEXT_RULE,
         startDate: true,
         endDate: true,
         previousStartDate: true,
-        aggregateRating: ['AggregateRating'],
-        offers: ['AggregateOffer', 'Offer'],
+        location: [...PLACE_TYPES, 'VirtualLocation'],
+        aggregateRating: AGGREGATE_RATING_TYPES,
+        offers: OFFER_TYPES,
+    },
+    FAQPage: {
+        mainEntity: FREE_TEXT_QUESTION_TYPES,
+    },
+    FoodEstablishment: {
+        servesCuisine: true,
     },
     ItemList: {
         itemListElement: ['ListItem'],
     },
+    JobPosting: {
+        title: FREE_TEXT_RULE,
+        employmentType: true,
+        datePosted: true,
+        validThrough: true,
+        jobLocationType: true,
+        occupationalCategory: true,
+        industry: true,
+        hiringOrganization: ORGANIZATION_TYPES,
+        jobLocation: PLACE_TYPES,
+        baseSalary: ['MonetaryAmount', 'PriceSpecification'],
+    },
     ListItem: {
+        name: FREE_TEXT_RULE,
         item: ANY_ENTITY_TYPES,
+    },
+    LocalBusiness: {
+        priceRange: true,
+        openingHours: true,
+        openingHoursSpecification: ['OpeningHoursSpecification'],
+    },
+    MonetaryAmount: {
+        currency: true,
+        minValue: true,
+        maxValue: true,
+        value: QUANTITATIVE_VALUE_TYPES,
     },
     Offer: {
         seller: ORGANIZATION_TYPES,
+    },
+    OpeningHoursSpecification: {
+        dayOfWeek: ENUM_RULE,
+        opens: true,
+        closes: true,
+        validFrom: true,
+        validThrough: true,
     },
     Organization: {
         name: true,
         legalName: true,
         foundingDate: true,
         dissolutionDate: true,
-        aggregateRating: ['AggregateRating'],
+        aggregateRating: AGGREGATE_RATING_TYPES,
         brand: ['Brand'],
     },
     Place: {
-        aggregateRating: ['AggregateRating'],
+        name: FREE_TEXT_RULE,
+        aggregateRating: AGGREGATE_RATING_TYPES,
+    },
+    PriceSpecification: {
+        minPrice: true,
+        maxPrice: true,
+        validFrom: true,
+        validThrough: true,
     },
     Product: {
         name: true,
@@ -100,8 +170,20 @@ const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
         releaseDate: true,
         brand: ['Brand', 'Organization'],
         manufacturer: ORGANIZATION_TYPES,
-        offers: ['Offer', 'AggregateOffer'],
-        aggregateRating: ['AggregateRating'],
+        offers: OFFER_TYPES,
+        aggregateRating: AGGREGATE_RATING_TYPES,
+    },
+    QuantitativeValue: {
+        value: true,
+        minValue: true,
+        maxValue: true,
+        unitText: true,
+    },
+    Question: {
+        name: FREE_TEXT_RULE,
+        text: FREE_TEXT_RULE,
+        acceptedAnswer: FREE_TEXT_ANSWER_TYPES,
+        suggestedAnswer: FREE_TEXT_ANSWER_TYPES,
     },
     Service: {
         name: true,
@@ -109,8 +191,16 @@ const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
         category: true,
         provider: ORGANIZATION_TYPES,
         areaServed: PLACE_TYPES,
-        offers: ['AggregateOffer', 'Offer'],
-        aggregateRating: ['AggregateRating'],
+        offers: OFFER_TYPES,
+        aggregateRating: AGGREGATE_RATING_TYPES,
+    },
+    SoftwareApplication: {
+        name: true,
+        applicationCategory: true,
+        applicationSubCategory: true,
+        operatingSystem: true,
+        softwareVersion: true,
+        offers: OFFER_TYPES,
     },
     OfferCatalog: {
         name: true,
@@ -120,16 +210,22 @@ const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
 
 const INHERITED_RULE_GROUPS: readonly JsonLdRuleGroup[] = [
     [
-        '3DModel AboutPage Answer Article AudioObject Blog BlogPosting Book Clip CollectionPage Comment ContactPage Course CreativeWorkSeason CreativeWorkSeries DataCatalog DataDownload DataFeed Dataset DiscussionForumPosting Episode FAQPage Game HowTo HowToDirection HowToSection HowToStep HowToTip ImageObject LearningResource MediaObject Message MobileApplication Movie MusicPlaylist MusicRecording NewsArticle Photograph PodcastEpisode PodcastSeries ProfilePage QAPage Question Quiz Recipe Review ScholarlyArticle SearchResultsPage SiteNavigationElement SocialMediaPosting SoftwareApplication TVEpisode TVSeries TechArticle VacationRental VideoGame VideoObject WebApplication WebPage WebPageElement WebSite'.split(
-            ' '
-        ),
+        [
+            ...SOFTWARE_APPLICATION_TYPES,
+            ...'3DModel AboutPage Answer Article AudioObject Blog BlogPosting Book Clip CollectionPage Comment ContactPage Course CreativeWorkSeason CreativeWorkSeries DataCatalog DataDownload DataFeed Dataset DiscussionForumPosting Episode FAQPage Game HowTo HowToDirection HowToSection HowToStep HowToTip ImageObject LearningResource MediaObject Message Movie MusicPlaylist MusicRecording NewsArticle Photograph PodcastEpisode PodcastSeries ProfilePage QAPage Question Quiz Recipe Review ScholarlyArticle SearchResultsPage SiteNavigationElement SocialMediaPosting TVEpisode TVSeries TechArticle VacationRental VideoGame VideoObject WebPage WebPageElement WebSite'.split(
+                ' '
+            ),
+        ],
         ENTITY_RULES.CreativeWork,
     ],
+    [SOFTWARE_APPLICATION_TYPES, ENTITY_RULES.SoftwareApplication],
     [
         'BroadcastEvent BusinessEvent EducationEvent Festival MusicEvent SportsEvent TheaterEvent'.split(' '),
         ENTITY_RULES.Event,
     ],
     [ORGANIZATION_TYPES, ENTITY_RULES.Organization],
+    [LOCAL_BUSINESS_TYPES, ENTITY_RULES.LocalBusiness],
+    [FOOD_ESTABLISHMENT_TYPES, ENTITY_RULES.FoodEstablishment],
     [PLACE_TYPES, ENTITY_RULES.Place],
     ['Car IndividualProduct ProductGroup ProductModel'.split(' '), ENTITY_RULES.Product],
 ]
@@ -156,6 +252,22 @@ function sanitizeScalar(value: unknown, maskUrl?: MaskJsonLdUrl): JsonLdScalar |
     return isScalar(value) ? maskScalarUrl(value, maskUrl) : undefined
 }
 
+function normalizeSchemaTerm(value: unknown): string | undefined {
+    if (typeof value !== 'string') {
+        return undefined
+    }
+    const term = value.replace(/^https?:\/\/schema\.org\//, '')
+    return term.length <= MAX_JSON_LD_TYPE_LENGTH && SCHEMA_TERM_PATTERN.test(term) ? term : undefined
+}
+
+function sanitizeEnum(value: unknown): string | string[] | undefined {
+    if (isArray(value)) {
+        const items = value.map(normalizeSchemaTerm).filter((item): item is string => !isUndefined(item))
+        return items.length ? items : undefined
+    }
+    return normalizeSchemaTerm(value)
+}
+
 function sanitizeId(value: unknown, isCapturedDomId: IsCapturedDomId): string | undefined {
     if (typeof value !== 'string') {
         return undefined
@@ -175,28 +287,26 @@ function sanitizeId(value: unknown, isCapturedDomId: IsCapturedDomId): string | 
     }
 }
 
-function getEntityRules(type: string): JsonLdEntityRules | undefined {
-    if (hasOwnProperty.call(ENTITY_RULES, type)) {
-        return ENTITY_RULES[type]
-    }
-    for (const [types, rules] of INHERITED_RULE_GROUPS) {
+function getEntityRules(type: string): JsonLdEntityRules[] {
+    const rules: JsonLdEntityRules[] = []
+    for (const [types, groupRules] of INHERITED_RULE_GROUPS) {
         if (types.includes(type)) {
-            return rules
+            rules.push(groupRules)
         }
     }
-    return undefined
+    if (hasOwnProperty.call(ENTITY_RULES, type) && !rules.includes(ENTITY_RULES[type])) {
+        rules.push(ENTITY_RULES[type])
+    }
+    return rules
 }
 
 function getEntityTypes(value: unknown): string[] {
     const seen = new Set<string>()
     const values = typeof value === 'string' ? [value] : isArray(value) ? value : []
     const types: string[] = []
-    for (const value of values) {
-        if (typeof value !== 'string') {
-            continue
-        }
-        const type = value.replace(/^https?:\/\/schema\.org\//, '')
-        if (type.length > MAX_JSON_LD_TYPE_LENGTH || !SCHEMA_TERM_PATTERN.test(type) || seen.has(type)) {
+    for (const item of values) {
+        const type = normalizeSchemaTerm(item)
+        if (!type || seen.has(type)) {
             continue
         }
         seen.add(type)
@@ -210,6 +320,7 @@ function getEntityTypes(value: unknown): string[] {
 
 type SanitizationContext = {
     maskUrl?: MaskJsonLdUrl
+    allowFreeText: boolean
     remainingNodes: number
     exceeded: boolean
 }
@@ -260,40 +371,56 @@ function sanitizeEntity(
     const typeValue = getOwnProperty(value, '@type')
     const types = getEntityTypes(typeValue)
     const typesWithAllowedFields = types.filter(
-        (type) => !!getEntityRules(type) && (!allowedTypes || !allowedTypes.length || allowedTypes.includes(type))
+        (type) =>
+            getEntityRules(type).length > 0 && (!allowedTypes || !allowedTypes.length || allowedTypes.includes(type))
     )
     const result: Record<string, unknown> = {}
 
-    for (const property of UNIVERSALLY_ALLOWED_PROPERTIES) {
-        const propertyValue =
-            property === '@type'
-                ? types.length
-                    ? typeof typeValue === 'string'
-                        ? types[0]
-                        : types
-                    : undefined
-                : property === '@id'
-                  ? sanitizeId(getOwnProperty(value, property), isCapturedDomId)
-                  : sanitizeScalar(getOwnProperty(value, property), context.maskUrl)
-        if (!isUndefined(propertyValue)) {
-            setOwnProperty(result, property, propertyValue)
+    if (types.length) {
+        setOwnProperty(result, '@type', typeof typeValue === 'string' ? types[0] : types)
+    }
+    const id = sanitizeId(getOwnProperty(value, '@id'), isCapturedDomId)
+    if (!isUndefined(id)) {
+        setOwnProperty(result, '@id', id)
+    }
+    for (const property of UNIVERSAL_ENUM_PROPERTIES) {
+        const enumValue = sanitizeEnum(getOwnProperty(value, property))
+        if (!isUndefined(enumValue)) {
+            setOwnProperty(result, property, enumValue)
+        }
+    }
+    for (const property of UNIVERSAL_SCALAR_PROPERTIES) {
+        const scalar = sanitizeScalar(getOwnProperty(value, property), context.maskUrl)
+        if (!isUndefined(scalar)) {
+            setOwnProperty(result, property, scalar)
         }
     }
 
     for (const type of typesWithAllowedFields) {
-        const rules = getEntityRules(type)!
-        for (const property of Object.keys(rules)) {
-            const propertyValue = getOwnProperty(value, property)
-            const rule = rules[property]
-            if (rule === true) {
-                const scalar = sanitizeScalar(propertyValue, context.maskUrl)
-                if (!isUndefined(scalar)) {
-                    setOwnProperty(result, property, scalar)
+        for (const rules of getEntityRules(type)) {
+            for (const property of Object.keys(rules)) {
+                const propertyValue = getOwnProperty(value, property)
+                const rule = rules[property]
+                let sanitizedValue: unknown
+                if (rule === true) {
+                    sanitizedValue = sanitizeScalar(propertyValue, context.maskUrl)
+                } else if (rule === ENUM_RULE) {
+                    sanitizedValue = sanitizeEnum(propertyValue)
+                } else if (rule === FREE_TEXT_RULE) {
+                    sanitizedValue = context.allowFreeText ? sanitizeScalar(propertyValue, context.maskUrl) : undefined
+                } else if (isArray(rule[0])) {
+                    sanitizedValue = context.allowFreeText
+                        ? sanitizeEntityValue(propertyValue, isCapturedDomId, context, rule[0])
+                        : undefined
+                } else {
+                    const allowed = rule as readonly string[]
+                    sanitizedValue =
+                        allowed === QUANTITATIVE_VALUE_TYPES && isScalar(propertyValue)
+                            ? sanitizeScalar(propertyValue, context.maskUrl)
+                            : sanitizeEntityValue(propertyValue, isCapturedDomId, context, allowed)
                 }
-            } else {
-                const nestedValue = sanitizeEntityValue(propertyValue, isCapturedDomId, context, rule)
-                if (!isUndefined(nestedValue)) {
-                    setOwnProperty(result, property, nestedValue)
+                if (!isUndefined(sanitizedValue)) {
+                    setOwnProperty(result, property, sanitizedValue)
                 }
             }
         }
@@ -327,7 +454,8 @@ function sanitizeRoot(
 export function sanitizeJsonLd(
     text: string,
     isCapturedDomId: IsCapturedDomId = NO_CAPTURED_DOM_IDS,
-    maskUrl?: MaskJsonLdUrl
+    maskUrl?: MaskJsonLdUrl,
+    allowFreeText = true
 ): [unknown, string] | null {
     if (!text || text.length > MAX_JSON_LD_LENGTH) {
         return null
@@ -337,6 +465,7 @@ export function sanitizeJsonLd(
         const value: unknown = JSON.parse(text)
         const context: SanitizationContext = {
             maskUrl,
+            allowFreeText,
             remainingNodes: MAX_JSON_LD_NODES,
             exceeded: false,
         }
@@ -375,6 +504,7 @@ type JsonLdPrivacyOptions = {
     maskAttributeFn?: ((name: string, value: string, element: Element) => string) | null
     maskTextClass?: string | RegExp
     maskTextSelector?: string | null
+    maskTextFn?: ((text: string, element: HTMLElement | null) => string) | null
 }
 
 function matchesPrivacyRule(element: Element, classRule?: string | RegExp, selector?: string | null): boolean {
@@ -462,6 +592,7 @@ export function startJsonLdCapture(
     const getCaptureState = options.getCaptureState || (() => true)
     let remainingLength = MAX_JSON_LD_LENGTH
     const hasCapturedDomId = createCapturedDomIdMatcher(doc, options)
+    const allowFreeText = !options.maskTextFn
 
     const captureScript = (script: HTMLScriptElement): void => {
         try {
@@ -475,7 +606,7 @@ export function startJsonLdCapture(
             ) {
                 return
             }
-            const sanitized = sanitizeJsonLd(script.text, hasCapturedDomId, options.maskUrl)
+            const sanitized = sanitizeJsonLd(script.text, hasCapturedDomId, options.maskUrl, allowFreeText)
             if (!sanitized) {
                 lastJsonByScript.delete(script)
                 return

@@ -290,7 +290,7 @@
                         "datePublished": "2026-08-25",
                         "potentialAction": {
                             "@type": "SearchAction",
-                            "actionStatus": "https://schema.org/PotentialActionStatus"
+                            "actionStatus": "PotentialActionStatus"
                         }
                     },
                     {
@@ -507,6 +507,7 @@
                     {
                         "@type": "ListItem",
                         "position": 1,
+                        "name": "Private label",
                         "item": {
                             "@type": "Product",
                             "name": "Camera"
@@ -550,6 +551,7 @@
                     {
                         "@type": "ListItem",
                         "position": 1,
+                        "name": "Private label",
                         "item": {
                             "@type": "Product",
                             "name": "Camera"
@@ -747,6 +749,375 @@
                 "privateValue": "private"
             },
             "expected": null
+        },
+        {
+            "name": "Schema.org enum IRIs normalize to bare terms and drop invalid values",
+            "capturedDomIds": [],
+            "input": {
+                "@context": "https://schema.org",
+                "@type": "Event",
+                "eventStatus": "https://schema.org/EventScheduled",
+                "eventAttendanceMode": "http://schema.org/OnlineEventAttendanceMode",
+                "itemListOrder": "ItemListOrderAscending",
+                "availability": "https://example.com/InStock",
+                "itemCondition": "New condition",
+                "nonprofitStatus": ["https://schema.org/Nonprofit501c3", "https://example.com/bad", 42],
+                "offers": {
+                    "@type": "Offer",
+                    "availability": "https://schema.org/InStock",
+                    "itemCondition": "https://schema.org/NewCondition"
+                }
+            },
+            "expected": {
+                "@context": "https://schema.org",
+                "@type": "Event",
+                "eventStatus": "EventScheduled",
+                "eventAttendanceMode": "OnlineEventAttendanceMode",
+                "itemListOrder": "ItemListOrderAscending",
+                "nonprofitStatus": ["Nonprofit501c3"],
+                "offers": {
+                    "@type": "Offer",
+                    "availability": "InStock",
+                    "itemCondition": "NewCondition"
+                }
+            }
+        },
+        {
+            "name": "SoftwareApplication and WebApplication keep app and CreativeWork rules",
+            "capturedDomIds": [],
+            "input": [
+                {
+                    "@context": "https://schema.org",
+                    "@type": "WebApplication",
+                    "name": "Acme Analytics",
+                    "headline": "Product analytics for web",
+                    "applicationCategory": "BusinessApplication",
+                    "applicationSubCategory": "Analytics",
+                    "operatingSystem": "Web",
+                    "softwareVersion": "2.4.0",
+                    "datePublished": "2026-01-15",
+                    "offers": {
+                        "@type": "Offer",
+                        "price": 0,
+                        "priceCurrency": "USD",
+                        "availability": "https://schema.org/InStock"
+                    },
+                    "author": {
+                        "@type": "Person",
+                        "name": "Private Author"
+                    }
+                },
+                {
+                    "@context": "https://schema.org",
+                    "@type": "MobileApplication",
+                    "name": "Acme iOS",
+                    "operatingSystem": "iOS",
+                    "softwareVersion": "3.1"
+                }
+            ],
+            "expected": [
+                {
+                    "@context": "https://schema.org",
+                    "@type": "WebApplication",
+                    "name": "Acme Analytics",
+                    "headline": "Product analytics for web",
+                    "applicationCategory": "BusinessApplication",
+                    "applicationSubCategory": "Analytics",
+                    "operatingSystem": "Web",
+                    "softwareVersion": "2.4.0",
+                    "datePublished": "2026-01-15",
+                    "offers": {
+                        "@type": "Offer",
+                        "price": 0,
+                        "priceCurrency": "USD",
+                        "availability": "InStock"
+                    }
+                },
+                {
+                    "@context": "https://schema.org",
+                    "@type": "MobileApplication",
+                    "name": "Acme iOS",
+                    "operatingSystem": "iOS",
+                    "softwareVersion": "3.1"
+                }
+            ]
+        },
+        {
+            "name": "LocalBusiness, Restaurant, and Hotel inherit Organization and structured business fields",
+            "capturedDomIds": [],
+            "input": [
+                {
+                    "@context": "https://schema.org",
+                    "@type": "Restaurant",
+                    "name": "Trattoria Example",
+                    "priceRange": "$$",
+                    "servesCuisine": ["Italian", "Pizza"],
+                    "openingHours": "Mo-Su 11:00-22:00",
+                    "openingHoursSpecification": [
+                        {
+                            "@type": "OpeningHoursSpecification",
+                            "dayOfWeek": ["https://schema.org/Monday", "Tuesday", "https://example.com/bad"],
+                            "opens": "11:00",
+                            "closes": "22:00"
+                        }
+                    ],
+                    "address": {
+                        "@type": "PostalAddress",
+                        "streetAddress": "123 Main St",
+                        "addressLocality": "London"
+                    }
+                },
+                {
+                    "@context": "https://schema.org",
+                    "@type": "Hotel",
+                    "name": "Grand Example Hotel",
+                    "priceRange": "$$$",
+                    "servesCuisine": "Dropped on Hotel",
+                    "openingHours": "Mo-Su 00:00-23:59"
+                }
+            ],
+            "expected": [
+                {
+                    "@context": "https://schema.org",
+                    "@type": "Restaurant",
+                    "name": "Trattoria Example",
+                    "priceRange": "$$",
+                    "servesCuisine": ["Italian", "Pizza"],
+                    "openingHours": "Mo-Su 11:00-22:00",
+                    "openingHoursSpecification": [
+                        {
+                            "@type": "OpeningHoursSpecification",
+                            "dayOfWeek": ["Monday", "Tuesday"],
+                            "opens": "11:00",
+                            "closes": "22:00"
+                        }
+                    ]
+                },
+                {
+                    "@context": "https://schema.org",
+                    "@type": "Hotel",
+                    "name": "Grand Example Hotel",
+                    "priceRange": "$$$",
+                    "openingHours": "Mo-Su 00:00-23:59"
+                }
+            ]
+        },
+        {
+            "name": "Event keeps name and Place or VirtualLocation without URL or PostalAddress",
+            "capturedDomIds": [],
+            "input": {
+                "@context": "https://schema.org",
+                "@type": "MusicEvent",
+                "name": "Summer Concert",
+                "startDate": "2026-07-01T19:00:00Z",
+                "eventStatus": "https://schema.org/EventScheduled",
+                "location": [
+                    {
+                        "@type": "Place",
+                        "name": "Example Hall",
+                        "address": {
+                            "@type": "PostalAddress",
+                            "streetAddress": "100 Main St"
+                        }
+                    },
+                    {
+                        "@type": "VirtualLocation",
+                        "name": "Ignored name",
+                        "url": "https://meet.example.com/secret-room"
+                    }
+                ]
+            },
+            "expected": {
+                "@context": "https://schema.org",
+                "@type": "MusicEvent",
+                "name": "Summer Concert",
+                "startDate": "2026-07-01T19:00:00Z",
+                "eventStatus": "EventScheduled",
+                "location": [
+                    {
+                        "@type": "Place",
+                        "name": "Example Hall"
+                    },
+                    {
+                        "@type": "VirtualLocation"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "JobPosting keeps structured fields, hiringOrganization, jobLocation, and baseSalary",
+            "capturedDomIds": [],
+            "input": {
+                "@context": "https://schema.org",
+                "@type": "JobPosting",
+                "title": "Senior Backend Engineer",
+                "employmentType": "FULL_TIME",
+                "datePosted": "2026-05-01",
+                "validThrough": "2026-06-01",
+                "jobLocationType": "TELECOMMUTE",
+                "occupationalCategory": "15-1252.00",
+                "industry": "Software",
+                "hiringOrganization": {
+                    "@type": "Organization",
+                    "name": "Example Corp"
+                },
+                "jobLocation": {
+                    "@type": "Place",
+                    "name": "Remote US",
+                    "address": {
+                        "@type": "PostalAddress",
+                        "streetAddress": "500 Market St"
+                    }
+                },
+                "baseSalary": {
+                    "@type": "MonetaryAmount",
+                    "currency": "USD",
+                    "value": {
+                        "@type": "QuantitativeValue",
+                        "minValue": 150000,
+                        "maxValue": 190000,
+                        "unitText": "YEAR"
+                    }
+                }
+            },
+            "expected": {
+                "@context": "https://schema.org",
+                "@type": "JobPosting",
+                "title": "Senior Backend Engineer",
+                "employmentType": "FULL_TIME",
+                "datePosted": "2026-05-01",
+                "validThrough": "2026-06-01",
+                "jobLocationType": "TELECOMMUTE",
+                "occupationalCategory": "15-1252.00",
+                "industry": "Software",
+                "hiringOrganization": {
+                    "@type": "Organization",
+                    "name": "Example Corp"
+                },
+                "jobLocation": {
+                    "@type": "Place",
+                    "name": "Remote US"
+                },
+                "baseSalary": {
+                    "@type": "MonetaryAmount",
+                    "currency": "USD",
+                    "value": {
+                        "@type": "QuantitativeValue",
+                        "minValue": 150000,
+                        "maxValue": 190000,
+                        "unitText": "YEAR"
+                    }
+                }
+            }
+        },
+        {
+            "name": "FAQPage and CreativeWork keep headline, name, and mainEntity when free text is allowed",
+            "capturedDomIds": [],
+            "input": {
+                "@context": "https://schema.org",
+                "@type": "FAQPage",
+                "name": "Billing FAQ",
+                "headline": "Common billing questions",
+                "mainEntity": [
+                    {
+                        "@type": "Question",
+                        "name": "How do I cancel?",
+                        "acceptedAnswer": {
+                            "@type": "Answer",
+                            "text": "Open settings and select cancel."
+                        }
+                    }
+                ]
+            },
+            "expected": {
+                "@context": "https://schema.org",
+                "@type": "FAQPage",
+                "name": "Billing FAQ",
+                "headline": "Common billing questions",
+                "mainEntity": [
+                    {
+                        "@type": "Question",
+                        "name": "How do I cancel?",
+                        "acceptedAnswer": {
+                            "@type": "Answer",
+                            "text": "Open settings and select cancel."
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "name": "free-text fields are dropped when allowFreeText is false while structured fields stay",
+            "capturedDomIds": [],
+            "allowFreeText": false,
+            "input": {
+                "@context": "https://schema.org",
+                "@graph": [
+                    {
+                        "@type": "BreadcrumbList",
+                        "itemListElement": [{ "@type": "ListItem", "position": 1, "name": "Secret crumb" }]
+                    },
+                    {
+                        "@type": "FAQPage",
+                        "name": "Secret FAQ",
+                        "headline": "Secret headline",
+                        "inLanguage": "en",
+                        "mainEntity": [
+                            {
+                                "@type": "Question",
+                                "name": "Secret question?",
+                                "acceptedAnswer": { "@type": "Answer", "text": "Secret answer" }
+                            }
+                        ]
+                    },
+                    {
+                        "@type": "Event",
+                        "name": "Appointment",
+                        "startDate": "2026-07-01",
+                        "location": { "@type": "Place", "name": "Clinic A" }
+                    },
+                    {
+                        "@type": "JobPosting",
+                        "title": "Internal Role",
+                        "employmentType": "FULL_TIME",
+                        "jobLocation": { "@type": "Place", "name": "Office B" }
+                    },
+                    {
+                        "@type": "WebApplication",
+                        "name": "Acme App",
+                        "headline": "Masked headline",
+                        "applicationCategory": "BusinessApplication"
+                    }
+                ]
+            },
+            "expected": {
+                "@context": "https://schema.org",
+                "@graph": [
+                    {
+                        "@type": "BreadcrumbList",
+                        "itemListElement": [{ "@type": "ListItem", "position": 1 }]
+                    },
+                    {
+                        "@type": "FAQPage",
+                        "inLanguage": "en"
+                    },
+                    {
+                        "@type": "Event",
+                        "startDate": "2026-07-01",
+                        "location": { "@type": "Place" }
+                    },
+                    {
+                        "@type": "JobPosting",
+                        "employmentType": "FULL_TIME",
+                        "jobLocation": { "@type": "Place" }
+                    },
+                    {
+                        "@type": "WebApplication",
+                        "name": "Acme App",
+                        "applicationCategory": "BusinessApplication"
+                    }
+                ]
+            }
         }
     ],
     "rawSourceCases": [

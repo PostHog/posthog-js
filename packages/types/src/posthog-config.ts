@@ -787,10 +787,11 @@ export interface SessionRecordingOptions {
     /**
      * Captures sanitized Schema.org JSON-LD as session replay custom events.
      * JSON-LD inside a text mask or blocked element is never captured.
-     * The recorder keeps properties on its universal safe list at every depth. This list includes `@type` values shaped like a Schema.org term, which means letters and digits only.
+     * The recorder keeps properties on its universal safe list at every depth. This list includes `@type` values shaped like a Schema.org term, which means letters and digits only, and normalizes Schema.org enum IRIs (`https://schema.org/...`) on enum properties to bare terms while dropping non-term enum values.
      * It drops property branches that are not on the allowlist.
+     * Free-text entity fields (`ListItem.name`, `CreativeWork.headline`/`name`, `FAQPage.mainEntity` `Question`/`Answer` text, `Event.name`, `Place.name`, `JobPosting.title`) are dropped when `maskTextFn` is configured.
      * Retained strings starting with `http://`, `https://`, `//`, `/`, `./`, or `../` use replay URL masking, including query parameter and hash settings.
-     * This applies to nested entities and scalar arrays, but not to the fixed `@context`, normalized `@type`, or captured DOM IDs.
+     * This applies to nested entities and scalar arrays, but not to the fixed `@context`, normalized `@type`, normalized Schema.org enum terms, or captured DOM IDs.
      * Other strings, including bare relative paths and URLs embedded in text, are unchanged.
      * A URL rejected by the masking callback is omitted. If the callback throws, the script is not captured.
      * It keeps an `@id` as a fragment only when replay also captures a DOM element with the same `id` value.
