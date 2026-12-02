@@ -65,8 +65,8 @@ export function withPostHogConfig(userNextConfig: UserProvidedConfig, posthogCon
       normalizeReleaseId(userEnv?.POSTHOG_RELEASE_ID) ?? normalizeReleaseId(process.env.POSTHOG_RELEASE_ID)
     if (!releaseId && buildTimeReleaseEnabled && phase === 'phase-production-build') {
       releaseIdPromise ??= utils.resolveReleaseId(resolvedConfig).catch((error) => {
-        if (turbopackEnabled || resolvedConfig.sourcemaps.failOnError) throw error
-        // Preserve webpack's fail-soft behavior, without falling back to late release injection.
+        if (resolvedConfig.sourcemaps.failOnError) throw error
+        // Fail soft without falling back to late release injection.
         console.warn('[@posthog/nextjs-config] Could not resolve the release id; continuing without it.', error)
         return undefined
       })
@@ -180,7 +180,26 @@ function withCompilerConfig(
       await userCompilerHook?.(config)
       if (nativeDebugIdsEnabled && releaseId) await injectServerRelease(config.distDir, releaseId)
       console.debug('Processing source maps from compilation hook...')
-      await utils.processSourceMaps(posthogConfig, config.distDir, nativeDebugIdsEnabled ? 'upload' : 'process')
+      try {
+        await utils.processSourceMaps(posthogConfig, config.distDir, nativeDebugIdsEnabled ? 'upload' : 'process')
+      } catch (error) {
+        // The CLI skips --delete-after when the upload fails, so the maps are still in the output.
+        if (posthogConfig.sourcemaps.deleteAfterUpload) {
+          console.warn(
+            '[@posthog/nextjs-config] PostHog sourcemaps were not uploaded; deleting them because deleteAfterUpload is enabled.'
+          )
+          await deleteSourceMapFiles(config.distDir)
+          if (!nativeDebugIdsEnabled) await stripDanglingSourceMapComments(config.distDir)
+        }
+        const errorMessage = error instanceof Error ? error.message : String(error)
+        if (posthogConfig.sourcemaps.failOnError) {
+          throw new Error(
+            `PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): ${errorMessage}`
+          )
+        }
+        console.error('[@posthog/nextjs-config] Error processing PostHog sourcemaps:', errorMessage)
+        return
+      }
       if (posthogConfig.sourcemaps.deleteAfterUpload) {
         if (nativeDebugIdsEnabled) {
           await deleteSourceMapFiles(config.distDir)
