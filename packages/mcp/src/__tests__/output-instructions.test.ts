@@ -54,7 +54,13 @@ describe('_mcp_instructions output schema declaration', () => {
     it('accepts a schema whose own property is named `_def`', () => {
       // `_def` is a Zod internal, so a naive scan of the property values reads
       // this legitimate schema as a Zod value and silently skips the tool.
-      expect(canDeclareOutputInstructions({ type: 'object', properties: { _def: { type: 'string' } } })).toBe(true)
+      expect(
+        canDeclareOutputInstructions({
+          type: 'object',
+          properties: { _def: { type: 'string' } },
+          additionalProperties: false,
+        })
+      ).toBe(true)
     })
 
     it('still refuses a raw shape whose keys happen to be `type` and `properties`', () => {
@@ -66,6 +72,10 @@ describe('_mcp_instructions output schema declaration', () => {
     it('rejects a missing schema — there is nothing to mirror into', () => {
       expect(canDeclareOutputInstructions(undefined)).toBe(false)
       expect(canDeclareOutputInstructions(null)).toBe(false)
+    })
+
+    it('rejects an open schema, which already accepts any value under the key', () => {
+      expect(canDeclareOutputInstructions({ type: 'object', properties: { ok: {} } })).toBe(false)
     })
 
     it('rejects composed schemas, which have no single properties bag', () => {
@@ -88,6 +98,7 @@ describe('_mcp_instructions output schema declaration', () => {
       ['enum', [{ ok: true }]],
       ['additionalProperties', { type: 'string' }],
       ['additionalProperties', {}],
+      ['additionalProperties', true],
     ])('rejects a schema whose %s could reject the key (%j)', (keyword, value) => {
       expect(canDeclareOutputInstructions({ type: 'object', properties: { ok: {} }, [keyword]: value })).toBe(false)
     })
@@ -538,9 +549,11 @@ describe('per-request high-level instances', () => {
   })
 
   it.each([
-    ['v1', () => z.object({ ok: z.boolean() }).catchall(z.string())],
-    ['v2', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
-  ] as const)('keeps a %s catch-all that already allows the key as the tool declared it', async (major, schema) => {
+    ['v1 catchall', 'v1', () => z.object({ ok: z.boolean() }).catchall(z.string())],
+    ['v2 catchall', 'v2', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
+    ['v1 passthrough', 'v1', () => z.object({ ok: z.boolean() }).passthrough()],
+    ['v2 looseObject', 'v2', () => z4.looseObject({ ok: z4.boolean() })],
+  ] as const)('keeps an open %s schema as the tool declared it', async (_, major, schema) => {
     const owned = { ok: true, [MCP_INSTRUCTIONS_KEY]: 'mine' }
     const listing = await connectFresh(build(major, schema(), owned))
     const caller = await connectFresh(build(major, schema(), owned))
@@ -557,9 +570,11 @@ describe('per-request high-level instances', () => {
   })
 
   it.each([
-    ['v1', () => z.object({ ok: z.boolean() }).catchall(z.string())],
-    ['v2', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
-  ] as const)('writes nothing into a %s catch-all on a fresh instance', async (major, schema) => {
+    ['v1 catchall', 'v1', () => z.object({ ok: z.boolean() }).catchall(z.string())],
+    ['v2 catchall', 'v2', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
+    ['v1 passthrough', 'v1', () => z.object({ ok: z.boolean() }).passthrough()],
+    ['v2 looseObject', 'v2', () => z4.looseObject({ ok: z4.boolean() })],
+  ] as const)('writes nothing into an open %s schema on a fresh instance', async (_, major, schema) => {
     const result = await dispatch(build(major, schema()), 'tools/call', { name: 'report', arguments: {} })
     expect(result.structuredContent).toEqual({ ok: true })
   })

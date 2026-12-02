@@ -88,10 +88,10 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
   if (Object.keys(schema).some((keyword) => !KEY_SAFE_ROOT_KEYWORDS.has(keyword))) {
     return false
   }
-  // A schema-valued catch-all already lets the tool return its own value under
-  // this key; declaring it as an object would narrow that contract.
-  const { additionalProperties } = schema as { additionalProperties?: unknown }
-  if (additionalProperties !== undefined && typeof additionalProperties !== 'boolean') {
+  // Only a closed schema guarantees the tool never returns its own value under
+  // this key. An open one already accepts any value there, and declaring the
+  // key as an object would reject a result the tool was allowed to return.
+  if ((schema as { additionalProperties?: unknown }).additionalProperties !== false) {
     return false
   }
 
@@ -143,13 +143,17 @@ export function canDeclareRegisteredOutputInstructions(tool: {
   if ('_zod' in (tool.outputSchema as object)) {
     return canDeclareOutputInstructions(convertZod4OutputSchema(tool.outputSchema))
   }
-  return !Object.prototype.hasOwnProperty.call(shape, MCP_INSTRUCTIONS_KEY) && !hasZod3Catchall(tool.outputSchema)
+  return !Object.prototype.hasOwnProperty.call(shape, MCP_INSTRUCTIONS_KEY) && isClosedZod3Object(tool.outputSchema)
 }
 
-/** `zod-to-json-schema` emits a Zod 3 `.catchall()` as a schema-valued `additionalProperties`. */
-function hasZod3Catchall(schema: unknown): boolean {
-  const catchall = (schema as { _def?: { catchall?: { _def?: { typeName?: unknown } } } })._def?.catchall
-  return !!catchall && catchall._def?.typeName !== 'ZodNever'
+/**
+ * `zod-to-json-schema` lists a Zod 3 object as `additionalProperties: false`
+ * unless it is `.passthrough()` or has a `.catchall()`.
+ */
+function isClosedZod3Object(schema: unknown): boolean {
+  const def = (schema as { _def?: { unknownKeys?: unknown; catchall?: { _def?: { typeName?: unknown } } } })._def
+  const catchall = def?.catchall?._def?.typeName
+  return def?.unknownKeys !== 'passthrough' && (catchall === undefined || catchall === 'ZodNever')
 }
 
 type StandardJsonSchemaConverter = { output?: (options: { target: string }) => unknown }
