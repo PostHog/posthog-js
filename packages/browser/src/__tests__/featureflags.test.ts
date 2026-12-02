@@ -965,6 +965,29 @@ describe('stale refresh re-arm after a freshness transition outside a load', () 
 
         await expectOneRefreshAfterExpiry(posthog, endpoint, 4800)
     })
+
+    it('re-arms after reset even when the reload after the reset fails', async () => {
+        const posthog = await createPosthogInstance(uuidv7(), staleTtlConfig)
+        const endpoint = answerFlags(posthog, Date.now() - 10000)
+        await loadStaleFlagsAndRefreshOnce(posthog, endpoint)
+
+        const answerStaleFlags = posthog._send_request
+        posthog._send_request = vi.fn(({ url, callback }) => {
+            if (String(url).includes('/flags')) {
+                posthog._send_request = answerStaleFlags
+                callback?.({ statusCode: 500, json: {} })
+            }
+        }) as PostHog['_send_request']
+        posthog.reset()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(posthog._send_request).toBe(answerStaleFlags)
+
+        endpoint.setEvaluatedAt(Date.now())
+        expect(posthog.getFeatureFlag('the-flag')).toBeUndefined()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(endpoint.flagsRequests()).toBe(3)
+        expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+    })
 })
 
 describe('minimal $feature_flag_called events', () => {
