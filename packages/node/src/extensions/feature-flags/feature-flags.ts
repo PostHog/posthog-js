@@ -912,8 +912,9 @@ class FeatureFlagsPoller {
       let serverEvaluationError: RequiresServerEvaluation | undefined = undefined
       // In a group condition, person filters and person cohort leaves read the person properties
       // and person listing, as the flags service does. Other filters keep reading the group.
+      const conditionAggregation = conditionAggregationOf(condition, flag.filters?.aggregation_group_type_index)
       const personFilterScope: PersonFilterScope | undefined =
-        conditionAggregationOf(condition, flag.filters?.aggregation_group_type_index) != null
+        conditionAggregation != null
           ? {
               properties: evaluationContext.personProperties,
               knownAbsentKeys: evaluationContext.personPropertyKeysKnownAbsent,
@@ -922,13 +923,25 @@ class FeatureFlagsPoller {
       for (const prop of condition.properties) {
         const propertyType = prop.type
         const readsPerson = personFilterScope !== undefined && propertyType === 'person'
-        const filterProperties = readsPerson ? personFilterScope.properties : properties
-        const filterKnownAbsentKeys = readsPerson
+        let filterProperties = readsPerson ? personFilterScope.properties : properties
+        let filterKnownAbsentKeys = readsPerson
           ? personFilterScope.knownAbsentKeys
           : knownAbsentKeysForFilter(prop, knownAbsentKeys, knownAbsentKeysGroupTypeIndex)
         let matches = false
 
         try {
+          const groupSource =
+            propertyType === 'group' ? groupFilterSource(prop, conditionAggregation, evaluationContext) : undefined
+          if (groupSource === 'no_match') {
+            return 'no_match'
+          } else if (groupSource !== undefined) {
+            filterProperties = groupSource.properties
+            filterKnownAbsentKeys =
+              groupSource.missingIsAbsent && !Object.prototype.hasOwnProperty.call(filterProperties, prop.key)
+                ? new Set([prop.key])
+                : groupSource.knownAbsentKeys
+          }
+
           if (propertyType === 'cohort') {
             // In a group condition, the cohort's other leaves read the group properties without a
             // listing, since a cohort's scope is the person.
@@ -1619,7 +1632,11 @@ function getDefinitionUnresolvedReason(
     return 'unsupported_definition'
   }
   const usesUnsupportedProperty = (flagFilters.groups || []).some((condition) =>
-    (condition.properties || []).some((property) => isUnsupportedProperty(property, definitions, new Set()))
+    (condition.properties || []).some(
+      (property) =>
+        isUnsupportedProperty(property, definitions, new Set()) ||
+        isGroupFilterWithoutGroupType(property, conditionAggregationOf(condition, aggregation))
+    )
   )
   return usesUnsupportedProperty ? 'unsupported_definition' : undefined
 }
@@ -1694,6 +1711,78 @@ function isUnsupportedPropertyGroup(
     'values' in value
       ? isUnsupportedPropertyGroup(value, definitions, visitedCohortIds)
       : isUnsupportedProperty(value, definitions, visitedCohortIds)
+  )
+}
+
+/** A group filter without `group_type_index` in a person condition has no group type to read. */
+function isGroupFilterWithoutGroupType(
+  property: FlagProperty & { group_type_index?: number | null },
+  conditionAggregation: number | null | undefined
+): boolean {
+  return property.type === 'group' && property.group_type_index == null && conditionAggregation == null
+}
+
+type GroupFilterSource = {
+  properties: Record<string, any>
+  knownAbsentKeys?: ReadonlySet<string>
+  /** The properties are complete, so a key missing from them is absent. */
+  missingIsAbsent: boolean
+}
+
+/**
+ * Where a group filter reads its properties when that differs from the condition's properties, as
+ * the flags service routes it: a filter of another group type reads that group type, and one
+ * without `group_type_index` in a person condition is unsupported. Undefined means the condition's
+ * properties apply.
+ */
+function groupFilterSource(
+  property: FlagProperty & { group_type_index?: number | null },
+  conditionAggregation: number | null | undefined,
+  evaluationContext: FeatureFlagEvaluationContext
+): GroupFilterSource | 'no_match' | undefined {
+  if (isGroupFilterWithoutGroupType(property, conditionAggregation)) {
+    throw new InconclusiveMatchError(
+      `Can't evaluate group filter '${property.key}' without a group_type_index in a person condition locally`,
+      'unsupported_definition'
+    )
+  }
+  const index = property.group_type_index
+  if (index == null || index === conditionAggregation) {
+    return undefined
+  }
+  const { groups, groupProperties, groupPropertyKeysKnownAbsent } = evaluationContext
+  const groupName = evaluationContext.definitions!.groupTypeMapping[String(index)]
+  if (!groupName) {
+    // The flags service can't tell which supplied group has this index, so with any group context
+    // the filter doesn't match. Without it, the filter reads no properties.
+    return hasGroupContext(groups, groupProperties) ? 'no_match' : { properties: {}, missingIsAbsent: true }
+  }
+  return {
+    properties:
+      (Object.prototype.hasOwnProperty.call(groupProperties, groupName) ? groupProperties[groupName] : undefined) ?? {},
+    knownAbsentKeys: groupPropertyKeysKnownAbsent?.[groupName],
+    // Without a usable key there is no group to load properties for, so the supplied ones are complete.
+    missingIsAbsent: usableGroupKey(groups, groupName) === undefined,
+  }
+}
+
+/** A usable group key, or a group property other than an unusable `$group_key`, as the flags service decides. */
+function hasGroupContext(
+  groups: Record<string, unknown>,
+  groupProperties: Record<string, Record<string, any>>
+): boolean {
+  return (
+    Object.values(groups).some(isUsableGroupKey) ||
+    Object.values(groupProperties).some((properties) =>
+      Object.entries(properties || {}).some(
+        // The /flags request is JSON, which leaves out these values, so they give no context there either.
+        ([key, value]) =>
+          value !== undefined &&
+          typeof value !== 'function' &&
+          typeof value !== 'symbol' &&
+          (key !== '$group_key' || isUsableGroupKey(value))
+      )
+    )
   )
 }
 

@@ -685,7 +685,12 @@ describe('known-absent property keys', () => {
         { flag: 'remote' }
       )
 
-      expect(await posthog.getFeatureFlag('flag', 'user', { personPropertyKeysKnownAbsent: ['tier'] })).toBe('remote')
+      expect(
+        await posthog.getFeatureFlag('flag', 'user', {
+          groups: { organization: 'acme' },
+          personPropertyKeysKnownAbsent: ['tier'],
+        })
+      ).toBe('remote')
       expect(flagsRequests()).toHaveLength(1)
     })
 
@@ -733,7 +738,7 @@ describe('known-absent property keys', () => {
 
       expect(
         await posthog.getFeatureFlag('org-flag', 'user', {
-          groups: { organization: 'acme' },
+          groups: { organization: 'acme', project: 'web' },
           groupPropertyKeysKnownAbsent: { organization: ['plan'] },
         })
       ).toBe('remote')
