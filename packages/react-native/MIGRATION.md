@@ -25,6 +25,7 @@ You need to change code or configuration if your app does any of these:
 - relies on `fetchRetryCount` or `fetchRetryDelay` for events, on `flush()` or `shutdown()` rejecting when delivery fails, or on `posthog.on('error')` firing for network errors (see [Event delivery](#event-delivery))
 - sends `$ai_` events, or calls `captureTraceFeedback()` or `captureTraceMetric()` (see [AI events](#ai-events))
 - registers `$is_identified` or `$process_person_profile`, or sends `null` property values (see [Event properties](#event-properties))
+- registers or passes `$session_id` or `$window_id` that isn't a string, or `$cookieless_mode`, `$ignore_sent_at` or `$product_tour_id` (see [Event properties](#event-properties) and [Per-event options](#per-event-options))
 - registers or passes a property the SDK also sets, such as `$os_name`, `$lib`, `$lib_version`, `$session_id`, `$geoip_disable` or `$recording_status` (see [Event properties](#event-properties))
 - passes `$groups` in the properties of `capture()`, `screen()`, `captureException()` or `identify()` (see [Event properties](#event-properties))
 - calls `identify()` without a distinct ID (see [`identify()`](#identify))
@@ -253,6 +254,7 @@ posthog.setPersonProperties({ plan: 'pro' })
 - `$lib` and `$lib_version` are filled as a pair after your properties. A `$lib` you pass or register without `$lib_version` is sent without one, so the SDK's version isn't attributed to another library, and a `$lib_version` without `$lib` is replaced by the SDK's pair. In 4.x the SDK's pair replaced a registered one, and a caller `$lib` got the SDK's `$lib_version`.
 - A `$groups` passed in the properties of `capture()`, `screen()` or `captureException()` adds to the groups set with `group()` on that event, the passed key winning per group type. In 4.x it was saved as if passed to `group()`, reloading feature flags and processing an anonymous user's person under `personProfiles: 'identified_only'`, and the event carried only the passed groups. Now it applies to that event only: call `group()` for groups that should stay on later events and count for feature flags. A `$groups` passed to `identify()` is no longer saved either; in 4.x it was saved as if passed to `group()`.
 - A registered or caller `$session_id` is sent on that event instead of the SDK's session id. A `null` or blank one counts as unset. In 4.x the SDK's session id always won.
+- `$session_id` and `$window_id` are sent as the top-level `session_id` and `window_id` fields of the event, like posthog-ios and posthog-android 4.0. A value that isn't a string, such as a number, is dropped with a console warning, and the event is sent without it. In 4.x it was sent as a property.
 - A registered or caller `$geoip_disable` wins over the `disableGeoip` option. A per-call `disableGeoip` capture option wins over the `disableGeoip` option and a registered value, and is sent as `$geoip_disable: true` or `false`. A `$geoip_disable` passed on the call wins over all of them. In 4.x `disableGeoip: true` always sent `$geoip_disable: true`, and a per-call `disableGeoip: false` sent nothing.
 - A registered or caller `$recording_status` or `$sdk_debug_*` property wins over the SDK's session replay debug value, except `$sdk_debug_pending_queue_size`, which the SDK always sets. In 4.x the SDK's values replaced them.
 - `$feature_flag_called` events carry `$used_bootstrap_value` only for a flag set in `bootstrap.featureFlags`, as posthog-ios and posthog-android send it. In 4.x every `$feature_flag_called` event carried it. Filter on `$feature_flag_bootstrapped_response` being set to find flag calls for bootstrapped flags.
@@ -276,7 +278,7 @@ posthog.capture('signed_up', {}, { options: { process_person_profile: false } })
 | `disable_skew_correction` | `$ignore_sent_at`         |
 | `product_tour_id`         | `$product_tour_id`        |
 
-The legacy properties still work, and an option wins over its property. `before_send` reads and changes options through `event.options`. A hook that returns a new event keeps them unless it sets `options`, and `options: {}` removes the ones passed on the call.
+The legacy properties still work and are sent as their options, with their values unchanged, and an option wins over its property. PostHog drops an event whose option value it can't read, such as `$cookieless_mode: '1'`, where 4.x sent it as a property, so pass `true` or `false` for `$cookieless_mode` and `$ignore_sent_at`. `before_send` reads and changes options through `event.options`. A hook that returns a new event keeps them unless it sets `options`, and `options: {}` removes the ones passed on the call.
 
 ## App lifecycle events
 
