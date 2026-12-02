@@ -202,6 +202,7 @@ export function LinkQuestion({
                 appearance={appearance}
                 onSubmit={() => onSubmit('link clicked')}
                 onPreviewSubmit={() => onPreviewSubmit('link clicked')}
+                skipSubmitButton={question.skipSubmitButton}
                 canGoBack={canGoBack}
                 onBack={onBack}
             />

@@ -183,6 +183,7 @@ export function LinkQuestion({
           link={question.link}
           appearance={appearance}
           onSubmit={() => onSubmit('link clicked')}
+          skipSubmitButton={question.skipSubmitButton}
         />
       }
     >

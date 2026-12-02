@@ -779,6 +779,8 @@ export type BasicSurveyQuestion = SurveyQuestionBase & {
 export type LinkSurveyQuestion = SurveyQuestionBase & {
   type: typeof SurveyQuestionType.Link
   link?: string | null
+  /** Hides the button, so the survey shows only its text and the close button. */
+  skipSubmitButton?: boolean
 }
 
 export type RatingSurveyQuestion = SurveyQuestionBase & {
