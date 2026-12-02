@@ -4349,7 +4349,12 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
 
     // Properties of a group type without a key still give the flags service group context and the
     // values that group filters of that group type read.
-    const allGroupProperties: Record<string, Properties> = { ...(groupProperties || {}) }
+    const allGroupProperties: Record<string, Properties> = {}
+    for (const [groupName, properties] of Object.entries(groupProperties || {})) {
+      if (properties != null) {
+        allGroupProperties[groupName] = properties
+      }
+    }
     if (groups) {
       for (const groupName of Object.keys(groups)) {
         allGroupProperties[groupName] = {

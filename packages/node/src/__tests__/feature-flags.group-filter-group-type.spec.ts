@@ -110,6 +110,21 @@ describe('group filters read the group type they name', () => {
     })
   })
 
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+  ])('reads %s group properties of another group type as none', async (_name, projectProperties) => {
+    setup(flagWith(tierFilter('is_not_set', null, 1), { aggregation_group_type_index: 0 }))
+
+    expect(
+      await posthog.getFeatureFlag('flag', 'user', {
+        groups: { organization: 'acme' },
+        groupProperties: { organization: { tier: 'enterprise' }, project: projectProperties as any },
+      })
+    ).toBe(true)
+    expect(flagsRequests()).toHaveLength(0)
+  })
+
   describe('a group filter with an unmapped group type index in a person flag', () => {
     it.each<[string, string, unknown, object, boolean]>([
       ['a usable group key', 'is_not_set', null, { groups: { organization: 'acme' } }, false],

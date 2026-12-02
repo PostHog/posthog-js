@@ -1758,7 +1758,8 @@ function groupFilterSource(
     return hasGroupContext(groups, groupProperties) ? 'no_match' : { properties: {}, missingIsAbsent: true }
   }
   return {
-    properties: Object.prototype.hasOwnProperty.call(groupProperties, groupName) ? groupProperties[groupName] : {},
+    properties:
+      (Object.prototype.hasOwnProperty.call(groupProperties, groupName) ? groupProperties[groupName] : undefined) ?? {},
     knownAbsentKeys: groupPropertyKeysKnownAbsent?.[groupName],
     // Without a usable key there is no group to load properties for, so the supplied ones are complete.
     missingIsAbsent: usableGroupKey(groups, groupName) === undefined,
