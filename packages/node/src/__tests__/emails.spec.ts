@@ -1605,6 +1605,24 @@ describe('emails', () => {
       expect(fetch).not.toHaveBeenCalled()
     })
 
+    it('refuses a category that a content getter sets while the send is read', async () => {
+      class RenderingCodeSend {
+        to = 'user@example.com'
+        templateKey = 'welcome'
+        subject = 'Hi'
+        category: string | undefined = undefined
+        get html(): string {
+          this.category = 'newsletter'
+          return '<p>Hi</p>'
+        }
+      }
+
+      const { error } = await posthog.emails.send(new RenderingCodeSend() as unknown as SendEmailOptions)
+
+      expect(error).toMatchObject({ code: 'invalid_form', field: 'category' })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
     it.each([
       ['attachments that are not a list', { filename: 'a.txt', content: 'YQ==' }, 'attachments'],
       ['a hole in a sparse list of attachments', new Array(1), 'attachments__0'],

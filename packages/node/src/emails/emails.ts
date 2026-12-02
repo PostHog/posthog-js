@@ -563,9 +563,12 @@ function contentOf(send: UncheckedSend, distinctId: string | undefined): SendCon
     })
   }
   refuseCategory(send)
-  return send.templateKey === undefined
-    ? { content: templateContent(send, distinctId), files: [] }
-    : codeContent(send, distinctId)
+  const content =
+    send.templateKey === undefined
+      ? { content: templateContent(send, distinctId), files: [] }
+      : codeContent(send, distinctId)
+  refuseCategory(send)
+  return content
 }
 
 function templateContent(send: UncheckedSend, distinctId: string | undefined): Record<string, unknown> {
@@ -743,8 +746,6 @@ async function loadReactRenderer(logger: Logger): Promise<EmailReactRenderer> {
   }
 }
 
-// The type keeps `category` so existing callers still compile. Refusing it, rather than dropping
-// it, stops a marketing email from going out as transactional mail.
 function refuseCategory(send: UncheckedSend): void {
   if (send.category === undefined) {
     return
