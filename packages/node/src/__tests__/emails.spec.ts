@@ -1313,6 +1313,25 @@ describe('emails', () => {
     }
   })
 
+  it.each(['category_not_found', 'marketing_copies_unsupported', 'sandbox_fields_unsupported'])(
+    'keeps the code %s of a refused category send without retrying it',
+    async (code) => {
+      replies = [rejected(400, code), accepted()]
+
+      const { data, error } = await posthog.emails.send({
+        to: 'user@example.com',
+        templateKey: 'monthly-news',
+        subject: 'This month',
+        html: '<p>News {{ unsubscribe_url }}</p>',
+        category: 'newsletter',
+      })
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({ statusCode: 400, code, name: 'validation_error' })
+      expect(fetch).toHaveBeenCalledTimes(1)
+    }
+  )
+
   it.each([
     [400, 'invalid_recipient', 'validation_error'],
     [400, 'recipient_suppressed', 'validation_error'],
@@ -1567,6 +1586,8 @@ describe('emails', () => {
       ['a code send without a subject', { templateKey: 'welcome', html: '<p>Hi</p>' }, 'subject'],
       ['a code send without html or text', { templateKey: 'welcome', subject: 'Hi' }, 'html'],
       ['a code send with html that is not a string', { ...CODE_SEND, html: 1 }, 'html'],
+      ['a code send with a category function', { ...CODE_SEND, category: () => 'newsletter' }, 'category'],
+      ['a code send with a null category', { ...CODE_SEND, category: null }, 'category'],
       ['template data on a code send', { ...CODE_SEND, templateData: { name: 'Jane' } }, 'templateData'],
       [
         "Resend's scheduledAt on the template form",

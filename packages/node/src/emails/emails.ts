@@ -626,6 +626,9 @@ function codeContent(send: UncheckedSend, distinctId: string | undefined): SendC
 
 function codeFormFields(send: UncheckedSend): Record<string, unknown> {
   const { from, replyTo, cc, bcc, captureEngagement, sensitive, tracking, category } = send
+  if (category !== undefined && typeof category !== 'string') {
+    throw invalid('invalid_form', 'category must be the key of a message category, as a string.', 'category')
+  }
   return {
     ...(from !== undefined && { from }),
     ...(replyTo !== undefined && unlessEmpty('reply_to', addressList(replyTo))),
