@@ -4,7 +4,7 @@ The [JavaScript SDK](https://posthog.com/docs/libraries/js.md) runs with the sam
 
 ## Pin and update SDK versions
 
-If you need to review SDK changes before deployment, follow [snippet versioning](https://posthog.com/docs/libraries/js.md#pin-the-snippet-version) for CDN installations or the [package-manager lockfile guidance](https://posthog.com/docs/health-checks/keeping-sdks-current.md#npm-and-package-manager-lockfiles) for npm installations. Use an exact dependency version, commit the lockfile, and enforce frozen installs in CI.
+If you need to review SDK changes before deployment, follow [snippet versioning](https://posthog.com/docs/libraries/js/config.md#html-snippet-and-script-versioning) for CDN installations or the [package-manager lockfile guidance](https://posthog.com/docs/health-checks/keeping-sdks-current.md#npm-and-package-manager-lockfiles) for npm installations. Use an exact dependency version, commit the lockfile, and enforce frozen installs in CI.
 
 Version pins select releases; they don't verify the bytes returned by a CDN or proxy. The token-specific `/array/<token>/config.js` script isn't pinned by `strict_script_versioning`. From `posthog-js` 1.451.0, the SDK only loads it when [JS snippets](https://posthog.com/docs/js-snippets.md) are enabled with `opt_in_site_apps: true`.
 
@@ -114,9 +114,9 @@ Nonces authorize execution; they don't verify script contents or replace SRI.
 
 ## Bundle the SDK without external scripts
 
-To avoid runtime executable downloads, [install the SDK from npm with a package manager](https://posthog.com/docs/libraries/js.md#install-with-a-package-manager) and follow [prevent runtime script downloads](https://posthog.com/docs/libraries/js.md#prevent-runtime-script-downloads) for the no-external import options and feature trade-offs. Installing from npm with the default `posthog-js` import doesn't prevent dependency downloads.
+To avoid runtime executable downloads, [install the SDK from npm with a package manager](https://posthog.com/docs/libraries/js.md#option-2-install-via-package-manager) and follow [prevent runtime script downloads](https://posthog.com/docs/libraries/js.md#bundle-extensions) for the no-external import options and feature trade-offs. Installing from npm with the default `posthog-js` import doesn't prevent dependency downloads.
 
-Set `disable_external_dependency_loading: true` at the first initialization of every SDK instance. This blocks the standard SDK script loader, including executable `config.js` when `opt_in_site_apps` is `true`. Without preloaded configuration, the SDK requests project configuration as JSON. Configuration, flags, and events still use the network. See the [SDK configuration reference](https://posthog.com/docs/libraries/js.md#posthogconfig) for available controls.
+Set `disable_external_dependency_loading: true` at the first initialization of every SDK instance. This blocks the standard SDK script loader, including executable `config.js` when `opt_in_site_apps` is `true`. Without preloaded configuration, the SDK requests project configuration as JSON. Configuration, flags, and events still use the network. See the [SDK configuration reference](https://posthog.com/docs/libraries/js/1.x.x.md#posthogconfig) for available controls.
 
 Don't combine this setup with the snippet, tag-manager installations, or another permissively configured SDK copy. No-external builds don't remove a shared loader or renderer already registered by another bundle.
 

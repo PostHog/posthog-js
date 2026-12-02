@@ -1,10 +1,57 @@
 # Feature flags
 
-## Get feature flag
+## Feature flags
 
-### `PostHog.getFeatureFlag`
+### `posthog.isFeatureEnabled`
 
-> **getFeatureFlag**(`key`, `options?`): `string` \| `boolean` \| `undefined`
+```ts
+isFeatureEnabled(key: string, options?: IsFeatureEnabledOptions): boolean | undefined;
+```
+
+Checks if a feature flag is enabled for the current user.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `key` | `string` | Key of the feature flag. |
+| `options?` | `IsFeatureEnabledOptions` | Optional lookup settings. If `{ send_event: false }`, we won't send a `$feature_flag_called` event to PostHog, or the `$experiment_exposure` event of a config version 2 experiment split. If `{ fresh: true }`, we won't return cached values from localStorage - only values loaded from the server. If `{ defaultValue: false }`, we return that value instead of undefined when the flag has no value. |
+
+#### Returns
+
+`boolean` \| `undefined`
+
+Whether the feature flag is enabled; when the flag has no value, defaultValue if given, otherwise undefined.
+
+#### Remarks
+
+Returns `true` or `false` when the flag has an evaluation value. A `false` result means the
+value evaluated off; it does not mean the SDK observed the flag's global active setting.
+Returns `undefined` when no current evaluation is available, unless `defaultValue` is given.
+Globally inactive flags are omitted from the remote `/flags` response and therefore have no
+value. This is a convenience method that treats any truthy value as enabled.
+
+#### Examples
+
+```js
+// simple feature flag check
+if (posthog.isFeatureEnabled('new-checkout')) {
+    showNewCheckout()
+}
+```
+
+```js
+// disable event tracking
+if (posthog.isFeatureEnabled('feature', { send_event: false })) {
+    // flag checked without sending $feature_flag_called event
+}
+```
+
+### `posthog.getFeatureFlag`
+
+```ts
+getFeatureFlag(key: string, options?: FeatureFlagOptions): string | boolean | undefined;
+```
 
 Gets the value of a feature flag for the current user.
 
@@ -46,45 +93,11 @@ if (variant === 'red') {
 }
 ```
 
-## Get feature flag payload
+### `posthog.getFeatureFlagResult`
 
-### `PostHog.getFeatureFlagPayload`
-
-> **getFeatureFlagPayload**(`key`): `JsonType`
-
-Get feature flag payload value matching key for user (supports multivariate flags).
-
-#### Parameters
-
-| Parameter | Type | Description |
-| ------ | ------ | ------ |
-| `key` | `string` | Key of the feature flag. |
-
-#### Returns
-
-`JsonType`
-
-The feature flag payload.
-
-#### Example
-
-```js
-const betaFeature = posthog.getFeatureFlagResult('beta-feature')
-if (betaFeature?.variant === 'some-value') {
-     const someValue = betaFeature?.payload
-     // do something
-}
+```ts
+getFeatureFlagResult(key: string, options?: FeatureFlagOptions): FeatureFlagResult | undefined;
 ```
-
-#### Deprecated
-
-Use `getFeatureFlagResult()` instead
-
-## Get feature flag result
-
-### `PostHog.getFeatureFlagResult`
-
-> **getFeatureFlagResult**(`key`, `options?`): `FeatureFlagResult` \| `undefined`
 
 Get a feature flag evaluation result including both the flag value and payload.
 
@@ -125,11 +138,11 @@ if (result?.variant === 'red') {
 }
 ```
 
-## Get feature flags
+### `posthog.getAllFeatureFlags`
 
-### `PostHog.getAllFeatureFlags`
-
-> **getAllFeatureFlags**(): `FeatureFlagResult`[]
+```ts
+getAllFeatureFlags(): FeatureFlagResult[];
+```
 
 Returns all currently cached feature flags as `FeatureFlagResult`s. This is a synchronous read of
 the flags from the last load (no network request); call `reloadFeatureFlags()` first to refresh.
@@ -143,99 +156,11 @@ send a `$feature_flag_called` event.
 
 All loaded flags, or an empty array if none are loaded.
 
-## Is feature enabled
+### `posthog.onFeatureFlags`
 
-### `PostHog.isFeatureEnabled`
-
-> **isFeatureEnabled**(`key`, `options?`): `boolean`
-
-Checks if a feature flag is enabled for the current user.
-
-##### Parameters
-
-| Parameter | Type | Description |
-| ------ | ------ | ------ |
-| `key` | `string` | Key of the feature flag. |
-| `options?` | `FeatureFlagOptions` & `object` & `object` | Optional lookup settings. If `{ send_event: false }`, we won't send a `$feature_flag_called` event to PostHog, or the `$experiment_exposure` event of a config version 2 experiment split. If `{ fresh: true }`, we won't return cached values from localStorage - only values loaded from the server. If `{ defaultValue: false }`, we return that value instead of undefined when the flag has no value. |
-
-##### Returns
-
-`boolean`
-
-Whether the feature flag is enabled; when the flag has no value, defaultValue if given, otherwise undefined.
-
-##### Remarks
-
-Returns `true` or `false` when the flag has an evaluation value. A `false` result means the
-value evaluated off; it does not mean the SDK observed the flag's global active setting.
-Returns `undefined` when no current evaluation is available, unless `defaultValue` is given.
-Globally inactive flags are omitted from the remote `/flags` response and therefore have no
-value. This is a convenience method that treats any truthy value as enabled.
-
-##### Examples
-
-```js
-// simple feature flag check
-if (posthog.isFeatureEnabled('new-checkout')) {
-    showNewCheckout()
-}
+```ts
+onFeatureFlags(callback: FeatureFlagsCallback): () => void;
 ```
-
-```js
-// disable event tracking
-if (posthog.isFeatureEnabled('feature', { send_event: false })) {
-    // flag checked without sending $feature_flag_called event
-}
-```
-
-#### Call Signature
-
-> **isFeatureEnabled**(`key`, `options?`): `boolean` \| `undefined`
-
-Checks if a feature flag is enabled for the current user.
-
-##### Parameters
-
-| Parameter | Type | Description |
-| ------ | ------ | ------ |
-| `key` | `string` | Key of the feature flag. |
-| `options?` | `IsFeatureEnabledOptions` | Optional lookup settings. If `{ send_event: false }`, we won't send a `$feature_flag_called` event to PostHog, or the `$experiment_exposure` event of a config version 2 experiment split. If `{ fresh: true }`, we won't return cached values from localStorage - only values loaded from the server. If `{ defaultValue: false }`, we return that value instead of undefined when the flag has no value. |
-
-##### Returns
-
-`boolean` \| `undefined`
-
-Whether the feature flag is enabled; when the flag has no value, defaultValue if given, otherwise undefined.
-
-##### Remarks
-
-Returns `true` or `false` when the flag has an evaluation value. A `false` result means the
-value evaluated off; it does not mean the SDK observed the flag's global active setting.
-Returns `undefined` when no current evaluation is available, unless `defaultValue` is given.
-Globally inactive flags are omitted from the remote `/flags` response and therefore have no
-value. This is a convenience method that treats any truthy value as enabled.
-
-##### Examples
-
-```js
-// simple feature flag check
-if (posthog.isFeatureEnabled('new-checkout')) {
-    showNewCheckout()
-}
-```
-
-```js
-// disable event tracking
-if (posthog.isFeatureEnabled('feature', { send_event: false })) {
-    // flag checked without sending $feature_flag_called event
-}
-```
-
-## On feature flags
-
-### `PostHog.onFeatureFlags`
-
-> **onFeatureFlags**(`callback`): () => `void`
 
 Register an event listener that runs when feature flags become available or when they change.
 If there are flags, the listener is called immediately in addition to being called on future changes.
@@ -264,17 +189,13 @@ posthog.onFeatureFlags(function(featureFlags, featureFlagsVariants, { errorsLoad
 })
 ```
 
-## Reload feature flags
+### `posthog.reloadFeatureFlags`
 
-### `PostHog.reloadFeatureFlags`
-
-> **reloadFeatureFlags**(): `void`
+```ts
+reloadFeatureFlags(): void;
+```
 
 Feature flag values are cached. If something has changed with your user and you'd like to refetch their flag values, call this method.
-
-#### Returns
-
-`void`
 
 #### Example
 
@@ -282,11 +203,11 @@ Feature flag values are cached. If something has changed with your user and you'
 posthog.reloadFeatureFlags()
 ```
 
-## Set person properties for flags
+### `posthog.setPersonPropertiesForFlags`
 
-### `PostHog.setPersonPropertiesForFlags`
-
-> **setPersonPropertiesForFlags**(`properties`, `reloadFeatureFlags?`): `void`
+```ts
+setPersonPropertiesForFlags(properties: Properties, reloadFeatureFlags?: boolean): void;
+```
 
 Sometimes, you might want to evaluate feature flags using properties that haven't been ingested yet,
 or were set incorrectly earlier. You can do so by setting properties the flag depends on with these calls:
@@ -297,10 +218,6 @@ or were set incorrectly earlier. You can do so by setting properties the flag de
 | ------ | ------ | ------ | ------ |
 | `properties` | `Properties` | `undefined` | The properties to override. |
 | `reloadFeatureFlags?` | `boolean` | `true` | Whether to reload feature flags. |
-
-#### Returns
-
-`void`
 
 #### Examples
 
@@ -314,11 +231,11 @@ posthog.setPersonPropertiesForFlags({'property1': 'value', property2: 'value2'})
 posthog.setPersonPropertiesForFlags({'property1': 'value', property2: 'value2'}, false)
 ```
 
-## Reset person properties for flags
+### `posthog.resetPersonPropertiesForFlags`
 
-### `PostHog.resetPersonPropertiesForFlags`
-
-> **resetPersonPropertiesForFlags**(`reloadFeatureFlags?`): `void`
+```ts
+resetPersonPropertiesForFlags(reloadFeatureFlags?: boolean): void;
+```
 
 Resets the person properties for feature flags.
 
@@ -327,10 +244,6 @@ Resets the person properties for feature flags.
 | Parameter | Type | Default value | Description |
 | ------ | ------ | ------ | ------ |
 | `reloadFeatureFlags?` | `boolean` | `true` | Whether to reload feature flags. |
-
-#### Returns
-
-`void`
 
 #### Examples
 
@@ -343,11 +256,11 @@ posthog.resetPersonPropertiesForFlags()
 posthog.resetPersonPropertiesForFlags(false)
 ```
 
-## Set group properties for flags
+### `posthog.setGroupPropertiesForFlags`
 
-### `PostHog.setGroupPropertiesForFlags`
-
-> **setGroupPropertiesForFlags**(`properties`, `reloadFeatureFlags?`): `void`
+```ts
+setGroupPropertiesForFlags(properties: object, reloadFeatureFlags?: boolean): void;
+```
 
 Set override group properties for feature flags.
 This is used when dealing with new groups / where you don't want to wait for ingestion
@@ -358,12 +271,8 @@ Takes in an object, the key of which is the group type.
 
 | Parameter | Type | Default value | Description |
 | ------ | ------ | ------ | ------ |
-| `properties` | \{\[`type`: `string`\]: `Properties`; \} | `undefined` | The properties to override, the key of which is the group type. |
+| `properties` | \{ \[`type`: `string`\]: `Properties`; \} | `undefined` | The properties to override, the key of which is the group type. |
 | `reloadFeatureFlags?` | `boolean` | `true` | Whether to reload feature flags. |
-
-#### Returns
-
-`void`
 
 #### Examples
 
@@ -377,11 +286,11 @@ posthog.setGroupPropertiesForFlags({'organization': { name: 'CYZ', employees: '1
 posthog.setGroupPropertiesForFlags({'organization': { name: 'CYZ', employees: '11' } }, false)
 ```
 
-## Reset group properties for flags
+### `posthog.resetGroupPropertiesForFlags`
 
-### `PostHog.resetGroupPropertiesForFlags`
-
-> **resetGroupPropertiesForFlags**(`group_type?`): `void`
+```ts
+resetGroupPropertiesForFlags(group_type?: string): void;
+```
 
 Resets the group properties for feature flags.
 
@@ -391,12 +300,56 @@ Resets the group properties for feature flags.
 | ------ | ------ | ------ |
 | `group_type?` | `string` | Optional group type to reset. If omitted, all group properties are reset. |
 
-#### Returns
-
-`void`
-
 #### Example
 
 ```js
 posthog.resetGroupPropertiesForFlags()
+```
+
+### `posthog.updateFlags`
+
+```ts
+updateFlags(
+   flags: Record<string, boolean | string>,
+   payloads?: Record<string, JsonType>,
+   options?: object
+): void;
+```
+
+Manually update feature flag values without making a network request.
+
+This is useful when you have feature flag values from an external source
+(e.g., server-side evaluation, edge middleware) and want to inject them
+into the client SDK.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `flags` | `Record`\<`string`, `boolean` \| `string`\> | An object mapping flag keys to their values (boolean or string variant) |
+| `payloads?` | `Record`\<`string`, `JsonType`\> | Optional object mapping flag keys to their JSON payloads |
+| `options?` | \{ `merge?`: `boolean`; \} | Optional settings. Use `{ merge: true }` to merge with existing flags instead of replacing. |
+| `options.merge?` | `boolean` | - |
+
+#### Example
+
+```js
+// Replace all flags with server-evaluated values
+posthog.updateFlags({
+  'my-flag': true,
+  'my-experiment': 'variant-a'
+})
+
+// Merge with existing flags (update only specified flags)
+posthog.updateFlags(
+  { 'my-flag': true },
+  undefined,
+  { merge: true }
+)
+
+// With payloads
+posthog.updateFlags(
+  { 'my-flag': true },
+  { 'my-flag': { some: 'data' } }
+)
 ```

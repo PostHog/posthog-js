@@ -1,12 +1,14 @@
 # Error tracking
 
-## Capture exception
+## Error tracking
 
-### `PostHog.captureException`
+### `posthog.captureException`
 
-> **captureException**(`error`, `additionalProperties?`): `CaptureResult` \| `undefined`
+```ts
+captureException(error: unknown, additionalProperties?: Properties): CaptureResult | undefined;
+```
 
-Capture a caught exception manually
+Captures a caught exception manually.
 
 #### Parameters
 
@@ -37,25 +39,22 @@ try {
 posthog.captureException(error, {
   customProperty: 'value',
   anotherProperty: ['I', 'can be a list'],
-  ...
 })
 ```
 
-### `PostHog.startExceptionAutocapture`
+### `posthog.startExceptionAutocapture`
 
-> **startExceptionAutocapture**(`config?`): `void`
+```ts
+startExceptionAutocapture(config?: ExceptionAutoCaptureConfig): void;
+```
 
-turns exception autocapture on, and updates the config option `capture_exceptions` to the provided config (or `true`)
+Turns exception autocapture on and updates the `capture_exceptions` config option.
 
 #### Parameters
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
 | `config?` | `ExceptionAutoCaptureConfig` | optional configuration option to control the exception autocapture behavior |
-
-#### Returns
-
-`void`
 
 #### Examples
 
@@ -67,22 +66,19 @@ posthog.startExceptionAutocapture()
 ```js
 // Start and override controls
 posthog.startExceptionAutocapture({
-  // you don't have to send all of these (unincluded values will use the default)
-  capture_unhandled_errors: true || false,
-  capture_unhandled_rejections: true || false,
-  capture_console_errors: true || false
+  capture_unhandled_errors: true,
+  capture_unhandled_rejections: true,
+  capture_console_errors: false,
 })
 ```
 
-### `PostHog.stopExceptionAutocapture`
+### `posthog.stopExceptionAutocapture`
 
-> **stopExceptionAutocapture**(): `void`
+```ts
+stopExceptionAutocapture(): void;
+```
 
-turns exception autocapture off by updating the config option `capture_exceptions` to `false`
-
-#### Returns
-
-`void`
+Turns exception autocapture off by setting `capture_exceptions` to `false`.
 
 #### Example
 
@@ -91,11 +87,11 @@ turns exception autocapture off by updating the config option `capture_exception
 posthog.stopExceptionAutocapture()
 ```
 
-## Exception steps
+### `posthog.addExceptionStep`
 
-### `PostHog.addExceptionStep`
-
-> **addExceptionStep**(`message`, `properties?`): `void`
+```ts
+addExceptionStep(message: string, properties?: Properties): void;
+```
 
 Add a breadcrumb-like step that will be attached to the next captured exception.
 
@@ -105,10 +101,6 @@ Add a breadcrumb-like step that will be attached to the next captured exception.
 | ------ | ------ | ------ |
 | `message` | `string` | The step message. |
 | `properties?` | `Properties` | Additional context for this step. |
-
-#### Returns
-
-`void`
 
 #### Example
 

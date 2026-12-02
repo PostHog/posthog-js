@@ -1,22 +1,27 @@
 # Session replay
 
-## Start session recording
+## Session replay
 
-### `PostHog.startSessionRecording`
+### `posthog.startSessionRecording`
 
-> **startSessionRecording**(`override?`): `void`
+```ts
+startSessionRecording(override?:
+  | true
+  | {
+  event_trigger?: true;
+  linked_flag?: boolean;
+  sampling?: boolean;
+  url_trigger?: true;
+}): void;
+```
 
-turns session recording on, and updates the config option `disable_session_recording` to false
+Turns session recording on and sets `disable_session_recording` to `false`.
 
 #### Parameters
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `override?` | `true` \| \{ `event_trigger?`: `true`; `linked_flag?`: `boolean`; `sampling?`: `boolean`; `url_trigger?`: `true`; \} | optional boolean to override the default sampling behavior - ensures the next session recording to start will not be skipped by sampling or linked_flag config. `true` is shorthand for { sampling: true, linked_flag: true } |
-
-#### Returns
-
-`void`
+| `override?` | \| `true` \| \{ `event_trigger?`: `true`; `linked_flag?`: `boolean`; `sampling?`: `boolean`; `url_trigger?`: `true`; \} | optional boolean to override the default sampling behavior - ensures the next session recording to start will not be skipped by sampling or linked_flag config. `true` is shorthand for { sampling: true, linked_flag: true } |
 
 #### Examples
 
@@ -26,28 +31,21 @@ posthog.startSessionRecording(true)
 ```
 
 ```js
-// Start and override controls
+// Start and override specific controls
 posthog.startSessionRecording({
-  // you don't have to send all of these
-  sampling: true || false,
-  linked_flag: true || false,
-  url_trigger: true || false,
-  event_trigger: true || false
+  sampling: true,
+  linked_flag: false,
+  url_trigger: true,
 })
 ```
 
-## Stop session recording
+### `posthog.stopSessionRecording`
 
-### `PostHog.stopSessionRecording`
+```ts
+stopSessionRecording(): void;
+```
 
-> **stopSessionRecording**(): `void`
-
-turns session recording off, and updates the config option
-disable_session_recording to true
-
-#### Returns
-
-`void`
+Turns session recording off and sets `disable_session_recording` to `true`.
 
 #### Example
 
@@ -56,14 +54,13 @@ disable_session_recording to true
 posthog.stopSessionRecording()
 ```
 
-## Is session replay active
+### `posthog.sessionRecordingStarted`
 
-### `PostHog.sessionRecordingStarted`
+```ts
+sessionRecordingStarted(): boolean;
+```
 
-> **sessionRecordingStarted**(): `boolean`
-
-returns a boolean indicating whether session recording
-is currently running
+Returns whether session recording is currently running.
 
 #### Returns
 
@@ -80,11 +77,53 @@ if (posthog.sessionRecordingStarted()) {
 }
 ```
 
-## Get session ID
+### `posthog.get_session_replay_url`
 
-### `PostHog.get_session_id`
+```ts
+get_session_replay_url(options?: object): string;
+```
 
-> **get\_session\_id**(): `string`
+Returns the Replay url for the current session.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `options?` | \{ `timestampLookBack?`: `number`; `withTimestamp?`: `boolean`; \} | Options for the URL. |
+| `options.timestampLookBack?` | `number` | How many seconds to look back for the timestamp. |
+| `options.withTimestamp?` | `boolean` | Whether to include the timestamp in the URL. |
+
+#### Returns
+
+`string`
+
+The URL for the current session replay, or an empty string if sessions are unavailable.
+
+#### Examples
+
+```js
+// basic usage
+posthog.get_session_replay_url()
+```
+
+```js
+// timestamp
+posthog.get_session_replay_url({ withTimestamp: true })
+```
+
+```js
+// timestamp and lookback
+posthog.get_session_replay_url({
+  withTimestamp: true,
+  timestampLookBack: 30 // look back 30 seconds
+})
+```
+
+### `posthog.get_session_id`
+
+```ts
+get_session_id(): string;
+```
 
 Returns the current session_id.
 
@@ -99,9 +138,11 @@ The stored session ID for the current session. This may be an empty string if th
 This should only be used for informative purposes.
 Any actual internal use case for the session_id should be handled by the sessionManager.
 
-### `PostHog.onSessionId`
+### `posthog.onSessionId`
 
-> **onSessionId**(`callback?`): () => `void`
+```ts
+onSessionId(callback: SessionIdChangedCallback): () => void;
+```
 
 Register an event listener that runs whenever the session id or window id change.
 If there is already a session id, the listener is called immediately in addition to being called on future changes.
@@ -112,11 +153,11 @@ Can be used, for example, to sync the PostHog session id with a backend session.
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `callback?` | `SessionIdChangedCallback` | The callback function will be called once a session id is present or when it or the window id are updated. |
+| `callback` | `SessionIdChangedCallback` | Called once a session ID is present or when it or the window ID changes. |
 
 #### Returns
 
-A function that can be called to unsubscribe the listener. E.g. Used by `useEffect` when the component unmounts.
+Unsubscribe function.
 
 () => `void`
 

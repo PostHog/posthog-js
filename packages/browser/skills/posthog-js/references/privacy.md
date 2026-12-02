@@ -1,20 +1,12 @@
 # Privacy and consent
 
-## Opt in
+## Privacy and consent
 
-### `PostHog.clear_opt_in_out_capturing`
+### `posthog.opt_in_capturing`
 
-> **clear\_opt\_in\_out\_capturing**(): `void`
-
-Clear the user's opt in/out status of data capturing and cookies/localstorage for this PostHog instance
-
-#### Returns
-
-`void`
-
-### `PostHog.opt_in_capturing`
-
-> **opt\_in\_capturing**(`options?`): `void`
+```ts
+opt_in_capturing(options?: object): void;
+```
 
 Opts the user into data capturing and persistence.
 
@@ -25,10 +17,6 @@ Opts the user into data capturing and persistence.
 | `options?` | \{ `captureEventName?`: `false` \| `EventName` \| `null`; `captureProperties?`: `Properties`; \} | A dictionary of opt-in options. |
 | `options.captureEventName?` | `false` \| `EventName` \| `null` | Event name to use for capturing the opt-in action. Set to `null` or `false` to skip capturing the opt-in event. Defaults to `$opt_in`. |
 | `options.captureProperties?` | `Properties` | Set of properties to capture along with the opt-in action. |
-
-#### Returns
-
-`void`
 
 #### Remarks
 
@@ -59,15 +47,13 @@ posthog.opt_in_capturing({
 })
 ```
 
-### `PostHog.opt_out_capturing`
+### `posthog.opt_out_capturing`
 
-> **opt\_out\_capturing**(): `void`
+```ts
+opt_out_capturing(): void;
+```
 
 Opts the user out of data capturing and persistence.
-
-#### Returns
-
-`void`
 
 #### Remarks
 
@@ -81,11 +67,11 @@ If `opt_out_persistence_by_default` is true, SDK persistence will also be disabl
 posthog.opt_out_capturing()
 ```
 
-## Is opt out
+### `posthog.has_opted_in_capturing`
 
-### `PostHog.has_opted_in_capturing`
-
-> **has\_opted\_in\_capturing**(): `boolean`
+```ts
+has_opted_in_capturing(): boolean;
+```
 
 Checks if the user has opted into data capturing.
 
@@ -107,9 +93,11 @@ if (posthog.has_opted_in_capturing()) {
 }
 ```
 
-### `PostHog.has_opted_out_capturing`
+### `posthog.has_opted_out_capturing`
 
-> **has\_opted\_out\_capturing**(): `boolean`
+```ts
+has_opted_out_capturing(): boolean;
+```
 
 Checks if the user has opted out of data capturing.
 
@@ -134,9 +122,11 @@ if (posthog.has_opted_out_capturing()) {
 }
 ```
 
-### `PostHog.is_capturing`
+### `posthog.is_capturing`
 
-> **is\_capturing**(): `boolean`
+```ts
+is_capturing(): boolean;
+```
 
 Checks whether the PostHog library is currently capturing events.
 
@@ -150,19 +140,17 @@ user has opted out or been defaulted to opt-out.
 
 `boolean`
 
-whether the posthog library is capturing events
+Whether the SDK is capturing events.
 
-#### See
+#### Remarks
 
- -
- -
- -
+Controlled by `cookieless_mode`, `opt_out_persistence_by_default`, and `respect_dnt`.
 
-## Consent gating
+### `posthog.get_explicit_consent_status`
 
-### `PostHog.get_explicit_consent_status`
-
-> **get\_explicit\_consent\_status**(): `"granted"` \| `"denied"` \| `"pending"`
+```ts
+get_explicit_consent_status(): "granted" | "denied" | "pending";
+```
 
 Returns the explicit consent status of the user.
 
@@ -190,3 +178,11 @@ if (consentStatus === "granted") {
     // user has not made a choice, show consent banner
 }
 ```
+
+### `posthog.clear_opt_in_out_capturing`
+
+```ts
+clear_opt_in_out_capturing(): void;
+```
+
+Clear the user's opt in/out status of data capturing and cookies/localstorage for this PostHog instance

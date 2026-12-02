@@ -1,10 +1,16 @@
 # Events and properties
 
-## Capture
+## Events and properties
 
-### `PostHog.capture`
+### `posthog.capture`
 
-> **capture**(`event_name`, `properties?`, `options?`): `CaptureResult` \| `undefined`
+```ts
+capture(
+   event_name: EventName,
+   properties?: Properties | null,
+   options?: CaptureOptions
+): CaptureResult | undefined;
+```
 
 Captures an event with optional properties and configuration.
 
@@ -26,7 +32,10 @@ The capture result containing event data, or undefined if capture failed
 
 You can capture arbitrary object-like values as events. [Learn about capture best practices](https://posthog.com/docs/product-analytics/capture-events.md)
 
-#### Example
+To send a critical event right before page navigation or reload, pass `{ transport: 'sendBeacon', send_instantly: true }`.
+Passing `transport: 'sendBeacon'` alone chooses the transport without bypassing the batch queue, so add `send_instantly: true` when you cannot wait for the flush interval.
+
+#### Examples
 
 ```js
 // basic event capture
@@ -36,166 +45,20 @@ posthog.capture('cta-button-clicked', {
 })
 ```
 
-## Capture AI
-
-### `PostHog.captureTraceFeedback`
-
-> **captureTraceFeedback**(`traceId`, `userFeedback`): `void`
-
-Capture written user feedback for a LLM trace. Numeric values are converted to strings.
-
-#### Parameters
-
-| Parameter | Type | Description |
-| ------ | ------ | ------ |
-| `traceId` | `string` \| `number` | The trace ID to capture feedback for. |
-| `userFeedback` | `string` | The feedback to capture. |
-
-#### Returns
-
-`void`
-
-### `PostHog.captureTraceMetric`
-
-> **captureTraceMetric**(`traceId`, `metricName`, `metricValue`): `void`
-
-Capture a metric for a LLM trace. Numeric values are converted to strings.
-
-#### Parameters
-
-| Parameter | Type | Description |
-| ------ | ------ | ------ |
-| `traceId` | `string` \| `number` | The trace ID to capture the metric for. |
-| `metricName` | `string` | The name of the metric to capture. |
-| `metricValue` | `string` \| `number` \| `boolean` | The value of the metric to capture. |
-
-#### Returns
-
-`void`
-
-## Logs
-
-### `PostHog.logger`
-
-> **get** **logger**(): `Logger`
-
-Logger with convenience methods for each severity level.
-
-##### Example
-
 ```js
-posthog.logger.info('checkout completed', { order_id: 'ord_789' })
-posthog.logger.error('payment failed', { error_code: 'E001' })
+// send immediately before page unload
+posthog.capture(
+    'user_clicked_reload',
+    { button: 'reload' },
+    { transport: 'sendBeacon', send_instantly: true }
+)
 ```
 
-##### Returns
+### `posthog.register`
 
-`Logger`
-
-### `PostHog.captureLog`
-
-> **captureLog**(`options`): `void`
-
-Capture a log entry and send it to the PostHog logs endpoint.
-
-Note: logs are not subject to the user agent (bot) filter that drops events,
-so they are still sent from sessions whose events are dropped.
-
-#### Parameters
-
-| Parameter | Type | Description |
-| ------ | ------ | ------ |
-| `options` | `CaptureLogOptions` | The log entry options |
-
-#### Returns
-
-`void`
-
-#### Example
-
-```js
-posthog.captureLog({
-  body: 'checkout completed',
-  level: 'info',
-  attributes: { order_id: 'ord_789', amount_cents: 4999 },
-})
+```ts
+register(properties: Properties, days?: number): void;
 ```
-
-## Register
-
-### `PostHog.get_property`
-
-> **get\_property**(`property_name`): `any`
-
-Returns the value of a super property. Returns undefined if the property doesn't exist.
-
-#### Parameters
-
-| Parameter | Type | Description |
-| ------ | ------ | ------ |
-| `property_name` | `string` | The name of the super property you want to retrieve |
-
-#### Returns
-
-`any`
-
-The stored property value, or undefined if it is not set.
-
-#### Remarks
-
-get_property() can only be called after the PostHog library has finished loading.
-init() has a loaded function available to handle this automatically.
-
-#### Example
-
-```js
-// grab value for '$user_id' after the posthog library has loaded
-posthog.init('<YOUR PROJECT TOKEN>', {
-    loaded: function(posthog) {
-        user_id = posthog.get_property('$user_id');
-    }
-});
-```
-
-### `PostHog.getSessionProperty`
-
-> **getSessionProperty**(`property_name`): `any`
-
-Returns the value of the session super property named property_name. If no such
-property is set, getSessionProperty() will return the undefined value.
-
-#### Parameters
-
-| Parameter | Type | Description |
-| ------ | ------ | ------ |
-| `property_name` | `string` | The name of the session super property you want to retrieve |
-
-#### Returns
-
-`any`
-
-The stored session property value, or undefined if it is not set.
-
-#### Remarks
-
-This is based on browser-level `sessionStorage`, NOT the PostHog session.
-getSessionProperty() can only be called after the PostHog library has finished loading.
-init() has a loaded function available to handle this automatically.
-
-#### Example
-
-```js
-// grab value for 'user_id' after the posthog library has loaded
-posthog.init('YOUR PROJECT TOKEN', {
-    loaded: function(posthog) {
-        user_id = posthog.getSessionProperty('user_id');
-    }
-});
-```
-
-### `PostHog.register`
-
-> **register**(`properties`, `days?`): `void`
 
 Registers super properties that are included with all events.
 
@@ -205,10 +68,6 @@ Registers super properties that are included with all events.
 | ------ | ------ | ------ |
 | `properties` | `Properties` | properties to store about the user |
 | `days?` | `number` | How many days since the user's last visit to store the super properties |
-
-#### Returns
-
-`void`
 
 #### Remarks
 
@@ -236,9 +95,54 @@ posthog.register({
 posthog.register({ campaign: 'summer_sale' }, 7) // expires in 7 days
 ```
 
-### `PostHog.register_for_session`
+### `posthog.register_once`
 
-> **register\_for\_session**(`properties`): `void`
+```ts
+register_once(
+   properties: Properties,
+   default_value?: any,
+   days?: number
+): void;
+```
+
+Registers super properties only if they haven't been set before.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `properties` | `Properties` | An associative array of properties to store about the user |
+| `default_value?` | `any` | Value to override if already set in super properties (ex: 'False') Default: 'None' |
+| `days?` | `number` | How many days since the users last visit to store the super properties |
+
+#### Remarks
+
+Unlike `register()`, this method will not overwrite existing super properties.
+Use this for properties that should only be set once, like signup date or initial referrer.
+
+#### Examples
+
+```js
+// register once-only properties
+posthog.register_once({
+    first_login_date: new Date().toISOString(),
+    initial_referrer: document.referrer
+})
+```
+
+```js
+// override existing value if it matches default
+posthog.register_once(
+    { user_type: 'premium' },
+    'unknown'  // overwrite if current value is 'unknown'
+)
+```
+
+### `posthog.register_for_session`
+
+```ts
+register_for_session(properties: Properties): void;
+```
 
 Registers super properties for the current session only.
 
@@ -247,10 +151,6 @@ Registers super properties for the current session only.
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
 | `properties` | `Properties` | An associative array of properties to store about the user |
-
-#### Returns
-
-`void`
 
 #### Remarks
 
@@ -276,52 +176,11 @@ posthog.register_for_session({
 })
 ```
 
-### `PostHog.register_once`
+### `posthog.unregister`
 
-> **register\_once**(`properties`, `default_value?`, `days?`): `void`
-
-Registers super properties only if they haven't been set before.
-
-#### Parameters
-
-| Parameter | Type | Description |
-| ------ | ------ | ------ |
-| `properties` | `Properties` | An associative array of properties to store about the user |
-| `default_value?` | `any` | Value to override if already set in super properties (ex: 'False') Default: 'None' |
-| `days?` | `number` | How many days since the users last visit to store the super properties |
-
-#### Returns
-
-`void`
-
-#### Remarks
-
-Unlike `register()`, this method will not overwrite existing super properties.
-Use this for properties that should only be set once, like signup date or initial referrer.
-
-#### Examples
-
-```js
-// register once-only properties
-posthog.register_once({
-    first_login_date: new Date().toISOString(),
-    initial_referrer: document.referrer
-})
+```ts
+unregister(property: string): void;
 ```
-
-```js
-// override existing value if it matches default
-posthog.register_once(
-    { user_type: 'premium' },
-    'unknown'  // overwrite if current value is 'unknown'
-)
-```
-
-## Unregister
-
-### `PostHog.unregister`
-
-> **unregister**(`property`): `void`
 
 Removes a super property from persistent storage.
 
@@ -330,10 +189,6 @@ Removes a super property from persistent storage.
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
 | `property` | `string` | The name of the super property to remove |
-
-#### Returns
-
-`void`
 
 #### Remarks
 
@@ -347,9 +202,11 @@ The property will be permanently removed from the user's profile.
 posthog.unregister('plan_type')
 ```
 
-### `PostHog.unregister_for_session`
+### `posthog.unregister_for_session`
 
-> **unregister\_for\_session**(`property`): `void`
+```ts
+unregister_for_session(property: string): void;
+```
 
 Removes a session super property from the current session.
 
@@ -358,10 +215,6 @@ Removes a session super property from the current session.
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
 | `property` | `string` | The name of the session super property to remove |
-
-#### Returns
-
-`void`
 
 #### Remarks
 
@@ -374,3 +227,158 @@ The property is removed from sessionStorage.
 // remove a session property
 posthog.unregister_for_session('current_flow')
 ```
+
+### `posthog.get_property`
+
+```ts
+get_property(property_name: string): any;
+```
+
+Returns the value of a super property. Returns undefined if the property doesn't exist.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `property_name` | `string` | The name of the super property you want to retrieve |
+
+#### Returns
+
+`any`
+
+The stored property value, or undefined if it is not set.
+
+#### Remarks
+
+get_property() can only be called after the PostHog library has finished loading.
+init() has a loaded function available to handle this automatically.
+
+#### Example
+
+```js
+// grab value for '$user_id' after the posthog library has loaded
+posthog.init('<ph_project_token>', {
+    loaded: function(posthog) {
+        user_id = posthog.get_property('$user_id');
+    }
+});
+```
+
+### `posthog.getSessionProperty`
+
+```ts
+getSessionProperty(property_name: string): any;
+```
+
+Returns the value of the session super property named property_name. If no such
+property is set, getSessionProperty() will return the undefined value.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `property_name` | `string` | The name of the session super property you want to retrieve |
+
+#### Returns
+
+`any`
+
+The stored session property value, or undefined if it is not set.
+
+#### Remarks
+
+This is based on browser-level `sessionStorage`, NOT the PostHog session.
+getSessionProperty() can only be called after the PostHog library has finished loading.
+init() has a loaded function available to handle this automatically.
+
+#### Example
+
+```js
+// grab value for 'user_id' after the posthog library has loaded
+posthog.init('<ph_project_token>', {
+    loaded: function(posthog) {
+        user_id = posthog.getSessionProperty('user_id');
+    }
+});
+```
+
+### `posthog.logger`
+
+```ts
+get logger(): Logger;
+```
+
+Logger with convenience methods for each severity level.
+
+#### Example
+
+```js
+posthog.logger.info('checkout completed', { order_id: 'ord_789' })
+posthog.logger.error('payment failed', { error_code: 'E001' })
+```
+
+#### Returns
+
+`Logger`
+
+### `posthog.captureLog`
+
+```ts
+captureLog(options: CaptureLogOptions): void;
+```
+
+Capture a log entry and send it to the PostHog logs endpoint.
+
+Note: logs are not subject to the user agent (bot) filter that drops events,
+so they are still sent from sessions whose events are dropped.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `options` | `CaptureLogOptions` | The log entry options |
+
+#### Example
+
+```js
+posthog.captureLog({
+  body: 'checkout completed',
+  level: 'info',
+  attributes: { order_id: 'ord_789', amount_cents: 4999 },
+})
+```
+
+### `posthog.captureTraceFeedback`
+
+```ts
+captureTraceFeedback(traceId: string | number, userFeedback: string): void;
+```
+
+Capture written user feedback for a LLM trace. Numeric values are converted to strings.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `traceId` | `string` \| `number` | The trace ID to capture feedback for. |
+| `userFeedback` | `string` | The feedback to capture. |
+
+### `posthog.captureTraceMetric`
+
+```ts
+captureTraceMetric(
+   traceId: string | number,
+   metricName: string,
+   metricValue: string | number | boolean
+): void;
+```
+
+Capture a metric for a LLM trace. Numeric values are converted to strings.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `traceId` | `string` \| `number` | The trace ID to capture the metric for. |
+| `metricName` | `string` | The name of the metric to capture. |
+| `metricValue` | `string` \| `number` \| `boolean` | The value of the metric to capture. |
