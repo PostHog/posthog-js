@@ -1,4 +1,5 @@
 import type { MCPAnalyticsData, McpEvent, MCPAnalyticsSessionSource, SessionInfo } from '../types'
+import type { ResolvedSession } from './session'
 
 export interface RequestScope {
   data: MCPAnalyticsData
@@ -6,6 +7,55 @@ export interface RequestScope {
   sessionSource: MCPAnalyticsSessionSource | undefined
   /** Snapshot: a later request on the same session may replace the shared identity. */
   attribution: SessionInfo
+  pending?: PendingCustomEvents
+}
+
+/**
+ * Custom events captured while a call's session is a handle minted for it. That
+ * handle groups the call only once its result delivers it, so the events wait
+ * until the call settles and then take the call's own session.
+ */
+export interface PendingCustomEvents {
+  events: McpEvent[]
+  settled?: { sessionId: string | undefined; sessionSource: MCPAnalyticsSessionSource | undefined }
+  /** The session the call has without its handle, for events past the bound. */
+  overflow: ResolvedSession
+  warnedOverflow?: boolean
+}
+
+// A call holds this many custom events until it settles; the rest go out at once.
+export const MAX_HELD_CUSTOM_EVENTS = 1000
+
+/**
+ * Holds a custom event until its call settles, fixed as it was when captured: its
+ * top-level properties and options are copied, and its duration is the capture's.
+ * Returns false past the bound, when the caller sends it at once instead.
+ */
+export function holdCustomEvent(
+  pending: PendingCustomEvents,
+  event: McpEvent,
+  logger: (message: string) => void
+): boolean {
+  if (pending.events.length >= MAX_HELD_CUSTOM_EVENTS) {
+    if (!pending.warnedOverflow) {
+      pending.warnedOverflow = true
+      logger(
+        `Warning: a tool call captured more than ${MAX_HELD_CUSTOM_EVENTS} custom events; the rest are sent at once, with the session the call has without its handle`
+      )
+    }
+    return false
+  }
+  try {
+    pending.events.push({
+      ...event,
+      properties: event.properties && { ...event.properties },
+      eventOptions: event.eventOptions && { ...event.eventOptions },
+      duration: 0,
+    })
+  } catch (error) {
+    logger(`Warning: dropped a custom event whose properties could not be copied - ${error}`)
+  }
+  return true
 }
 
 interface AsyncLocalStorageLike<T> {
@@ -80,7 +130,8 @@ export async function canScopeRequests(): Promise<boolean> {
 export async function runInRequestScope<R>(
   data: MCPAnalyticsData,
   prepared: { event: McpEvent; requestAttribution: SessionInfo } | null,
-  fn: () => Promise<R>
+  fn: () => Promise<R>,
+  pending?: PendingCustomEvents
 ): Promise<R> {
   const store = await requestScopes()
   const sessionId = prepared?.event.sessionId
@@ -88,7 +139,7 @@ export async function runInRequestScope<R>(
     return fn()
   }
   return store.run(
-    { data, sessionId, sessionSource: prepared.event.sessionSource, attribution: prepared.requestAttribution },
+    { data, sessionId, sessionSource: prepared.event.sessionSource, attribution: prepared.requestAttribution, pending },
     fn
   )
 }

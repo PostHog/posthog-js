@@ -1,6 +1,12 @@
-import type { SendEmailOptions } from '../../exports'
+import * as reactEmailRender from '@react-email/render'
+import { render, toPlainText } from '@react-email/render'
+import { createElement, type ReactElement, type ReactNode } from 'react'
+import { PostHog as EdgePostHog } from '../../entrypoints/index.edge'
+import { PostHog } from '../../entrypoints/index.node'
+import type { EmailReactElement, EmailReactRenderer, PostHogOptions, SendEmailOptions } from '../../exports'
 
 const react = { type: 'p', props: { children: 'Reset' }, key: null }
+const jsxReact = createElement('p', null, 'Reset')
 
 const to = 'jane@example.com'
 const templateId = '0190f6d2-7c1e-4b3a-9f5e-1c2d3e4f5a6b'
@@ -25,6 +31,7 @@ export const forms: SendEmailOptions[] = [
   { to, templateKey: 'welcome', subject: 'Welcome', html: '<p>Hi</p>', tracking: false },
   { to, templateKey: 'welcome', subject: 'Welcome', html: '<p>Hi</p>', tracking: { clicks: true } },
   { to, templateKey: 'welcome', subject: 'Welcome', html: '<p>Hi</p>', sensitive: false },
+  { to, templateKey: 'weekly-digest', subject: 'Your week', html: '<p>News</p>', category: 'newsletter' },
   {
     to,
     templateKey: 'invite',
@@ -34,7 +41,16 @@ export const forms: SendEmailOptions[] = [
     attachments: [{ filename: 'invite.ics', content: 'QkVHSU4=', contentType: 'text/calendar' }],
   },
   { to, templateKey: 'reset', subject: 'Reset', react },
+  { to, templateKey: 'reset', subject: 'Reset', react: jsxReact },
   { to, templateKey: 'reset', subject: 'Reset', react, text: 'Reset' },
+  {
+    to,
+    templateKey: 'order-shipped',
+    subject: 'Shipped',
+    html: '<p>Shipped</p>',
+    headers: { 'X-Entity-Ref-ID': 'order-1234' },
+    tags: { plan: 'pro' },
+  },
 ]
 
 export const wrongCombinations: SendEmailOptions[] = [
@@ -48,6 +64,8 @@ export const wrongCombinations: SendEmailOptions[] = [
   { to, templateId, sensitive: false },
   // @ts-expect-error tracking takes only opens, clicks and engagement
   { to, templateKey: 'welcome', subject: 'Welcome', html: '<p>Hi</p>', tracking: { open: false } },
+  // @ts-expect-error a template made in PostHog keeps its own category
+  { to, templateId, category: 'newsletter' },
   // @ts-expect-error a template made in PostHog keeps its own sender
   { to, templateId, from: 'security@example.com' },
   // @ts-expect-error the code form needs html, text or both
@@ -58,6 +76,10 @@ export const wrongCombinations: SendEmailOptions[] = [
   { to, templateKey: 'reset', subject: 'Reset', html: '<p>Reset</p>', templateData: { name: 'J' } },
   // @ts-expect-error a template made in PostHog keeps its own copies
   { to, templateId, cc: 'finance@example.com' },
+  // @ts-expect-error a send with templateId takes no headers
+  { to, templateId, headers: { 'X-Entity-Ref-ID': 'order-1234' } },
+  // @ts-expect-error a send with templateId takes no tags
+  { to, templateId, tags: { plan: 'pro' } },
   // @ts-expect-error a template made in PostHog keeps its own attachments
   { to, templateId, attachments: [{ filename: 'a.txt', content: 'YQ==' }] },
   {
@@ -73,3 +95,38 @@ export const wrongCombinations: SendEmailOptions[] = [
   // @ts-expect-error a template made in PostHog sets its own content
   { to, templateId, react },
 ]
+
+export const reactRenderers: EmailReactRenderer[] = [
+  reactEmailRender,
+  { render, toPlainText },
+  { render: (element) => render(element, { pretty: true }), toPlainText },
+  { render: async (_element: ReactElement) => '<p>Hi</p>', toPlainText: (html: string) => html },
+  { render: async (_element: ReactNode) => '<p>Hi</p>', toPlainText: (html: string) => html },
+  { render: async (_element: EmailReactElement) => '<p>Hi</p>', toPlainText: (html: string) => html },
+]
+
+export const wrongReactRenderers: EmailReactRenderer[] = [
+  // @ts-expect-error toPlainText is required
+  { render },
+  // @ts-expect-error render is required
+  { toPlainText },
+  // @ts-expect-error render must return Promise<string>
+  { render: () => '<p>Hi</p>', toPlainText },
+  // @ts-expect-error toPlainText must accept a string and return a string
+  { render, toPlainText: (html: string) => html.length },
+]
+
+export const reactRenderFn: EmailReactRenderer['render'] = render
+
+export async function reactRendererClientOptions(): Promise<PostHogOptions[]> {
+  const nodeClient = new PostHog('phc_test', { reactEmailRenderer: await import('@react-email/render') })
+  const edgeClient = new EdgePostHog('phc_test', { reactEmailRenderer: { render, toPlainText } })
+  void nodeClient
+  void edgeClient
+  return [
+    { reactEmailRenderer: reactEmailRender },
+    { reactEmailRenderer: { render, toPlainText } },
+    { reactEmailRenderer: { render: (element) => render(element, { pretty: true }), toPlainText } },
+    { reactEmailRenderer: await import('@react-email/render') },
+  ]
+}

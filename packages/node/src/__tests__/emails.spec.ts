@@ -270,6 +270,16 @@ describe('emails', () => {
       },
     ],
     [
+      'a message category',
+      { templateKey: 'weekly-digest', subject: 'Your week', html: '<p>News</p>', category: 'newsletter' },
+      {
+        template_key: 'weekly-digest',
+        subject: 'Your week',
+        html: '<p>News</p>',
+        category: 'newsletter',
+      },
+    ],
+    [
       'an empty reply-to list, which it leaves out',
       {
         templateKey: 'password-reset',
@@ -282,6 +292,28 @@ describe('emails', () => {
         subject: 'Reset',
         html: '<p>Reset</p>',
       },
+    ],
+    [
+      'headers and tags, which it sends as given',
+      {
+        templateKey: 'order-shipped',
+        subject: 'Shipped',
+        html: '<p>Shipped</p>',
+        headers: { 'X-Entity-Ref-ID': 'order-1234' },
+        tags: { plan: 'pro', flow: 'order-shipped' },
+      },
+      {
+        template_key: 'order-shipped',
+        subject: 'Shipped',
+        html: '<p>Shipped</p>',
+        headers: { 'X-Entity-Ref-ID': 'order-1234' },
+        tags: { plan: 'pro', flow: 'order-shipped' },
+      },
+    ],
+    [
+      'empty headers and tags, which it leaves out',
+      { templateKey: 'order-shipped', subject: 'Shipped', html: '<p>Shipped</p>', headers: {}, tags: {} },
+      { template_key: 'order-shipped', subject: 'Shipped', html: '<p>Shipped</p>' },
     ],
   ])('posts content from code with %s to the same send URL', async (_name, content, body) => {
     replies = [accepted()]
@@ -1061,10 +1093,120 @@ describe('emails', () => {
         code: 'missing_react_renderer',
         message:
           "react needs the @react-email/render package, which isn't installed or failed to load, so no email was sent.",
-        fix: 'Install @react-email/render with react and react-dom next to posthog-node, or render the email yourself and send html.',
+        fix: "Install @react-email/render with react and react-dom next to posthog-node. If you bundle your app, also pass the client reactEmailRenderer: await import('@react-email/render'). Or render the email yourself and send html.",
         cause: expect.any(Error),
       })
       expect(inbox).toEqual([])
+    })
+
+    it('renders with a custom reactEmailRenderer wrapper', async () => {
+      const { render, toPlainText } = await import('@react-email/render')
+      makeClient({
+        reactEmailRenderer: {
+          render: (element) => render(element, { pretty: true }),
+          toPlainText,
+        },
+      })
+
+      const { error } = await sendReact({ react: welcome })
+
+      expect(error).toBeNull()
+      expect(inbox).toEqual([
+        expect.objectContaining({
+          html: expect.stringContaining('\n'),
+          text: 'Welcome, Ada',
+        }),
+      ])
+      expect(inbox[0].html).toContain('<p>Welcome, Ada</p>')
+    })
+
+    it('renders with the @react-email/render module passed as reactEmailRenderer', async () => {
+      const reactEmailRenderer = await import('@react-email/render')
+      makeClient({ reactEmailRenderer })
+
+      const { error } = await sendReact({ react: welcome })
+
+      expect(error).toBeNull()
+      expect(inbox).toEqual([
+        expect.objectContaining({ html: expect.stringContaining('<p>Welcome, Ada</p>'), text: 'Welcome, Ada' }),
+      ])
+    })
+
+    it('renders with reactEmailRenderer after send() returns, not synchronously', async () => {
+      const { render, toPlainText } = await import('@react-email/render')
+      let renderedSynchronously = false
+      makeClient({
+        reactEmailRenderer: {
+          render: (element) => {
+            renderedSynchronously = true
+            return render(element)
+          },
+          toPlainText,
+        },
+      })
+
+      const pending = sendReact({ react: welcome })
+      expect(renderedSynchronously).toBe(false)
+
+      const { error } = await pending
+      expect(error).toBeNull()
+      expect(renderedSynchronously).toBe(true)
+    })
+
+    it('reports react_render_failed when reactEmailRenderer.render resolves to a non-string even with text supplied', async () => {
+      makeClient({
+        reactEmailRenderer: {
+          render: async () => undefined as unknown as string,
+          toPlainText: (html) => html,
+        },
+      })
+
+      const { data, error } = await sendReact({ react: welcome, text: 'Fallback text' })
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({
+        code: 'react_render_failed',
+        message: 'Rendering the react element failed, so no email was sent.',
+      })
+      expect(inbox).toEqual([])
+    })
+
+    it('reports react_render_failed when reactEmailRenderer.toPlainText returns a non-string', async () => {
+      makeClient({
+        reactEmailRenderer: {
+          render: async () => '<p>Welcome, Ada</p>',
+          toPlainText: () => undefined as unknown as string,
+        },
+      })
+
+      const { data, error } = await sendReact({ react: welcome })
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({
+        code: 'react_render_failed',
+        message: 'Rendering the react element failed, so no email was sent.',
+      })
+      expect(inbox).toEqual([])
+    })
+
+    it('renders with a thenable reactEmailRenderer object without invoking its then method', async () => {
+      const { render, toPlainText } = await import('@react-email/render')
+      makeClient({
+        reactEmailRenderer: {
+          render,
+          toPlainText,
+          then() {
+            throw new Error('renderer object must not be awaited')
+          },
+        } as unknown as Parameters<typeof makeClient>[0]['reactEmailRenderer'],
+      })
+
+      const { error } = await sendReact({ react: welcome })
+
+      expect(error).toBeNull()
+      expect(inbox).toEqual([
+        expect.objectContaining({ html: expect.stringContaining('<p>Welcome, Ada</p>'), text: 'Welcome, Ada' }),
+      ])
     })
 
     it('sends html without loading @react-email/render', async () => {
@@ -1191,6 +1333,29 @@ describe('emails', () => {
       expect(error).toBeInstanceOf(EmailError)
       expect(fetch).toHaveBeenCalledTimes(1)
     }
+  })
+
+  it.each([
+    ['category_not_found', {}],
+    ['marketing_copies_unsupported', { cc: 'finance@example.com' }],
+    ['sandbox_fields_unsupported', {}],
+  ])('keeps the code %s of a refused category send without retrying it', async (code, copies) => {
+    replies = [rejected(400, code), accepted()]
+
+    const pending = posthog.emails.send({
+      to: 'user@example.com',
+      templateKey: 'monthly-news',
+      subject: 'This month',
+      html: '<p>News {{ unsubscribe_url }}</p>',
+      category: 'newsletter',
+      ...copies,
+    })
+    await vi.runAllTimersAsync()
+    const { data, error } = await pending
+
+    expect(data).toBeNull()
+    expect(error).toMatchObject({ statusCode: 400, code, name: 'validation_error' })
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 
   it.each([
@@ -1438,14 +1603,19 @@ describe('emails', () => {
       ['subject on the template form', { templateId: TEMPLATE_ID, subject: 'Hi' }, 'subject'],
       ['html on the template form', { templateId: TEMPLATE_ID, html: '<p>Hi</p>' }, 'html'],
       ['text on the template form', { templateId: TEMPLATE_ID, text: 'Hi' }, 'text'],
+      ['a category on the template form', { templateId: TEMPLATE_ID, category: 'newsletter' }, 'category'],
       [
         'captureEngagement on the template form',
         { templateId: TEMPLATE_ID, captureEngagement: false },
         'captureEngagement',
       ],
+      ['headers on the template form', { templateId: TEMPLATE_ID, headers: { 'X-Entity-Ref-ID': 'a' } }, 'headers'],
+      ['tags on the template form', { templateId: TEMPLATE_ID, tags: { plan: 'pro' } }, 'tags'],
       ['a code send without a subject', { templateKey: 'welcome', html: '<p>Hi</p>' }, 'subject'],
       ['a code send without html or text', { templateKey: 'welcome', subject: 'Hi' }, 'html'],
       ['a code send with html that is not a string', { ...CODE_SEND, html: 1 }, 'html'],
+      ['a code send with a category function', { ...CODE_SEND, category: () => 'newsletter' }, 'category'],
+      ['a code send with a null category', { ...CODE_SEND, category: null }, 'category'],
       ['template data on a code send', { ...CODE_SEND, templateData: { name: 'Jane' } }, 'templateData'],
       [
         "Resend's scheduledAt on the template form",
@@ -1458,6 +1628,27 @@ describe('emails', () => {
 
       expect(data).toBeNull()
       expect(error).toMatchObject({ code: 'invalid_form', name: 'validation_error', field })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['headers as a string', { headers: 'X-Entity-Ref-ID: order-1234' }, 'invalid_header', 'headers'],
+      ['headers as a list', { headers: [['X-Entity-Ref-ID', 'order-1234']] }, 'invalid_header', 'headers'],
+      ['tags as a string', { tags: 'plan=pro' }, 'invalid_tag', 'tags'],
+      ['tags as null', { tags: null }, 'invalid_tag', 'tags'],
+      [
+        'headers as a Fetch Headers object',
+        { headers: new Headers({ 'X-Entity-Ref-ID': 'a' }) },
+        'invalid_header',
+        'headers',
+      ],
+      ['headers as a Map', { headers: new Map([['X-Entity-Ref-ID', 'a']]) }, 'invalid_header', 'headers'],
+      ['tags as a Map', { tags: new Map([['plan', 'pro']]) }, 'invalid_tag', 'tags'],
+    ])('refuses %s before sending', async (_name, fields, code, field) => {
+      const { data, error } = await sendForm({ ...CODE_SEND, ...fields })
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({ code, name: 'validation_error', field })
       expect(fetch).not.toHaveBeenCalled()
     })
 
@@ -1531,13 +1722,13 @@ describe('emails', () => {
       [
         'a sender on the template form',
         { templateId: TEMPLATE_ID, from: 'Acme <hi@example.com>' },
-        "A template made in PostHog sets its own sender, subject and content, and follows the project's engagement setting.",
+        "A template made in PostHog sets its own sender, subject, content and category, and follows the project's engagement setting.",
         'Remove from, or send content from your code with templateKey.',
       ],
       [
         'engagement capture on the template form',
         { templateId: TEMPLATE_ID, captureEngagement: true },
-        "A template made in PostHog sets its own sender, subject and content, and follows the project's engagement setting.",
+        "A template made in PostHog sets its own sender, subject, content and category, and follows the project's engagement setting.",
         'Remove captureEngagement, or send content from your code with templateKey.',
       ],
       [

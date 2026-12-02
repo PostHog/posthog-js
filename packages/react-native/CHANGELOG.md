@@ -1,5 +1,88 @@
 # posthog-react-native
 
+## 4.90.1
+
+### Patch Changes
+
+- [#5962](https://github.com/PostHog/posthog-js/pull/5962) [`138b3b5`](https://github.com/PostHog/posthog-js/commit/138b3b5fcc2ed7281ee197c546f62ec73ba49af6) Thanks [@ioannisj](https://github.com/ioannisj)! - Document that, with `@posthog/react-native-plugin` 3.0, the project's mobile masking setting can turn `maskAllTextInputs` and `maskAllImages` on but never off
+  (2026-12-02)
+
+## 4.90.0
+
+### Minor Changes
+
+- [#5961](https://github.com/PostHog/posthog-js/pull/5961) [`c33987d`](https://github.com/PostHog/posthog-js/commit/c33987d9a3b93ebddf3e880ead90d8b1700c8c23) Thanks [@rafaeelaudibert](https://github.com/rafaeelaudibert)! - The iOS and Android Hermes source map uploads use hog, PostHog's new CLI, when it is installed, and keep using posthog-cli otherwise, with a warning that posthog-cli is deprecated. With hog, the build warns about each posthog-cli variable it still reads, and suggests the job's OIDC token when a CI that supports it uploads with a personal API key. Expo's config plugin now injects Android Gradle plugin 1.9.0, so native symbol uploads on Android use hog too.
+  (2026-12-02)
+
+## 4.89.0
+
+### Minor Changes
+
+- [#5194](https://github.com/PostHog/posthog-js/pull/5194) [`c4fb72a`](https://github.com/PostHog/posthog-js/commit/c4fb72ab3811a016ed8bf6e8cad25628cc881bfb) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Support session replay v2 trigger groups, whose minimum duration needs `@posthog/react-native-plugin` 3.0 or later, and wait for the remote config before starting replay on a cold first launch
+  (2026-12-01)
+
+- [#5194](https://github.com/PostHog/posthog-js/pull/5194) [`c4fb72a`](https://github.com/PostHog/posthog-js/commit/c4fb72ab3811a016ed8bf6e8cad25628cc881bfb) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Add `sessionReplayConfig.iOSCaptureMethod` (`'standard'` or experimental `'gpu'`) to choose how iOS captures replay screenshots, and deprecate `screenshotModeBackgroundCapture`, which `@posthog/react-native-plugin` 3.0 ignores
+  (2026-12-01)
+
+### Patch Changes
+
+- Updated dependencies [[`c4fb72a`](https://github.com/PostHog/posthog-js/commit/c4fb72ab3811a016ed8bf6e8cad25628cc881bfb), [`c4fb72a`](https://github.com/PostHog/posthog-js/commit/c4fb72ab3811a016ed8bf6e8cad25628cc881bfb)]:
+  - @posthog/react-native-plugin@3.0.0
+  - @posthog/core@1.69.8
+
+## 4.88.4
+
+### Patch Changes
+
+- [#5999](https://github.com/PostHog/posthog-js/pull/5999) [`00ecee6`](https://github.com/PostHog/posthog-js/commit/00ecee6a9958634bdd9902f4de2ff155156e5b2e) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Pass `projectToken` to `@posthog/react-native-plugin` next to the deprecated `apiKey`, which `@posthog/react-native-plugin` 3.0 no longer reads
+  (2026-12-01)
+
+## 4.88.3
+
+### Patch Changes
+
+- [#5914](https://github.com/PostHog/posthog-js/pull/5914) [`82658c3`](https://github.com/PostHog/posthog-js/commit/82658c3d5f82e6cb80f2a979f57d9cd8e1e34b59) Thanks [@ioannisj](https://github.com/ioannisj)! - Stop property, survey, action, and web experiment regex filters with nested repetition, such as `(a+)+`, from stalling event capture. Filters using these patterns no longer match, under both `regex` and `not_regex`, and log a warning.
+  (2026-12-01)
+- Updated dependencies [[`82658c3`](https://github.com/PostHog/posthog-js/commit/82658c3d5f82e6cb80f2a979f57d9cd8e1e34b59)]:
+  - @posthog/core@1.69.7
+
+## 4.88.2
+
+### Patch Changes
+
+- [#5930](https://github.com/PostHog/posthog-js/pull/5930) [`b000f22`](https://github.com/PostHog/posthog-js/commit/b000f22b277d2687b71d4b87de3592b42e6894b3) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Fix event delivery stopping when the stored event queue held a malformed entry, such as `null` or an entry whose event isn't an object: those entries are now dropped with a warning, and the rest of the queue is sent
+  (2026-12-01)
+- Updated dependencies [[`b000f22`](https://github.com/PostHog/posthog-js/commit/b000f22b277d2687b71d4b87de3592b42e6894b3)]:
+  - @posthog/core@1.69.6
+
+## 4.88.1
+
+### Patch Changes
+
+- [#5967](https://github.com/PostHog/posthog-js/pull/5967) [`6483da7`](https://github.com/PostHog/posthog-js/commit/6483da7af64c116dfaa17bfbba497807241cd045) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Store the session's last-activity timestamp at most once every 5 seconds instead of on every event or session id read, as the browser SDK does. posthog-js-lite writes to `localStorage` about half as often per captured event, and React Native no longer rewrites its persisted store each time `getSessionId()` is called. Sessions still expire on time.
+  (2026-11-30)
+- Updated dependencies [[`6483da7`](https://github.com/PostHog/posthog-js/commit/6483da7af64c116dfaa17bfbba497807241cd045)]:
+  - @posthog/core@1.69.5
+
+## 4.88.0
+
+### Minor Changes
+
+- [#5762](https://github.com/PostHog/posthog-js/pull/5762) [`a030387`](https://github.com/PostHog/posthog-js/commit/a030387a755f7a1d21abc6faf3064c10ca6315c5) Thanks [@dirgaydtm](https://github.com/dirgaydtm)! - Apply the survey's `fontFamily` appearance setting to built-in React Native surveys.
+  (2026-11-30)
+
+### Patch Changes
+
+- Updated dependencies [[`a030387`](https://github.com/PostHog/posthog-js/commit/a030387a755f7a1d21abc6faf3064c10ca6315c5)]:
+  - @posthog/core@1.69.4
+
+## 4.87.4
+
+### Patch Changes
+
+- [#5910](https://github.com/PostHog/posthog-js/pull/5910) [`8bc6d50`](https://github.com/PostHog/posthog-js/commit/8bc6d50dc14ded42211d5ab600b75652e9d7b8a7) Thanks [@ahmed-145](https://github.com/ahmed-145)! - The Expo config plugin and Metro config now declare the `@babel/runtime` they require.
+  (2026-11-30)
+
 ## 4.87.3
 
 ### Patch Changes

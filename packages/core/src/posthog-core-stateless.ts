@@ -26,6 +26,7 @@ import {
   Logger,
   GetFlagsResult,
   FeatureFlagRequestError,
+  PostHogFlagsKnownAbsentPropertyKeys,
 } from './types'
 import {
   allSettled,
@@ -275,6 +276,14 @@ function isPostHogFetchRetryableError(err: unknown): err is PostHogFetchHttpErro
 
 function isPostHogEventProperties(value: JsonType | undefined): value is PostHogEventProperties {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+// A stored queue entry `_flushRoute` can send: an object whose `message` is an object.
+function isWellFormedQueueItem(item: unknown): item is PostHogQueueItem {
+  if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+    return false
+  }
+  return isPostHogEventProperties((item as PostHogQueueItem).message)
 }
 
 /**
@@ -1065,7 +1074,8 @@ export abstract class PostHogCoreStateless {
     personProperties: Record<string, string> = {},
     groupProperties: Record<string, Record<string, string>> = {},
     disableGeoip?: boolean,
-    flagKeysToEvaluate?: string[]
+    flagKeysToEvaluate?: string[],
+    knownAbsentPropertyKeys?: PostHogFlagsKnownAbsentPropertyKeys
   ): Promise<{
     flags: PostHogFlagsResponse['featureFlags'] | undefined
     payloads: PostHogFlagsResponse['featureFlagPayloads'] | undefined
@@ -1079,7 +1089,8 @@ export abstract class PostHogCoreStateless {
       personProperties,
       groupProperties,
       disableGeoip,
-      flagKeysToEvaluate
+      flagKeysToEvaluate,
+      knownAbsentPropertyKeys
     )
   }
 
@@ -1089,7 +1100,8 @@ export abstract class PostHogCoreStateless {
     personProperties: Record<string, string> = {},
     groupProperties: Record<string, Record<string, string>> = {},
     disableGeoip?: boolean,
-    flagKeysToEvaluate?: string[]
+    flagKeysToEvaluate?: string[],
+    knownAbsentPropertyKeys?: PostHogFlagsKnownAbsentPropertyKeys
   ): Promise<{
     flags: PostHogFlagsResponse['featureFlags'] | undefined
     payloads: PostHogFlagsResponse['featureFlagPayloads'] | undefined
@@ -1103,7 +1115,8 @@ export abstract class PostHogCoreStateless {
       personProperties,
       groupProperties,
       disableGeoip,
-      flagKeysToEvaluate
+      flagKeysToEvaluate,
+      knownAbsentPropertyKeys
     )
 
     if (!featureFlagDetails) {
@@ -1127,7 +1140,8 @@ export abstract class PostHogCoreStateless {
     personProperties: Record<string, string> = {},
     groupProperties: Record<string, Record<string, string>> = {},
     disableGeoip?: boolean,
-    flagKeysToEvaluate?: string[]
+    flagKeysToEvaluate?: string[],
+    knownAbsentPropertyKeys?: PostHogFlagsKnownAbsentPropertyKeys
   ): Promise<PostHogFeatureFlagDetails | undefined> {
     await this._initPromise
 
@@ -1136,6 +1150,19 @@ export abstract class PostHogCoreStateless {
     }
     if (flagKeysToEvaluate) {
       extraPayload['flag_keys_to_evaluate'] = flagKeysToEvaluate
+    }
+    const personKeysKnownAbsent = knownAbsentPropertyKeys?.personPropertyKeysKnownAbsent
+    if (personKeysKnownAbsent && personKeysKnownAbsent.length > 0) {
+      extraPayload['person_property_keys_known_absent'] = [...personKeysKnownAbsent]
+    }
+    // fromEntries keeps a group type such as `__proto__` as a normal key.
+    const groupKeysKnownAbsent: Record<string, string[]> = Object.fromEntries(
+      Object.entries(knownAbsentPropertyKeys?.groupPropertyKeysKnownAbsent ?? {})
+        .filter(([, keys]) => keys && keys.length > 0)
+        .map(([groupType, keys]) => [groupType, [...keys]])
+    )
+    if (Object.keys(groupKeysKnownAbsent).length > 0) {
+      extraPayload['group_property_keys_known_absent'] = groupKeysKnownAbsent
     }
     const result = await this.getFlags(distinctId, groups, personProperties, groupProperties, extraPayload)
 
@@ -1701,7 +1728,9 @@ export abstract class PostHogCoreStateless {
       throw firstError
     }
 
-    this._events.emit('flush', sentMessages)
+    if (sentMessages.length > 0) {
+      this._events.emit('flush', sentMessages)
+    }
   }
 
   protected shouldRetainBatchOnError(error: unknown): boolean {
@@ -1711,6 +1740,21 @@ export abstract class PostHogCoreStateless {
   private async _flushRoute(route: string, sentMessages: any[]): Promise<void> {
     const queueKey = this.persistedQueueKeyForRoute(route)
     let queue = this.getPersistedProperty<PostHogQueueItem[]>(queueKey) || []
+
+    // Storage can hand back entries that aren't queue items, e.g. after a failed write or a custom storage bug.
+    // Every flush would throw on them, so they are dropped from the stored queue first.
+    const wellFormedQueue = queue.filter(isWellFormedQueueItem)
+    if (wellFormedQueue.length < queue.length) {
+      const dropped = queue.length - wellFormedQueue.length
+      this._logger.warn(`Dropped ${dropped} malformed event(s) from the stored queue.`)
+      this.setPersistedProperty<PostHogQueueItem[]>(queueKey, wellFormedQueue)
+      this._dequeuedMessagesCount += dropped
+      queue = wellFormedQueue
+      if (!queue.length) {
+        await this.flushStorage()
+        return
+      }
+    }
 
     if (!queue.length) {
       return

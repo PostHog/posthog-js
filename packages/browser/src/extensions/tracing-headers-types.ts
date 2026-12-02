@@ -1,9 +1,6 @@
-/**
- * Public config is `string[]` today. Keep `boolean` internally because the
- * earliest browser-only `__add_tracing_headers` preview option shipped as a
- * boolean, where `true` meant "add tracing headers to every request".
- */
-export type TracingHeadersHostnames = string[] | boolean | undefined
+import type { SessionIdManager } from '../sessionid'
+
+export type { TraceparentTargets, TracingHeadersHostnames } from '@posthog/browser-common/utils/tracing-headers'
 
 /**
  * Allow a provider so headers use the current distinct ID after bootstrap,
@@ -12,7 +9,8 @@ export type TracingHeadersHostnames = string[] | boolean | undefined
 export type TracingHeadersDistinctId = string | (() => string | undefined)
 
 /**
- * Hostnames or origins that may receive a W3C `traceparent` header. The array is
- * mutated in place on config changes so installed fetch/XHR patches see updates.
+ * A consent change can replace or remove the session manager, so headers read it per request.
+ * Passed after the manager snapshot rather than in its place: a tracing-headers bundle that
+ * predates this provider calls methods on whatever it is given in the snapshot position.
  */
-export type TraceparentTargets = string[] | undefined
+export type TracingHeadersSessionManagerProvider = () => SessionIdManager | undefined

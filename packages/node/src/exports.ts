@@ -1,6 +1,8 @@
 export * from './extensions/sentry-integration'
 export * from './extensions/express'
 export * from './extensions/fetch-request'
+export { createReactRouterErrorHandler } from './extensions/react-router'
+export type { ReactRouterErrorArgs, ReactRouterErrorHandlerOptions } from './extensions/react-router'
 export * from './types'
 export { enrichCurrentSpan } from './extensions/context/listeners'
 
@@ -10,12 +12,14 @@ export type { CaptureDroppedEvent, CaptureErrorParams } from './capture-v1/error
 export type { CaptureEndpoint } from './capture-v1/types'
 export { EmailError } from './emails/errors'
 export type { EmailErrorName } from './emails/errors'
+export { RemoteConfigPayloadError } from './remote-config-errors'
 export type {
   CodeEmailForm,
   EmailAttachment,
   EmailDeliveryStatus,
   EmailPreferences,
   EmailReactElement,
+  EmailReactRenderer,
   Emails,
   EmailStatus,
   EmailTracking,
@@ -40,7 +44,8 @@ export type {
 // Re-export FeatureFlagError from core for backwards compatibility.
 // These were originally defined in posthog-node and moved to core for reuse across SDKs.
 export { FeatureFlagError } from '@posthog/core'
-export type { FeatureFlagErrorType, UnresolvedFlagReason } from '@posthog/core'
+export type { FeatureFlagErrorType } from '@posthog/core'
+export type { UnresolvedFlagReason } from './types'
 
 // Metrics types re-exported so consumers can name the `metrics` client option
 // and API surface without a direct @posthog/core dependency.
