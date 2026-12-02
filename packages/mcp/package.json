@@ -66,6 +66,7 @@
     "@rslib/core": "catalog:",
     "@types/node": "^20.0.0",
     "@vitest/coverage-v8": "catalog:",
+    "effect": "4.1.5",
     "fastmcp": "4.25.0",
     "mcp-handler": "2.3.1",
     "mcp-server-v2-0": "npm:@modelcontextprotocol/server@2.0.0",

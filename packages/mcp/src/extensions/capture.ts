@@ -56,8 +56,8 @@ export function captureEvent(
     sdkLanguage: sessionInfo.sdkLanguage,
     sdkVersion: sessionInfo.sdkVersion,
     serverBuild: eventInput.serverBuild ?? sessionInfo.serverBuild,
-    serverName: sessionInfo.serverName,
-    serverVersion: sessionInfo.serverVersion,
+    serverName: sessionInfo.serverName ?? server._serverInfo?.name,
+    serverVersion: sessionInfo.serverVersion ?? server._serverInfo?.version,
     // Prefer client metadata stamped onto this event from the request's `_meta`
     // over sessionInfo, so concurrent stateless requests stay isolated.
     clientName: eventInput.clientName ?? sessionInfo.clientName,

@@ -55,6 +55,10 @@ export class BoundedCache<T> {
     return this._cache.has(key)
   }
 
+  delete(key: string): void {
+    this._cache.delete(key)
+  }
+
   size(): number {
     return this._cache.size
   }

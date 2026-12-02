@@ -66,7 +66,9 @@ const SERVER_RESULT_REJECTED =
   /^(MCP error -32602: )?(Output validation error|Invalid (tools\/call|task creation) result)/
 // The high-level SDK flattens a rejected request into an `isError` result: SDK v1
 // prefixes the JSON-RPC code, SDK v2 keeps only the input-validation message.
-const FLATTENED_CLIENT_ERROR = /^(MCP error -32602: |Input validation error|Invalid arguments for tool)/
+// Effect's `effect/ai` McpServer flattens it the same way, in its own words.
+const FLATTENED_CLIENT_ERROR =
+  /^(MCP error -32602: |Input validation error|Invalid arguments for tool|Invalid parameters for tool)/
 
 /**
  * `validation` when the request was rejected for what the client sent, which is

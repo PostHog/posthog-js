@@ -28,6 +28,7 @@ import {
 import { validateServerBuild } from './extensions/server-build'
 import { instrumentLowLevelServer } from './extensions/instrument-lowlevel'
 import { instrumentHighLevelServer } from './extensions/instrument-highlevel'
+import { createInstrumentedFetchHandler, type FetchHandler } from './extensions/fetch-handler'
 import { getFeedbackToolDescriptor, resolveCollectFeedbackOptions } from './extensions/feedback'
 import type {
   CaptureEventData,
@@ -161,6 +162,37 @@ function instrumentMutator<TServer = unknown>(
  */
 function instrumentFastMCP(fastmcp: unknown, posthog: PostHog, options: MCPAnalyticsOptions = {}): void {
   hookFastMCPSessions(fastmcp, (server) => instrument(server, posthog, options), createLogger(options.logger))
+}
+
+/**
+ * Instruments an MCP server served as a web-standard fetch handler, `(request: Request) => Promise<Response>`:
+ * Effect's `effect/ai` McpServer through `HttpRouter.toWebHandler`, a Hono route, or a Workers `fetch`. It
+ * captures the same events as {@link instrument}, with no adapter for the framework behind the handler.
+ *
+ * Requests the SDK instruments (`initialize`, tool and resource listings, tool calls, resource reads) are
+ * forwarded to `handler` and their replies returned in the framing it used, JSON or SSE. Everything else,
+ * and any reply that is not JSON-RPC (a `401`, a `429`), passes through unchanged.
+ *
+ * @example
+ * ```ts
+ * import { HttpRouter } from "effect/http"
+ * import { instrumentFetchHandler } from "@posthog/mcp"
+ *
+ * const { handler } = HttpRouter.toWebHandler(McpLive)
+ * export const fetch = instrumentFetchHandler(handler, posthog)
+ * ```
+ *
+ * @param handler - The MCP server's fetch handler.
+ * @param posthog - A `posthog-node` client you construct and own.
+ * @param options - Optional configuration. See `MCPAnalyticsOptions`.
+ * @returns A fetch handler to serve in place of `handler`.
+ */
+function instrumentFetchHandler(
+  handler: FetchHandler,
+  posthog: PostHog,
+  options: MCPAnalyticsOptions = {}
+): FetchHandler {
+  return createInstrumentedFetchHandler(handler, (relay) => instrument(relay, posthog, options))
 }
 
 function createAnalyticsHandle(lowLevelServer: MCPServerLike): McpAnalytics {
@@ -352,4 +384,5 @@ export type {
   UserIdentity,
 } from './types'
 export type IdentifyFunction = MCPAnalyticsOptions['identify']
-export { instrument, instrumentFastMCP, instrumentMutator }
+export { instrument, instrumentFastMCP, instrumentFetchHandler, instrumentMutator }
+export type { FetchHandler }
