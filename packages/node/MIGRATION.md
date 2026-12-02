@@ -72,7 +72,7 @@ If you send events through your own reverse proxy, update it before you upgrade:
 - **Strip other values.** Strip any other `Authorization` value, such as session tokens your app adds to its own requests. See the [proxy reference](https://posthog.com/docs/advanced/proxy/proxy-reference).
 - **Pass the other headers through.** Pass every `PostHog-*` header, `Content-Type`, `Content-Encoding`, and `User-Agent` through unchanged. PostHog answers `400` without them, and the batch fails.
 - **Accept request bodies up to 20 MB.** AI requests are often larger than 1 MB, the default limit in nginx and ingress-nginx.
-- **Pass the capture response through.** Return PostHog's status code, `Retry-After` header, and response body unchanged. `Retry-After` sets how long the SDK waits before it resends events. A proxy that answers the capture path with its own `200` loses the batch. See unreadable `2xx` responses in [Update error handling](#update-error-handling).
+- **Pass the capture response through.** Return PostHog's status code, `Retry-After` header, and response body unchanged. `Retry-After` sets the minimum wait before the SDK resends events, up to a cap. A proxy that answers the capture path with its own `200` loses the batch. See unreadable `2xx` responses in [Update error handling](#update-error-handling).
 
 5.x.x halved a batch and retried it when it got a `413`. 6.x.x doesn't split batches. A `413` fails the whole batch, and the events are lost.
 
@@ -370,7 +370,6 @@ With person processing off, PostHog drops `$identify`, `$create_alias`, `$merge_
 - **Event names.** The SDK checks the event name the call used. A `beforeSend` hook that builds an identify-style event, or renames an event to one, gets no default and must set `options.process_person_profile` itself.
 - **Other methods.** `setPersonProperties`, `unsetPersonProperties`, and `capture()` with one of these event names get the same default. In 5.x.x they took a `$process_person_profile` property from `register()` or a context.
 - **Keeping one personless.** To send an identify-style event without person processing, set `process_person_profile: false` on the call or in `beforeSend`, or turn off person processing for the project in PostHog.
-- **People who already exist.** An event without person processing doesn't update a person who already exists. PostHog still links it to that person and bills it as an identified event. See [anonymous vs identified events](https://posthog.com/docs/data/anonymous-vs-identified-events).
 
 ### Check tracing headers
 
@@ -496,6 +495,8 @@ Legacy option properties still work, but an option overrides its legacy property
 | `$process_person_profile` | `process_person_profile`  |
 | `$cookieless_mode`        | `cookieless_mode`         |
 | `$ignore_sent_at`         | `disable_skew_correction` |
+
+An event without person processing doesn't update the properties of a person who already exists. PostHog still links it to that person and, unless person processing is off for the project, bills it as an identified event. See [anonymous vs identified events](https://posthog.com/docs/data/anonymous-vs-identified-events).
 
 ### Send AI events with captureAi
 
