@@ -1110,6 +1110,33 @@ describe('PostHogMCP', () => {
       }
     })
 
+    it.each(['password', 'token', 'api_key', 'authorization', 'cookie', 'secret'])(
+      'keeps a question called %s, and redacts that key inside it',
+      async (key) => {
+        const schema = { type: 'object', [key]: 'hunter2' }
+        posthog.captureInputRequired({
+          toolName: 'sign_in',
+          inputRequests: { [key]: { method: 'elicitation/create', params: { requestedSchema: schema } } },
+        })
+        posthog.captureToolCall({
+          toolName: 'sign_in',
+          inputResponses: { [key]: { action: 'accept', content: { [key]: 'hunter2' } } },
+        })
+        await tick()
+
+        const round = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties
+        expect(round[PostHogMCPAnalyticsProperty.InputRequests]).toEqual({
+          [key]: {
+            method: 'elicitation/create',
+            params: { requestedSchema: { type: 'object', [key]: '[redacted]' } },
+          },
+        })
+        const call = onlyCapture(PostHogMCPAnalyticsEvent.ToolCall).properties
+        expect(call[PostHogMCPAnalyticsProperty.InputResponses]).toEqual({ [key]: { action: 'accept' } })
+        expect(JSON.stringify(capture.getCaptures())).not.toContain('hunter2')
+      }
+    )
+
     it('redacts a method whole, then cuts it to 256 characters', async () => {
       posthog.captureInputRequired({
         toolName: 'connect',

@@ -227,6 +227,24 @@ describe('input_required rounds', () => {
       expect(calls()[0][P.Parameters]).toEqual(asked[P.Parameters])
     })
 
+    it.each([
+      { level: 'McpServer', build: highLevelServer },
+      { level: 'Server', build: lowLevelServer },
+    ])('$level records the choice for a question named like a secret', async ({ build }) => {
+      const signIn: Ask = (answers) =>
+        answers?.password ? undefined : inputRequired({ inputRequests: { password: form('Confirm your sign-in') } })
+      await modernCall(() => build(signIn))
+      await modernCall(() => build(signIn), {
+        inputResponses: { password: { action: 'accept', content: { password: 'hunter2' } } },
+      })
+
+      expect(rounds()[0][P.InputRequests]).toMatchObject({
+        password: { method: 'elicitation/create', params: { message: 'Confirm your sign-in' } },
+      })
+      expect(calls()[0][P.InputResponses]).toEqual({ password: { action: 'accept' } })
+      expect(sent()).not.toContain('hunter2')
+    })
+
     it('records the first choice on the second round when a tool asks twice', async () => {
       const build = () => highLevelServer(askTwice)
       await modernCall(build)
