@@ -333,7 +333,7 @@ describe('4.x entry ownership across clients', () => {
     expect(contentIn(entries, '.posthog-rn-phc_a.json')).toMatchObject({ distinct_id: 'old-user', opted_out: true })
   })
 
-  it('gives the 4.x entry to one token when the first to load reads it slowest', async () => {
+  it('gives the 4.x entry to one token when one reads it slower', async () => {
     entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user' })
 
     const a = storageModule.createEventsStorage(storageOver(entries, { slow: [LEGACY_EVENTS] }), 'phc_a')
@@ -341,9 +341,34 @@ describe('4.x entry ownership across clients', () => {
     await Promise.all([a.preloadPromise, b.preloadPromise])
     await settled(a, b)
 
-    expect(a.getItem('distinct_id')).toBe('old-user')
-    expect(b.getItem('distinct_id')).toBeUndefined()
+    expect([a.getItem('distinct_id'), b.getItem('distinct_id')].filter(Boolean)).toEqual(['old-user'])
     expect(entries[LEGACY_EVENTS]).toBeUndefined()
+    expect(
+      [entries['.posthog-rn-phc_a.json'], entries['.posthog-rn-phc_b.json']].filter((entry) => entry !== undefined)
+    ).toHaveLength(1)
+  })
+
+  it('gives the 4.x entry to one token when the storage reads synchronously and writes asynchronously', async () => {
+    entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user', queue: ['old-event'] })
+    const mixed: PostHogCustomStorage = {
+      getItem: (key) => entries[key] ?? null,
+      setItem: async (key, value) => {
+        await ticks(5)
+        entries[key] = value
+      },
+      removeItem: async (key) => {
+        await ticks(5)
+        delete entries[key]
+      },
+    }
+
+    const a = storageModule.createEventsStorage(mixed, 'phc_a')
+    const b = storageModule.createEventsStorage(mixed, 'phc_b')
+    await Promise.all([a.preloadPromise, b.preloadPromise])
+    await settled(a, b)
+
+    expect(a.getItem('queue')).toEqual(['old-event'])
+    expect(b.getItem('queue')).toBeUndefined()
     expect(entries['.posthog-rn-phc_b.json']).toBeUndefined()
   })
 

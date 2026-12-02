@@ -104,24 +104,21 @@ export class PostHogRNStorage {
     const ownResult = this.storage.getItem(this._storageKey)
     let preloadResult: string | null | Promise<string | null> = ownResult
     if (legacy?.projectToken !== undefined) {
-      const projectToken = legacy.projectToken
+      const { name, projectToken } = legacy
+      // Reads both entries again in line, as a takeover earlier in line may have marked or copied the 4.x entry since.
+      const takeOverInLine = (): Promise<string | null> =>
+        oneTakeoverAtATime(async () => {
+          const legacyContent = await this._readLegacy(name)
+          const own = await this.storage.getItem(this._storageKey)
+          return isMissing(legacyContent) ? own : this._takeOverLegacy(name, projectToken, own, legacyContent as string)
+        })
+      // Only a launch that finds a 4.x entry waits in line, and an async one that has no entry of its own yet.
       preloadResult = isPromise(ownResult)
-        ? oneTakeoverAtATime(async () => {
-            const own = await ownResult
-            const legacyContent = await this._readLegacy(legacy.name)
-            if (!isMissing(own) && isMissing(legacyContent)) {
-              return own
-            }
-            // Read again, as a same-token client earlier in line may have copied the 4.x entry since.
-            const freshOwn = await this.storage.getItem(this._storageKey)
-            return isMissing(legacyContent)
-              ? freshOwn
-              : this._takeOverLegacy(legacy.name, projectToken, freshOwn, legacyContent as string)
-          })
-        : thenMaybe(this._readLegacy(legacy.name), (legacyContent) =>
-            isMissing(legacyContent)
-              ? ownResult
-              : this._takeOverLegacy(legacy.name, projectToken, ownResult, legacyContent as string)
+        ? Promise.all([ownResult, this._readLegacy(name)]).then(([own, legacyContent]) =>
+            isMissing(legacyContent) && !isMissing(own) ? own : takeOverInLine()
+          )
+        : thenMaybe(this._readLegacy(name), (legacyContent) =>
+            isMissing(legacyContent) ? ownResult : takeOverInLine()
           )
     } else if (legacy) {
       // 4.x's queued logs aren't carried over.
