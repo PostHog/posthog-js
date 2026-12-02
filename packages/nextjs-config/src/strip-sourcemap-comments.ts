@@ -34,6 +34,19 @@ export async function deleteSourceMapFiles(distDir: string): Promise<void> {
   await Promise.all(sourceMaps.map((file) => fs.rm(file, { force: true })))
 }
 
+// Unlike deleteSourceMapFiles, any error other than a missing distDir is thrown, so callers can stop
+// the build instead of shipping maps that were never uploaded.
+export async function deleteSourceMapFilesOrThrow(distDir: string): Promise<void> {
+  let sourceMaps: string[]
+  try {
+    sourceMaps = await listFiles(distDir, /\.map$/)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw error
+  }
+  await Promise.all(sourceMaps.map((file) => fs.rm(file, { force: true })))
+}
+
 async function listFiles(dir: string, pattern: RegExp): Promise<string[]> {
   const files: string[] = []
   for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
