@@ -17361,16 +17361,6 @@
                                 "path": "/static/array.js",
                                 "query": {},
                                 "status": 200
-                            },
-                            {
-                                "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
                             }
                         ],
                         "snapshots": []
@@ -102085,16 +102075,6 @@
                                 "path": "/static/array.js",
                                 "query": {},
                                 "status": 200
-                            },
-                            {
-                                "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
                             }
                         ],
                         "snapshots": []
@@ -186712,16 +186692,6 @@
                                 "method": "GET",
                                 "path": "/static/array.js",
                                 "query": {},
-                                "status": 200
-                            },
-                            {
-                                "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
                                 "status": 200
                             }
                         ],

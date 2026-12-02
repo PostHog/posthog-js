@@ -6,7 +6,11 @@ module.exports = {
             function rewriteLocalDeps(deps) {
                 if (deps) {
                     for (const dep in deps) {
-                        if (['@posthog/cli', 'posthog-react-native-session-replay'].includes(dep)) {
+                        if (
+                            dep === 'posthog-react-native-session-replay' ||
+                            // hog's platform binaries are published from PostHog/posthog, not built here.
+                            dep.startsWith('@posthog/hog-')
+                        ) {
                             continue
                         }
                         if (dep.startsWith('posthog') || dep.startsWith('@posthog')) {
@@ -31,8 +35,8 @@ module.exports = {
                 verifyDepsBeforeRun: true,
                 nodeLinker: 'isolated',
                 minimumReleaseAge: 10080,
-                minimumReleaseAgeExclude: ['node-forge@1.3.2', 'dompurify@3.3.2', '@posthog/cli'],
-                onlyBuiltDependencies: ['@posthog/cli'],
+                minimumReleaseAgeExclude: ['node-forge@1.3.2', 'dompurify@3.3.2', 'hog', '@posthog/hog-*'],
+                onlyBuiltDependencies: [],
             })
         },
     },

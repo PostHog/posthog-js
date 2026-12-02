@@ -81,6 +81,7 @@ describe('ShadowDomManager', () => {
     const manager = createManager();
     const iframe = {
       contentWindow: {
+        document,
         get Element() {
           throw new DOMException('Cross-origin frame', 'SecurityError');
         },
@@ -95,6 +96,7 @@ describe('ShadowDomManager', () => {
     const manager = createManager();
     const iframe = {
       contentWindow: {
+        document,
         get Element() {
           throw new TypeError('Broken Element getter');
         },

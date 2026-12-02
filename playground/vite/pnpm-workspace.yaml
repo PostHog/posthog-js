@@ -1,9 +1,8 @@
-allowBuilds:
-  "@posthog/cli": true
 pnpmfile: ../.pnpmfile.cjs
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
-  - "@posthog/cli"
+  - hog
+  - "@posthog/hog-*"
 
 blockExoticSubdeps: true
 trustPolicy: no-downgrade

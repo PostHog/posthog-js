@@ -1,5 +1,30 @@
 # posthog-node
 
+## 6.2.3
+
+### Patch Changes
+
+- [#6006](https://github.com/PostHog/posthog-js/pull/6006) [`921cbf8`](https://github.com/PostHog/posthog-js/commit/921cbf879aa3b4c62fa4bd17784d806bc8e0e7ee) Thanks [@mayteio](https://github.com/mayteio)! - Document `posthog.emails` retries, idempotency key retention, `appHost`, and the version each email option needs in the SDK reference.
+  (2026-12-01)
+
+## 6.2.2
+
+### Patch Changes
+
+- [#5904](https://github.com/PostHog/posthog-js/pull/5904) [`59c4b32`](https://github.com/PostHog/posthog-js/commit/59c4b32c73996ce5c428b1a01283244c944e4699) Thanks [@andehen](https://github.com/andehen)! - Local evaluation reads each flag definition with the evaluator of its config version. Definitions in the current format are evaluated as before, and the definitions request is unchanged.
+  (2026-12-01)
+- Updated dependencies [[`82658c3`](https://github.com/PostHog/posthog-js/commit/82658c3d5f82e6cb80f2a979f57d9cd8e1e34b59)]:
+  - @posthog/core@1.69.7
+
+## 6.2.1
+
+### Patch Changes
+
+- [#5846](https://github.com/PostHog/posthog-js/pull/5846) [`d65dde7`](https://github.com/PostHog/posthog-js/commit/d65dde750ee315a1b36dcd954b8f82f4824e53c0) Thanks [@posthog](https://github.com/apps/posthog)! - Stamp `$release_id` from `POSTHOG_RELEASE_ID` on every event, not just exceptions
+  (2026-11-30)
+- Updated dependencies [[`d65dde7`](https://github.com/PostHog/posthog-js/commit/d65dde750ee315a1b36dcd954b8f82f4824e53c0)]:
+  - @posthog/core@1.69.3
+
 ## 6.2.0
 
 ### Minor Changes

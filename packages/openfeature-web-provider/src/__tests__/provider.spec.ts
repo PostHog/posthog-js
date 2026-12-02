@@ -257,6 +257,30 @@ describe('PostHogWebProvider', () => {
       expect(group).toHaveBeenCalledWith('organization', 'acme', undefined)
     })
 
+    const dateContext = { createdAt: new Date('2026-01-01T00:00:00Z') }
+
+    it.each([
+      ['date to record', dateContext, { createdAt: {} }],
+      ['record to date', { createdAt: {} }, dateContext],
+      ['date to array', dateContext, { createdAt: [] }],
+      ['array to date', { createdAt: [] }, dateContext],
+      ['date to a different timestamp', dateContext, { createdAt: new Date('2026-01-02T00:00:00Z') }],
+    ])('reloads flags for %s', async (_transition, previous, next) => {
+      const { client, reloadFeatureFlags, setPersonPropertiesForFlags } = makeClient(undefined)
+      await new PostHogWebProvider(client).onContextChange(previous, next)
+      expect(setPersonPropertiesForFlags).toHaveBeenCalledWith(next, false)
+      expect(reloadFeatureFlags).toHaveBeenCalledTimes(1)
+    })
+
+    it('skips reconciliation for distinct dates with the same timestamp', async () => {
+      const { client, reloadFeatureFlags, setPersonPropertiesForFlags } = makeClient(undefined)
+      await new PostHogWebProvider(client).onContextChange(dateContext, {
+        createdAt: new Date(dateContext.createdAt.getTime()),
+      })
+      expect(setPersonPropertiesForFlags).not.toHaveBeenCalled()
+      expect(reloadFeatureFlags).not.toHaveBeenCalled()
+    })
+
     it('skips reconciliation when the context is deeply unchanged', async () => {
       const { client, reloadFeatureFlags, setPersonPropertiesForFlags, group } = makeClient({
         key: 'flag',
@@ -274,12 +298,27 @@ describe('PostHogWebProvider', () => {
 
   describe('end-to-end through the OpenFeature client', () => {
     afterEach(async () => {
-      await OpenFeature.close()
+      await OpenFeature.clearProviders()
+      await OpenFeature.clearContexts()
+    })
+
+    it('reloads flags when an array context attribute becomes a record with the same keys', async () => {
+      const { client, reloadFeatureFlags, setPersonPropertiesForFlags } = makeClient(undefined)
+      await OpenFeature.setProviderAndWait(new PostHogWebProvider(client))
+      await OpenFeature.setContext({ segments: ['beta'] })
+      reloadFeatureFlags.mockClear()
+      setPersonPropertiesForFlags.mockClear()
+
+      await OpenFeature.setContext({ segments: { 0: 'beta' } })
+
+      expect(setPersonPropertiesForFlags).toHaveBeenCalledWith({ segments: { 0: 'beta' } }, false)
+      expect(reloadFeatureFlags).toHaveBeenCalledTimes(1)
     })
 
     it('resolves values synchronously through the real client', async () => {
       const { client } = makeClient({ key: 'flag', enabled: true, variant: 'control', payload: { a: 1 } })
       await OpenFeature.setProviderAndWait(new PostHogWebProvider(client))
+      expect(OpenFeature.getContext()).toEqual({})
       const ofClient = OpenFeature.getClient()
 
       expect(ofClient.getBooleanValue('flag', false)).toBe(true)

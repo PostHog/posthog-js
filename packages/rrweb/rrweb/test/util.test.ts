@@ -10,6 +10,8 @@ import {
   on,
   hookSetter,
   callAllSafely,
+  getWindowWidth,
+  getWindowHeight,
 } from '../src/utils';
 
 describe('Utilities for other modules', () => {
@@ -541,6 +543,56 @@ describe('Utilities for other modules', () => {
         ]),
       ).not.toThrow();
       expect(calls).toEqual(['last']);
+    });
+  });
+
+  describe('getWindowWidth() / getWindowHeight()', () => {
+    function mockClientSize(el: Element, width: number, height: number) {
+      vi.spyOn(el, 'clientWidth', 'get').mockReturnValue(width);
+      vi.spyOn(el, 'clientHeight', 'get').mockReturnValue(height);
+    }
+
+    function setViewport(
+      inner: { width: number; height: number },
+      client: { width: number; height: number },
+    ) {
+      vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(inner.width);
+      vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(inner.height);
+      mockClientSize(document.documentElement, client.width, client.height);
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('records the layout viewport while pinch-zoomed on iOS', () => {
+      setViewport({ width: 80, height: 143 }, { width: 402, height: 714 });
+
+      expect(getWindowWidth()).toBe(402);
+      expect(getWindowHeight()).toBe(714);
+    });
+
+    it('records the layout viewport while zoomed in from an initial scale below 1', () => {
+      setViewport({ width: 402, height: 874 }, { width: 800, height: 1739 });
+
+      expect(getWindowWidth()).toBe(800);
+      expect(getWindowHeight()).toBe(1739);
+    });
+
+    it('keeps the scrollbar-inclusive size when not zoomed', () => {
+      setViewport({ width: 1280, height: 800 }, { width: 1265, height: 785 });
+
+      expect(getWindowWidth()).toBe(1280);
+      expect(getWindowHeight()).toBe(800);
+    });
+
+    it('records the body size while pinch-zoomed in quirks mode', () => {
+      vi.spyOn(document, 'compatMode', 'get').mockReturnValue('BackCompat');
+      setViewport({ width: 80, height: 175 }, { width: 402, height: 3036 });
+      mockClientSize(document.body, 402, 874);
+
+      expect(getWindowWidth()).toBe(402);
+      expect(getWindowHeight()).toBe(874);
     });
   });
 });
