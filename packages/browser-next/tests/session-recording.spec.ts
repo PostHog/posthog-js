@@ -1113,6 +1113,35 @@ describe('session recording ingestion controls', () => {
 
             expect(flagCalledEvents(captured)).toHaveLength(0)
         })
+
+        it('disposes the flags subscription when the initial read stops replay', async () => {
+            const product = flags({
+                featureFlagEvaluation: false,
+                bootstrap: { featureFlags: { 'replay-flag': true } },
+            })
+            const dispose = vi.fn()
+            const subscribe = product.onFeatureFlags.bind(product)
+            product.onFeatureFlags = (callback) => {
+                const subscription = subscribe(callback)
+                return {
+                    dispose: () => {
+                        dispose()
+                        subscription.dispose()
+                    },
+                }
+            }
+            const { replay, posthog } = await setup({ linkedFlag: 'replay-flag' }, {}, { extensions: [product] })
+            const captured = vi.fn()
+            posthog.onEvent((event) => {
+                captured(event)
+                if (event.event === '$feature_flag_called') replay.stopSessionRecording()
+            })
+            await vi.waitFor(() => expect(flagCalledEvents(captured)).toHaveLength(1))
+
+            expect(dispose).toHaveBeenCalledTimes(1)
+            product.updateFlags({ 'replay-flag': 'variant' })
+            expect(flagCalledEvents(captured)).toHaveLength(1)
+        })
     })
 
     it('pauses on a blocklisted URL', async () => {

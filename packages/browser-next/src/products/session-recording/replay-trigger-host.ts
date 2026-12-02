@@ -58,9 +58,12 @@ export const createReplayTriggerHost = (client: IPostHog): ReplayDebugHost => {
                 if (!active || !flags) return
                 featureFlagsProduct = flags
                 subscription = flags.onFeatureFlags((results, errorsLoading) => {
+                    if (!active) return
                     const variants = variantsOf(results)
                     callback(Object.keys(variants), variants, { errorsLoading })
                 })
+                // the immediate callback can stop replay before the subscription is assigned
+                if (!active) subscription.dispose()
             })
             .catch((error: unknown) => client.logger.error('Session recording could not read feature flags', error))
         return () => {
