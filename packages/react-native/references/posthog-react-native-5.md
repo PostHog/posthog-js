@@ -618,10 +618,11 @@ Captures an AI observability event, such as `$ai_generation`, `$ai_span`, `$ai_t
 larger events than PostHog.capture.
 
 Takes the same arguments as `capture()` and goes through the same `before_send`. The event is
-queued separately from other events and sent unchanged: the SDK doesn't redact or truncate
-prompts, outputs or media. An event over `captureAiMaxEventBytes` (8 MiB plus 64 KiB by default)
-is dropped. PostHog drops an event sent here whose name doesn't start with `$ai_`. `capture()`
-never sends events here, even ones named `$ai_*`.
+queued separately from other events. The SDK doesn't redact or truncate prompts, outputs or media,
+but an event over `captureAiMaxEventBytes` (8 MiB plus 64 KiB by default) is sent without
+`$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and
+`$ai_tools`, and one still over it is dropped. PostHog drops an event sent here whose name
+doesn't start with `$ai_`. `capture()` never sends events here, even ones named `$ai_*`.
 
 AI events use `flushAt`, `maxBatchSize` and `flushInterval` like other events, and
 `captureAiCompression`, `captureAiMaxQueueSize` and `captureAiRequestTimeoutMs` instead of the analytics
