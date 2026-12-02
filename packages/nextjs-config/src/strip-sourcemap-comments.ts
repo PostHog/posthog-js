@@ -24,19 +24,9 @@ export async function stripDanglingSourceMapComments(distDir: string): Promise<v
   }
 }
 
+// Throws on any error other than a missing distDir, so callers never assume maps were deleted when
+// an unreadable directory stopped the walk.
 export async function deleteSourceMapFiles(distDir: string): Promise<void> {
-  let sourceMaps: string[]
-  try {
-    sourceMaps = await listFiles(distDir, /\.map$/)
-  } catch {
-    return
-  }
-  await Promise.all(sourceMaps.map((file) => fs.rm(file, { force: true })))
-}
-
-// Unlike deleteSourceMapFiles, any error other than a missing distDir is thrown, so callers can stop
-// the build instead of shipping maps that were never uploaded.
-export async function deleteSourceMapFilesOrThrow(distDir: string): Promise<void> {
   let sourceMaps: string[]
   try {
     sourceMaps = await listFiles(distDir, /\.map$/)

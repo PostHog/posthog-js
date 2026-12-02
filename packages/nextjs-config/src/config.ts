@@ -1,11 +1,7 @@
 import type { NextConfig } from 'next'
 import { PosthogWebpackPlugin, PluginConfig, resolveConfig, ResolvedPluginConfig } from '@posthog/webpack-plugin'
 import * as utils from './utils'
-import {
-  deleteSourceMapFiles,
-  deleteSourceMapFilesOrThrow,
-  stripDanglingSourceMapComments,
-} from './strip-sourcemap-comments'
+import { deleteSourceMapFiles, stripDanglingSourceMapComments } from './strip-sourcemap-comments'
 import { injectServerRelease } from './inject-server-release'
 
 type NextFuncConfig = (phase: string, { defaultConfig }: { defaultConfig: NextConfig }) => NextConfig
@@ -193,7 +189,7 @@ function withCompilerConfig(
             '[@posthog/nextjs-config] PostHog sourcemaps were not uploaded; deleting them because deleteAfterUpload is enabled.'
           )
           try {
-            await deleteSourceMapFilesOrThrow(config.distDir)
+            await deleteSourceMapFiles(config.distDir)
           } catch (cleanupError) {
             const cleanupMessage = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
             throw new Error(
@@ -213,7 +209,15 @@ function withCompilerConfig(
       }
       if (posthogConfig.sourcemaps.deleteAfterUpload) {
         if (nativeDebugIdsEnabled) {
-          await deleteSourceMapFiles(config.distDir)
+          try {
+            await deleteSourceMapFiles(config.distDir)
+          } catch (cleanupError) {
+            // Match the webpack plugin: the maps are uploaded, so a cleanup error is logged, not fatal.
+            console.error(
+              '[@posthog/nextjs-config] PostHog sourcemaps uploaded, but could not be deleted:',
+              cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
+            )
+          }
         } else {
           await stripDanglingSourceMapComments(config.distDir)
         }

@@ -552,6 +552,27 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
     await expect(fs.access(path.join(distDir, 'static/app.js.map'))).resolves.toBeUndefined()
   })
 
+  it('logs and continues when uploaded maps cannot be deleted', async () => {
+    vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
+    vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
+    vi.spyOn(utils, 'processSourceMaps').mockResolvedValue(undefined)
+    const logError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await fs.writeFile(path.join(distDir, 'static/app.js.map'), '{}')
+    await fs.mkdir(path.join(distDir, 'cache'))
+    const readdir = fs.readdir
+    vi.spyOn(fs, 'readdir').mockImplementation(((dir: string, options: any) =>
+      dir === path.join(distDir, 'cache')
+        ? Promise.reject(Object.assign(new Error('permission denied'), { code: 'EACCES' }))
+        : readdir(dir, options)) as typeof fs.readdir)
+    const config = await resolveNextConfig({})
+
+    await expect(config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })).resolves.toBeUndefined()
+    expect(logError).toHaveBeenCalledWith(
+      '[@posthog/nextjs-config] PostHog sourcemaps uploaded, but could not be deleted:',
+      'permission denied'
+    )
+  })
+
   it('uploads native debug ID maps without rewriting JavaScript', async () => {
     vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
     vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
