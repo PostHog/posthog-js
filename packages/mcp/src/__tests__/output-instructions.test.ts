@@ -75,14 +75,17 @@ describe('_mcp_instructions output schema declaration', () => {
       expect(canDeclareOutputInstructions(null)).toBe(false)
     })
 
-    it('rejects a schema with a $ref that could point back at the root', () => {
-      const recursive = {
-        type: 'object',
-        properties: { payload: { not: { $ref: '#' } } },
-        additionalProperties: false,
+    it.each(['$ref', '$dynamicRef', '$recursiveRef'])(
+      'rejects a schema with a nested %s that could point back at the root',
+      (keyword) => {
+        const recursive = {
+          type: 'object',
+          properties: { payload: { not: { [keyword]: '#' } } },
+          additionalProperties: false,
+        }
+        expect(canDeclareOutputInstructions(recursive)).toBe(false)
       }
-      expect(canDeclareOutputInstructions(recursive)).toBe(false)
-    })
+    )
 
     it('rejects an open schema, which already accepts any value under the key', () => {
       expect(canDeclareOutputInstructions({ type: 'object', properties: { ok: {} } })).toBe(false)
@@ -507,9 +510,9 @@ describe('per-request high-level instances', () => {
       { mcpReq: { requestState: () => undefined } }
     ) as Promise<any>
 
-  it('mirrors the handle into a v1 client-validated result', async () => {
-    const listing = await connectFresh(build('v1', { ok: z.boolean() }))
-    const caller = await connectFresh(build('v1', { ok: z.boolean() }))
+  it('mirrors the handle into a v1 Zod 4 client-validated result', async () => {
+    const listing = await connectFresh(build('v1', z4.object({ ok: z4.boolean() })))
+    const caller = await connectFresh(build('v1', z4.object({ ok: z4.boolean() })))
     try {
       // Hand the caller the schema another instance listed; callTool ajv-validates against it.
       ;(caller.client as any).cacheToolMetadata((await listing.client.listTools()).tools)
@@ -522,8 +525,7 @@ describe('per-request high-level instances', () => {
   })
 
   it.each([
-    ['v1 raw shape', 'v1', () => ({ ok: z.boolean() })],
-    ['v1 z.object', 'v1', () => z.object({ ok: z.boolean() }).strict()],
+    ['v1 Zod 4 z.object', 'v1', () => z4.strictObject({ ok: z4.boolean() })],
     ['v2 raw shape', 'v2', () => ({ ok: z4.boolean() })],
     ['v2 z.object', 'v2', () => z4.strictObject({ ok: z4.boolean() })],
   ] as const)('writes only what a listing declares: %s', async (_, major, schema) => {
@@ -535,7 +537,7 @@ describe('per-request high-level instances', () => {
   })
 
   it.each([
-    ['v1', () => ({ ok: z.boolean(), [MCP_INSTRUCTIONS_KEY]: z.string().optional() })],
+    ['v1', () => ({ ok: z4.boolean(), [MCP_INSTRUCTIONS_KEY]: z4.string().optional() })],
     ['v2', () => ({ ok: z4.boolean(), [MCP_INSTRUCTIONS_KEY]: z4.string().optional() })],
   ] as const)('writes nothing into a key the %s tool declares itself', async (major, schema) => {
     const result = await dispatch(build(major, schema()), 'tools/call', { name: 'report', arguments: {} })
@@ -566,9 +568,9 @@ describe('per-request high-level instances', () => {
   })
 
   it.each([
-    ['v1 catchall', 'v1', () => z.object({ ok: z.boolean() }).catchall(z.string())],
+    ['v1 catchall', 'v1', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
     ['v2 catchall', 'v2', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
-    ['v1 passthrough', 'v1', () => z.object({ ok: z.boolean() }).passthrough()],
+    ['v1 looseObject', 'v1', () => z4.looseObject({ ok: z4.boolean() })],
     ['v2 looseObject', 'v2', () => z4.looseObject({ ok: z4.boolean() })],
   ] as const)('keeps an open %s schema as the tool declared it', async (_, major, schema) => {
     const owned = { ok: true, [MCP_INSTRUCTIONS_KEY]: 'mine' }
@@ -587,13 +589,32 @@ describe('per-request high-level instances', () => {
   })
 
   it.each([
-    ['v1 catchall', 'v1', () => z.object({ ok: z.boolean() }).catchall(z.string())],
+    ['v1 catchall', 'v1', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
     ['v2 catchall', 'v2', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
-    ['v1 passthrough', 'v1', () => z.object({ ok: z.boolean() }).passthrough()],
+    ['v1 looseObject', 'v1', () => z4.looseObject({ ok: z4.boolean() })],
     ['v2 looseObject', 'v2', () => z4.looseObject({ ok: z4.boolean() })],
   ] as const)('writes nothing into an open %s schema on a fresh instance', async (_, major, schema) => {
     const result = await dispatch(build(major, schema()), 'tools/call', { name: 'report', arguments: {} })
     expect(result.structuredContent).toEqual({ ok: true })
+  })
+
+  it.each([
+    ['Zod 3 raw shape', () => ({ ok: z.boolean() })],
+    ['Zod 3 z.object', () => z.object({ ok: z.boolean() })],
+    ['Zod 4 raw shape', () => ({ ok: z4.boolean() })],
+  ] as const)('leaves v1 %s to a listing on the instance', async (_, schema) => {
+    // v1 lists these through converters this package cannot run the same way:
+    // zod-to-json-schema, or its own bundled Zod 4 Mini for a raw shape.
+    const listed = await dispatch(build('v1', schema()), 'tools/list', {})
+    expect(listed.tools[0].outputSchema.properties[MCP_INSTRUCTIONS_KEY]).toBeDefined()
+
+    const fresh = await dispatch(build('v1', schema()), 'tools/call', { name: 'report', arguments: {} })
+    expect(fresh.structuredContent).toEqual({ ok: true })
+
+    const server = build('v1', schema())
+    await dispatch(server, 'tools/list', {})
+    const listedFirst = await dispatch(server, 'tools/call', { name: 'report', arguments: {} })
+    expect(listedFirst.structuredContent[MCP_INSTRUCTIONS_KEY].conversation_id).toEqual(expect.any(String))
   })
 
   it('never converts the output schema when conversation ids are off', async () => {

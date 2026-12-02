@@ -1,7 +1,7 @@
 import type { LoggerFn } from './logger'
 import { log } from './logger'
 import type { AnalyticsInjectableJsonSchema } from './analytics-parameters'
-import { getObjectShape, isZodRawShapeCompat } from './mcp-sdk-compat'
+import { getObjectShape } from './mcp-sdk-compat'
 
 /**
  * Mirrors the `conversation_id` session handle into `structuredContent`, in two
@@ -116,6 +116,8 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
   return !properties || !Object.prototype.hasOwnProperty.call(properties, MCP_INSTRUCTIONS_KEY)
 }
 
+const REF_KEYWORDS = new Set(['$ref', '$dynamicRef', '$recursiveRef'])
+
 function containsRef(value: unknown, depth = 0): boolean {
   if (!value || typeof value !== 'object' || depth > 64) {
     return depth > 64
@@ -123,7 +125,7 @@ function containsRef(value: unknown, depth = 0): boolean {
   if (Array.isArray(value)) {
     return value.some((item) => containsRef(item, depth + 1))
   }
-  return Object.entries(value).some(([key, child]) => key === '$ref' || containsRef(child, depth + 1))
+  return Object.entries(value).some(([key, child]) => REF_KEYWORDS.has(key) || containsRef(child, depth + 1))
 }
 
 /**
@@ -136,8 +138,9 @@ function containsRef(value: unknown, depth = 0): boolean {
  * SDK v1 keeps only Zod and advertises an output schema only for a Zod object.
  * It converts a Zod 4 object with Zod's own converter, which applies `.meta()`,
  * so that schema is converted the same way and checked as JSON Schema; a Zod
- * 4 build without the converter fails closed. A Zod 3 object or raw shape
- * converts field for field, so its shape answers.
+ * 4 build without the converter fails closed. A Zod 3 schema or raw shape goes
+ * through `zod-to-json-schema`, which this package does not reproduce, so it
+ * fails closed: only a listing served on the instance can answer for it.
  */
 export function canDeclareRegisteredOutputInstructions(tool: {
   outputSchema?: unknown
@@ -149,27 +152,10 @@ export function canDeclareRegisteredOutputInstructions(tool: {
   if ('outputSchemaJson' in tool) {
     return canDeclareOutputInstructions(tool.outputSchemaJson)
   }
-  if (isZodRawShapeCompat(tool.outputSchema)) {
-    return !Object.prototype.hasOwnProperty.call(tool.outputSchema, MCP_INSTRUCTIONS_KEY)
-  }
-  const shape = getObjectShape(tool.outputSchema)
-  if (!shape) {
+  if (!('_zod' in (tool.outputSchema as object))) {
     return false
   }
-  if ('_zod' in (tool.outputSchema as object)) {
-    return canDeclareOutputInstructions(convertZod4OutputSchema(tool.outputSchema))
-  }
-  return !Object.prototype.hasOwnProperty.call(shape, MCP_INSTRUCTIONS_KEY) && isClosedZod3Object(tool.outputSchema)
-}
-
-/**
- * `zod-to-json-schema` lists a Zod 3 object as `additionalProperties: false`
- * unless it is `.passthrough()` or has a `.catchall()`.
- */
-function isClosedZod3Object(schema: unknown): boolean {
-  const def = (schema as { _def?: { unknownKeys?: unknown; catchall?: { _def?: { typeName?: unknown } } } })._def
-  const catchall = def?.catchall?._def?.typeName
-  return def?.unknownKeys !== 'passthrough' && (catchall === undefined || catchall === 'ZodNever')
+  return !!getObjectShape(tool.outputSchema) && canDeclareOutputInstructions(convertZod4OutputSchema(tool.outputSchema))
 }
 
 type StandardJsonSchemaConverter = { output?: (options: { target: string }) => unknown }
