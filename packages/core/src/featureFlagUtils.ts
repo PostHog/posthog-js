@@ -203,7 +203,8 @@ export const flagDetailsToResults = (
  * Everything else — super properties, `$set`/`$set_once`, the `$feature/<key>`
  * enumeration, `$active_feature_flags`, and the context envelope — is dropped.
  *
- * The list is the union across client and server SDKs; entries are inert where an
+ * The list holds the keys every SDK keeps. Client SDKs also keep
+ * {@link MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES}. Entries are inert where an
  * SDK never sets them.
  */
 export const MINIMAL_FLAG_CALLED_EVENT_CAMPAIGN_PROPERTIES = [
