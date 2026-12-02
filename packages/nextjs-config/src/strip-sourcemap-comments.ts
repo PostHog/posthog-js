@@ -1,3 +1,4 @@
+import type { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 
@@ -26,32 +27,43 @@ export async function stripDanglingSourceMapComments(distDir: string): Promise<v
 
 export class SourceMapListingError extends Error {}
 
-// Throws on any error other than a missing distDir, so callers never assume maps were deleted when
-// a directory that could not be read stopped the walk. A subdirectory that vanishes mid-walk also
-// throws. Listing errors are a SourceMapListingError, so callers can tell them apart from a failure
-// to remove a map that was found.
+// Deletes every map it can find, even when some directories cannot be read, then throws a
+// SourceMapListingError naming those directories so callers never assume every map was deleted.
+// Only a missing distDir counts as nothing to delete; a subdirectory that vanishes mid-walk is an
+// error. A failure to remove a map that was found is thrown as is.
 export async function deleteSourceMapFiles(distDir: string): Promise<void> {
   try {
     await fs.access(distDir)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
-    throw new SourceMapListingError(error instanceof Error ? error.message : String(error))
+    throw new SourceMapListingError(errorMessage(error))
   }
-  let sourceMaps: string[]
-  try {
-    sourceMaps = await listFiles(distDir, /\.map$/)
-  } catch (error) {
-    throw new SourceMapListingError(error instanceof Error ? error.message : String(error))
-  }
+  const listingErrors: unknown[] = []
+  const sourceMaps = await listFiles(distDir, /\.map$/, listingErrors)
   await Promise.all(sourceMaps.map((file) => fs.rm(file, { force: true })))
+  if (listingErrors.length > 0) {
+    throw new SourceMapListingError(listingErrors.map(errorMessage).join('; '))
+  }
 }
 
-async function listFiles(dir: string, pattern: RegExp): Promise<string[]> {
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+async function listFiles(dir: string, pattern: RegExp, errors?: unknown[]): Promise<string[]> {
+  let entries: Dirent[]
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true })
+  } catch (error) {
+    if (!errors) throw error
+    errors.push(error)
+    return []
+  }
   const files: string[] = []
-  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+  for (const entry of entries) {
     const fullPath = path.join(dir, entry.name)
     if (entry.isDirectory()) {
-      files.push(...(await listFiles(fullPath, pattern)))
+      files.push(...(await listFiles(fullPath, pattern, errors)))
     } else if (entry.isFile() && pattern.test(fullPath)) {
       files.push(fullPath)
     }

@@ -551,7 +551,7 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
       await expect(config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })).rejects.toThrow(
         `cache: ${code}`
       )
-      await expect(fs.access(path.join(distDir, 'static/app.js.map'))).resolves.toBeUndefined()
+      await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
     }
   )
 
@@ -591,6 +591,7 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
       '[@posthog/nextjs-config] PostHog sourcemaps uploaded, but could not be deleted:',
       `cache: ${code}`
     )
+    await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
   })
 
   it('fails the build when an uploaded map that was found cannot be removed', async () => {
