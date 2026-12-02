@@ -23,7 +23,8 @@ import type {
     SessionRecordingTriggerGroup,
     SessionRecordingUrlTrigger,
 } from '../types/remote-config'
-import { isNullish, isBoolean, isString, isObject, isUndefined } from '@posthog/core'
+import { isNullish, isBoolean, isNumber, isString, isObject, isUndefined } from '@posthog/core'
+import { PERSISTENCE_FEATURE_FLAG_EVALUATED_AT } from '../constants'
 import { logger } from '../utils/logger'
 import { getTargetingUrl, type UrlTargetingInstance } from '../utils/url-targeting-utils'
 
@@ -32,6 +33,8 @@ import { getTargetingUrl, type UrlTargetingInstance } from '../utils/url-targeti
  * other hosts adapt their persistence, session properties and feature flags to it.
  */
 export interface ReplayTriggerHost extends UrlTargetingInstance {
+    /** `feature_flag_cache_ttl_ms` marks the flag cache stale; a stale cache skips the linked flag report. */
+    config: UrlTargetingInstance['config'] & { feature_flag_cache_ttl_ms?: number }
     /** Reads a persisted property. */
     get_property(key: string): any
     /** Sets properties that are attached to events for the rest of the session. */
@@ -39,7 +42,18 @@ export interface ReplayTriggerHost extends UrlTargetingInstance {
     /** Persisted replay decisions, such as sampling and trigger activation. */
     persistence?: { register(properties: Record<string, any>): unknown; unregister(key: string): unknown } | null
     /** Observes feature flag values; returns an unsubscribe function. */
-    onFeatureFlags(callback: (flags: string[], variants: Record<string, string | boolean>) => void): () => void
+    onFeatureFlags(
+        callback: (
+            flags: string[],
+            variants: Record<string, string | boolean>,
+            context?: { errorsLoading?: boolean }
+        ) => void
+    ): () => void
+    /** Reads flags the way the app does, so a read sends `$feature_flag_called`. Without it, the linked flag is not reported. */
+    featureFlags?: {
+        getFlagVariants(): Record<string, string | boolean>
+        getFeatureFlag(key: string): unknown
+    }
 }
 
 export {
@@ -475,7 +489,7 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
         if (!isNullish(this.linkedFlag) && !this.linkedFlagSeen) {
             const linkedFlag = isString(this.linkedFlag) ? this.linkedFlag : this.linkedFlag.flag
             const linkedVariant = isString(this.linkedFlag) ? null : this.linkedFlag.variant
-            this._flagListenerCleanup = this._instance.onFeatureFlags((_flags, variants) => {
+            this._flagListenerCleanup = this._instance.onFeatureFlags((_flags, variants, context) => {
                 const flagIsPresent = isObject(variants) && linkedFlag in variants
                 let linkedFlagMatches = false
                 if (flagIsPresent) {
@@ -499,8 +513,33 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
                 if (isNewActivation) {
                     onStarted(linkedFlag, linkedVariant)
                 }
+                if (!context?.errorsLoading) {
+                    this._reportFlagCalled(linkedFlag)
+                }
             })
         }
+    }
+
+    private _reportFlagCalled(flag: string): void {
+        // This lazy-loaded code can run on cores that reload flags from every flags callback while the cache is
+        // stale, so it mirrors the core's staleness rule rather than calling getFeatureFlag and starting a reload.
+        if (this._isFlagCacheStale()) {
+            return
+        }
+        const featureFlags = this._instance.featureFlags
+        // The callback variants drop false flags; getFlagVariants keeps them and drops failed ones.
+        if (featureFlags && flag in featureFlags.getFlagVariants()) {
+            featureFlags.getFeatureFlag(flag)
+        }
+    }
+
+    private _isFlagCacheStale(): boolean {
+        const ttl = this._instance.config?.feature_flag_cache_ttl_ms
+        if (!ttl || ttl <= 0) {
+            return false
+        }
+        const evaluatedAt = this._instance.get_property(PERSISTENCE_FEATURE_FLAG_EVALUATED_AT)
+        return !isNumber(evaluatedAt) || Date.now() - evaluatedAt > ttl
     }
 
     /**
