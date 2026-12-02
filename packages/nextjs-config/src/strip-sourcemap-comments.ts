@@ -27,14 +27,20 @@ export async function stripDanglingSourceMapComments(distDir: string): Promise<v
 export class SourceMapListingError extends Error {}
 
 // Throws on any error other than a missing distDir, so callers never assume maps were deleted when
-// an unreadable directory stopped the walk. Listing errors are a SourceMapListingError, so callers
-// can tell them apart from a failure to remove a map that was found.
+// a directory that could not be read stopped the walk. A subdirectory that vanishes mid-walk also
+// throws. Listing errors are a SourceMapListingError, so callers can tell them apart from a failure
+// to remove a map that was found.
 export async function deleteSourceMapFiles(distDir: string): Promise<void> {
+  try {
+    await fs.access(distDir)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw new SourceMapListingError(error instanceof Error ? error.message : String(error))
+  }
   let sourceMaps: string[]
   try {
     sourceMaps = await listFiles(distDir, /\.map$/)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
     throw new SourceMapListingError(error instanceof Error ? error.message : String(error))
   }
   await Promise.all(sourceMaps.map((file) => fs.rm(file, { force: true })))
