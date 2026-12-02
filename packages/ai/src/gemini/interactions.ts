@@ -1,3 +1,4 @@
+import * as genai from '@google/genai'
 import type { GoogleGenAI } from '@google/genai'
 import type { PostHog } from 'posthog-node'
 import { captureAiGeneration } from '../captureAiGeneration'
@@ -210,6 +211,10 @@ function withCancellationSignal(
   return result
 }
 
+// @google/genai 2.32 added automatic continuation (and this export). Its streams queue cancellation behind a
+// pending network read, so only they need a request abort signal. Older SDKs keep their own timeout behaviour.
+const needsRequestAbort = 'ContinuationInterruptedError' in genai
+
 function isFailure(status: unknown): boolean {
   return status === 'failed' || status === 'cancelled' || status === 'incomplete' || status === 'budget_exceeded'
 }
@@ -312,9 +317,10 @@ export class WrappedInteractions {
         throw new Error('Gemini Interactions requires @google/genai 2.18.0 or newer')
       }
 
-      // @google/genai 2.32+ queues stream cancellation behind a pending network read; aborting the request unblocks it.
       const cancellation =
-        requestData.stream === true && typeof AbortSignal.any === 'function' ? new AbortController() : undefined
+        needsRequestAbort && requestData.stream === true && typeof AbortSignal.any === 'function'
+          ? new AbortController()
+          : undefined
       const providerOptions = cancellation
         ? withCancellationSignal(options, cancellation.signal, this.clientTimeout)
         : options

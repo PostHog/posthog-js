@@ -15,6 +15,7 @@ vi.mock('posthog-node', () => ({
 }))
 
 vi.mock('@google/genai', () => ({
+  ContinuationInterruptedError: class extends Error {},
   GoogleGenAI: class {
     interactions = { create: provider.create }
     models = { generateContent: provider.generateContent }
@@ -1173,6 +1174,32 @@ describe('Gemini Interactions API', () => {
     caller.abort('caller stopped')
     expect(signal.aborted).toBe(true)
     timeout.mockRestore()
+  })
+
+  test('leaves stream request options untouched on SDKs without automatic continuation', async () => {
+    vi.resetModules()
+    vi.doMock('@google/genai', () => ({
+      GoogleGenAI: class {
+        interactions = { create: provider.create }
+      },
+    }))
+    try {
+      const { PostHogGoogleGenAI: LegacyGemini } = await import('../src/gemini')
+      const gemini = new LegacyGemini({ apiKey: 'test-api-key', posthog: new PostHog('test-key') })
+      provider.create.mockResolvedValue((async function* () {})())
+
+      await gemini.interactions.create({ model: 'gemini-3.8-flash', input: 'Hello', stream: true })
+      await gemini.interactions.create({ model: 'gemini-3.8-flash', input: 'Hello', stream: true }, { timeout: 50 })
+
+      expect(provider.create.mock.calls[0]).toEqual([{ model: 'gemini-3.8-flash', input: 'Hello', stream: true }])
+      expect(provider.create.mock.calls[1]).toEqual([
+        { model: 'gemini-3.8-flash', input: 'Hello', stream: true },
+        { timeout: 50 },
+      ])
+    } finally {
+      vi.doUnmock('@google/genai')
+      vi.resetModules()
+    }
   })
 
   test('sums usage and keeps every hop output from an automatically continued stream', async () => {
