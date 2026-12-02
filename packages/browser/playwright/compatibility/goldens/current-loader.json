@@ -17378,16 +17378,6 @@
                             },
                             {
                                 "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
-                            },
-                            {
-                                "method": "GET",
                                 "path": "/static/loader.js",
                                 "query": {
                                     "project_token": [
@@ -102442,16 +102432,6 @@
                             },
                             {
                                 "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
-                            },
-                            {
-                                "method": "GET",
                                 "path": "/static/loader.js",
                                 "query": {
                                     "project_token": [
@@ -187406,16 +187386,6 @@
                                 "method": "GET",
                                 "path": "/static/array.js",
                                 "query": {},
-                                "status": 200
-                            },
-                            {
-                                "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
                                 "status": 200
                             },
                             {

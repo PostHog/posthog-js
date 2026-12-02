@@ -1,5 +1,31 @@
 # posthog-node
 
+## 6.3.0
+
+### Minor Changes
+
+- [#5638](https://github.com/PostHog/posthog-js/pull/5638) [`0114ec5`](https://github.com/PostHog/posthog-js/commit/0114ec5587a340f69a2983f8895d6d0ddeec3767) Thanks [@Silthus](https://github.com/Silthus)! - Add an optional `category` option to `posthog.emails.send()` code sends: the key of one of the project's message categories, such as `newsletter`.
+  (2026-12-02)
+
+- [#5997](https://github.com/PostHog/posthog-js/pull/5997) [`a34bb77`](https://github.com/PostHog/posthog-js/commit/a34bb772497302ee09a36d9f476a12461e6601c2) Thanks [@carlos-marchal-ph](https://github.com/carlos-marchal-ph)! - Send an AI event captured with `captureAi()` whose properties are over the size limit without its heavy properties (`$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state`, `$ai_tools`) instead of dropping it. The event gets `$ai_content_removal_reason` and `$ai_event_bytes_before_removal`, and a warning names it and its sizes. An event still over the limit is dropped as before.
+  (2026-12-02)
+
+## 6.2.3
+
+### Patch Changes
+
+- [#6006](https://github.com/PostHog/posthog-js/pull/6006) [`921cbf8`](https://github.com/PostHog/posthog-js/commit/921cbf879aa3b4c62fa4bd17784d806bc8e0e7ee) Thanks [@mayteio](https://github.com/mayteio)! - Document `posthog.emails` retries, idempotency key retention, `appHost`, and the version each email option needs in the SDK reference.
+  (2026-12-01)
+
+## 6.2.2
+
+### Patch Changes
+
+- [#5904](https://github.com/PostHog/posthog-js/pull/5904) [`59c4b32`](https://github.com/PostHog/posthog-js/commit/59c4b32c73996ce5c428b1a01283244c944e4699) Thanks [@andehen](https://github.com/andehen)! - Local evaluation reads each flag definition with the evaluator of its config version. Definitions in the current format are evaluated as before, and the definitions request is unchanged.
+  (2026-12-01)
+- Updated dependencies [[`82658c3`](https://github.com/PostHog/posthog-js/commit/82658c3d5f82e6cb80f2a979f57d9cd8e1e34b59)]:
+  - @posthog/core@1.69.7
+
 ## 6.2.1
 
 ### Patch Changes

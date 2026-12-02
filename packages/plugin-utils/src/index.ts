@@ -1,5 +1,6 @@
 export * from './spawn-local'
-export { resolveBinaryPath, buildLocalBinaryPaths } from './utils'
+export { resolveBinaryPath, resolveCliBinaryPath, installedHogPath, buildLocalBinaryPaths } from './utils'
 export * from './config'
 export * from './cli'
+export { buildHogEnv } from './env'
 export * from './chunk-ids'

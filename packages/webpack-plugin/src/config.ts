@@ -11,7 +11,7 @@ export type PluginConfig = CorePluginConfig & {
          * Fail the build when PostHog cannot process or upload the sourcemaps, for example because the
          * personal API key is invalid. Defaults to `true`; set it to `false` to log the error and continue the build.
          * Watch builds (`webpack --watch`, dev servers, `next dev`) always log the error and keep running.
-         * In `@posthog/nextjs-config` this applies to webpack builds; Turbopack builds fail on these errors either way.
+         * In `@posthog/nextjs-config` this applies to both webpack and Turbopack builds.
          */
         failOnError?: boolean
     }
@@ -26,10 +26,7 @@ export type ResolvedPluginConfig = CoreResolvedPluginConfig & {
  * Defaults sourcemaps.enabled to `true`, matching the other PostHog bundler plugins.
  */
 export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveConfigOptions): ResolvedPluginConfig {
-    const resolved = coreResolveConfig(options, {
-        cwd: __dirname,
-        ...resolveOptions,
-    })
+    const resolved = coreResolveConfig(options, resolveOptions)
     return {
         ...resolved,
         sourcemaps: { ...resolved.sourcemaps, failOnError: options.sourcemaps?.failOnError ?? true },

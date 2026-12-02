@@ -1,80 +1,68 @@
-import { buildCliEnv, buildSourcemapCliArgs } from './cli'
-import { resolveConfig } from './config'
+import { buildSourcemapCliArgs, hogStdio } from './cli'
+import { PluginConfig, resolveConfig } from './config'
 
-const config = resolveConfig({
-    personalApiKey: 'phx_test',
-    projectId: '1',
-})
+const PERSONAL_API_KEY = 'phx_test'
+const PROJECT_ID = '1'
 
-describe('buildCliEnv', () => {
-    const originalEnv = process.env.POSTHOG_RELEASE_MODE
-
-    afterEach(() => {
-        if (originalEnv === undefined) {
-            delete process.env.POSTHOG_RELEASE_MODE
-        } else {
-            process.env.POSTHOG_RELEASE_MODE = originalEnv
-        }
+function testConfig(overrides: Partial<PluginConfig> = {}) {
+    return resolveConfig({
+        personalApiKey: PERSONAL_API_KEY,
+        projectId: PROJECT_ID,
+        cliBinaryPath: '/tmp/hog',
+        ...overrides,
     })
-
-    it('pins the release mode the plugin resolved, so an inherited value cannot flip the CLI', () => {
-        // posthog-cli binds --release-mode to POSTHOG_RELEASE_MODE, so forwarding an inherited
-        // 'event' would upload in event mode while the plugin injected symbol-set chunks, and the
-        // build would end up with a release at neither end.
-        process.env.POSTHOG_RELEASE_MODE = 'event'
-        const symbolSet = resolveConfig({
-            personalApiKey: 'phx_test',
-            projectId: '1',
-            sourcemaps: { releaseMode: 'symbol-set' },
-        })
-
-        expect(buildCliEnv(symbolSet).POSTHOG_RELEASE_MODE).toBe('symbol-set')
-    })
-})
+}
 
 describe('buildSourcemapCliArgs', () => {
-    it('defaults to `sourcemap process` with --delete-after', () => {
-        const args = buildSourcemapCliArgs(config, { stdin: true })
+    afterEach(() => {
+        vi.unstubAllEnvs()
+    })
 
-        expect(args.slice(0, 3)).toEqual(['sourcemap', 'process', '--stdin'])
+    it('defaults to `error-tracking process` on stdin with --delete-after', () => {
+        const args = buildSourcemapCliArgs(testConfig(), { stdin: true })
+
+        expect(args.slice(0, 5)).toEqual(['error-tracking', 'process', '-', '--kind', 'js'])
         expect(args).toContain('--delete-after')
     })
 
-    it('keeps uploads non-mutating without mode flags', () => {
-        const args = buildSourcemapCliArgs(config, { stdin: true }, 'upload')
+    it('keeps uploads non-mutating', () => {
+        const args = buildSourcemapCliArgs(testConfig(), { stdin: true }, 'upload')
 
-        expect(args.slice(0, 3)).toEqual(['sourcemap', 'upload', '--stdin'])
+        expect(args.slice(0, 3)).toEqual(['error-tracking', 'upload', '-'])
         expect(args).not.toContain('--delete-after')
-        expect(args).not.toContain('--native-debug-ids')
     })
 
-    it.each([
-        { releaseMode: 'symbol-set' as const, expected: false },
-        { releaseMode: 'event' as const, expected: true },
-    ])('passes --release-mode only in event mode ($releaseMode)', ({ releaseMode, expected }) => {
-        // Symbol-set builds must stay compatible with a posthog-cli predating the flag, and an
-        // event build that loses it binds its symbol sets to a release after all.
-        const withMode = resolveConfig({
-            personalApiKey: 'phx_test',
-            projectId: '1',
-            sourcemaps: { releaseMode },
-        })
+    it.each(['symbol-set' as const, 'event' as const])(
+        'passes the %s release mode the plugin resolved, whatever HOG_RELEASE_MODE says',
+        (releaseMode) => {
+            // The plugin injects chunks for its own mode, so hog must not upload in another one and
+            // leave the build with a release at neither end.
+            vi.stubEnv('HOG_RELEASE_MODE', releaseMode === 'event' ? 'symbol-set' : 'event')
+            const config = testConfig({ sourcemaps: { releaseMode } })
 
-        const args = buildSourcemapCliArgs(withMode, { directory: 'dist' }, 'upload')
+            const args = buildSourcemapCliArgs(config, { directory: 'dist' }, 'upload')
 
-        expect(args.includes('--release-mode')).toBe(expected)
-    })
+            expect(args[args.indexOf('--release-mode') + 1]).toBe(releaseMode)
+        }
+    )
 
     it('keeps release args on upload', () => {
-        const withRelease = resolveConfig({
-            personalApiKey: 'phx_test',
-            projectId: '1',
-            sourcemaps: { releaseName: 'my-app', releaseVersion: '1.2.3' },
-        })
-        const args = buildSourcemapCliArgs(withRelease, { directory: 'dist' }, 'upload')
+        const config = testConfig({ sourcemaps: { releaseName: 'my-app', releaseVersion: '1.2.3' } })
 
-        expect(args).toEqual(
-            expect.arrayContaining(['--directory', 'dist', '--release-name', 'my-app', '--release-version', '1.2.3'])
-        )
+        const args = buildSourcemapCliArgs(config, { directory: 'dist' }, 'upload')
+
+        expect(args).toEqual(expect.arrayContaining(['dist', '--release-name', 'my-app', '--release-version', '1.2.3']))
+    })
+})
+
+describe('hogStdio', () => {
+    it.each([
+        { logLevel: 'debug' as const, expected: { stdout: 'inherit', stderr: 'inherit' } },
+        { logLevel: 'info' as const, expected: { stdout: 'inherit', stderr: 'inherit' } },
+        { logLevel: 'warn' as const, expected: { stdout: 'ignore', stderr: 'inherit' } },
+        { logLevel: 'error' as const, expected: { stdout: 'ignore', stderr: 'inherit' } },
+        { logLevel: 'silent' as const, expected: { stdout: 'ignore', stderr: 'inherit' } },
+    ])("keeps hog's upload report out of a $logLevel build log", ({ logLevel, expected }) => {
+        expect(hogStdio(logLevel)).toEqual(expected)
     })
 })

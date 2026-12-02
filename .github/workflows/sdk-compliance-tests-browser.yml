@@ -31,6 +31,6 @@ jobs:
     with:
       adapter-dockerfile: compliance/browser/Dockerfile
       adapter-context: .
-      test-harness-version: "0.10.0"
+      test-harness-version: "1.33.0@sha256:c501156720c1f5a4daab18eabd6bd29507c340e8260c26d7bd7c87acac582c2f"
       sdk-type: client
       report-name: browser-sdk-compliance-report

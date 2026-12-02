@@ -98,7 +98,6 @@ describe('require_subresource_integrity callers', () => {
                 disable_surveys: false,
                 capture_dead_clicks: true,
                 capture_performance: { web_vitals: true },
-                capture_exceptions: true,
                 tracing_headers: ['example.com'],
                 logs: { captureConsoleLogs: true },
                 disable_conversations: false,
@@ -108,7 +107,6 @@ describe('require_subresource_integrity callers', () => {
                 sessionRecording: { endpoint: '/s/' },
                 surveys: true,
                 conversations: { enabled: true, token: 'conversations-token' } as any,
-                autocaptureExceptions: true,
                 capturePerformance: { web_vitals: true },
                 logs: { captureConsoleLogs: true } as any,
             }
@@ -122,7 +120,6 @@ describe('require_subresource_integrity callers', () => {
             'web-vitals-with-attribution',
             'logs',
             'conversations',
-            'exception-autocapture',
             'tracing-headers',
             'intercom-integration',
             'crisp-chat-integration',
@@ -181,6 +178,6 @@ describe('require_subresource_integrity callers', () => {
 
         expect(loadedKinds()).toContain('toolbar')
         expect(document.getElementsByTagName('script')).toHaveLength(0)
-        expect(posthog.toolbar['_getToolbarState']()).toBe(0)
+        expect(assignableWindow.ph_toolbar_state).toBe(0)
     })
 })

@@ -24,7 +24,7 @@ const config: ResolvedPluginConfig = {
     projectId: '1',
     host: 'https://us.i.posthog.com',
     logLevel: 'info',
-    cliBinaryPath: 'posthog-cli',
+    cliBinaryPath: 'hog',
     sourcemaps: {
         enabled: true,
         deleteAfterUpload: true,
@@ -35,12 +35,17 @@ const config: ResolvedPluginConfig = {
 type TestAsset = { name: string }
 type TestChunk = { files: Set<string> }
 
-function createCompilation(outputDirectory: string, chunks: TestChunk[], assets: TestAsset[]): webpack.Compilation {
+function createCompilation(
+    outputDirectory: string,
+    chunks: TestChunk[],
+    assets: TestAsset[],
+    related?: { sourceMap: string }
+): webpack.Compilation {
     return {
         outputOptions: { path: outputDirectory },
         chunks: new Set(chunks),
         getAssets: () => assets,
-        getAsset: () => ({ info: { posthogChunkId: 'test-id' } }),
+        getAsset: () => ({ info: { posthogChunkId: 'test-id', related } }),
     } as unknown as webpack.Compilation
 }
 
@@ -182,6 +187,20 @@ describe('PosthogWebpackPlugin', () => {
         expect(await exists(path.join(outputDirectory, 'app.js.map'))).toBe(false)
         expect(await fs.readFile(path.join(outputDirectory, 'app.js'), 'utf8')).toBe('unchanged')
         expect(await exists(path.join(outputDirectory, 'untouched.js.map'))).toBe(true)
+    })
+
+    it('selects the directory of maps that output.sourceMapFilename puts elsewhere', async () => {
+        // hog reads a map only inside the selected paths.
+        const compilation = createCompilation(outputDirectory, [{ files: new Set(['app.js']) }], [], {
+            sourceMap: 'maps/app.js.map',
+        })
+
+        await new PosthogWebpackPlugin(config, true).processSourceMaps(compilation, config)
+
+        expect(runSourcemapCliMock).toHaveBeenCalledWith(config, {
+            filePaths: [path.join(outputDirectory, 'app.js'), path.join(outputDirectory, 'maps')],
+            command: 'upload',
+        })
     })
 
     it.each([true, false])(

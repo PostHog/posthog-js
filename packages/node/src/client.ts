@@ -964,6 +964,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         onLocalDrops: (errors, summary) => this._reportCaptureLoss(errors, summary),
         onError: (error) => this._events.emit('error', error),
         onFlush: (messages) => this._events.emit('flush', messages),
+        onAiContentRemoved: (event, bytesBeforeRemoval, bytesAfterRemoval, limit) =>
+          // console.warn, not this._logger: the logger only prints in debug mode. Names and sizes only, never content.
+          console.warn(
+            `[PostHog] Event ${event} has ${bytesBeforeRemoval} bytes of properties, over the ${limit} byte limit for AI events, so it is sent without its content (${bytesAfterRemoval} bytes)`
+          ),
         onBackgroundFlush: (flush) => this._onLaneBackgroundFlush(flush),
         logger: this._logger,
       })
@@ -988,6 +993,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       targetBatchBytes: CAPTURE_BATCH_TARGET_BYTES,
       maxEventBytes: isAi ? AI_MAX_PROPERTIES_BYTES : ANALYTICS_MAX_EVENT_BYTES,
       maxEventBytesOf: isAi ? 'properties' : 'event',
+      removeAiContentWhenTooLarge: isAi,
     }
   }
 
@@ -1175,7 +1181,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
-   * Send transactional email from PostHog templates or inline code, read send status, and update topic preferences.
+   * Send transactional email from PostHog templates, or transactional and marketing email from inline code, read send
+   * status, and update topic preferences.
    *
    * - **Credentials and scopes.** Needs `secretKey` (`phs_...`). `send` needs `transactional_email:write`, `get` needs `transactional_email:read` or `transactional_email:write`, `setPreferences` needs `messaging_preference:write`, and `hog_flow:write` keys cover all three. Set `enableLocalEvaluation: false` when the key is only for email.
    * - **Routing and retries.** Requests go to `appHost`, or the PostHog Cloud app host for `host`. Configure `emailRequestTimeoutMs` and `emailRequestMaxRetries` per client.
@@ -1886,8 +1893,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * Capture an AI event on the dedicated AI capture endpoint.
    *
    * Beta: the signature is stable; operational limits (per-event size cap,
-   * batching, endpoint) may change without notice. Delivery is async, and no
-   * redaction or truncation is applied to the payload.
+   * batching, endpoint) may change without notice. Delivery is async. The
+   * payload is sent as given, except that an event whose properties exceed the
+   * per-event size cap is sent without its content properties.
    *
    * {@label Capture}
    *
@@ -2417,6 +2425,14 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
               payload: localResult.payload ?? undefined,
               reason: flagReason,
               reasonCode: flag.active === false ? 'flag_disabled' : undefined,
+            }
+            if (localResult.record !== undefined) {
+              // A config version 2 flag: its record is read, and its events built, as a remote one.
+              flagRecord = localResult.record.record
+              flagId = flagRecord.metadata.id
+              flagVersion = flagRecord.metadata.version
+              flagHasExperiment = flagRecord.metadata.hasExperiment
+              result.reasonCode = flagRecord.reason?.code
             }
           }
         } catch (e) {
@@ -3132,7 +3148,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    *
    * **Exposure events.** `isEnabled()` and `getFlag()` send a `$feature_flag_called` event the
    * first time each flag value is read for a user. Experiments use these events as exposures.
-   * When a remotely evaluated config version 2 flag assigns an experiment variant, the read also
+   * When a config version 2 flag assigns an experiment variant, locally or remotely, the read also
    * sends `$experiment_exposure`, once per user, groups, flag, rule and variant.
    * The client's `sendFeatureFlagEvent` option sets the default for these reads. Pass
    * `{ sendFeatureFlagEvents: true }` or `{ sendFeatureFlagEvents: false }` to a read to override
@@ -3271,18 +3287,22 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if (localResult) {
       for (const [key, value] of Object.entries(localResult.response)) {
         const flagDef = this.featureFlagsPoller?.featureFlagsByKey[key]
+        // A config version 2 flag has the record a /flags?v=4 response gives, which supplies its
+        // id, version, experiment link and flag events.
+        const parsed = localResult.records[key]?.record
         records[key] = {
           key,
           enabled: value !== false,
           variant: typeof value === 'string' ? value : undefined,
           payload: localResult.payloads[key],
-          id: flagDef?.id,
-          // The local-evaluation flag definition (`PostHogFeatureFlag`) does not carry a
-          // version field; only the remote `/flags` response does via `metadata.version`.
-          version: undefined,
+          id: parsed !== undefined ? parsed.metadata.id : flagDef?.id,
+          // The version 1 local-evaluation definition is read without a version field; only the
+          // remote `/flags` response and a config version 2 record carry `metadata.version`.
+          version: parsed?.metadata.version,
           reason: 'Evaluated locally',
           locallyEvaluated: true,
-          hasExperiment: flagDef?.has_experiment,
+          hasExperiment: parsed !== undefined ? parsed.metadata.hasExperiment : flagDef?.has_experiment,
+          ...(parsed !== undefined ? { parsed } : {}),
         }
         locallyEvaluatedKeys.add(key)
       }
