@@ -444,6 +444,20 @@ describe('4.x entry ownership across clients', () => {
     expect(b.getItem('distinct_id')).toBeUndefined()
   })
 
+  it('keeps a 4.x entry left unmarked from another token when the other 4.x entry is marked', async () => {
+    entries[LEGACY_EVENTS] = JSON.stringify({ version: 'v1', content: { distinct_id: 'old' }, taken_by: 'phc_a' })
+    entries[LEGACY_LOGS] = stored({ logs_queue: ['old-log'] })
+    const storage = storageOver(entries)
+
+    const bLogs = storageModule.createLogsStorage(storage, 'phc_b', true, storage)
+    await bLogs.preloadPromise
+    const aLogs = storageModule.createLogsStorage(storage, 'phc_a', true, storage)
+    await aLogs.preloadPromise
+
+    expect(bLogs.getItem('logs_queue')).toBeUndefined()
+    expect(aLogs.getItem('logs_queue')).toEqual(['old-log'])
+  })
+
   it("keeps a token's own entry over a 4.x entry it already took over", async () => {
     entries['.posthog-rn-phc_a.json'] = stored({ distinct_id: 'current' })
     entries[LEGACY_EVENTS] = JSON.stringify({ version: 'v1', content: { distinct_id: 'old' }, taken_by: 'phc_a' })

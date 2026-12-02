@@ -8,6 +8,9 @@ const EVENTS_STORAGE_PREFIX = '.posthog-rn'
 const LOGS_STORAGE_PREFIX = '.posthog-rn-logs'
 const STORAGE_SUFFIX = '.json'
 const POSTHOG_STORAGE_VERSION = 'v1'
+/** The entries 4.x shared between tokens. */
+const LEGACY_EVENTS_NAME = EVENTS_STORAGE_PREFIX + STORAGE_SUFFIX
+const LEGACY_LOGS_NAME = LOGS_STORAGE_PREFIX + STORAGE_SUFFIX
 
 /** A token made only of characters that are safe in a file name and in any storage key. */
 const NAME_SAFE_TOKEN = /^[A-Za-z0-9_-]+$/
@@ -70,8 +73,11 @@ const takenByOf = (content: string): string | undefined => {
   }
 }
 
-/** The 4.x entry a storage takes over when its own entry is missing, and the backend that holds it. */
-type LegacyEntry = { name: string; projectToken: string; backend: object }
+/**
+ * The 4.x entry a storage takes over when its own entry is missing, the other 4.x entry (events or logs) that goes to
+ * the same token, and the backend that holds them.
+ */
+type LegacyEntry = { name: string; sibling: string; projectToken: string; backend: object }
 
 const isMissing = (content: string | null | undefined): boolean =>
   content === null || content === undefined || content === ''
@@ -185,13 +191,29 @@ export class PostHogRNStorage {
       if (takenBy !== undefined && hasOwn) {
         return own
       }
-      legacyEntryOwners.set(legacy.backend, legacy.projectToken)
-      if (takenBy === undefined) {
-        this._legacyClaim = this._claimLegacy(legacy, present)
+      if (takenBy !== undefined) {
+        return this._takeLegacy(legacy, present, false)
       }
-      this._legacyTaken = legacy.name
-      return present
+      // Each entry is marked on its own, so a launch cut short can leave one marked; that mark counts for both.
+      return thenMaybe(this.storage.getItem(legacy.sibling), (sibling) => {
+        const claimant =
+          legacyEntryOwners.get(legacy.backend) ?? (isMissing(sibling) ? undefined : takenByOf(sibling as string))
+        if (claimant !== undefined && claimant !== legacy.projectToken) {
+          legacyEntryOwners.set(legacy.backend, claimant)
+          return fallback
+        }
+        return this._takeLegacy(legacy, present, true)
+      })
     })
+  }
+
+  private _takeLegacy(legacy: LegacyEntry, content: string, claim: boolean): string {
+    legacyEntryOwners.set(legacy.backend, legacy.projectToken)
+    if (claim) {
+      this._legacyClaim = this._claimLegacy(legacy, content)
+    }
+    this._legacyTaken = legacy.name
+    return content
   }
 
   private _claimLegacy(legacy: LegacyEntry, content: string): Promise<void> {
@@ -440,7 +462,7 @@ export function createEventsStorage(
   return new PostHogRNStorage(
     customStorage,
     storageNameFor(EVENTS_STORAGE_PREFIX, projectToken),
-    takeOverLegacy ? { name: EVENTS_STORAGE_PREFIX + STORAGE_SUFFIX, projectToken, backend } : undefined
+    takeOverLegacy ? { name: LEGACY_EVENTS_NAME, sibling: LEGACY_LOGS_NAME, projectToken, backend } : undefined
   )
 }
 
@@ -453,7 +475,7 @@ export function createLogsStorage(
   return new PostHogRNStorage(
     customStorage,
     storageNameFor(LOGS_STORAGE_PREFIX, projectToken),
-    takeOverLegacy ? { name: LOGS_STORAGE_PREFIX + STORAGE_SUFFIX, projectToken, backend } : undefined
+    takeOverLegacy ? { name: LEGACY_LOGS_NAME, sibling: LEGACY_EVENTS_NAME, projectToken, backend } : undefined
   )
 }
 
