@@ -19,6 +19,7 @@ const modules = vi.hoisted(() => ({ plugin: undefined as any }))
 
 vi.mock('../src/optional/OptionalPlugin', () => ({
   OptionalReactNativePluginVersion: '2.9.3',
+  OptionalReactNativePluginRejected: false,
   get OptionalReactNativePlugin() {
     return modules.plugin
   },

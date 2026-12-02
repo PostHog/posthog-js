@@ -16,7 +16,7 @@ export type OptionalPluginLoaders = {
 export const resolveOptionalPlugin = (
   platformOS: string,
   loaders?: OptionalPluginLoaders
-): { plugin: PostHogReactNativePluginExtended | undefined; version: string | undefined } => {
+): { plugin: PostHogReactNativePluginExtended | undefined; version: string | undefined; rejected: boolean } => {
   let plugin: PostHogReactNativePluginExtended | undefined
   let version: string | undefined
 
@@ -42,10 +42,10 @@ export const resolveOptionalPlugin = (
       `[PostHog] posthog-react-native ignores the installed @posthog/react-native-plugin ${version ?? 'older than 3.0'}, so session replay ` +
         'and other native features are off. Upgrade to @posthog/react-native-plugin 3.0.0 or later and rebuild your app.'
     )
-    return { plugin: undefined, version: undefined }
+    return { plugin: undefined, version: undefined, rejected: true }
   }
 
-  return { plugin, version }
+  return { plugin, version, rejected: false }
 }
 
 const optionalPlugin = resolveOptionalPlugin(Platform.OS)
@@ -56,3 +56,6 @@ export const OptionalReactNativePlugin = optionalPlugin.plugin
 // config so a stale plugin, which silently ignores newer options such as sampleRate,
 // is visible in a debug log.
 export const OptionalReactNativePluginVersion = optionalPlugin.version
+
+// True when an installed plugin older than 3.0 was ignored, which resolveOptionalPlugin has already warned about.
+export const OptionalReactNativePluginRejected = optionalPlugin.rejected

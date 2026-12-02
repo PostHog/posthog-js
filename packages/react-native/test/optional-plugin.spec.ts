@@ -56,7 +56,7 @@ describe('OptionalPlugin loader', () => {
 
     const loaded = loadOptionalPlugin('ios', { primaryVersion })
 
-    expect(loaded).toEqual({ plugin: undefined, version: undefined })
+    expect(loaded).toEqual({ plugin: undefined, version: undefined, rejected: true })
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn.mock.calls[0][0]).toContain(`@posthog/react-native-plugin ${primaryVersion}`)
     expect(warn.mock.calls[0][0]).toContain('3.0.0 or later')
@@ -87,7 +87,7 @@ describe('OptionalPlugin loader', () => {
       },
     }
 
-    expect(resolveOptionalPlugin('ios', loaders)).toEqual({ plugin: undefined, version: undefined })
+    expect(resolveOptionalPlugin('ios', loaders)).toEqual({ plugin: undefined, version: undefined, rejected: true })
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn.mock.calls[0][0]).toContain('older than 3.0')
     warn.mockRestore()

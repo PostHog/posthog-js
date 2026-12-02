@@ -88,7 +88,11 @@ import {
   isWeb,
 } from './utils'
 import { withReactNativeNavigation } from './frameworks/wix-navigation'
-import { OptionalReactNativePlugin, OptionalReactNativePluginVersion } from './optional/OptionalPlugin'
+import {
+  OptionalReactNativePlugin,
+  OptionalReactNativePluginRejected,
+  OptionalReactNativePluginVersion,
+} from './optional/OptionalPlugin'
 import { compressCaptureBody, isCaptureGzipAvailable } from './compression'
 import { ErrorTracking, ErrorTrackingOptions } from './error-tracking'
 import { getExceptionContext } from './error-tracking/exception-context'
@@ -4652,7 +4656,8 @@ export class PostHog extends PostHogCoreBase {
       }
       // _logger only prints with debug, and 4.x apps with only posthog-react-native-session-replay
       // would otherwise lose replay on upgrade without a word.
-      if (enableSessionReplay && !isWeb() && !replayPluginMissingWarned) {
+      // A plugin older than 3.0 is installed but ignored, and OptionalPlugin already warned to upgrade it.
+      if (enableSessionReplay && !isWeb() && !OptionalReactNativePluginRejected && !replayPluginMissingWarned) {
         replayPluginMissingWarned = true
         try {
           console.warn(
