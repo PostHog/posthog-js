@@ -1150,7 +1150,7 @@ describe('replay linked flag flag-called events', () => {
         expect(flagCalledEvents(capture)).toHaveLength(2)
     })
 
-    it('does not reload flags in a loop on a stale cache', async () => {
+    it('real-core regression check: a stale cache does not reload flags in a loop, because the core blocks refreshes from flag callbacks', async () => {
         const { posthog, flagsRequests } = await setUpFlagsEndpoint(() => undefined)
         linkTo(posthog, 'the-flag')
         vi.setSystemTime(Date.now() + 5000)
