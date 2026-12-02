@@ -197,17 +197,15 @@ export class PostHogRNStorage {
   /**
    * Reads a 4.x entry, which a failed read leaves missing: only a failed read of this storage's own entry fails the
    * preload, so a store whose read of a missing key rejects, or a 4.x entry too big to read, keeps the token's state.
+   * The failure isn't logged, as such a store fails this read on every launch.
    */
   private _readLegacy(name: string): string | null | Promise<string | null> {
-    const failed = (err: unknown): null => {
-      console.warn('PostHog failed to read the storage entry 4.x shared between tokens:', err)
-      return null
-    }
+    const missing = (): null => null
     try {
       const result = this.storage.getItem(name)
-      return isPromise(result) ? result.then(undefined, failed) : result
-    } catch (err) {
-      return failed(err)
+      return isPromise(result) ? result.then(undefined, missing) : result
+    } catch {
+      return missing()
     }
   }
 

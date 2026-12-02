@@ -549,10 +549,12 @@ describe('4.x entry ownership across clients', () => {
     const events = storageModule.createEventsStorage(storage, 'phc_a')
     const logs = storageModule.createLogsStorage(storage, 'phc_a')
     await Promise.all([events.preloadPromise, logs.preloadPromise])
+    await ticks(10)
 
     expect(events.getItem('distinct_id')).toBe('current')
     expect(events.getItem('opted_out')).toBe(true)
     expect(logs.getItem('logs_queue')).toEqual(['5x-log'])
+    expect(console.warn).not.toHaveBeenCalled()
   })
 
   it("keeps a token's own entry when a 4.x entry can't be read", async () => {
