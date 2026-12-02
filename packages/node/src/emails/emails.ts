@@ -85,6 +85,7 @@ const CODE_FIELDS: EveryField<CodeEmailForm> = {
   html: true,
   text: true,
   react: true,
+  category: true,
 }
 const TEMPLATE_FORM: SendForm = {
   name: 'templateId',
@@ -561,6 +562,7 @@ function contentOf(send: UncheckedSend, distinctId: string | undefined): SendCon
       message: 'Send either templateId, or templateKey with subject and html, text or react.',
     })
   }
+  refuseCategory(send)
   return send.templateKey === undefined
     ? { content: templateContent(send, distinctId), files: [] }
     : codeContent(send, distinctId)
@@ -739,6 +741,21 @@ async function loadReactRenderer(logger: Logger): Promise<EmailReactRenderer> {
     }
     throw error
   }
+}
+
+// The type keeps `category` so existing callers still compile. Refusing it, rather than dropping
+// it, stops a marketing email from going out as transactional mail.
+function refuseCategory(send: UncheckedSend): void {
+  if (send.category === undefined) {
+    return
+  }
+  throw new EmailError({
+    code: 'invalid_form',
+    message: "posthog.emails.send doesn't take category, so no email was sent.",
+    field: 'category',
+    why: 'Code-sent emails are transactional only.',
+    fix: 'Send marketing email through a PostHog workflow.',
+  })
 }
 
 function refuseFieldsOutside(send: UncheckedSend, form: SendForm, otherForm: SendForm): void {

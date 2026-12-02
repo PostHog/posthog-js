@@ -89,6 +89,12 @@ interface CodeEmailFields {
    * click tracking. Needs posthog-node 5.71.0 or later.
    */
   tracking?: boolean | EmailTracking
+  /**
+   * @deprecated Code-sent emails are transactional only. A send that sets `category` is refused
+   * with `invalid_form` before any request, and no email is sent. Send marketing email through a
+   * PostHog workflow.
+   */
+  category?: string
 }
 
 /** Which kinds of tracking a send with `templateKey` turns on. */

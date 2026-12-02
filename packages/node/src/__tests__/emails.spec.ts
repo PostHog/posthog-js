@@ -1572,6 +1572,40 @@ describe('emails', () => {
     })
 
     it.each([
+      ['a code send', { ...CODE_SEND, category: 'newsletter' }],
+      ['a code send with an empty category', { ...CODE_SEND, category: '' }],
+      ['a template send', { templateId: TEMPLATE_ID, category: 'newsletter' }],
+    ])('refuses a category on %s and points marketing email to workflows', async (_name, form) => {
+      const { data, error } = await sendForm(form)
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({
+        code: 'invalid_form',
+        name: 'validation_error',
+        field: 'category',
+        fix: 'Send marketing email through a PostHog workflow.',
+      })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('refuses a category that an options class reads from a getter', async () => {
+      class LegacyCodeSend {
+        to = 'user@example.com'
+        templateKey = 'welcome'
+        subject = 'Hi'
+        html = '<p>Hi</p>'
+        get category(): string {
+          return 'newsletter'
+        }
+      }
+
+      const { error } = await posthog.emails.send(new LegacyCodeSend() as unknown as SendEmailOptions)
+
+      expect(error).toMatchObject({ code: 'invalid_form', field: 'category' })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it.each([
       ['attachments that are not a list', { filename: 'a.txt', content: 'YQ==' }, 'attachments'],
       ['a hole in a sparse list of attachments', new Array(1), 'attachments__0'],
       ['an attachment without content', [{ filename: 'a.txt' }], 'attachments__0__content'],
