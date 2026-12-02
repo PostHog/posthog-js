@@ -12,6 +12,16 @@ import {
 } from '@posthog/core/capture-v1'
 import type { ExpoFileStorage } from './native-deps'
 
+// The properties capture_ai removes from an event over the size cap, so the rest of it is still sent.
+const AI_CONTENT_PROPERTIES = [
+  '$ai_input',
+  '$ai_output',
+  '$ai_output_choices',
+  '$ai_input_state',
+  '$ai_output_state',
+  '$ai_tools',
+]
+
 /** Capture drops AI events whose properties are over 8 MiB; the whole-event measure allows 64 KiB for the rest. */
 export const CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES = 8 * 1024 * 1024 + 64 * 1024
 export const CAPTURE_AI_DEFAULT_MAX_QUEUE_SIZE = 100
@@ -134,15 +144,23 @@ export class CaptureAiLane {
       return drop('invalid event')
     }
     let event: SerializedV1Event
+    const { maxEventBytes, flushAt } = this._settings
     try {
       event = serializeV1Event({ ...message, uuid })
+      const stripped = event.bytes > maxEventBytes ? removeAiContent(message, event.propertiesBytes) : undefined
+      if (stripped) {
+        const before = event.bytes
+        event = serializeV1Event({ ...stripped, uuid })
+        if (event.bytes <= maxEventBytes) {
+          this._logger.warn(`Removed the content of AI event "${name}": ${before} bytes is now ${event.bytes} bytes.`)
+        }
+      }
     } catch (e) {
       // The error's message can carry event data, such as a prompt, so only its type is logged.
       const errorType = e instanceof Error ? e.name : typeof e
       this._logger.error(`Dropping AI event "${name}": it could not be serialized (${errorType}).`)
       return drop('unserializable event')
     }
-    const { maxEventBytes, flushAt } = this._settings
     if (event.bytes > maxEventBytes) {
       this._logger.warn(`Dropping AI event "${name}": ${event.bytes} bytes is over the ${maxEventBytes}-byte limit.`)
       return drop('event too large')
@@ -638,5 +656,28 @@ export class CaptureAiLane {
       () => {}
     )
     return result
+  }
+}
+
+/**
+ * A copy of the message without its AI content properties, marked with why and how many `properties` bytes it had, or
+ * undefined when it has none of them.
+ */
+function removeAiContent(message: PostHogEventProperties, propertiesBytes: number): PostHogEventProperties | undefined {
+  const properties = message.properties
+  if (typeof properties !== 'object' || properties === null) {
+    return undefined
+  }
+  if (!AI_CONTENT_PROPERTIES.some((key) => key in properties)) {
+    return undefined
+  }
+  const kept = Object.fromEntries(Object.entries(properties).filter(([key]) => !AI_CONTENT_PROPERTIES.includes(key)))
+  return {
+    ...message,
+    properties: {
+      ...kept,
+      $ai_content_removal_reason: 'event_too_large',
+      $ai_event_bytes_before_removal: propertiesBytes,
+    },
   }
 }

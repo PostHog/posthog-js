@@ -454,8 +454,11 @@ export interface PostHogOptions extends Omit<
   captureAiRequestTimeoutMs?: number
 
   /**
-   * Maximum size, in bytes, of a serialized {@link PostHog.captureAi} event. The SDK drops a larger
-   * event and `captureAi()` returns `undefined`. Use it to lower the limit: PostHog drops AI events
+   * Maximum size, in bytes, of a serialized {@link PostHog.captureAi} event. A larger event is sent without
+   * `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and `$ai_tools`, with
+   * `$ai_content_removal_reason: 'event_too_large'` and `$ai_event_bytes_before_removal` set, so its model, token and
+   * cost data still arrive. The SDK drops an event still over the limit, or with none of those properties, and
+   * `captureAi()` returns `undefined`. Use it to lower the limit: PostHog drops AI events
    * whose properties are over 8 MiB, so a larger value, or a value of `0` or less, uses the default.
    *
    * @default 8454144 (8 MiB plus 64 KiB for the rest of the event)
@@ -2271,7 +2274,7 @@ export class PostHog extends PostHogCoreBase {
    * @param properties Properties attached only to this event
    * @param options Same options as `capture()`
    * @returns The event's UUID, or `undefined` if it wasn't queued: the SDK is disabled, opted out or
-   * shut down, the name is empty, `before_send` dropped it, or it's over `captureAiMaxEventBytes`. Before the SDK
+   * shut down, the name is empty, `before_send` dropped it, or it's over `captureAiMaxEventBytes` even without its AI content. Before the SDK
    * finishes initializing it returns the UUID, and those checks run once initialization completes.
    */
   captureAi(event: string, properties?: PostHogEventProperties, options?: PostHogCaptureOptions): string | undefined {

@@ -274,6 +274,57 @@ describe('React Native captureAi', () => {
     }
   })
 
+  it('sends an event over captureAiMaxEventBytes without its AI content, logging only its name and sizes', async () => {
+    const logs = (['debug', 'info', 'log', 'warn', 'error'] as const).map((method) =>
+      vi.spyOn(console, method).mockImplementation(() => {})
+    )
+    const client = await newPostHog({ captureAiMaxEventBytes: 2000 })
+    client.debug(true)
+    const errors: any[] = []
+    client.on('error', (error) => errors.push(error))
+
+    try {
+      const uuid = client.captureAi('$ai_generation', {
+        $ai_input: [{ role: 'user', content: `SECRET-MARKER ${'x'.repeat(5000)}` }],
+        $ai_output_choices: [{ role: 'assistant', content: 'reply' }],
+        $ai_model: 'gpt',
+        $ai_content_removal_reason: 'custom',
+        $ai_event_bytes_before_removal: 1,
+      })
+      await client.flush()
+
+      expect(uuid).toEqual(expect.any(String))
+      const [event] = requests.filter((request) => request.path === AI_PATH).flatMap((request) => request.body.batch)
+      expect(event.uuid).toBe(uuid)
+      expect(event.properties).not.toHaveProperty('$ai_input')
+      expect(event.properties).not.toHaveProperty('$ai_output_choices')
+      expect(event.properties.$ai_model).toBe('gpt')
+      expect(event.properties.$ai_content_removal_reason).toBe('event_too_large')
+      expect(event.properties.$ai_event_bytes_before_removal).toBeGreaterThan(5000)
+      expect(errors).toEqual([])
+      const output = logs.flatMap((spy) => spy.mock.calls.map((args) => args.join(' '))).join('\n')
+      expect(output).toMatch(/Removed the content of AI event "\$ai_generation": \d+ bytes is now \d+ bytes/)
+      expect(output).not.toContain('SECRET-MARKER')
+    } finally {
+      await client.shutdown()
+      posthog = undefined
+      logs.forEach((spy) => spy.mockRestore())
+    }
+  })
+
+  it('drops an event still over captureAiMaxEventBytes once its AI content is removed', async () => {
+    const client = await newPostHog({ captureAiMaxEventBytes: 2000 })
+    vi.spyOn((client as any)._logger, 'warn').mockImplementation(() => {})
+    const errors: any[] = []
+    client.on('error', (error) => errors.push(error))
+
+    expect(client.captureAi('$ai_generation', { $ai_input: 'small', blob: 'x'.repeat(5000) })).toBeUndefined()
+    await client.flush()
+
+    expect(sent(AI_PATH)).toEqual([])
+    expect(errors.map((error) => error.drops)).toEqual([[{ uuid: expect.any(String), details: 'event too large' }]])
+  })
+
   it('reports AI events dropped before sending on posthog.on("error")', async () => {
     const client = await newPostHog({ captureAiMaxEventBytes: 2000, captureAiMaxQueueSize: 1, flushAt: 10 })
     vi.spyOn((client as any)._logger, 'warn').mockImplementation(() => {})
@@ -1035,7 +1086,7 @@ describe('React Native captureAi', () => {
     vi.spyOn((client as any)._logger, 'warn').mockImplementation(() => {})
     const trigger = vi.spyOn(client as any, '_maybeActivateEventTrigger')
 
-    expect(client.captureAi('$ai_generation', { $ai_input: 'x'.repeat(2500) })).toBeUndefined()
+    expect(client.captureAi('$ai_generation', { blob: 'x'.repeat(2500) })).toBeUndefined()
     expect(trigger).not.toHaveBeenCalledWith('$ai_generation')
 
     client.captureAi('$ai_generation', { $ai_input: 'short' })
@@ -1047,7 +1098,7 @@ describe('React Native captureAi', () => {
     vi.spyOn((client as any)._logger, 'warn').mockImplementation(() => {})
     const triggerGroups = vi.spyOn(client as any, '_maybeActivateTriggerGroups')
 
-    expect(client.captureAi('$ai_generation', { $ai_input: 'x'.repeat(2500) })).toBeUndefined()
+    expect(client.captureAi('$ai_generation', { blob: 'x'.repeat(2500) })).toBeUndefined()
     expect(triggerGroups).not.toHaveBeenCalled()
 
     client.captureAi('$ai_generation', { $ai_input: 'short' })
