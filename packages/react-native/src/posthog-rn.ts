@@ -4654,10 +4654,14 @@ export class PostHog extends PostHogCoreBase {
       // would otherwise lose replay on upgrade without a word.
       if (enableSessionReplay && !isWeb() && !replayPluginMissingWarned) {
         replayPluginMissingWarned = true
-        console.warn(
-          '[PostHog] Session replay is enabled but @posthog/react-native-plugin is not installed, so nothing is recorded. ' +
-            'posthog-react-native-session-replay is no longer used: install @posthog/react-native-plugin 3.0.0 or later and rebuild your app.'
-        )
+        try {
+          console.warn(
+            '[PostHog] Session replay is enabled but @posthog/react-native-plugin is not installed, so nothing is recorded. ' +
+              'posthog-react-native-session-replay is no longer used: install @posthog/react-native-plugin 3.0.0 or later and rebuild your app.'
+          )
+        } catch {
+          // A throwing console must not stop the plugin-less setup from finishing.
+        }
       }
       // Push is on by default, so latch it unsupported or every flags reload re-enters this
       // method just to return here.

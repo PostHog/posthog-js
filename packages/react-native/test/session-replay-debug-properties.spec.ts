@@ -608,12 +608,15 @@ describe('PostHog RN session replay debug properties', () => {
   })
 
   it('No replay integration installed still reports disabled', async () => {
+    // The missing-plugin warning prints once per process; session-replay-missing-plugin.spec.ts covers it.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     modules.plugin = undefined
     const client = await readyClient({ enableSessionReplay: true })
     const { properties } = captureOne(client)
     expect(properties.$recording_status).toBe('disabled')
     expect(bundleKeysOf(properties)).toEqual([])
     await client.shutdown()
+    warn.mockRestore()
 
     Platform.OS = 'macos'
     modules.plugin = pluginMock
