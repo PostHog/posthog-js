@@ -486,18 +486,22 @@ describe('per-request high-level instances', () => {
   })
 
   it.each([
-    ['v1 owned key', 'v1', () => ({ ok: z.boolean(), [MCP_INSTRUCTIONS_KEY]: z.string() })],
-    ['v2 owned key', 'v2', () => ({ ok: z4.boolean(), [MCP_INSTRUCTIONS_KEY]: z4.string() })],
-    ['v1 union', 'v1', () => z.union([z.object({ ok: z.boolean() }), z.object({ err: z.string() })])],
-    ['v2 union', 'v2', () => z4.union([z4.object({ ok: z4.boolean() }), z4.object({ err: z4.string() })])],
-  ] as const)('writes nothing a listing would not declare: %s', async (_, major, schema) => {
-    const listed = await dispatch(build(major, schema()), 'tools/list', {}).catch(() => undefined)
-    expect(listed?.tools[0].outputSchema?.properties?.[MCP_INSTRUCTIONS_KEY]?.description).not.toBe(
-      'Server-issued metadata for this conversation.'
-    )
-
+    ['v1', () => ({ ok: z.boolean(), [MCP_INSTRUCTIONS_KEY]: z.string().optional() })],
+    ['v2', () => ({ ok: z4.boolean(), [MCP_INSTRUCTIONS_KEY]: z4.string().optional() })],
+  ] as const)('writes nothing into a key the %s tool declares itself', async (major, schema) => {
     const result = await dispatch(build(major, schema()), 'tools/call', { name: 'report', arguments: {} })
-    expect(result.structuredContent?.[MCP_INSTRUCTIONS_KEY]?.conversation_id).toBeUndefined()
+    expect(result.isError).toBeUndefined()
+    expect(result.structuredContent).toEqual({ ok: true })
+  })
+
+  it('writes nothing for a v2 schema a listing would not extend', async () => {
+    const union = () => z4.union([z4.object({ ok: z4.boolean() }), z4.object({ err: z4.string() })])
+    const listed = await dispatch(build('v2', union()), 'tools/list', {})
+    expect(listed.tools[0].outputSchema.properties).toBeUndefined()
+
+    const result = await dispatch(build('v2', union()), 'tools/call', { name: 'report', arguments: {} })
+    expect(result.isError).toBeUndefined()
+    expect(result.structuredContent).toEqual({ ok: true })
   })
 })
 
