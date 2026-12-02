@@ -452,6 +452,7 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
     linkedFlag: string | FlagVariant | null = null
     linkedFlagSeen: boolean = false
     private _flagListenerCleanup: () => void = () => {}
+    private _tracksActivation = false
     constructor(private readonly _instance: ReplayTriggerHost) {}
 
     triggerStatus(): TriggerStatus {
@@ -485,13 +486,15 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
                     : null
                 : config?.linkedFlag) || null
 
-        this._flagListenerCleanup()
-        this._flagListenerCleanup = () => {}
+        const wasTracking = this._tracksActivation
+        this.stop()
         if (!isNullish(this.linkedFlag)) {
             const linkedFlag = isString(this.linkedFlag) ? this.linkedFlag : this.linkedFlag.flag
             const linkedVariant = isString(this.linkedFlag) ? null : this.linkedFlag.variant
-            // A flag already seen (matched before a restart, or overridden) stays latched; the listener only reports it.
-            const tracksActivation = !this.linkedFlagSeen
+            // A flag seen before this config with no live listener tracking it (a match before a stop, or an
+            // override) stays latched; the listener then only reports it.
+            const tracksActivation = wasTracking || !this.linkedFlagSeen
+            this._tracksActivation = tracksActivation
             this._flagListenerCleanup = this._instance.onFeatureFlags((_flags, variants, context) => {
                 if (tracksActivation) {
                     this._trackActivation(linkedFlag, linkedVariant, variants, onStarted)
@@ -565,6 +568,8 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
 
     stop(): void {
         this._flagListenerCleanup()
+        this._flagListenerCleanup = () => {}
+        this._tracksActivation = false
     }
 }
 

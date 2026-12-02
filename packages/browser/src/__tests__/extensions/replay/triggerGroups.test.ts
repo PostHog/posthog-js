@@ -269,6 +269,20 @@ describe('V2 Trigger Groups', () => {
                     expect(onStarted).toHaveBeenCalledTimes(1)
                 })
 
+                it('keeps tracking activation across a new config without a stop', () => {
+                    const flagVariants: Record<string, boolean> = { 'beta-users': true }
+                    const { linked, notify, listeners } = setUpLive(flagVariants)
+                    linked.onConfig({ linkedFlag: 'beta-users' } as any, vi.fn())
+                    notify()
+                    linked.onConfig({ linkedFlag: 'beta-users' } as any, vi.fn())
+
+                    flagVariants['beta-users'] = false
+                    notify()
+
+                    expect(linked.linkedFlagSeen).toBe(false)
+                    expect(listeners.size).toBe(1)
+                })
+
                 it('reports an overridden linked flag without clearing the override', () => {
                     const { linked, notify, getFeatureFlag } = setUpLive({ 'beta-users': false })
                     linked.linkedFlagSeen = true

@@ -7215,7 +7215,7 @@ describe('Lazy SessionRecording', () => {
                 expect(posthog.featureFlags.getFeatureFlag).not.toHaveBeenCalled()
             })
 
-            it('overrideLinkedFlag sends no flag-called read', () => {
+            it('overrideLinkedFlag itself sends no flag-called read', () => {
                 vi.mocked(posthog.featureFlags.getFlagVariants).mockReturnValue({ 'the-flag-key': true })
                 configureLinkedFlag()
 
