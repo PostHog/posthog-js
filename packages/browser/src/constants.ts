@@ -138,8 +138,7 @@ export const EVENT_PAGELEAVE = '$pageleave'
 export const EVENT_IDENTIFY = '$identify'
 export const EVENT_GROUPIDENTIFY = '$groupidentify'
 
-/* Z-INDEX HIERARCHY: tours > surveys > support */
-export const Z_INDEX_TOURS = 2147483646
+/* Z-INDEX HIERARCHY: surveys > support */
 export const Z_INDEX_SURVEYS = 2147483645
 
 export {

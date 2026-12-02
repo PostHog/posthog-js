@@ -1801,7 +1801,7 @@ export interface PostHogConfig {
     disable_surveys_automatic_display: boolean
 
     /**
-     * Determines whether PostHog should disable all product tours functionality.
+     * @deprecated Product tours has been removed. This option has no effect.
      *
      * @default false
      */
@@ -2468,7 +2468,7 @@ export interface PostHogConfig {
 
     /**
      * Overrides the URL used for client-side URL targeting: session replay URL triggers, the
-     * session replay URL blocklist, survey URL display conditions, product tour URL conditions,
+     * session replay URL blocklist, survey URL display conditions,
      * web experiment URL conditions, and autocapture URL allow/ignore lists.
      *
      * These features match against `window.location.href` directly, which does not reflect
@@ -2720,12 +2720,9 @@ export interface PostHogConfig {
     internal_or_test_user_hostname?: string | RegExp | null
 
     /**
-     * Display language override for Product Tours.
+     * Display language override for surveys.
      *
      * Must be a valid BCP 47 language code.
-     *
-     * In the future this will be used for Surveys and other products that
-     * deliver in-app experiences to end-users.
      */
     override_display_language?: string | null
 

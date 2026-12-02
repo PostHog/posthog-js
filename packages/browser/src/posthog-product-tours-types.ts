@@ -1,9 +1,8 @@
 import { PropertyMatchType } from './types'
 import { SurveyActionType, SurveyEventWithFilters } from '@posthog/browser-common'
-import type { InferredSelector } from './extensions/product-tours/element-inference'
 import { SurveyPosition } from '@posthog/core'
-import { Z_INDEX_TOURS } from './constants'
 
+/** @deprecated Product tours has been removed. */
 export interface JSONContent {
     type?: string
     attrs?: Record<string, any>
@@ -12,8 +11,18 @@ export interface JSONContent {
     text?: string
 }
 
+/** @deprecated Product tours has been removed. */
+export interface InferredSelector {
+    autoData: string
+    text: string | null
+    excludeText?: boolean
+    precision?: number
+}
+
+/** @deprecated Product tours has been removed. */
 export type ProductTourStepType = 'element' | 'modal' | 'survey' | 'banner'
 
+/** @deprecated Product tours has been removed. */
 export interface ProductTourBannerConfig {
     behavior: 'sticky' | 'static' | 'custom'
     selector?: string
@@ -27,9 +36,10 @@ export interface ProductTourBannerConfig {
     }
 }
 
-/** Button actions available on modal steps */
+/** @deprecated Product tours has been removed. */
 export type ProductTourButtonAction = 'dismiss' | 'link' | 'next_step' | 'previous_step' | 'trigger_tour'
 
+/** @deprecated Product tours has been removed. */
 export interface ProductTourStepButton {
     text: string
     action: ProductTourButtonAction
@@ -39,13 +49,16 @@ export interface ProductTourStepButton {
     tourId?: string
 }
 
+/** @deprecated Product tours has been removed. */
 export interface ProductTourStepButtons {
     primary?: ProductTourStepButton
     secondary?: ProductTourStepButton
 }
 
+/** @deprecated Product tours has been removed. */
 export type ProductTourSurveyQuestionType = 'open' | 'rating'
 
+/** @deprecated Product tours has been removed. */
 export interface ProductTourSurveyQuestion {
     type: ProductTourSurveyQuestionType
     questionText: string
@@ -61,6 +74,7 @@ export interface ProductTourSurveyQuestion {
     backButtonText?: string
 }
 
+/** @deprecated Product tours has been removed. */
 export interface ProductTourStep {
     id: string
     type: ProductTourStepType
@@ -92,6 +106,7 @@ export interface ProductTourStep {
 }
 
 /** all translatable content for a given tour step */
+/** @deprecated Product tours has been removed. */
 export interface ProductTourStepTranslation {
     content?: ProductTourStep['content']
     contentHtml?: ProductTourStep['contentHtml']
@@ -105,14 +120,16 @@ export interface ProductTourStepTranslation {
     >
 }
 
-/** maps to main repo EffectiveProductTourType */
+/** @deprecated Product tours has been removed. */
 export type ProductTourType = 'tour' | 'announcement' | 'banner'
 
+/** @deprecated Product tours has been removed. */
 export interface ProductTourWaitPeriod {
     days: number
     types: ProductTourType[]
 }
 
+/** @deprecated Product tours has been removed. */
 export interface ProductTourConditions {
     url?: string
     urlMatchType?: PropertyMatchType
@@ -132,6 +149,7 @@ export interface ProductTourConditions {
     seenTourWaitPeriod?: ProductTourWaitPeriod
 }
 
+/** @deprecated Product tours has been removed. */
 export interface ProductTourAppearance {
     backgroundColor?: string
     textColor?: string
@@ -148,8 +166,10 @@ export interface ProductTourAppearance {
     zIndex?: number
 }
 
+/** @deprecated Product tours has been removed. */
 export type ProductTourDisplayFrequency = 'show_once' | 'until_interacted' | 'always'
 
+/** @deprecated Product tours has been removed. */
 export interface ProductTour {
     id: string
     name: string
@@ -168,10 +188,13 @@ export interface ProductTour {
     disable_image_preload?: boolean
 }
 
+/** @deprecated Product tours has been removed. */
 export type ProductTourCallback = (tours: ProductTour[], context?: { isLoaded: boolean; error?: string }) => void
 
+/** @deprecated Product tours has been removed. */
 export type ProductTourSelectorError = 'not_found' | 'multiple_matches' | 'not_visible'
 
+/** @deprecated Product tours has been removed. */
 export type ProductTourDismissReason =
     | 'user_clicked_skip'
     | 'user_clicked_outside'
@@ -179,8 +202,10 @@ export type ProductTourDismissReason =
     | 'element_unavailable'
     | 'container_unavailable'
 
+/** @deprecated Product tours has been removed. */
 export type ProductTourRenderReason = 'auto' | 'api' | 'trigger' | 'event'
 
+/** @deprecated Product tours has been removed. */
 export const DEFAULT_PRODUCT_TOUR_APPEARANCE: Required<ProductTourAppearance> = {
     backgroundColor: '#ffffff',
     textColor: '#1d1f27',
@@ -193,14 +218,16 @@ export const DEFAULT_PRODUCT_TOUR_APPEARANCE: Required<ProductTourAppearance> = 
     showOverlay: true,
     whiteLabel: false,
     dismissOnClickOutside: true,
-    zIndex: Z_INDEX_TOURS,
+    zIndex: 2147483646,
 }
 
+/** @deprecated Product tours has been removed. */
 export interface ShowTourOptions {
     reason?: ProductTourRenderReason
     enableStrictValidation?: boolean
 }
 
+/** @deprecated Product tours has been removed. */
 export const ProductTourEventName = {
     SHOWN: 'product tour shown',
     DISMISSED: 'product tour dismissed',
@@ -212,8 +239,10 @@ export const ProductTourEventName = {
     BANNER_CONTAINER_SELECTOR_FAILED: 'product tour banner container selector failed',
     BANNER_ACTION_CLICKED: 'product tour banner action clicked',
 } as const
+/** @deprecated Product tours has been removed. */
 export type ProductTourEventName = (typeof ProductTourEventName)[keyof typeof ProductTourEventName]
 
+/** @deprecated Product tours has been removed. */
 export const ProductTourEventProperties = {
     TOUR_ID: '$product_tour_id',
     TOUR_NAME: '$product_tour_name',
@@ -246,4 +275,5 @@ export const ProductTourEventProperties = {
     TOUR_LAST_SEEN_DATE: '$product_tour_last_seen_date',
     TOUR_TYPE: '$product_tour_type',
 } as const
+/** @deprecated Product tours has been removed. */
 export type ProductTourEventProperties = (typeof ProductTourEventProperties)[keyof typeof ProductTourEventProperties]
