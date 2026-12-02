@@ -5569,9 +5569,9 @@ export class PostHog extends PostHogCoreBase {
     if (!this._sessionReplayEventTriggers.includes(eventName)) {
       return
     }
-    // The stored id, not getSessionId(): the capture path already ran rotation handling unless a
-    // registered or caller `$session_id` won, and then the SDK session is left alone.
-    const sessionId = this.getPersistedProperty<string>(PostHogPersistedProperty.SessionId) ?? ''
+    // getSessionId() rotates an expired SDK session here, with native following, when a caller
+    // `$session_id` kept the capture path from reading it.
+    const sessionId = this.getSessionId()
     if (!sessionId) {
       return
     }
@@ -5610,9 +5610,13 @@ export class PostHog extends PostHogCoreBase {
     if (typeof eventName !== 'string') {
       return
     }
-    // The stored id, not getSessionId(): the capture path already ran rotation handling unless a
-    // registered or caller `$session_id` won, and then the SDK session is left alone.
-    const sessionId = this.getPersistedProperty<string>(PostHogPersistedProperty.SessionId) ?? ''
+    // With trigger groups configured, getSessionId() rotates an expired SDK session here, with native
+    // following, when a caller `$session_id` kept the capture path from reading it. Without them the
+    // stored id is enough to remember the screen, and the SDK session is left alone.
+    const sessionId =
+      this._sessionReplayTriggerGroups === null
+        ? (this.getPersistedProperty<string>(PostHogPersistedProperty.SessionId) ?? '')
+        : this.getSessionId()
     const properties = isObject(eventProperties) ? eventProperties : undefined
     this._triggerGroupsEvaluator.rememberScreen(sessionId, eventName, properties)
     if (this._sessionReplayTriggerGroups === null) {

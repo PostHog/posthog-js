@@ -382,19 +382,23 @@ describe('PostHog RN session replay event triggers', () => {
     await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalledTimes(2))
   })
 
-  it('leaves an expired SDK session alone when the event carries its own $session_id', async () => {
+  it('starts replay for a new SDK session when a matching event carries its own $session_id after expiry', async () => {
     currentSessionRecording = { eventTriggers: ['$pageview'], endpoint: '/s/' }
     await warmup()
 
     posthog = newPostHog()
     await posthog.ready()
     await wait(50)
-    const sessionId = posthog.getSessionId()
+    const expiredSessionId = posthog.getSessionId()
     posthog.setPersistedProperty(PostHogPersistedProperty.SessionLastTimestamp, Date.now() - 2 * 60 * 60 * 1000)
+    replay.setup.mockClear()
 
     posthog.capture('$pageview', { $session_id: 'caller-session' })
 
-    expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionId)).toBe(sessionId)
+    await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalled())
+    await wait(200)
+    const sessionId = posthog.getPersistedProperty(PostHogPersistedProperty.SessionId)
+    expect(sessionId).not.toBe(expiredSessionId)
     expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionReplayEventTriggerActivatedSession)).toBe(
       sessionId
     )
