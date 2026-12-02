@@ -19,6 +19,8 @@ type HarnessOptions = {
     strayRecorder?: boolean
     // the replay recorder never sees rrweb's first full snapshot, as in recordings that play back black
     dropFirstFullSnapshot?: boolean
+    // rrweb in a frame that doesn't emit (e.g. a same-origin iframe with recordCrossOriginIframes) returns a stop handle without recording
+    nonEmittingFrame?: boolean
 }
 
 // rrweb reads Date.now once at import, so every module loads after the fake clock is installed
@@ -26,6 +28,7 @@ async function createHarness({
     compress = false,
     strayRecorder = false,
     dropFirstFullSnapshot = false,
+    nonEmittingFrame = false,
 }: HarnessOptions = {}) {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'info').mockImplementation(() => {})
@@ -109,17 +112,19 @@ async function createHarness({
         latest = id
         recorders.live.add(id)
         recorders.maxLive = Math.max(recorders.maxLive, recorders.live.size)
-        const stop = realRecord({
-            ...options,
-            emit: (e: eventWithTime, isCheckout?: boolean) => {
-                if (dropFirstFullSnapshot && !fullSnapshotDropped && e.type === EventType.FullSnapshot) {
-                    fullSnapshotDropped = true
-                    return
-                }
-                options.emit(e, isCheckout)
-                onEmit?.(e)
-            },
-        })
+        const stop = nonEmittingFrame
+            ? () => {}
+            : realRecord({
+                  ...options,
+                  emit: (e: eventWithTime, isCheckout?: boolean) => {
+                      if (dropFirstFullSnapshot && !fullSnapshotDropped && e.type === EventType.FullSnapshot) {
+                          fullSnapshotDropped = true
+                          return
+                      }
+                      options.emit(e, isCheckout)
+                      onEmit?.(e)
+                  },
+              })
         return () => {
             if (recorders.live.delete(id) && id !== latest) {
                 recorders.lateStops++
@@ -443,6 +448,50 @@ describe('replay recorder with the real rrweb recorder', () => {
             liveRecorders: 1,
             lateStops: 0,
         })
+    })
+
+    it('does not restart rrweb in a frame where it never records', async () => {
+        const h = await createHarness({ nonEmittingFrame: true })
+        for (let i = 0; i < 3; i++) {
+            expect(h.lazy().tryAddCustomEvent('in-frame', {})).toBe(false)
+            vi.advanceTimersByTime(10 * MINUTE)
+            await h.settle()
+        }
+
+        expect({
+            restarts: h.lazy().sdkDebugProperties.$sdk_debug_replay_rrweb_restarts,
+            recorderStarts: h.recorders.starts,
+        }).toEqual({ restarts: undefined, recorderStarts: 1 })
+    })
+
+    it('restarts rrweb stopped after its first full snapshot when posthog started during DOMContentLoaded', async () => {
+        // inside a DOMContentLoaded handler: readyState is interactive and the event won't reach new listeners
+        Object.defineProperty(document, 'readyState', { value: 'interactive', configurable: true })
+        try {
+            const h = await createHarness({ strayRecorder: true })
+            await h.click()
+            vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+            await h.settle()
+            h.stopStray()
+            const brokenAt = Date.now()
+
+            for (let i = 0; i < 6; i++) {
+                await h.click()
+                await h.mutate()
+                vi.advanceTimersByTime(MINUTE)
+            }
+            vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+            await h.settle()
+
+            const events = h.shipped(h.lazy()._sessionId as string, brokenAt)
+            expect({
+                isRecording: h.isRecording(),
+                fullSnapshot: events.some((e) => e.type === EventType.FullSnapshot),
+                restarts: h.lazy().sdkDebugProperties.$sdk_debug_replay_rrweb_restarts,
+            }).toEqual({ isRecording: true, fullSnapshot: true, restarts: 1 })
+        } finally {
+            delete (document as any).readyState
+        }
     })
 
     describe('while rrweb waits for DOMContentLoaded', () => {
