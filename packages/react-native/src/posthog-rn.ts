@@ -5551,11 +5551,9 @@ export class PostHog extends PostHogCoreBase {
     if (!this._sessionReplayEventTriggers.includes(eventName)) {
       return
     }
-    // Use super.getSessionId() (not this.getSessionId()) deliberately: unless a registered or caller
-    // `$session_id` won, the capture path already ran the overriding getSessionId() during
-    // enrichProperties, so rotation handling has fired and the id is synced. Calling the override again
-    // here would re-enter rotation logic from inside capture.
-    const sessionId = super.getSessionId()
+    // The stored id, not getSessionId(): the capture path already ran rotation handling unless a
+    // registered or caller `$session_id` won, and then the SDK session is left alone.
+    const sessionId = this.getPersistedProperty<string>(PostHogPersistedProperty.SessionId) ?? ''
     if (!sessionId) {
       return
     }
