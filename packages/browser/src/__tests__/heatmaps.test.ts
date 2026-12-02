@@ -486,17 +486,27 @@ describe('heatmaps', () => {
         })
 
         it.each([
-            ['/pricing', '/blog', ['http://localhost/pricing']],
-            ['/blog', '/pricing', []],
-        ])('keys a mousemove on %s to that url when the route changes to %s', (from, to, expectedUrls) => {
-            applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']))
+            ['/pricing', '/blog'],
+            ['/blog', '/pricing'],
+        ])('drops a mousemove on %s when the route changes to %s before it is recorded', (from, to) => {
+            applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing', 'http://localhost/blog']))
 
             window.history.replaceState(null, '', from)
             posthog.heatmaps!['_onMouseMove'](createMockMouseEvent())
             window.history.replaceState(null, '', to)
             vi.advanceTimersByTime(500)
 
-            expect(bufferedUrls()).toEqual(expectedUrls)
+            expect(bufferedUrls()).toEqual([])
+        })
+
+        it('records a mousemove when the route is unchanged', () => {
+            applyHeatmapsConfig(enforcedAllowlist(['http://localhost/pricing']))
+
+            window.history.replaceState(null, '', '/pricing')
+            posthog.heatmaps!['_onMouseMove'](createMockMouseEvent())
+            vi.advanceTimersByTime(500)
+
+            expect(bufferedUrls()).toEqual(['http://localhost/pricing'])
         })
 
         it.each([
@@ -661,6 +671,17 @@ describe('heatmaps', () => {
                 applyHeatmapsConfig(enforcedAllowlist([longPattern]))
 
                 expect(posthog.persistence!.props).not.toHaveProperty(HEATMAPS_URL_ALLOWLIST)
+            })
+
+            it.each([
+                ['does not save an allowlist', enforcedAllowlist(['http://localhost/pricing']), undefined],
+                ['saves all urls', true, null],
+            ])('%s when persistence is cookie only', async (_name, config, expected) => {
+                const cookiePosthog = await createPosthogInstance(uuidv7(), { persistence: 'cookie' })
+
+                applyHeatmapsConfig(config, cookiePosthog.heatmaps!)
+
+                expect(cookiePosthog.persistence!.props[HEATMAPS_URL_ALLOWLIST]).toBe(expected)
             })
 
             it('applies the saved allowlist when the next page config fails, including on unload', () => {

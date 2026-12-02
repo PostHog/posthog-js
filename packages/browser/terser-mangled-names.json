@@ -453,6 +453,7 @@
         "_isConsentWithdrawn",
         "_isConsoleLogCaptureEnabled",
         "_isConversationsEnabled",
+        "_isCookieOnly",
         "_isCurrentTicketResolved",
         "_isDisabledServerSide",
         "_isDomainAllowed",

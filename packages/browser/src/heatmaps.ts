@@ -198,7 +198,11 @@ export class Heatmaps implements Extension {
         const persistence = this.instance.persistence
         if (persistence) {
             persistence.register({ [HEATMAPS_ENABLED_SERVER_SIDE]: optIn })
-            if (heatmaps && JSON.stringify(urlAllowlist).length <= MAX_PERSISTED_URL_ALLOWLIST_LENGTH) {
+            const canSaveUrlAllowlist =
+                isNull(urlAllowlist) ||
+                (!persistence._isCookieOnly() &&
+                    JSON.stringify(urlAllowlist).length <= MAX_PERSISTED_URL_ALLOWLIST_LENGTH)
+            if (heatmaps && canSaveUrlAllowlist) {
                 persistence.register({ [HEATMAPS_URL_ALLOWLIST]: urlAllowlist })
             } else {
                 persistence.unregister(HEATMAPS_URL_ALLOWLIST)
@@ -441,7 +445,7 @@ export class Heatmaps implements Extension {
         const href = window?.location.href
         this._mouseMoveTimeout = setTimeout(() => {
             this._mouseMoveTimeout = undefined
-            if (!this._mouseMoveCapturing || !this.instance.is_capturing()) {
+            if (!this._mouseMoveCapturing || !this.instance.is_capturing() || window?.location.href !== href) {
                 return
             }
             const url = this._heatmapUrlFor(href)
