@@ -652,6 +652,14 @@ Request-related types
 | ------ | ------ | ------ |
 | <a id="property-flush_interval_milliseconds"></a> `flush_interval_milliseconds` | `number` | How often to send batched data in `$heatmap_data` events If set to 0 or not set, sends using the default interval of 1 second **Default** `1000` |
 
+### `HeatmapsRemoteConfig`
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-capturemode"></a> `captureMode?` | `"all"` \| `"url_allowlist"` |
+| <a id="property-urlallowlist"></a> `urlAllowlist?` | `string`[] |
+| <a id="property-urlallowlistenforced"></a> `urlAllowlistEnforced?` | `boolean` |
+
 ### `InitiatorType`
 
 > **InitiatorType** = `"audio"` \| `"beacon"` \| `"body"` \| `"css"` \| `"early-hint"` \| `"embed"` \| `"fetch"` \| `"frame"` \| `"iframe"` \| `"icon"` \| `"image"` \| `"img"` \| `"input"` \| `"link"` \| `"navigation"` \| `"object"` \| `"ping"` \| `"script"` \| `"track"` \| `"video"` \| `"xmlhttprequest"`
@@ -2304,7 +2312,7 @@ https://posthog.com/docs/libraries/js/config
 | <a id="property-bootstrap-1"></a> `bootstrap` | `BootstrapConfig` | An object containing the `distinctID`, `isIdentifiedID`, and `featureFlags` keys, where `distinctID` is a string, and `featureFlags` is an object of key-value pairs. Since there is a delay between initializing PostHog and fetching feature flags, feature flags are not always available immediately. This makes them unusable if you want to do something like redirecting a user to a different page based on a feature flag. You can, therefore, fetch the feature flags in your server and pre-fill them here, allowing PostHog to know the feature flag values immediately. After the SDK fetches feature flags from PostHog, it will use those flag values instead of bootstrapped ones. **Default** `{}` |
 | <a id="property-capture_dead_clicks"></a> `capture_dead_clicks?` | `boolean` \| `DeadClicksAutoCaptureConfig` | Determines whether to capture dead clicks. by default dead clicks are ignored on elements that match a `ph-no-capture` or `ph-no-deadclick` css class on the element or a parent **See** **Default** `undefined` |
 | <a id="property-capture_exceptions"></a> `capture_exceptions?` | `boolean` \| `ExceptionAutoCaptureConfig` | Determines whether to capture exceptions. When set, this overrides the project setting. When unset, the project setting applies. **See** **Default** `undefined` |
-| <a id="property-capture_heatmaps"></a> `capture_heatmaps?` | `boolean` \| `HeatmapConfig` | Determines whether to capture heatmaps. When set, this overrides the project setting. When unset, the project setting applies. **See** **Default** `undefined` |
+| <a id="property-capture_heatmaps"></a> `capture_heatmaps?` | `boolean` \| `HeatmapConfig` | Determines whether to capture heatmaps. When set, this overrides the project setting. When unset, the project setting applies. When the project limits heatmap capture to a list of URLs, heatmap data is only sent for matching URLs, even when this is set to `true`. Heatmap data is held until the project's setting is known. **See** **Default** `undefined` |
 | <a id="property-capture_pageleave"></a> `capture_pageleave` | `boolean` \| `"if_capture_pageview"` | Determines whether PostHog should capture pageleave events. If set to `true`, it will capture pageleave events for all pages. If set to `'if_capture_pageview'`, it will only capture pageleave events if `capture_pageview` is enabled. **Default** `'if_capture_pageview'` |
 | <a id="property-capture_pageview"></a> `capture_pageview` | `boolean` \| `CapturePageviewOptions` \| `"history_change"` | Determines whether PostHog should capture pageview events automatically. Can be: - `true`: Capture the initial pageview - `false`: Don't capture any pageviews - `'history_change'`: Capture the initial pageview and pageviews when the pathname changes - An object: Capture the initial pageview and pageviews when any selected URL component changes With the slim bundle, history-based pageviews require `AnalyticsExtensions.historyAutocapture` from `posthog-js/extensions` in `__extensionClasses`. Without it, only the initial pageview is captured. **Default** true (or `'history_change'` when `defaults` is `'2025-05-24'` or later) |
 | <a id="property-capture_performance"></a> `capture_performance?` | `boolean` \| `PerformanceCaptureConfig` | Determines whether to capture performance metrics. These include Network Timing for Session Replay and Web Vitals. The `network_timing` option is only used by the Session Replay feature. For more session recording settings, see the `session_recording` and `enable_recording_console_log` configuration option. When `undefined`, fallback to the remote configuration. If `false`, neither network timing nor web vitals will work. If an object, that will override the remote configuration. **See** **Default** `undefined` |
@@ -2530,7 +2538,7 @@ the client takes precedence over values from the server.
 | `errorTracking.captureExtensionExceptions?` | `boolean` | - |
 | `errorTracking.suppressionRules?` | `ErrorTrackingSuppressionRule`[] | - |
 | <a id="property-hasfeatureflags-1"></a> `hasFeatureFlags?` | `boolean` | Whether the team has any feature flags enabled. |
-| <a id="property-heatmaps-1"></a> `heatmaps?` | `boolean` | Whether heatmaps are enabled. |
+| <a id="property-heatmaps-1"></a> `heatmaps?` | `boolean` \| `HeatmapsRemoteConfig` | Whether heatmaps are enabled, and which URLs heatmap data may be captured on. |
 | <a id="property-isauthenticated-1"></a> `isAuthenticated` | `boolean` | Whether the current user is authenticated. |
 | <a id="property-logs-1"></a> `logs?` | `object` | Log capture configuration. |
 | `logs.captureConsoleLogs?` | `boolean` | - |
