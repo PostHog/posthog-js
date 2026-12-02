@@ -1247,8 +1247,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * const client = new PostHog('phc_...', { secretKey: 'phs_...', host: 'https://eu.i.posthog.com' })
    * const { data, error } = await client.emails.send({
    *   to: 'user@example.com',
-   *   templateId: '0190f6d2-7c1e-7b3a-9f5e-1c2d3e4f5a6b',
-   *   templateData: { name: 'Ada' },
+   *   templateKey: 'welcome',
+   *   subject: 'Welcome to Acme',
+   *   html: '<p>Hi Ada, welcome to Acme.</p>',
    *   distinctId: 'user_123',
    *   idempotencyKey: 'welcome:user_123',
    * })
