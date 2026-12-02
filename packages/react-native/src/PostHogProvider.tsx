@@ -133,6 +133,7 @@ export const PostHogProvider = ({
   autocapture,
   style,
   debug = false,
+  ...unknownProps
 }: PostHogProviderProps): JSX.Element | null => {
   const captureAll = autocapture === true
   const captureNone = autocapture === false
@@ -146,6 +147,10 @@ export const PostHogProvider = ({
 
     if (client) {
       return client
+    }
+
+    if (!projectToken && (unknownProps as { apiKey?: unknown }).apiKey !== undefined) {
+      console.warn('PostHogProvider no longer reads the apiKey prop. Pass your project token as projectToken instead.')
     }
 
     const parsedOptions = {

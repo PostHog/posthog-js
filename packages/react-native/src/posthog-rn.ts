@@ -1629,6 +1629,7 @@ export class PostHog extends PostHogCoreBase {
         } catch (e) {
           this._logger.error(`Session replay event trigger check failed: ${e}.`)
         }
+        this._maybeActivateTriggerGroupsSafely(normalized.event, normalized.properties)
         this._events.emit(type, normalized)
       }
     })
@@ -5459,10 +5460,8 @@ export class PostHog extends PostHogCoreBase {
       } catch (e) {
         this._logger.error(`Session replay event trigger check failed: ${e}.`)
       }
-      try {
-        this._maybeActivateTriggerGroups(processed?.['event'], processed?.['properties'])
-      } catch (e) {
-        this._logger.error(`Session replay trigger group check failed: ${e}.`)
+      if (!deferEventTrigger) {
+        this._maybeActivateTriggerGroupsSafely(processed?.['event'], processed?.['properties'])
       }
       accepted = processed !== null && !suppress && !backdated
       return suppress ? null : processed
@@ -5581,6 +5580,14 @@ export class PostHog extends PostHogCoreBase {
       return []
     }
     return value.filter((entry): entry is string => typeof entry === 'string')
+  }
+
+  private _maybeActivateTriggerGroupsSafely(eventName: unknown, eventProperties: unknown): void {
+    try {
+      this._maybeActivateTriggerGroups(eventName, eventProperties)
+    } catch (e) {
+      this._logger.error(`Session replay trigger group check failed: ${e}.`)
+    }
   }
 
   private _maybeActivateTriggerGroups(eventName: unknown, eventProperties: unknown): void {

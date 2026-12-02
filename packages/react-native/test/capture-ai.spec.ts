@@ -1042,6 +1042,18 @@ describe('React Native captureAi', () => {
     expect(trigger).toHaveBeenCalledWith('$ai_generation')
   })
 
+  it('activates session replay trigger groups only for an AI event the lane queued', async () => {
+    const client = await newPostHog({ flushAt: 10, captureAiMaxEventBytes: 2000 })
+    vi.spyOn((client as any)._logger, 'warn').mockImplementation(() => {})
+    const triggerGroups = vi.spyOn(client as any, '_maybeActivateTriggerGroups')
+
+    expect(client.captureAi('$ai_generation', { $ai_input: 'x'.repeat(2500) })).toBeUndefined()
+    expect(triggerGroups).not.toHaveBeenCalled()
+
+    client.captureAi('$ai_generation', { $ai_input: 'short' })
+    expect(triggerGroups).toHaveBeenCalledWith('$ai_generation', expect.objectContaining({ $ai_input: 'short' }))
+  })
+
   it('logs only the name and uuid of an AI event in debug mode', async () => {
     const client = await newPostHog({ flushAt: 10 })
     const info = vi.spyOn((client as any)._logger, 'info').mockImplementation(() => {})

@@ -647,12 +647,12 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
 
   identify(distinctId?: string, properties?: PostHogEventProperties, options?: PostHogCaptureOptions): void {
     this.wrap(() => {
-      if (!this._requirePersonProcessing('posthog.identify')) {
+      if (this.isIgnoredIdentifyId(distinctId)) {
+        this._logger.warn('identify() was called with an empty or whitespace-only distinct id, so it is ignored.')
         return
       }
 
-      if (this.isIgnoredIdentifyId(distinctId)) {
-        this._logger.warn('identify() was called with an empty or whitespace-only distinct id, so it is ignored.')
+      if (!this._requirePersonProcessing('posthog.identify')) {
         return
       }
 

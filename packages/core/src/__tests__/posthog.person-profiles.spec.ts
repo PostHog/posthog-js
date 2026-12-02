@@ -30,6 +30,16 @@ describe('PostHog Core - Person Profiles', () => {
       expect(body.batch[0].properties.$process_person_profile).toBe(false)
     })
 
+    it('keeps anonymous events personless after identify() with a whitespace-only distinct id', async () => {
+      posthog.identify('   ')
+      posthog.capture('test-event')
+      await waitForPromises()
+
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.EnablePersonProcessing)).toBeUndefined()
+      const body = parseBody(mocks.fetch.mock.calls[0])
+      expect(body.batch[0].properties.$process_person_profile).toBe(false)
+    })
+
     it('should set $is_identified to false for anonymous users', async () => {
       posthog.capture('test-event')
       await waitForPromises()
