@@ -703,7 +703,7 @@ describe('PostHog React Native', () => {
 
   describe('async initialization', () => {
     beforeEach(async () => {
-      const semiAsyncStorage = createEventsStorage(mockStorage)
+      const semiAsyncStorage = createEventsStorage(mockStorage, '1')
       await semiAsyncStorage.preloadPromise
       semiAsyncStorage.setItem(PostHogPersistedProperty.AnonymousId, 'my-anonymous-id')
       // Storage writes are debounced; force the scheduled write to land in
@@ -770,7 +770,7 @@ describe('PostHog React Native', () => {
           cache[key] = value
         }),
       }
-      rnStorage = createEventsStorage(storage)
+      rnStorage = createEventsStorage(storage, '1')
       await rnStorage.preloadPromise
     })
 
@@ -783,7 +783,7 @@ describe('PostHog React Native', () => {
       await posthog[action]()
       expect(resetListener).toHaveBeenCalledOnce()
       expect(posthog.getPersistedProperty(PostHogPersistedProperty.SurveysInProgress)).toBeUndefined()
-      const restored = createEventsStorage(storage)
+      const restored = createEventsStorage(storage, '1')
       await restored.preloadPromise
       expect(restored.getItem(PostHogPersistedProperty.SurveysInProgress)).toBeUndefined()
     })
@@ -822,7 +822,7 @@ describe('PostHog React Native', () => {
       await posthog.ready()
       expect(resetListener).toHaveBeenCalledOnce()
       expect(posthog.getPersistedProperty(PostHogPersistedProperty.SurveysInProgress)).toEqual([otherProgress])
-      const restored = createEventsStorage(storage)
+      const restored = createEventsStorage(storage, '1')
       await restored.preloadPromise
       expect(restored.getItem(PostHogPersistedProperty.SurveysInProgress)).toEqual([otherProgress])
       expect(restored.getItem(PostHogPersistedProperty.OptedOut)).toBe(true)
@@ -1988,7 +1988,7 @@ describe('PostHog React Native', () => {
 
     it('should lazy-init device_id for upgrades via getDeviceId()', async () => {
       // Simulate an upgrade: existing install has anonymous_id persisted but no device_id.
-      // PostHogRNStorage stores all properties in a single JSON blob under '.posthog-rn.json'.
+      // 4.x stored all properties in a single JSON blob under '.posthog-rn.json', which the first client takes over.
       const upgradeData = JSON.stringify({
         version: 'v1',
         content: { [PostHogPersistedProperty.AnonymousId]: 'existing-anon-id' },
@@ -2009,9 +2009,9 @@ describe('PostHog React Native', () => {
   })
 
   // Hybrid storage routing: `PostHogPersistedProperty.LogsQueue` routes to
-  // a dedicated `_logsStorage` instance backed by `.posthog-rn-logs.json`,
+  // a dedicated `_logsStorage` instance backed by `.posthog-rn-logs-<token>.json`,
   // while every other enum key stays in `_eventsStorage` backed by
-  // `.posthog-rn.json`. These tests lock in the routing invariants.
+  // `.posthog-rn-<token>.json`. These tests lock in the routing invariants.
   describe('logs storage routing', () => {
     it('routes LogsQueue to _logsStorage and other keys to _eventsStorage (bidirectional)', async () => {
       posthog = new PostHog('test-token', {
@@ -2063,7 +2063,7 @@ describe('PostHog React Native', () => {
       expect(logsMemoryCache[PostHogPersistedProperty.SessionId]).toBeUndefined()
     })
 
-    it('writes LogsQueue to .posthog-rn-logs.json and not to .posthog-rn.json', async () => {
+    it("writes LogsQueue to the token's logs file and not to its events file", async () => {
       posthog = new PostHog('test-token', {
         customStorage: mockStorage,
         captureAppLifecycleEvents: false,
@@ -2076,8 +2076,8 @@ describe('PostHog React Native', () => {
       // Let async persist complete on the logs storage
       await (posthog as any)._logsStorage.waitForPersist()
 
-      const logsFile = cache['.posthog-rn-logs.json']
-      const mainFile = cache['.posthog-rn.json']
+      const logsFile = cache['.posthog-rn-logs-test-token.json']
+      const mainFile = cache['.posthog-rn-test-token.json']
 
       expect(logsFile).toBeDefined()
       const logsParsed = JSON.parse(logsFile)

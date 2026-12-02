@@ -4,9 +4,48 @@ import { PostHogCustomStorage } from './types'
 // Module-local: SDK-internal detail, not part of any public or reachable
 // surface. The factory functions below are the only way to obtain a storage
 // instance bound to one of these files.
-const EVENTS_STORAGE_FILE = '.posthog-rn.json'
-const LOGS_STORAGE_FILE = '.posthog-rn-logs.json'
+const EVENTS_STORAGE_PREFIX = '.posthog-rn'
+const LOGS_STORAGE_PREFIX = '.posthog-rn-logs'
+const STORAGE_SUFFIX = '.json'
 const POSTHOG_STORAGE_VERSION = 'v1'
+
+/** A token made only of characters that are safe in a file name and in any storage key. */
+const NAME_SAFE_TOKEN = /^[A-Za-z0-9_-]+$/
+/** Tokens whose name could be another entry's: `logs` and `logs-…` read as a logs entry, `hex-…` as a spelled-out one. */
+const AMBIGUOUS_TOKEN = /^(logs(-|$)|hex-)/
+
+/**
+ * The entry name for a project token, such as `.posthog-rn-phc_abc.json`. Any other token is spelled as `hex-` and
+ * the hex code of each of its UTF-16 units, so the name is one file name with no separator or dot, and no two tokens
+ * or entry kinds share a name.
+ */
+const storageNameFor = (prefix: string, projectToken: string): string => {
+  const tokenPart =
+    NAME_SAFE_TOKEN.test(projectToken) && !AMBIGUOUS_TOKEN.test(projectToken)
+      ? projectToken
+      : 'hex-' +
+        Array.from({ length: projectToken.length }, (_, i) =>
+          projectToken.charCodeAt(i).toString(16).padStart(4, '0')
+        ).join('')
+  return `${prefix}-${tokenPart}${STORAGE_SUFFIX}`
+}
+
+/**
+ * The token that took over each 4.x entry, which every client shared whatever its token, in this JS runtime. Only
+ * clients of that token read it after that, so a second token never loads another token's state even while the entry
+ * is still there, such as when its copy failed or is still being written.
+ */
+const legacyEntryOwners = new Map<string, string>()
+
+/** The 4.x entry a storage takes over when its own entry is missing. */
+type LegacyEntry = { name: string; projectToken: string }
+
+const isMissing = (content: string | null | undefined): boolean =>
+  content === null || content === undefined || content === ''
+
+/** Applies `fn` to a value that may be a promise, staying synchronous for a synchronous value. */
+const thenMaybe = <T, R>(value: T | Promise<T>, fn: (resolved: T) => R | Promise<R>): R | Promise<R> =>
+  isPromise(value) ? value.then(fn) : fn(value)
 
 // Window over which storage mutations coalesce into one disk write. The
 // single-blob storage shape re-serializes the full cache on every write, so an
@@ -42,13 +81,22 @@ export class PostHogRNStorage {
   // stream of captures.
   private _persistTimer?: ReturnType<typeof setTimeout>
 
+  // The 4.x entry read for this storage, until its content is in memoryCache.
+  private _legacyTaken?: string
+  // The 4.x entry whose content memoryCache holds, removed once a write of this storage's own entry lands.
+  private _legacyToRemove?: string
+
   // Prefer the `create*Storage` factories below over calling this directly —
   // they're the only callers that know which file to bind to.
-  constructor(storage: PostHogCustomStorage, storageKey: string) {
+  constructor(storage: PostHogCustomStorage, storageKey: string, legacy?: LegacyEntry) {
     this.storage = storage
     this._storageKey = storageKey
 
-    const preloadResult = this.storage.getItem(this._storageKey)
+    const preloadResult = legacy
+      ? thenMaybe(this.storage.getItem(this._storageKey), (own) =>
+          isMissing(own) ? this._takeOverLegacy(legacy) : own
+        )
+      : this.storage.getItem(this._storageKey)
 
     if (isPromise(preloadResult)) {
       this.preloadPromise = preloadResult.then((res) => {
@@ -67,6 +115,49 @@ export class PostHogRNStorage {
       )
     } else {
       this.populateMemoryCache(preloadResult)
+    }
+  }
+
+  /**
+   * Reads the 4.x entry for this storage's token. Its content is written under this storage's own name as soon as it
+   * is in memoryCache, and the 4.x entry is removed only after a write holding that content lands. Another token's
+   * client gets nothing, as on iOS, where the first token set up takes over the shared files.
+   */
+  private _takeOverLegacy(legacy: LegacyEntry): string | null | Promise<string | null> {
+    return thenMaybe(this.storage.getItem(legacy.name), (content) => {
+      if (isMissing(content)) {
+        return null
+      }
+      const owner = legacyEntryOwners.get(legacy.name)
+      if (owner !== undefined && owner !== legacy.projectToken) {
+        return null
+      }
+      legacyEntryOwners.set(legacy.name, legacy.projectToken)
+      this._legacyTaken = legacy.name
+      return content
+    })
+  }
+
+  // Removes the 4.x entry. Storages without removeItem, such as a customStorage, get an empty value, which reads as
+  // missing. A failed removal is tried again after the next write lands.
+  private _removeLegacy(): void {
+    const name = this._legacyToRemove
+    if (name === undefined) {
+      return
+    }
+    this._legacyToRemove = undefined
+    const retry = (err: unknown): void => {
+      console.warn('PostHog failed to remove the storage entry it moved from 4.x:', err)
+      this._legacyToRemove ??= name
+    }
+    try {
+      const storage = this.storage as PostHogCustomStorage & { removeItem?: (key: string) => unknown }
+      const result = typeof storage.removeItem === 'function' ? storage.removeItem(name) : storage.setItem(name, '')
+      if (isPromise(result)) {
+        void result.then(undefined, retry)
+      }
+    } catch (err) {
+      retry(err)
     }
   }
 
@@ -104,6 +195,8 @@ export class PostHogRNStorage {
   }
 
   persist(): void {
+    // Only a write serialized after the 4.x content reached memoryCache holds it.
+    const copiesLegacy = this._legacyToRemove !== undefined
     const payload = {
       version: POSTHOG_STORAGE_VERSION,
       content: this.memoryCache,
@@ -130,7 +223,12 @@ export class PostHogRNStorage {
     // resolved boolean is the source of truth for waitForPersistSuccess().
     if (isPromise(result)) {
       const promise: Promise<boolean> = result
-        .then(() => true)
+        .then(() => {
+          if (copiesLegacy) {
+            this._removeLegacy()
+          }
+          return true
+        })
         .catch((err) => {
           console.warn('PostHog storage persist failed:', err)
           return false
@@ -139,6 +237,8 @@ export class PostHogRNStorage {
           this._pendingPromises.delete(promise)
         })
       this._pendingPromises.add(promise)
+    } else if (copiesLegacy) {
+      this._removeLegacy()
     }
   }
 
@@ -207,6 +307,12 @@ export class PostHogRNStorage {
         e
       )
     }
+    // The 4.x content is written under this storage's own name right away.
+    if (this._legacyTaken !== undefined) {
+      this._legacyToRemove = this._legacyTaken
+      this._legacyTaken = undefined
+      this.persist()
+    }
   }
 }
 
@@ -227,24 +333,42 @@ export class PostHogRNSyncMemoryStorage extends PostHogRNStorage {
   persist(): void {}
 }
 
-// Factory functions that bind the storage instance to the correct SDK-internal
-// file. The file names never leave this module — callers (including tests)
-// reach storages only through these helpers.
-export function createEventsStorage(customStorage: PostHogCustomStorage): PostHogRNStorage {
-  return new PostHogRNStorage(customStorage, EVENTS_STORAGE_FILE)
+// Factory functions that bind the storage instance to the project token's
+// SDK-internal file. The file names never leave this module — callers
+// (including tests) reach storages only through these helpers. With
+// `takeOverLegacy`, a token whose own file is missing takes over the file 4.x
+// shared between tokens, unless another token already did in this runtime.
+export function createEventsStorage(
+  customStorage: PostHogCustomStorage,
+  projectToken: string,
+  takeOverLegacy: boolean = true
+): PostHogRNStorage {
+  return new PostHogRNStorage(
+    customStorage,
+    storageNameFor(EVENTS_STORAGE_PREFIX, projectToken),
+    takeOverLegacy ? { name: EVENTS_STORAGE_PREFIX + STORAGE_SUFFIX, projectToken } : undefined
+  )
 }
 
-export function createLogsStorage(customStorage: PostHogCustomStorage): PostHogRNStorage {
-  return new PostHogRNStorage(customStorage, LOGS_STORAGE_FILE)
+export function createLogsStorage(
+  customStorage: PostHogCustomStorage,
+  projectToken: string,
+  takeOverLegacy: boolean = true
+): PostHogRNStorage {
+  return new PostHogRNStorage(
+    customStorage,
+    storageNameFor(LOGS_STORAGE_PREFIX, projectToken),
+    takeOverLegacy ? { name: LOGS_STORAGE_PREFIX + STORAGE_SUFFIX, projectToken } : undefined
+  )
 }
 
 /** Ends the name of each file holding one queued AI event's JSON, as in the native Android SDK. */
 export const AI_EVENT_FILE_SUFFIX = '.event'
 
 export function createEventsMemoryStorage(): PostHogRNStorage {
-  return new PostHogRNSyncMemoryStorage(EVENTS_STORAGE_FILE)
+  return new PostHogRNSyncMemoryStorage(EVENTS_STORAGE_PREFIX + STORAGE_SUFFIX)
 }
 
 export function createLogsMemoryStorage(): PostHogRNStorage {
-  return new PostHogRNSyncMemoryStorage(LOGS_STORAGE_FILE)
+  return new PostHogRNSyncMemoryStorage(LOGS_STORAGE_PREFIX + STORAGE_SUFFIX)
 }

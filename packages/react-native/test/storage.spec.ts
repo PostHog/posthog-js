@@ -45,7 +45,7 @@ describe('PostHog React Native', () => {
         return res
       })
 
-      storage = createEventsStorage(buildOptimisticAsyncStorage())
+      storage = createEventsStorage(buildOptimisticAsyncStorage(), 'tok')
       // Settled first: every storage shares one queue per store file, so a test's own reads would wait behind this one.
       await storage.preloadPromise
     })
@@ -59,7 +59,7 @@ describe('PostHog React Native', () => {
             resolveRead = resolve
           })
       )
-      storage = createEventsStorage(buildOptimisticAsyncStorage()!)
+      storage = createEventsStorage(buildOptimisticAsyncStorage()!, 'tok')
 
       expect(storage.getItem('foo')).toEqual(undefined)
       resolveRead!(
@@ -73,7 +73,7 @@ describe('PostHog React Native', () => {
       await storage.preloadPromise
       expect(
         mockedOptionalFileSystem!.readAsStringAsync.mock.calls.filter(
-          ([uri]) => uri === '/mock-doc-dir/.posthog-rn.json'
+          ([uri]) => uri === '/mock-doc-dir/.posthog-rn-tok.json'
         )
       ).toHaveLength(1)
       expect(storage.getItem('foo')).toEqual('bar')
@@ -139,7 +139,7 @@ describe('PostHog React Native', () => {
       expect(storage.getItem('foo')).toEqual('bar2')
       await storage.waitForPersist()
       expect(mockedOptionalFileSystem!.writeAsStringAsync).toHaveBeenCalledWith(
-        '/mock-doc-dir/.posthog-rn.json.tmp',
+        '/mock-doc-dir/.posthog-rn-tok.json.tmp',
         JSON.stringify({
           version: 'v1',
           content: {
@@ -148,8 +148,8 @@ describe('PostHog React Native', () => {
         })
       )
       expect((mockedOptionalFileSystem as any).moveAsync).toHaveBeenCalledWith({
-        from: '/mock-doc-dir/.posthog-rn.json.tmp',
-        to: '/mock-doc-dir/.posthog-rn.json',
+        from: '/mock-doc-dir/.posthog-rn-tok.json.tmp',
+        to: '/mock-doc-dir/.posthog-rn-tok.json',
       })
     })
 

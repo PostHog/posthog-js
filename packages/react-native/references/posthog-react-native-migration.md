@@ -35,6 +35,7 @@ You need to change code or configuration if your app does any of these:
 - filters insights on `$used_bootstrap_value` (see [Event properties](#event-properties))
 - sends distinct IDs or event names over 200 UTF-8 bytes, such as a JWT as the distinct ID (see [Event delivery](#event-delivery))
 - uses `Application Opened`, `Application Became Active` or `Application Backgrounded` events in insights, cohorts, actions, survey display conditions, session replay event triggers, `before_send` or `on('capture')` (see [App lifecycle events](#app-lifecycle-events))
+- creates clients with more than one project token, or may need to go back to 4.x after releasing 5.0 (see [Stored state](#stored-state))
 
 ## Reverse proxies and self-hosted PostHog
 
@@ -294,6 +295,21 @@ The legacy properties still work, and an option wins over its property. `before_
 Replace `Application Became Active` in insights, cohorts and actions with `Application Opened` where `from_background` is `true`. To keep counting launches only, filter `Application Opened` on `from_background` is not `true`; 4.x events have no `from_background`, so filtering on `false` drops them. Data captured by 4.x keeps its `Application Became Active` events, so cover both events for date ranges that span the upgrade.
 
 Survey display conditions and session replay event triggers match these events by name. One on `Application Became Active` no longer fires, and one on `Application Opened` also fires on every return from the background. A `from_background` is not `true` property filter limits a survey to launches, but add it only once your users have upgraded: survey property filters never match an event that lacks the property, even with is not, so 4.x installs stop showing that survey. During the rollout, use separate surveys for 4.x and 5.0 instead. Session replay event triggers can't filter on properties, so a trigger on `Application Opened` also starts recording on returns from the background. Update `before_send` and `on('capture')` code that checks these event names the same way.
+
+## Stored state
+
+5.0 keeps each project token's stored state in its own entry, `.posthog-rn-<token>.json` and `.posthog-rn-logs-<token>.json`, like posthog-ios and posthog-android, with Expo's file system, AsyncStorage and `customStorage` alike. In 4.x every client shared `.posthog-rn.json` and `.posthog-rn-logs.json` whatever its token, so clients with different tokens overwrote each other's distinct id, opt-out choice, feature flags and queued events.
+
+On the first launch of 5.0, the first client to load takes over the 4.x entries: their content is written under its token's name, and the 4.x entries are removed once that write lands. A `customStorage` without a `removeItem` function gets an empty value instead. Clients with other tokens start with a new anonymous distinct id. An app with one token keeps its users' state.
+
+Going back to 4.x after upgrading resets each user's stored PostHog state, because 4.x reads only the entries 5.0 removed:
+
+- a new anonymous distinct id, so identified users are anonymous until `identify()` runs again
+- **the opt-out choice: users who opted out are opted in again** (or set to the `defaultOptIn` default) until `optOut()` runs again
+- unsent events and logs, which are not sent
+- the session and cached feature flags
+
+If you might roll back, keep the user's consent in your own storage and call `optOut()` from it at startup.
 
 ## AI events
 

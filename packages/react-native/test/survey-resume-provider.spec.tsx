@@ -90,12 +90,15 @@ function makeClient(
   flags = { eligible: true },
   cachedSurveys: Survey[] | null = surveys
 ) {
-  const storage = createEventsStorage({
-    getItem: async (key) => disk.get(key) ?? null,
-    setItem: async (key, value) => {
-      disk.set(key, value)
+  const storage = createEventsStorage(
+    {
+      getItem: async (key) => disk.get(key) ?? null,
+      setItem: async (key, value) => {
+        disk.set(key, value)
+      },
     },
-  })
+    'project'
+  )
   const listeners = new Map<string, Set<(value: any) => void>>()
   const emit = (event: string, payload?: unknown) => listeners.get(event)?.forEach((listener) => listener(payload))
   const sdk = {
