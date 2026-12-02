@@ -110,6 +110,7 @@ describe('PostHogProvider', () => {
                         persistence: 'localStorage+cookie',
                         opt_out_capturing_persistence_type: 'cookie',
                         opt_out_persistence_by_default: true,
+                        disable_capture_url_hashes: true,
                     }),
                 })
             )
@@ -122,6 +123,7 @@ describe('PostHogProvider', () => {
                     capture_exceptions: false,
                     persistence: 'memory',
                     opt_out_persistence_by_default: false,
+                    disable_capture_url_hashes: false,
                 },
                 children: <div>Child</div>,
             })
@@ -133,6 +135,7 @@ describe('PostHogProvider', () => {
                         persistence: 'memory',
                         opt_out_capturing_persistence_type: 'cookie',
                         opt_out_persistence_by_default: false,
+                        disable_capture_url_hashes: false,
                     }),
                 })
             )

@@ -166,6 +166,8 @@ export function isUsableClientProjectToken(projectToken: string, shouldWarn: boo
  * - `opt_out_persistence_by_default: true` — when opted out, disables persistence
  *   so posthog-js does not write cookies or localStorage; the middleware
  *   handles deleting the identity cookie separately
+ * - `disable_capture_url_hashes: true` — strips URL `#hash` fragments from
+ *   automatically captured URLs, matching posthog-js `defaults >= '2026-06-25'`
  *
  * Users can override any of these via the `clientOptions` prop on PostHogProvider.
  */
@@ -175,4 +177,5 @@ export const NEXTJS_CLIENT_DEFAULTS: Partial<PostHogConfig> = {
     persistence: 'localStorage+cookie',
     opt_out_capturing_persistence_type: 'cookie',
     opt_out_persistence_by_default: true,
+    disable_capture_url_hashes: true,
 }

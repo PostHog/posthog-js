@@ -1,3 +1,6 @@
+import { stripUrlHash } from '@posthog/core'
+import { maskQueryParams } from '@posthog/browser-common/utils/request-utils'
+import { MASKED, PERSONAL_DATA_URL_PARAMS } from '@posthog/browser-common/utils/event-utils'
 import type { PostHogConfig } from 'posthog-js'
 
 function normalizeBasePath(basePath?: string): string {
@@ -39,6 +42,61 @@ export function hasNextTrailingSlash(): boolean {
     } catch {
         return false
     }
+}
+
+export function stripUrlSearch(path: string): string {
+    const searchIndex = path.indexOf('?')
+    if (searchIndex === -1) {
+        return path
+    }
+    const hashIndex = path.indexOf('#')
+    if (hashIndex !== -1 && hashIndex < searchIndex) {
+        return path
+    }
+    return `${path.slice(0, searchIndex)}${hashIndex === -1 ? '' : path.slice(hashIndex)}`
+}
+
+export function resolveRawSearch(serializedSearch: string): string {
+    if (!serializedSearch || typeof window === 'undefined' || !window.location.search) {
+        return serializedSearch
+    }
+    try {
+        if (new URLSearchParams(window.location.search).toString() === serializedSearch) {
+            return window.location.search.slice(1)
+        }
+    } catch {
+        // Fall back to the router-provided serialized query string
+    }
+    return serializedSearch
+}
+
+function expandMaskedParamNames(params: string[]): string[] {
+    const expanded: string[] = []
+    for (const param of params) {
+        expanded.push(param)
+        try {
+            // oxlint-disable-next-line compat/compat
+            const encoded = new URLSearchParams([[param, '']]).toString().slice(0, -1)
+            if (encoded && encoded !== param) {
+                expanded.push(encoded)
+            }
+        } catch {
+            // Ignore when URLSearchParams is unavailable
+        }
+    }
+    return expanded
+}
+
+export function sanitizePageViewUrl(url: string, config?: Partial<PostHogConfig>): string {
+    const urlWithoutHash = config?.disable_capture_url_hashes === true ? stripUrlHash(url) : url
+    if (!config?.mask_personal_data_properties) {
+        return urlWithoutHash
+    }
+    const paramsToMask = expandMaskedParamNames([
+        ...PERSONAL_DATA_URL_PARAMS,
+        ...(config.custom_personal_data_properties ?? []),
+    ])
+    return maskQueryParams(urlWithoutHash, paramsToMask, MASKED)
 }
 
 export function getCurrentUrl(path: string, basePath?: string, trailingSlash?: boolean): string | undefined {
