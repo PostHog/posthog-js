@@ -349,6 +349,7 @@ describe('Lazy SessionRecording', () => {
             config: config,
             capture: vi.fn(),
             persistence: postHogPersistence,
+            featureFlags: { getFlagVariants: vi.fn(() => ({})), getFeatureFlag: vi.fn() } as any,
             onFeatureFlags: (
                 cb: (flags: string[], variants: Record<string, string | boolean>) => void
             ): (() => void) => {
@@ -7148,6 +7149,53 @@ describe('Lazy SessionRecording', () => {
 
             expect(sessionRecording['_lazyLoadedSessionRecording']['_linkedFlagMatching'].linkedFlagSeen).toEqual(true)
             expect(sessionRecording.status).toEqual('active')
+        })
+
+        describe('flag-called reports', () => {
+            const configureLinkedFlag = () =>
+                sessionRecording.onRemoteConfig(
+                    makeFlagsResponse({ sessionRecording: { endpoint: '/s/', linkedFlag: 'the-flag-key' } })
+                )
+
+            it('V1: reports the linked flag when it turns true', () => {
+                vi.mocked(posthog.featureFlags.getFlagVariants).mockReturnValue({ 'the-flag-key': true })
+                configureLinkedFlag()
+
+                onFeatureFlagsCallback?.(['the-flag-key'], { 'the-flag-key': true })
+                expect(posthog.featureFlags.getFeatureFlag).toHaveBeenCalledTimes(1)
+                expect(posthog.featureFlags.getFeatureFlag).toHaveBeenCalledWith('the-flag-key')
+                expect(sessionRecording.status).toEqual('active')
+
+                onFeatureFlagsCallback?.(['the-flag-key'], { 'the-flag-key': true })
+                expect(posthog.featureFlags.getFeatureFlag).toHaveBeenCalledTimes(2)
+            })
+
+            it('V1: reports a false linked flag', () => {
+                vi.mocked(posthog.featureFlags.getFlagVariants).mockReturnValue({ 'the-flag-key': false })
+                configureLinkedFlag()
+
+                onFeatureFlagsCallback?.([], {})
+                expect(posthog.featureFlags.getFeatureFlag).toHaveBeenCalledTimes(1)
+                expect(posthog.featureFlags.getFeatureFlag).toHaveBeenCalledWith('the-flag-key')
+                expect(sessionRecording.status).toEqual('buffering')
+            })
+
+            it('V1: does not report an absent linked flag', () => {
+                vi.mocked(posthog.featureFlags.getFlagVariants).mockReturnValue({})
+                configureLinkedFlag()
+
+                onFeatureFlagsCallback?.([], {})
+                expect(posthog.featureFlags.getFeatureFlag).not.toHaveBeenCalled()
+            })
+
+            it('overrideLinkedFlag sends no flag-called read', () => {
+                vi.mocked(posthog.featureFlags.getFlagVariants).mockReturnValue({ 'the-flag-key': true })
+                configureLinkedFlag()
+
+                sessionRecording.overrideLinkedFlag()
+                expect(sessionRecording.status).toEqual('active')
+                expect(posthog.featureFlags.getFeatureFlag).not.toHaveBeenCalled()
+            })
         })
 
         /**
