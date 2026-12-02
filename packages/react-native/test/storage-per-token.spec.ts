@@ -380,4 +380,27 @@ describe('4.x entry ownership across clients', () => {
     expect(b.getItem('queue')).toBeUndefined()
     expect(contentIn(entries, '.posthog-rn-phc_a.json')).toEqual({ distinct_id: 'old-user', queue: ['old-event'] })
   })
+
+  it('keeps a 4.x entry taken by one token from another token that loads first on the next launch', async () => {
+    entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user', queue: ['old-event'] })
+    const firstLaunch = storageOver(entries, { failRemovals: 1 })
+    const a = storageModule.createEventsStorage(firstLaunch, 'phc_a', true, firstLaunch)
+    await a.preloadPromise
+    await settled(a)
+    expect(entries[LEGACY_EVENTS]).toBeDefined()
+
+    vi.resetModules()
+    storageModule = await import('../src/storage')
+    const nextLaunch = storageOver(entries)
+    const b = storageModule.createEventsStorage(nextLaunch, 'phc_b', true, nextLaunch)
+    await b.preloadPromise
+    const restarted = storageModule.createEventsStorage(nextLaunch, 'phc_a', true, nextLaunch)
+    await restarted.preloadPromise
+    await settled(b, restarted)
+
+    expect(b.getItem('distinct_id')).toBeUndefined()
+    expect(b.getItem('queue')).toBeUndefined()
+    expect(restarted.getItem('distinct_id')).toBe('old-user')
+    expect(entries[LEGACY_EVENTS]).toBeUndefined()
+  })
 })
