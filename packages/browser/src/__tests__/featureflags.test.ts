@@ -753,6 +753,243 @@ describe('updateFlags', () => {
     })
 })
 
+describe('stale cache refresh from an onFeatureFlags callback', () => {
+    beforeEach(() => {
+        vi.spyOn(window.console, 'warn').mockImplementation(() => {})
+    })
+
+    const setUpFlagsEndpoint = async (
+        evaluatedAt: () => number | undefined,
+        readFlagFromCallback = false,
+        config: Partial<PostHogConfig> = {}
+    ): Promise<{ posthog: PostHog; flagsRequests: () => number }> => {
+        const posthog = await createPosthogInstance(uuidv7(), { feature_flag_cache_ttl_ms: 1000, ...config })
+        if (readFlagFromCallback) {
+            posthog.onFeatureFlags(() => {
+                posthog.getFeatureFlag('the-flag')
+            })
+        }
+        let flagsRequests = 0
+        posthog._send_request = vi.fn(({ url, callback }) => {
+            if (String(url).includes('/flags')) {
+                flagsRequests++
+                const value = evaluatedAt()
+                callback?.({
+                    statusCode: 200,
+                    json: { featureFlags: { 'the-flag': true }, ...(isNumber(value) ? { evaluatedAt: value } : {}) },
+                })
+            }
+        }) as PostHog['_send_request']
+        posthog.featureFlags.reloadFeatureFlags()
+        await vi.advanceTimersByTimeAsync(50)
+        return { posthog, flagsRequests: () => flagsRequests }
+    }
+
+    const countFlagsRequestsPerLoad = async (
+        evaluatedAt: () => number | undefined
+    ): Promise<{ firstLoad: number; laterLoad: number }> => {
+        const { posthog, flagsRequests } = await setUpFlagsEndpoint(evaluatedAt, true)
+        await vi.advanceTimersByTimeAsync(450)
+        const firstLoad = flagsRequests()
+        vi.setSystemTime(Date.now() + 5000)
+        posthog.featureFlags.reloadFeatureFlags()
+        await vi.advanceTimersByTimeAsync(500)
+        return { firstLoad, laterLoad: flagsRequests() - firstLoad }
+    }
+
+    it.each([
+        ['the response has no evaluatedAt', () => undefined],
+        ['evaluatedAt is older than the TTL', () => Date.now() - 10000],
+    ])('does not loop when %s', async (_name, evaluatedAt) => {
+        expect(await countFlagsRequestsPerLoad(evaluatedAt)).toEqual({ firstLoad: 1, laterLoad: 1 })
+    })
+
+    it('loads once when evaluatedAt is fresh', async () => {
+        expect(await countFlagsRequestsPerLoad(() => Date.now())).toEqual({ firstLoad: 1, laterLoad: 1 })
+    })
+
+    it('a read outside a callback after a stale load refreshes once', async () => {
+        const { flagsRequests, posthog } = await setUpFlagsEndpoint(() => Date.now() - 10000, true)
+        await vi.advanceTimersByTimeAsync(450)
+        const afterLoad = flagsRequests()
+        for (let i = 0; i < 5; i++) {
+            posthog.getFeatureFlag('the-flag')
+            await vi.advanceTimersByTimeAsync(100)
+        }
+        expect(flagsRequests() - afterLoad).toBe(1)
+    })
+
+    it('does not warn about a reload inside an onFeatureFlags callback', async () => {
+        vi.spyOn(window.console, 'log').mockImplementation(() => {})
+        await setUpFlagsEndpoint(() => Date.now() - 10000, true, { debug: true })
+        await vi.advanceTimersByTimeAsync(450)
+        const warnings = vi.mocked(window.console.warn).mock.calls.map((args) => args.join(' '))
+        expect(warnings.some((message) => message.includes('inside an onFeatureFlags'))).toBe(false)
+    })
+
+    it('refreshes again from a read after a later load leaves the cache fresh', async () => {
+        let evaluatedAt: number | undefined = undefined
+        const { posthog, flagsRequests } = await setUpFlagsEndpoint(() => evaluatedAt)
+        posthog.getFeatureFlag('the-flag')
+        await vi.advanceTimersByTimeAsync(50)
+        expect(flagsRequests()).toBe(2)
+
+        evaluatedAt = Date.now()
+        posthog.featureFlags.reloadFeatureFlags()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+        expect(flagsRequests()).toBe(3)
+
+        vi.setSystemTime(Date.now() + 5000)
+        evaluatedAt = Date.now()
+        expect(posthog.getFeatureFlag('the-flag')).toBeUndefined()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(flagsRequests()).toBe(4)
+        expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+    })
+})
+
+describe('stale refresh re-arm after a freshness transition outside a load', () => {
+    beforeEach(() => {
+        vi.spyOn(window.console, 'warn').mockImplementation(() => {})
+    })
+
+    type FlagsEndpoint = { flagsRequests: () => number; setEvaluatedAt: (value: number) => void }
+
+    const answerFlags = (posthog: PostHog, initialEvaluatedAt: number): FlagsEndpoint => {
+        let evaluatedAt = initialEvaluatedAt
+        let flagsRequests = 0
+        posthog._send_request = vi.fn(({ url, callback }) => {
+            if (String(url).includes('/flags')) {
+                flagsRequests++
+                callback?.({ statusCode: 200, json: { featureFlags: { 'the-flag': true }, evaluatedAt } })
+            }
+        }) as PostHog['_send_request']
+        return {
+            flagsRequests: () => flagsRequests,
+            setEvaluatedAt: (value) => {
+                evaluatedAt = value
+            },
+        }
+    }
+
+    const staleTtlConfig = { feature_flag_cache_ttl_ms: 1000, remote_config_refresh_interval_ms: 0 }
+
+    const loadStaleFlagsAndRefreshOnce = async (posthog: PostHog, endpoint: FlagsEndpoint): Promise<void> => {
+        posthog.featureFlags.reloadFeatureFlags()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(posthog.getFeatureFlag('the-flag')).toBeUndefined()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(endpoint.flagsRequests()).toBe(2)
+    }
+
+    const expectOneRefreshAfterExpiry = async (
+        posthog: PostHog,
+        endpoint: FlagsEndpoint,
+        advanceMs: number
+    ): Promise<void> => {
+        vi.setSystemTime(Date.now() + advanceMs)
+        endpoint.setEvaluatedAt(Date.now())
+        expect(posthog.getFeatureFlag('the-flag')).toBeUndefined()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(endpoint.flagsRequests()).toBe(3)
+        expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+    }
+
+    const setUpTwoTabs = async () => {
+        const persistenceName = uuidv7()
+        const config = { ...staleTtlConfig, persistence: 'localStorage' as const, persistence_name: persistenceName }
+        const tabA = await createPosthogInstance(uuidv7(), config)
+        const tabB = await createPosthogInstance(uuidv7(), config)
+        const endpointA = answerFlags(tabA, Date.now() - 10000)
+        answerFlags(tabB, Date.now())
+        const adoptSnapshotFromTabB = async (): Promise<void> => {
+            tabB.featureFlags.reloadFeatureFlags()
+            await vi.advanceTimersByTimeAsync(50)
+            window.dispatchEvent(
+                new StorageEvent('storage', { key: 'ph_' + persistenceName, storageArea: window.localStorage })
+            )
+        }
+        return { tabA, endpointA, adoptSnapshotFromTabB }
+    }
+
+    it('re-arms after adopting a fresh cross-tab snapshot', async () => {
+        const { tabA, endpointA, adoptSnapshotFromTabB } = await setUpTwoTabs()
+        await loadStaleFlagsAndRefreshOnce(tabA, endpointA)
+
+        await adoptSnapshotFromTabB()
+        expect(tabA.getFeatureFlag('the-flag')).toBe(true)
+
+        await expectOneRefreshAfterExpiry(tabA, endpointA, 5000)
+    })
+
+    it('re-arms after adopting a fresh cross-tab snapshot without a read while fresh', async () => {
+        const { tabA, endpointA, adoptSnapshotFromTabB } = await setUpTwoTabs()
+        await loadStaleFlagsAndRefreshOnce(tabA, endpointA)
+
+        await adoptSnapshotFromTabB()
+
+        await expectOneRefreshAfterExpiry(tabA, endpointA, 5000)
+    })
+
+    it('re-arms after set_config raises the TTL and the cache becomes fresh', async () => {
+        const posthog = await createPosthogInstance(uuidv7(), staleTtlConfig)
+        const endpoint = answerFlags(posthog, Date.now() - 10000)
+        await loadStaleFlagsAndRefreshOnce(posthog, endpoint)
+
+        posthog.set_config({ feature_flag_cache_ttl_ms: 20000 })
+        expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+
+        await expectOneRefreshAfterExpiry(posthog, endpoint, 15000)
+    })
+
+    it('re-arms after set_config raises the TTL without a read while fresh', async () => {
+        const posthog = await createPosthogInstance(uuidv7(), staleTtlConfig)
+        const endpoint = answerFlags(posthog, Date.now() - 10000)
+        await loadStaleFlagsAndRefreshOnce(posthog, endpoint)
+
+        posthog.set_config({ feature_flag_cache_ttl_ms: 20000 })
+
+        await expectOneRefreshAfterExpiry(posthog, endpoint, 15000)
+    })
+
+    it('re-arms after a backward clock correction makes the cache fresh', async () => {
+        const posthog = await createPosthogInstance(uuidv7(), staleTtlConfig)
+        const base = Date.now()
+        const endpoint = answerFlags(posthog, base)
+        vi.setSystemTime(base + 10000)
+        await loadStaleFlagsAndRefreshOnce(posthog, endpoint)
+
+        vi.setSystemTime(base + 200)
+        expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+
+        await expectOneRefreshAfterExpiry(posthog, endpoint, 4800)
+    })
+
+    it('re-arms after reset even when the reload after the reset fails', async () => {
+        const posthog = await createPosthogInstance(uuidv7(), staleTtlConfig)
+        const endpoint = answerFlags(posthog, Date.now() - 10000)
+        await loadStaleFlagsAndRefreshOnce(posthog, endpoint)
+
+        const answerStaleFlags = posthog._send_request
+        posthog._send_request = vi.fn(({ url, callback }) => {
+            if (String(url).includes('/flags')) {
+                posthog._send_request = answerStaleFlags
+                callback?.({ statusCode: 500, json: {} })
+            }
+        }) as PostHog['_send_request']
+        posthog.reset()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(posthog._send_request).toBe(answerStaleFlags)
+
+        endpoint.setEvaluatedAt(Date.now())
+        expect(posthog.getFeatureFlag('the-flag')).toBeUndefined()
+        await vi.advanceTimersByTimeAsync(50)
+        expect(endpoint.flagsRequests()).toBe(3)
+        expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+    })
+})
+
 describe('minimal $feature_flag_called events', () => {
     beforeEach(() => {
         // Events are dropped via before_send (expected warn) and bootstrap flags go through
