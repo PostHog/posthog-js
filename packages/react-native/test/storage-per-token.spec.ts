@@ -348,6 +348,25 @@ describe('4.x entry ownership across clients', () => {
     ).toHaveLength(1)
   })
 
+  it("keeps the 4.x entry from another token when writing the first token's mark fails", async () => {
+    entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user', queue: ['old-event'] })
+    const markFails: PostHogCustomStorage = {
+      getItem: async (key) => entries[key] ?? null,
+      setItem: async (key, value) => {
+        if (key === LEGACY_EVENTS) {
+          throw new Error('write failed')
+        }
+        entries[key] = value
+      },
+    }
+
+    const a = storageModule.createEventsStorage(markFails, 'phc_a')
+    const b = storageModule.createEventsStorage(markFails, 'phc_b')
+    await Promise.all([a.preloadPromise, b.preloadPromise])
+
+    expect([a.getItem('queue'), b.getItem('queue')].filter(Boolean)).toEqual([['old-event']])
+  })
+
   it('gives the 4.x entry to one token when the storage reads synchronously and writes asynchronously', async () => {
     entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user', queue: ['old-event'] })
     const mixed: PostHogCustomStorage = {

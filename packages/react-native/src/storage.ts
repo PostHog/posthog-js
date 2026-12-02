@@ -39,8 +39,11 @@ const storageNameFor = (prefix: string, projectToken: string): string => {
  */
 const LEGACY_TAKEN_BY_FIELD = 'taken_by'
 
-// Async takeovers run one at a time in the runtime, so a client that loads while another copies the 4.x entry finds
-// it marked, or finds its own token's copy.
+/** The token that took each 4.x entry in this runtime when writing its `taken_by` mark failed. */
+const unmarkedTakeovers = new Map<string, string>()
+
+// Takeovers run one at a time in the runtime, so a client that loads while another copies the 4.x entry finds it
+// marked, or finds its own token's copy.
 let legacyTakeovers: Promise<unknown> = Promise.resolve()
 const oneTakeoverAtATime = <T>(run: () => Promise<T>): Promise<T> => {
   const next = legacyTakeovers.then(run)
@@ -165,7 +168,7 @@ export class PostHogRNStorage {
     } catch {
       // A 4.x entry that isn't JSON would be reset on load, so there's nothing to keep.
     }
-    const takenBy = parsed?.[LEGACY_TAKEN_BY_FIELD]
+    const takenBy = parsed?.[LEGACY_TAKEN_BY_FIELD] ?? unmarkedTakeovers.get(name)
     if (typeof takenBy === 'string' && takenBy !== projectToken) {
       return own
     }
@@ -177,15 +180,18 @@ export class PostHogRNStorage {
       takenBy === projectToken
         ? true
         : this._write(name, JSON.stringify({ ...parsed, [LEGACY_TAKEN_BY_FIELD]: projectToken }), 'mark')
-    return thenMaybe(marked, () =>
-      thenMaybe(this._write(this._storageKey, legacyContent, 'copy'), (copied) => {
+    return thenMaybe(marked, (markLanded) => {
+      if (!markLanded) {
+        unmarkedTakeovers.set(name, projectToken)
+      }
+      return thenMaybe(this._write(this._storageKey, legacyContent, 'copy'), (copied) => {
         // A failed copy keeps the 4.x entry, marked for this token, for its next launch.
         if (copied) {
           this._removeLegacy(name)
         }
         return legacyContent
       })
-    )
+    })
   }
 
   /**
