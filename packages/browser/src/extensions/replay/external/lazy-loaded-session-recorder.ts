@@ -129,6 +129,20 @@ const ONE_MINUTE = 1000 * 60
 const FIVE_MINUTES = ONE_MINUTE * 5
 const ONE_HOUR = ONE_MINUTE * 60
 const RRWEB_FIRST_SNAPSHOT_GRACE_MS = TWO_SECONDS
+
+function hasDomContentLoaded(): boolean {
+    if (document?.readyState === 'complete') {
+        return true
+    }
+    try {
+        const navigation = window?.performance?.getEntriesByType?.('navigation')[0] as
+            | PerformanceNavigationTiming
+            | undefined
+        return (navigation?.domContentLoadedEventEnd ?? 0) > 0
+    } catch {
+        return false
+    }
+}
 const MIN_TRIGGER_PENDING_BUFFER_INTERVAL_MILLIS = 1000
 const MAX_TRIGGER_PENDING_BUFFER_INTERVAL_MILLIS = ONE_HOUR
 
@@ -419,6 +433,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _lastRrwebRestartAt: number | undefined = undefined
     private _rrwebRestarts = 0
     private _rrwebRestartCheckPending = false
+    // readyState turns interactive before DOMContentLoaded fires, so it can't tell whether the page's own
+    // DOMContentLoaded listeners (e.g. ones adding masking classes) have run yet
+    private _domContentLoaded = false
     // the heal restart keeps the remote config trusted, so the replacement keeps the project's masking
     private _isRestartingRrweb = false
     // the cost object most recently read from rrweb; each snapshot produces a fresh
@@ -535,6 +552,18 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
 
         this._flushedSizeTracker = new FlushedSizeTracker(this._instance)
+
+        this._domContentLoaded = hasDomContentLoaded()
+        if (!this._domContentLoaded) {
+            const onLoaded = () => {
+                // deferred past rrweb's own deferred init, so a restart check can't run in between
+                setTimeout(() => {
+                    this._domContentLoaded = true
+                }, 0)
+            }
+            addEventListener(document, 'DOMContentLoaded', onLoaded)
+            addEventListener(window, 'load', onLoaded)
+        }
     }
 
     setDocumentWasEverVisible(documentWasEverVisible: boolean): void {
@@ -911,7 +940,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             this._stopRrweb !== stopRrweb ||
             this._rrwebStartInProgress ||
             this._rrwebAttached ||
-            !['interactive', 'complete'].includes(document?.readyState ?? '') ||
+            !this._domContentLoaded ||
             (!isUndefined(this._lastRrwebRestartAt) && now - this._lastRrwebRestartAt < FIVE_MINUTES)
         ) {
             return

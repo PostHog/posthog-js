@@ -478,5 +478,44 @@ describe('replay recorder with the real rrweb recorder', () => {
                 recorderStarts: 1,
             })
         })
+
+        it('does not restart rrweb while slow deferred scripts hold DOMContentLoaded back', async () => {
+            Object.defineProperty(document, 'readyState', { value: 'loading', configurable: true })
+            const h = await createHarness()
+            const maskOnReady = () => document.getElementById('t')!.classList.add('ph-mask')
+            // oxlint-disable-next-line posthog-js/no-add-event-listener
+            document.addEventListener('DOMContentLoaded', maskOnReady)
+
+            try {
+                Object.defineProperty(document, 'readyState', { value: 'interactive', configurable: true })
+                expect(h.lazy().tryAddCustomEvent('before-init', {})).toBe(false)
+                // deferred scripts keep DOMContentLoaded from firing for longer than any fixed grace period
+                vi.advanceTimersByTime(MINUTE)
+                document.dispatchEvent(new Event('DOMContentLoaded'))
+                vi.advanceTimersByTime(MINUTE)
+                await h.click()
+                vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+                await h.settle()
+            } finally {
+                document.removeEventListener('DOMContentLoaded', maskOnReady)
+            }
+
+            const fullSnapshots = h
+                .shipped(h.lazy()._sessionId as string, 0)
+                .filter((e) => e.type === EventType.FullSnapshot)
+            expect({
+                isRecording: h.isRecording(),
+                fullSnapshots: fullSnapshots.length,
+                unmaskedText: JSON.stringify(fullSnapshots).includes('"textContent":"0"'),
+                restarts: h.lazy().sdkDebugProperties.$sdk_debug_replay_rrweb_restarts,
+                recorderStarts: h.recorders.starts,
+            }).toEqual({
+                isRecording: true,
+                fullSnapshots: 1,
+                unmaskedText: false,
+                restarts: undefined,
+                recorderStarts: 1,
+            })
+        })
     })
 })
