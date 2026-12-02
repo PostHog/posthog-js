@@ -1228,6 +1228,24 @@ describe('replay linked flag flag-called events', () => {
         expect(flagCalledEvents(capture)).toHaveLength(1)
     })
 
+    it('a throw while reporting does not stop later flags callbacks', async () => {
+        const { posthog, capture } = await setUp()
+        posthog.featureFlags.receivedFeatureFlags({ featureFlags: { 'the-flag': true } } as any)
+        linkTo(posthog, 'the-flag')
+        const later = vi.fn()
+        posthog.onFeatureFlags(later)
+        later.mockClear()
+        capture.mockImplementation(() => {
+            throw new Error('capture failed')
+        })
+
+        expect(() =>
+            posthog.featureFlags.receivedFeatureFlags({ featureFlags: { 'the-flag': 'v2' } } as any)
+        ).not.toThrow()
+        expect(flagCalledEvents(capture)).toHaveLength(2)
+        expect(later).toHaveBeenCalledTimes(1)
+    })
+
     it('sends one flag-called event and one experiment exposure for an experiment split', async () => {
         const { posthog, capture } = await setUp()
         const body = {
