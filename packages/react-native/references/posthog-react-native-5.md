@@ -3489,7 +3489,7 @@ Common types shared across PostHog SDKs
 | Property | Type |
 | ------ | ------ |
 | <a id="id-3"></a> `id` | `number` |
-| <a id="name-3"></a> `name?` | `string` |
+| <a id="name-4"></a> `name?` | `string` |
 | <a id="steps"></a> `steps?` | `ActionStepType`[] |
 
 ### `SurveyAppearance`
