@@ -39,7 +39,14 @@ import { addInstructionsToOutputSchemas, mirrorInstructionsIntoStructuredContent
 import { captureEvent } from './capture'
 import { MCPAnalyticsEventType } from './event-types'
 import { captureException, clientErrorType, httpStatus } from './exceptions'
-import { readInputRequestMethods } from './input-required'
+import {
+  INPUT_REQUIRED_ERROR_TYPE,
+  inputRequestMethods,
+  isInputRequiredResult,
+  LEGACY_INPUT_REQUIRED_MESSAGE,
+  readInputRequests,
+  readInputResponses,
+} from './input-required'
 import { resolveToolCallIntent, setEventIntent, setExplicitContextIntent } from './intent'
 import { getServerTrackingData, handleIdentify, setServerTrackingData, withIdentity } from './internal'
 import type { LoggerFn } from './logger'
@@ -52,6 +59,7 @@ import {
   deriveSessionIdFromMCPSession,
   getSessionInfo,
   instanceSessionSource,
+  isLegacyRevision,
   isModernEraRequest,
   newSessionId,
   resolveSession,
@@ -185,6 +193,8 @@ interface TraceToolCallParams {
    * read it here to capture the real stack rather than the result envelope.
    */
   takeCapturedError?: () => unknown
+  /** Whether the tool's last run returned an `input_required` round, for adapters that see each run. */
+  lastRunAskedForInput?: () => boolean
   /**
    * The SDK knows the server has no tool by this name, so a rejected call is
    * recorded as `$mcp_unknown_tool`, not as a tool call.
@@ -223,6 +233,7 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
     extraEventProperties,
     omitCapturedParameters,
     takeCapturedError,
+    lastRunAskedForInput,
     isUnknownTool,
   } = params
   const resolvedEventType = eventType ?? MCPAnalyticsEventType.mcpToolsCall
@@ -300,24 +311,24 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
     if (isUnknownTool) {
       publishUnknownToolEvent(server, preparedEvent, hostProperties, data.logger)
     } else {
+      setUnfinishedRoundErrorType(preparedEvent, lastRunAskedForInput, extra)
       publishFailedToolEvent(server, preparedEvent, error, startTime, data.logger)
     }
     throw error
   }
 
-  const inputRequestMethods = readInputRequestMethods(result)
-  if (inputRequestMethods !== undefined) {
+  if (isInputRequiredResult(result)) {
     // A round has no content to carry a minted handle, so that handle groups nothing.
     if (conversation.minted) {
       dropUndeliveredHandle(preparedEvent)
     }
     settleCustomEvents(server, pendingCustomEvents, preparedEvent, data.logger)
-    publishInputRequiredEvent(server, preparedEvent, {
-      methods: inputRequestMethods,
-      startTime,
-      properties: hostProperties,
-      logger: data.logger,
-    })
+    if (preparedEvent && isLegacyCall(preparedEvent)) {
+      preparedEvent.event.errorType = INPUT_REQUIRED_ERROR_TYPE
+      publishFailedToolEvent(server, preparedEvent, LEGACY_INPUT_REQUIRED_MESSAGE, startTime, data.logger)
+    } else {
+      publishInputRequiredEvent(server, preparedEvent, result, startTime, hostProperties, data.logger)
+    }
     return result
   }
 
@@ -333,9 +344,34 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
     if (preparedEvent && resolvedEventType === MCPAnalyticsEventType.mcpToolsCall) {
       applyResultProperties(preparedEvent.event, data, result, request)
     }
+    setUnfinishedRoundErrorType(preparedEvent, lastRunAskedForInput, extra)
     publishSuccessfulToolEvent(server, preparedEvent, finalResult, durationMs, data.logger, takeCapturedError, result)
   }
   return finalResult
+}
+
+function isLegacyCall({ event, requestAttribution }: PreparedToolEvent): boolean {
+  return isLegacyRevision(event.protocolVersion ?? requestAttribution.protocolVersion)
+}
+
+/**
+ * A legacy client cannot receive a round, so the MCP SDK collects the answers and
+ * runs the tool again itself. When it gives up instead, the call fails without an
+ * outcome of the tool's own. A call the client cancelled failed for that reason.
+ */
+function setUnfinishedRoundErrorType(
+  preparedEvent: PreparedToolEvent | null,
+  lastRunAskedForInput: TraceToolCallParams['lastRunAskedForInput'],
+  extra: CompatibleRequestHandlerExtra | undefined
+): void {
+  if (preparedEvent && isLegacyCall(preparedEvent) && lastRunAskedForInput?.() && !isAborted(extra)) {
+    preparedEvent.event.errorType = INPUT_REQUIRED_ERROR_TYPE
+  }
+}
+
+function isAborted(extra: CompatibleRequestHandlerExtra | undefined): boolean {
+  const signal = (extra?.mcpReq?.signal ?? extra?.signal) as { aborted?: unknown } | undefined
+  return signal?.aborted === true
 }
 
 /** Merges the host's `resultProperties` for the result the client gets into the event's properties. */
@@ -562,6 +598,7 @@ async function prepareToolCallEvent(
       conversationId: conversation.conversationId,
       resourceName: toolName || 'Unknown Tool Name',
       parameters: buildCapturedMcpParameters(omitClientConversation(downstreamRequest, client.conversation)),
+      inputResponses: readInputResponses(request, extra),
       eventType,
       timestamp: startTime,
       toolCategory: toolName ? data.toolCategories.get(toolName) : undefined,
@@ -676,7 +713,7 @@ function publishSuccessfulToolEvent(
       const resultError = resultBeforeInstructions ?? result
       event.error = captureException(capturedError ?? resultError, resultError)
       event.errorStatus = httpStatus(capturedError)
-      event.errorType = clientErrorType(capturedError ?? resultError)
+      event.errorType ??= clientErrorType(capturedError ?? resultError)
     } else {
       event.isError = false
     }
@@ -702,7 +739,7 @@ function publishFailedToolEvent(
     event.isError = true
     event.error = captureException(error)
     event.errorStatus = httpStatus(error)
-    event.errorType = clientErrorType(error)
+    event.errorType ??= clientErrorType(error)
     event.duration = Date.now() - startTime.getTime()
     captureEvent(server, event, logger, requestAttribution)
   } catch (publishError) {
@@ -749,28 +786,25 @@ function publishUnknownToolEvent(
   }
 }
 
-interface InputRequiredRound {
-  methods: string[]
-  startTime: Date
-  properties: McpEvent['properties']
-  logger: LoggerFn
-}
-
 /**
  * The tool asked the client for more input, so the call has not ended. The
- * retry that ends it is the tool call; the round records its duration and the
- * methods it asked for, never the requests themselves.
+ * retry that ends it is the tool call; the round records what it asks for and,
+ * on a retry that asks again, what the user chose the round before.
  */
 function publishInputRequiredEvent(
   server: MCPServerLike,
   preparedEvent: PreparedToolEvent | null,
-  round: InputRequiredRound
+  round: unknown,
+  startTime: Date,
+  properties: McpEvent['properties'],
+  logger: LoggerFn
 ): void {
   if (!preparedEvent) {
     return
   }
   const { event, requestAttribution } = preparedEvent
   try {
+    const inputRequests = readInputRequests(round) ?? {}
     captureEvent(
       server,
       {
@@ -785,15 +819,19 @@ function publishInputRequiredEvent(
         protocolVersion: event.protocolVersion,
         clientUserAgent: event.clientUserAgent,
         vendorClient: event.vendorClient,
-        duration: Date.now() - round.startTime.getTime(),
-        inputRequestMethods: round.methods,
-        properties: round.properties,
+        duration: Date.now() - startTime.getTime(),
+        inputRequestMethods: inputRequestMethods(inputRequests),
+        inputRequests,
+        inputResponses: event.inputResponses,
+        parameters: event.parameters,
+        properties,
+        eventOptions: event.eventOptions,
       },
-      round.logger,
+      logger,
       requestAttribution
     )
   } catch (publishError) {
-    round.logger(`Warning: PostHog MCP analytics failed to publish input required event - ${publishError}`)
+    logger(`Warning: PostHog MCP analytics failed to publish input required event - ${publishError}`)
   }
 }
 

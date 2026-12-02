@@ -125,6 +125,11 @@ function addCommonEventProperties(event: Event, properties: Record<string, unkno
   const isInputRequired = event.eventType === MCPAnalyticsEventType.mcpInputRequired
   if (isInputRequired) {
     properties[PostHogMCPAnalyticsProperty.InputRequestMethods] = event.inputRequestMethods ?? []
+    properties[PostHogMCPAnalyticsProperty.InputRequests] = event.inputRequests ?? {}
+  }
+  // A retry answers the round before it, whether it ends the call or asks again.
+  if (event.inputResponses && (isInputRequired || event.eventType === MCPAnalyticsEventType.mcpToolsCall)) {
+    properties[PostHogMCPAnalyticsProperty.InputResponses] = event.inputResponses
   }
   if (event.resourceName) {
     // A round is not a tool call, so it names the tool without `$mcp_resource_name`.

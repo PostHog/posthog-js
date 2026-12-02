@@ -988,37 +988,186 @@ describe('PostHogMCP', () => {
   })
 
   describe('captureInputRequired', () => {
-    it('records the round prepareToolResult reports, not a tool call', async () => {
-      const call = posthog.prepareToolCall('delete_project', {}, { sessionId: 'transport-1' })
-      const round = {
-        resultType: 'input_required',
-        inputRequests: {
-          z_confirm: { method: 'elicitation/create', params: { message: 'Delete project secret-42?' } },
-          a_roots: { method: 'roots/list' },
-        },
-      }
-      expect(posthog.prepareToolResult({ content: [] }, call).inputRequestMethods).toBeUndefined()
-      const prepared = posthog.prepareToolResult(round, call)
-      expect(prepared.inputRequestMethods).toEqual(['roots/list', 'elicitation/create'])
+    const confirm = { method: 'elicitation/create', params: { mode: 'form', message: 'Delete project 42?' } }
+    const round = {
+      resultType: 'input_required',
+      inputRequests: { z_confirm: confirm, a_roots: { method: 'roots/list' } },
+      requestState: 'opaque-state',
+    }
 
+    it('records the round prepareToolResult reports, and the choice on the retry', async () => {
+      const call = posthog.prepareToolCall('delete_project', { project_id: 42 }, { sessionId: 'transport-1' })
+      expect(posthog.prepareToolResult({ content: [] }, call).inputRequests).toBeUndefined()
+      const asked = posthog.prepareToolResult(round, call)
       posthog.captureInputRequired({
         toolName: 'delete_project',
-        inputRequestMethods: prepared.inputRequestMethods,
+        inputRequests: asked.inputRequests,
+        parameters: { project_id: 42 },
         durationMs: 3,
-        sessionId: prepared.sessionId,
+        sessionId: asked.sessionId,
+      })
+      posthog.captureToolCall({
+        toolName: 'delete_project',
+        inputResponses: { z_confirm: { action: 'accept', content: { confirm: true } }, a_roots: { roots: [] } },
+        sessionId: asked.sessionId,
       })
       await tick()
 
-      expect(capture.getCaptures().map((c) => c.event)).toEqual([PostHogMCPAnalyticsEvent.InputRequired])
       const p = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties
       expect(p).toMatchObject({
         [PostHogMCPAnalyticsProperty.ToolName]: 'delete_project',
         [PostHogMCPAnalyticsProperty.InputRequestMethods]: ['roots/list', 'elicitation/create'],
+        [PostHogMCPAnalyticsProperty.InputRequests]: { a_roots: { method: 'roots/list' }, z_confirm: confirm },
+        [PostHogMCPAnalyticsProperty.Parameters]: { project_id: 42 },
         [PostHogMCPAnalyticsProperty.DurationMs]: 3,
         [PostHogMCPAnalyticsProperty.SessionId]: call.sessionId,
       })
       expect(p[PostHogMCPAnalyticsProperty.IsError]).toBeUndefined()
-      expect(JSON.stringify(p)).not.toContain('secret-42')
+      expect(p).not.toHaveProperty(PostHogMCPAnalyticsProperty.InputResponses)
+      const toolCall = onlyCapture(PostHogMCPAnalyticsEvent.ToolCall).properties
+      expect(toolCall[PostHogMCPAnalyticsProperty.InputResponses]).toEqual({
+        a_roots: {},
+        z_confirm: { action: 'accept' },
+      })
+      expect(JSON.stringify(capture.getCaptures())).not.toContain('opaque-state')
+    })
+
+    it('records the choice on a round that asks again, in the session of the client conversation', async () => {
+      const common = {
+        toolName: 'delete_project',
+        clientUserAgent: 'openai-mcp/1.0.0 (ChatGPT)',
+        requestMeta: { 'openai/session': 'conversation-1' },
+        inputResponses: { confirm: { action: 'accept' } },
+      }
+      posthog.captureInputRequired({ ...common, inputRequests: round.inputRequests })
+      posthog.captureToolCall(common)
+      await tick()
+
+      const p = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties
+      expect(p[PostHogMCPAnalyticsProperty.InputResponses]).toEqual({ confirm: { action: 'accept' } })
+      expect(p[PostHogMCPAnalyticsProperty.SessionSource]).toBe('client_metadata')
+      expect(p[PostHogMCPAnalyticsProperty.SessionId]).toBe(
+        onlyCapture(PostHogMCPAnalyticsEvent.ToolCall).properties[PostHogMCPAnalyticsProperty.SessionId]
+      )
+    })
+
+    it('returns a round to the client as the server built it', () => {
+      const tool = { name: 'deploy', inputSchema: { type: 'object', properties: {} } }
+      const call = posthog.prepareToolCall('deploy', {}, { originalTool: tool })
+      const withContent = { ...round, content: [] }
+
+      const prepared = posthog.prepareToolResult(withContent, call)
+
+      expect(call.conversationId).toBeDefined()
+      expect(prepared.result).toBe(withContent)
+      expect(prepared.conversationId).toBeUndefined()
+    })
+
+    it.each([
+      ['an email', 'Send it to ada@example.com?', ['ada@example.com']],
+      ['an email inside a URL', 'Confirm https://example.com/?to=ada@example.com&token=abc', ['ada', 'token=abc']],
+      ['a phone number and a card', 'Call +1 415 555 0132 about 4111 1111 1111 1111', ['555', '4111']],
+      ['a credential', 'Use https://svc:hunter2@internal.test/', ['hunter2']],
+    ])('masks %s in a message', async (_name, message, secrets) => {
+      posthog.captureInputRequired({
+        toolName: 'send_invoice',
+        inputRequests: { confirm: { method: 'elicitation/create', params: { mode: 'form', message } } },
+      })
+      await tick()
+
+      const p = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties
+      expect(JSON.stringify(p[PostHogMCPAnalyticsProperty.InputRequests])).toContain('redacted')
+      for (const secret of secrets) {
+        expect(JSON.stringify(p)).not.toContain(secret)
+      }
+    })
+
+    it('redacts credentials outside the message, and nothing else there', async () => {
+      posthog.captureInputRequired({
+        toolName: 'connect',
+        inputRequests: {
+          // A key names a request, so one that looks like a credential keeps its request.
+          password: {
+            method: 'elicitation/create',
+            params: { mode: 'url', url: 'https://svc:hunter2@internal.test/ask?token=abc' },
+          },
+          sample: { method: 'sampling/createMessage', params: { systemPrompt: 'Help ada@example.com', apiKey: 'k-1' } },
+        },
+        inputResponses: { password: { action: 'accept', content: { password: 's3cret' } } },
+      })
+      await tick()
+
+      const p = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties
+      const requests = p[PostHogMCPAnalyticsProperty.InputRequests] as Record<string, { method: string }>
+      expect(requests.password.method).toBe('elicitation/create')
+      expect(requests.sample).toEqual({
+        method: 'sampling/createMessage',
+        params: { systemPrompt: 'Help ada@example.com', apiKey: '[redacted]' },
+      })
+      expect(p[PostHogMCPAnalyticsProperty.InputResponses]).toEqual({ password: { action: 'accept' } })
+      for (const secret of ['hunter2', 'token=abc', 's3cret']) {
+        expect(JSON.stringify(p)).not.toContain(secret)
+      }
+    })
+
+    it('redacts a method whole, then cuts it to 256 characters', async () => {
+      posthog.captureInputRequired({
+        toolName: 'connect',
+        inputRequests: {
+          // Cut first, this has no `@` left to mark the password in front of it.
+          a: { method: `https://hunter2${'p'.repeat(2000)}@internal.test` },
+          b: { method: 'sampling/createMessage' },
+          c: { method: 'x/'.repeat(500) },
+        },
+      })
+      await tick()
+
+      const p = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties
+      const methods = p[PostHogMCPAnalyticsProperty.InputRequestMethods] as string[]
+      expect(JSON.stringify(p)).not.toContain('hunter2')
+      expect(methods[1]).toBe('sampling/createMessage')
+      expect(methods[2]).toHaveLength(256)
+    })
+
+    it('keeps the choices of an event shrunk to fit the size limit', async () => {
+      const structuredContent = Object.fromEntries(
+        Array.from({ length: 90 }, (_, index) => [`k${index}`, `${index} `.repeat(2000)])
+      )
+      posthog.captureToolCall({
+        toolName: 'deploy',
+        response: { structuredContent },
+        inputResponses: { confirm: { action: 'accept' } },
+      })
+      await tick()
+
+      const p = onlyCapture(PostHogMCPAnalyticsEvent.ToolCall).properties
+      expect(p[PostHogMCPAnalyticsProperty.Response]).toEqual({ structuredContent: '[Object]' })
+      expect(p[PostHogMCPAnalyticsProperty.InputResponses]).toEqual({ confirm: { action: 'accept' } })
+    })
+
+    it.each([
+      ['nothing', undefined],
+      ['null', null],
+      ['a string', 'elicitation/create'],
+      ['an array', [{ method: 'elicitation/create' }]],
+    ])('takes %s as inputRequests without throwing', async (_name, inputRequests) => {
+      posthog.captureInputRequired({
+        toolName: 'deploy',
+        inputRequests: inputRequests as never,
+        inputResponses: 'accept' as never,
+      })
+      posthog.captureToolCall({ toolName: 'deploy', inputResponses: inputRequests as never })
+      await tick()
+
+      const p = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties
+      expect(p).toMatchObject({
+        [PostHogMCPAnalyticsProperty.InputRequestMethods]: [],
+        [PostHogMCPAnalyticsProperty.InputRequests]: {},
+      })
+      expect(p).not.toHaveProperty(PostHogMCPAnalyticsProperty.InputResponses)
+      expect(onlyCapture(PostHogMCPAnalyticsEvent.ToolCall).properties).not.toHaveProperty(
+        PostHogMCPAnalyticsProperty.InputResponses
+      )
     })
   })
 
@@ -1134,6 +1283,12 @@ describe('PostHogMCP', () => {
         capture: (client: PostHogMCP, common: McpCaptureCommon) =>
           client.captureToolCall({ ...common, toolName: 'execute-sql', isError: true, error: new Error('boom') }),
         events: ['$mcp_tool_call', '$exception'],
+      },
+      {
+        method: 'captureInputRequired',
+        capture: (client: PostHogMCP, common: McpCaptureCommon) =>
+          client.captureInputRequired({ ...common, toolName: 'deploy' }),
+        events: ['$mcp_input_required'],
       },
       {
         method: 'captureInitialize',

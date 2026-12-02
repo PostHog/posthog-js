@@ -390,7 +390,8 @@ function setNestedValue(obj: unknown, path: string[], value: unknown): void {
   }
 }
 
-const REDUCIBLE_FIELDS = ['parameters', 'response', 'identifyActorData', 'error'] as const
+// Not `inputResponses`: it is two levels of short strings, and collapsing it loses the user's choices.
+const REDUCIBLE_FIELDS = ['parameters', 'response', 'identifyActorData', 'error', 'inputRequests'] as const
 
 /**
  * Ensures an event fits within MAX_EVENT_BYTES by progressively reducing
@@ -475,6 +476,9 @@ export function truncateEvent<T extends Event | McpEvent>(event: T): T {
   // Agent-supplied free text, same trust level as a header. Real model ids are
   // tens of characters; anything past the metadata cap is junk, not a model.
   result.llmModel = truncateString(result.llmModel, MAX_METADATA_LENGTH)
+  result.inputRequestMethods = result.inputRequestMethods?.map(
+    (method) => truncateString(method, MAX_METADATA_LENGTH) as string
+  )
 
   // Error field limits — operate on the core `$exception_list` shape
   if (result.error != null && typeof result.error === 'object') {
@@ -490,6 +494,12 @@ export function truncateEvent<T extends Event | McpEvent>(event: T): T {
   }
   if (result.response != null) {
     result.response = normalize(result.response)
+  }
+  if (result.inputRequests != null) {
+    result.inputRequests = normalize(result.inputRequests) as Event['inputRequests']
+  }
+  if (result.inputResponses != null) {
+    result.inputResponses = normalize(result.inputResponses) as Event['inputResponses']
   }
   if (result.identifyActorData != null) {
     result.identifyActorData = normalize(result.identifyActorData) as Event['identifyActorData']

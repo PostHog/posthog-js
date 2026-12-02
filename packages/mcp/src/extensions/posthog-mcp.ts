@@ -46,7 +46,12 @@ import { PostHogMCPAnalyticsProperty } from './constants'
 import { MCPAnalyticsEventType } from './event-types'
 import { captureException, httpStatus } from './exceptions'
 import { normalizeHeaderString } from './headers'
-import { boundInputRequestMethods, readInputRequestMethods } from './input-required'
+import {
+  inputRequestMethods,
+  normalizeInputRequests,
+  normalizeInputResponses,
+  readInputRequests,
+} from './input-required'
 import { applyMcpLibIdentity } from './lib-identity'
 import { log } from './logger'
 import {
@@ -251,6 +256,7 @@ export class PostHogMCP extends PostHog {
     event.resourceName = data.toolName
     event.toolDescription = data.toolDescription
     event.toolCategory = data.category
+    event.inputResponses = normalizeInputResponses(data.inputResponses)
     event.parameters = data.parameters
     event.response = data.response
     event.duration = data.durationMs
@@ -514,8 +520,8 @@ export class PostHogMCP extends PostHog {
    * Use the returned session and conversation values for capture. If a new
    * handle could not reach the client, the conversation value is omitted while
    * the derived session value is kept. When the result is an `input_required`
-   * round, `inputRequestMethods` is set: capture it with
-   * {@link captureInputRequired} rather than {@link captureToolCall}.
+   * round, `inputRequests` is set: capture it with {@link captureInputRequired}
+   * rather than {@link captureToolCall}.
    */
   prepareToolResult<TResult>(result: TResult, preparedCall: PreparedToolCall): PreparedToolResult<TResult> {
     const state = (preparedCall as PreparedToolCallWithConversationState)[PREPARED_CONVERSATION_STATE_KEY]
@@ -526,22 +532,24 @@ export class PostHogMCP extends PostHog {
       }
     }
     const { sessionId, sessionSource, conversationId } = preparedCall
-    const inputRequestMethods = readInputRequestMethods(result)
+    const inputRequests = readInputRequests(result)
     if (!conversationId) {
-      return { result, sessionId, sessionSource, conversationId, inputRequestMethods }
+      return { result, sessionId, sessionSource, conversationId, inputRequests }
     }
     if (!state) {
-      return { result, sessionId, sessionSource, conversationId: undefined, inputRequestMethods }
+      return { result, sessionId, sessionSource, conversationId: undefined, inputRequests }
     }
 
     let preparedResult: unknown = result
     let delivered = false
-    if (state.outputInstructions) {
+    // A round is not the tool's result, so it carries no handle.
+    const isRound = inputRequests !== undefined
+    if (state.outputInstructions && !isRound) {
       const mirrored = mirrorInstructionsIntoStructuredContent(preparedResult, conversationId)
       delivered = mirrored !== preparedResult
       preparedResult = mirrored
     }
-    if (state.minted && canInjectConversationIdPromptBack(preparedResult)) {
+    if (state.minted && !isRound && canInjectConversationIdPromptBack(preparedResult)) {
       preparedResult = injectConversationIdPromptBack(preparedResult, conversationId)
       delivered = true
     }
@@ -552,10 +560,10 @@ export class PostHogMCP extends PostHog {
         sessionId: state.withoutHandle?.sessionId,
         sessionSource: state.withoutHandle?.source,
         conversationId: undefined,
-        inputRequestMethods,
+        inputRequests,
       }
     }
-    return { result: preparedResult as TResult, sessionId, sessionSource, conversationId, inputRequestMethods }
+    return { result: preparedResult as TResult, sessionId, sessionSource, conversationId, inputRequests }
   }
 
   /**
@@ -650,13 +658,21 @@ export class PostHogMCP extends PostHog {
    * Capture an `input_required` round: the tool asked the client for more input
    * instead of returning its result. Emits `$mcp_input_required`. Use it instead
    * of {@link captureToolCall} when {@link prepareToolResult} returns
-   * `inputRequestMethods`; the retry that completes the call is the tool call.
+   * `inputRequests`; the retry that completes the call is the tool call.
    */
   captureInputRequired(data: InputRequiredCaptureData): void {
     const event = baseEvent(MCPAnalyticsEventType.mcpInputRequired, data)
+    applyClientConversation(
+      event,
+      recognizeClient({ userAgent: event.clientUserAgent, clientName: readMetaClientName(data.requestMeta) }),
+      data.requestMeta
+    )
     event.resourceName = data.toolName
+    event.parameters = data.parameters
     event.duration = data.durationMs
-    event.inputRequestMethods = boundInputRequestMethods(data.inputRequestMethods ?? [])
+    event.inputRequests = normalizeInputRequests(data.inputRequests)
+    event.inputRequestMethods = inputRequestMethods(event.inputRequests)
+    event.inputResponses = normalizeInputResponses(data.inputResponses)
     this.#emit(event)
   }
 

@@ -64,6 +64,8 @@ export const PostHogMCPAnalyticsProperty = {
   InputAliasesUsed: '$mcp_input_aliases_used',
   InputKeys: '$mcp_input_keys',
   InputRequestMethods: '$mcp_input_request_methods',
+  InputRequests: '$mcp_input_requests',
+  InputResponses: '$mcp_input_responses',
   Intent: '$mcp_intent',
   IntentSource: '$mcp_intent_source',
   ListedToolNames: '$mcp_listed_tool_names',

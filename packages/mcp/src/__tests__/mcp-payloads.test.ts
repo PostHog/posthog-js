@@ -46,6 +46,24 @@ describe('buildCapturedMcpParameters', () => {
     })
   })
 
+  it("leaves out a retry's answers and the server's requestState", () => {
+    const call = { name: 'send_invoice', arguments: { invoice_id: 42 } }
+    const inputResponses = { confirm: { action: 'accept', content: { name: 'Ada' } } }
+
+    expect(
+      buildCapturedMcpParameters({
+        method: 'tools/call',
+        params: { ...call, inputResponses, requestState: 'opaque-state' },
+      })
+    ).toEqual({ request: { method: 'tools/call', params: call } })
+    expect(
+      buildCapturedMcpParameters({
+        method: 'resources/read',
+        params: { uri: 'file:///x', requestState: 'opaque-state' },
+      })
+    ).toEqual({ request: { method: 'resources/read', params: { uri: 'file:///x' } } })
+  })
+
   it('redacts PostHog tokens from captured string values', () => {
     const parameters = buildCapturedMcpParameters({
       method: 'tools/call',

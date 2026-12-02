@@ -80,6 +80,8 @@ export function captureEvent(
     toolDescription: eventInput.toolDescription,
     listedToolNames: eventInput.listedToolNames,
     inputRequestMethods: eventInput.inputRequestMethods,
+    inputRequests: eventInput.inputRequests,
+    inputResponses: eventInput.inputResponses,
     parameters: eventInput.parameters,
     response: eventInput.response,
     userIntent: eventInput.userIntent,

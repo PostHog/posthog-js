@@ -41,7 +41,8 @@ export function sanitizeFreeTextValue(value: unknown): unknown {
 
 /**
  * The request as captured: its id, JSON-RPC version, method, and params, without
- * the injected `context` argument, which `$mcp_intent` carries. The entry and
+ * a retry's `inputResponses` and `requestState`, and without the injected
+ * `context` argument, which `$mcp_intent` carries. The entry and
  * nesting limits apply before sanitizing, so a call with a huge argument object
  * costs what a call at those limits costs.
  */
@@ -56,9 +57,12 @@ function pickCapturedFields(request: unknown): unknown {
   const fields = Object.fromEntries(
     CAPTURED_REQUEST_FIELDS.filter((key) => key in request).map((key) => [key, request[key]])
   )
-  const { params } = fields
-  if (isRecord(params) && isRecord(params.arguments)) {
-    fields.params = { ...params, arguments: argumentsWithoutContext(params.arguments) }
+  if (isRecord(fields.params)) {
+    // A retry's answers are captured only as `$mcp_input_responses`, and `requestState` is server state.
+    const { inputResponses: _inputResponses, requestState: _requestState, ...params } = fields.params
+    fields.params = isRecord(params.arguments)
+      ? { ...params, arguments: argumentsWithoutContext(params.arguments) }
+      : params
   }
   return fields
 }

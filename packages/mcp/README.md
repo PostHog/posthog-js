@@ -144,24 +144,49 @@ Protocol revision is a property of each **request**, not of the server: a v2 ser
 
 ### Tools that ask for more input
 
-A tool can return `inputRequired(...)` to ask the client for input, such as a confirmation, before
-it runs. On `2026-07-28` the client gets that round and retries the call with the answers. The
-retry is the tool call, so `instrument()` records the round as `$mcp_input_required` instead of
-`$mcp_tool_call`. The round event has `$mcp_tool_name`, `$mcp_duration_ms`, and
-`$mcp_input_request_methods`, the method of each request ordered by key. It never captures the
-requests, the answers, or `requestState`.
+A tool can return `inputRequired(...)` to ask the user for something, such as a confirmation, before
+it runs. On `2026-07-28` the client gets that round, asks the user, and retries the call with the
+answers. The round is not a tool call, so tool-call counts stay the same whether or not a tool asks.
 
-On `2025-11-25` the MCP SDK answers the round itself and runs the tool again in the same request,
-so the whole exchange is one `$mcp_tool_call`.
+| Event                 | Sent for                             | What it says about the round                                                                                                              |
+| --------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `$mcp_input_required` | Each round the client gets           | `$mcp_input_requests`, what the tool asks, and `$mcp_input_request_methods`, the method of each request, such as `["elicitation/create"]` |
+| `$mcp_tool_call`      | The retry that completes or fails it | `$mcp_input_responses`, what the user chose for each request, such as `{"confirm": {"action": "accept"}}`                                 |
 
-A custom dispatcher reads the methods from `prepareToolResult()`:
+A retry that asks again is another `$mcp_input_required`. It carries the new requests and the choices
+for the round before. Both events carry `$mcp_parameters`.
+
+What is kept out:
+
+- **The answers.** Only an elicitation's `action` (`accept`, `decline`, or `cancel`) is captured. What
+  the user typed, the client's roots, and sampled messages are never captured.
+- **`requestState`**, `_meta`, and `task`.
+- **Personal data in a question.** Emails, phone numbers, card numbers, IP addresses, and US SSNs are
+  removed from each request's `message`, because servers often write the user's details into it.
+- **Credentials** anywhere in a request, as in every captured value.
+
+On `2025-11-25` the MCP SDK asks the user itself and runs the tool again in the same request, so the
+whole exchange is one `$mcp_tool_call`. If the MCP SDK gives up, such as at its round cap, that call is
+a failure with `$mcp_error_type: "input_required"`. On a low-level `Server` of MCP SDK v2, which does
+not show the round to `instrument()`, the failure keeps the MCP SDK's own error type.
+
+In a custom dispatcher, `prepareToolResult()` returns `inputRequests` when the result is a round.
+Capture it with `captureInputRequired()`. Pass the request's `inputResponses` to either capture as
+you received them; the SDK keeps only the choices:
 
 ```ts
+const { name, arguments: rawArgs, inputResponses } = request.params
 const preparedCall = posthog.prepareToolCall(name, rawArgs, { originalTool })
 const prepared = posthog.prepareToolResult(await runTool(name, preparedCall.args), preparedCall)
-const capture = { toolName: name, durationMs, sessionId: prepared.sessionId, conversationId: prepared.conversationId }
-if (prepared.inputRequestMethods) {
-  posthog.captureInputRequired({ ...capture, inputRequestMethods: prepared.inputRequestMethods })
+const capture = {
+  toolName: name,
+  inputResponses,
+  durationMs,
+  sessionId: prepared.sessionId,
+  conversationId: prepared.conversationId,
+}
+if (prepared.inputRequests) {
+  posthog.captureInputRequired({ ...capture, inputRequests: prepared.inputRequests })
 } else {
   posthog.captureToolCall({ ...capture, intent: preparedCall.intent })
 }
@@ -316,8 +341,9 @@ Whatever the agent narrates, the SDK redacts structured personal identifiers —
 numbers, IPv4/IPv6 addresses, Luhn-valid card numbers, and US SSNs — from `$mcp_intent` before it is
 sent. This is always on and needs no configuration. It is best-effort for those well-defined shapes,
 not for free-form personal data such as names or postal addresses, which a regex cannot catch without
-over-redacting ordinary prose. It also applies only to `$mcp_intent`: structured tool `arguments` and
-results are left as-is, because the same shapes are often legitimate data there. If you need a stronger
+over-redacting ordinary prose. It applies to narrated text, such as `$mcp_intent` and the question in
+[a tool's request for input](#tools-that-ask-for-more-input): structured tool `arguments` and results
+are left as-is, because the same shapes are often legitimate data there. If you need a stronger
 guarantee, `context: false` and the `beforeSend` hook above remain the ways to drop the field entirely.
 
 ### Defaults and opt-outs

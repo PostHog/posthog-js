@@ -499,6 +499,10 @@ export interface Event {
   identifyActorGivenId?: string
   /** The method of each request of an `input_required` round → `$mcp_input_request_methods`. */
   inputRequestMethods?: string[]
+  /** What an `input_required` round asks for → `$mcp_input_requests`. */
+  inputRequests?: JsonRecord
+  /** The user's choice for each answer a retry carries → `$mcp_input_responses`. */
+  inputResponses?: JsonRecord
   ipAddress?: string
   isError?: boolean
   listedToolNames?: string[]
@@ -797,6 +801,12 @@ export interface ToolCallCaptureData extends McpCaptureCommon {
   /** Captured tool result → `$mcp_response` (sanitized + truncated). */
   response?: unknown
   /**
+   * On a retry that answers an `input_required` round, the request's
+   * `inputResponses`, as the client sent them → `$mcp_input_responses`. Only the
+   * user's choice (`accept`, `decline`, or `cancel`) is captured, never the answers.
+   */
+  inputResponses?: Readonly<Record<string, unknown>>
+  /**
    * The `tools/call` request's `_meta`. With the {@link McpCaptureCommon.clientUserAgent}
    * or `_meta` client name that recognizes the client, its conversation id (such
    * as ChatGPT's `openai/session`) sets `$session_id` in place of `sessionId`.
@@ -984,11 +994,11 @@ export interface PreparedToolResult<TResult = unknown> {
   /** The conversation handle to capture, if it reached the client. */
   conversationId?: string
   /**
-   * Set when the result is an `input_required` round: the method of each of its
-   * requests, to pass to {@link PostHogMCP.captureInputRequired}. `undefined`
-   * for every other result.
+   * Set when the result is an `input_required` round: what it asks for, to pass to
+   * {@link PostHogMCP.captureInputRequired}. Empty when the round has only
+   * `requestState`, and `undefined` for every other result.
    */
-  inputRequestMethods?: string[]
+  inputRequests?: JsonRecord
 }
 
 /** Payload for {@link PostHogMCP.captureMissingCapability}. Emits `$mcp_missing_capability`. */
@@ -1017,10 +1027,21 @@ export interface InputRequiredCaptureData extends McpCaptureCommon {
   /** The tool that asked for input → `$mcp_tool_name`. */
   toolName: string
   /**
-   * The method of each request in the round → `$mcp_input_request_methods`. Use
-   * {@link PreparedToolResult.inputRequestMethods}.
+   * The round's `inputRequests` → `$mcp_input_requests` and
+   * `$mcp_input_request_methods`: {@link PreparedToolResult.inputRequests}, or the
+   * result's own. Pass it whole; the SDK drops `_meta` and `task` and redacts the rest.
    */
-  inputRequestMethods?: readonly string[]
+  inputRequests?: Readonly<Record<string, unknown>>
+  /**
+   * The request's `inputResponses`, as the client sent them, when it was itself a
+   * retry that asks again → `$mcp_input_responses`. Only the user's choice
+   * (`accept`, `decline`, or `cancel`) is captured, never the answers.
+   */
+  inputResponses?: Readonly<Record<string, unknown>>
+  /** Captured call arguments → `$mcp_parameters` (sanitized + truncated). */
+  parameters?: unknown
+  /** The `tools/call` request's `_meta`, as in {@link ToolCallCaptureData.requestMeta}. */
+  requestMeta?: JsonRecord
   /** How long this round took, in milliseconds → `$mcp_duration_ms`. */
   durationMs?: number
 }
