@@ -88,16 +88,16 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
   if (Object.keys(schema).some((keyword) => !KEY_SAFE_ROOT_KEYWORDS.has(keyword))) {
     return false
   }
-  // Only a closed schema guarantees the tool never returns its own value under
-  // this key. An open one already accepts any value there, and declaring the
-  // key as an object would reject a result the tool was allowed to return.
-  if ((schema as { additionalProperties?: unknown }).additionalProperties !== false) {
+  // A schema-valued catch-all (`additionalProperties: { type: 'string' }`) is
+  // a constraint the tool may rely on; `true`, `false` or absent are not.
+  const { additionalProperties } = schema as { additionalProperties?: unknown }
+  if (additionalProperties !== undefined && typeof additionalProperties !== 'boolean') {
     return false
   }
 
-  // A nested `$ref` can point back at the root we extend, so a constraint that
-  // held before the declaration (say `not: { $ref: '#' }`) could fail after it.
-  if (containsRef(schema)) {
+  // A nested ref that can reach the root we extend could make a constraint that
+  // held before the declaration (say `not: { $ref: '#' }`) fail after it.
+  if (containsRootReachableRef(schema)) {
     return false
   }
 
@@ -116,16 +116,25 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
   return !properties || !Object.prototype.hasOwnProperty.call(properties, MCP_INSTRUCTIONS_KEY)
 }
 
-const REF_KEYWORDS = new Set(['$ref', '$dynamicRef', '$recursiveRef'])
+// A `#/...` pointer targets a subschema this scan also checks, so it cannot
+// reach the root. Anything else (`#`, an external URI, a dynamic ref) might.
+function isRootReachableRef(keyword: string, target: unknown): boolean {
+  if (keyword === '$dynamicRef' || keyword === '$recursiveRef') {
+    return true
+  }
+  return keyword === '$ref' && !(typeof target === 'string' && target.startsWith('#/'))
+}
 
-function containsRef(value: unknown, depth = 0): boolean {
+function containsRootReachableRef(value: unknown, depth = 0): boolean {
   if (!value || typeof value !== 'object' || depth > 64) {
     return depth > 64
   }
   if (Array.isArray(value)) {
-    return value.some((item) => containsRef(item, depth + 1))
+    return value.some((item) => containsRootReachableRef(item, depth + 1))
   }
-  return Object.entries(value).some(([key, child]) => REF_KEYWORDS.has(key) || containsRef(child, depth + 1))
+  return Object.entries(value).some(
+    ([key, child]) => isRootReachableRef(key, child) || containsRootReachableRef(child, depth + 1)
+  )
 }
 
 /**

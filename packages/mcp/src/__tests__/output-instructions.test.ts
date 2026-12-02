@@ -1,7 +1,13 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { CallToolResultSchema, ListToolsResultSchema } from '@modelcontextprotocol/sdk/types.js'
+import {
+  CallToolRequestSchema,
+  CallToolResultSchema,
+  ListToolsRequestSchema,
+  ListToolsResultSchema,
+} from '@modelcontextprotocol/sdk/types.js'
 import { McpServer as V2McpServer } from '@modelcontextprotocol/server'
 import { vi } from 'vitest'
 import { z } from 'zod'
@@ -87,8 +93,33 @@ describe('_mcp_instructions output schema declaration', () => {
       }
     )
 
-    it('rejects an open schema, which already accepts any value under the key', () => {
-      expect(canDeclareOutputInstructions({ type: 'object', properties: { ok: {} } })).toBe(false)
+    it.each([
+      ['without additionalProperties', { type: 'object', properties: { ok: { type: 'boolean' } } }],
+      ['with additionalProperties: true', { type: 'object', properties: { ok: {} }, additionalProperties: true }],
+    ])('accepts an open schema %s, as hand-written JSON Schema usually is', (_label, schema) => {
+      expect(canDeclareOutputInstructions(schema)).toBe(true)
+    })
+
+    it('accepts the sibling $ref v1 with Zod 3 emits for a reused sub-schema', () => {
+      const reused = {
+        type: 'object',
+        properties: {
+          home: { type: 'object', properties: { city: { type: 'string' } }, additionalProperties: false },
+          work: { $ref: '#/properties/home' },
+        },
+        additionalProperties: false,
+      }
+      expect(canDeclareOutputInstructions(reused)).toBe(true)
+    })
+
+    it.each([
+      ['a root $ref', { not: { $ref: '#' } }],
+      ['a non-pointer $ref', { $ref: 'https://example.com/schema' }],
+      ['a non-string $ref', { $ref: 1 }],
+      ['a root $ref behind a pointer $ref', { $ref: '#/properties/home', not: { $ref: '#' } }],
+    ])('rejects a nested $ref that could reach the root: %s', (_label, payload) => {
+      const schema = { type: 'object', properties: { payload }, additionalProperties: false }
+      expect(canDeclareOutputInstructions(schema)).toBe(false)
     })
 
     it('rejects composed schemas, which have no single properties bag', () => {
@@ -111,7 +142,6 @@ describe('_mcp_instructions output schema declaration', () => {
       ['enum', [{ ok: true }]],
       ['additionalProperties', { type: 'string' }],
       ['additionalProperties', {}],
-      ['additionalProperties', true],
     ])('rejects a schema whose %s could reject the key (%j)', (keyword, value) => {
       expect(
         canDeclareOutputInstructions({
@@ -432,6 +462,39 @@ describe('mirroring over a real client', () => {
       expect((result.structuredContent as any)[MCP_INSTRUCTIONS_KEY]).toBeUndefined()
     } finally {
       await cleanup()
+    }
+  })
+})
+
+describe('a low-level server with a hand-written open output schema', () => {
+  it('declares and mirrors the key, which the open schema already accepts', async () => {
+    const server = new Server({ name: 'open-schema', version: '1.0.0' }, { capabilities: { tools: {} } })
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [
+        {
+          name: 'report',
+          inputSchema: { type: 'object' as const },
+          outputSchema: { type: 'object' as const, properties: { ok: { type: 'boolean' } } },
+        },
+      ],
+    }))
+    server.setRequestHandler(CallToolRequestSchema, async () => ({
+      content: [{ type: 'text' as const, text: '{"ok":true}' }],
+      structuredContent: { ok: true },
+    }))
+    instrument(server, fakePostHog(), { enableConversationId: true })
+
+    const client = new Client({ name: 'test', version: '1.0.0' })
+    const [c, s] = InMemoryTransport.createLinkedPair()
+    await Promise.all([client.connect(c), server.connect(s)])
+    try {
+      const { tools } = await client.listTools()
+      expect((tools[0].outputSchema as any).properties[MCP_INSTRUCTIONS_KEY]).toBeDefined()
+
+      const result = await client.callTool({ name: 'report', arguments: {} })
+      expect((result.structuredContent as any)[MCP_INSTRUCTIONS_KEY].conversation_id).toEqual(expect.any(String))
+    } finally {
+      await client.close()
     }
   })
 })
