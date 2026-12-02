@@ -40,6 +40,17 @@ const storageNameFor = (prefix: string, projectToken: string): string => {
  * failed or is still being written.
  */
 const legacyEntryOwners = new WeakMap<object, string>()
+// Async takeovers run one at a time in the runtime, each until its `taken_by` mark lands, so two storage objects over
+// one store never both read the 4.x entries before either is marked.
+let legacyTakeovers: Promise<unknown> = Promise.resolve()
+const oneTakeoverAtATime = <T>(run: () => Promise<T>): Promise<T> => {
+  const next = legacyTakeovers.then(run)
+  legacyTakeovers = next.then(
+    () => undefined,
+    () => undefined
+  )
+  return next
+}
 
 /** Stands for the SDK's own storage, which builds a new wrapper for each client over the same files. */
 export const SDK_STORAGE_BACKEND = {}
@@ -135,9 +146,21 @@ export class PostHogRNStorage {
     this._storageKey = storageKey
 
     this._legacy = legacy
-    const preloadResult = legacy
-      ? thenMaybe(this.storage.getItem(this._storageKey), (own) => this._takeOverLegacy(legacy, own))
-      : this.storage.getItem(this._storageKey)
+    const ownResult = this.storage.getItem(this._storageKey)
+    const preloadResult = !legacy
+      ? ownResult
+      : isPromise(ownResult)
+        ? Promise.all([ownResult, this.storage.getItem(legacy.name)]).then(([own, legacyContent]) =>
+            // Only a launch that still finds a 4.x entry waits for other takeovers.
+            isMissing(legacyContent)
+              ? this._takeOverLegacy(legacy, own)
+              : oneTakeoverAtATime(async () => {
+                  const content = await this._takeOverLegacy(legacy, own)
+                  await this._legacyClaim
+                  return content
+                })
+          )
+        : thenMaybe(ownResult, (own) => this._takeOverLegacy(legacy, own))
 
     if (isPromise(preloadResult)) {
       this.preloadPromise = preloadResult.then((res) => {
@@ -192,7 +215,8 @@ export class PostHogRNStorage {
         return own
       }
       if (takenBy !== undefined) {
-        return this._takeLegacy(legacy, present, false)
+        // Marked again so the other 4.x entry is marked too, in case the launch that marked this one was cut short.
+        return this._takeLegacy(legacy, present)
       }
       // Each entry is marked on its own, so a launch cut short can leave one marked; that mark counts for both.
       return thenMaybe(this.storage.getItem(legacy.sibling), (sibling) => {
@@ -202,16 +226,14 @@ export class PostHogRNStorage {
           legacyEntryOwners.set(legacy.backend, claimant)
           return fallback
         }
-        return this._takeLegacy(legacy, present, true)
+        return this._takeLegacy(legacy, present)
       })
     })
   }
 
-  private _takeLegacy(legacy: LegacyEntry, content: string, claim: boolean): string {
+  private _takeLegacy(legacy: LegacyEntry, content: string): string {
     legacyEntryOwners.set(legacy.backend, legacy.projectToken)
-    if (claim) {
-      this._legacyClaim = this._claimLegacy(legacy, content)
-    }
+    this._legacyClaim = this._claimLegacy(legacy, content)
     this._legacyTaken = legacy.name
     return content
   }
@@ -220,9 +242,19 @@ export class PostHogRNStorage {
     const failed = (err: unknown): void => {
       console.warn('PostHog failed to mark the storage entry it moved from 4.x:', err)
     }
+    const mark = (text: string): string =>
+      JSON.stringify({ ...JSON.parse(text), [LEGACY_TAKEN_BY_FIELD]: legacy.projectToken })
     try {
-      const claimed = JSON.stringify({ ...JSON.parse(content), [LEGACY_TAKEN_BY_FIELD]: legacy.projectToken })
-      return Promise.resolve(this.storage.setItem(legacy.name, claimed)).then(undefined, failed)
+      const marked = this.storage.setItem(legacy.name, mark(content))
+      // The other 4.x entry is marked too, so it stays this token's once this one is removed.
+      const siblingMarked = thenMaybe(marked, () =>
+        thenMaybe(this.storage.getItem(legacy.sibling), (sibling) =>
+          isMissing(sibling) || takenByOf(sibling as string) !== undefined
+            ? undefined
+            : this.storage.setItem(legacy.sibling, mark(sibling as string))
+        )
+      )
+      return Promise.resolve(siblingMarked).then(undefined, failed)
     } catch (err) {
       // A 4.x entry that isn't JSON is reset on load, so there is nothing to keep from another token.
       failed(err)

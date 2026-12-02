@@ -358,6 +358,61 @@ describe('4.x entry ownership across clients', () => {
     expect(bLogs.getItem('logs_queue')).toBeUndefined()
   })
 
+  it('gives the 4.x state to one token when two storage objects over one store load at once', async () => {
+    entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user', queue: ['old-event'] })
+    entries[LEGACY_LOGS] = stored({ logs_queue: ['old-log'] })
+    const forA = storageOver(entries)
+    const forB = storageOver(entries)
+
+    const loaded = [
+      storageModule.createEventsStorage(forA, 'phc_a', true, forA),
+      storageModule.createEventsStorage(forB, 'phc_b', true, forB),
+      storageModule.createLogsStorage(forB, 'phc_b', true, forB),
+      storageModule.createLogsStorage(forA, 'phc_a', true, forA),
+    ]
+    await Promise.all(loaded.map((storage) => storage.preloadPromise))
+    await settled(...loaded)
+    const [aEvents, bEvents, bLogs, aLogs] = loaded
+
+    expect(aEvents.getItem('distinct_id')).toBe('old-user')
+    expect(aEvents.getItem('queue')).toEqual(['old-event'])
+    expect(aLogs.getItem('logs_queue')).toEqual(['old-log'])
+    expect(bEvents.getItem('distinct_id')).toBeUndefined()
+    expect(bEvents.getItem('queue')).toBeUndefined()
+    expect(bLogs.getItem('logs_queue')).toBeUndefined()
+    expect(entries[LEGACY_EVENTS]).toBeUndefined()
+    expect(entries[LEGACY_LOGS]).toBeUndefined()
+  })
+
+  it('marks the other 4.x entry with the token that takes the first one', async () => {
+    entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user' })
+    entries[LEGACY_LOGS] = stored({ logs_queue: ['old-log'] })
+    const storage = storageOver(entries)
+
+    const events = storageModule.createEventsStorage(storage, 'phc_a', true, storage)
+    await events.preloadPromise
+
+    expect(JSON.parse(entries[LEGACY_LOGS]).taken_by).toBe('phc_a')
+  })
+
+  it('loads a later client when an earlier takeover fails to read', async () => {
+    entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user' })
+    const failing: PostHogCustomStorage = {
+      getItem: async () => {
+        throw new Error('read failed')
+      },
+      setItem: async () => {},
+    }
+    const working = storageOver(entries)
+
+    const broken = storageModule.createEventsStorage(failing, 'phc_a', true, failing)
+    const loaded = storageModule.createEventsStorage(working, 'phc_b', true, working)
+    await Promise.allSettled([broken.preloadPromise])
+    await loaded.preloadPromise
+
+    expect(loaded.getItem('distinct_id')).toBe('old-user')
+  })
+
   it("gives each customStorage its own 4.x entry's state", async () => {
     const otherEntries: Record<string, string> = {}
     entries[LEGACY_EVENTS] = stored({ distinct_id: 'user-a', opted_out: true })
