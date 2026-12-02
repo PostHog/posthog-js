@@ -8,7 +8,6 @@ import com.facebook.react.bridge.ActivityEventListener
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
-import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.bridge.UiThreadUtil
@@ -21,6 +20,7 @@ import com.posthog.PostHogConfig
 import com.posthog.PostHogEvent
 import com.posthog.android.PostHogAndroid
 import com.posthog.android.PostHogAndroidConfig
+import com.posthog.android.replay.PostHogInternalReplayApi
 import com.posthog.android.replay.PostHogReplayIntegration
 import com.posthog.android.replay.PostHogScreenshotColorMode
 import com.posthog.android.replay.PostHogSessionReplayConfig
@@ -39,7 +39,7 @@ import java.util.concurrent.Executors
 
 class PosthogReactNativePluginModule(
   reactContext: ReactApplicationContext,
-) : ReactContextBaseJavaModule(reactContext),
+) : PosthogReactNativePluginSpec(reactContext),
   ActivityEventListener {
   override fun getName(): String = NAME
 
@@ -64,10 +64,10 @@ class PosthogReactNativePluginModule(
   }
 
   @ReactMethod
-  fun setup(
+  override fun setup(
     sessionId: String,
     sdkOptions: ReadableMap,
-    pluginConfig: ReadableMap,
+    pluginConfig: ReadableMap?,
     promise: Promise,
   ) {
     val sessionReplayConfig = getMap(pluginConfig, "sessionReplay")
@@ -108,7 +108,14 @@ class PosthogReactNativePluginModule(
           PostHogSessionManager.setSessionId(uuid)
 
           val context = this.reactApplicationContext
-          val projectToken = getString(sdkOptions, "projectToken", "").ifEmpty { getString(sdkOptions, "apiKey", "") }
+          val projectToken = getString(sdkOptions, "projectToken", "")
+          if (projectToken.isEmpty()) {
+            Log.e(
+              POSTHOG_TAG,
+              "setup() needs sdkOptions.projectToken, which posthog-react-native sends from 4.88.4. Native PostHog stays off.",
+            )
+            return@Runnable
+          }
           val host = getString(sdkOptions, "host", PostHogConfig.DEFAULT_HOST)
           val debugValue = getBoolean(sdkOptions, "debug", false)
           val distinctId = getString(sdkOptions, "distinctId", "")
@@ -230,7 +237,7 @@ class PosthogReactNativePluginModule(
   }
 
   @ReactMethod
-  fun startSession(
+  override fun startSession(
     sessionId: String,
     promise: Promise,
   ) {
@@ -246,7 +253,7 @@ class PosthogReactNativePluginModule(
   }
 
   @ReactMethod
-  fun isEnabled(promise: Promise) {
+  override fun isEnabled(promise: Promise) {
     try {
       promise.resolve(PostHog.isSessionReplayActive())
     } catch (e: Throwable) {
@@ -256,7 +263,7 @@ class PosthogReactNativePluginModule(
   }
 
   @ReactMethod
-  fun getSessionReplayDebugProperties(promise: Promise) {
+  override fun getSessionReplayDebugProperties(promise: Promise) {
     try {
       // Read the config the SDK runs, not the one this module built: the SDK ignores a second setup().
       val integration =
@@ -271,8 +278,28 @@ class PosthogReactNativePluginModule(
     }
   }
 
+  @OptIn(PostHogInternalReplayApi::class)
   @ReactMethod
-  fun endSession(promise: Promise) {
+  override fun setSessionReplayMinimumDuration(
+    options: ReadableMap,
+    promise: Promise,
+  ) {
+    try {
+      val integration =
+        PostHog.getConfig<PostHogAndroidConfig>()
+          ?.integrations
+          ?.filterIsInstance<PostHogReplayIntegration>()
+          ?.firstOrNull()
+      applySessionReplayMinimumDuration(minimumDurationFromOptions(options), integration?.let { it::setSessionReplayMinimumDuration })
+    } catch (e: Throwable) {
+      logError("setSessionReplayMinimumDuration", e)
+    } finally {
+      promise.resolve(null)
+    }
+  }
+
+  @ReactMethod
+  override fun endSession(promise: Promise) {
     try {
       PostHog.endSession()
     } catch (e: Throwable) {
@@ -283,7 +310,7 @@ class PosthogReactNativePluginModule(
   }
 
   @ReactMethod
-  fun identify(
+  override fun identify(
     distinctId: String,
     anonymousId: String,
     promise: Promise,
@@ -300,7 +327,7 @@ class PosthogReactNativePluginModule(
   // Calls the native SDK rather than writing preferences like identify() does: reset() is what
   // unregisters the logged-out user's push subscription and re-registers under the new identity.
   @ReactMethod
-  fun reset(
+  override fun reset(
     distinctId: String,
     anonymousId: String,
     promise: Promise,
@@ -324,7 +351,7 @@ class PosthogReactNativePluginModule(
   // the JS value at setup(), so a refreshed FCM token could otherwise auto-register after the
   // user opted out. optIn() also resumes deferred push work on the next flush.
   @ReactMethod
-  fun setOptOut(
+  override fun setOptOut(
     optOut: Boolean,
     promise: Promise,
   ) {
@@ -343,7 +370,7 @@ class PosthogReactNativePluginModule(
 
   /** Gzips [payload] as UTF-8 and resolves to base64, or to null when compression fails. */
   @ReactMethod
-  fun gzip(
+  override fun gzip(
     payload: String,
     promise: Promise,
   ) {
@@ -360,7 +387,7 @@ class PosthogReactNativePluginModule(
   }
 
   @ReactMethod
-  fun setAppLanguage(
+  override fun setAppLanguage(
     language: String?,
     promise: Promise,
   ) {
@@ -389,7 +416,7 @@ class PosthogReactNativePluginModule(
   }
 
   @ReactMethod
-  fun startRecording(
+  override fun startRecording(
     resumeCurrent: Boolean,
     promise: Promise,
   ) {
@@ -403,7 +430,7 @@ class PosthogReactNativePluginModule(
   }
 
   @ReactMethod
-  fun stopRecording(promise: Promise) {
+  override fun stopRecording(promise: Promise) {
     try {
       PostHog.stopSessionReplay()
     } catch (e: Throwable) {
@@ -414,7 +441,7 @@ class PosthogReactNativePluginModule(
   }
 
   @ReactMethod
-  fun addExceptionStep(
+  override fun addExceptionStep(
     message: String,
     properties: ReadableMap?,
     promise: Promise,
@@ -444,7 +471,7 @@ class PosthogReactNativePluginModule(
    * silently no-op: a rejection tells JS the capture did not happen.
    */
   @ReactMethod
-  fun captureFatalException(
+  override fun captureFatalException(
     distinctId: String,
     timestamp: String,
     properties: ReadableMap,
@@ -492,7 +519,7 @@ class PosthogReactNativePluginModule(
    * throws for it next is dropped as a duplicate when its message is [message].
    */
   @ReactMethod
-  fun markFatalExceptionHandled(
+  override fun markFatalExceptionHandled(
     message: String?,
     promise: Promise,
   ) {
@@ -529,7 +556,7 @@ class PosthogReactNativePluginModule(
   // registration is a distinct signal, not a silent success. The JS layer's public methods
   // never throw, so the rejection is what gives it something to log.
   @ReactMethod
-  fun registerPushNotificationToken(
+  override fun registerPushNotificationToken(
     deviceToken: String?,
     appId: String?,
     promise: Promise,
@@ -562,7 +589,7 @@ class PosthogReactNativePluginModule(
   }
 
   @ReactMethod
-  fun unregisterPushNotificationToken(promise: Promise) {
+  override fun unregisterPushNotificationToken(promise: Promise) {
     try {
       PostHog.unregisterPushNotificationToken()
       promise.resolve(null)
@@ -573,7 +600,7 @@ class PosthogReactNativePluginModule(
   }
 
   @ReactMethod
-  fun capturePushNotificationOpened(
+  override fun capturePushNotificationOpened(
     properties: ReadableMap,
     promise: Promise,
   ) {
@@ -627,7 +654,7 @@ class PosthogReactNativePluginModule(
   }
 
   @ReactMethod
-  fun providePushIdentityToken(
+  override fun providePushIdentityToken(
     requestId: String?,
     token: String?,
     promise: Promise,
@@ -643,13 +670,13 @@ class PosthogReactNativePluginModule(
     }
   }
 
-  // Required by NativeEventEmitter on the old architecture; events are broadcast via
+  // Required by NativeEventEmitter; events are broadcast via
   // RCTDeviceEventEmitter, so there is nothing to do here.
   @ReactMethod
-  fun addListener(eventName: String?) = Unit
+  override fun addListener(eventName: String?) = Unit
 
   @ReactMethod
-  fun removeListeners(count: Int) = Unit
+  override fun removeListeners(count: Double) = Unit
 
   override fun invalidate() {
     reactApplicationContext.removeActivityEventListener(this)
@@ -913,6 +940,17 @@ private fun getDoubleOrNull(
   map: ReadableMap?,
   key: String,
 ): Double? = runCatching { if (hasKey(map, key)) map?.getDouble(key) else null }.getOrNull()
+
+// Wrapped in a map because a bare nullable number arg crashes the old bridge's Double unboxing on a JS null.
+internal fun minimumDurationFromOptions(options: ReadableMap?): Double? = getDoubleOrNull(options, "minimumDurationMs")
+
+// JS numbers cross the bridge as doubles; null clears the override. With no replay integration there is nothing to set.
+internal fun applySessionReplayMinimumDuration(
+  minimumDurationMs: Double?,
+  setMinimumDuration: ((Long?) -> Unit)?,
+) {
+  setMinimumDuration?.invoke(minimumDurationMs?.toLong())
+}
 
 internal fun PostHogAndroidConfig.applyBeforeSend(fatalExceptionMarker: Boolean) {
   // React Native rethrows fatal JS errors natively as JavascriptException.

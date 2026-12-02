@@ -1,5 +1,8 @@
-import { NativeEventEmitter, NativeModules, Platform } from 'react-native'
+import { NativeEventEmitter, Platform } from 'react-native'
 import type { EmitterSubscription } from 'react-native'
+
+import NativePosthogReactNativePlugin from './NativePosthogReactNativePlugin'
+import type { Spec } from './NativePosthogReactNativePlugin'
 
 const LINKING_ERROR =
   `The package '@posthog/react-native-plugin' doesn't seem to be linked. Make sure: \n\n` +
@@ -7,16 +10,16 @@ const LINKING_ERROR =
   '- You rebuilt the app after installing the package\n' +
   '- You are not using Expo Go\n'
 
-const PosthogReactNativePlugin = NativeModules.PosthogReactNativePlugin
-  ? NativeModules.PosthogReactNativePlugin
-  : new Proxy(
+const PosthogReactNativePlugin: Spec = NativePosthogReactNativePlugin
+  ? NativePosthogReactNativePlugin
+  : (new Proxy(
       {},
       {
         get() {
           throw new Error(LINKING_ERROR)
         },
       }
-    )
+    ) as Spec)
 
 export type PostHogReactNativePluginMap = { [key: string]: any }
 
@@ -73,7 +76,7 @@ export function setup(
   sdkOptions: PostHogReactNativePluginMap,
   pluginConfig: PostHogReactNativePluginConfig = {}
 ): Promise<void> {
-  return PosthogReactNativePlugin.setup(sessionId, sdkOptions, pluginConfig)
+  return PosthogReactNativePlugin.setup(sessionId, sdkOptions, pluginConfig ?? {})
 }
 
 export function startSession(sessionId: string): Promise<void> {
@@ -86,6 +89,31 @@ export function endSession(): Promise<void> {
 
 export function isEnabled(): Promise<boolean> {
   return PosthogReactNativePlugin.isEnabled()
+}
+
+/**
+ * Sets how long a recording must last before the native recorder sends it, overriding the
+ * project's minimum duration. Pass `null` to go back to the project's minimum.
+ *
+ * Resolves `true` once the native method was called. That does not mean a recorder applied it:
+ * native resolves all the same when it has no replay integration to apply it to, when applying it
+ * failed (Android logs the error), and on macOS.
+ * Resolves `false` without calling native when the native build lacks the method (an OTA-updated
+ * JS bundle can run on a native build that predates it) or the plugin is not linked.
+ *
+ * @internal Used by `posthog-react-native`'s session replay trigger groups. Not part of the public API.
+ */
+export async function setSessionReplayMinimumDuration(minimumDurationMs: number | null): Promise<boolean> {
+  try {
+    if (!PosthogReactNativePlugin.setSessionReplayMinimumDuration) {
+      return false
+    }
+  } catch {
+    // An unlinked plugin throws on every property read.
+    return false
+  }
+  await PosthogReactNativePlugin.setSessionReplayMinimumDuration({ minimumDurationMs })
+  return true
 }
 
 export function identify(distinctId: string, anonymousId: string): Promise<void> {
@@ -181,7 +209,7 @@ export function setAppLanguage(language: string | null): Promise<void> {
   if (typeof PosthogReactNativePlugin.setAppLanguage !== 'function') {
     return Promise.resolve()
   }
-  return PosthogReactNativePlugin.setAppLanguage(language)
+  return PosthogReactNativePlugin.setAppLanguage(language ?? null)
 }
 
 /**
@@ -199,7 +227,7 @@ export function gzip(payload: string): Promise<string | null> {
 }
 
 export function registerPushNotificationToken(deviceToken: string, appId: string | null): Promise<void> {
-  return PosthogReactNativePlugin.registerPushNotificationToken(deviceToken, appId)
+  return PosthogReactNativePlugin.registerPushNotificationToken(deviceToken, appId ?? null)
 }
 
 export function unregisterPushNotificationToken(): Promise<void> {
@@ -276,6 +304,8 @@ export interface PostHogReactNativePluginModule {
 
   isEnabled: () => Promise<boolean>
 
+  setSessionReplayMinimumDuration: (minimumDurationMs: number | null) => Promise<boolean>
+
   identify: (distinctId: string, anonymousId: string) => Promise<void>
 
   reset: (distinctId: string, anonymousId: string) => Promise<void>
@@ -316,6 +346,7 @@ const PostHogReactNativePlugin: PostHogReactNativePluginModule = {
   startSession,
   endSession,
   isEnabled,
+  setSessionReplayMinimumDuration,
   identify,
   reset,
   startRecording,

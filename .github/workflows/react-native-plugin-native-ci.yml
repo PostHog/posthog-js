@@ -94,6 +94,12 @@ jobs:
         run: ./gradlew assembleDebug :posthog_react-native-plugin:testDebugUnitTest --no-daemon --console=plain -PreactNativeArchitectures=arm64-v8a
         working-directory: ${{ env.EXAMPLE_DIR }}/android
 
+      # The example runs the New Architecture, so the build above never compiles src/oldarch.
+      - name: Compile plugin for the old architecture
+        if: steps.is-affected.outputs.is-affected == 'true'
+        run: ./gradlew :posthog_react-native-plugin:compileDebugKotlin -PnewArchEnabled=false --no-daemon --console=plain -PreactNativeArchitectures=arm64-v8a
+        working-directory: ${{ env.EXAMPLE_DIR }}/android
+
   build-ios-static-lib:
     permissions:
       contents: read
@@ -280,6 +286,18 @@ jobs:
               nm -g "$binary"
             fi
           done | grep '_OBJC_CLASS_.*PosthogReactNativePlugin'
+        working-directory: ${{ env.SPM_EXAMPLE_DIR }}
+
+      - name: Verify the plugin was compiled as a TurboModule
+        run: |
+          app="ios/build/DerivedData/Build/Products/Debug-iphonesimulator/PosthogReactNativeSpmExample.app"
+          for binary in \
+            "$app/PosthogReactNativeSpmExample" \
+            "$app/PosthogReactNativeSpmExample.debug.dylib"; do
+            if [ -f "$binary" ]; then
+              nm "$binary"
+            fi
+          done | grep -F '[PosthogReactNativePlugin(TurboModule) getTurboModule:]'
         working-directory: ${{ env.SPM_EXAMPLE_DIR }}
 
       - name: Build Release with SwiftPM

@@ -266,7 +266,7 @@ Analytics events and `captureAi()` events use separate lanes. Each lane has its 
 
 `captureAi()` and `captureAiImmediate()` send to `/i/v1/ai/events`. In 5.x.x they sent to the legacy AI endpoint.
 
-- **Large events.** The SDK drops an AI event whose `properties` are larger than 8 MiB before sending and reports it through `'error'`.
+- **Large events.** The SDK sends an AI event whose `properties` are larger than 8 MiB without `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and `$ai_tools`, adds `$ai_content_removal_reason: 'event_too_large'` and `$ai_event_bytes_before_removal`, and logs one warning with the event name and sizes. If it's still over 8 MiB, or has none of those properties, the SDK drops it and reports it through `'error'`.
 - **Event names.** PostHog drops an event sent with `captureAi()` whose name doesn't start with `$ai_` (`misrouted_event`), and `'error'` reports it. Send other events with `capture()`.
 - **`@posthog/ai` on 6.x.x.** `@posthog/ai` sends every AI event with `captureAi()` when the client is posthog-node 6.x.x. `enableFullAiCapture` then controls only string truncation and media redaction.
 - **`@posthog/ai` on 5.x.x.** Nothing changes. AI events use `capture()` unless `enableFullAiCapture` is set.

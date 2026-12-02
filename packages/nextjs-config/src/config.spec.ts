@@ -1,11 +1,11 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
-import { createRequire } from 'node:module'
 import path from 'node:path'
 import { runInNewContext } from 'node:vm'
 import type { NextConfig } from 'next'
 import * as utils from './utils'
 import { PosthogWebpackPlugin, type PluginConfig } from '@posthog/webpack-plugin'
+import { installedHogPath } from '@posthog/plugin-utils'
 import { withPostHogConfig } from './config'
 
 vi.mock('next/package.json', () => ({ default: { version: '16.3.8' } }))
@@ -24,7 +24,7 @@ vi.mock('@posthog/webpack-plugin', async (importOriginal) => {
 const pluginConfig: PluginConfig = {
   personalApiKey: 'phx_test',
   projectId: '1',
-  cliBinaryPath: 'posthog-cli',
+  cliBinaryPath: 'hog',
   sourcemaps: {
     enabled: true,
     deleteAfterUpload: true,
@@ -383,18 +383,16 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
     expect(processMaps).toHaveBeenCalledTimes(2)
   })
 
-  it('uses its own CLI dependency instead of a workspace binary for release resolution and upload', async () => {
+  it('uses the hog plugin-utils installs instead of a workspace binary for release resolution and upload', async () => {
     vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
     const resolveRelease = vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue('release-id')
     const processMaps = vi.spyOn(utils, 'processSourceMaps').mockResolvedValue(undefined)
     const workspaceBinDir = path.join(distDir, 'node_modules/.bin')
     await fs.mkdir(workspaceBinDir, { recursive: true })
-    await fs.writeFile(path.join(workspaceBinDir, 'posthog-cli'), 'outdated workspace CLI')
+    await fs.writeFile(path.join(workspaceBinDir, 'hog'), 'outdated workspace CLI')
     vi.spyOn(process, 'cwd').mockReturnValue(distDir)
     vi.stubEnv('PATH', workspaceBinDir)
-    const ownCliPath = createRequire(new URL('../package.json', import.meta.url)).resolve(
-      '@posthog/cli/run-posthog-cli.js'
-    )
+    const ownCliPath = installedHogPath()
 
     const config = await resolveNextConfig({}, { ...pluginConfig, cliBinaryPath: undefined })
     await config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })

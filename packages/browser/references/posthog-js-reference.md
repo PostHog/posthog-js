@@ -2039,13 +2039,13 @@ posthog.unregister_for_session('current_flow')
 
 ### `PostHog.get_explicit_consent_status`
 
-> **get\_explicit\_consent\_status**(): `"pending"` \| `"granted"` \| `"denied"`
+> **get\_explicit\_consent\_status**(): `"granted"` \| `"denied"` \| `"pending"`
 
 Returns the explicit consent status of the user.
 
 #### Returns
 
-`"pending"` \| `"granted"` \| `"denied"`
+`"granted"` \| `"denied"` \| `"pending"`
 
 The current explicit consent status.
 
@@ -5274,13 +5274,13 @@ The current distinct ID
 
 ##### get\_explicit\_consent\_status()
 
-> **get\_explicit\_consent\_status**(): `"pending"` \| `"granted"` \| `"denied"`
+> **get\_explicit\_consent\_status**(): `"granted"` \| `"denied"` \| `"pending"`
 
 Get the explicit consent status.
 
 ###### Returns
 
-`"pending"` \| `"granted"` \| `"denied"`
+`"granted"` \| `"denied"` \| `"pending"`
 
 The consent status
 
@@ -8628,7 +8628,9 @@ V2 Trigger Group - represents a single trigger group with its own conditions and
 
 ### `SessionStartReason`
 
-> **SessionStartReason** = `"sampling_overridden"` \| `"recording_initialized"` \| `"linked_flag_matched"` \| `"linked_flag_overridden"` \| *typeof* `SAMPLED` \| `"session_id_changed"` \| `"url_trigger_matched"` \| `"event_trigger_matched"`
+> **SessionStartReason** = `"sampling_overridden"` \| `"recording_initialized"` \| `"linked_flag_matched"` \| `"linked_flag_overridden"` \| `"sampled"` \| `"session_id_changed"` \| `"url_trigger_matched"` \| `"event_trigger_matched"`
+
+Why session recording started for the current session.
 
 ### `SeverityLevel`
 

@@ -14,11 +14,12 @@ If you only use the plugin through `posthog-react-native`, you don't need any Ja
 | iOS deployment target                               | 13.0                                                            | 15.0                  |
 | macOS deployment target                             | 10.15                                                           | 12.0                  |
 | How `posthog-ios` is installed                      | CocoaPods trunk, or Swift Package Manager with `posthog.useSpm` | Swift Package Manager |
-| `posthog-ios` version                               | 3.x                                                             | 4.2.1 or later 4.2.x  |
-| `posthog-android` version                           | 3.x                                                             | 4.2.2 or later 4.2.x  |
+| `posthog-ios` version                               | 3.x                                                             | 4.2.2 or later 4.2.x  |
+| `posthog-android` version                           | 3.x                                                             | 4.2.3 or later 4.2.x  |
+| `posthog-react-native` version                      | 4.47.0 or later                                                 | 4.88.4 or later       |
 | Xcode                                               | Set by `posthog-ios` 3.x                                        | 26 or later           |
 
-Android `minSdk` stays at 23. `posthog-react-native` still accepts this plugin through its optional `>= 2.12.7` peer range, and 4.47.0 is the first version that loads the plugin.
+Android `minSdk` stays at 23. `posthog-react-native` still accepts this plugin through its optional `>= 2.12.7` peer range, so upgrading the plugin alone doesn't raise it. 3.0 reads the project token only from `projectToken`, which posthog-react-native sends from 4.88.4. With an older posthog-react-native, the plugin logs `setup() needs sdkOptions.projectToken` and leaves native PostHog off: no session replay, native crash reports or fatal JavaScript error capture. JavaScript events are unaffected.
 
 Expo SDK 52 is the first Expo SDK that meets the React Native and iOS requirements. PostHog's Expo config plugin needs no changes.
 
@@ -79,7 +80,7 @@ end
 
 #### `posthog-ios` 4.0 and Xcode 26
 
-The plugin now requires `posthog-ios` 4.2.1 or a later 4.2.x version, which needs Xcode 26 or later on every iOS install path.
+The plugin now requires `posthog-ios` 4.2.2 or a later 4.2.x version, which needs Xcode 26 or later on every iOS install path.
 
 **If ignored:** on older Xcode versions, Swift Package Manager can't resolve `posthog-ios` and the build fails.
 
@@ -114,17 +115,31 @@ The plugin is still a CocoaPod, but it no longer depends on the `PostHog` pod. R
 
 #### Full Swift Package Manager apps
 
-Apps on React Native's full Swift Package Manager integration, with no CocoaPods, have no Podfile to change. The plugin's `ios/Package.swift` now uses Swift tools 6.2 and requires `posthog-ios` 4.0, so build with Xcode 26 or later and keep the app's deployment target at iOS 15 or later. If `Package.resolved` still pins `posthog-ios` 3.x, resolve packages again so it moves to 4.0. The plugin pins `posthog-ios` to 4.2.1 or a later 4.2.x version (`.upToNextMinor(from: "4.2.1")`), so if your app target also adds `posthog-ios` as a package, require a 4.2.x version from 4.2.1 there too. A requirement of 4.3 or later can't resolve until the plugin raises its own.
+Apps on React Native's full Swift Package Manager integration, with no CocoaPods, have no Podfile to change. The plugin's `ios/Package.swift` now uses Swift tools 6.2 and requires `posthog-ios` 4.0, so build with Xcode 26 or later and keep the app's deployment target at iOS 15 or later. If `Package.resolved` still pins `posthog-ios` 3.x, resolve packages again so it moves to 4.0. The plugin pins `posthog-ios` to 4.2.2 or a later 4.2.x version (`.upToNextMinor(from: "4.2.2")`), so if your app target also adds `posthog-ios` as a package, require a 4.2.x version from 4.2.2 there too. A requirement of 4.3 or later can't resolve until the plugin raises its own.
 
 **If ignored:** Xcode can't load the plugin's package on older versions, and package resolution fails while another requirement holds `posthog-ios` at 3.x.
 
 #### `posthog-android` 4.0
 
-If native code in your app, or a native library it uses, calls `posthog-android` directly, update it for 4.0. Code compiled against 3.x fails at runtime with errors such as `NoSuchMethodError`. The plugin requires `posthog-android` `[4.2.2, 4.3.0)` strictly, so Gradle resolves 4.2.x even when your build declares 3.x, and the build fails if another dependency requires 4.3 or later. A later plugin release raises the range once it supports 4.3. See the [posthog-android migration guide](https://github.com/PostHog/posthog-android/blob/android-v4.0.0/MIGRATION.md).
+If native code in your app, or a native library it uses, calls `posthog-android` directly, update it for 4.0. Code compiled against 3.x fails at runtime with errors such as `NoSuchMethodError`. The plugin requires `posthog-android` `[4.2.3, 4.3.0)` strictly, so Gradle resolves 4.2.x even when your build declares 3.x, and the build fails if another dependency requires 4.3 or later. A later plugin release raises the range once it supports 4.3. See the [posthog-android migration guide](https://github.com/PostHog/posthog-android/blob/android-v4.0.0/MIGRATION.md).
 
 ### API changes
 
 These apply only if your code calls the plugin directly.
+
+#### `setup()` reads only `projectToken`
+
+`setup()` no longer reads the deprecated `apiKey` from `sdkOptions`. Pass the project token as `projectToken`.
+
+```ts
+// Before
+await setup(sessionId, { apiKey: 'phc_…', host })
+
+// After
+await setup(sessionId, { projectToken: 'phc_…', host })
+```
+
+**If ignored:** the plugin logs an error and native PostHog stays off.
 
 #### `start()` is removed
 
@@ -250,22 +265,22 @@ If you ship 3.0 and then go back to 2.x, 2.x sends the native crash reports and 
 
 ### New in 3.0
 
-- Android `setup()` accepts `projectToken` as well as `apiKey` in `sdkOptions`, matching iOS. `apiKey` still works.
 - `PosthogReactNativePlugin.addBeforeSend` (Swift and Kotlin) adds a native `beforeSend` hook that also sees events the native SDKs capture themselves, such as crashes, push notification opens and session replay.
 
 ### Checklist
 
 - [ ] Your build machines use Xcode 26 or later.
+- [ ] posthog-react-native is 4.88.4 or later.
 - [ ] React Native is 0.75 or later, or Expo SDK is 52 or later.
 - [ ] Android apps on React Native 0.75 or 0.76, including Expo SDK 52, build with Kotlin 2.0 or later, and Expo apps keep that setting through `prebuild --clean`.
 - [ ] The iOS deployment target is 15.0 or later in the Podfile and the app target (and, on React Native 0.75 with Xcode 27, every pod target), and macOS is 12.0 or later if you ship it.
-- [ ] Full Swift Package Manager apps resolve `posthog-ios` 4.2.1 or a later 4.2.x version.
+- [ ] Full Swift Package Manager apps resolve `posthog-ios` 4.2.2 or a later 4.2.x version.
 - [ ] `posthog.useSpm` is gone from `ios/Podfile.properties.json`.
 - [ ] Your Podfile doesn't use `generate_multiple_pod_projects`, `deduplicate_targets => false`, or plugin targets with mixed platform or linkage settings.
 - [ ] Build machines can reach `github.com/PostHog/posthog-ios`.
 - [ ] Native `import PostHog` code still compiles, and custom dSYM upload scripts are updated.
 - [ ] `posthog-react-native-session-replay`, any `pod 'PostHog'` line, and any other pod that depends on `PostHog` are removed. `pod install` stops with an error for the first two, and the Xcode build fails with `Redefinition of module 'PostHog'` for the rest.
-- [ ] Direct `start()` calls now use `setup()`, and direct `setup()` calls pass `throttleDelayMs`.
+- [ ] Direct `start()` calls now use `setup()`, and direct `setup()` calls pass `projectToken` and `throttleDelayMs`.
 - [ ] Reverse proxies and self-hosted instances serve `/i/v1/*`, proxies pass the `Authorization`, `Content-*`, `User-Agent` and `PostHog-*` headers and the response through unchanged and don't authenticate with `Authorization`, and they don't redirect capture requests to another origin.
 - [ ] Your distinct IDs are 200 bytes or shorter, or you accept that native events with longer ones are dropped.
 - [ ] If you want `$app_language`, your app calls `posthog.setAppLanguage()`.
