@@ -4372,19 +4372,20 @@ Known events that can be safely edited in beforeCapture without breaking PostHog
 
 #### Properties
 
-| Property | Type | Inherited from |
-| ------ | ------ | ------ |
-| <a id="property-branching-1"></a> `branching?` | `NextQuestionBranching` \| `EndBranching` \| `ResponseBasedBranching` \| `SpecificQuestionBranching` | `SurveyQuestionBase`.`branching` |
-| <a id="property-buttontext-1"></a> `buttonText?` | `string` | `SurveyQuestionBase`.`buttonText` |
-| <a id="property-description-2"></a> `description?` | `string` \| `null` | `SurveyQuestionBase`.`description` |
-| <a id="property-descriptioncontenttype-1"></a> `descriptionContentType?` | `SurveyQuestionDescriptionContentType` | `SurveyQuestionBase`.`descriptionContentType` |
-| <a id="property-id-1"></a> `id?` | `string` | `SurveyQuestionBase`.`id` |
-| <a id="property-link"></a> `link?` | `string` \| `null` | - |
-| <a id="property-optional-1"></a> `optional?` | `boolean` | `SurveyQuestionBase`.`optional` |
-| <a id="property-question-1"></a> `question` | `string` | `SurveyQuestionBase`.`question` |
-| <a id="property-translations-1"></a> `translations?` | `Record`\<`string`, `SurveyQuestionTranslation`\> | `SurveyQuestionBase`.`translations` |
-| <a id="property-type-5"></a> `type` | `"link"` | - |
-| <a id="property-validation-1"></a> `validation?` | `SurveyValidationRule`[] | `SurveyQuestionBase`.`validation` |
+| Property | Type | Description | Inherited from |
+| ------ | ------ | ------ | ------ |
+| <a id="property-branching-1"></a> `branching?` | `NextQuestionBranching` \| `EndBranching` \| `ResponseBasedBranching` \| `SpecificQuestionBranching` | - | `SurveyQuestionBase`.`branching` |
+| <a id="property-buttontext-1"></a> `buttonText?` | `string` | - | `SurveyQuestionBase`.`buttonText` |
+| <a id="property-description-2"></a> `description?` | `string` \| `null` | - | `SurveyQuestionBase`.`description` |
+| <a id="property-descriptioncontenttype-1"></a> `descriptionContentType?` | `SurveyQuestionDescriptionContentType` | - | `SurveyQuestionBase`.`descriptionContentType` |
+| <a id="property-id-1"></a> `id?` | `string` | - | `SurveyQuestionBase`.`id` |
+| <a id="property-link"></a> `link?` | `string` \| `null` | - | - |
+| <a id="property-optional-1"></a> `optional?` | `boolean` | - | `SurveyQuestionBase`.`optional` |
+| <a id="property-question-1"></a> `question` | `string` | - | `SurveyQuestionBase`.`question` |
+| <a id="property-skipsubmitbutton"></a> `skipSubmitButton?` | `boolean` | Hides the button, so the survey shows only its text and the close button. | - |
+| <a id="property-translations-1"></a> `translations?` | `Record`\<`string`, `SurveyQuestionTranslation`\> | - | `SurveyQuestionBase`.`translations` |
+| <a id="property-type-5"></a> `type` | `"link"` | - | - |
+| <a id="property-validation-1"></a> `validation?` | `SurveyValidationRule`[] | - | `SurveyQuestionBase`.`validation` |
 
 ### `Listener`
 
@@ -4757,7 +4758,7 @@ Shared by every SDK; browser-only options live in `BrowserMetricsConfig`.
 | <a id="property-optional-2"></a> `optional?` | `boolean` | `SurveyQuestionBase`.`optional` |
 | <a id="property-question-2"></a> `question` | `string` | `SurveyQuestionBase`.`question` |
 | <a id="property-shuffleoptions"></a> `shuffleOptions?` | `boolean` | - |
-| <a id="property-skipsubmitbutton"></a> `skipSubmitButton?` | `boolean` | - |
+| <a id="property-skipsubmitbutton-1"></a> `skipSubmitButton?` | `boolean` | - |
 | <a id="property-translations-2"></a> `translations?` | `Record`\<`string`, `SurveyQuestionTranslation`\> | `SurveyQuestionBase`.`translations` |
 | <a id="property-type-7"></a> `type` | `"multiple_choice"` \| `"single_choice"` | - |
 | <a id="property-validation-2"></a> `validation?` | `SurveyValidationRule`[] | `SurveyQuestionBase`.`validation` |
@@ -8084,7 +8085,7 @@ Common types shared across PostHog SDKs
 | <a id="property-optional-3"></a> `optional?` | `boolean` | `SurveyQuestionBase`.`optional` |
 | <a id="property-question-3"></a> `question` | `string` | `SurveyQuestionBase`.`question` |
 | <a id="property-scale-1"></a> `scale` | `2` \| `3` \| `5` \| `7` \| `10` | - |
-| <a id="property-skipsubmitbutton-1"></a> `skipSubmitButton?` | `boolean` | - |
+| <a id="property-skipsubmitbutton-2"></a> `skipSubmitButton?` | `boolean` | - |
 | <a id="property-translations-4"></a> `translations?` | `Record`\<`string`, `SurveyQuestionTranslation`\> | `SurveyQuestionBase`.`translations` |
 | <a id="property-type-10"></a> `type` | `"rating"` | - |
 | <a id="property-upperboundlabel-1"></a> `upperBoundLabel` | `string` | - |
