@@ -1557,6 +1557,7 @@ describe('minimal $feature_flag_called events', () => {
       expect(message.properties.$feature_flag_has_experiment).toBe(false)
       expect(message.properties).not.toHaveProperty('$feature/test-flag')
       expect(message.properties).toMatchObject(ingestionInputs)
+      expect(message.options ?? {}).toMatchObject(options)
 
       await posthog.shutdown()
     })
