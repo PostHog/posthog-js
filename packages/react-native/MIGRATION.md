@@ -300,6 +300,8 @@ On the first launch of 5.0, the first client to load takes over the 4.x entries:
 
 With several project tokens, only the first token to load keeps the 4.x opt-out choice, as in posthog-ios, which keeps opt-out per token. Clients of the other tokens start opted in (or at the `defaultOptIn` default), so call `optOut()` on each client that should stay opted out.
 
+The first token is chosen per storage object, so clients of several tokens over one store should share the same `customStorage` object, or all leave `customStorage` unset. Clients that each get their own object, such as one written inline per client or `customStorage: AsyncStorage` next to a client using the default storage, can each take over the 4.x state, and then each sends the 4.x queue to its own project.
+
 Going back to 4.x after upgrading resets each user's stored PostHog state, because 4.x reads only the entries 5.0 removed:
 
 - a new anonymous distinct id, so identified users are anonymous until `identify()` runs again
