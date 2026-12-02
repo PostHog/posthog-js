@@ -1,10 +1,17 @@
 'use client'
 
-import { Suspense, useEffect } from 'react'
+import { Suspense, useEffect, useRef } from 'react'
 import { useParams, usePathname, useSearchParams } from 'next/navigation.js'
 import { usePostHog } from '@posthog/react'
 import { isArray } from '@posthog/core'
-import { acquirePageleaveCapture, getCurrentUrl, getNextBasePath, hasNextTrailingSlash } from '../shared/browser.js'
+import {
+    acquirePageleaveCapture,
+    getCurrentUrl,
+    getNextBasePath,
+    hasNextTrailingSlash,
+    resolveRawSearch,
+    sanitizePageViewUrl,
+} from '../shared/browser.js'
 
 export interface PostHogPageViewProps {
     /**
@@ -24,9 +31,14 @@ export interface PostHogPageViewProps {
  * Tracks pageviews on route change in Next.js App Router.
  *
  * Place this component inside your `PostHogProvider` (typically in `app/layout.tsx`).
- * It will automatically capture a `$pageview` event whenever the route changes
- * and enables `$pageleave` capture while mounted unless `capture_pageleave: false`
- * is explicitly configured.
+ * It captures a `$pageview` event on initial mount and whenever the pathname changes
+ * (matching `posthog-js`'s `'history_change'` mode without refiring on query-only
+ * updates), and enables `$pageleave` capture while mounted unless
+ * `capture_pageleave: false` is explicitly configured.
+ *
+ * Captured `$current_url` values respect `posthog-js` URL settings including
+ * `disable_capture_url_hashes`, `mask_personal_data_properties`, and
+ * `custom_personal_data_properties`.
  *
  * Includes its own Suspense boundary (required by `useSearchParams()`), so you
  * don't need to wrap it in one yourself.
@@ -146,15 +158,23 @@ function PageViewTracker({ params }: PageViewTrackerProps = {}) {
     const posthog = usePostHog()
     const routeTemplate = params && pathname ? computeRouteTemplate(pathname, params) : undefined
 
+    const search = searchParams?.toString() ?? ''
+    const latestSearchRef = useRef(search)
+    useEffect(() => {
+        latestSearchRef.current = search
+    }, [search])
+
     useEffect(() => acquirePageleaveCapture(posthog), [posthog])
 
     useEffect(() => {
         if (!posthog || pathname == null) {
             return
         }
-        const search = searchParams?.toString() ?? ''
+        const currentSearch = resolveRawSearch(latestSearchRef.current)
+        const hash = typeof window !== 'undefined' && !pathname.includes('#') ? window.location.hash : ''
+        const pathWithQuery = currentSearch ? `${pathname}?${currentSearch}` : pathname
         const currentUrl = getCurrentUrl(
-            search ? `${pathname}?${search}` : pathname,
+            hash ? `${pathWithQuery}${hash}` : pathWithQuery,
             getNextBasePath(),
             hasNextTrailingSlash()
         )
@@ -163,10 +183,10 @@ function PageViewTracker({ params }: PageViewTrackerProps = {}) {
         }
 
         posthog.capture('$pageview', {
-            $current_url: currentUrl,
+            $current_url: sanitizePageViewUrl(currentUrl, posthog.config),
             ...(routeTemplate ? { $route: routeTemplate } : {}),
         })
-    }, [pathname, searchParams, posthog, routeTemplate])
+    }, [pathname, posthog, routeTemplate])
 
     return null
 }

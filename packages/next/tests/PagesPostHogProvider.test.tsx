@@ -84,6 +84,7 @@ describe('Pages PostHogProvider', () => {
                     persistence: 'localStorage+cookie',
                     opt_out_capturing_persistence_type: 'cookie',
                     opt_out_persistence_by_default: true,
+                    disable_capture_url_hashes: true,
                 }),
             })
         )
@@ -93,7 +94,7 @@ describe('Pages PostHogProvider', () => {
         render(
             <PostHogProvider
                 projectToken="phc_test123"
-                clientOptions={{ capture_exceptions: false, persistence: 'memory' }}
+                clientOptions={{ capture_exceptions: false, persistence: 'memory', disable_capture_url_hashes: false }}
             >
                 <div>Child</div>
             </PostHogProvider>
@@ -104,6 +105,7 @@ describe('Pages PostHogProvider', () => {
                     capture_exceptions: false,
                     persistence: 'memory',
                     opt_out_capturing_persistence_type: 'cookie',
+                    disable_capture_url_hashes: false,
                 }),
             })
         )

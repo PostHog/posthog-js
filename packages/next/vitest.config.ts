@@ -5,6 +5,18 @@ export default defineConfig({
     resolve: {
         alias: [
             { find: /^@\/(.*)$/, replacement: `${fileURLToPath(new URL('../core/src', import.meta.url))}/$1` },
+            {
+                find: /^@posthog\/browser-common\/utils\/(.*)$/,
+                replacement: `${fileURLToPath(new URL('../browser-common/src/utils', import.meta.url))}/$1.ts`,
+            },
+            {
+                find: /^@posthog\/browser-common\/(.*)$/,
+                replacement: `${fileURLToPath(new URL('../browser-common/src', import.meta.url))}/$1.ts`,
+            },
+            {
+                find: /^@posthog\/browser-common$/,
+                replacement: fileURLToPath(new URL('../browser-common/src/index.ts', import.meta.url)),
+            },
             { find: /^@posthog\/core$/, replacement: fileURLToPath(new URL('../core/src/index.ts', import.meta.url)) },
             {
                 find: /^@posthog\/react$/,

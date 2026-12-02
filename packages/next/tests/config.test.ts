@@ -95,6 +95,7 @@ describe('shared config', () => {
 
     it('disables automatic capture_pageview in NEXTJS_CLIENT_DEFAULTS so PostHogPageView owns pageviews', () => {
         expect(NEXTJS_CLIENT_DEFAULTS.capture_pageview).toBe(false)
+        expect(NEXTJS_CLIENT_DEFAULTS.disable_capture_url_hashes).toBe(true)
     })
 
     it.each([
