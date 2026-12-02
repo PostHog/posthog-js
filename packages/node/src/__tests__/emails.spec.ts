@@ -1313,24 +1313,28 @@ describe('emails', () => {
     }
   })
 
-  it.each(['category_not_found', 'marketing_copies_unsupported', 'sandbox_fields_unsupported'])(
-    'keeps the code %s of a refused category send without retrying it',
-    async (code) => {
-      replies = [rejected(400, code), accepted()]
+  it.each([
+    ['category_not_found', {}],
+    ['marketing_copies_unsupported', { cc: 'finance@example.com' }],
+    ['sandbox_fields_unsupported', {}],
+  ])('keeps the code %s of a refused category send without retrying it', async (code, copies) => {
+    replies = [rejected(400, code), accepted()]
 
-      const { data, error } = await posthog.emails.send({
-        to: 'user@example.com',
-        templateKey: 'monthly-news',
-        subject: 'This month',
-        html: '<p>News {{ unsubscribe_url }}</p>',
-        category: 'newsletter',
-      })
+    const pending = posthog.emails.send({
+      to: 'user@example.com',
+      templateKey: 'monthly-news',
+      subject: 'This month',
+      html: '<p>News {{ unsubscribe_url }}</p>',
+      category: 'newsletter',
+      ...copies,
+    })
+    await vi.runAllTimersAsync()
+    const { data, error } = await pending
 
-      expect(data).toBeNull()
-      expect(error).toMatchObject({ statusCode: 400, code, name: 'validation_error' })
-      expect(fetch).toHaveBeenCalledTimes(1)
-    }
-  )
+    expect(data).toBeNull()
+    expect(error).toMatchObject({ statusCode: 400, code, name: 'validation_error' })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
 
   it.each([
     [400, 'invalid_recipient', 'validation_error'],
