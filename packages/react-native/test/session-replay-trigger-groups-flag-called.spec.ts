@@ -1,4 +1,5 @@
 import { PostHog, PostHogCustomStorage } from '../src'
+import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
 import { Linking, AppState } from 'react-native'
 import { wait, waitForExpect } from './test-utils'
 
@@ -43,6 +44,7 @@ describe('PostHog RN session replay trigger group flags as called', () => {
   let flagCalls: Record<string, any>[] = []
 
   beforeEach(() => {
+    ;(OptionalReactNativePlugin.isEnabled as any).mockImplementation(async () => false)
     currentFlags = {}
     currentSessionRecording = {}
     flagCalls = []
@@ -231,5 +233,47 @@ describe('PostHog RN session replay trigger group flags as called', () => {
     await waitForGroupsEvaluated()
 
     expect(callsFor('replay-flag')).toHaveLength(0)
+  })
+  it('reports a group flag read while opted out once after opt-in', async () => {
+    currentSessionRecording = v2Config([flagGroup('g1', { flag: 'replay-flag', variant: null })])
+    currentFlags = { 'replay-flag': true }
+    await start({ defaultOptIn: false })
+    await waitForGroupsEvaluated()
+    expect(callsFor('replay-flag')).toHaveLength(0)
+
+    posthog.optIn()
+
+    await waitForExpect(2000, () => expect(callsFor('replay-flag')).toHaveLength(1))
+    await wait(200)
+    expect(callsFor('replay-flag')).toHaveLength(1)
+  })
+
+  it('reports a changed group flag on a flags load while the app records with replay off', async () => {
+    currentSessionRecording = v2Config([flagGroup('g1', { flag: 'replay-flag', variant: null })])
+    currentFlags = { 'replay-flag': 'control' }
+    ;(OptionalReactNativePlugin.isEnabled as any).mockImplementation(async () => true)
+    await start({ enableSessionReplay: false })
+    await posthog.startSessionRecording()
+    expect((posthog as any)._sessionReplayStartedByApp).toBe(true)
+    await waitForExpect(2000, () => expect(callsFor('replay-flag')).toHaveLength(1))
+
+    currentFlags = { 'replay-flag': 'test' }
+    await posthog.reloadFeatureFlagsAsync()
+
+    await waitForExpect(2000, () => expect(callsFor('replay-flag')).toHaveLength(2))
+    expect(callsFor('replay-flag')[1].$feature_flag_response).toBe('test')
+  })
+
+  it('reports the group flag again for the next user after reset', async () => {
+    currentSessionRecording = v2Config([flagGroup('g1', { flag: 'replay-flag', variant: null })])
+    currentFlags = { 'replay-flag': true }
+    await start()
+    await waitForExpect(2000, () => expect(callsFor('replay-flag')).toHaveLength(1))
+
+    posthog.reset()
+    await posthog.reloadFeatureFlagsAsync()
+
+    await waitForExpect(2000, () => expect(callsFor('replay-flag')).toHaveLength(2))
+    expect(callsFor('replay-flag')[1].$feature_flag_response).toBe(true)
   })
 })
