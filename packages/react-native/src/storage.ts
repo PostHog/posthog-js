@@ -111,21 +111,37 @@ export class PostHogRNStorage {
       // Reads both entries again in line, as a takeover earlier in line may have marked or copied the 4.x entry since.
       const takeOverInLine = (): Promise<string | null> =>
         oneTakeoverAtATime(async () => {
-          const legacyContent = await this._readLegacy(name)
-          const own = await this.storage.getItem(this._storageKey)
+          const legacyContent = await this._readOrMissing(name)
+          const own = await this._readOrMissing(this._storageKey)
           return isMissing(legacyContent) ? own : this._takeOverLegacy(name, projectToken, own, legacyContent as string)
         })
-      // Only a launch that finds a 4.x entry waits in line, and an async one that has no entry of its own yet.
+      // Only a launch that finds a 4.x entry waits in line, and an async one that has no entry of its own yet. A failed
+      // read of the own entry counts as missing while a 4.x entry is there, as a store whose read of a missing key
+      // rejects fails it on the first 5.0 launch; without a 4.x entry it fails the preload.
       preloadResult = isPromise(ownResult)
-        ? Promise.all([ownResult, this._readLegacy(name)]).then(([own, legacyContent]) =>
-            isMissing(legacyContent) && !isMissing(own) ? own : takeOverInLine()
-          )
-        : thenMaybe(this._readLegacy(name), (legacyContent) =>
+        ? Promise.all([
+            ownResult.then(
+              (value) => ({ value, failed: false, error: undefined as unknown }),
+              (error: unknown) => ({ value: null, failed: true, error })
+            ),
+            this._readOrMissing(name),
+          ]).then(([own, legacyContent]) => {
+            if (isMissing(legacyContent)) {
+              if (own.failed) {
+                throw own.error
+              }
+              if (!isMissing(own.value)) {
+                return own.value
+              }
+            }
+            return takeOverInLine()
+          })
+        : thenMaybe(this._readOrMissing(name), (legacyContent) =>
             isMissing(legacyContent) ? ownResult : takeOverInLine()
           )
     } else if (legacy) {
       // 4.x's queued logs aren't carried over.
-      void thenMaybe(this._readLegacy(legacy.name), (content) =>
+      void thenMaybe(this._readOrMissing(legacy.name), (content) =>
         isMissing(content) ? undefined : this._removeLegacy(legacy.name)
       )
     }
@@ -195,11 +211,11 @@ export class PostHogRNStorage {
   }
 
   /**
-   * Reads a 4.x entry, which a failed read leaves missing: only a failed read of this storage's own entry fails the
-   * preload, so a store whose read of a missing key rejects, or a 4.x entry too big to read, keeps the token's state.
-   * The failure isn't logged, as such a store fails this read on every launch.
+   * Reads an entry during a takeover, which a failed read leaves missing, so a store whose read of a missing key
+   * rejects, or a 4.x entry too big to read, keeps the token's state. The failure isn't logged, as such a store fails
+   * this read on every launch.
    */
-  private _readLegacy(name: string): string | null | Promise<string | null> {
+  private _readOrMissing(name: string): string | null | Promise<string | null> {
     const missing = (): null => null
     try {
       const result = this.storage.getItem(name)

@@ -80,6 +80,20 @@ describe('a read of the 4.x entry that fails', () => {
     expect((await launch(fileLike())).optedOut).toBe(true)
   })
 
+  it('keeps the 4.x distinct id and opt-out across the upgrade with a storage whose read of a missing key rejects', async () => {
+    entries['.posthog-rn.json'] = stored({
+      [PostHogPersistedProperty.DistinctId]: 'old-user',
+      [PostHogPersistedProperty.OptedOut]: true,
+    })
+    const first = await launch(fileLike())
+    expect(first.optedOut).toBe(true)
+    expect(first.getDistinctId()).toBe('old-user')
+    await quit()
+    const next = await launch(fileLike())
+    expect(next.optedOut).toBe(true)
+    expect(next.getDistinctId()).toBe('old-user')
+  })
+
   it('keeps the distinct id across a restart when the 4.x entry cannot be read', async () => {
     entries['.posthog-rn.json'] = TOO_BIG
     const id = (await launch(unreadable4x())).getDistinctId()
