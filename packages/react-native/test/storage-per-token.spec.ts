@@ -229,6 +229,19 @@ describe.each([
     expect(backend.entries[LEGACY_EVENTS] ?? '').toBe('')
   })
 
+  it.runIf(kind === 'expo')('keeps the 4.x entry for its token when the copy was cut off mid-write', async () => {
+    const state = stored({ distinct_id: 'old-user', opted_out: true })
+    backend.entries[LEGACY_EVENTS] = JSON.stringify({ ...JSON.parse(state), taken_by: 'phc_a' })
+    // What a kill while writing the copy leaves: the mark, a partial temporary file, and no own entry.
+    backend.entries['.posthog-rn-phc_a.json.tmp'] = state.slice(0, 30)
+
+    const a = await load('phc_a')
+    await settle(a.events)
+
+    expect(a.events.getItem('distinct_id')).toBe('old-user')
+    expect(a.events.getItem('opted_out')).toBe(true)
+  })
+
   it('gives the 4.x entry to only one of two tokens loading at once', async () => {
     backend.entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user' })
 

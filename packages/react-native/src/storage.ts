@@ -57,6 +57,15 @@ const oneTakeoverAtATime = <T>(run: () => Promise<T>): Promise<T> => {
 const isMissing = (content: string | null | undefined): boolean =>
   content === null || content === undefined || content === ''
 
+const parses = (content: string): boolean => {
+  try {
+    JSON.parse(content)
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** Applies `fn` to a value that may be a promise, staying synchronous for a synchronous value. */
 const thenMaybe = <T, R>(value: T | Promise<T>, fn: (resolved: T) => R | Promise<R>): R | Promise<R> =>
   isPromise(value) ? value.then(fn) : fn(value)
@@ -188,7 +197,8 @@ export class PostHogRNStorage {
     if (typeof takenBy === 'string' && takenBy !== projectToken) {
       return own
     }
-    if (!isMissing(own) || parsed === undefined) {
+    // An own entry that doesn't parse, such as a copy cut off mid-write, would be reset on load, so it counts as missing.
+    if ((!isMissing(own) && parses(own as string)) || parsed === undefined) {
       this._removeLegacy(name)
       return own
     }
