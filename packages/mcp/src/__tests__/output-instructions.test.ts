@@ -100,7 +100,14 @@ describe('_mcp_instructions output schema declaration', () => {
       ['additionalProperties', {}],
       ['additionalProperties', true],
     ])('rejects a schema whose %s could reject the key (%j)', (keyword, value) => {
-      expect(canDeclareOutputInstructions({ type: 'object', properties: { ok: {} }, [keyword]: value })).toBe(false)
+      expect(
+        canDeclareOutputInstructions({
+          type: 'object',
+          properties: { ok: {} },
+          additionalProperties: false,
+          [keyword]: value,
+        })
+      ).toBe(false)
     })
 
     it('refuses a Zod schema or raw shape — only advertised JSON Schema can answer', () => {
