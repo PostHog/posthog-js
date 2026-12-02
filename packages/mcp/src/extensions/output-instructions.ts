@@ -117,12 +117,13 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
 }
 
 // A `#/...` pointer targets a subschema this scan also checks, so it cannot
-// reach the root. Anything else (`#`, an external URI, a dynamic ref) might.
+// reach the root. Anything else (`#`, an external URI, a dynamic ref) might, and
+// so does `#/`, which Ajv normalizes to the root.
 function isRootReachableRef(keyword: string, target: unknown): boolean {
   if (keyword === '$dynamicRef' || keyword === '$recursiveRef') {
     return true
   }
-  return keyword === '$ref' && !(typeof target === 'string' && target.startsWith('#/'))
+  return keyword === '$ref' && !(typeof target === 'string' && target.startsWith('#/') && target !== '#/')
 }
 
 function containsRootReachableRef(value: unknown, depth = 0): boolean {

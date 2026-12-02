@@ -114,6 +114,7 @@ describe('_mcp_instructions output schema declaration', () => {
 
     it.each([
       ['a root $ref', { not: { $ref: '#' } }],
+      ['a root $ref with a trailing slash', { not: { $ref: '#/' } }],
       ['a non-pointer $ref', { $ref: 'https://example.com/schema' }],
       ['a non-string $ref', { $ref: 1 }],
       ['a root $ref behind a pointer $ref', { $ref: '#/properties/home', not: { $ref: '#' } }],
