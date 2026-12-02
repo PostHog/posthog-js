@@ -123,6 +123,13 @@ describe('group filters read the group type they name', () => {
         false,
       ],
       ['an empty-string group key', 'is_not_set', null, { groups: { organization: '' } }, true],
+      [
+        'only group properties that JSON leaves out',
+        'is_not_set',
+        null,
+        { groupProperties: { organization: { tier: undefined, plan: () => 'pro', size: Symbol('large') } } },
+        true,
+      ],
     ])('resolves with %s', async (_name, operator, value, options, expected) => {
       setup(flagWith(tierFilter(operator, value, 7)))
 

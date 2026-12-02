@@ -1773,7 +1773,14 @@ function hasGroupContext(
   return (
     Object.values(groups).some(isUsableGroupKey) ||
     Object.values(groupProperties).some((properties) =>
-      Object.entries(properties || {}).some(([key, value]) => key !== '$group_key' || isUsableGroupKey(value))
+      Object.entries(properties || {}).some(
+        // The /flags request is JSON, which leaves out these values, so they give no context there either.
+        ([key, value]) =>
+          value !== undefined &&
+          typeof value !== 'function' &&
+          typeof value !== 'symbol' &&
+          (key !== '$group_key' || isUsableGroupKey(value))
+      )
     )
   )
 }
