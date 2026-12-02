@@ -33,7 +33,6 @@ import { getTargetingUrl, type UrlTargetingInstance } from '../utils/url-targeti
  * other hosts adapt their persistence, session properties and feature flags to it.
  */
 export interface ReplayTriggerHost extends UrlTargetingInstance {
-    /** `feature_flag_cache_ttl_ms` marks the flag cache stale; a stale cache skips the linked flag report. */
     config: UrlTargetingInstance['config'] & { feature_flag_cache_ttl_ms?: number }
     /** Reads a persisted property. */
     get_property(key: string): any
@@ -49,7 +48,7 @@ export interface ReplayTriggerHost extends UrlTargetingInstance {
             context?: { errorsLoading?: boolean }
         ) => void
     ): () => void
-    /** Reads flags the way the app does, so a read sends `$feature_flag_called`. Without it, the linked flag is not reported. */
+    /** Reads flags the way the app does, so a read sends `$feature_flag_called`. */
     featureFlags?: {
         getFlagVariants(): Record<string, string | boolean>
         getFeatureFlag(key: string): unknown
@@ -522,8 +521,8 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
     }
 
     private _reportFlagCalled(flag: string): void {
-        // This lazy-loaded code can run on cores that reload flags from every flags callback while the cache is
-        // stale, so it mirrors the core's staleness rule rather than calling getFeatureFlag and starting a reload.
+        // Mirrors the core's staleness rule instead of reading the flag: an old pinned core reloads flags from
+        // every flags callback while the cache is stale.
         if (this._isFlagCacheStale()) {
             return
         }

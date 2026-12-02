@@ -41,7 +41,6 @@ export const createReplayTriggerHost = (client: IPostHog): ReplayDebugHost => {
         const required = changed.filter(([key]) => !OPTIONAL_DEBUG_PROPERTIES.includes(key))
         if (required.length) client.registerForSession(Object.fromEntries(required))
     }
-    // set before the first flags callback, which is the only place the linked flag reads it
     let featureFlagsProduct: FeatureFlags | undefined
     const variantsOf = (results: FeatureFlagResult[]): Record<string, string | boolean> => {
         const variants: Record<string, string | boolean> = {}

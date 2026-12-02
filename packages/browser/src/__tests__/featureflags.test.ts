@@ -966,6 +966,7 @@ describe('stale refresh re-arm after a freshness transition outside a load', () 
 
         await expectOneRefreshAfterExpiry(posthog, endpoint, 4800)
     })
+
     it('re-arms after reset even when the reload after the reset fails', async () => {
         const posthog = await createPosthogInstance(uuidv7(), staleTtlConfig)
         const endpoint = answerFlags(posthog, Date.now() - 10000)
