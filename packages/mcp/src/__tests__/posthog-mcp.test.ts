@@ -1129,6 +1129,134 @@ describe('PostHogMCP', () => {
       expect(methods[2]).toHaveLength(256)
     })
 
+    it('redacts the keys of requests and answers, then cuts them to 256 characters', async () => {
+      const secret = 'phc_AbCdEfGhIjKlMnOpQrStUvWx'
+      const url = 'https://svc:hunter2@internal.test/ask'
+      const long = `https://hunter3${'p'.repeat(2000)}@internal.test`
+      const plain = 'k'.repeat(2000)
+      posthog.captureInputRequired({
+        toolName: 'connect',
+        inputRequests: Object.fromEntries([secret, url, long, plain].map((key) => [key, confirm])),
+        inputResponses: Object.fromEntries([secret, url, long, plain].map((key) => [key, { action: 'accept' }])),
+      })
+      await tick()
+
+      const p = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties
+      for (const property of [PostHogMCPAnalyticsProperty.InputRequests, PostHogMCPAnalyticsProperty.InputResponses]) {
+        const keys = Object.keys(p[property] as object)
+        expect(keys).toHaveLength(4)
+        expect(keys).toContain('[redacted]')
+        expect(Math.max(...keys.map((key) => key.length))).toBe(256)
+      }
+      for (const leak of [secret, 'hunter2', 'hunter3']) {
+        expect(JSON.stringify(p)).not.toContain(leak)
+      }
+      expect(p[PostHogMCPAnalyticsProperty.InputRequestMethods]).toHaveLength(4)
+    })
+
+    it('keeps the entry whose key sorts first when two keys become equal', async () => {
+      const first = 'phc_AAAAAAAAAAAAAAAAAAAAAAAA'
+      const second = 'phc_BBBBBBBBBBBBBBBBBBBBBBBB'
+      posthog.captureInputRequired({
+        toolName: 'connect',
+        inputRequests: { [second]: { method: 'roots/list' }, [first]: { method: 'sampling/createMessage' } },
+        inputResponses: { [second]: { action: 'decline' }, [first]: { action: 'accept' } },
+      })
+      await tick()
+
+      const p = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties
+      expect(p[PostHogMCPAnalyticsProperty.InputRequests]).toEqual({
+        '[redacted]': { method: 'sampling/createMessage' },
+      })
+      expect(p[PostHogMCPAnalyticsProperty.InputResponses]).toEqual({ '[redacted]': { action: 'accept' } })
+    })
+
+    it('masks a message, then cuts it to 2,048 characters', async () => {
+      // The email ends past the cut, so a cut made first would leave its name behind.
+      const message = `${'a '.repeat(1018)}ada.lovelace@example.com`
+      const send = (text: string) =>
+        posthog.captureInputRequired({
+          toolName: 'send_invoice',
+          inputRequests: { confirm: { method: 'elicitation/create', params: { message: text } } },
+        })
+      send(message)
+      send('b '.repeat(5000))
+      await tick()
+
+      const messages = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.InputRequired).map(({ properties }) => {
+        const requests = properties[PostHogMCPAnalyticsProperty.InputRequests] as {
+          confirm: { params: { message: string } }
+        }
+        return requests.confirm.params.message
+      })
+      expect(messages[0]).not.toContain('lovelace')
+      expect(messages[0]).toContain('[redacted]')
+      expect(messages[1]).toHaveLength(2048)
+    })
+
+    it.each([
+      ['ASCII', 'k'],
+      ['three-byte', '字'],
+      ['escaped', '\u0001'],
+    ])('fits 100 answer keys of 2,000 %s characters in the event size limit', async (_name, character) => {
+      const keys = Array.from({ length: 100 }, (_, index) => `${index}${character.repeat(2000)}`)
+      posthog.captureToolCall({
+        toolName: 'deploy',
+        parameters: { name: 'x'.repeat(5000) },
+        inputResponses: Object.fromEntries(keys.map((key) => [key, { action: 'accept' }])),
+      })
+      await tick()
+
+      const { properties } = onlyCapture(PostHogMCPAnalyticsEvent.ToolCall)
+      expect(Buffer.byteLength(JSON.stringify(properties))).toBeLessThan(102_400)
+      const choices = Object.values(properties[PostHogMCPAnalyticsProperty.InputResponses] as object)
+      expect(choices).toEqual(Array.from({ length: 100 }, () => ({ action: 'accept' })))
+    })
+
+    it('shrinks the requests with the parameters, and keeps every method', async () => {
+      const keys = Array.from({ length: 100 }, (_, index) => `k${String(index).padStart(2, '0')}`)
+      const params = { mode: 'form', message: 'm '.repeat(1000), requestedSchema: { title: 't '.repeat(5000) } }
+      posthog.captureInputRequired({
+        toolName: 'deploy',
+        parameters: { arguments: Object.fromEntries(keys.map((key) => [key, 'x '.repeat(5000)])) },
+        inputRequests: Object.fromEntries(keys.map((key) => [key, { method: 'elicitation/create', params }])),
+      })
+      await tick()
+
+      const { properties } = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired)
+      expect(Buffer.byteLength(JSON.stringify(properties))).toBeLessThan(102_400)
+      const requests = properties[PostHogMCPAnalyticsProperty.InputRequests] as Record<string, { method: string }>
+      expect(Object.keys(requests)).toEqual(keys)
+      expect(new Set(Object.values(requests).map(({ method }) => method))).toEqual(new Set(['elicitation/create']))
+      expect(properties[PostHogMCPAnalyticsProperty.Parameters]).toEqual({ arguments: '[Object]' })
+    })
+
+    it('shrinks requests that are large for their many small fields', async () => {
+      const keys = Array.from({ length: 100 }, (_, index) => `k${String(index).padStart(2, '0')}`)
+      const params = Object.fromEntries(keys.map((key) => [key, 'a short value']))
+      posthog.captureInputRequired({
+        toolName: 'deploy',
+        inputRequests: Object.fromEntries(keys.map((key) => [key, { method: 'elicitation/create', params }])),
+      })
+      await tick()
+
+      const { properties } = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired)
+      expect(Buffer.byteLength(JSON.stringify(properties))).toBeLessThan(102_400)
+      expect(properties[PostHogMCPAnalyticsProperty.InputRequests]).toEqual(
+        Object.fromEntries(keys.map((key) => [key, { method: 'elicitation/create', params: '[Object]' }]))
+      )
+    })
+
+    it('cuts a long method inside a request to 256 characters', async () => {
+      posthog.captureInputRequired({ toolName: 'deploy', inputRequests: { a: { method: 'x/'.repeat(500) } } })
+      await tick()
+
+      const requests = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties[
+        PostHogMCPAnalyticsProperty.InputRequests
+      ] as { a: { method: string } }
+      expect(requests.a.method).toHaveLength(256)
+    })
+
     it('keeps the choices of an event shrunk to fit the size limit', async () => {
       const structuredContent = Object.fromEntries(
         Array.from({ length: 90 }, (_, index) => [`k${index}`, `${index} `.repeat(2000)])

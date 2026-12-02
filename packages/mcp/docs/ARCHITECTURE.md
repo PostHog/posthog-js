@@ -69,9 +69,11 @@ The pipeline lives in an exported `processMcpEvent()` function in `src/extension
    - Long base64-looking strings (≥10KB) → `"[binary data redacted...]"`.
    - Keys matching `SENSITIVE_KEY_PATTERN` (`authorization`, `cookie`, `password`, `token`, `secret`, `api_key`, `private_key`, …) → value replaced with `"[redacted]"`.
    - PostHog API-key patterns (`ph[a-z]_...`) in string values → `"[redacted]"`.
-   - The `message` of each request in an `input_required` round → sanitized as free text, from the original message: the URL pass percent-encodes `@`, which hides an email from the email pattern.
+   - The `message` of each request in an `input_required` round → sanitized as free text, from the original message: the URL pass percent-encodes `@`, which hides an email from the email pattern. Then cut to 2,048 characters.
+   - Every `default` in a form's `requestedSchema` → dropped before the pipeline, with the answers' content.
+   - The keys of `$mcp_input_requests` and `$mcp_input_responses` → redacted, then cut to 256 characters. Of two keys that become equal, the one that sorted first stays.
    - An `input_required` request's method → redacted whole, and cut to 256 characters only afterwards.
-2. **Truncation** — `truncateEvent` (`src/extensions/truncation.ts`): per-field caps, recursive normalization (max depth 10, max breadth 100, max string 32KB), and a 100KB total event budget with progressive falloff.
+2. **Truncation** — `truncateEvent` (`src/extensions/truncation.ts`): per-field caps, recursive normalization (max depth 10, max breadth 100, max string 32KB), and a 100KB total event budget with progressive falloff. A request of an `input_required` round keeps its method however little room is left.
 3. **Build PostHog events** — `buildPostHogCaptureEvents` (`src/extensions/posthog-events.ts`) fans one internal event out to up to **2 PostHog events**:
    - Always: the main `$mcp_*` capture event.
    - If `event.isError && event.error` (and `enableExceptionAutocapture !== false`): a sibling `$exception` event.

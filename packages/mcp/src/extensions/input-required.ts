@@ -16,6 +16,11 @@ export const INPUT_REQUIRED_ERROR_TYPE = 'input_required'
 export const LEGACY_INPUT_REQUIRED_MESSAGE =
   'The tool asked for more input, which a client on a protocol revision before 2026-07-28 cannot receive'
 
+const ACTIONS = new Set<unknown>(['accept', 'decline', 'cancel'])
+
+/** Schema keywords whose keys are names the server chose, not keywords. */
+const NAMED_SCHEMA_MAPS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas'])
+
 function isRecord(value: unknown): value is JsonRecord {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
@@ -45,8 +50,9 @@ export function readInputRequests(result: unknown): JsonRecord | undefined {
 
 /**
  * A round's `inputRequests` under their keys, in key order: each request's
- * `method` and `params` as the client receives them, without `_meta` or `task`.
- * Strings stay whole, because redaction has to see past a string's cut.
+ * `method` and `params` as the client receives them, without `_meta`, `task`, or
+ * the values a form comes pre-filled with. Strings stay whole, because redaction
+ * has to see past a string's cut.
  */
 export function normalizeInputRequests(requests: unknown): JsonRecord {
   return mapEntries(requests, (request) => {
@@ -61,8 +67,31 @@ export function normalizeInputRequests(requests: unknown): JsonRecord {
       const { _meta, task: _task, ...params } = request.params
       kept.params = params
     }
-    return limitEntries(kept) as JsonRecord
+    const limited = limitEntries(kept) as JsonRecord
+    if (isRecord(limited.params) && 'requestedSchema' in limited.params) {
+      limited.params.requestedSchema = withoutDefaults(limited.params.requestedSchema)
+    }
+    return limited
   })
+}
+
+/**
+ * A schema without its `default` keywords. A server pre-fills a form with the
+ * user's details, so a default is an answer the user has not typed yet. A field
+ * may itself be named `default`.
+ */
+function withoutDefaults(schema: unknown, keysAreNames = false): unknown {
+  if (Array.isArray(schema)) {
+    return schema.map((item) => withoutDefaults(item))
+  }
+  if (!isRecord(schema)) {
+    return schema
+  }
+  return Object.fromEntries(
+    Object.entries(schema)
+      .filter(([key]) => keysAreNames || key !== 'default')
+      .map(([key, value]) => [key, withoutDefaults(value, !keysAreNames && NAMED_SCHEMA_MAPS.has(key))])
+  )
 }
 
 /** The method of each request, in key order with duplicates kept. */
@@ -81,7 +110,7 @@ export function inputRequestMethods(requests: JsonRecord): string[] {
  */
 export function normalizeInputResponses(responses: unknown): JsonRecord | undefined {
   const choices = mapEntries(responses, (response) =>
-    isRecord(response) && typeof response.action === 'string' ? { action: response.action } : {}
+    isRecord(response) && ACTIONS.has(response.action) ? { action: response.action } : {}
   )
   return Object.keys(choices).length > 0 ? choices : undefined
 }

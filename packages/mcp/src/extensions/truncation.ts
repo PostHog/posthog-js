@@ -16,6 +16,7 @@ export const MAX_EVENT_BYTES = 102_400 // 100KB
 // --- Field-level limit constants ---
 const MAX_USER_INTENT_LENGTH = 2048
 const MAX_ERROR_MESSAGE_LENGTH = 2048
+const MAX_INPUT_MESSAGE_LENGTH = 2048
 const MAX_RESOURCE_NAME_LENGTH = 256
 const MAX_METADATA_LENGTH = 256
 const MAX_STACK_FRAMES = 50
@@ -27,6 +28,10 @@ const REDACTED_VALUE = '[redacted]'
 
 type MutableEvent = Partial<Event | McpEvent> & Record<string, unknown>
 type MutableRecord = Record<string, unknown>
+
+function isRecord(value: unknown): value is MutableRecord {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
 
 /**
  * Recursively normalizes a value, handling:
@@ -207,7 +212,9 @@ export function limitEntries(payload: unknown): unknown {
 
 // --- Field-level truncation helpers ---
 
-function truncateString(str: string | undefined, maxLength: number): string | undefined {
+export function truncateString(str: string, maxLength: number): string
+export function truncateString(str: string | undefined, maxLength: number): string | undefined
+export function truncateString(str: string | undefined, maxLength: number): string | undefined {
   if (str == null) {
     return str
   }
@@ -215,6 +222,33 @@ function truncateString(str: string | undefined, maxLength: number): string | un
     return str
   }
   return str.slice(0, maxLength - TRUNCATION_SUFFIX.length) + TRUNCATION_SUFFIX
+}
+
+/** `entries` under other keys. Of two keys that become equal, the first keeps its entry. */
+export function renameEntries(entries: MutableRecord, rename: (key: string) => string): MutableRecord {
+  const renamed = new Map<string, unknown>()
+  for (const [key, value] of Object.entries(entries)) {
+    const name = rename(key)
+    if (!renamed.has(name)) {
+      renamed.set(name, value)
+    }
+  }
+  return Object.fromEntries(renamed)
+}
+
+function truncateInputRequest(request: unknown): unknown {
+  if (!isRecord(request)) {
+    return request
+  }
+  const { method, params } = request
+  const result = { ...request }
+  if (typeof method === 'string') {
+    result.method = truncateString(method, MAX_METADATA_LENGTH)
+  }
+  if (isRecord(params) && typeof params.message === 'string') {
+    result.params = { ...params, message: truncateString(params.message, MAX_INPUT_MESSAGE_LENGTH) }
+  }
+  return result
 }
 
 function truncateStackFrames(frames: StackFrame[] | undefined): StackFrame[] | undefined {
@@ -392,6 +426,10 @@ function setNestedValue(obj: unknown, path: string[], value: unknown): void {
 
 // Not `inputResponses`: it is two levels of short strings, and collapsing it loses the user's choices.
 const REDUCIBLE_FIELDS = ['parameters', 'response', 'identifyActorData', 'error', 'inputRequests'] as const
+/** Deep enough to keep each request's method, however little room is left. */
+const MIN_INPUT_REQUESTS_DEPTH = 2
+/** For an event whose own keys are too large, which nothing else can shorten. */
+const REDUCED_ROUND_KEY_LENGTH = 32
 
 /**
  * Ensures an event fits within MAX_EVENT_BYTES by progressively reducing
@@ -419,7 +457,21 @@ function truncateToSize(event: MutableEvent): MutableEvent {
 
   // Last resort: truncate largest string fields. Reuse the loop's depth-1
   // result when it already computed one, instead of normalizing again.
-  return truncateLargestFields(atDepthOne ?? normalizeReducibleFields(event, 1), MAX_EVENT_BYTES)
+  const smallest = atDepthOne ?? normalizeReducibleFields(event, 1)
+  const truncated = truncateLargestFields(smallest, MAX_EVENT_BYTES)
+  return jsonByteSize(truncated) <= MAX_EVENT_BYTES
+    ? truncated
+    : truncateLargestFields(shortenRoundKeys(smallest), MAX_EVENT_BYTES)
+}
+
+function shortenRoundKeys(event: MutableEvent): MutableEvent {
+  const shorten = (entries: MutableRecord | undefined): MutableRecord | undefined =>
+    entries && renameEntries(entries, (key) => truncateString(key, REDUCED_ROUND_KEY_LENGTH))
+  return {
+    ...event,
+    inputRequests: shorten(event.inputRequests),
+    inputResponses: shorten(event.inputResponses),
+  }
 }
 
 /**
@@ -444,7 +496,8 @@ function normalizeReducibleFields(event: MutableEvent, depth: number): MutableEv
   const reduced: MutableEvent = { ...event }
   for (const field of REDUCIBLE_FIELDS) {
     if (reduced[field] != null) {
-      ;(reduced as MutableRecord)[field] = normalize(reduced[field], depth)
+      const fieldDepth = field === 'inputRequests' ? Math.max(depth, MIN_INPUT_REQUESTS_DEPTH) : depth
+      ;(reduced as MutableRecord)[field] = normalize(reduced[field], fieldDepth)
     }
   }
   return reduced
@@ -476,9 +529,12 @@ export function truncateEvent<T extends Event | McpEvent>(event: T): T {
   // Agent-supplied free text, same trust level as a header. Real model ids are
   // tens of characters; anything past the metadata cap is junk, not a model.
   result.llmModel = truncateString(result.llmModel, MAX_METADATA_LENGTH)
-  result.inputRequestMethods = result.inputRequestMethods?.map(
-    (method) => truncateString(method, MAX_METADATA_LENGTH) as string
-  )
+  result.inputRequestMethods = result.inputRequestMethods?.map((method) => truncateString(method, MAX_METADATA_LENGTH))
+  result.inputRequests =
+    result.inputRequests &&
+    Object.fromEntries(
+      Object.entries(result.inputRequests).map(([key, request]) => [key, truncateInputRequest(request)])
+    )
 
   // Error field limits — operate on the core `$exception_list` shape
   if (result.error != null && typeof result.error === 'object') {

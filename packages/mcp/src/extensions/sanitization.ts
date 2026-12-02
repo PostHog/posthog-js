@@ -6,6 +6,9 @@
 import type { ErrorProperties, Event, JsonRecord, McpEvent } from '../types'
 import { MCPAnalyticsEventType } from './event-types'
 import { sanitizeCapturedValue, sanitizeFreeText, sanitizeFreeTextValue } from './mcp-payloads'
+import { renameEntries, truncateString } from './truncation'
+
+const MAX_ROUND_KEY_LENGTH = 256
 
 type SanitizedRecord = Record<string, unknown>
 
@@ -47,11 +50,11 @@ export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
   // Entry by entry: the keys name the requests, so one such as `password` does
   // not make the request under it a credential.
   if (result.inputRequests != null) {
-    result.inputRequests = mapValues(result.inputRequests, sanitizeInputRequest)
+    result.inputRequests = mapValues(renameEntries(result.inputRequests, sanitizeRoundKey), sanitizeInputRequest)
   }
 
   if (result.inputResponses != null) {
-    result.inputResponses = mapValues(result.inputResponses, sanitizeCapturedValue)
+    result.inputResponses = renameEntries(result.inputResponses, sanitizeRoundKey)
   }
 
   // Whole, and cut afterwards: a cut that drops a URL's `@` hides the password in front of it.
@@ -83,6 +86,10 @@ export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
   }
 
   return result
+}
+
+function sanitizeRoundKey(key: string): string {
+  return truncateString(sanitizeCapturedValue(key) as string, MAX_ROUND_KEY_LENGTH)
 }
 
 function mapValues(record: JsonRecord, map: (value: unknown) => unknown): JsonRecord {

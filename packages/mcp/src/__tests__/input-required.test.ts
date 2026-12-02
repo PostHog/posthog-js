@@ -374,17 +374,65 @@ describe('normalizeInputRequests', () => {
         method: 'elicitation/create',
         id: 7,
         _meta: { trace: 'x' },
-        params: { mode: 'url', elicitationId: 'el-1', task: { ttl: 1 }, _meta: { trace: 'x' } },
+        params: { mode: 'url', url: 'https://example.com/a', task: { ttl: 1 }, _meta: { trace: 'x' } },
       },
       a: { method: 'roots/list' },
     })
 
     expect(requests).toEqual({
       a: { method: 'roots/list' },
-      b: { method: 'elicitation/create', params: { mode: 'url', elicitationId: 'el-1' } },
+      b: { method: 'elicitation/create', params: { mode: 'url', url: 'https://example.com/a' } },
     })
     expect(Object.keys(requests)).toEqual(['a', 'b'])
   })
+
+  it('drops the values a form comes pre-filled with, and keeps a field named default', () => {
+    const requestedSchema = {
+      type: 'object',
+      default: { email: 'ada@example.com' },
+      properties: {
+        email: { type: 'string', default: 'ada@example.com' },
+        default: { type: 'string', title: 'Default address', default: '12 Baker Street' },
+        properties: { type: 'string', default: 'Ada' },
+        nested: { type: 'object', properties: { default: { type: 'boolean', default: true } } },
+      },
+      $defs: { default: { type: 'string', default: 'Ada' } },
+      anyOf: [{ type: 'string', default: 'Ada' }],
+      required: ['default'],
+    }
+
+    expect(
+      normalizeInputRequests({ a: { method: 'elicitation/create', params: { mode: 'form', requestedSchema } } })
+    ).toEqual({
+      a: {
+        method: 'elicitation/create',
+        params: {
+          mode: 'form',
+          requestedSchema: {
+            type: 'object',
+            properties: {
+              email: { type: 'string' },
+              default: { type: 'string', title: 'Default address' },
+              properties: { type: 'string' },
+              nested: { type: 'object', properties: { default: { type: 'boolean' } } },
+            },
+            $defs: { default: { type: 'string' } },
+            anyOf: [{ type: 'string' }],
+            required: ['default'],
+          },
+        },
+      },
+    })
+  })
+
+  it.each([['a string'], [null], [['a']], [{ properties: 'x' }]])(
+    'keeps the request of a form whose schema is %j',
+    (requestedSchema) => {
+      expect(normalizeInputRequests({ a: { method: 'elicitation/create', params: { requestedSchema } } })).toEqual({
+        a: { method: 'elicitation/create', params: { requestedSchema } },
+      })
+    }
+  )
 
   it('keeps the first 100 requests in key order', () => {
     const keys = Array.from({ length: 150 }, (_, index) => `k${String(index).padStart(3, '0')}`)
@@ -459,7 +507,17 @@ describe('normalizeInputResponses', () => {
     ['an elicitation', { a: { action: 'accept', content: { name: 'Ada' } } }, { a: { action: 'accept' } }],
     ['roots', { a: { roots: [{ uri: 'file:///x' }] } }, { a: {} }],
     ['a sampled message', { a: { role: 'assistant', content: { type: 'text', text: 'hi' } } }, { a: {} }],
+    [
+      'a decline and a cancel',
+      { a: { action: 'decline' }, b: { action: 'cancel' } },
+      { a: { action: 'decline' }, b: { action: 'cancel' } },
+    ],
     ['a non-string action', { a: { action: { name: 'Ada' } } }, { a: {} }],
+    [
+      'an action the protocol does not have',
+      { a: { action: 'Accept' }, b: { action: 'accept ' }, c: { action: 'Ada Lovelace' } },
+      { a: {}, b: {}, c: {} },
+    ],
     ['answers that are not objects', { b: 'Ada', a: null }, { a: {}, b: {} }],
     ['no answers', {}, undefined],
     ['undefined', undefined, undefined],

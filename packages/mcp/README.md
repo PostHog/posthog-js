@@ -158,12 +158,15 @@ for the round before. Both events carry `$mcp_parameters`.
 
 What is kept out:
 
-- **The answers.** Only an elicitation's `action` (`accept`, `decline`, or `cancel`) is captured. What
-  the user typed, the client's roots, and sampled messages are never captured.
+- **The answers.** Only an elicitation's `action` is captured, and only `accept`, `decline`, or
+  `cancel`. What the user typed, the client's roots, and sampled messages are never captured.
+- **Pre-filled values.** Every `default` in a form's `requestedSchema` is removed.
 - **`requestState`**, `_meta`, and `task`.
 - **Personal data in a question.** Emails, phone numbers, card numbers, IP addresses, and US SSNs are
-  removed from each request's `message`, because servers often write the user's details into it.
-- **Credentials** anywhere in a request, as in every captured value.
+  removed from each request's `message`, because servers often write the user's details into it. The
+  message is then cut to 2,048 characters.
+- **Credentials** anywhere in a request, as in every captured value, and in the keys of both
+  properties, which are cut to 256 characters.
 
 On `2025-11-25` the MCP SDK asks the user itself and runs the tool again in the same request, so the
 whole exchange is one `$mcp_tool_call`. If the MCP SDK gives up, such as at its round cap, that call is
