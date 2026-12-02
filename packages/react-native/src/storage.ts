@@ -150,10 +150,10 @@ export class PostHogRNStorage {
     const preloadResult = !legacy
       ? ownResult
       : isPromise(ownResult)
-        ? Promise.all([ownResult, this.storage.getItem(legacy.name)]).then(([own, legacyContent]) =>
+        ? Promise.all([ownResult, this._readLegacy(legacy.name)]).then(([own, legacyContent]) =>
             // Only a launch that still finds a 4.x entry waits for other takeovers.
             isMissing(legacyContent)
-              ? this._takeOverLegacy(legacy, own)
+              ? this._takeOverLegacy(legacy, own, legacyContent ?? null)
               : oneTakeoverAtATime(async () => {
                   const content = await this._takeOverLegacy(legacy, own)
                   await this._legacyClaim
@@ -187,14 +187,19 @@ export class PostHogRNStorage {
    * is in memoryCache, and the 4.x entry is removed only after a write holding that content lands. Another token's
    * client gets nothing, as on iOS, where the first token set up takes over the shared files.
    */
-  private _takeOverLegacy(legacy: LegacyEntry, own: string | null): string | null | Promise<string | null> {
+  private _takeOverLegacy(
+    legacy: LegacyEntry,
+    own: string | null,
+    // The 4.x entry's content when the caller already read it.
+    legacyContent?: string | null
+  ): string | null | Promise<string | null> {
     const hasOwn = !isMissing(own)
     // An earlier launch copied the 4.x entry into this one and its removal is pending; populateMemoryCache finishes it.
     if (hasOwn && hasPendingRemoval(own as string)) {
       return own
     }
     const fallback = hasOwn ? own : null
-    return thenMaybe(this.storage.getItem(legacy.name), (content) => {
+    return thenMaybe(legacyContent !== undefined ? legacyContent : this._readLegacy(legacy.name), (content) => {
       const owner = legacyEntryOwners.get(legacy.backend)
       if (owner !== undefined && owner !== legacy.projectToken) {
         return fallback
@@ -216,7 +221,7 @@ export class PostHogRNStorage {
         return this._takeLegacy(legacy, present)
       }
       // Each entry is marked on its own, so a launch cut short can leave one marked; that mark counts for both.
-      return thenMaybe(this.storage.getItem(legacy.sibling), (sibling) => {
+      return thenMaybe(this._readLegacy(legacy.sibling), (sibling) => {
         const claimant =
           legacyEntryOwners.get(legacy.backend) ?? (isMissing(sibling) ? undefined : takenByOf(sibling as string))
         if (claimant !== undefined && claimant !== legacy.projectToken) {
@@ -226,6 +231,23 @@ export class PostHogRNStorage {
         return this._takeLegacy(legacy, present)
       })
     })
+  }
+
+  /**
+   * Reads a 4.x entry, which a failed read leaves missing: only a failed read of this storage's own entry fails the
+   * preload, so a store whose read of a missing key rejects, or a 4.x entry too big to read, keeps the token's state.
+   */
+  private _readLegacy(name: string): string | null | Promise<string | null> {
+    const failed = (err: unknown): null => {
+      console.warn('PostHog failed to read the storage entry 4.x shared between tokens:', err)
+      return null
+    }
+    try {
+      const result = this.storage.getItem(name)
+      return isPromise(result) ? result.then(undefined, failed) : result
+    } catch (err) {
+      return failed(err)
+    }
   }
 
   private _takeLegacy(legacy: LegacyEntry, content: string): string {

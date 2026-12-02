@@ -524,6 +524,54 @@ describe('4.x entry ownership across clients', () => {
     expect(a.getItem('distinct_id')).toBe('current')
   })
 
+  it("keeps a token's own entry when its store rejects reads of a missing 4.x entry", async () => {
+    entries['.posthog-rn-phc_a.json'] = stored({ distinct_id: 'current', opted_out: true })
+    entries['.posthog-rn-logs-phc_a.json'] = stored({ logs_queue: ['5x-log'] })
+    const storage: PostHogCustomStorage = {
+      getItem: async (key) => {
+        if (!(key in entries)) {
+          throw new Error(`ENOENT: no such file or directory, open '${key}'`)
+        }
+        return entries[key]
+      },
+      setItem: async (key, value) => {
+        entries[key] = value
+      },
+    }
+
+    const events = storageModule.createEventsStorage(storage, 'phc_a', true, storage)
+    const logs = storageModule.createLogsStorage(storage, 'phc_a', true, storage)
+    await Promise.all([events.preloadPromise, logs.preloadPromise])
+
+    expect(events.getItem('distinct_id')).toBe('current')
+    expect(events.getItem('opted_out')).toBe(true)
+    expect(logs.getItem('logs_queue')).toEqual(['5x-log'])
+  })
+
+  it("keeps a token's own entry when a 4.x entry can't be read", async () => {
+    entries['.posthog-rn-phc_a.json'] = stored({ distinct_id: 'current' })
+    entries['.posthog-rn-logs-phc_a.json'] = stored({ logs_queue: ['5x-log'] })
+    entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user' })
+    const storage: PostHogCustomStorage = {
+      getItem: async (key) => {
+        if (key === LEGACY_EVENTS) {
+          throw new Error('Row too big to fit into CursorWindow')
+        }
+        return entries[key] ?? null
+      },
+      setItem: async (key, value) => {
+        entries[key] = value
+      },
+    }
+
+    const events = storageModule.createEventsStorage(storage, 'phc_a', true, storage)
+    const logs = storageModule.createLogsStorage(storage, 'phc_a', true, storage)
+    await Promise.all([events.preloadPromise, logs.preloadPromise])
+
+    expect(events.getItem('distinct_id')).toBe('current')
+    expect(logs.getItem('logs_queue')).toEqual(['5x-log'])
+  })
+
   describe.each([
     ['the events entry', [] as string[]],
     ['the logs entry', [LEGACY_EVENTS]],
