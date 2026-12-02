@@ -561,7 +561,6 @@ function contentOf(send: UncheckedSend, distinctId: string | undefined): SendCon
       message: 'Send either templateId, or templateKey with subject and html, text or react.',
     })
   }
-  refuseCategory(send)
   const content =
     send.templateKey === undefined
       ? { content: templateContent(send, distinctId), files: [] }

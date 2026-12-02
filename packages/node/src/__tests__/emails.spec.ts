@@ -1648,6 +1648,31 @@ describe('emails', () => {
       expect(fetch).not.toHaveBeenCalled()
     })
 
+    it('sends a code email whose category getter needs html first and returns nothing', async () => {
+      class CategoryAfterRender {
+        to = 'user@example.com'
+        templateKey = 'welcome'
+        subject = 'Hi'
+        #rendered = false
+        get html(): string {
+          this.#rendered = true
+          return '<p>Hi</p>'
+        }
+        get category(): undefined {
+          if (!this.#rendered) {
+            throw new Error('read html first')
+          }
+          return undefined
+        }
+      }
+      replies = [accepted()]
+
+      const { error } = await posthog.emails.send(new CategoryAfterRender() as unknown as SendEmailOptions)
+
+      expect(error).toBeNull()
+      expect(fetch).toHaveBeenCalledTimes(1)
+    })
+
     it.each([
       ['attachments that are not a list', { filename: 'a.txt', content: 'YQ==' }, 'attachments'],
       ['a hole in a sparse list of attachments', new Array(1), 'attachments__0'],
