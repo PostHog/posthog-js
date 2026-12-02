@@ -29,18 +29,32 @@ describe('same-origin iframe content after a checkout', () => {
     await browser.close();
   });
 
-  it.each([
+  const streams = [
     // With recordCrossOriginIframes on, the recorder sends the copy of the
     // iframe document from the previous attach just ahead of the current one.
     [true, 'as recorded'],
     [false, 'as recorded'],
     // The same order of events, whatever the recorder sends.
     [false, 'with the earlier copy sent again'],
-  ])(
-    'replays the iframe as it is after the checkout (recordCrossOriginIframes: %s, %s)',
-    async (recordCrossOriginIframes, stream) => {
+  ] as const;
+  const players = [
+    // the PostHog app plays live on the real DOM
+    'playing live on the real DOM',
+    'seeking on the real DOM',
+    'seeking in the virtual DOM',
+  ] as const;
+
+  it.each(
+    streams.flatMap(([recordCrossOriginIframes, stream]) =>
+      players.map(
+        (player) => [recordCrossOriginIframes, stream, player] as const,
+      ),
+    ),
+  )(
+    'replays the iframe as it is after the checkout (recordCrossOriginIframes: %s, %s, %s)',
+    async (recordCrossOriginIframes, stream, player) => {
       const result = await page.evaluate(
-        async (recordCrossOriginIframes, resendEarlierCopy) => {
+        async (recordCrossOriginIframes, resendEarlierCopy, player) => {
           const { record, Replayer } = (
             window as unknown as {
               rrweb: typeof import('../../src');
@@ -93,10 +107,17 @@ describe('same-origin iframe content after a checkout', () => {
               timestamp: events[lastFullSnapshot].timestamp,
             });
           }
-          const replayer = new Replayer(replayed);
-          replayer.pause(
-            replayed[replayed.length - 1].timestamp - replayed[0].timestamp + 1,
-          );
+          const replayer = new Replayer(replayed, {
+            useVirtualDom: player === 'seeking in the virtual DOM',
+          });
+          const duration =
+            replayed[replayed.length - 1].timestamp - replayed[0].timestamp;
+          if (player === 'playing live on the real DOM') {
+            replayer.play(0);
+            await new Promise((resolve) => setTimeout(resolve, duration + 500));
+          } else {
+            replayer.pause(duration + 1);
+          }
           await new Promise((resolve) =>
             requestAnimationFrame(() => requestAnimationFrame(resolve)),
           );
@@ -116,6 +137,7 @@ describe('same-origin iframe content after a checkout', () => {
         },
         recordCrossOriginIframes,
         stream !== 'as recorded',
+        player,
       );
 
       expect(result.hadFirstAttach).toBe(true);

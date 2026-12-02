@@ -288,12 +288,21 @@ export class Replayer {
   // The last document attached to each iframe, by the iframe element's id.
   private attachedIframeDocuments: Map<number, addedNodeMutation> = new Map();
 
-  // The attach that built the last iframe document, kept only until another
-  // event can change that document.
-  private lastIframeAttach: {
-    mutation: addedNodeMutation;
-    iframeEl: HTMLIFrameElement | RRIFrameElement;
-  } | null = null;
+  // The attach that last built each iframe's document, by the iframe element's
+  // id, kept only until another event can change a document.
+  private lastIframeAttaches: Map<
+    number,
+    {
+      mutation: addedNodeMutation;
+      iframeEl: HTMLIFrameElement | RRIFrameElement;
+    }
+  > = new Map();
+
+  // The ids of the documents that are being attached right now.
+  private attachingDocumentIds: Set<number> = new Set();
+
+  // The documents queued again because the document around them is replaced.
+  private keptIframeDocuments: Set<addedNodeMutation> = new Set();
 
   private mousePos: mouseMovePos | null = null;
   private touchActive: boolean | null = null;
@@ -511,7 +520,8 @@ export class Replayer {
       this.firstFullSnapshot = null;
       this.mirror.reset();
       this.attachedIframeDocuments.clear();
-      this.lastIframeAttach = null;
+      this.keptIframeDocuments.clear();
+      this.lastIframeAttaches.clear();
       this.styleMirror.reset();
       this.cssomStyles.clear();
       this.pendingAdoptedStyleSheets.clear();
@@ -807,7 +817,8 @@ export class Replayer {
     // Reset caches and mirrors
     this.mirror.reset();
     this.attachedIframeDocuments.clear();
-    this.lastIframeAttach = null;
+    this.keptIframeDocuments.clear();
+    this.lastIframeAttaches.clear();
     this.styleMirror.reset();
     this.cssomStyles.clear();
     this.pendingAdoptedStyleSheets.clear();
@@ -1245,7 +1256,8 @@ export class Replayer {
 
     this.mirror.reset();
     this.attachedIframeDocuments.clear();
-    this.lastIframeAttach = null;
+    this.keptIframeDocuments.clear();
+    this.lastIframeAttaches.clear();
     rebuild(event.data.node, {
       doc: this.iframe.contentDocument,
       afterAppend,
@@ -1255,10 +1267,12 @@ export class Replayer {
     afterAppend(this.iframe.contentDocument, event.data.node.id);
 
     for (const { mutationInQueue, builtNode } of collectedIframes) {
-      this.attachDocumentToIframe(mutationInQueue, builtNode);
+      // out of the queue first, so an iframe built by this attach cannot take
+      // the same document again
       this.newDocumentQueue = this.newDocumentQueue.filter(
         (m) => m !== mutationInQueue,
       );
+      this.attachDocumentToIframe(mutationInQueue, builtNode);
     }
     const { documentElement, head } = this.iframe.contentDocument;
     this.insertStyleRules(documentElement, head);
@@ -1319,20 +1333,41 @@ export class Replayer {
     mutation: addedNodeMutation,
     iframeEl: HTMLIFrameElement | RRIFrameElement,
   ) {
+    // Recorded content is untrusted. A document that holds the iframe it is
+    // queued for, directly or through the documents inside it, would be
+    // attached into itself without end.
+    if (this.attachingDocumentIds.has(mutation.node.id)) {
+      this.warn(
+        'Skipping an iframe document that is attached inside itself',
+        mutation,
+      );
+      return;
+    }
+    this.attachingDocumentIds.add(mutation.node.id);
+    try {
+      this.buildDocumentInIframe(mutation, iframeEl);
+    } finally {
+      this.attachingDocumentIds.delete(mutation.node.id);
+    }
+  }
+
+  private buildDocumentInIframe(
+    mutation: addedNodeMutation,
+    iframeEl: HTMLIFrameElement | RRIFrameElement,
+  ) {
     const mirror: RRDOMMirror | Mirror = this.usingVirtualDom
       ? this.virtualDom.mirror
       : this.mirror;
     type TNode = typeof mirror extends Mirror ? Node : RRNode;
     type TMirror = typeof mirror extends Mirror ? Mirror : RRDOMMirror;
 
-    // The recorder can send the same copy of a document several times in a
-    // row. The document is already built from it and nothing has changed it
-    // since, so building it again would only repeat the work.
-    const last = this.lastIframeAttach;
+    // The recorder can send the same copy of a document more than once. The
+    // document is already built from it and nothing has changed it since, so
+    // building it again would only repeat the work.
+    const last = this.lastIframeAttaches.get(mutation.parentId);
     if (
       last &&
       last.iframeEl === iframeEl &&
-      last.mutation.parentId === mutation.parentId &&
       (mirror as TMirror).has(mutation.node.id) &&
       isSameSerializedTree(last.mutation.node, mutation.node)
     ) {
@@ -1348,14 +1383,42 @@ export class Replayer {
     if (previousDocument) {
       // Replacing the document empties the iframes inside it. The recorder does
       // not send every one of their documents again, so they wait in the queue
-      // for the iframe elements that the new content builds.
-      keptDocuments = this.documentsAttachedInside(mutation, mirror);
-      this.newDocumentQueue.push(...keptDocuments);
+      // for the iframe elements that the new content builds. A document that is
+      // itself being put back has its inner documents in the queue already.
+      if (!this.keptIframeDocuments.has(mutation)) {
+        keptDocuments = this.documentsAttachedInside(mutation, mirror);
+        keptDocuments.forEach((kept) => this.keptIframeDocuments.add(kept));
+        this.newDocumentQueue.push(...keptDocuments);
+      }
       (mirror as TMirror).removeNodeFromMap(
         previousDocument as unknown as TNode,
       );
     }
     this.attachedIframeDocuments.set(mutation.parentId, mutation);
+    try {
+      this.buildAttachedDocument(mutation, iframeEl, mirror);
+    } finally {
+      // A kept document whose iframe the new content no longer has must not
+      // attach to an iframe that takes the same id later.
+      if (keptDocuments.length) {
+        const kept = new Set(keptDocuments);
+        this.newDocumentQueue = this.newDocumentQueue.filter(
+          (m) => !kept.has(m),
+        );
+        keptDocuments.forEach((m) => this.keptIframeDocuments.delete(m));
+      }
+    }
+    // set last, after the documents of the iframes inside have been attached
+    this.lastIframeAttaches.set(mutation.parentId, { mutation, iframeEl });
+  }
+
+  private buildAttachedDocument(
+    mutation: addedNodeMutation,
+    iframeEl: HTMLIFrameElement | RRIFrameElement,
+    mirror: RRDOMMirror | Mirror,
+  ) {
+    type TNode = typeof mirror extends Mirror ? Node : RRNode;
+    type TMirror = typeof mirror extends Mirror ? Mirror : RRDOMMirror;
 
     const collectedIframes: AppendedIframe[] = [];
     const collectedDialogs = new Set<HTMLDialogElement>();
@@ -1401,22 +1464,15 @@ export class Replayer {
     afterAppend(iframeEl.contentDocument! as Document, mutation.node.id);
 
     for (const { mutationInQueue, builtNode } of collectedIframes) {
-      this.attachDocumentToIframe(mutationInQueue, builtNode);
+      // out of the queue first, so an iframe built by this attach cannot take
+      // the same document again
       this.newDocumentQueue = this.newDocumentQueue.filter(
         (m) => m !== mutationInQueue,
       );
-    }
-    // A kept document whose iframe the new content no longer has must not
-    // attach to an iframe that takes the same id later.
-    if (keptDocuments.length) {
-      this.newDocumentQueue = this.newDocumentQueue.filter(
-        (m) => !keptDocuments.includes(m),
-      );
+      this.attachDocumentToIframe(mutationInQueue, builtNode);
     }
 
     collectedDialogs.forEach((d) => applyDialogToTopLevel(d));
-    // set last, after the documents of the iframes inside have been attached
-    this.lastIframeAttach = { mutation, iframeEl };
   }
 
   /**
@@ -1428,21 +1484,28 @@ export class Replayer {
     attached: addedNodeMutation,
     mirror: RRDOMMirror | Mirror,
   ): addedNodeMutation[] {
-    const documentIds = new Set([attached.node.id]);
+    // the attached documents, by the id of the document that holds their iframe
+    const byHoldingDocument = new Map<number, addedNodeMutation[]>();
+    this.attachedIframeDocuments.forEach((nested, iframeId) => {
+      if (iframeId === attached.parentId) return;
+      const iframe = (mirror as Mirror).getNode(iframeId);
+      const rootId = iframe && (mirror as Mirror).getMeta(iframe)?.rootId;
+      if (rootId === undefined || rootId === null) return;
+      const held = byHoldingDocument.get(rootId);
+      if (held) held.push(nested);
+      else byHoldingDocument.set(rootId, [nested]);
+    });
+
     const inside: addedNodeMutation[] = [];
-    let found = true;
-    while (found) {
-      found = false;
-      this.attachedIframeDocuments.forEach((nested, iframeId) => {
-        if (iframeId === attached.parentId || inside.includes(nested)) return;
-        const iframe = (mirror as Mirror).getNode(iframeId);
-        const rootId = iframe && (mirror as Mirror).getMeta(iframe)?.rootId;
-        if (rootId === undefined || rootId === null) return;
-        if (!documentIds.has(rootId)) return;
-        documentIds.add(nested.node.id);
+    const seen = new Set([attached.node.id]);
+    const pending = [attached.node.id];
+    for (let i = 0; i < pending.length; i++) {
+      for (const nested of byHoldingDocument.get(pending[i]) ?? []) {
+        if (seen.has(nested.node.id)) continue;
+        seen.add(nested.node.id);
+        pending.push(nested.node.id);
         inside.push(nested);
-        found = true;
-      });
+      }
     }
     return inside;
   }
@@ -1600,10 +1663,10 @@ export class Replayer {
     // An attach compares itself with the one before it, and the recorder sends
     // a document's adopted stylesheets after each attach. Any other event can
     // change the document, so the next attach has to build it again.
-    const keepsLastIframeAttach =
+    const keepsLastIframeAttaches =
       d.source === IncrementalSource.AdoptedStyleSheet ||
       (d.source === IncrementalSource.Mutation && d.isAttachIframe === true);
-    if (!keepsLastIframeAttach) this.lastIframeAttach = null;
+    if (!keepsLastIframeAttaches) this.lastIframeAttaches.clear();
     switch (d.source) {
       case IncrementalSource.Mutation: {
         try {
@@ -2290,12 +2353,12 @@ export class Replayer {
           (m) => m.parentId === targetId,
         );
         if (mutationInQueue) {
+          this.newDocumentQueue = this.newDocumentQueue.filter(
+            (m) => m !== mutationInQueue,
+          );
           this.attachDocumentToIframe(
             mutationInQueue,
             target as HTMLIFrameElement,
-          );
-          this.newDocumentQueue = this.newDocumentQueue.filter(
-            (m) => m !== mutationInQueue,
           );
         }
       }

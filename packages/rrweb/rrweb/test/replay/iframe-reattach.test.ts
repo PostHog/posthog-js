@@ -362,4 +362,131 @@ describe('attaching an iframe document that was attached before', () => {
       expect(warn).not.toHaveBeenCalled();
     },
   );
+
+  // At a full snapshot the recorder sends the stored copy of every iframe
+  // first and the current copies after, so the copies of one iframe are not
+  // next to each other.
+  it.each(['live', 'fast-forward'])(
+    'builds each document once when the copies of two iframes alternate (%s)',
+    async (mode) => {
+      const OTHER_IFRAME_ID = 6;
+      const OTHER_DOCUMENT_ID = 40;
+      const other = nodesIn(OTHER_DOCUMENT_ID);
+      const otherDocument = (): serializedNodeWithId => ({
+        type: NodeType.Document,
+        id: OTHER_DOCUMENT_ID,
+        childNodes: [
+          other.element('html', 41, [
+            other.element('head', 42),
+            other.element('body', 43, [
+              other.element('p', 44, [other.text('other', 45)]),
+            ]),
+          ]),
+        ],
+      });
+      const builds: Record<number, number> = { 14: 0, 44: 0 };
+      await replay(
+        [
+          {
+            type: EventType.FullSnapshot,
+            timestamp: 1000,
+            data: {
+              node: {
+                type: NodeType.Document,
+                id: 1,
+                childNodes: [
+                  top.element('html', 2, [
+                    top.element('head', 3),
+                    top.element('body', 4, [
+                      top.element('iframe', IFRAME_ID),
+                      top.element('iframe', OTHER_IFRAME_ID),
+                    ]),
+                  ]),
+                ],
+              },
+              initialOffset: { top: 0, left: 0 },
+            },
+          },
+          attach(1010, IFRAME_ID, sameDocument()),
+          attach(1011, OTHER_IFRAME_ID, otherDocument()),
+          attach(1012, IFRAME_ID, sameDocument()),
+          attach(1013, OTHER_IFRAME_ID, otherDocument()),
+          lastEvent,
+        ],
+        mode,
+        (_node, { id }) => {
+          if (id in builds) builds[id]++;
+        },
+      );
+
+      expect(builds).toEqual({ 14: 1, 44: 1 });
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['live', 'fast-forward', 'fast-forward in the virtual DOM'])(
+    'looks up the documents inside a replaced document once, however deep (%s)',
+    async (mode) => {
+      // each document holds the iframe of the next one
+      const chain = [DOCUMENT_ID, 30, 50, 70];
+      const iframeIn = (documentId: number) => documentId + 6;
+      const link = (documentId: number, label: string) => {
+        const nodes = nodesIn(documentId);
+        const last = documentId === chain[chain.length - 1];
+        return {
+          type: NodeType.Document,
+          id: documentId,
+          childNodes: [
+            nodes.element('html', documentId + 1, [
+              nodes.element('head', documentId + 2),
+              nodes.element('body', documentId + 3, [
+                nodes.element('p', documentId + 4, [
+                  nodes.text(label, documentId + 5),
+                ]),
+                ...(last
+                  ? []
+                  : [nodes.element('iframe', iframeIn(documentId))]),
+              ]),
+            ]),
+          ],
+        } as serializedNodeWithId;
+      };
+      const lookups = vi.spyOn(
+        Replayer.prototype as unknown as {
+          documentsAttachedInside: (...args: unknown[]) => unknown;
+        },
+        'documentsAttachedInside',
+      );
+
+      let attached = await replay(
+        [
+          fullSnapshot,
+          ...chain.map((documentId, depth) =>
+            attach(
+              1010 + depth,
+              depth === 0 ? IFRAME_ID : iframeIn(chain[depth - 1]),
+              link(documentId, `level ${depth}`),
+            ),
+          ),
+          attach(1020, IFRAME_ID, link(DOCUMENT_ID, 'level 0 again')),
+          lastEvent,
+        ],
+        mode,
+      );
+
+      expect(lookups).toHaveBeenCalledTimes(1);
+      const labels = [attached.body.querySelector('p')!.textContent];
+      for (let depth = 1; depth < chain.length; depth++) {
+        attached = attached.body.querySelector('iframe')!.contentDocument!;
+        labels.push(attached.body.querySelector('p')!.textContent);
+      }
+      expect(labels).toEqual([
+        'level 0 again',
+        'level 1',
+        'level 2',
+        'level 3',
+      ]);
+      expect(warn).not.toHaveBeenCalled();
+    },
+  );
 });
