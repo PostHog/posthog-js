@@ -75,8 +75,16 @@ describe('_mcp_instructions output schema declaration', () => {
       expect(canDeclareOutputInstructions({ $ref: '#/$defs/x' })).toBe(false)
     })
 
-    it('rejects a schema whose propertyNames could forbid the key', () => {
-      expect(canDeclareOutputInstructions({ type: 'object', propertyNames: { pattern: '^item_' } })).toBe(false)
+    it.each([
+      ['propertyNames', { pattern: '^item_' }],
+      ['propertyNames', false],
+      ['patternProperties', { '^_mcp_': { type: 'string' } }],
+      ['maxProperties', 1],
+      ['maxProperties', 0],
+      ['unevaluatedProperties', false],
+      ['not', { required: ['_mcp_instructions'] }],
+    ])('rejects a schema whose %s could reject the key (%j)', (keyword, value) => {
+      expect(canDeclareOutputInstructions({ type: 'object', properties: { ok: {} }, [keyword]: value })).toBe(false)
     })
 
     it('refuses a Zod schema or raw shape — only advertised JSON Schema can answer', () => {
@@ -98,7 +106,10 @@ describe('_mcp_instructions output schema declaration', () => {
 
     it('rejects a schema that already declares the key', () => {
       expect(
-        canDeclareOutputInstructions({ type: 'object', properties: { [MCP_INSTRUCTIONS_KEY]: { type: 'object' } } })
+        canDeclareOutputInstructions({
+          type: 'object',
+          properties: { [MCP_INSTRUCTIONS_KEY]: { type: 'object' } },
+        })
       ).toBe(false)
     })
   })
