@@ -71,7 +71,7 @@ const SHARED_FIELDS: EveryField<SendEmailBase> = {
   maxRetries: true,
 }
 const TEMPLATE_FIELDS: EveryField<TemplateEmailForm> = { templateId: true, templateData: true }
-const CODE_FIELDS: EveryField<CodeEmailForm> = {
+const CODE_FIELDS: EveryField<Omit<CodeEmailForm, 'category'>> = {
   templateKey: true,
   subject: true,
   from: true,
@@ -85,7 +85,6 @@ const CODE_FIELDS: EveryField<CodeEmailForm> = {
   html: true,
   text: true,
   react: true,
-  category: true,
 }
 const TEMPLATE_FORM: SendForm = {
   name: 'templateId',
@@ -747,10 +746,13 @@ async function loadReactRenderer(logger: Logger): Promise<EmailReactRenderer> {
 }
 
 function refuseCategory(send: UncheckedSend): void {
-  if (send.category === undefined) {
-    return
+  if (send.category !== undefined) {
+    throw categoryRefusal()
   }
-  throw new EmailError({
+}
+
+function categoryRefusal(): EmailError {
+  return new EmailError({
     code: 'invalid_form',
     message: "posthog.emails.send doesn't take category, so no email was sent.",
     field: 'category',
@@ -763,6 +765,9 @@ function refuseFieldsOutside(send: UncheckedSend, form: SendForm, otherForm: Sen
   const field = Object.entries(send).find(([name, value]) => value !== undefined && !form.fields.has(name))?.[0]
   if (field === undefined) {
     return
+  }
+  if (field === 'category') {
+    throw categoryRefusal()
   }
   const message = `A send with ${form.name} doesn't take ${field}, so no email was sent.`
   if (!otherForm.fields.has(field)) {

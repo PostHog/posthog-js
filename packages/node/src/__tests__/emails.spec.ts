@@ -1588,38 +1588,63 @@ describe('emails', () => {
       expect(fetch).not.toHaveBeenCalled()
     })
 
-    it('refuses a category that an options class reads from a getter', async () => {
-      class LegacyCodeSend {
-        to = 'user@example.com'
-        templateKey = 'welcome'
-        subject = 'Hi'
-        html = '<p>Hi</p>'
-        get category(): string {
-          return 'newsletter'
-        }
+    class LegacyCodeSend {
+      to = 'user@example.com'
+      templateKey = 'welcome'
+      subject = 'Hi'
+      html = '<p>Hi</p>'
+      get category(): string {
+        return 'newsletter'
       }
-
-      const { error } = await posthog.emails.send(new LegacyCodeSend() as unknown as SendEmailOptions)
-
-      expect(error).toMatchObject({ code: 'invalid_form', field: 'category' })
-      expect(fetch).not.toHaveBeenCalled()
-    })
-
-    it('refuses a category that a content getter sets while the send is read', async () => {
-      class RenderingCodeSend {
-        to = 'user@example.com'
-        templateKey = 'welcome'
-        subject = 'Hi'
-        category: string | undefined = undefined
-        get html(): string {
-          this.category = 'newsletter'
-          return '<p>Hi</p>'
-        }
+    }
+    class RenderingCodeSend {
+      to = 'user@example.com'
+      templateKey = 'welcome'
+      subject = 'Hi'
+      category: string | undefined = undefined
+      get html(): string {
+        this.category = 'newsletter'
+        return '<p>Hi</p>'
       }
+    }
+    class OneShotCategoryCodeSend {
+      to = 'user@example.com'
+      templateKey = 'welcome'
+      subject = 'Hi'
+      #pending: string | undefined
+      get html(): string {
+        this.#pending = 'newsletter'
+        return '<p>Hi</p>'
+      }
+      get category(): string | undefined {
+        const category = this.#pending
+        this.#pending = undefined
+        return category
+      }
+    }
+    class TemplateDataSetsCategory {
+      to = 'user@example.com'
+      templateId = TEMPLATE_ID
+      category: string | undefined = undefined
+      get templateData(): Record<string, string> {
+        this.category = 'newsletter'
+        return {}
+      }
+    }
 
-      const { error } = await posthog.emails.send(new RenderingCodeSend() as unknown as SendEmailOptions)
+    it.each([
+      ['a category getter on an options class', LegacyCodeSend],
+      ['a content getter that sets category', RenderingCodeSend],
+      ['a category getter that clears itself once read', OneShotCategoryCodeSend],
+      ['a templateData getter that sets category', TemplateDataSetsCategory],
+    ])('refuses %s and points marketing email to workflows', async (_name, Options) => {
+      const { error } = await posthog.emails.send(new Options() as unknown as SendEmailOptions)
 
-      expect(error).toMatchObject({ code: 'invalid_form', field: 'category' })
+      expect(error).toMatchObject({
+        code: 'invalid_form',
+        field: 'category',
+        fix: 'Send marketing email through a PostHog workflow.',
+      })
       expect(fetch).not.toHaveBeenCalled()
     })
 
