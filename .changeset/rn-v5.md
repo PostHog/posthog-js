@@ -78,4 +78,4 @@
 - Debug mode logs only the name and uuid of each event, the number of events in each flush, and the type of an error `before_send` throws, like posthog-ios, posthog-android and posthog-node, instead of the whole event
 - Take the random bits of event uuids from `crypto.getRandomValues` when the runtime has it, such as with `react-native-get-random-values` imported first, like posthog-node; otherwise `Math.random`, as in 4.x
 - Keep a registered `$cookieless_mode`, `$ignore_sent_at` or `$product_tour_id` on minimal `$feature_flag_called` events, like posthog-ios and posthog-node
-- Fix an event that matches a session replay event trigger and carries its own `$session_id` starting a new session behind the native recorder's back when the SDK session has expired, like the trigger-group check
+- Fix an event that carries its own `$session_id` and matches a session replay event trigger starting a new session that session replay doesn't follow, when the SDK session has expired
