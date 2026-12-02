@@ -128,6 +128,7 @@ const ONE_KB = 1024
 const ONE_MINUTE = 1000 * 60
 const FIVE_MINUTES = ONE_MINUTE * 5
 const ONE_HOUR = ONE_MINUTE * 60
+const RRWEB_FIRST_SNAPSHOT_GRACE_MS = TWO_SECONDS
 const MIN_TRIGGER_PENDING_BUFFER_INTERVAL_MILLIS = 1000
 const MAX_TRIGGER_PENDING_BUFFER_INTERVAL_MILLIS = ONE_HOUR
 
@@ -417,6 +418,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _rrwebStartInProgress: { stopRequested: boolean; startRequested: boolean } | undefined = undefined
     private _lastRrwebRestartAt: number | undefined = undefined
     private _rrwebRestarts = 0
+    private _rrwebRestartCheckPending = false
     // the heal restart keeps the remote config trusted, so the replacement keeps the project's masking
     private _isRestartingRrweb = false
     // the cost object most recently read from rrweb; each snapshot produces a fresh
@@ -799,7 +801,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     private _tryAddCustomEvent(tag: string, payload: any): boolean {
-        return this._tryRRWebMethod(newQueuedEvent(() => getRRWebRecord()!.addCustomEvent(tag, payload)))
+        const added = this._tryRRWebMethod(newQueuedEvent(() => getRRWebRecord()!.addCustomEvent(tag, payload)))
+        if (!added) {
+            this._scheduleRrwebRestartCheck()
+        }
+        return added
     }
 
     private _canCaptureJsonLd(): boolean {
@@ -876,12 +882,25 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     private _tryTakeFullSnapshot(): boolean {
         const taken = this._tryRRWebMethod(newQueuedEvent(() => getRRWebRecord()!.takeFullSnapshot()))
-        const stopRrweb = this._stopRrweb
-        if (!taken && stopRrweb) {
-            // deferred so a restart never runs inside the old recorder's emit, whose in-flight event would land after the new snapshot
-            setTimeout(() => this._restartRrwebIfNotRecording(stopRrweb), 0)
+        if (!taken) {
+            this._scheduleRrwebRestartCheck()
         }
         return taken
+    }
+
+    private _scheduleRrwebRestartCheck(): void {
+        const stopRrweb = this._stopRrweb
+        if (!stopRrweb || this._rrwebRestartCheckPending) {
+            return
+        }
+        this._rrwebRestartCheckPending = true
+        // deferred so a restart never runs inside the old recorder's emit, whose in-flight event would land after the new snapshot.
+        // before its first full snapshot rrweb may still be waiting to initialise after DOMContentLoaded, so it gets longer
+        const delay = isUndefined(this._lastFullSnapshotSessionId) ? RRWEB_FIRST_SNAPSHOT_GRACE_MS : 0
+        setTimeout(() => {
+            this._rrwebRestartCheckPending = false
+            this._restartRrwebIfNotRecording(stopRrweb)
+        }, delay)
     }
 
     // another rrweb recorder's stop clears the module-level recording flag, leaving this one emitting
@@ -891,8 +910,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         if (
             this._stopRrweb !== stopRrweb ||
             this._rrwebStartInProgress ||
-            // before its first full snapshot rrweb may simply not have initialised yet
-            isUndefined(this._lastFullSnapshotSessionId) ||
             this._rrwebAttached ||
             !['interactive', 'complete'].includes(document?.readyState ?? '') ||
             (!isUndefined(this._lastRrwebRestartAt) && now - this._lastRrwebRestartAt < FIVE_MINUTES)
@@ -1785,6 +1802,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
         if (event.type !== EventType.IncrementalSnapshot) {
             return
+        }
+
+        if (isUndefined(this._lastFullSnapshotSessionId) && !this._rrwebAttached) {
+            // these incrementals can never be drawn, and a page with no custom events or periodic
+            // snapshot timer yet would otherwise never notice that rrweb stopped recording
+            this._scheduleRrwebRestartCheck()
         }
 
         if (
