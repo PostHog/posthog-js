@@ -88,6 +88,12 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
   if (Object.keys(schema).some((keyword) => !KEY_SAFE_ROOT_KEYWORDS.has(keyword))) {
     return false
   }
+  // A schema-valued catch-all already lets the tool return its own value under
+  // this key; declaring it as an object would narrow that contract.
+  const { additionalProperties } = schema as { additionalProperties?: unknown }
+  if (additionalProperties !== undefined && typeof additionalProperties !== 'boolean') {
+    return false
+  }
 
   // `properties` must be a plain object if it is present at all. A tool that
   // advertises something else is malformed, and harmlessly so until we try to
@@ -137,7 +143,13 @@ export function canDeclareRegisteredOutputInstructions(tool: {
   if ('_zod' in (tool.outputSchema as object)) {
     return canDeclareOutputInstructions(convertZod4OutputSchema(tool.outputSchema))
   }
-  return !Object.prototype.hasOwnProperty.call(shape, MCP_INSTRUCTIONS_KEY)
+  return !Object.prototype.hasOwnProperty.call(shape, MCP_INSTRUCTIONS_KEY) && !hasZod3Catchall(tool.outputSchema)
+}
+
+/** `zod-to-json-schema` emits a Zod 3 `.catchall()` as a schema-valued `additionalProperties`. */
+function hasZod3Catchall(schema: unknown): boolean {
+  const catchall = (schema as { _def?: { catchall?: { _def?: { typeName?: unknown } } } })._def?.catchall
+  return !!catchall && catchall._def?.typeName !== 'ZodNever'
 }
 
 type StandardJsonSchemaConverter = { output?: (options: { target: string }) => unknown }

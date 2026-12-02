@@ -86,6 +86,8 @@ describe('_mcp_instructions output schema declaration', () => {
       ['dependentRequired', { _mcp_instructions: ['receipt'] }],
       ['const', { ok: true }],
       ['enum', [{ ok: true }]],
+      ['additionalProperties', { type: 'string' }],
+      ['additionalProperties', {}],
     ])('rejects a schema whose %s could reject the key (%j)', (keyword, value) => {
       expect(canDeclareOutputInstructions({ type: 'object', properties: { ok: {} }, [keyword]: value })).toBe(false)
     })
@@ -533,6 +535,33 @@ describe('per-request high-level instances', () => {
     })
     expect(result.isError).toBeUndefined()
     expect(result.structuredContent).toEqual({ item_a: true })
+  })
+
+  it.each([
+    ['v1', () => z.object({ ok: z.boolean() }).catchall(z.string())],
+    ['v2', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
+  ] as const)('keeps a %s catch-all that already allows the key as the tool declared it', async (major, schema) => {
+    const owned = { ok: true, [MCP_INSTRUCTIONS_KEY]: 'mine' }
+    const listing = await connectFresh(build(major, schema(), owned))
+    const caller = await connectFresh(build(major, schema(), owned))
+    try {
+      const { tools } = await listing.client.listTools()
+      expect((tools[0].outputSchema as any).properties[MCP_INSTRUCTIONS_KEY]).toBeUndefined()
+      ;(caller.client as any).cacheToolMetadata(tools)
+      const result = await caller.client.callTool({ name: 'report', arguments: {} })
+      expect(result.structuredContent).toEqual(owned)
+    } finally {
+      await listing.cleanup()
+      await caller.cleanup()
+    }
+  })
+
+  it.each([
+    ['v1', () => z.object({ ok: z.boolean() }).catchall(z.string())],
+    ['v2', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
+  ] as const)('writes nothing into a %s catch-all on a fresh instance', async (major, schema) => {
+    const result = await dispatch(build(major, schema()), 'tools/call', { name: 'report', arguments: {} })
+    expect(result.structuredContent).toEqual({ ok: true })
   })
 
   it('writes nothing for ChatGPT, whose listing never declared the key', async () => {
