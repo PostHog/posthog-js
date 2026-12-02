@@ -617,6 +617,25 @@
     }
 }
 
+/* Skip Button (low-emphasis text action for optional questions) */
+.form-skip {
+    align-self: center;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    padding: 4px 8px;
+    border: none;
+    background: transparent;
+    color: var(--ph-survey-text-primary-color);
+    opacity: 0.7;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+
+    &:hover {
+        opacity: 1;
+    }
+}
+
 /* Validation Hint */
 .validation-hint {
     font-size: 12px;

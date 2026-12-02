@@ -670,6 +670,8 @@ export type SurveyAppearance = {
   allowGoBack?: boolean
   // Optional override for the back button label.
   backButtonText?: string
+  // Optional override for the skip button label shown on optional questions.
+  skipButtonText?: string
   // widget options
   widgetType?: SurveyWidgetType
   widgetSelector?: string
@@ -737,6 +739,7 @@ export interface SurveyTranslation {
   introScreenButtonText?: string
   submitButtonText?: string
   backButtonText?: string
+  skipButtonText?: string
 }
 
 export interface SurveyQuestionTranslation {
