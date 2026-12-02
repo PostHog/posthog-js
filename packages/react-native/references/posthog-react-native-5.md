@@ -3049,7 +3049,7 @@ Options for a call that sends an event, such as `capture()`, `identify()` or `al
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="property-getitem"></a> `getItem` | (`key`) => `string` \| `Promise`\<`string` \| `null`\> \| `null` | - |
-| <a id="property-removeitem"></a> `removeItem?` | (`key`) => `void` \| `Promise`\<`void`\> | Deletes an entry. Used to delete the storage entry 4.x shared between project tokens once 5.0 has copied it. Without it, that entry is set to an empty value instead. |
+| <a id="property-removeitem"></a> `removeItem?` | (`key`) => `void` \| `Promise`\<`void`\> | Deletes an entry. Used to delete the storage entries 4.x shared between project tokens once 5.0 no longer needs them. Without it, those entries are set to an empty value instead. |
 | <a id="property-setitem"></a> `setItem` | (`key`, `value`) => `void` \| `Promise`\<`void`\> | - |
 
 ### `PostHogErrorBoundaryFallbackProps`
