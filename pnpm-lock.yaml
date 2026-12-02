@@ -30,9 +30,6 @@ catalogs:
     '@babel/preset-typescript':
       specifier: ^7.27.1
       version: 7.28.5
-    '@posthog/cli':
-      specifier: ~0.19.1
-      version: 0.19.3
     '@rslib/core':
       specifier: 0.23.2
       version: 0.23.2
@@ -57,6 +54,9 @@ catalogs:
     esbuild-plugin-umd-wrapper:
       specifier: ^3.0.0
       version: 3.0.0
+    hog:
+      specifier: ^1.0.0
+      version: 1.0.0
     jsdom:
       specifier: ^26.1.0
       version: 26.1.0
@@ -893,15 +893,15 @@ importers:
 
   packages/nextjs-config:
     dependencies:
-      '@posthog/cli':
-        specifier: 'catalog:'
-        version: 0.19.3
       '@posthog/plugin-utils':
         specifier: workspace:^
         version: link:../plugin-utils
       '@posthog/webpack-plugin':
         specifier: workspace:^
         version: link:../webpack-plugin
+      hog:
+        specifier: 'catalog:'
+        version: 1.0.0
       posthog-js:
         specifier: '>=1.438.5'
         version: 1.438.7(@types/react@19.2.17)(react@19.2.7)
@@ -1006,15 +1006,15 @@ importers:
       '@nuxt/kit':
         specifier: '>=3.7.0'
         version: 4.1.3(magicast@0.5.3)
-      '@posthog/cli':
-        specifier: 'catalog:'
-        version: 0.19.3
       '@posthog/core':
         specifier: workspace:^
         version: link:../core
       '@posthog/plugin-utils':
         specifier: workspace:^
         version: link:../plugin-utils
+      hog:
+        specifier: 'catalog:'
+        version: 1.0.0
       posthog-js:
         specifier: workspace:^
         version: link:../browser
@@ -1118,6 +1118,9 @@ importers:
       cross-spawn:
         specifier: ^7.0.6
         version: 7.0.6
+      hog:
+        specifier: 'catalog:'
+        version: 1.0.0
     devDependencies:
       '@posthog-tooling/tsconfig-base':
         specifier: workspace:*
@@ -1345,12 +1348,12 @@ importers:
 
   packages/rollup-plugin:
     dependencies:
-      '@posthog/cli':
-        specifier: 'catalog:'
-        version: 0.19.3
       '@posthog/plugin-utils':
         specifier: workspace:^
         version: link:../plugin-utils
+      hog:
+        specifier: 'catalog:'
+        version: 1.0.0
       magic-string:
         specifier: ^0.30.17
         version: 0.30.21
@@ -1874,15 +1877,15 @@ importers:
 
   packages/webpack-plugin:
     dependencies:
-      '@posthog/cli':
-        specifier: 'catalog:'
-        version: 0.19.3
       '@posthog/core':
         specifier: workspace:^
         version: link:../core
       '@posthog/plugin-utils':
         specifier: workspace:^
         version: link:../plugin-utils
+      hog:
+        specifier: 'catalog:'
+        version: 1.0.0
     devDependencies:
       '@posthog-tooling/tsconfig-base':
         specifier: workspace:*
@@ -7143,11 +7146,6 @@ packages:
   '@posthog/browser-common@0.9.4':
     resolution: {integrity: sha512-QlG0WZFG9iTp9cmXTypB4cgnxBAD3GImrj9AwmA84uh8uy5vIVgVLjoTTdOAW29XL+kh/eLn/5ZtBQt2JQfR+w==}
 
-  '@posthog/cli@0.19.3':
-    resolution: {integrity: sha512-jR33tYxUGbBJszHZyEGKaliQNk3XJeMqk1AnJQwakzqg0eTsbIUtblt3deGFN1lJpghqRB/l9+Q5rxsHZ6cPYA==}
-    engines: {node: '>=14.14', npm: '>=6'}
-    hasBin: true
-
   '@posthog/coherence@1.10.1':
     resolution: {integrity: sha512-Ge373x9OJ360TivaVCvFDTfG4ObGhVGAvV6pXFY46Z8nB//ZJshLXtRqJB6CuJLu9rVUXOHYNOQazDKUus1ZEQ==}
     engines: {node: '>=22.18'}
@@ -7167,6 +7165,50 @@ packages:
 
   '@posthog/core@1.61.1':
     resolution: {integrity: sha512-qyMTxPfjeJkHIhpcukOgBN3BWXbCyFRPz8/Voy5qZtVh9NZqj3EhC6LLeYZuJhL3WpqhQTgn2FMIwAo/ag6fmw==}
+
+  '@posthog/hog-darwin-arm64@1.0.0':
+    resolution: {integrity: sha512-2m5EskPXAtl8GJ630WWUMAIp+giewyJNqkL1YOM64279KsGGBBflFzi3NR9OTlTTa7bduwnUEmnlObRa3TUGzA==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@posthog/hog-darwin-x64@1.0.0':
+    resolution: {integrity: sha512-wqWB3u0uLnbwyeNWiTvdWJ+kDTXvQnKpcV1wybtHc0Fym6Blgg7PB61MwX8+eEwNzx/IZbn8wDR0PAOVCRoMgQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@posthog/hog-linux-arm64-musl@1.0.0':
+    resolution: {integrity: sha512-nTeiFWVyJ8OkzHzUZhmQNnRJ+LkQh12icDN2YTJRHLdV+gWB2pNPtj/wReHwG2sI8+ojyDkfIirMnjsBFm6OWQ==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@posthog/hog-linux-arm64@1.0.0':
+    resolution: {integrity: sha512-hDrBa2/kMe/WOEqIFSSa9L7vRmkJA14o/Bh9OltpuZdPg48mrp9Rb0QcCYR4zrq2l2dJTAHp8ZCWojZnKz83Aw==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@posthog/hog-linux-x64-musl@1.0.0':
+    resolution: {integrity: sha512-UCckNj/cc4mC/jPICbF4b1uxmmscMIVJkiTnsKbREgWHjo/syK8jcil1Kfq8HSE0+pE7SbDbskebzRYeffHz4w==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@posthog/hog-linux-x64@1.0.0':
+    resolution: {integrity: sha512-Yg5oueRTgGchuoeYI8qpvBgud2MVw/yyTl2WegkMfOE5kdP5utLsuVSGQKJY5yZZcIN789Sh3iLBnIypN2C9QQ==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@posthog/hog-windows-arm64@1.0.0':
+    resolution: {integrity: sha512-saI1y9JzptFrW7OEceangoHI78u1dnQHbsq0HmGWFKHHKYPACl2yeL6bZHwIntwsWEcYWBFiOhF781ZRm8RkUA==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@posthog/hog-windows-x64@1.0.0':
+    resolution: {integrity: sha512-FezCxUX8PFhou/vNZji1BvIUgBBSNrawyLs8emLBtLLlPRzZe7t52g7Esx/od7GgudVlQqIOFAUwFMCViT5yTA==}
+    cpu: [x64]
+    os: [win32]
 
   '@posthog/types@1.415.2':
     resolution: {integrity: sha512-BIIHPyXcPZuNTImrR1qLqLKFw7j9o8co6LG/9OpLtpWJ3RT0y89Lx6VCtd37N9/dkr/qW7y0uPjJxAxjsALHtw==}
@@ -12870,6 +12912,11 @@ packages:
 
   highlight-es@1.0.3:
     resolution: {integrity: sha512-s/SIX6yp/5S1p8aC/NRDC1fwEb+myGIfp8/TzZz0rtAv8fzsdX7vGl3Q1TrXCsczFq8DI3CBFBCySPClfBSdbg==}
+
+  hog@1.0.0:
+    resolution: {integrity: sha512-db5JIVXXWniE9LZwRaHHyPBlFFASWrLabWnf6/DRO7b65HSQkzVKwlQU84+DvQF7UtwPehBxQIhjaqZIL88FiA==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   hoist-non-react-statics@3.3.2:
     resolution: {integrity: sha512-/gGivxi8JPKWNm/W0jSmzcMPpfpPLc3dY/6GxhX2hQ9iGj3aDfklV4ET7NjKpSinLpJ5vafa9iiGIEZg10SfBw==}
@@ -26628,10 +26675,6 @@ snapshots:
       '@posthog/core': 1.59.1
       '@posthog/types': 1.415.2
 
-  '@posthog/cli@0.19.3':
-    dependencies:
-      detect-libc: 2.1.2
-
   '@posthog/coherence@1.10.1':
     optionalDependencies:
       pyright: 1.1.414
@@ -26649,6 +26692,30 @@ snapshots:
   '@posthog/core@1.61.1':
     dependencies:
       '@posthog/types': 1.417.0
+
+  '@posthog/hog-darwin-arm64@1.0.0':
+    optional: true
+
+  '@posthog/hog-darwin-x64@1.0.0':
+    optional: true
+
+  '@posthog/hog-linux-arm64-musl@1.0.0':
+    optional: true
+
+  '@posthog/hog-linux-arm64@1.0.0':
+    optional: true
+
+  '@posthog/hog-linux-x64-musl@1.0.0':
+    optional: true
+
+  '@posthog/hog-linux-x64@1.0.0':
+    optional: true
+
+  '@posthog/hog-windows-arm64@1.0.0':
+    optional: true
+
+  '@posthog/hog-windows-x64@1.0.0':
+    optional: true
 
   '@posthog/types@1.415.2': {}
 
@@ -33758,6 +33825,17 @@ snapshots:
       is-es2016-keyword: 1.0.0
       js-tokens: 3.0.2
 
+  hog@1.0.0:
+    optionalDependencies:
+      '@posthog/hog-darwin-arm64': 1.0.0
+      '@posthog/hog-darwin-x64': 1.0.0
+      '@posthog/hog-linux-arm64': 1.0.0
+      '@posthog/hog-linux-arm64-musl': 1.0.0
+      '@posthog/hog-linux-x64': 1.0.0
+      '@posthog/hog-linux-x64-musl': 1.0.0
+      '@posthog/hog-windows-arm64': 1.0.0
+      '@posthog/hog-windows-x64': 1.0.0
+
   hoist-non-react-statics@3.3.2:
     dependencies:
       react-is: 16.13.1
@@ -38802,10 +38880,8 @@ snapshots:
       which: 2.0.2
       yargs: 17.7.2
     transitivePeerDependencies:
-      - bufferutil
       - supports-color
       - typescript
-      - utf-8-validate
 
   react-native-codegen@0.69.2(@babel/preset-env@7.28.5(@babel/core@7.28.5)):
     dependencies:

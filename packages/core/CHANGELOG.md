@@ -1,5 +1,12 @@
 # @posthog/core
 
+## 1.69.9
+
+### Patch Changes
+
+- [#5704](https://github.com/PostHog/posthog-js/pull/5704) [`69ff0d0`](https://github.com/PostHog/posthog-js/commit/69ff0d0d639aac30a0cc941650f73244e88134af) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Allow clearing captured exception breadcrumbs without discarding steps added after a deferred exception.
+  (2026-12-01)
+
 ## 1.69.8
 
 ### Patch Changes

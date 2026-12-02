@@ -98,7 +98,6 @@ describe('require_subresource_integrity callers', () => {
                 disable_surveys: false,
                 capture_dead_clicks: true,
                 capture_performance: { web_vitals: true },
-                capture_exceptions: true,
                 tracing_headers: ['example.com'],
                 logs: { captureConsoleLogs: true },
                 disable_product_tours: false,
@@ -110,7 +109,6 @@ describe('require_subresource_integrity callers', () => {
                 surveys: true,
                 productTours: true,
                 conversations: { enabled: true, token: 'conversations-token' } as any,
-                autocaptureExceptions: true,
                 capturePerformance: { web_vitals: true },
                 logs: { captureConsoleLogs: true } as any,
             }
@@ -125,7 +123,6 @@ describe('require_subresource_integrity callers', () => {
             'logs',
             'conversations',
             'product-tours',
-            'exception-autocapture',
             'tracing-headers',
             'intercom-integration',
             'crisp-chat-integration',

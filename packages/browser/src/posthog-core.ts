@@ -1131,6 +1131,17 @@ export class PostHog implements PostHogInterface {
             // distinct id == $device_id is a proxy for anonymous user
             this.persistence.set_property(USER_STATE, USER_STATE_ANONYMOUS)
         }
+
+        // Exception hooks must be ready before init returns, even when other extensions are deferred,
+        // and after initial identity is established so synchronous console errors carry a distinct_id.
+        const ext = { ...PostHog.__defaultExtensionClasses, ...this.config.__extensionClasses }
+        if (ext.exceptions) {
+            this._extensions.push((this.exceptions = this.exceptions ?? new ext.exceptions(this)))
+        }
+        if (ext.exceptionObserver) {
+            this._extensions.push((this.exceptionObserver = new ext.exceptionObserver(this)))
+        }
+
         // Set up event handler for pageleave
         // Use `onpagehide` if available, see https://calendar.perfplanet.com/2020/beaconing-in-practice/#beaconing-reliability-avoiding-abandons
         //
@@ -1268,9 +1279,6 @@ export class PostHog implements PostHogInterface {
 
         // Due to name mangling, we can't easily iterate and assign these extensions
         // The assignment needs to also be mangled. Thus, the loop is unrolled.
-        if (ext.exceptions) {
-            this._extensions.push((this.exceptions = this.exceptions ?? new ext.exceptions(this)))
-        }
         if (ext.historyAutocapture) {
             this._extensions.push((this.historyAutocapture = new ext.historyAutocapture(this)))
         }
@@ -1307,9 +1315,6 @@ export class PostHog implements PostHogInterface {
         }
         if (ext.webVitalsAutocapture) {
             this._enrollExtension((this.webVitalsAutocapture = new ext.webVitalsAutocapture(this)), initTasks)
-        }
-        if (ext.exceptionObserver) {
-            this._extensions.push((this.exceptionObserver = new ext.exceptionObserver(this)))
         }
         if (ext.deadClicksAutocapture) {
             this._extensions.push(
@@ -1845,6 +1850,16 @@ export class PostHog implements PostHogInterface {
         properties?: Properties | null,
         options?: CaptureOptions
     ): CaptureResult | undefined {
+        return this._captureEvent(event_name, properties, options)
+    }
+
+    /** @internal Capture an event, optionally using properties snapshotted before deferred delivery. */
+    _captureEvent(
+        event_name: EventName,
+        properties?: Properties | null,
+        options?: CaptureOptions,
+        capturedProperties?: Properties
+    ): CaptureResult | undefined {
         // While developing, a developer might purposefully _not_ call init(),
         // in this case, we would like capture to be a noop.
         if (!this.__loaded || !this.persistence || !this.sessionPersistence || !this._requestQueue) {
@@ -1916,7 +1931,14 @@ export class PostHog implements PostHogInterface {
         // sessionPersistence so adopting an anonymous reset does not wipe the
         // campaign, referrer, or search properties recorded for this event.
         this.persistence.syncCookieProperties()
-        this._processCookieIdentityChange()
+        const adoptedIdentityChange = this._processCookieIdentityChange()
+        if (
+            capturedProperties &&
+            adoptedIdentityChange &&
+            this.persistence.get_property(USER_STATE) === USER_STATE_ANONYMOUS
+        ) {
+            return
+        }
 
         // update persistence
         this.sessionPersistence.update_search_keyword()
@@ -1941,10 +1963,19 @@ export class PostHog implements PostHogInterface {
 
         // codeql[js/insecure-randomness] Event UUIDs are identifiers for deduplication, not secrets.
         const uuid = getEventUuid(options?.uuid, uuidv7)
+        if (
+            capturedProperties &&
+            capturedProperties['$process_person_profile'] === true &&
+            this._hasPersonProcessing()
+        ) {
+            this._requirePersonProcessing('_calculate_event_properties')
+        }
         let data: CaptureResult = {
             uuid,
             event: event_name,
-            properties: this._calculateEventProperties(event_name, properties || {}, timestamp, uuid, false, true),
+            properties:
+                capturedProperties ??
+                this._calculateEventProperties(event_name, properties || {}, timestamp, uuid, false, true),
         }
 
         // A config version 2 flag event never carries some properties, and the flags extension names
@@ -2051,9 +2082,11 @@ export class PostHog implements PostHogInterface {
         // Minimal flag-called events must not carry $set_once. Skipping the calculation (rather
         // than dropping its result) avoids marking the initial person props as sent, so they
         // still go out with the next full event.
-        const setOnceProperties = shouldSendMinimalFlagCalledEvent
-            ? undefined
-            : this._calculate_set_once_properties(options?.$set_once, markSetOnceAsSent, forceIncludeInitialProps)
+        const setOnceProperties =
+            shouldSendMinimalFlagCalledEvent ||
+            (capturedProperties && data.properties.$process_person_profile === false)
+                ? undefined
+                : this._calculate_set_once_properties(options?.$set_once, markSetOnceAsSent, forceIncludeInitialProps)
         if (setOnceProperties) {
             data.$set_once = setOnceProperties
         }
@@ -2259,6 +2292,7 @@ export class PostHog implements PostHogInterface {
             // reconciling the reset snapshot. Clear the separate session store
             // here before assembling an event under the anonymous identity.
             this.sessionPersistence?.clear()
+            this.exceptionObserver?.reset()
             this._sessionRegisteredPropKeys.clear()
             this._persistSessionRegisteredPropKeys()
         }
@@ -4025,6 +4059,7 @@ export class PostHog implements PostHogInterface {
         // opted out by default that flips capturing back off, and nothing else surfaces it: events
         // are dropped with no error. Warn instead of failing silently.
         const wasCapturing = this.is_capturing()
+        this.exceptionObserver?.reset()
 
         if (!isConsentTransition) {
             this.consent.reset()
@@ -4182,6 +4217,7 @@ export class PostHog implements PostHogInterface {
             () => this.metrics?.flush('sendBeacon'),
             () => this.metrics?.dispose(),
             () => this.logs?.dispose(),
+            () => this.exceptionObserver?.dispose(),
             () => this.surveys?.dispose(),
             () => this.autocapture?.dispose(),
             () => this.webVitalsAutocapture?.dispose(),
@@ -4434,7 +4470,8 @@ export class PostHog implements PostHogInterface {
     set_config(config: Partial<PostHogConfig>): void {
         const oldConfig = { ...this.config }
         if (isObject(config)) {
-            extend(this.config, configRenames(config))
+            const updatedConfig = configRenames(config)
+            extend(this.config, updatedConfig)
 
             const isPersistenceDisabled = this._is_persistence_disabled()
             // _init creates persistence after applying the initial configuration.
@@ -4487,7 +4524,7 @@ export class PostHog implements PostHogInterface {
 
             this.featureFlags?.updateConfig?.(this.config, this._shouldDisableFlags())
 
-            this.exceptionObserver?.onConfigChange()
+            this.exceptionObserver?.onConfigChange(updatedConfig, oldConfig)
             this.exceptions?.onConfigChange()
             this.metrics?.onConfigChange()
             this.webMCP?.startIfEnabled()
@@ -4994,6 +5031,7 @@ export class PostHog implements PostHogInterface {
         if (!this.is_capturing()) {
             this.logs?._onOptOut()
             this.heatmaps?.discardPending()
+            this.exceptionObserver?.reset()
         }
 
         if (this.persistence?._disabled !== persistenceDisabled) {
@@ -5150,6 +5188,7 @@ export class PostHog implements PostHogInterface {
             return
         }
 
+        this.exceptionObserver?.reset()
         this.consent.optInOut(false)
         this._sync_opt_out_with_persistence()
 
