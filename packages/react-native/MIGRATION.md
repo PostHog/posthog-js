@@ -17,7 +17,7 @@ You need to change code or configuration if your app does any of these:
 - uses the `useFeatureFlag()`, `useFeatureFlags()` or `useFeatureFlagWithPayload()` hooks (see [Feature flag hooks](#feature-flag-hooks))
 - passes `sendEvent` to `getFeatureFlag()`, `getFeatureFlagResult()` or `isFeatureEnabled()`
 - calls `getAllFeatureFlags()`, which returns `undefined` until flags are cached (see [`getAllFeatureFlags`](#getallfeatureflags))
-- checks `getFeatureFlag(key) === false` or `isFeatureEnabled(key) === undefined` for a flag that isn't in the loaded flags (see [Missing flags](#missing-flags))
+- checks `getFeatureFlag(key) === false`, `isFeatureEnabled(key) === undefined` or `isFeatureEnabled(key) ?? fallback` for a flag that isn't in the loaded flags (see [Missing flags](#missing-flags))
 - reads a feature flag payload that isn't valid JSON, or bootstraps string payloads
 - reads `enabled` from `getFeatureFlagResult()` or `getAllFeatureFlags()` for a flag whose variant is an empty string, or filters on `$active_feature_flags`
 - sets `Authorization`, `User-Agent`, `Content-Type`, `Content-Encoding` or a `PostHog-` header the SDK sets in `requestHeaders` and expects capture requests to carry it
@@ -176,6 +176,7 @@ A flag that has a value, including `false`, reads as before.
 
 To tell a flag that is off from one with no value, use `getFeatureFlagResult(key)`, which returns `undefined` only when there's no value.
 Replace `getFeatureFlag(key) === false` with `getFeatureFlagResult(key)?.enabled === false` where you mean "off", and `isFeatureEnabled(key) === undefined` with `getFeatureFlagResult(key) === undefined` where you mean "no value yet".
+A 4.x `isFeatureEnabled(key) ?? fallback` never reaches `fallback` in 5.0, since the call returns `false`: pass it as `isFeatureEnabled(key, { defaultValue: fallback })`.
 
 ### Payloads
 
@@ -199,7 +200,7 @@ The hooks match `@posthog/react`:
 | `useFeatureFlags()`                 | `useActiveFeatureFlags()` for the enabled flag keys                                                                                                                                                                                          |
 | `useFeatureFlagWithPayload(key)`    | `useFeatureFlagResult(key)`, which returns `{ key, enabled, variant, payload }` (or `undefined`) instead of a `[value, payload]` tuple, or `useFeatureFlagPayload(key)` for the payload alone. The `FeatureFlagWithPayload` type is removed. |
 
-For a flag that isn't in the loaded flags, `useFeatureFlagVariantKey()` and `useFeatureFlagEnabled()` return `undefined`, or the default you pass to `useFeatureFlagEnabled()`, where `useFeatureFlag()` returned `false`. Check for a falsy value instead of `=== false`.
+For a flag that isn't in the loaded flags, `useFeatureFlagVariantKey()` and `useFeatureFlagEnabled()` return `undefined`, or the default you pass to `useFeatureFlagEnabled()`, where `useFeatureFlag()` returned `false`. Check for a falsy value instead of `=== false`. The hooks follow `@posthog/react`, so before flags load `useFeatureFlagEnabled(key)` returns `undefined` while `isFeatureEnabled(key)` returns `false`.
 
 `useFeatureFlagEnabled(key, defaultValue?, client?)` takes the client third. In JavaScript, `useFeatureFlagEnabled(key, client)` reads the client as the default, so call `useFeatureFlagEnabled(key, undefined, client)`.
 
