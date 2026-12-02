@@ -3179,7 +3179,7 @@ Props for the PostHogMaskView component.
 
 ### `PostHogOptions`
 
-- `Omit`\<`PostHogCoreOptions`, `"evaluationEnvironments"` \| `"disableRemoteConfig"`\>
+- `Omit`\<`PostHogCoreOptions`, `"evaluationEnvironments"` \| `"disableRemoteConfig"` \| `"disable_capture_url_hashes"`\>
 
 #### Properties
 
@@ -3202,7 +3202,6 @@ Props for the PostHogMaskView component.
 | <a id="property-customappproperties"></a> `customAppProperties?` | `PostHogCustomAppProperties` \| ((`properties`) => `PostHogCustomAppProperties`) | Allows you to provide your own implementation of the common information about your App or a function to modify the default App properties generated | - | - |
 | <a id="property-customstorage"></a> `customStorage?` | `PostHogCustomStorage` | Allows you to provide a custom asynchronous storage such as async-storage, expo-file-system or a synchronous storage such as mmkv. If not provided, PostHog will attempt to use the best available storage via optional peer dependencies (async-storage, expo-file-system). If `persistence` is set to 'memory', this option will be ignored. | - | - |
 | <a id="property-defaultoptin"></a> `defaultOptIn?` | `boolean` | If set to false the SDK will not track until the `optIn` function is called. **Default** `true` | - | `Omit.defaultOptIn` |
-| <a id="property-disable_capture_url_hashes"></a> `disable_capture_url_hashes?` | `boolean` | Whether to strip URL fragments (`#...`) from automatically captured URL fields. Disabled by default for backwards compatibility. Set to `true` to strip hashes from: - `$current_url` on automatically captured browser events, including `$pageview` - `$initial_current_url` - `$session_entry_url` - `$elements[*].attr__href` and `$external_click_url` for autocapture and dead-click autocapture - Next.js Pages Router `$pageview` `$current_url` - web vitals `$current_url` - logs `url.full` - conversations `current_url` and `request_url` - session replay rrweb meta/custom-event `href` URLs - heatmap data URLs If your SPA relies on hash-based routes for analytics, enabling this is a breaking behavior change. If you want to capture hashes selectively, leave this as `false` and use `before_send` to remove sensitive hash values before events are sent. **Default** `false` | - | `Omit.disable_capture_url_hashes` |
 | <a id="property-disablecompression"></a> `disableCompression?` | `boolean` | Whether to disable GZIP compression **Default** `false` | - | `Omit.disableCompression` |
 | <a id="property-disabled"></a> `disabled?` | `boolean` | If set to true the SDK is essentially disabled (useful for local environments where you don't want to track anything) **Default** `false` | - | `Omit.disabled` |
 | <a id="property-disablegeoip"></a> `disableGeoip?` | `boolean` | Whether to disable GeoIP lookups **Default** `false` | - | `Omit.disableGeoip` |

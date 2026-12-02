@@ -262,7 +262,10 @@ type ManualRecordingStartRequest = {
 const DEFAULT_FLUSH_INTERVAL_MS = 30000
 const DEFAULT_MAX_BATCH_SIZE = 50
 
-export interface PostHogOptions extends Omit<PostHogCoreOptions, 'evaluationEnvironments' | 'disableRemoteConfig'> {
+export interface PostHogOptions extends Omit<
+  PostHogCoreOptions,
+  'evaluationEnvironments' | 'disableRemoteConfig' | 'disable_capture_url_hashes'
+> {
   /**
    * The interval in milliseconds between periodic flushes
    *
