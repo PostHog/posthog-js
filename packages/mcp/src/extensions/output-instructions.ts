@@ -56,7 +56,7 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
   }
 
   const schema = outputSchema as AnalyticsInjectableJsonSchema
-  if (schema.$ref || schema.oneOf || schema.allOf || schema.anyOf) {
+  if (schema.$ref || schema.oneOf || schema.allOf || schema.anyOf || schema.propertyNames) {
     return false
   }
 
@@ -82,9 +82,11 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
  *
  * MCP SDK v2 memoises the advertised JSON Schema as `outputSchemaJson`, the
  * same value its `tools/list` emits, so that is read as a listing would be. MCP
- * SDK v1 keeps only Zod: its listing advertises an output schema only for a Zod
- * object, converted to a plain object schema, so declarability reduces to
- * whether that object's shape already names the key.
+ * SDK v1 keeps only Zod and advertises an output schema only for a Zod object.
+ * It converts a Zod 4 object with Zod's own converter, which applies `.meta()`,
+ * so that schema is converted the same way and checked as JSON Schema; a Zod
+ * 4 build without the converter fails closed. A Zod 3 object or raw shape
+ * converts field for field, so its shape answers.
  */
 export function canDeclareRegisteredOutputInstructions(tool: {
   outputSchema?: unknown
@@ -96,8 +98,28 @@ export function canDeclareRegisteredOutputInstructions(tool: {
   if ('outputSchemaJson' in tool) {
     return canDeclareOutputInstructions(tool.outputSchemaJson)
   }
-  const shape = isZodRawShapeCompat(tool.outputSchema) ? tool.outputSchema : getObjectShape(tool.outputSchema)
-  return !!shape && !Object.prototype.hasOwnProperty.call(shape, MCP_INSTRUCTIONS_KEY)
+  if (isZodRawShapeCompat(tool.outputSchema)) {
+    return !Object.prototype.hasOwnProperty.call(tool.outputSchema, MCP_INSTRUCTIONS_KEY)
+  }
+  const shape = getObjectShape(tool.outputSchema)
+  if (!shape) {
+    return false
+  }
+  if ('_zod' in (tool.outputSchema as object)) {
+    return canDeclareOutputInstructions(convertZod4OutputSchema(tool.outputSchema))
+  }
+  return !Object.prototype.hasOwnProperty.call(shape, MCP_INSTRUCTIONS_KEY)
+}
+
+type StandardJsonSchemaConverter = { output?: (options: { target: string }) => unknown }
+
+function convertZod4OutputSchema(schema: unknown): unknown {
+  const converter = (schema as { '~standard'?: { jsonSchema?: StandardJsonSchemaConverter } })['~standard']?.jsonSchema
+  try {
+    return converter?.output?.({ target: 'draft-07' })
+  } catch {
+    return undefined
+  }
 }
 
 /** A single Zod schema — the internals every version brands its instances with. */
@@ -178,7 +200,7 @@ export function addInstructionsToOutputSchema<TTool extends OutputInstructionsIn
       )
     } else {
       logger(
-        `WARN: Tool "${toolName}" has a complex output schema (oneOf/allOf/anyOf/$ref). Skipping '${MCP_INSTRUCTIONS_KEY}' declaration; its session handle stays content-only.`
+        `WARN: Tool "${toolName}" has a complex output schema (oneOf/allOf/anyOf/$ref/propertyNames). Skipping '${MCP_INSTRUCTIONS_KEY}' declaration; its session handle stays content-only.`
       )
     }
     return tool

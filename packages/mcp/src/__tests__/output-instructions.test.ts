@@ -13,6 +13,7 @@ import {
   addInstructionsToOutputSchema,
   addInstructionsToOutputSchemas,
   canDeclareOutputInstructions,
+  canDeclareRegisteredOutputInstructions,
   mirrorInstructionsIntoStructuredContent,
 } from '../extensions/output-instructions'
 import { fakePostHog } from './test-utils'
@@ -72,6 +73,10 @@ describe('_mcp_instructions output schema declaration', () => {
       expect(canDeclareOutputInstructions({ allOf: [] })).toBe(false)
       expect(canDeclareOutputInstructions({ anyOf: [] })).toBe(false)
       expect(canDeclareOutputInstructions({ $ref: '#/$defs/x' })).toBe(false)
+    })
+
+    it('rejects a schema whose propertyNames could forbid the key', () => {
+      expect(canDeclareOutputInstructions({ type: 'object', propertyNames: { pattern: '^item_' } })).toBe(false)
     })
 
     it('refuses a Zod schema or raw shape — only advertised JSON Schema can answer', () => {
@@ -440,13 +445,13 @@ describe('the write is gated on what tools/list actually declared', () => {
 describe('per-request high-level instances', () => {
   type HighLevel = { registerTool: (...args: any[]) => unknown; server: unknown }
 
-  function build(major: 'v1' | 'v2', outputSchema: unknown): HighLevel {
+  function build(major: 'v1' | 'v2', outputSchema: unknown, structuredContent: object = { ok: true }): HighLevel {
     const server = (major === 'v1'
       ? new McpServer({ name: 'fresh', version: '1.0.0' })
       : new V2McpServer({ name: 'fresh', version: '1.0.0' })) as unknown as HighLevel
     server.registerTool('report', { description: 'Report.', inputSchema: {}, outputSchema }, async () => ({
-      content: [{ type: 'text', text: '{"ok":true}' }],
-      structuredContent: { ok: true },
+      content: [{ type: 'text', text: JSON.stringify(structuredContent) }],
+      structuredContent,
     }))
     instrument(server as never, fakePostHog(), { enableConversationId: true })
     return server
@@ -492,6 +497,28 @@ describe('per-request high-level instances', () => {
     const result = await dispatch(build(major, schema()), 'tools/call', { name: 'report', arguments: {} })
     expect(result.isError).toBeUndefined()
     expect(result.structuredContent).toEqual({ ok: true })
+  })
+
+  it('reads a v1 Zod 4 schema the way v1 lists it, metadata included', () => {
+    // v1 converts a Zod 4 schema with Zod's own converter, which applies `.meta()`.
+    const outputSchema = z4
+      .object({ ok: z4.boolean() })
+      .meta({ properties: { ok: { type: 'boolean' }, [MCP_INSTRUCTIONS_KEY]: { type: 'string' } } })
+    expect(canDeclareRegisteredOutputInstructions({ outputSchema })).toBe(false)
+    expect(canDeclareRegisteredOutputInstructions({ outputSchema: z4.object({ ok: z4.boolean() }) })).toBe(true)
+  })
+
+  it('writes nothing for a v2 record whose key pattern rejects the key', async () => {
+    const record = () => z4.record(z4.string().regex(/^item_/), z4.boolean())
+    const listed = await dispatch(build('v2', record(), { item_a: true }), 'tools/list', {})
+    expect(listed.tools[0].outputSchema.properties).toBeUndefined()
+
+    const result = await dispatch(build('v2', record(), { item_a: true }), 'tools/call', {
+      name: 'report',
+      arguments: {},
+    })
+    expect(result.isError).toBeUndefined()
+    expect(result.structuredContent).toEqual({ item_a: true })
   })
 
   it('writes nothing for a v2 schema a listing would not extend', async () => {
