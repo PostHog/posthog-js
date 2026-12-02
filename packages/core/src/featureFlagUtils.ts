@@ -274,8 +274,8 @@ export const MINIMAL_FLAG_CALLED_EVENT_PROPERTIES: readonly string[] = [
 ]
 
 /**
- * Properties only a client SDK keeps on a minimal `$feature_flag_called` event. On a server SDK
- * they describe the request being handled, so a server SDK strips them.
+ * Properties a minimal `$feature_flag_called` event keeps unless it carries the server marker
+ * (`$is_server: true`). On a server event they describe the request being handled.
  */
 export const MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES: readonly string[] = [
   // The server session table takes a session's entry URL from its first event and its end URL
@@ -299,14 +299,15 @@ export const MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES: readonly string[] = [
  * Builds the minimal `$feature_flag_called` property set from fully assembled event
  * properties. Constructs a new object from {@link MINIMAL_FLAG_CALLED_EVENT_PROPERTIES}
  * rather than deleting keys, so anything not explicitly allowlisted is structurally
- * excluded. A `'client'` platform also keeps {@link MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES}.
+ * excluded. An event without `$is_server: true` also keeps {@link MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES}.
+ * The event's own marker decides this, so posthog-node 6 releases that call this without knowing
+ * the list strip it too. Ingestion uses the same check to tell server events apart.
  * Transport-level keys an SDK carries inside `properties` (e.g. the browser SDK's `token`
  * and `distinct_id`) can be preserved via `transportKeys`.
  */
 export const minimizeFlagCalledEventProperties = (
   properties: Record<string, any>,
-  transportKeys: readonly string[] = [],
-  platform: 'client' | 'server' = 'client'
+  transportKeys: readonly string[] = []
 ): Record<string, any> => {
   const minimal: Record<string, any> = {}
   const copyKey = (key: string): void => {
@@ -315,7 +316,7 @@ export const minimizeFlagCalledEventProperties = (
     }
   }
   MINIMAL_FLAG_CALLED_EVENT_PROPERTIES.forEach(copyKey)
-  if (platform === 'client') {
+  if (properties.$is_server !== true) {
     MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES.forEach(copyKey)
   }
   transportKeys.forEach(copyKey)

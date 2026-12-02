@@ -1506,6 +1506,30 @@ describe('minimal $feature_flag_called events', () => {
       await posthog.shutdown()
     })
 
+    it('keeps the current URL and device properties when isServer is false', async () => {
+      mockedFetch.mockImplementation(
+        apiImplementationV4(remoteFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false }))
+      )
+      const { posthog, captured } = createClient({ isServer: false })
+      const cliProperties = {
+        $current_url: 'https://app.example.com/settings',
+        $os: 'Mac OS X',
+        $os_version: '14.0',
+        $device_type: 'Desktop',
+      }
+      await posthog.register(cliProperties)
+
+      await posthog.getFeatureFlagResult('test-flag', 'some-distinct-id')
+      await waitForPromises()
+
+      const message = findFlagCalledEvent(captured)
+      expect(message.properties.$feature_flag_has_experiment).toBe(false)
+      expect(message.properties).not.toHaveProperty('$is_server')
+      expect(message.properties).toMatchObject(cliProperties)
+
+      await posthog.shutdown()
+    })
+
     it('keeps every campaign attribution property on the remote-evaluation minimization path', async () => {
       mockedFetch.mockImplementation(
         apiImplementationV4(remoteFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false }))

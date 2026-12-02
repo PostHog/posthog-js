@@ -789,6 +789,29 @@ describe('$experiment_exposure', () => {
       }
     })
 
+    it('a minimized config version 2 call keeps the current URL and device properties when isServer is false', async () => {
+      const { client, events } = createClient(
+        [response([split({ hasExperiment: false })], { minimalFlagCalledEvents: true })],
+        { isServer: false }
+      )
+      const cliProperties = {
+        $current_url: 'https://app.example.com/settings',
+        $os: 'Mac OS X',
+        $os_version: '14.0',
+        $device_type: 'Desktop',
+      }
+      await client.register(cliProperties)
+
+      ;(await client.evaluateFlags(DISTINCT_ID)).getFlag(FLAG)
+      await client.shutdown()
+
+      const [called] = events
+      expect(called.event).toBe(FLAG_CALLED)
+      expect(attribution(called.properties)).toEqual(EXPECTED_ATTRIBUTION)
+      expect(called.properties).not.toHaveProperty('$is_server')
+      expect(called.properties).toMatchObject(cliProperties)
+    })
+
     it('a minimized config version 2 call keeps the properties that set options', async () => {
       const { client, events } = createClient([
         response([split({ hasExperiment: false })], { minimalFlagCalledEvents: true }),

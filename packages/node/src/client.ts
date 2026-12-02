@@ -4674,7 +4674,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     const finalProperties = this._shouldSendMinimalFlagCalledEvent(event, enrichedProperties)
       ? flagEvent
         ? minimizeConfigVersion2FlagCalledProperties(enrichedProperties, FLAG_CALLED_OPTION_SOURCE_PROPERTIES)
-        : minimizeFlagCalledEventProperties(enrichedProperties, FLAG_CALLED_OPTION_SOURCE_PROPERTIES, 'server')
+        : minimizeFlagCalledEventProperties(enrichedProperties, FLAG_CALLED_OPTION_SOURCE_PROPERTIES)
       : enrichedProperties
 
     let finalEvent = event
