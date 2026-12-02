@@ -72,7 +72,7 @@ const SHARED_FIELDS: EveryField<SendEmailBase> = {
   maxRetries: true,
 }
 const TEMPLATE_FIELDS: EveryField<TemplateEmailForm> = { templateId: true, templateData: true }
-const CODE_FIELDS: EveryField<CodeEmailForm> = {
+const CODE_FIELDS: EveryField<Omit<CodeEmailForm, 'category'>> = {
   templateKey: true,
   subject: true,
   from: true,
@@ -88,12 +88,11 @@ const CODE_FIELDS: EveryField<CodeEmailForm> = {
   html: true,
   text: true,
   react: true,
-  category: true,
 }
 const TEMPLATE_FORM: SendForm = {
   name: 'templateId',
   fields: fieldSet(SHARED_FIELDS, TEMPLATE_FIELDS),
-  why: "A template made in PostHog sets its own sender, subject, content and category, and follows the project's engagement setting.",
+  why: "A template made in PostHog sets its own sender, subject and content, and follows the project's engagement setting.",
   howToSend: 'send a template made in PostHog with templateId',
 }
 const CODE_FORM: SendForm = {
@@ -151,9 +150,9 @@ interface Reply {
 }
 
 /**
- * Sends one transactional or marketing email per call to the messaging send API on the app host,
- * reads the status of a sent email, and sets a recipient's topic preferences. Owns the attempt
- * loop, so every attempt of a send carries the same idempotency key.
+ * Sends one transactional email per call to the messaging send API on the app host, reads the
+ * status of a sent email, and sets a recipient's topic preferences. Owns the attempt loop, so every
+ * attempt of a send carries the same idempotency key.
  */
 export class EmailSender implements Emails {
   private readonly config: EmailSenderConfig
@@ -565,9 +564,12 @@ function contentOf(send: UncheckedSend, distinctId: string | undefined): SendCon
       message: 'Send either templateId, or templateKey with subject and html, text or react.',
     })
   }
-  return send.templateKey === undefined
-    ? { content: templateContent(send, distinctId), files: [] }
-    : codeContent(send, distinctId)
+  const content =
+    send.templateKey === undefined
+      ? { content: templateContent(send, distinctId), files: [] }
+      : codeContent(send, distinctId)
+  refuseCategory(send)
+  return content
 }
 
 function templateContent(send: UncheckedSend, distinctId: string | undefined): Record<string, unknown> {
@@ -628,10 +630,7 @@ function codeContent(send: UncheckedSend, distinctId: string | undefined): SendC
 }
 
 function codeFormFields(send: UncheckedSend): Record<string, unknown> {
-  const { from, replyTo, cc, bcc, captureEngagement, sensitive, tracking, category, headers, tags } = send
-  if (category !== undefined && typeof category !== 'string') {
-    throw invalid('invalid_form', 'category must be the key of a message category, as a string.', 'category')
-  }
+  const { from, replyTo, cc, bcc, captureEngagement, sensitive, tracking, headers, tags } = send
   return {
     ...(from !== undefined && { from }),
     ...(replyTo !== undefined && unlessEmpty('reply_to', addressList(replyTo))),
@@ -640,7 +639,6 @@ function codeFormFields(send: UncheckedSend): Record<string, unknown> {
     ...(captureEngagement !== undefined && { capture_engagement: captureEngagement }),
     ...(sensitive !== undefined && { sensitive }),
     ...(tracking !== undefined && { tracking }),
-    ...(category !== undefined && { category }),
     ...(headers !== undefined && unlessEmptyObject('headers', headers, 'invalid_header')),
     ...(tags !== undefined && unlessEmptyObject('tags', tags, 'invalid_tag')),
   }
@@ -759,10 +757,29 @@ async function loadReactRenderer(logger: Logger): Promise<EmailReactRenderer> {
   }
 }
 
+function refuseCategory(send: UncheckedSend): void {
+  if (send.category !== undefined) {
+    throw categoryRefusal()
+  }
+}
+
+function categoryRefusal(): EmailError {
+  return new EmailError({
+    code: 'invalid_form',
+    message: "posthog.emails.send doesn't take category, so no email was sent.",
+    field: 'category',
+    why: 'Code-sent emails are transactional only.',
+    fix: 'Send marketing email through a PostHog workflow.',
+  })
+}
+
 function refuseFieldsOutside(send: UncheckedSend, form: SendForm, otherForm: SendForm): void {
   const field = Object.entries(send).find(([name, value]) => value !== undefined && !form.fields.has(name))?.[0]
   if (field === undefined) {
     return
+  }
+  if (field === 'category') {
+    throw categoryRefusal()
   }
   const message = `A send with ${form.name} doesn't take ${field}, so no email was sent.`
   if (!otherForm.fields.has(field)) {

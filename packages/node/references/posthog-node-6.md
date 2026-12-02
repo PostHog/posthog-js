@@ -1244,8 +1244,7 @@ client.debug(false)
 
 > **get** **emails**(): `Emails`
 
-Send transactional email from PostHog templates, or transactional and marketing email from inline code, read send
-status, and update topic preferences.
+Send transactional email from PostHog templates or inline code, read send status, and update topic preferences.
 
 - **Credentials and scopes.** Needs `secretKey` (`phs_...`). `send` needs `transactional_email:write`, `get` needs `transactional_email:read` or `transactional_email:write`, `setPreferences` needs `messaging_preference:write`, and `hog_flow:write` keys cover all three. Set `enableLocalEvaluation: false` when the key is only for email.
 - **Routing and retries.** Requests go to `appHost`, or the PostHog Cloud app host for `host`. Configure `emailRequestTimeoutMs` and `emailRequestMaxRetries` per client.
@@ -3370,10 +3369,10 @@ Options accepted by `posthog.metrics.count/gauge/histogram`.
 | <a id="property-attachments"></a> `attachments?` | `EmailAttachment`[] | Files sent with the email: at most 10, and at most 40 MB for the whole email after Base64 encoding, about 29 MB of files. The SDK checks both before any request. It uploads each file PostHog doesn't have yet, then sends the email. When an upload fails, it sends nothing. Needs posthog-node 5.72.0 or later. |
 | <a id="property-bcc"></a> `bcc?` | `string` \| `string`[] | Bare addresses that get a copy the other recipients never see. Needs posthog-node 5.72.0 or later. |
 | <a id="property-captureengagement"></a> ~~`captureEngagement?`~~ | `boolean` | Whether PostHog captures the email's engagement events (sent, delivered, opened, clicked, bounced) as events of the recipient. Defaults to `true`. A project whose admin turned engagement capture off captures nothing, whatever the send asks. A template made in PostHog follows the project's setting. **Deprecated** Use `tracking: { engagement: false }`. It keeps working, but PostHog refuses a send that sets both `captureEngagement` and `tracking`. |
-| <a id="property-category"></a> `category?` | `string` | The key of one of the project's message categories, such as `'newsletter'`, for the email your code rendered. A marketing category skips recipients who opted out of it or of all marketing email, fills `{{ unsubscribe_url }}` with the recipient's preferences link, and adds List-Unsubscribe headers. A marketing email can't have `cc` or `bcc`. PostHog refuses the send with `category_not_found` when the project has no category with this key, `marketing_copies_unsupported` when a marketing email has `cc` or `bcc`, and `sandbox_fields_unsupported` when a marketing email would go out from PostHog's test sender because the project has no verified sending domain. A marketing email with `attachments` is refused with `workflow_can_wait` (verified sender) or `sandbox_fields_unsupported` (test sender). |
+| <a id="property-category"></a> ~~`category?`~~ | `string` | **Deprecated** Code-sent emails are transactional only. A send that sets `category` is refused with `invalid_form` before any request, and no email is sent. Send marketing email through a PostHog workflow. |
 | <a id="property-cc"></a> `cc?` | `string` \| `string`[] | Bare addresses, such as `'finance@example.com'`, that get a copy. Needs posthog-node 5.72.0 or later. |
 | <a id="property-from"></a> `from?` | `string` | A verified sender, such as `'Acme <security@example.com>'`. Without it, the project's default sender. |
-| <a id="property-headers"></a> `headers?` | `Record`\<`string`, `string`\> | Email headers that PostHog puts on the email itself, not on the request, such as `{ 'X-Entity-Ref-ID': 'order-1234' }`. The client leaves an empty object out and sends the rest as given. PostHog checks the names and values: - At most 8 headers. Allowed names are `In-Reply-To`, `References`, `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, and any name that starts with `X-`, except `X-PostHog-` and `X-SES-`. - Each value is at most 870 ASCII characters, without line breaks. Only an `X-` header takes non-ASCII text, up to 200 UTF-8 bytes. - A header that PostHog sets itself, such as `List-Unsubscribe` on marketing email, keeps PostHog's value. PostHog refuses a header it doesn't take with code `invalid_header`, and the client refuses a value that isn't an object with the same code. A send with `templateId` doesn't take headers, and the PostHog test sender refuses them with `sandbox_fields_unsupported`. A PostHog that doesn't take headers yet refuses them with `field_not_accepted`. Needs posthog-node 6.4.0 or later. |
+| <a id="property-headers"></a> `headers?` | `Record`\<`string`, `string`\> | Email headers that PostHog puts on the email itself, not on the request, such as `{ 'X-Entity-Ref-ID': 'order-1234' }`. The client leaves an empty object out and sends the rest as given. PostHog checks the names and values: - At most 8 headers. Allowed names are `In-Reply-To`, `References`, `List-Unsubscribe`, `List-Unsubscribe-Post`, `List-Id`, and any name that starts with `X-`, except `X-PostHog-` and `X-SES-`. - Each value is at most 870 ASCII characters, without line breaks. Only an `X-` header takes non-ASCII text, up to 200 UTF-8 bytes. - A header that PostHog sets itself keeps PostHog's value. PostHog refuses a header it doesn't take with code `invalid_header`, and the client refuses a value that isn't an object with the same code. A send with `templateId` doesn't take headers, and the PostHog test sender refuses them with `sandbox_fields_unsupported`. A PostHog that doesn't take headers yet refuses them with `field_not_accepted`. Needs posthog-node 6.4.0 or later. |
 | <a id="property-replyto"></a> `replyTo?` | `string` \| `string`[] | One address or a list of addresses that replies go to. |
 | <a id="property-sensitive"></a> `sensitive?` | `boolean` | Marks the email as sensitive, such as one that carries login links, reset tokens or codes. A sensitive email keeps its links as they are unless `tracking` turns clicks on, leaves its subject off engagement events, and keeps its content out of PostHog's logs. Without it, a send whose `templateKey` matches a template saved in PostHog follows that template's setting, and any other send is sensitive. PostHog refuses `sensitive: false` when the matching template is sensitive. Needs posthog-node 5.71.0 or later. |
 | <a id="property-subject"></a> `subject` | `string` | The subject line. |
@@ -3543,9 +3542,9 @@ Renders a React element to HTML. Typed as `any` because `@react-email/render` ta
 
 ### `Emails`
 
-The `posthog.emails` API: sends transactional email from PostHog email templates, or
-transactional and marketing email from content your code rendered, reads the status of each
-email it sent, and sets a recipient's topic preferences.
+The `posthog.emails` API: sends transactional email from PostHog email templates or from
+content your code rendered, reads the status of each email it sent, and sets a recipient's
+topic preferences.
 
 #### Methods
 
@@ -3577,8 +3576,7 @@ are retried.
 
 > **send**(`options`): `Promise`\<`SendEmailResponse`\>
 
-Queue one email: a transactional email from a PostHog email template, or a transactional or
-marketing email from content your code rendered.
+Queue one email, from a transactional email template or from content your code rendered.
 
 Resolves to `{ data, error }` and does not reject. `data` means PostHog queued the email,
 not that it was delivered. `error` is an `EmailError`: branch on its `code`.
