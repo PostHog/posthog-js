@@ -143,6 +143,73 @@ function safeTools(tools: unknown): unknown[] | undefined {
   return tools.map((tool) => ({ type: string(record(tool)?.type), name: string(record(tool)?.name) }))
 }
 
+// Interactions usage lists merge by these keys when continuation hops are summed.
+const USAGE_LIST_KEYS: Record<string, [string, string]> = {
+  cached_tokens_by_modality: ['modality', 'tokens'],
+  input_tokens_by_modality: ['modality', 'tokens'],
+  output_tokens_by_modality: ['modality', 'tokens'],
+  tool_use_tokens_by_modality: ['modality', 'tokens'],
+  grounding_tool_count: ['type', 'count'],
+}
+
+// Each automatic-continuation hop is billed separately, so sum hops like the SDK does for unary calls.
+function mergeHopUsage(usages: RecordValue[]): RecordValue | undefined {
+  if (usages.length <= 1) return usages[0]
+  const merged: RecordValue = { ...usages[usages.length - 1] }
+  for (const name of new Set(usages.flatMap((usage) => Object.keys(usage)))) {
+    const values = usages.map((usage) => usage[name]).filter((value) => value !== undefined && value !== null)
+    if (values.every((value) => number(value) !== undefined)) {
+      merged[name] = values.reduce((total: number, value) => total + (value as number), 0)
+    } else if (USAGE_LIST_KEYS[name] && values.every(Array.isArray)) {
+      const [keyName, valueName] = USAGE_LIST_KEYS[name]
+      const entries = new Map<unknown, RecordValue>()
+      for (const entry of (values as unknown[][]).flat()) {
+        const item = record(entry)
+        if (!item) continue
+        const existing = entries.get(item[keyName])
+        const total = number(existing?.[valueName])
+        const value = number(item[valueName])
+        entries.set(
+          item[keyName],
+          existing && total !== undefined && value !== undefined
+            ? { ...existing, [valueName]: total + value }
+            : (existing ?? item)
+        )
+      }
+      merged[name] = [...entries.values()]
+    }
+  }
+  const initialInputTokens = usages[0].initial_input_tokens ?? usages[0].total_input_tokens
+  if (initialInputTokens !== undefined) merged.initial_input_tokens = initialInputTokens
+  return merged
+}
+
+function positive(value: unknown): number | undefined {
+  const result = number(value)
+  return result !== undefined && result > 0 ? result : undefined
+}
+
+function withCancellationSignal(
+  options: CreateOptions,
+  cancellation: AbortSignal,
+  clientTimeout?: number
+): CreateOptions {
+  const requestOptions = record(options) ?? {}
+  const fetchOptions = record(requestOptions.fetch_options) ?? record(requestOptions.fetchOptions)
+  const callerSignal = requestOptions.signal ?? fetchOptions?.signal
+  if (callerSignal !== undefined && callerSignal !== null && !(callerSignal instanceof AbortSignal)) return options
+  // The SDK drops its HTTP timeout when a request carries a signal, so enforce that timeout on ours.
+  const timeout = callerSignal
+    ? undefined
+    : (positive(requestOptions.timeout_ms) ?? positive(requestOptions.timeout) ?? positive(clientTimeout))
+  const signals: AbortSignal[] = [cancellation]
+  if (callerSignal) signals.push(callerSignal)
+  if (timeout !== undefined) signals.push(AbortSignal.timeout(timeout))
+  const signal = signals.length === 1 ? cancellation : AbortSignal.any(signals)
+  const result: CreateOptions = { ...requestOptions, signal }
+  return result
+}
+
 function isFailure(status: unknown): boolean {
   return status === 'failed' || status === 'cancelled' || status === 'incomplete' || status === 'budget_exceeded'
 }
@@ -159,7 +226,8 @@ interface StreamStep {
 export class WrappedInteractions {
   constructor(
     private readonly client: GoogleGenAI,
-    private readonly phClient: PostHog
+    private readonly phClient: PostHog,
+    private readonly clientTimeout?: number
   ) {}
 
   public create(
@@ -244,12 +312,18 @@ export class WrappedInteractions {
         throw new Error('Gemini Interactions requires @google/genai 2.18.0 or newer')
       }
 
-      const result = await (options === undefined
+      // @google/genai 2.32+ queues stream cancellation behind a pending network read; aborting the request unblocks it.
+      const cancellation =
+        requestData.stream === true && typeof AbortSignal.any === 'function' ? new AbortController() : undefined
+      const providerOptions = cancellation
+        ? withCancellationSignal(options, cancellation.signal, this.clientTimeout)
+        : options
+      const result = await (providerOptions === undefined
         ? this.client.interactions.create(request)
-        : this.client.interactions.create(request, options))
+        : this.client.interactions.create(request, providerOptions))
       if (requestData.stream === true) {
         if (!isStream(result)) throw new Error('Gemini Interactions did not return a stream')
-        return this.wrapStream(result, capture)
+        return this.wrapStream(result, capture, () => cancellation?.abort())
       }
       if (isStream(result)) throw new Error('Gemini Interactions returned an unexpected stream')
 
@@ -286,10 +360,10 @@ export class WrappedInteractions {
       error?: unknown,
       output?: FormattedMessage[],
       firstTokenTime?: number
-    ) => Promise<void>
+    ) => Promise<void>,
+    abortRequest: () => void
   ): ReadableStream<InteractionEvent> & AsyncIterable<InteractionEvent> {
-    // SDK 2.x streams expose a reader whose cancellation interrupts a pending read.
-    // Returning an async generator instead queues cancellation behind its next().
+    // Use the SDK stream's reader: an async generator would queue cancellation behind its next().
     const reader =
       'getReader' in stream && typeof stream.getReader === 'function'
         ? (stream as ReadableStream<InteractionEvent> & AsyncIterable<InteractionEvent>).getReader()
@@ -351,6 +425,9 @@ export class WrappedInteractions {
     let interaction: RecordValue | undefined
     let latestUsage: RecordValue | undefined
     let finalUsage: RecordValue | undefined
+    const previousHopUsages: RecordValue[] = []
+    let stepOffset = 0
+    let hops = 1
     let error: unknown
     let firstTokenTime: number | undefined
     const steps = new Map<number, StreamStep>()
@@ -358,6 +435,11 @@ export class WrappedInteractions {
     let closed = false
     let cancelled = false
     let captured = false
+
+    const stepIndex = (value: unknown) => {
+      const index = number(value)
+      return index === undefined ? undefined : index + stepOffset
+    }
 
     const observe = (event: InteractionEvent) => {
       let schemaError: Error | undefined
@@ -379,11 +461,21 @@ export class WrappedInteractions {
           if (usage) latestUsage = { ...usage }
 
           if (eventType === 'interaction.created') {
+            if (interaction?.status === 'requires_continuation') {
+              // Automatic continuation streams every hop; each hop restarts its step indices and usage.
+              hops++
+              if (finalUsage) previousHopUsages.push(finalUsage)
+              finalUsage = undefined
+              latestUsage = undefined
+              stepOffset = steps.size === 0 ? 0 : Math.max(...steps.keys()) + 1
+              completed = false
+              error = undefined
+            }
             interaction = { ...record(item?.interaction) }
             const initialUsage = record(interaction.usage)
             if (initialUsage) latestUsage = { ...initialUsage }
           } else if (eventType === 'step.start') {
-            const index = number(item?.index)
+            const index = stepIndex(item?.index)
             const step = record(item?.step)
             if (index !== undefined)
               steps.set(index, {
@@ -391,7 +483,7 @@ export class WrappedInteractions {
                 content: Array.isArray(step?.content) ? step.content.map((item) => ({ ...record(item) })) : [],
               })
           } else if (eventType === 'step.delta') {
-            const index = number(item?.index)
+            const index = stepIndex(item?.index)
             const delta = record(item?.delta)
             const step = index === undefined ? undefined : steps.get(index)
             if (step && delta?.type === 'text' && typeof delta.text === 'string') {
@@ -446,12 +538,15 @@ export class WrappedInteractions {
             arguments: step.argumentChunks === undefined ? step.arguments : functionArguments(step.argumentChunks),
           }))
         const output = outputFromSteps(
-          Array.isArray(interaction?.steps) && interaction.steps.length > 0 ? interaction.steps : streamedSteps
+          hops === 1 && Array.isArray(interaction?.steps) && interaction.steps.length > 0
+            ? interaction.steps
+            : streamedSteps
         )
+        const hopUsage = finalUsage ?? latestUsage
         await capture(
           {
             ...interaction,
-            usage: finalUsage ?? latestUsage,
+            usage: mergeHopUsage(hopUsage ? [...previousHopUsages, hopUsage] : previousHopUsages),
             ...(completed ? {} : { status }),
           },
           providerError ??
@@ -500,7 +595,9 @@ export class WrappedInteractions {
         closed = true
         let cancellationError: unknown
         try {
-          await cancelSource(reason)
+          const cancelling = cancelSource(reason)
+          abortRequest()
+          await cancelling
         } catch (providerError) {
           cancellationError = providerError
           throw providerError
