@@ -28,6 +28,7 @@ describe('CaptureAiLane', () => {
         },
       },
       suffix: '.event',
+      projectToken: 'test-token',
     }
     const lane = new CaptureAiLane(
       eventFiles,

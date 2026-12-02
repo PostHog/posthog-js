@@ -783,7 +783,7 @@ export class PostHog extends PostHogCoreBase {
       const aiEventStorage =
         this.isDisabled || options?.customStorage ? undefined : buildAiEventStorage(this.projectToken)
       if (aiEventStorage) {
-        this._aiEventFiles = { storage: aiEventStorage, suffix: AI_EVENT_FILE_SUFFIX }
+        this._aiEventFiles = { storage: aiEventStorage, suffix: AI_EVENT_FILE_SUFFIX, projectToken: this.projectToken }
       }
       // `allSettled` so one pipeline's preload failure doesn't block the other. The failing
       // cache starts empty; future writes still target its configured storage backend.

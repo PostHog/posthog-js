@@ -1550,4 +1550,124 @@ describe('React Native captureAi', () => {
     expect(uuid).toBeUndefined()
     expect(sent(AI_PATH)).toEqual([])
   })
+
+  describe('two clients with the same token', () => {
+    let second: PostHog | undefined
+
+    afterEach(async () => {
+      await second?.shutdown()
+      second = undefined
+    })
+
+    const leaveStoredEvent = async (): Promise<void> => {
+      respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
+      const earlier = await newPostHog()
+      earlier.captureAi('$ai_generation')
+      await earlier.shutdown()
+      posthog = undefined
+      respond = () => ({ status: 200, body: { results: {} } })
+      requests = []
+    }
+
+    const newSecondPostHog = async (): Promise<PostHog> => {
+      const client = new PostHog('test-token', {
+        flushInterval: 0,
+        preloadFeatureFlags: false,
+        captureAppLifecycleEvents: false,
+        captureAiCompression: 'none',
+        disableCompression: true,
+      })
+      await client.ready()
+      return client
+    }
+
+    it('sends AI events from an earlier launch once when both flush at the same time', async () => {
+      await leaveStoredEvent()
+      const first = await newPostHog()
+      second = await newSecondPostHog()
+
+      await Promise.all([first.flush(), second.flush()])
+
+      expect(sent(AI_PATH)).toEqual([['$ai_generation']])
+      expect(storedFiles()).toEqual([])
+    })
+
+    it('sends AI events from an earlier launch from a client created after the first shuts down', async () => {
+      await leaveStoredEvent()
+      const first = await newPostHog()
+      second = await newSecondPostHog()
+      respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
+      await first.shutdown()
+      posthog = undefined
+      respond = () => ({ status: 200, body: { results: {} } })
+      requests = []
+
+      const third = await newPostHog()
+      await third.flush()
+
+      expect(sent(AI_PATH)).toEqual([['$ai_generation']])
+      expect(storedFiles()).toEqual([])
+    })
+
+    it('leaves a running client its own AI events when a later client restores the folder', async () => {
+      const first = await newPostHog()
+      second = await newSecondPostHog()
+      second.captureAi('$ai_span')
+      await (second as any)._aiLane.waitForPersist()
+      await first.shutdown()
+      posthog = undefined
+
+      const third = await newPostHog()
+      await Promise.all([second.flush(), third.flush()])
+
+      expect(sent(AI_PATH)).toEqual([['$ai_span']])
+      expect(storedFiles()).toEqual([])
+    })
+
+    it('restores what a shut down client left while another client is still running', async () => {
+      await newPostHog()
+      second = await newSecondPostHog()
+      respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
+      second.captureAi('$ai_span')
+      await second.shutdown()
+      second = undefined
+      respond = () => ({ status: 200, body: { results: {} } })
+      requests = []
+
+      second = await newSecondPostHog()
+      await second.flush()
+
+      expect(sent(AI_PATH)).toEqual([['$ai_span']])
+    })
+
+    it("keeps a later client's claim when a stopped client is stopped again", async () => {
+      respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
+      const first = await newPostHog()
+      first.captureAi('$ai_span')
+      await first.flush()
+      await (first as any)._aiLane.waitForPersist()
+      ;(first as any)._aiLane.stop()
+      respond = () => ({ status: 200, body: { results: {} } })
+      second = await newSecondPostHog()
+      // PostHog.shutdown() stops its lane more than once.
+      ;(first as any)._aiLane.stop()
+      requests = []
+
+      const third = await newPostHog()
+      await Promise.all([second.flush(), third.flush()])
+
+      expect(sent(AI_PATH)).toEqual([['$ai_span']])
+    })
+
+    it('sends only its own AI events from the second client', async () => {
+      await leaveStoredEvent()
+      await newPostHog()
+      second = await newSecondPostHog()
+
+      second.captureAi('$ai_span')
+      await second.flush()
+
+      expect(sent(AI_PATH)).toEqual([['$ai_span']])
+    })
+  })
 })

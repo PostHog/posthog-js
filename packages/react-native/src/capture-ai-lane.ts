@@ -39,7 +39,13 @@ export interface CaptureAiLaneSettings {
 export interface CaptureAiEventFiles {
   storage: Pick<ExpoFileStorage, 'getItem' | 'setItem' | 'removeItem' | 'keys'>
   suffix: string
+  /** The project token whose folder `storage` reads. */
+  projectToken: string
 }
+
+// The stored AI event files each project token's running lanes hold. Same-token clients share a folder, so a lane
+// restores only files no running lane holds, or two clients that flush together send the same stored events twice.
+const heldFilesByProjectToken = new Map<string, Set<string>>()
 
 /** A file's name before the suffix: a fresh UUIDv7, then the event's size, properties size and uuid. */
 const FILE_NAME =
@@ -195,6 +201,13 @@ export class CaptureAiLane {
   }
 
   stop(): void {
+    // What this lane leaves on disk goes back to the folder, for a later same-token client to restore. Only the
+    // first stop releases it: by a later one, another lane may hold the same files.
+    if (!this._stopped) {
+      for (const file of this._fileNames.values()) {
+        this._heldFiles()?.delete(file)
+      }
+    }
     this._stopped = true
     this._sendAbort?.abort()
     this._clearFlushTimer()
@@ -440,7 +453,17 @@ export class CaptureAiLane {
     const tooLarge: CaptureDroppedEvent[] = []
     try {
       if (this._files) {
-        for (const file of (await this._listFiles()).sort()) {
+        const held = this._heldFiles()!
+        const files = (await this._listFiles()).sort()
+        for (const file of files) {
+          // A lane stopped while listing claims nothing, or the files it claimed would stay held for good.
+          if (this._stopped) {
+            break
+          }
+          if (held.has(file)) {
+            continue
+          }
+          held.add(file)
           const [, bytes, propertiesBytes, uuid] = FILE_NAME.exec(file)!
           // An earlier launch can have queued it under a higher `captureAiMaxEventBytes`.
           if (Number(bytes) > this._settings.maxEventBytes) {
@@ -546,6 +569,7 @@ export class CaptureAiLane {
       if (!this._fileNames.has(event)) {
         const file = fileName(event)
         this._fileNames.set(event, file)
+        this._heldFiles()?.add(file)
         // Only events captured this launch are without a file, and they still hold their JSON.
         void this._writeFile(file, event.json!).then((stored) => {
           if (stored) {
@@ -579,6 +603,7 @@ export class CaptureAiLane {
   /** Deletes the file once the writes queued before it land; a file whose write hasn't started is never written. */
   private _removeFile(file: string): void {
     if (this._unwritten.delete(file)) {
+      this._heldFiles()?.delete(file)
       return
     }
     const { storage, suffix } = this._files!
@@ -587,8 +612,23 @@ export class CaptureAiLane {
         await storage.removeItem(file + suffix)
       } catch (e) {
         this._logger.error('Deleting a stored AI event failed:', e)
+      } finally {
+        // Held until the delete lands, so a lane loading meanwhile doesn't restore it.
+        this._heldFiles()?.delete(file)
       }
     })
+  }
+
+  private _heldFiles(): Set<string> | undefined {
+    if (!this._files) {
+      return undefined
+    }
+    let held = heldFilesByProjectToken.get(this._files.projectToken)
+    if (!held) {
+      held = new Set()
+      heldFilesByProjectToken.set(this._files.projectToken, held)
+    }
+    return held
   }
 
   private _queueFileOp<T>(op: () => Promise<T>): Promise<T> {
