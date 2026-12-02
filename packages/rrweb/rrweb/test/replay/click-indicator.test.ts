@@ -36,13 +36,14 @@ const mouseInteraction = (
 
 describe('click indicator', () => {
   let replayer: Replayer;
+  let target: HTMLElement;
   let mouse: HTMLElement;
   let classesAtReflow: string[];
 
   beforeEach(() => {
     // Replayer needs at least 2 events.
     replayer = new Replayer([event(), event()], { mouseTail: false });
-    const target = document.createElement('button');
+    target = document.createElement('button');
     document.body.appendChild(target);
     replayer.getMirror().add(target, {
       type: NodeType.Element,
@@ -60,6 +61,12 @@ describe('click indicator', () => {
       classesAtReflow.push(mouse.className);
       return new DOMRect();
     });
+  });
+
+  afterEach(() => {
+    replayer.destroy();
+    target.remove();
+    vi.restoreAllMocks();
   });
 
   const apply = (type: MouseInteractions): void =>
