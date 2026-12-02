@@ -472,6 +472,86 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
     expect(await fs.readFile(browserChunk, 'utf8')).toBe('const browser = true;\n//# debugId=browser\n')
   })
 
+  it.each([true, false])('honours failOnError=%s when Turbopack release resolution fails', async (failOnError) => {
+    vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
+    vi.spyOn(utils, 'resolveReleaseId').mockRejectedValue(new Error('offline'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const config = resolveNextConfig({}, { ...pluginConfig, sourcemaps: { ...pluginConfig.sourcemaps, failOnError } })
+
+    if (failOnError) {
+      await expect(config).rejects.toThrow('offline')
+    } else {
+      expect((await config).env).toBeUndefined()
+      expect(warn).toHaveBeenCalled()
+    }
+  })
+
+  it.each([
+    { failOnError: true, deleteAfterUpload: true, nativeDebugIds: true },
+    { failOnError: false, deleteAfterUpload: true, nativeDebugIds: true },
+    { failOnError: false, deleteAfterUpload: true, nativeDebugIds: false },
+    { failOnError: false, deleteAfterUpload: false, nativeDebugIds: true },
+  ])(
+    'deletes unuploaded maps before applying %o to a failed upload',
+    async ({ failOnError, deleteAfterUpload, nativeDebugIds }) => {
+      vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(nativeDebugIds)
+      vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
+      vi.spyOn(utils, 'processSourceMaps').mockRejectedValue(new Error('bad key'))
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const logError = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const source = 'a();\n//# sourceMappingURL=app.js.map\n'
+      await fs.writeFile(path.join(distDir, 'static/app.js'), source)
+      await fs.writeFile(path.join(distDir, 'static/app.js.map'), '{}')
+      await fs.writeFile(path.join(distDir, 'server/app.js.map'), '{}')
+      const config = await resolveNextConfig(
+        {},
+        { ...pluginConfig, sourcemaps: { ...pluginConfig.sourcemaps, deleteAfterUpload, failOnError } }
+      )
+
+      const hook = config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })
+
+      if (failOnError) {
+        await expect(hook).rejects.toThrow(
+          'PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): bad key'
+        )
+      } else {
+        await expect(hook).resolves.toBeUndefined()
+        expect(logError).toHaveBeenCalledWith(expect.any(String), 'bad key')
+      }
+      for (const map of ['static/app.js.map', 'server/app.js.map']) {
+        const access = fs.access(path.join(distDir, map))
+        await (deleteAfterUpload ? expect(access).rejects.toThrow() : expect(access).resolves.toBeUndefined())
+      }
+      expect(await fs.readFile(path.join(distDir, 'static/app.js'), 'utf8')).toBe(
+        deleteAfterUpload && !nativeDebugIds ? 'a();\n' : source
+      )
+    }
+  )
+
+  it('fails the build when maps left by a failed upload cannot be deleted', async () => {
+    vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
+    vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
+    vi.spyOn(utils, 'processSourceMaps').mockRejectedValue(new Error('bad key'))
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await fs.writeFile(path.join(distDir, 'static/app.js.map'), '{}')
+    await fs.mkdir(path.join(distDir, 'cache'))
+    const readdir = fs.readdir
+    vi.spyOn(fs, 'readdir').mockImplementation(((dir: string, options: any) =>
+      dir === path.join(distDir, 'cache')
+        ? Promise.reject(Object.assign(new Error('permission denied'), { code: 'EACCES' }))
+        : readdir(dir, options)) as typeof fs.readdir)
+    const config = await resolveNextConfig(
+      {},
+      { ...pluginConfig, sourcemaps: { ...pluginConfig.sourcemaps, failOnError: false } }
+    )
+
+    await expect(config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })).rejects.toThrow(
+      'permission denied'
+    )
+    await expect(fs.access(path.join(distDir, 'static/app.js.map'))).resolves.toBeUndefined()
+  })
+
   it('uploads native debug ID maps without rewriting JavaScript', async () => {
     vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
     vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
