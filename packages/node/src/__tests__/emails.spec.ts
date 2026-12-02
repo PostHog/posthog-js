@@ -270,6 +270,16 @@ describe('emails', () => {
       },
     ],
     [
+      'a message category',
+      { templateKey: 'weekly-digest', subject: 'Your week', html: '<p>News</p>', category: 'newsletter' },
+      {
+        template_key: 'weekly-digest',
+        subject: 'Your week',
+        html: '<p>News</p>',
+        category: 'newsletter',
+      },
+    ],
+    [
       'an empty reply-to list, which it leaves out',
       {
         templateKey: 'password-reset',
@@ -1304,6 +1314,29 @@ describe('emails', () => {
   })
 
   it.each([
+    ['category_not_found', {}],
+    ['marketing_copies_unsupported', { cc: 'finance@example.com' }],
+    ['sandbox_fields_unsupported', {}],
+  ])('keeps the code %s of a refused category send without retrying it', async (code, copies) => {
+    replies = [rejected(400, code), accepted()]
+
+    const pending = posthog.emails.send({
+      to: 'user@example.com',
+      templateKey: 'monthly-news',
+      subject: 'This month',
+      html: '<p>News {{ unsubscribe_url }}</p>',
+      category: 'newsletter',
+      ...copies,
+    })
+    await vi.runAllTimersAsync()
+    const { data, error } = await pending
+
+    expect(data).toBeNull()
+    expect(error).toMatchObject({ statusCode: 400, code, name: 'validation_error' })
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
     [400, 'invalid_recipient', 'validation_error'],
     [400, 'recipient_suppressed', 'validation_error'],
     [401, 'authentication_failed', 'missing_api_key'],
@@ -1548,6 +1581,7 @@ describe('emails', () => {
       ['subject on the template form', { templateId: TEMPLATE_ID, subject: 'Hi' }, 'subject'],
       ['html on the template form', { templateId: TEMPLATE_ID, html: '<p>Hi</p>' }, 'html'],
       ['text on the template form', { templateId: TEMPLATE_ID, text: 'Hi' }, 'text'],
+      ['a category on the template form', { templateId: TEMPLATE_ID, category: 'newsletter' }, 'category'],
       [
         'captureEngagement on the template form',
         { templateId: TEMPLATE_ID, captureEngagement: false },
@@ -1556,6 +1590,8 @@ describe('emails', () => {
       ['a code send without a subject', { templateKey: 'welcome', html: '<p>Hi</p>' }, 'subject'],
       ['a code send without html or text', { templateKey: 'welcome', subject: 'Hi' }, 'html'],
       ['a code send with html that is not a string', { ...CODE_SEND, html: 1 }, 'html'],
+      ['a code send with a category function', { ...CODE_SEND, category: () => 'newsletter' }, 'category'],
+      ['a code send with a null category', { ...CODE_SEND, category: null }, 'category'],
       ['template data on a code send', { ...CODE_SEND, templateData: { name: 'Jane' } }, 'templateData'],
       [
         "Resend's scheduledAt on the template form",
@@ -1641,13 +1677,13 @@ describe('emails', () => {
       [
         'a sender on the template form',
         { templateId: TEMPLATE_ID, from: 'Acme <hi@example.com>' },
-        "A template made in PostHog sets its own sender, subject and content, and follows the project's engagement setting.",
+        "A template made in PostHog sets its own sender, subject, content and category, and follows the project's engagement setting.",
         'Remove from, or send content from your code with templateKey.',
       ],
       [
         'engagement capture on the template form',
         { templateId: TEMPLATE_ID, captureEngagement: true },
-        "A template made in PostHog sets its own sender, subject and content, and follows the project's engagement setting.",
+        "A template made in PostHog sets its own sender, subject, content and category, and follows the project's engagement setting.",
         'Remove captureEngagement, or send content from your code with templateKey.',
       ],
       [
