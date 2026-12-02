@@ -5051,10 +5051,11 @@ recorded on the span and rethrown unchanged.
 
 #### Type Declaration
 
-| Name | Type |
-| ------ | ------ |
-| `link?` | `string` \| `null` |
-| `type` | *typeof* `SurveyQuestionType.Link` |
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `link?` | `string` \| `null` | - |
+| `skipSubmitButton?` | `boolean` | Hides the button, so the survey shows only its text and the close button. |
+| `type` | *typeof* `SurveyQuestionType.Link` | - |
 
 ### `LogAttributes`
 

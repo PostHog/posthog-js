@@ -1942,7 +1942,9 @@ export function Questions({
         return null
     }
 
-    const renderCancelButton = isPopup && survey.appearance?.hideCancelButton !== true
+    // A link question with no button can only be closed, so it keeps the close button.
+    const hidesLinkButton = currentQuestion.type === SurveyQuestionType.Link && !!currentQuestion.skipSubmitButton
+    const renderCancelButton = isPopup && (survey.appearance?.hideCancelButton !== true || hidesLinkButton)
 
     return (
         <form className="survey-form" name="surveyForm">

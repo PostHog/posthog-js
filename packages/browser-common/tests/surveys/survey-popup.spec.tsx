@@ -166,6 +166,39 @@ describe('SurveyPopup', () => {
         expect(mockOnCloseConfirmationMessage).toHaveBeenCalledTimes(1)
     })
 
+    test.each([
+        { label: 'keeps the close button when a link question hides its button', skipSubmitButton: true, shown: true },
+        {
+            label: 'hides the close button when a link question shows its button',
+            skipSubmitButton: false,
+            shown: false,
+        },
+    ])('with hideCancelButton, $label', ({ skipSubmitButton, shown }) => {
+        render(
+            <SurveyPopup
+                survey={{
+                    ...mockSurvey,
+                    questions: [
+                        {
+                            type: SurveyQuestionType.Link,
+                            question: 'New dashboards are here',
+                            id: 'q1',
+                            link: null,
+                            skipSubmitButton,
+                        },
+                    ],
+                    appearance: { ...mockSurvey.appearance, hideCancelButton: true },
+                }}
+                removeSurveyFromFocus={mockRemoveSurveyFromFocus}
+                isPopup={true}
+                posthog={host as any}
+            />
+        )
+
+        expect(screen.getByText('New dashboards are here')).toBeVisible()
+        expect(!!screen.queryByRole('button', { name: /close survey/i })).toBe(shown)
+    })
+
     // --- Tests for Partial Responses --- (Keep as is, except final submission test)
     test('initializes with new submissionId and empty responses when no state in localStorage', () => {
         mockedGetInProgressSurveyState.mockReturnValue(null)

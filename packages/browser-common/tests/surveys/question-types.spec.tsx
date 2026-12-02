@@ -4,9 +4,19 @@ import '../helpers/surveys-setup'
 import '@testing-library/jest-dom'
 
 import { fireEvent, render, screen, waitFor } from '@testing-library/preact'
-import { MultipleChoiceQuestion, OpenTextQuestion, RatingQuestion } from '../../src/surveys/components/QuestionTypes'
+import {
+    LinkQuestion,
+    MultipleChoiceQuestion,
+    OpenTextQuestion,
+    RatingQuestion,
+} from '../../src/surveys/components/QuestionTypes'
 import { SurveyQuestionType } from '../../src/survey-constants'
-import type { BasicSurveyQuestion, MultipleSurveyQuestion, RatingSurveyQuestion } from '../../src/types/surveys'
+import type {
+    BasicSurveyQuestion,
+    LinkSurveyQuestion,
+    MultipleSurveyQuestion,
+    RatingSurveyQuestion,
+} from '../../src/types/surveys'
 
 describe('MultipleChoiceQuestion', () => {
     const mockAppearance = {
@@ -593,5 +603,40 @@ describe('RatingQuestion', () => {
             expect(onSubmitMock).not.toHaveBeenCalled()
             expect(screen.queryByText(mockAppearance.submitButtonText)).toBeInTheDocument()
         })
+    })
+})
+
+describe('LinkQuestion', () => {
+    const announcement: LinkSurveyQuestion = {
+        type: SurveyQuestionType.Link,
+        question: 'New dashboards are here',
+        description: 'Find them in the sidebar.',
+        buttonText: 'Got it',
+        link: null,
+    }
+
+    const baseProps = {
+        forceDisableHtml: false,
+        appearance: { backgroundColor: '#fff', submitButtonText: 'Submit', borderColor: '#000' },
+        displayQuestionIndex: 0,
+        onSubmit: vi.fn(),
+        onPreviewSubmit: vi.fn(),
+    }
+
+    it('shows the button and submits when it is clicked', () => {
+        const onSubmitMock = vi.fn()
+        render(<LinkQuestion {...baseProps} onSubmit={onSubmitMock} question={announcement} />)
+
+        fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+
+        expect(onSubmitMock).toHaveBeenCalledWith('link clicked')
+    })
+
+    it('hides the button when skipSubmitButton is true', () => {
+        render(<LinkQuestion {...baseProps} question={{ ...announcement, skipSubmitButton: true }} />)
+
+        expect(screen.getByText('New dashboards are here')).toBeInTheDocument()
+        expect(screen.getByText('Find them in the sidebar.')).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Got it' })).not.toBeInTheDocument()
     })
 })
