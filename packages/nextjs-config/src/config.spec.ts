@@ -528,54 +528,12 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
     }
   )
 
-  it.each(['EACCES', 'ENOENT'])(
-    'fails the build when a %s error stops deleting maps left by a failed upload',
-    async (code) => {
-      vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
-      vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
-      vi.spyOn(utils, 'processSourceMaps').mockRejectedValue(new Error('bad key'))
-      vi.spyOn(console, 'warn').mockImplementation(() => {})
-      vi.spyOn(console, 'error').mockImplementation(() => {})
-      await fs.writeFile(path.join(distDir, 'static/app.js.map'), '{}')
-      await fs.mkdir(path.join(distDir, 'cache'))
-      const readdir = fs.readdir
-      vi.spyOn(fs, 'readdir').mockImplementation(((dir: string, options: any) =>
-        dir === path.join(distDir, 'cache')
-          ? Promise.reject(Object.assign(new Error(`cache: ${code}`), { code }))
-          : readdir(dir, options)) as typeof fs.readdir)
-      const config = await resolveNextConfig(
-        {},
-        { ...pluginConfig, sourcemaps: { ...pluginConfig.sourcemaps, failOnError: false } }
-      )
-
-      await expect(config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })).rejects.toThrow(
-        `cache: ${code}`
-      )
-      await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
-    }
-  )
-
-  it('continues a failed upload when distDir does not exist', async () => {
+  async function turbopackHookWithCacheReadError(upload: 'fails' | 'succeeds', code: string, distDirOverride?: string) {
     vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
     vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
-    vi.spyOn(utils, 'processSourceMaps').mockRejectedValue(new Error('bad key'))
+    if (upload === 'fails') vi.spyOn(utils, 'processSourceMaps').mockRejectedValue(new Error('bad key'))
+    else vi.spyOn(utils, 'processSourceMaps').mockResolvedValue(undefined)
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    const missing = path.join(distDir, 'missing')
-    const config = await resolveNextConfig(
-      {},
-      { ...pluginConfig, sourcemaps: { ...pluginConfig.sourcemaps, failOnError: false } }
-    )
-
-    await expect(
-      config.compiler!.runAfterProductionCompile!({ distDir: missing, projectDir: distDir })
-    ).resolves.toBeUndefined()
-  })
-
-  it.each(['EACCES', 'ENOENT'])('logs and continues when a %s error stops the uploaded map cleanup', async (code) => {
-    vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
-    vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
-    vi.spyOn(utils, 'processSourceMaps').mockResolvedValue(undefined)
     const logError = vi.spyOn(console, 'error').mockImplementation(() => {})
     await fs.writeFile(path.join(distDir, 'static/app.js.map'), '{}')
     await fs.mkdir(path.join(distDir, 'cache'))
@@ -584,14 +542,51 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
       dir === path.join(distDir, 'cache')
         ? Promise.reject(Object.assign(new Error(`cache: ${code}`), { code }))
         : readdir(dir, options)) as typeof fs.readdir)
-    const config = await resolveNextConfig({})
+    const config = await resolveNextConfig(
+      {},
+      { ...pluginConfig, sourcemaps: { ...pluginConfig.sourcemaps, failOnError: false } }
+    )
+    const hook = config.compiler!.runAfterProductionCompile!({
+      distDir: distDirOverride ?? distDir,
+      projectDir: distDir,
+    })
+    return { hook, logError }
+  }
 
-    await expect(config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })).resolves.toBeUndefined()
+  it('fails the build when a folder cannot be read while deleting maps left by a failed upload', async () => {
+    const { hook } = await turbopackHookWithCacheReadError('fails', 'EACCES')
+
+    await expect(hook).rejects.toThrow('cache: EACCES')
+    await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
+  })
+
+  it('logs and continues when a folder cannot be read while deleting uploaded maps', async () => {
+    const { hook, logError } = await turbopackHookWithCacheReadError('succeeds', 'EACCES')
+
+    await expect(hook).resolves.toBeUndefined()
     expect(logError).toHaveBeenCalledWith(
       '[@posthog/nextjs-config] PostHog sourcemaps uploaded, but could not be deleted:',
-      `cache: ${code}`
+      'cache: EACCES'
     )
     await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
+  })
+
+  it.each(['fails', 'succeeds'] as const)(
+    'ignores a folder that disappears while deleting maps when the upload %s',
+    async (upload) => {
+      const { hook, logError } = await turbopackHookWithCacheReadError(upload, 'ENOENT')
+
+      await expect(hook).resolves.toBeUndefined()
+      expect(logError).not.toHaveBeenCalledWith(expect.stringContaining('could not be deleted'), expect.anything())
+      await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
+    }
+  )
+
+  it.each(['fails', 'succeeds'] as const)('continues when distDir does not exist and the upload %s', async (upload) => {
+    const { hook, logError } = await turbopackHookWithCacheReadError(upload, 'EACCES', path.join(distDir, 'missing'))
+
+    await expect(hook).resolves.toBeUndefined()
+    expect(logError).not.toHaveBeenCalledWith(expect.stringContaining('could not be deleted'), expect.anything())
   })
 
   it('fails the build when an uploaded map that was found cannot be removed', async () => {

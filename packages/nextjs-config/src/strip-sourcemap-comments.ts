@@ -29,8 +29,8 @@ export class SourceMapListingError extends Error {}
 
 // Deletes every map it can find, even when some directories cannot be read, then throws a
 // SourceMapListingError naming those directories so callers never assume every map was deleted.
-// Only a missing distDir counts as nothing to delete; a subdirectory that vanishes mid-walk is an
-// error. A failure to remove a map that was found is thrown as is.
+// A missing distDir or a subdirectory that vanishes mid-walk holds no maps, so it is not an error.
+// A failure to remove a map that was found is thrown as is.
 export async function deleteSourceMapFiles(distDir: string): Promise<void> {
   try {
     await fs.access(distDir)
@@ -56,7 +56,7 @@ async function listFiles(dir: string, pattern: RegExp, errors?: unknown[]): Prom
     entries = await fs.readdir(dir, { withFileTypes: true })
   } catch (error) {
     if (!errors) throw error
-    errors.push(error)
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errors.push(error)
     return []
   }
   const files: string[] = []
