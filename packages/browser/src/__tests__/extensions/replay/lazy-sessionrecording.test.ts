@@ -7188,6 +7188,33 @@ describe('Lazy SessionRecording', () => {
                 expect(posthog.featureFlags.getFeatureFlag).not.toHaveBeenCalled()
             })
 
+            it('V1: a start() that bails a pending stop() leaves no flag listener reporting after the next stop()', () => {
+                const liveListeners: Array<(...args: any[]) => void> = []
+                ;(posthog as any).onFeatureFlags = (callback: (...args: any[]) => void) => {
+                    liveListeners.push(callback)
+                    return () => {
+                        const index = liveListeners.indexOf(callback)
+                        if (index >= 0) liveListeners.splice(index, 1)
+                    }
+                }
+                vi.mocked(posthog.featureFlags.getFlagVariants).mockReturnValue({ 'the-flag-key': false })
+                configureLinkedFlag()
+                const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
+                expect(liveListeners).toHaveLength(1)
+
+                lazyRecorder['_isStoppingAfterCompression'] = true
+                lazyRecorder['_queuedCompressionEvents'] = 1
+                lazyRecorder['_compressionQueue'] = new Promise<void>(() => {})
+                lazyRecorder['_stopRecordingProducers']()
+                lazyRecorder.start()
+                lazyRecorder.stop()
+
+                vi.mocked(posthog.featureFlags.getFeatureFlag).mockClear()
+                liveListeners.slice().forEach((callback) => callback([], { 'the-flag-key': false }))
+                expect(liveListeners).toHaveLength(0)
+                expect(posthog.featureFlags.getFeatureFlag).not.toHaveBeenCalled()
+            })
+
             it('overrideLinkedFlag sends no flag-called read', () => {
                 vi.mocked(posthog.featureFlags.getFlagVariants).mockReturnValue({ 'the-flag-key': true })
                 configureLinkedFlag()
