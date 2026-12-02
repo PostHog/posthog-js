@@ -223,6 +223,63 @@ describe('V2 Trigger Groups', () => {
                 expect(getFeatureFlag).not.toHaveBeenCalled()
             })
 
+            describe('across onConfig calls', () => {
+                const setUpLive = (flagVariants: Record<string, string | boolean>) => {
+                    const listeners = new Set<(flags: string[], variants: Record<string, string | boolean>) => void>()
+                    const getFeatureFlag = vi.fn()
+                    const instance = createMockPostHog({
+                        register_for_session: vi.fn(),
+                        get_property: () => undefined,
+                        onFeatureFlags: vi.fn((callback) => {
+                            listeners.add(callback)
+                            return () => listeners.delete(callback)
+                        }),
+                        featureFlags: { getFlagVariants: vi.fn(() => flagVariants), getFeatureFlag } as any,
+                    })
+                    const notify = () =>
+                        listeners.forEach((listener) => listener(Object.keys(flagVariants), flagVariants))
+                    return { linked: new LinkedFlagMatching(instance), notify, getFeatureFlag, listeners }
+                }
+
+                it('stops reporting when a new config drops the linked flag', () => {
+                    const { linked, notify, getFeatureFlag, listeners } = setUpLive({ 'beta-users': true })
+                    linked.onConfig({ linkedFlag: 'beta-users' } as any, vi.fn())
+                    notify()
+                    getFeatureFlag.mockClear()
+
+                    linked.onConfig({ linkedFlag: null } as any, vi.fn())
+                    notify()
+
+                    expect(getFeatureFlag).not.toHaveBeenCalled()
+                    expect(listeners.size).toBe(0)
+                })
+
+                it('keeps reporting after a stop and a new config once the flag matched', () => {
+                    const { linked, notify, getFeatureFlag } = setUpLive({ 'beta-users': true })
+                    const onStarted = vi.fn()
+                    linked.onConfig({ linkedFlag: 'beta-users' } as any, onStarted)
+                    notify()
+                    linked.stop()
+                    getFeatureFlag.mockClear()
+
+                    linked.onConfig({ linkedFlag: 'beta-users' } as any, onStarted)
+                    notify()
+
+                    expect(getFeatureFlag).toHaveBeenCalledTimes(1)
+                    expect(onStarted).toHaveBeenCalledTimes(1)
+                })
+
+                it('reports an overridden linked flag without clearing the override', () => {
+                    const { linked, notify, getFeatureFlag } = setUpLive({ 'beta-users': false })
+                    linked.linkedFlagSeen = true
+                    linked.onConfig({ linkedFlag: 'beta-users' } as any, vi.fn())
+                    notify()
+
+                    expect(getFeatureFlag).toHaveBeenCalledWith('beta-users')
+                    expect(linked.linkedFlagSeen).toBe(true)
+                })
+            })
+
             it('does not report while errorsLoading', () => {
                 const { notify, getFeatureFlag } = setUp({ 'beta-users': true })
                 notify(['beta-users'], { 'beta-users': true }, { errorsLoading: true })

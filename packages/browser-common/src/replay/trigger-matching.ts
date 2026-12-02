@@ -48,7 +48,7 @@ export interface ReplayTriggerHost extends UrlTargetingInstance {
             context?: { errorsLoading?: boolean }
         ) => void
     ): () => void
-    /** Reads flags the way the app does, so a read sends `$feature_flag_called`. */
+    /** Reads flags the way the app does, so a read sends `$feature_flag_called`. Without it the linked flag is not reported. */
     featureFlags?: {
         getFlagVariants(): Record<string, string | boolean>
         getFeatureFlag(key: string): unknown
@@ -485,38 +485,52 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
                     : null
                 : config?.linkedFlag) || null
 
-        if (!isNullish(this.linkedFlag) && !this.linkedFlagSeen) {
+        this._flagListenerCleanup()
+        this._flagListenerCleanup = () => {}
+        if (!isNullish(this.linkedFlag)) {
             const linkedFlag = isString(this.linkedFlag) ? this.linkedFlag : this.linkedFlag.flag
             const linkedVariant = isString(this.linkedFlag) ? null : this.linkedFlag.variant
-            this._flagListenerCleanup()
+            // A flag already seen (matched before a restart, or overridden) stays latched; the listener only reports it.
+            const tracksActivation = !this.linkedFlagSeen
             this._flagListenerCleanup = this._instance.onFeatureFlags((_flags, variants, context) => {
-                const flagIsPresent = isObject(variants) && linkedFlag in variants
-                let linkedFlagMatches = false
-                if (flagIsPresent) {
-                    const variantForFlagKey = variants[linkedFlag]
-                    if (isBoolean(variantForFlagKey)) {
-                        linkedFlagMatches = variantForFlagKey === true
-                    } else if (linkedVariant) {
-                        linkedFlagMatches = variantForFlagKey === linkedVariant
-                    } else {
-                        // then this is a variant flag and we want to match any string
-                        linkedFlagMatches = !!variantForFlagKey
-                    }
-                }
-                // onFeatureFlags fires on every flag reload, so only report activation on the
-                // inactive->active transition. Firing on every reload while the flag stays truthy
-                // re-reports linked_flag_matched and (via onStarted -> _onTriggerActivated) restarts
-                // the full-snapshot interval each time, which can postpone periodic full snapshots
-                // indefinitely when flags reload more often than full_snapshot_interval_millis.
-                const isNewActivation = linkedFlagMatches && !this.linkedFlagSeen
-                this.linkedFlagSeen = linkedFlagMatches
-                if (isNewActivation) {
-                    onStarted(linkedFlag, linkedVariant)
+                if (tracksActivation) {
+                    this._trackActivation(linkedFlag, linkedVariant, variants, onStarted)
                 }
                 if (!context?.errorsLoading) {
                     this._reportFlagCalled(linkedFlag)
                 }
             })
+        }
+    }
+
+    private _trackActivation(
+        linkedFlag: string,
+        linkedVariant: string | null,
+        variants: Record<string, string | boolean>,
+        onStarted: (flag: string, variant: string | null) => void
+    ): void {
+        const flagIsPresent = isObject(variants) && linkedFlag in variants
+        let linkedFlagMatches = false
+        if (flagIsPresent) {
+            const variantForFlagKey = variants[linkedFlag]
+            if (isBoolean(variantForFlagKey)) {
+                linkedFlagMatches = variantForFlagKey === true
+            } else if (linkedVariant) {
+                linkedFlagMatches = variantForFlagKey === linkedVariant
+            } else {
+                // then this is a variant flag and we want to match any string
+                linkedFlagMatches = !!variantForFlagKey
+            }
+        }
+        // onFeatureFlags fires on every flag reload, so only report activation on the
+        // inactive->active transition. Firing on every reload while the flag stays truthy
+        // re-reports linked_flag_matched and (via onStarted -> _onTriggerActivated) restarts
+        // the full-snapshot interval each time, which can postpone periodic full snapshots
+        // indefinitely when flags reload more often than full_snapshot_interval_millis.
+        const isNewActivation = linkedFlagMatches && !this.linkedFlagSeen
+        this.linkedFlagSeen = linkedFlagMatches
+        if (isNewActivation) {
+            onStarted(linkedFlag, linkedVariant)
         }
     }
 
