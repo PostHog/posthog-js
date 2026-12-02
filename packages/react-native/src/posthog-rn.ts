@@ -107,6 +107,8 @@ export { PostHogPersistedProperty }
 // project takes over, since it replaces a client the app no longer uses (e.g. a remounted
 // PostHogProvider).
 let nativeSessionOwner: PostHog | undefined
+// Once per process: the plugin-less replay warning prints without debug, so every client repeating it is noise.
+let replayPluginMissingWarned = false
 
 /**
  * Collapses RN's broader AppState status set into the OTLP `app.state`
@@ -4643,6 +4645,15 @@ export class PostHog extends PostHogCoreBase {
           enableSessionReplay
             ? 'Session replay enabled but not installed.'
             : 'Native error tracking enabled but not installed.'
+        )
+      }
+      // _logger only prints with debug, and 4.x apps with only posthog-react-native-session-replay
+      // would otherwise lose replay on upgrade without a word.
+      if (enableSessionReplay && !isWeb() && !replayPluginMissingWarned) {
+        replayPluginMissingWarned = true
+        console.warn(
+          '[PostHog] Session replay is enabled but @posthog/react-native-plugin is not installed, so nothing is recorded. ' +
+            'posthog-react-native-session-replay is no longer used: install @posthog/react-native-plugin 3.0.0 or later and rebuild your app.'
         )
       }
       // Push is on by default, so latch it unsupported or every flags reload re-enters this
