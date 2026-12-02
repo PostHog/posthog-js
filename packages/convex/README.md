@@ -45,3 +45,5 @@ export default app
 ```
 
 The event-only component accepts only `POSTHOG_PROJECT_TOKEN` and `POSTHOG_HOST`. When you move to it from the default install, also remove `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS` and `POSTHOG_DISABLE_LOCAL_EVALUATION` from the `env` you pass to `app.use`, since a component rejects env vars it doesn't declare. Local flag evaluation methods throw there and point you to the remote `evaluateFlag*` methods. To switch to local evaluation, change the import back to `@posthog/convex/convex.config.js` and forward `POSTHOG_PERSONAL_API_KEY`.
+
+You can switch an existing deployment in one deploy. The `flagDefinitions` and `refreshLoopState` tables stay in place and the event-only component doesn't read them, so you don't need to clear them. A flag refresh job that's already queued doesn't need cancelling either: when it comes due it fails once with `Couldn't find "refreshLoop" in module "lib.js"` and isn't scheduled again. If you switch back later, the default component reuses the stored definitions and starts a new refresh loop.
