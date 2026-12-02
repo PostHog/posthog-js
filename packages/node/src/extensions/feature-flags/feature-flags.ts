@@ -433,6 +433,7 @@ class FeatureFlagsPoller {
       const record = await evaluateConfigV2Definition(flag, parsed, {
         distinctId: evaluationContext.distinctId,
         properties: evaluationContext.personProperties,
+        knownAbsentKeys: evaluationContext.personPropertyKeysKnownAbsent,
         propertyMatchingVersion: evaluationContext.definitions!.propertyMatchingVersion,
       })
       if (matchValue !== undefined) {
@@ -536,7 +537,7 @@ class FeatureFlagsPoller {
         // also applies, and it outranks missing_context.
         throw new InconclusiveMatchError(
           `Can't compute feature flag: ${flag.key} without $device_id`,
-          getDefinitionUnresolvedReason(flag, evaluationContext.definitions!) ?? 'missing_context'
+          getDefinitionUnresolvedReason(flag, evaluationContext.definitions!, true) ?? 'missing_context'
         )
       }
       return await this.matchFeatureFlagProperties(
@@ -726,9 +727,16 @@ class FeatureFlagsPoller {
     if (flagAggregation != undefined && holdoutCanExclude(flagFilters.holdout)) {
       const flagGroupName = evaluationContext.definitions!.groupTypeMapping[String(flagAggregation)]
       if (!flagGroupName || usableGroupKey(groups, flagGroupName) === undefined) {
+        // The release conditions are never checked, so a cause in the definition also applies.
+        let definitionReason: UnresolvedFlagReason | undefined
+        try {
+          definitionReason = getDefinitionUnresolvedReason(flag, evaluationContext.definitions!, true)
+        } catch {
+          // A malformed definition must not turn the server fallback into an evaluation error.
+        }
         throw new InconclusiveMatchError(
           `Can't compute the holdout of group feature flag ${flag.key} without a group key`,
-          'missing_context'
+          definitionReason ?? 'missing_context'
         )
       }
     }
@@ -748,7 +756,7 @@ class FeatureFlagsPoller {
     let result = undefined
 
     for (const condition of flagConditions) {
-      let effectiveBucketingValue = bucketingValue
+      let effectiveBucketingValue: string | undefined = bucketingValue
       try {
         // A condition uses its own aggregation_group_type_index when it sets one (an explicit null
         // is person aggregation), else the flag's. When it matches the flag's, use the
@@ -782,16 +790,12 @@ class FeatureFlagsPoller {
             effectiveBucketingValue = groupKey
           }
         } else if (flagAggregation != undefined) {
-          // A person condition in a group flag reads person properties and buckets as a person flag.
-          const personBucketingValue = this.getPersonBucketingValue(flag, distinctId, personProperties)
-          if (personBucketingValue === undefined) {
-            inconclusiveReason = pickUnresolvedReason(inconclusiveReason, 'missing_context')
-            continue
-          }
+          // A person condition in a group flag reads person properties and buckets as a person
+          // flag. Without a $device_id, isConditionMatch still checks its filters first.
           effectiveProperties = personProperties
           effectiveKnownAbsentKeys = evaluationContext.personPropertyKeysKnownAbsent
           knownAbsentKeysGroupTypeIndex = null
-          effectiveBucketingValue = personBucketingValue
+          effectiveBucketingValue = this.getPersonBucketingValue(flag, distinctId, personProperties)
         }
 
         const matchResult = await this.isConditionMatch(
@@ -809,7 +813,7 @@ class FeatureFlagsPoller {
           if (variantOverride && flagVariants.some((variant) => variant.key === variantOverride)) {
             result = variantOverride
           } else {
-            result = (await this.getMatchingVariant(flag, effectiveBucketingValue)) || true
+            result = (await this.getMatchingVariant(flag, effectiveBucketingValue!)) || true
           }
           break
         } else if (earlyExitEnabled && matchResult === 'out_of_rollout_bound') {
@@ -827,7 +831,7 @@ class FeatureFlagsPoller {
           // The fallback skips later conditions, so a higher reason in them comes from the definition.
           let definitionReason: UnresolvedFlagReason | undefined
           try {
-            definitionReason = getDefinitionUnresolvedReason(flag, evaluationContext.definitions!)
+            definitionReason = getDefinitionUnresolvedReason(flag, evaluationContext.definitions!, true)
           } catch {
             // A malformed definition must not turn the server fallback into an evaluation error.
           }
@@ -840,7 +844,8 @@ class FeatureFlagsPoller {
           // Evaluation error (bad regex, invalid date, missing property, etc.)
           // Track that we had an inconclusive match, but try other conditions
           inconclusiveReason = pickUnresolvedReason(inconclusiveReason, e.reason)
-          if (Symbol.for('posthog.requiresServerRegexEvaluation') in e) {
+          // isConditionMatch drops the regex uncertainty when there is no bucketing value.
+          if (Symbol.for('posthog.requiresServerRegexEvaluation') in e && effectiveBucketingValue !== undefined) {
             regexError = e
             if (
               earlyExitEnabled &&
@@ -884,7 +889,8 @@ class FeatureFlagsPoller {
 
   async isConditionMatch(
     flag: PostHogFeatureFlag,
-    bucketingValue: string,
+    /** Undefined when the condition needs a $device_id that was not passed. */
+    bucketingValue: string | undefined,
     condition: FeatureFlagCondition,
     properties: Record<string, any>,
     evaluationContext: FeatureFlagEvaluationContext,
@@ -992,15 +998,23 @@ class FeatureFlagsPoller {
         throw serverEvaluationError
       }
       if (inconclusiveReason) {
-        throw preserveRegexUncertainty(
-          new InconclusiveMatchError(`Can't determine if a condition of flag ${flag.key} matches`, inconclusiveReason),
-          regexError
+        const error = new InconclusiveMatchError(
+          `Can't determine if a condition of flag ${flag.key} matches`,
+          bucketingValue === undefined
+            ? pickUnresolvedReason(inconclusiveReason, 'missing_context')
+            : inconclusiveReason
         )
+        throw bucketingValue === undefined ? error : preserveRegexUncertainty(error, regexError)
       }
+    }
 
-      if (rolloutPercentage == undefined) {
-        return 'match'
-      }
+    // Property filters (if any) matched, so only now does the missing bucketing value matter.
+    if (bucketingValue === undefined) {
+      throw new InconclusiveMatchError(`Can't compute feature flag: ${flag.key} without $device_id`, 'missing_context')
+    }
+
+    if ((condition.properties || []).length > 0 && rolloutPercentage == undefined) {
+      return 'match'
     }
 
     // Property filters (if any) matched; only the rollout check remains. A failure here means the
@@ -1548,7 +1562,9 @@ class FeatureFlagsPoller {
 
 /** Whether a group key counts as a key: a non-empty string or a number, as on the server. */
 export function isUsableGroupKey(groupKey: unknown): groupKey is string | number {
-  return (typeof groupKey === 'string' && groupKey !== '') || typeof groupKey === 'number'
+  return (
+    (typeof groupKey === 'string' && groupKey !== '') || (typeof groupKey === 'number' && Number.isFinite(groupKey))
+  )
 }
 
 /** The key of the group type, or undefined when it is omitted or unusable and so counts as no group key. */
@@ -1580,7 +1596,9 @@ function holdoutCanExclude(holdout: { id: number; exclusion_percentage: number }
  */
 function getDefinitionUnresolvedReason(
   flag: PostHogFeatureFlag,
-  definitions: FlagEvaluationSnapshot
+  definitions: FlagEvaluationSnapshot,
+  /** True when evaluation already continued past enrollment, for a known-absent enrollment key. */
+  ignoreFeatureEnrollment = false
 ): UnresolvedFlagReason | undefined {
   if (!isConfigVersion1(flag)) {
     return configV2UnresolvedReason(flag, definitions.parsedConfigV2Definitions)
@@ -1593,7 +1611,7 @@ function getDefinitionUnresolvedReason(
   }
   const flagFilters = flag.filters || {}
   // Enrollment decides the flag before the group aggregation and release conditions are read.
-  if (flagFilters.feature_enrollment === true) {
+  if (flagFilters.feature_enrollment === true && !ignoreFeatureEnrollment) {
     return undefined
   }
   const aggregation = flagFilters.aggregation_group_type_index

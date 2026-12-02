@@ -1101,6 +1101,9 @@ describe('known-absent property keys', () => {
       ['false', false],
       ['an array', ['acme']],
       ['an object', { id: 'acme' }],
+      ['NaN', NaN],
+      ['Infinity', Infinity],
+      ['-Infinity', -Infinity],
     ]
     const tierFilter = { key: 'tier', type: 'group', group_type_index: 0, operator: 'is_not_set', value: null }
     const orgFlag = { ...flag('org-flag', [], { aggregation_group_type_index: 0 }), id: 1 }
@@ -1545,6 +1548,97 @@ describe('known-absent property keys', () => {
         })
       ).toBe('holdout-727')
       expect(flagsRequests()).toHaveLength(0)
+    })
+  })
+
+  it('reports unsupported_definition over missing_context for group holdouts without a key and bypassed feature enrollment', async () => {
+    setup({
+      flags: [
+        {
+          id: 1,
+          key: 'org-holdout-unsupported',
+          active: true,
+          filters: {
+            aggregation_group_type_index: 0,
+            holdout: { id: 727, exclusion_percentage: 20 },
+            groups: [
+              {
+                properties: [
+                  { key: 'tier', type: 'group', group_type_index: 0, operator: 'not_between', value: [1, 2] },
+                ],
+                rollout_percentage: 100,
+              },
+            ],
+          },
+        },
+        {
+          id: 2,
+          key: 'beta-device-unsupported',
+          active: true,
+          bucketing_identifier: 'device_id',
+          filters: {
+            feature_enrollment: true,
+            groups: [{ properties: [personFilter('not_between', [1, 2])], rollout_percentage: 100 }],
+          },
+        },
+      ],
+      group_type_mapping: { '0': 'organization' },
+    })
+
+    const result = await posthog.evaluateFlags('user', {
+      flagKeys: ['org-holdout-unsupported', 'beta-device-unsupported'],
+      personPropertyKeysKnownAbsent: ['$feature_enrollment/beta-device-unsupported'],
+      onlyEvaluateLocally: true,
+    })
+    expect(result.unresolvedFlags).toEqual({
+      'org-holdout-unsupported': 'unsupported_definition',
+      'beta-device-unsupported': 'unsupported_definition',
+    })
+  })
+
+  it('evaluates property filters before requiring $device_id on a device-bucketed person condition in a group flag', async () => {
+    const personCondition = (operator: string, value: unknown): object => ({
+      properties: [personFilter(operator, value)],
+      rollout_percentage: 50,
+      aggregation_group_type_index: null,
+    })
+    setup({
+      flags: [
+        {
+          id: 1,
+          key: 'org-person-device-mismatch',
+          active: true,
+          bucketing_identifier: 'device_id',
+          filters: { aggregation_group_type_index: 0, groups: [personCondition('exact', 'pro')] },
+        },
+        {
+          id: 2,
+          key: 'org-person-device-unsupported',
+          active: true,
+          bucketing_identifier: 'device_id',
+          filters: { aggregation_group_type_index: 0, groups: [personCondition('not_between', [1, 2])] },
+        },
+        {
+          id: 3,
+          key: 'org-person-device-match',
+          active: true,
+          bucketing_identifier: 'device_id',
+          filters: { aggregation_group_type_index: 0, groups: [personCondition('exact', 'free')] },
+        },
+      ],
+      group_type_mapping: { '0': 'organization' },
+    })
+
+    const result = await posthog.evaluateFlags('alice', {
+      flagKeys: ['org-person-device-mismatch', 'org-person-device-unsupported', 'org-person-device-match'],
+      groups: { organization: 'acme' },
+      personProperties: { plan: 'free' },
+      onlyEvaluateLocally: true,
+    })
+    expect(result.getFlag('org-person-device-mismatch')).toBe(false)
+    expect(result.unresolvedFlags).toEqual({
+      'org-person-device-unsupported': 'unsupported_definition',
+      'org-person-device-match': 'missing_context',
     })
   })
 })
