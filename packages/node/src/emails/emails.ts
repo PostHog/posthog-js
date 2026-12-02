@@ -2,6 +2,7 @@ import {
   type Logger,
   type PostHogFetchOptions,
   type PostHogFetchResponse,
+  isPlainObject,
   parseRetryAfterMs,
   removeTrailingSlash,
   safeJsonStringify,
@@ -82,6 +83,8 @@ const CODE_FIELDS: EveryField<CodeEmailForm> = {
   attachments: true,
   sensitive: true,
   tracking: true,
+  headers: true,
+  tags: true,
   html: true,
   text: true,
   react: true,
@@ -625,7 +628,7 @@ function codeContent(send: UncheckedSend, distinctId: string | undefined): SendC
 }
 
 function codeFormFields(send: UncheckedSend): Record<string, unknown> {
-  const { from, replyTo, cc, bcc, captureEngagement, sensitive, tracking, category } = send
+  const { from, replyTo, cc, bcc, captureEngagement, sensitive, tracking, category, headers, tags } = send
   if (category !== undefined && typeof category !== 'string') {
     throw invalid('invalid_form', 'category must be the key of a message category, as a string.', 'category')
   }
@@ -638,7 +641,17 @@ function codeFormFields(send: UncheckedSend): Record<string, unknown> {
     ...(sensitive !== undefined && { sensitive }),
     ...(tracking !== undefined && { tracking }),
     ...(category !== undefined && { category }),
+    ...(headers !== undefined && unlessEmptyObject('headers', headers, 'invalid_header')),
+    ...(tags !== undefined && unlessEmptyObject('tags', tags, 'invalid_tag')),
   }
+}
+
+// PostHog owns the names, values and limits, so the client only checks the shape.
+function unlessEmptyObject(field: string, value: unknown, code: string): Record<string, unknown> {
+  if (!isPlainObject(value)) {
+    throw invalid(code, `${field} must be an object of names to string values.`, field)
+  }
+  return Object.keys(value).length === 0 ? {} : { [field]: value }
 }
 
 function unlessEmpty(field: string, list: unknown): Record<string, unknown> {
