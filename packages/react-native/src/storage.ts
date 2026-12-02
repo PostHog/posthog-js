@@ -209,13 +209,10 @@ export class PostHogRNStorage {
         legacyEntryOwners.set(legacy.backend, takenBy)
         return fallback
       }
-      // Copied by this token already. A 4.x entry without `taken_by` next to an entry of this token's own was written
-      // by 4.x after a rollback, so it is newer and is taken over like on the first upgrade.
-      if (takenBy !== undefined && hasOwn) {
-        return own
-      }
+      // Marked for this token but not copied, as a completed copy keeps the pending-removal mark until the entry is
+      // gone: the other 4.x entry's takeover marked it, or the launch that marked it was cut short. Marked again so the
+      // other 4.x entry is marked too.
       if (takenBy !== undefined) {
-        // Marked again so the other 4.x entry is marked too, in case the launch that marked this one was cut short.
         return this._takeLegacy(legacy, present)
       }
       // Each entry is marked on its own, so a launch cut short can leave one marked; that mark counts for both.

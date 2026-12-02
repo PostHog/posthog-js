@@ -514,7 +514,7 @@ describe('4.x entry ownership across clients', () => {
   })
 
   it("keeps a token's own entry over a 4.x entry it already took over", async () => {
-    entries['.posthog-rn-phc_a.json'] = stored({ distinct_id: 'current' })
+    entries['.posthog-rn-phc_a.json'] = stored({ distinct_id: 'current', $posthog_rn_legacy_entry: LEGACY_EVENTS })
     entries[LEGACY_EVENTS] = JSON.stringify({ version: 'v1', content: { distinct_id: 'old' }, taken_by: 'phc_a' })
     const storage = storageOver(entries)
 
@@ -522,5 +522,31 @@ describe('4.x entry ownership across clients', () => {
     await a.preloadPromise
 
     expect(a.getItem('distinct_id')).toBe('current')
+  })
+
+  describe.each([
+    ['the events entry', [] as string[]],
+    ['the logs entry', [LEGACY_EVENTS]],
+  ])('after a rollback in which 4.x wrote both entries, when %s loads first', (_first, slow) => {
+    beforeEach(() => {
+      entries['.posthog-rn-phc_a.json'] = stored({ distinct_id: 'before-rollback' })
+      entries['.posthog-rn-logs-phc_a.json'] = stored({ logs_queue: ['5x-log'] })
+      entries[LEGACY_EVENTS] = stored({ distinct_id: 'after-rollback', opted_out: true })
+      entries[LEGACY_LOGS] = stored({ logs_queue: ['4x-log'] })
+    })
+
+    it('takes over and removes both 4.x entries', async () => {
+      const storage = storageOver(entries, { slow })
+      const events = storageModule.createEventsStorage(storage, 'phc_a', true, storage)
+      const logs = storageModule.createLogsStorage(storage, 'phc_a', true, storage)
+      await Promise.all([events.preloadPromise, logs.preloadPromise])
+      await settled(events, logs)
+
+      expect(events.getItem('distinct_id')).toBe('after-rollback')
+      expect(events.getItem('opted_out')).toBe(true)
+      expect(logs.getItem('logs_queue')).toEqual(['4x-log'])
+      expect(entries[LEGACY_EVENTS]).toBeUndefined()
+      expect(entries[LEGACY_LOGS]).toBeUndefined()
+    })
   })
 })
