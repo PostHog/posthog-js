@@ -53,6 +53,14 @@ const LEGACY_PENDING_REMOVAL_KEY = '$posthog_rn_legacy_entry'
  */
 const LEGACY_TAKEN_BY_FIELD = 'taken_by'
 
+const hasPendingRemoval = (content: string): boolean => {
+  try {
+    return JSON.parse(content)?.content?.[LEGACY_PENDING_REMOVAL_KEY] !== undefined
+  } catch {
+    return false
+  }
+}
+
 const takenByOf = (content: string): string | undefined => {
   try {
     const takenBy = JSON.parse(content)?.[LEGACY_TAKEN_BY_FIELD]
@@ -122,9 +130,7 @@ export class PostHogRNStorage {
 
     this._legacy = legacy
     const preloadResult = legacy
-      ? thenMaybe(this.storage.getItem(this._storageKey), (own) =>
-          isMissing(own) ? this._takeOverLegacy(legacy) : own
-        )
+      ? thenMaybe(this.storage.getItem(this._storageKey), (own) => this._takeOverLegacy(legacy, own))
       : this.storage.getItem(this._storageKey)
 
     if (isPromise(preloadResult)) {
@@ -152,21 +158,32 @@ export class PostHogRNStorage {
    * is in memoryCache, and the 4.x entry is removed only after a write holding that content lands. Another token's
    * client gets nothing, as on iOS, where the first token set up takes over the shared files.
    */
-  private _takeOverLegacy(legacy: LegacyEntry): string | null | Promise<string | null> {
+  private _takeOverLegacy(legacy: LegacyEntry, own: string | null): string | null | Promise<string | null> {
+    const hasOwn = !isMissing(own)
+    // An earlier launch copied the 4.x entry into this one and its removal is pending; populateMemoryCache finishes it.
+    if (hasOwn && hasPendingRemoval(own as string)) {
+      return own
+    }
+    const fallback = hasOwn ? own : null
     return thenMaybe(this.storage.getItem(legacy.name), (content) => {
       const owner = legacyEntryOwners.get(legacy.backend)
       if (owner !== undefined && owner !== legacy.projectToken) {
-        return null
+        return fallback
       }
       if (isMissing(content)) {
         // A same-token client removes the 4.x entry only after its copy lands, so this storage's own entry holds it.
-        return owner === undefined ? null : this.storage.getItem(this._storageKey)
+        return hasOwn || owner === undefined ? fallback : this.storage.getItem(this._storageKey)
       }
       const present = content as string
       const takenBy = takenByOf(present)
       if (takenBy !== undefined && takenBy !== legacy.projectToken) {
         legacyEntryOwners.set(legacy.backend, takenBy)
-        return null
+        return fallback
+      }
+      // Copied by this token already. A 4.x entry without `taken_by` next to an entry of this token's own was written
+      // by 4.x after a rollback, so it is newer and is taken over like on the first upgrade.
+      if (takenBy !== undefined && hasOwn) {
+        return own
       }
       legacyEntryOwners.set(legacy.backend, legacy.projectToken)
       if (takenBy === undefined) {
@@ -210,7 +227,7 @@ export class PostHogRNStorage {
     }
     const remove = (): void => {
       try {
-        const storage = this.storage as PostHogCustomStorage & { removeItem?: (key: string) => unknown }
+        const storage = this.storage
         const result = typeof storage.removeItem === 'function' ? storage.removeItem(name) : storage.setItem(name, '')
         if (isPromise(result)) {
           void result.then(removed, retry)

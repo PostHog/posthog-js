@@ -30,8 +30,8 @@ describe('PostHog React Native', () => {
     let storage: PostHogRNStorage
     beforeEach(async () => {
       mockedOptionalFileSystem!.readAsStringAsync.mockImplementation((uri: string) => {
-        // A store's temporary file exists only after an interrupted write.
-        if (uri.endsWith('.tmp')) {
+        // A store's temporary file exists only after an interrupted write, and no 4.x entry is left.
+        if (uri.endsWith('.tmp') || uri.endsWith('/.posthog-rn.json')) {
           return Promise.reject(new Error('missing file'))
         }
         const res = Promise.resolve(

@@ -179,15 +179,32 @@ describe.each([
     expect(b.logs.getItem('logs_queue')).toBeUndefined()
   })
 
-  it('leaves the 4.x entry alone for a token that already has its own entry', async () => {
-    backend.entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user' })
+  it('takes over a 4.x entry written after a rollback for a token that already has its own entry', async () => {
+    backend.entries[LEGACY_EVENTS] = stored({ distinct_id: 'after-rollback', opted_out: true })
+    backend.entries['.posthog-rn-phc_a.json'] = stored({ distinct_id: 'before-rollback' })
+
+    const a = await load('phc_a')
+    await settle(a.events, a.logs)
+
+    expect(a.events.getItem('distinct_id')).toBe('after-rollback')
+    expect(a.events.getItem('opted_out')).toBe(true)
+    expect(contentOf('.posthog-rn-phc_a.json')).toEqual({ distinct_id: 'after-rollback', opted_out: true })
+    expect(backend.entries[LEGACY_EVENTS] ?? '').toBe('')
+  })
+
+  it('leaves a 4.x entry another token took over alone for a token that has its own entry', async () => {
+    backend.entries[LEGACY_EVENTS] = JSON.stringify({
+      version: 'v1',
+      content: { distinct_id: 'old' },
+      taken_by: 'phc_b',
+    })
     backend.entries['.posthog-rn-phc_a.json'] = stored({ distinct_id: 'user-a' })
 
     const a = await load('phc_a')
     await a.events.waitForPersist()
 
     expect(a.events.getItem('distinct_id')).toBe('user-a')
-    expect(contentOf(LEGACY_EVENTS)).toEqual({ distinct_id: 'old-user' })
+    expect(contentOf(LEGACY_EVENTS)).toEqual({ distinct_id: 'old' })
   })
 
   it('keeps the 4.x entry when copying it fails, and removes it after the next write lands', async () => {
@@ -402,5 +419,39 @@ describe('4.x entry ownership across clients', () => {
     expect(b.getItem('queue')).toBeUndefined()
     expect(restarted.getItem('distinct_id')).toBe('old-user')
     expect(entries[LEGACY_EVENTS]).toBeUndefined()
+  })
+
+  it('takes over what 4.x recorded after a rollback when 5.0 runs again', async () => {
+    entries['.posthog-rn-phc_a.json'] = stored({ distinct_id: 'before-rollback' })
+    entries[LEGACY_EVENTS] = stored({ distinct_id: 'after-rollback', opted_out: true, queue: ['4x-event'] })
+    const storage = storageOver(entries)
+
+    const a = storageModule.createEventsStorage(storage, 'phc_a', true, storage)
+    await a.preloadPromise
+    await settled(a)
+    const b = storageModule.createEventsStorage(storage, 'phc_b', true, storage)
+    await b.preloadPromise
+
+    expect(a.getItem('distinct_id')).toBe('after-rollback')
+    expect(a.getItem('opted_out')).toBe(true)
+    expect(a.getItem('queue')).toEqual(['4x-event'])
+    expect(contentIn(entries, '.posthog-rn-phc_a.json')).toEqual({
+      distinct_id: 'after-rollback',
+      opted_out: true,
+      queue: ['4x-event'],
+    })
+    expect(entries[LEGACY_EVENTS]).toBeUndefined()
+    expect(b.getItem('distinct_id')).toBeUndefined()
+  })
+
+  it("keeps a token's own entry over a 4.x entry it already took over", async () => {
+    entries['.posthog-rn-phc_a.json'] = stored({ distinct_id: 'current' })
+    entries[LEGACY_EVENTS] = JSON.stringify({ version: 'v1', content: { distinct_id: 'old' }, taken_by: 'phc_a' })
+    const storage = storageOver(entries)
+
+    const a = storageModule.createEventsStorage(storage, 'phc_a', true, storage)
+    await a.preloadPromise
+
+    expect(a.getItem('distinct_id')).toBe('current')
   })
 })
