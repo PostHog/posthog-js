@@ -3,7 +3,8 @@
  * typedoc-plugin-markdown. Our code only groups and orders the symbols and writes the front matter.
  *
  * The package's docs/capabilities.json maps each PostHog member's label to a PostHog/sdk-specs
- * capability, shown in the sdk-specs README's order. Its `utils` lists the members that go to SDK utils, and
+ * capability, shown in the sdk-specs README's order. A type it maps renders in that section, in the map's order,
+ * instead of under Types. Its `utils` lists the members that go to SDK utils, and
  * its `hidden` lists the internal and deprecated members that the page leaves out.
  *
  *     node scripts/generate-sdk-reference.mjs <browser|node|react-native> [--sdk-specs DIR] [--major N] [--source DIR]
@@ -132,7 +133,7 @@ function renderer(app, project) {
  * exactly one of the map, `utils` and `hidden`. `next` lists labels that only the next major has, and a
  * next major's page doesn't check that the other labels exist.
  */
-function capabilityMap(labels, caps, current) {
+function capabilityMap(labels, caps, current, declared) {
     const file = JSON.parse(fs.readFileSync(path.join(docsDir, 'capabilities.json'), 'utf8'))
     const { utils, hidden, next, ...mapped } = file
     const problems = []
@@ -140,7 +141,8 @@ function capabilityMap(labels, caps, current) {
     const listed = [...Object.keys(mapped), ...utils, ...hidden]
     for (const label of listed) {
         if (listed.indexOf(label) !== listed.lastIndexOf(label)) fail(`${label} is listed more than once`)
-        if (current && !labels.includes(label) && !next.includes(label)) fail(`no symbol for ${label}`)
+        if (current && !labels.includes(label) && !declared.includes(label) && !next.includes(label))
+            fail(`no symbol for ${label}`)
     }
     for (const [label, slug] of Object.entries(mapped)) if (!caps[slug]) fail(`${label}: ${slug} isn't in sdk-specs`)
     for (const label of labels) if (!listed.includes(label)) fail(`map ${label}, or add it to utils or hidden`)
@@ -174,14 +176,10 @@ function reference(app, project, caps, current) {
     const labelOf = (r) =>
         r.parent !== main ? r.name : r.kind === Kind.Constructor ? 'new PostHog(...)' : `PostHog.${r.name}`
     const all = [...members, ...others]
-    const { mapped, hidden } = capabilityMap(all.map(labelOf), caps, current)
+    const labels = all.map(labelOf)
+    const declared = project.getReflectionsByKind(TYPE_KINDS).map((t) => t.name)
+    const { mapped, hidden } = capabilityMap(labels, caps, current, declared)
     const shown = all.filter((r) => !hidden.includes(labelOf(r)))
-    const out = []
-    for (const [slug, title] of Object.entries(caps)) {
-        const tagged = shown.filter((r) => mapped[labelOf(r)] === slug)
-        if (tagged.length) out.push(`## ${title}`, ...tagged.map((r) => render(r, labelOf(r))))
-    }
-    out.push('## SDK utils', ...shown.filter((r) => !mapped[labelOf(r)]).map((r) => render(r, labelOf(r))))
     // Types: every exported type, every type a shown symbol mentions, and what those mention in turn.
     // PostHog's base classes are left out, because their members are already PostHog's.
     const bases = new Set()
@@ -199,7 +197,18 @@ function reference(app, project, caps, current) {
             }
         }
     }
-    const sorted = [...types].sort((a, b) => a.name.localeCompare(b.name))
+    const byName = new Map([...types].map((t) => [t.name, t]))
+    // A mapped label that names no member or export names a type, such as `Emails`.
+    const mappedTypes = Object.keys(mapped).flatMap((label) =>
+        labels.includes(label) ? [] : (byName.get(label) ?? [])
+    )
+    const out = []
+    for (const [slug, title] of Object.entries(caps)) {
+        const tagged = [...shown, ...mappedTypes].filter((r) => mapped[labelOf(r)] === slug)
+        if (tagged.length) out.push(`## ${title}`, ...tagged.map((r) => render(r, labelOf(r))))
+    }
+    out.push('## SDK utils', ...shown.filter((r) => !mapped[labelOf(r)]).map((r) => render(r, labelOf(r))))
+    const sorted = [...types].filter((t) => !mappedTypes.includes(t)).sort((a, b) => a.name.localeCompare(b.name))
     return [...out, '## Types', ...sorted.map((t) => render(t, t.name))]
 }
 
