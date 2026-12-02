@@ -1075,7 +1075,6 @@ describe('minimal $feature_flag_called events', () => {
                 '$feature_flag_evaluated_at',
                 '$groups',
                 '$current_url',
-                '$pathname',
                 // session-level attribution props survive minimization so a flag-called
                 // event firing first doesn't null out the session's UTM/channel
                 '$referring_domain',
@@ -1179,7 +1178,6 @@ describe('minimal $feature_flag_called events', () => {
                 '$feature_flag_has_experiment',
                 '$feature_flag_request_id',
                 '$current_url',
-                '$pathname',
                 '$referring_domain',
                 ...sessionDeviceProperties,
                 '$session_id',
@@ -1279,5 +1277,6 @@ describe('minimal $feature_flag_called events', () => {
         expect(event.properties).not.toHaveProperty('$active_feature_flags')
         expect(event.properties).not.toHaveProperty('$used_bootstrap_value')
         expect(event.properties).not.toHaveProperty('$browser_language')
+        expect(event.properties).not.toHaveProperty('$pathname')
     })
 })

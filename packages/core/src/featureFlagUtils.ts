@@ -281,7 +281,6 @@ export const MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES: readonly string[] = [
   // The server session table takes a session's entry URL from its first event and its end URL
   // from its last event. On a server, `$current_url` is the backend request URL.
   '$current_url',
-  '$pathname',
   // The server session table takes a session's initial browser, OS, device type and viewport
   // from the first event in the session. It stores a missing value as an empty string. A minimal
   // event without these keys therefore blanks them.
