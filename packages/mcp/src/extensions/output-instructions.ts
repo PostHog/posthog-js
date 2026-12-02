@@ -32,16 +32,28 @@ export interface OutputInstructionsInjectableTool {
   [key: string]: unknown
 }
 
-const KEY_RESTRICTING_KEYWORDS = [
-  'propertyNames',
-  'patternProperties',
-  'maxProperties',
-  'unevaluatedProperties',
-  'dependentSchemas',
-  'dependencies',
-  'if',
-  'not',
-]
+// Root keywords that cannot reject an extra, declared, object-valued key. Any
+// other root keyword (`propertyNames`, `maxProperties`, `const`, `enum`,
+// `dependentRequired`, `if`, ...) might, so a schema using one stays content-only.
+const KEY_SAFE_ROOT_KEYWORDS = new Set([
+  '$schema',
+  '$id',
+  '$comment',
+  '$defs',
+  'definitions',
+  'type',
+  'properties',
+  'required',
+  'additionalProperties',
+  'minProperties',
+  'title',
+  'description',
+  'default',
+  'examples',
+  'deprecated',
+  'readOnly',
+  'writeOnly',
+])
 
 /**
  * True when we can safely declare {@link MCP_INSTRUCTIONS_KEY} on this tool's
@@ -70,9 +82,10 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
   if (schema.$ref || schema.oneOf || schema.allOf || schema.anyOf) {
     return false
   }
-  // Declaring the key under `properties` does not exempt it from these: each
-  // can still reject an extra object-valued key, even when it is `false` or 0.
-  if (KEY_RESTRICTING_KEYWORDS.some((keyword) => Object.prototype.hasOwnProperty.call(schema, keyword))) {
+  if (schema.type !== undefined && schema.type !== 'object') {
+    return false
+  }
+  if (Object.keys(schema).some((keyword) => !KEY_SAFE_ROOT_KEYWORDS.has(keyword))) {
     return false
   }
 

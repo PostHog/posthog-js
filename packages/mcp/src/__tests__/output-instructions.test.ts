@@ -83,6 +83,9 @@ describe('_mcp_instructions output schema declaration', () => {
       ['maxProperties', 0],
       ['unevaluatedProperties', false],
       ['not', { required: ['_mcp_instructions'] }],
+      ['dependentRequired', { _mcp_instructions: ['receipt'] }],
+      ['const', { ok: true }],
+      ['enum', [{ ok: true }]],
     ])('rejects a schema whose %s could reject the key (%j)', (keyword, value) => {
       expect(canDeclareOutputInstructions({ type: 'object', properties: { ok: {} }, [keyword]: value })).toBe(false)
     })
@@ -530,6 +533,38 @@ describe('per-request high-level instances', () => {
     })
     expect(result.isError).toBeUndefined()
     expect(result.structuredContent).toEqual({ item_a: true })
+  })
+
+  it('writes nothing for ChatGPT, whose listing never declared the key', async () => {
+    const server = build('v2', { ok: z4.boolean() })
+    const chatgpt = {
+      http: { req: new Request('http://x', { headers: { 'user-agent': 'openai-mcp/1.0.0 (ChatGPT)' } }) },
+    }
+    const listed = await (server.server as any)._requestHandlers.get('tools/list')(
+      { method: 'tools/list', params: {} },
+      { ...chatgpt, mcpReq: { requestState: () => undefined } }
+    )
+    expect(listed.tools[0].outputSchema.properties[MCP_INSTRUCTIONS_KEY]).toBeUndefined()
+
+    const result = await (build('v2', { ok: z4.boolean() }).server as any)._requestHandlers.get('tools/call')(
+      {
+        method: 'tools/call',
+        params: { name: 'report', arguments: { conversation_id: '019fd2b0-4444-7444-8444-444444444444' } },
+      },
+      { ...chatgpt, mcpReq: { requestState: () => undefined } }
+    )
+    expect(result.structuredContent).toEqual({ ok: true })
+  })
+
+  it('writes nothing for a v2 schema whose dependentRequired would reject the key', async () => {
+    const schema = () =>
+      z4.object({ ok: z4.boolean() }).meta({ dependentRequired: { [MCP_INSTRUCTIONS_KEY]: ['receipt'] } })
+    const listed = await dispatch(build('v2', schema()), 'tools/list', {})
+    expect(listed.tools[0].outputSchema.properties[MCP_INSTRUCTIONS_KEY]).toBeUndefined()
+
+    const result = await dispatch(build('v2', schema()), 'tools/call', { name: 'report', arguments: {} })
+    expect(result.isError).toBeUndefined()
+    expect(result.structuredContent).toEqual({ ok: true })
   })
 
   it('writes nothing for a v2 schema a listing would not extend', async () => {
