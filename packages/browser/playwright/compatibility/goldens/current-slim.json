@@ -21406,6 +21406,7 @@
                                     },
                                     "$feature_flag_request_id": "generated-id-10",
                                     "$heatmaps_enabled_server_side": true,
+                                    "$heatmaps_url_allowlist": null,
                                     "$initial_person_info": {
                                         "r": "$direct",
                                         "u": "<fixture-origin>/"
@@ -103144,6 +103145,7 @@
                                     },
                                     "$feature_flag_request_id": "generated-id-10",
                                     "$heatmaps_enabled_server_side": true,
+                                    "$heatmaps_url_allowlist": null,
                                     "$initial_person_info": {
                                         "r": "$direct",
                                         "u": "<fixture-origin>/"
@@ -184786,6 +184788,7 @@
                                     },
                                     "$feature_flag_request_id": "generated-id-10",
                                     "$heatmaps_enabled_server_side": true,
+                                    "$heatmaps_url_allowlist": null,
                                     "$initial_person_info": {
                                         "r": "$direct",
                                         "u": "<fixture-origin>/"
