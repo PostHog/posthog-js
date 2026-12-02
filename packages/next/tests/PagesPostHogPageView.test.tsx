@@ -146,6 +146,39 @@ describe('Pages PostHogPageView', () => {
         })
     })
 
+    it('masks lowercase hex, partially encoded, spaced (+/%20), and nested encoded query keys without throwing on malformed escapes', () => {
+        mockUsePostHog.mockReturnValue({
+            capture: mockCapture,
+            config: {
+                disable_capture_url_hashes: false,
+                mask_personal_data_properties: true,
+                custom_personal_data_properties: ['access_token', 'user[email]', 'my key'],
+            },
+        } as any)
+        mockRouterState.current = {
+            asPath: '/callback?access%5Ftoken=secret1&user%5bemail%5d=alice@example.com&%67clid=abc&my+key=s1&my%20key=s2&%ZZ=keep&tab=1#frag?access_token=keep',
+            pathname: '/callback',
+            isReady: true,
+        }
+
+        const { rerender } = render(<PostHogPageView />)
+        expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+            $current_url:
+                'http://localhost/callback?access%5Ftoken=<masked>&user%5bemail%5d=<masked>&%67clid=<masked>&my+key=<masked>&my%20key=<masked>&%ZZ=keep&tab=1#frag?access_token=keep',
+        })
+
+        mockCapture.mockClear()
+        mockRouterState.current = {
+            asPath: '/redirect?next=/cart?%67clid=secret123&other=2',
+            pathname: '/redirect',
+            isReady: true,
+        }
+        rerender(<PostHogPageView />)
+        expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+            $current_url: 'http://localhost/redirect?next=/cart?%67clid=<masked>&other=2',
+        })
+    })
+
     it('preserves percent-encoded %3F in path and ignores ? inside hash when detecting pathname changes', () => {
         mockRouterState.current = { asPath: '/files/a%3Fb?token=1', pathname: '/files/[name]', isReady: true }
         const { rerender } = render(<PostHogPageView />)

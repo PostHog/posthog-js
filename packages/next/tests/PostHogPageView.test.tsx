@@ -181,6 +181,42 @@ describe('PostHogPageView', () => {
         }
     })
 
+    it('masks lowercase hex, partially encoded, spaced (+/%20), and nested encoded query keys without throwing on malformed escapes', () => {
+        const rawQuery =
+            'access%5Ftoken=secret1&user%5bemail%5d=alice@example.com&%67clid=abc&my+key=s1&my%20key=s2&%ZZ=keep&tab=1'
+        mockNavigation.pathname = '/callback'
+        mockNavigation.searchParams = new URLSearchParams(rawQuery)
+        window.history.replaceState(null, '', `/callback?${rawQuery}`)
+
+        try {
+            mockUsePostHog.mockReturnValue({
+                capture: mockCapture,
+                config: {
+                    disable_capture_url_hashes: true,
+                    mask_personal_data_properties: true,
+                    custom_personal_data_properties: ['access_token', 'user[email]', 'my key'],
+                },
+            } as any)
+
+            const { rerender } = render(<PostHogPageView />)
+            expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+                $current_url:
+                    'http://localhost/callback?access%5Ftoken=<masked>&user%5bemail%5d=<masked>&%67clid=<masked>&my+key=<masked>&my%20key=<masked>&%ZZ=keep&tab=1',
+            })
+
+            mockCapture.mockClear()
+            mockNavigation.pathname = '/redirect'
+            mockNavigation.searchParams = new URLSearchParams('next=/cart?%67clid=secret123&other=2')
+            window.history.replaceState(null, '', '/redirect?next=/cart?%67clid=secret123&other=2')
+            rerender(<PostHogPageView />)
+            expect(mockCapture).toHaveBeenCalledWith('$pageview', {
+                $current_url: 'http://localhost/redirect?next=/cart?%67clid=<masked>&other=2',
+            })
+        } finally {
+            window.history.replaceState(null, '', '/')
+        }
+    })
+
     it.each([
         ['a dynamic segment', '/users/123', { id: '123' }, '/users/[id]'],
         [
