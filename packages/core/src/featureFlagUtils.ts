@@ -252,9 +252,6 @@ export const MINIMAL_FLAG_CALLED_EVENT_PROPERTIES: readonly string[] = [
   '$groups',
   '$process_person_profile',
   '$geoip_disable',
-  // Debug location
-  '$current_url',
-  '$pathname',
   // Session-level attribution. The server session table derives session-initial UTM
   // and channel type from whichever event lands first in a session, so these keys must
   // survive minimization. The full `$referrer` URL is intentionally excluded.
@@ -263,18 +260,6 @@ export const MINIMAL_FLAG_CALLED_EVENT_PROPERTIES: readonly string[] = [
   // prefix). This list is kept in sync with the browser SDK's canonical `CAMPAIGN_PARAMS`
   // by an exhaustive browser regression test. Entries are inert on SDKs that never set them.
   ...MINIMAL_FLAG_CALLED_EVENT_CAMPAIGN_PROPERTIES,
-  // Session-level device context. The server session table takes a session's initial
-  // browser, OS, device type and viewport from the first event in the session. It stores
-  // a missing value as an empty string. A minimal event without these keys therefore blanks them.
-  '$browser',
-  '$browser_version',
-  '$os',
-  // Ingestion copies `$os_name` into `$os` for SDKs that report only `$os_name`, such as React Native.
-  '$os_name',
-  '$os_version',
-  '$device_type',
-  '$viewport_width',
-  '$viewport_height',
   // Linkage / SDK identity
   '$session_id',
   '$window_id',
@@ -288,15 +273,40 @@ export const MINIMAL_FLAG_CALLED_EVENT_PROPERTIES: readonly string[] = [
 ]
 
 /**
+ * Properties only a client SDK keeps on a minimal `$feature_flag_called` event. On a server SDK
+ * they describe the request being handled, so a server SDK strips them.
+ */
+export const MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES: readonly string[] = [
+  // The server session table takes a session's entry URL from its first event and its end URL
+  // from its last event. On a server, `$current_url` is the backend request URL.
+  '$current_url',
+  '$pathname',
+  // The server session table takes a session's initial browser, OS, device type and viewport
+  // from the first event in the session. It stores a missing value as an empty string. A minimal
+  // event without these keys therefore blanks them.
+  '$browser',
+  '$browser_version',
+  '$os',
+  // Ingestion copies `$os_name` into `$os` for SDKs that report only `$os_name`, such as React Native.
+  '$os_name',
+  '$os_version',
+  '$device_type',
+  '$viewport_width',
+  '$viewport_height',
+]
+
+/**
  * Builds the minimal `$feature_flag_called` property set from fully assembled event
  * properties. Constructs a new object from {@link MINIMAL_FLAG_CALLED_EVENT_PROPERTIES}
  * rather than deleting keys, so anything not explicitly allowlisted is structurally
- * excluded. Transport-level keys an SDK carries inside `properties` (e.g. the browser
- * SDK's `token` and `distinct_id`) can be preserved via `transportKeys`.
+ * excluded. A `'client'` platform also keeps {@link MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES}.
+ * Transport-level keys an SDK carries inside `properties` (e.g. the browser SDK's `token`
+ * and `distinct_id`) can be preserved via `transportKeys`.
  */
 export const minimizeFlagCalledEventProperties = (
   properties: Record<string, any>,
-  transportKeys: readonly string[] = []
+  transportKeys: readonly string[] = [],
+  platform: 'client' | 'server' = 'client'
 ): Record<string, any> => {
   const minimal: Record<string, any> = {}
   const copyKey = (key: string): void => {
@@ -305,6 +315,9 @@ export const minimizeFlagCalledEventProperties = (
     }
   }
   MINIMAL_FLAG_CALLED_EVENT_PROPERTIES.forEach(copyKey)
+  if (platform === 'client') {
+    MINIMAL_FLAG_CALLED_EVENT_CLIENT_PROPERTIES.forEach(copyKey)
+  }
   transportKeys.forEach(copyKey)
   return minimal
 }

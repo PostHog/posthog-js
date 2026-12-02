@@ -759,6 +759,36 @@ describe('$experiment_exposure', () => {
       expect(attribution(exposure.properties)).toEqual(attribution(EXPECTED_EXPOSURE))
     })
 
+    it('a minimized config version 2 call strips the request URL and client device properties', async () => {
+      const { client, events } = createClient([
+        response([split({ hasExperiment: false })], { minimalFlagCalledEvents: true }),
+      ])
+      const requestProperties = {
+        $current_url: 'https://api.example.com/api/checkout',
+        $pathname: '/api/checkout',
+        $browser: 'Chrome',
+        $browser_version: 120,
+        $os: 'Mac OS X',
+        $os_name: 'macOS',
+        $os_version: '14.0',
+        $device_type: 'Desktop',
+        $viewport_width: 1440,
+        $viewport_height: 900,
+      }
+
+      await client.withContext({ properties: requestProperties }, async () =>
+        (await client.evaluateFlags(DISTINCT_ID)).getFlag(FLAG)
+      )
+      await client.shutdown()
+
+      const [called] = events
+      expect(called.event).toBe(FLAG_CALLED)
+      expect(attribution(called.properties)).toEqual(EXPECTED_ATTRIBUTION)
+      for (const key of Object.keys(requestProperties)) {
+        expect(called.properties).not.toHaveProperty(key)
+      }
+    })
+
     it('a minimized config version 2 call keeps the properties that set options', async () => {
       const { client, events } = createClient([
         response([split({ hasExperiment: false })], { minimalFlagCalledEvents: true }),

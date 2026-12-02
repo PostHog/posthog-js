@@ -1473,6 +1473,39 @@ describe('minimal $feature_flag_called events', () => {
       await posthog.shutdown()
     })
 
+    it('strips the request URL and client device properties that a context sets', async () => {
+      mockedFetch.mockImplementation(
+        apiImplementationV4(remoteFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false }))
+      )
+      const { posthog, captured } = createClient()
+      const requestProperties = {
+        $current_url: 'https://api.example.com/api/checkout',
+        $pathname: '/api/checkout',
+        $browser: 'Chrome',
+        $browser_version: 120,
+        $os: 'Mac OS X',
+        $os_name: 'macOS',
+        $os_version: '14.0',
+        $device_type: 'Desktop',
+        $viewport_width: 1440,
+        $viewport_height: 900,
+      }
+
+      await posthog.withContext({ properties: requestProperties }, () =>
+        posthog.getFeatureFlagResult('test-flag', 'some-distinct-id')
+      )
+      await waitForPromises()
+
+      const message = findFlagCalledEvent(captured)
+      expect(message).toBeDefined()
+      expect(message.properties.$feature_flag_has_experiment).toBe(false)
+      for (const key of Object.keys(requestProperties)) {
+        expect(message.properties).not.toHaveProperty(key)
+      }
+
+      await posthog.shutdown()
+    })
+
     it('keeps every campaign attribution property on the remote-evaluation minimization path', async () => {
       mockedFetch.mockImplementation(
         apiImplementationV4(remoteFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false }))

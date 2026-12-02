@@ -159,7 +159,7 @@ export function minimizeConfigVersion2FlagCalledProperties(
   properties: Record<string, any>,
   transportKeys: readonly string[] = []
 ): Record<string, any> {
-  const minimal = minimizeFlagCalledEventProperties(properties, transportKeys)
+  const minimal = minimizeFlagCalledEventProperties(properties, transportKeys, 'server')
   for (const name of CONFIG_VERSION_2_ATTRIBUTION_PROPERTIES) {
     if (properties[name] !== undefined) {
       minimal[name] = properties[name]
