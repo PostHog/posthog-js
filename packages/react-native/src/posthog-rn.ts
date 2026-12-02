@@ -300,8 +300,6 @@ export interface PostHogOptions extends Omit<
    * Allows you to provide a custom asynchronous storage such as async-storage, expo-file-system or a synchronous storage such as mmkv.
    * If not provided, PostHog will attempt to use the best available storage via optional peer dependencies (async-storage, expo-file-system).
    * If `persistence` is set to 'memory', this option will be ignored.
-   * Clients with different tokens over one store should share the same `customStorage` object, or all leave it unset:
-   * on the first 5.0 launch, each object hands the 4.x state to one token only.
    */
   customStorage?: PostHogCustomStorage
 
