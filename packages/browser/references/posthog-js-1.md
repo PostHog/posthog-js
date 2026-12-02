@@ -8796,6 +8796,7 @@ Browser survey appearance, including browser-only placement and rendering option
 | <a id="property-ratingbuttoncolor"></a> `ratingButtonColor?` | `string` | - | - | `Omit.ratingButtonColor` |
 | <a id="property-ratingbuttonhovercolor"></a> `ratingButtonHoverColor?` | `string` | - | - | - |
 | <a id="property-shufflequestions"></a> `shuffleQuestions?` | `boolean` | - | - | `Omit.shuffleQuestions` |
+| <a id="property-skipbuttontext"></a> `skipButtonText?` | `string` | - | - | `Omit.skipButtonText` |
 | <a id="property-submitbuttoncolor"></a> `submitButtonColor?` | `string` | - | - | `Omit.submitButtonColor` |
 | <a id="property-submitbuttontext-1"></a> `submitButtonText?` | `string` | - | - | `Omit.submitButtonText` |
 | <a id="property-submitbuttontextcolor"></a> `submitButtonTextColor?` | `string` | - | - | `Omit.submitButtonTextColor` |
@@ -8840,6 +8841,7 @@ Browser survey appearance, including browser-only placement and rendering option
 | <a id="ratingbuttonactivecolor"></a> `ratingButtonActiveColor?` | `string` |
 | <a id="ratingbuttoncolor"></a> `ratingButtonColor?` | `string` |
 | <a id="shufflequestions"></a> `shuffleQuestions?` | `boolean` |
+| <a id="skipbuttontext"></a> `skipButtonText?` | `string` |
 | <a id="submitbuttoncolor"></a> `submitButtonColor?` | `string` |
 | <a id="submitbuttontext"></a> `submitButtonText?` | `string` |
 | <a id="submitbuttontextcolor"></a> `submitButtonTextColor?` | `string` |
@@ -9028,6 +9030,7 @@ Represents the result of checking if a survey can be rendered.
 | <a id="property-introscreendescription"></a> `introScreenDescription?` | `string` |
 | <a id="property-introscreenheader"></a> `introScreenHeader?` | `string` |
 | <a id="property-name-5"></a> `name?` | `string` |
+| <a id="property-skipbuttontext"></a> `skipButtonText?` | `string` |
 | <a id="property-submitbuttontext"></a> `submitButtonText?` | `string` |
 | <a id="property-thankyoumessageclosebuttontext"></a> `thankYouMessageCloseButtonText?` | `string` |
 | <a id="property-thankyoumessagedescription"></a> `thankYouMessageDescription?` | `string` |
