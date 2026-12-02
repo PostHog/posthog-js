@@ -298,6 +298,8 @@ Survey display conditions and session replay event triggers match these events b
 
 On the first launch of 5.0, the first client to load takes over the 4.x entries: their content is written under its token's name, and the 4.x entries are removed once that write lands. A `customStorage` without a `removeItem` function gets an empty value instead. Clients with other tokens start with a new anonymous distinct id. An app with one token keeps its users' state.
 
+With several project tokens, only the first token to load keeps the 4.x opt-out choice, as in posthog-ios, which keeps opt-out per token. Clients of the other tokens start opted in (or at the `defaultOptIn` default), so call `optOut()` on each client that should stay opted out.
+
 Going back to 4.x after upgrading resets each user's stored PostHog state, because 4.x reads only the entries 5.0 removed:
 
 - a new anonymous distinct id, so identified users are anonymous until `identify()` runs again
