@@ -112,6 +112,16 @@ describe.each([
     backendStorage = () => (kind === 'expo' || kind === 'async-storage' ? buildOptimisticAsyncStorage()! : custom)
   })
 
+  // Waits for the 4.x entry's removal and the write after it, which drops the pending-removal mark.
+  const settle = async (...storages: { waitForPersist: () => Promise<void> }[]): Promise<void> => {
+    for (let round = 0; round < 2; round++) {
+      for (let tick = 0; tick < 10; tick++) {
+        await Promise.resolve()
+      }
+      await Promise.all(storages.map((storage) => storage.waitForPersist()))
+    }
+  }
+
   const load = async (token: string) => {
     const events = storageModule.createEventsStorage(backendStorage(), token)
     const logs = storageModule.createLogsStorage(backendStorage(), token)
@@ -156,7 +166,7 @@ describe.each([
     backend.entries[LEGACY_LOGS] = stored({ logs_queue: ['old-log'] })
 
     const a = await load('phc_a')
-    await Promise.all([a.events.waitForPersist(), a.logs.waitForPersist()])
+    await settle(a.events, a.logs)
     const b = await load('phc_b')
 
     expect(a.events.getItem('distinct_id')).toBe('old-user')
@@ -208,7 +218,7 @@ describe.each([
     const a = storageModule.createEventsStorage(backendStorage(), 'phc_a')
     const b = storageModule.createEventsStorage(backendStorage(), 'phc_b')
     await Promise.all([a.preloadPromise, b.preloadPromise])
-    await Promise.all([a.waitForPersist(), b.waitForPersist()])
+    await settle(a, b)
 
     expect(a.getItem('distinct_id')).toBe('old-user')
     expect(b.getItem('distinct_id')).toBeUndefined()
@@ -240,4 +250,134 @@ describe.each([
       expect((await load(token)).events.getItem('distinct_id')).toBe('user')
     }
   )
+})
+
+const contentIn = (store: Record<string, string>, name: string): Record<string, unknown> | undefined =>
+  store[name] ? JSON.parse(store[name]).content : undefined
+
+describe('4.x entry ownership across clients', () => {
+  let storageModule: StorageModule
+  let entries: Record<string, string>
+
+  beforeEach(async () => {
+    entries = {}
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.resetModules()
+    storageModule = await import('../src/storage')
+  })
+
+  const ticks = async (count: number): Promise<void> => {
+    for (let tick = 0; tick < count; tick++) {
+      await Promise.resolve()
+    }
+  }
+
+  // A customStorage over `store`, whose reads of the named entries resolve only after `slowTicks` microtasks.
+  const storageOver = (
+    store: Record<string, string>,
+    { slow = [] as string[], slowTicks = 40, failRemovals = 0 } = {}
+  ): PostHogCustomStorage & { removeItem: (key: string) => Promise<void> } => {
+    let removalsToFail = failRemovals
+    return {
+      getItem: async (key) => {
+        await ticks(slow.includes(key) ? slowTicks : 1)
+        return store[key] ?? null
+      },
+      setItem: async (key, value) => {
+        store[key] = value
+      },
+      removeItem: async (key) => {
+        if (removalsToFail-- > 0) {
+          throw new Error('remove failed')
+        }
+        delete store[key]
+      },
+    }
+  }
+
+  const settled = async (...storages: { waitForPersist: () => Promise<void> }[]): Promise<void> => {
+    for (let round = 0; round < 3; round++) {
+      await ticks(60)
+      await Promise.all(storages.map((storage) => storage.waitForPersist()))
+    }
+  }
+
+  it('gives a same-token client the copied state when the 4.x entry is removed before it reads it', async () => {
+    entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user', opted_out: true })
+    const backend = {}
+
+    const first = storageModule.createEventsStorage(storageOver(entries), 'phc_a', true, backend)
+    const second = storageModule.createEventsStorage(
+      storageOver(entries, { slow: [LEGACY_EVENTS] }),
+      'phc_a',
+      true,
+      backend
+    )
+    await Promise.all([first.preloadPromise, second.preloadPromise])
+    await settled(first, second)
+
+    expect(entries[LEGACY_EVENTS]).toBeUndefined()
+    expect(second.getItem('distinct_id')).toBe('old-user')
+    expect(second.getItem('opted_out')).toBe(true)
+    expect(contentIn(entries, '.posthog-rn-phc_a.json')).toMatchObject({ distinct_id: 'old-user', opted_out: true })
+  })
+
+  it('gives both 4.x entries to one token when two tokens load at once', async () => {
+    entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user' })
+    entries[LEGACY_LOGS] = stored({ logs_queue: ['old-log'] })
+    const backend = {}
+    const forA = storageOver(entries, { slow: [LEGACY_LOGS] })
+    const forB = storageOver(entries, { slow: [LEGACY_EVENTS] })
+
+    const aEvents = storageModule.createEventsStorage(forA, 'phc_a', true, backend)
+    const bLogs = storageModule.createLogsStorage(forB, 'phc_b', true, backend)
+    const aLogs = storageModule.createLogsStorage(forA, 'phc_a', true, backend)
+    const bEvents = storageModule.createEventsStorage(forB, 'phc_b', true, backend)
+    await Promise.all([aEvents, bLogs, aLogs, bEvents].map((storage) => storage.preloadPromise))
+
+    expect(aEvents.getItem('distinct_id')).toBe('old-user')
+    expect(aLogs.getItem('logs_queue')).toEqual(['old-log'])
+    expect(bEvents.getItem('distinct_id')).toBeUndefined()
+    expect(bLogs.getItem('logs_queue')).toBeUndefined()
+  })
+
+  it("gives each customStorage its own 4.x entry's state", async () => {
+    const otherEntries: Record<string, string> = {}
+    entries[LEGACY_EVENTS] = stored({ distinct_id: 'user-a', opted_out: true })
+    otherEntries[LEGACY_EVENTS] = stored({ distinct_id: 'user-b', opted_out: true })
+    const first = storageOver(entries)
+    const second = storageOver(otherEntries)
+
+    const a = storageModule.createEventsStorage(first, 'phc_a', true, first)
+    const b = storageModule.createEventsStorage(second, 'phc_b', true, second)
+    await Promise.all([a.preloadPromise, b.preloadPromise])
+
+    expect(a.getItem('distinct_id')).toBe('user-a')
+    expect(b.getItem('distinct_id')).toBe('user-b')
+    expect(b.getItem('opted_out')).toBe(true)
+  })
+
+  it('removes the 4.x entry on the next launch when removing it failed, so another token never takes it', async () => {
+    entries[LEGACY_EVENTS] = stored({ distinct_id: 'old-user', queue: ['old-event'] })
+    const firstLaunch = storageOver(entries, { failRemovals: 1 })
+    const a = storageModule.createEventsStorage(firstLaunch, 'phc_a', true, firstLaunch)
+    await a.preloadPromise
+    await settled(a)
+    expect(entries[LEGACY_EVENTS]).toBeDefined()
+
+    vi.resetModules()
+    storageModule = await import('../src/storage')
+    const nextLaunch = storageOver(entries)
+    const restarted = storageModule.createEventsStorage(nextLaunch, 'phc_a', true, nextLaunch)
+    await restarted.preloadPromise
+    await settled(restarted)
+    const b = storageModule.createEventsStorage(nextLaunch, 'phc_b', true, nextLaunch)
+    await b.preloadPromise
+
+    expect(entries[LEGACY_EVENTS]).toBeUndefined()
+    expect(restarted.getItem('distinct_id')).toBe('old-user')
+    expect(b.getItem('distinct_id')).toBeUndefined()
+    expect(b.getItem('queue')).toBeUndefined()
+    expect(contentIn(entries, '.posthog-rn-phc_a.json')).toEqual({ distinct_id: 'old-user', queue: ['old-event'] })
+  })
 })

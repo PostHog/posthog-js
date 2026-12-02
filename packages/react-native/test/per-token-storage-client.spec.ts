@@ -118,4 +118,30 @@ describe('per-token client state', () => {
 
     expect(log).not.toHaveBeenCalled()
   })
+
+  it('keeps a personal API key out of storage names and logs', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const first = await newClient('phx_secret_key')
+    first.debug(true)
+    const second = await newClient('phx_secret_key')
+    second.debug(true)
+    await Promise.all([first.flush(), second.flush()])
+
+    expect(Object.keys(entries).filter((key) => key.includes('phx_secret_key'))).toEqual([])
+    expect(log).not.toHaveBeenCalledWith('[PostHog]', expect.stringContaining('already has a PostHog instance'))
+  })
+
+  it('still logs a duplicate while another client of the token is live after one shuts down', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const first = await newClient('phc_token_a')
+    await newClient('phc_token_a')
+    await first.shutdown()
+    clients.splice(clients.indexOf(first), 1)
+
+    const third = await newClient('phc_token_a')
+    third.debug(true)
+
+    expect(log).toHaveBeenCalledWith('[PostHog]', DUPLICATE_MESSAGE('phc_token_a'))
+  })
 })

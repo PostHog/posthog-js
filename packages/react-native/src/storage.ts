@@ -31,14 +31,24 @@ const storageNameFor = (prefix: string, projectToken: string): string => {
 }
 
 /**
- * The token that took over each 4.x entry, which every client shared whatever its token, in this JS runtime. Only
- * clients of that token read it after that, so a second token never loads another token's state even while the entry
- * is still there, such as when its copy failed or is still being written.
+ * The token that took over the 4.x entries of each storage backend, which every client shared whatever its token, in
+ * this JS runtime. One token takes over both the events and the logs entry, and only its clients read them after
+ * that, so a second token never loads another token's state even while an entry is still there, such as when its copy
+ * failed or is still being written.
  */
-const legacyEntryOwners = new Map<string, string>()
+const legacyEntryOwners = new WeakMap<object, string>()
 
-/** The 4.x entry a storage takes over when its own entry is missing. */
-type LegacyEntry = { name: string; projectToken: string }
+/** Stands for the SDK's own storage, which builds a new wrapper for each client over the same files. */
+export const SDK_STORAGE_BACKEND = {}
+
+/**
+ * Kept in a storage's own entry while the 4.x entry it copied is still there, so a later launch removes it even when
+ * the removal failed or the app was killed first.
+ */
+const LEGACY_PENDING_REMOVAL_KEY = '$posthog_rn_legacy_entry'
+
+/** The 4.x entry a storage takes over when its own entry is missing, and the backend that holds it. */
+type LegacyEntry = { name: string; projectToken: string; backend: object }
 
 const isMissing = (content: string | null | undefined): boolean =>
   content === null || content === undefined || content === ''
@@ -85,6 +95,7 @@ export class PostHogRNStorage {
   private _legacyTaken?: string
   // The 4.x entry whose content memoryCache holds, removed once a write of this storage's own entry lands.
   private _legacyToRemove?: string
+  private readonly _legacy?: LegacyEntry
 
   // Prefer the `create*Storage` factories below over calling this directly —
   // they're the only callers that know which file to bind to.
@@ -92,6 +103,7 @@ export class PostHogRNStorage {
     this.storage = storage
     this._storageKey = storageKey
 
+    this._legacy = legacy
     const preloadResult = legacy
       ? thenMaybe(this.storage.getItem(this._storageKey), (own) =>
           isMissing(own) ? this._takeOverLegacy(legacy) : own
@@ -125,14 +137,15 @@ export class PostHogRNStorage {
    */
   private _takeOverLegacy(legacy: LegacyEntry): string | null | Promise<string | null> {
     return thenMaybe(this.storage.getItem(legacy.name), (content) => {
-      if (isMissing(content)) {
-        return null
-      }
-      const owner = legacyEntryOwners.get(legacy.name)
+      const owner = legacyEntryOwners.get(legacy.backend)
       if (owner !== undefined && owner !== legacy.projectToken) {
         return null
       }
-      legacyEntryOwners.set(legacy.name, legacy.projectToken)
+      if (isMissing(content)) {
+        // A same-token client removes the 4.x entry only after its copy lands, so this storage's own entry holds it.
+        return owner === undefined ? null : this.storage.getItem(this._storageKey)
+      }
+      legacyEntryOwners.set(legacy.backend, legacy.projectToken)
       this._legacyTaken = legacy.name
       return content
     })
@@ -150,11 +163,18 @@ export class PostHogRNStorage {
       console.warn('PostHog failed to remove the storage entry it moved from 4.x:', err)
       this._legacyToRemove ??= name
     }
+    const removed = (): void => {
+      if (this.memoryCache[LEGACY_PENDING_REMOVAL_KEY] !== undefined) {
+        this.removeItem(LEGACY_PENDING_REMOVAL_KEY)
+      }
+    }
     try {
       const storage = this.storage as PostHogCustomStorage & { removeItem?: (key: string) => unknown }
       const result = typeof storage.removeItem === 'function' ? storage.removeItem(name) : storage.setItem(name, '')
       if (isPromise(result)) {
-        void result.then(undefined, retry)
+        void result.then(removed, retry)
+      } else {
+        removed()
       }
     } catch (err) {
       retry(err)
@@ -309,9 +329,17 @@ export class PostHogRNStorage {
     }
     // The 4.x content is written under this storage's own name right away.
     if (this._legacyTaken !== undefined) {
+      this.memoryCache[LEGACY_PENDING_REMOVAL_KEY] = this._legacyTaken
       this._legacyToRemove = this._legacyTaken
       this._legacyTaken = undefined
       this.persist()
+    } else if (this._legacy && this.memoryCache[LEGACY_PENDING_REMOVAL_KEY] === this._legacy.name) {
+      // An earlier launch copied the 4.x entry into this one but didn't remove it.
+      if (!legacyEntryOwners.has(this._legacy.backend)) {
+        legacyEntryOwners.set(this._legacy.backend, this._legacy.projectToken)
+      }
+      this._legacyToRemove = this._legacy.name
+      this._removeLegacy()
     }
   }
 }
@@ -341,24 +369,26 @@ export class PostHogRNSyncMemoryStorage extends PostHogRNStorage {
 export function createEventsStorage(
   customStorage: PostHogCustomStorage,
   projectToken: string,
-  takeOverLegacy: boolean = true
+  takeOverLegacy: boolean = true,
+  backend: object = SDK_STORAGE_BACKEND
 ): PostHogRNStorage {
   return new PostHogRNStorage(
     customStorage,
     storageNameFor(EVENTS_STORAGE_PREFIX, projectToken),
-    takeOverLegacy ? { name: EVENTS_STORAGE_PREFIX + STORAGE_SUFFIX, projectToken } : undefined
+    takeOverLegacy ? { name: EVENTS_STORAGE_PREFIX + STORAGE_SUFFIX, projectToken, backend } : undefined
   )
 }
 
 export function createLogsStorage(
   customStorage: PostHogCustomStorage,
   projectToken: string,
-  takeOverLegacy: boolean = true
+  takeOverLegacy: boolean = true,
+  backend: object = SDK_STORAGE_BACKEND
 ): PostHogRNStorage {
   return new PostHogRNStorage(
     customStorage,
     storageNameFor(LOGS_STORAGE_PREFIX, projectToken),
-    takeOverLegacy ? { name: LOGS_STORAGE_PREFIX + STORAGE_SUFFIX, projectToken } : undefined
+    takeOverLegacy ? { name: LOGS_STORAGE_PREFIX + STORAGE_SUFFIX, projectToken, backend } : undefined
   )
 }
 

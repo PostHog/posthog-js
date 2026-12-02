@@ -53,6 +53,7 @@ import {
   createEventsMemoryStorage,
   createLogsMemoryStorage,
   AI_EVENT_FILE_SUFFIX,
+  SDK_STORAGE_BACKEND,
 } from './storage'
 import {
   CaptureAiLane,
@@ -108,8 +109,8 @@ export { PostHogPersistedProperty }
 // PostHogProvider).
 let nativeSessionOwner: PostHog | undefined
 
-/** The project tokens of clients in this JS runtime that haven't shut down, as in posthog-ios and posthog-android. */
-const liveProjectTokens = new Set<string>()
+/** How many clients of each project token in this JS runtime haven't shut down, as posthog-ios and posthog-android track. */
+const liveProjectTokens = new Map<string, number>()
 
 // Once per process: the plugin-less replay warning prints without debug, so every client repeating it is noise.
 let replayPluginMissingWarned = false
@@ -549,6 +550,7 @@ export class PostHog extends PostHogCoreBase {
   private _loggedNoGzip = false
   // Set when another client in this JS runtime had this client's project token when it was created.
   private _sharesProjectToken = false
+  private _tracksProjectToken = false
   private _captureAiTimeoutMs = CAPTURE_AI_DEFAULT_TIMEOUT_MS
   private _appProperties: PostHogCustomAppProperties = {}
   private _appLanguage: string | undefined
@@ -726,9 +728,12 @@ export class PostHog extends PostHogCoreBase {
       maxBatchSize: options?.maxBatchSize ?? DEFAULT_MAX_BATCH_SIZE,
     }
     super(normalizedProjectToken, personalApiKey ? { ...batchingOptions, disabled: true } : batchingOptions)
-    if (normalizedProjectToken) {
-      this._sharesProjectToken = liveProjectTokens.has(normalizedProjectToken)
-      liveProjectTokens.add(normalizedProjectToken)
+    // A personal API key disables the client and is a secret, so it's neither tracked nor logged.
+    if (normalizedProjectToken && !personalApiKey) {
+      const live = liveProjectTokens.get(normalizedProjectToken) ?? 0
+      this._sharesProjectToken = live > 0
+      liveProjectTokens.set(normalizedProjectToken, live + 1)
+      this._tracksProjectToken = true
     }
     this.on('featureflags', () => {
       this._featureFlagsLoaded = true
@@ -780,15 +785,18 @@ export class PostHog extends PostHogCoreBase {
     let storagePromise: Promise<void> | undefined
 
     let theStorage: PostHogCustomStorage | undefined
-    if (this._persistence === 'file') {
+    // A personal API key is a secret, and storage names hold the token, so its disabled client keeps state in memory.
+    if (this._persistence === 'file' && !personalApiKey) {
       theStorage = options?.customStorage ?? buildOptimisticAsyncStorage()
     }
 
     if (theStorage) {
-      // A personal API key or a missing token is no project's token, so it leaves the 4.x state for a project's client.
-      const takeOverLegacy = normalizedProjectToken !== '' && !personalApiKey
-      this._eventsStorage = createEventsStorage(theStorage, this.projectToken, takeOverLegacy)
-      this._logsStorage = createLogsStorage(theStorage, this.projectToken, takeOverLegacy)
+      // A missing token is no project's token, so it leaves the 4.x state for a project's client.
+      const takeOverLegacy = normalizedProjectToken !== ''
+      // The SDK's own storage gets a new wrapper per client over the same files, so it is one backend.
+      const backend = options?.customStorage ?? SDK_STORAGE_BACKEND
+      this._eventsStorage = createEventsStorage(theStorage, this.projectToken, takeOverLegacy, backend)
+      this._logsStorage = createLogsStorage(theStorage, this.projectToken, takeOverLegacy, backend)
       // AI events can be megabytes, so they are stored only in Expo's cache directory, outside the
       // app's backups. Custom storage and AsyncStorage (whose Android rows and database are
       // size-limited) keep them in memory. A disabled client leaves stored AI events for a later enabled launch.
@@ -1136,7 +1144,15 @@ export class PostHog extends PostHogCoreBase {
    */
   async _shutdown(shutdownTimeoutMs: number = 30000): Promise<void> {
     this._isShutDown = true
-    liveProjectTokens.delete(this.projectToken)
+    if (this._tracksProjectToken) {
+      this._tracksProjectToken = false
+      const live = (liveProjectTokens.get(this.projectToken) ?? 1) - 1
+      if (live > 0) {
+        liveProjectTokens.set(this.projectToken, live)
+      } else {
+        liveProjectTokens.delete(this.projectToken)
+      }
+    }
     this._cancelManualRecordingStart()
     this._cancelAutomaticStartRetry()
     clearTimeout(this._replayConfigLoadRetry?.timer)
