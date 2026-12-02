@@ -573,6 +573,20 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
     )
   })
 
+  it('fails the build when an uploaded map that was found cannot be removed', async () => {
+    vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
+    vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
+    vi.spyOn(utils, 'processSourceMaps').mockResolvedValue(undefined)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await fs.writeFile(path.join(distDir, 'static/app.js.map'), '{}')
+    vi.spyOn(fs, 'rm').mockRejectedValue(Object.assign(new Error('read-only file system'), { code: 'EROFS' }))
+    const config = await resolveNextConfig({})
+
+    await expect(config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })).rejects.toThrow(
+      'read-only file system'
+    )
+  })
+
   it('uploads native debug ID maps without rewriting JavaScript', async () => {
     vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
     vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
