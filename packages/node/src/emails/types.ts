@@ -95,6 +95,41 @@ interface CodeEmailFields {
    * PostHog workflow.
    */
   category?: string
+  /**
+   * Email headers that PostHog puts on the email itself, not on the request, such as
+   * `{ 'X-Entity-Ref-ID': 'order-1234' }`. The client leaves an empty object out and sends the
+   * rest as given. PostHog checks the names and values:
+   *
+   * - At most 8 headers. Allowed names are `In-Reply-To`, `References`, `List-Unsubscribe`,
+   *   `List-Unsubscribe-Post`, `List-Id`, and any name that starts with `X-`, except `X-PostHog-`
+   *   and `X-SES-`.
+   * - Each value is at most 870 ASCII characters, without line breaks. Only an `X-` header takes
+   *   non-ASCII text, up to 200 UTF-8 bytes.
+   * - A header that PostHog sets itself keeps PostHog's value.
+   *
+   * PostHog refuses a header it doesn't take with code `invalid_header`, and the client refuses a
+   * value that isn't an object with the same code. A send with `templateId` doesn't take headers,
+   * and the PostHog test sender refuses them with `sandbox_fields_unsupported`. A PostHog that
+   * doesn't take headers yet refuses them with `field_not_accepted`. Needs posthog-node 6.4.0 or
+   * later.
+   */
+  headers?: Record<string, string>
+  /**
+   * Tags that PostHog adds to the email's events, such as `{ plan: 'pro' }`. They come back as
+   * `$email_tags` on the sent, delivered, opened, clicked and bounced events, so you can break them
+   * down by `properties.$email_tags.plan`. The client leaves an empty object out and sends the
+   * rest as given. PostHog checks the names and values:
+   *
+   * - At most 10 tags.
+   * - A name is 1 to 64 letters, digits, `_` and `-`, and starts with a letter or digit.
+   * - A value is 1 to 256 of the same characters.
+   *
+   * PostHog refuses a tag it doesn't take with code `invalid_tag`, and the client refuses a value
+   * that isn't an object with the same code. A send with `templateId` doesn't take tags, and the
+   * PostHog test sender refuses them with `sandbox_fields_unsupported`. A PostHog that doesn't take
+   * tags yet refuses them with `field_not_accepted`. Needs posthog-node 6.4.0 or later.
+   */
+  tags?: Record<string, string>
 }
 
 /** Which kinds of tracking a send with `templateKey` turns on. */

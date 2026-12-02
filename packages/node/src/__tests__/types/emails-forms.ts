@@ -43,6 +43,14 @@ export const forms: SendEmailOptions[] = [
   { to, templateKey: 'reset', subject: 'Reset', react },
   { to, templateKey: 'reset', subject: 'Reset', react: jsxReact },
   { to, templateKey: 'reset', subject: 'Reset', react, text: 'Reset' },
+  {
+    to,
+    templateKey: 'order-shipped',
+    subject: 'Shipped',
+    html: '<p>Shipped</p>',
+    headers: { 'X-Entity-Ref-ID': 'order-1234' },
+    tags: { plan: 'pro' },
+  },
 ]
 
 export const wrongCombinations: SendEmailOptions[] = [
@@ -68,6 +76,10 @@ export const wrongCombinations: SendEmailOptions[] = [
   { to, templateKey: 'reset', subject: 'Reset', html: '<p>Reset</p>', templateData: { name: 'J' } },
   // @ts-expect-error a template made in PostHog keeps its own copies
   { to, templateId, cc: 'finance@example.com' },
+  // @ts-expect-error a send with templateId takes no headers
+  { to, templateId, headers: { 'X-Entity-Ref-ID': 'order-1234' } },
+  // @ts-expect-error a send with templateId takes no tags
+  { to, templateId, tags: { plan: 'pro' } },
   // @ts-expect-error a template made in PostHog keeps its own attachments
   { to, templateId, attachments: [{ filename: 'a.txt', content: 'YQ==' }] },
   {

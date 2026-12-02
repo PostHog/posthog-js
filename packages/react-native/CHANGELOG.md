@@ -1,5 +1,12 @@
 # posthog-react-native
 
+## 4.90.1
+
+### Patch Changes
+
+- [#5962](https://github.com/PostHog/posthog-js/pull/5962) [`138b3b5`](https://github.com/PostHog/posthog-js/commit/138b3b5fcc2ed7281ee197c546f62ec73ba49af6) Thanks [@ioannisj](https://github.com/ioannisj)! - Document that, with `@posthog/react-native-plugin` 3.0, the project's mobile masking setting can turn `maskAllTextInputs` and `maskAllImages` on but never off
+  (2026-12-02)
+
 ## 4.90.0
 
 ### Minor Changes
