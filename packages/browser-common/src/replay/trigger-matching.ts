@@ -453,6 +453,8 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
     linkedFlagSeen: boolean = false
     private _flagListenerCleanup: () => void = () => {}
     private _tracksActivation = false
+    private _trackedFlag: { flag: string; variant: string | null } | null = null
+    private _onStarted: (flag: string, variant: string | null) => void = () => {}
     constructor(private readonly _instance: ReplayTriggerHost) {}
 
     triggerStatus(): TriggerStatus {
@@ -486,21 +488,37 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
                     : null
                 : config?.linkedFlag) || null
 
+        this._onStarted = onStarted
+        const linkedFlag = isNullish(this.linkedFlag)
+            ? null
+            : isString(this.linkedFlag)
+              ? { flag: this.linkedFlag, variant: null }
+              : { flag: this.linkedFlag.flag, variant: this.linkedFlag.variant || null }
+        // A new listener would replay the loaded flags over an override set since, so a live listener already
+        // tracking this flag and variant stays.
+        if (
+            this._tracksActivation &&
+            linkedFlag &&
+            this._trackedFlag?.flag === linkedFlag.flag &&
+            this._trackedFlag?.variant === linkedFlag.variant
+        ) {
+            return
+        }
         const wasTracking = this._tracksActivation
         this.stop()
-        if (!isNullish(this.linkedFlag)) {
-            const linkedFlag = isString(this.linkedFlag) ? this.linkedFlag : this.linkedFlag.flag
-            const linkedVariant = isString(this.linkedFlag) ? null : this.linkedFlag.variant
+        if (linkedFlag) {
+            const { flag, variant } = linkedFlag
             // A flag seen before this config with no live listener tracking it (a match before a stop, or an
             // override) stays latched; the listener then only reports it.
             const tracksActivation = wasTracking || !this.linkedFlagSeen
             this._tracksActivation = tracksActivation
+            this._trackedFlag = linkedFlag
             this._flagListenerCleanup = this._instance.onFeatureFlags((_flags, variants, context) => {
                 if (tracksActivation) {
-                    this._trackActivation(linkedFlag, linkedVariant, variants, onStarted)
+                    this._trackActivation(flag, variant, variants, (...args) => this._onStarted(...args))
                 }
                 if (!context?.errorsLoading) {
-                    this._reportFlagCalled(linkedFlag)
+                    this._reportFlagCalled(flag)
                 }
             })
         }

@@ -292,6 +292,110 @@ describe('V2 Trigger Groups', () => {
                     expect(getFeatureFlag).toHaveBeenCalledWith('beta-users')
                     expect(linked.linkedFlagSeen).toBe(true)
                 })
+
+                describe('with a host that replays the loaded flags to a new listener', () => {
+                    type Variants = Record<string, string | boolean>
+                    type Listener = (flags: string[], variants: Variants, context?: { errorsLoading?: boolean }) => void
+                    // posthog-js calls a new listener back at once; browser-next after a microtask
+                    const setUpReplaying = (loaded: Variants | undefined, replay: 'sync' | 'async' = 'sync') => {
+                        const listeners: Listener[] = []
+                        const instance = createMockPostHog({
+                            register_for_session: vi.fn(),
+                            get_property: () => undefined,
+                            onFeatureFlags: vi.fn((callback: Listener) => {
+                                let active = true
+                                const subscribe = () => {
+                                    if (!active) return
+                                    listeners.push(callback)
+                                    if (loaded) callback(Object.keys(loaded), { ...loaded })
+                                }
+                                if (replay === 'sync') subscribe()
+                                else void Promise.resolve().then(subscribe)
+                                return () => {
+                                    active = false
+                                    const index = listeners.indexOf(callback)
+                                    if (index >= 0) listeners.splice(index, 1)
+                                }
+                            }),
+                            featureFlags: {
+                                getFlagVariants: vi.fn(() => ({ ...(loaded ?? {}) })),
+                                getFeatureFlag: vi.fn(),
+                            } as any,
+                        })
+                        const publish = (variants: Variants) =>
+                            listeners.slice().forEach((callback) => callback(Object.keys(variants), variants))
+                        return { linked: new LinkedFlagMatching(instance), listeners, publish }
+                    }
+
+                    it('re-evaluates a new linked flag against the loaded flags', () => {
+                        const { linked } = setUpReplaying({ 'flag-a': true, 'flag-b': false })
+                        linked.onConfig({ linkedFlag: 'flag-a' } as any, vi.fn())
+                        expect(linked.linkedFlagSeen).toBe(true)
+
+                        linked.onConfig({ linkedFlag: 'flag-b' } as any, vi.fn())
+
+                        expect(linked.linkedFlagSeen).toBe(false)
+                    })
+
+                    it('re-evaluates a new linked variant against the loaded flags', () => {
+                        const { linked } = setUpReplaying({ 'flag-a': 'control' })
+                        linked.onConfig({ linkedFlag: { flag: 'flag-a', variant: 'control' } } as any, vi.fn())
+                        expect(linked.linkedFlagSeen).toBe(true)
+
+                        linked.onConfig({ linkedFlag: { flag: 'flag-a', variant: 'test' } } as any, vi.fn())
+
+                        expect(linked.linkedFlagSeen).toBe(false)
+                    })
+
+                    it('keeps an override across a new config of the same flag when called back at once', () => {
+                        const { linked } = setUpReplaying({})
+                        linked.onConfig({ linkedFlag: 'flag-a' } as any, vi.fn())
+                        linked.linkedFlagSeen = true
+
+                        linked.onConfig({ linkedFlag: 'flag-a' } as any, vi.fn())
+
+                        expect(linked.linkedFlagSeen).toBe(true)
+                    })
+
+                    it('keeps an override across a new config of the same flag when called back after a microtask', async () => {
+                        const { linked } = setUpReplaying({}, 'async')
+                        linked.onConfig({ linkedFlag: 'flag-a' } as any, vi.fn())
+                        await Promise.resolve()
+                        await Promise.resolve()
+                        linked.linkedFlagSeen = true
+
+                        linked.onConfig({ linkedFlag: 'flag-a' } as any, vi.fn())
+                        await Promise.resolve()
+                        await Promise.resolve()
+
+                        expect(linked.linkedFlagSeen).toBe(true)
+                    })
+
+                    it('lets the first flags load after a new config undo an override', () => {
+                        const { linked, publish } = setUpReplaying(undefined)
+                        linked.onConfig({ linkedFlag: 'flag-a' } as any, vi.fn())
+                        linked.linkedFlagSeen = true
+                        linked.onConfig({ linkedFlag: 'flag-a' } as any, vi.fn())
+
+                        publish({ 'flag-b': true })
+
+                        expect(linked.linkedFlagSeen).toBe(false)
+                    })
+
+                    it('keeps one listener and reports activation to the newest config callback', () => {
+                        const { linked, listeners, publish } = setUpReplaying(undefined)
+                        const first = vi.fn()
+                        const second = vi.fn()
+                        linked.onConfig({ linkedFlag: 'flag-a' } as any, first)
+                        linked.onConfig({ linkedFlag: 'flag-a' } as any, second)
+
+                        publish({ 'flag-a': true })
+
+                        expect(listeners).toHaveLength(1)
+                        expect(first).not.toHaveBeenCalled()
+                        expect(second).toHaveBeenCalledWith('flag-a', null)
+                    })
+                })
             })
 
             it('does not report while errorsLoading', () => {

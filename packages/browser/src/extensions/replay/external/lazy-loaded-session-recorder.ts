@@ -1178,6 +1178,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // Initialize the appropriate strategy based on config version
         const isV2 = config?.version === 2 && config?.triggerGroups && config.triggerGroups.length > 0
 
+        // V1 reuses the shared matchers, so stopping it would drop live linked-flag tracking
+        if (this._strategy instanceof V2TriggerGroupStrategy) {
+            this._strategy.stop()
+        }
         if (isV2) {
             this._strategy = new V2TriggerGroupStrategy(
                 this._instance,
