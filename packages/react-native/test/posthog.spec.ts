@@ -3014,4 +3014,29 @@ describe('Minimal $feature_flag_called events', () => {
       expect(flagCalled.properties[key]).toEqual(fullEvent.properties[key])
     }
   })
+  it('keeps the ingestion inputs, including the cookieless marker', async () => {
+    const ingestionInputs = {
+      $ip: '203.0.113.7',
+      $cookieless_mode: true,
+      $raw_user_agent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)',
+      $host: 'app.example.com',
+      $cookieless_extra: 'tenant-42',
+    }
+    await posthog.register(ingestionInputs)
+    await posthog.reloadFeatureFlagsAsync()
+    expect(posthog.getFeatureFlag('plain-flag')).toBe(true)
+    await posthog.flush()
+
+    const flagCalled = ((globalThis as any).window.fetch as vi.Mock).mock.calls
+      .filter((call: any[]) => call[0].includes('/i/v1/analytics/events'))
+      .flatMap((call: any[]) => JSON.parse(call[1].body).batch)
+      .find((e: any) => e.event === '$feature_flag_called')
+    expect(flagCalled.properties.$feature_flag_has_experiment).toBe(false)
+    // Capture v1 sends the `$cookieless_mode` property as the event's `cookieless_mode` option.
+    const { $cookieless_mode, ...propertyInputs } = ingestionInputs
+    expect(flagCalled.properties).toMatchObject(propertyInputs)
+    expect(flagCalled.options).toMatchObject({ cookieless_mode: $cookieless_mode })
+    // React Native sets $timezone itself, so the test checks the SDK's own value survives.
+    expect(flagCalled.properties.$timezone).toEqual(expect.any(String))
+  })
 })

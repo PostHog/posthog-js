@@ -253,13 +253,15 @@ export const MINIMAL_FLAG_CALLED_EVENT_PROPERTIES: readonly string[] = [
   '$groups',
   '$process_person_profile',
   '$geoip_disable',
-  // Ingestion inputs. Ingestion fills `$ip` from the capture request only when the event has none,
-  // so a server SDK that attached the visitor's IP must keep it. Cookieless ingestion hashes
-  // `$ip`, `$raw_user_agent`, `$host`, `$timezone` and `$cookieless_extra` into the distinct ID,
-  // and it drops an event that lacks the user agent, IP or host. These keys stay whether or not
-  // the event is cookieless, because the `cookieless_mode` option or a `before_send` hook can mark
-  // an event cookieless after minimization.
+  // Ingestion inputs. Ingestion fills `$ip` from the capture request only when the event has none.
+  // A server SDK that attached the visitor's IP therefore must keep it. Ingestion treats an event
+  // with a truthy `$cookieless_mode` as cookieless. Cookieless ingestion hashes `$ip`,
+  // `$raw_user_agent`, `$host`, `$timezone` and `$cookieless_extra` into the distinct ID. It drops
+  // an event that lacks the user agent, IP or host. These keys stay whether or not the event is
+  // cookieless, because the `cookieless_mode` option or a `before_send` hook can mark an event
+  // cookieless after minimization.
   '$ip',
+  '$cookieless_mode',
   '$raw_user_agent',
   '$host',
   '$timezone',
