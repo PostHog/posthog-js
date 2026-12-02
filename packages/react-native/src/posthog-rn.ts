@@ -53,7 +53,6 @@ import {
   createEventsMemoryStorage,
   createLogsMemoryStorage,
   AI_EVENT_FILE_SUFFIX,
-  SDK_STORAGE_BACKEND,
 } from './storage'
 import {
   CaptureAiLane,
@@ -795,10 +794,8 @@ export class PostHog extends PostHogCoreBase {
     if (theStorage) {
       // A missing token is no project's token, so it leaves the 4.x state for a project's client.
       const takeOverLegacy = normalizedProjectToken !== ''
-      // The SDK's own storage gets a new wrapper per client over the same files, so it is one backend.
-      const backend = options?.customStorage ?? SDK_STORAGE_BACKEND
-      this._eventsStorage = createEventsStorage(theStorage, this.projectToken, takeOverLegacy, backend)
-      this._logsStorage = createLogsStorage(theStorage, this.projectToken, takeOverLegacy, backend)
+      this._eventsStorage = createEventsStorage(theStorage, this.projectToken, takeOverLegacy)
+      this._logsStorage = createLogsStorage(theStorage, this.projectToken, takeOverLegacy)
       // AI events can be megabytes, so they are stored only in Expo's cache directory, outside the
       // app's backups. Custom storage and AsyncStorage (whose Android rows and database are
       // size-limited) keep them in memory. A disabled client leaves stored AI events for a later enabled launch.

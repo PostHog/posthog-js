@@ -296,11 +296,9 @@ Survey display conditions and session replay event triggers match these events b
 
 5.0 keeps each project token's stored state in its own entry, `.posthog-rn-<token>.json` and `.posthog-rn-logs-<token>.json`, like posthog-ios and posthog-android, with Expo's file system, AsyncStorage and `customStorage` alike. In 4.x every client shared `.posthog-rn.json` and `.posthog-rn-logs.json` whatever its token, so clients with different tokens overwrote each other's distinct id, opt-out choice, feature flags and queued events.
 
-On the first launch of 5.0, the first client to load takes over the 4.x entries: their content is written under its token's name, and the 4.x entries are removed once that write lands. A `customStorage` without the optional `removeItem` function gets an empty value instead. Clients with other tokens start with a new anonymous distinct id. An app with one token keeps its users' state.
+On the first launch of 5.0, the first client to load takes over the 4.x state: it's written under that client's token's name, and the 4.x entry is removed once that write lands. Logs that 4.x queued and hadn't sent are dropped. A `customStorage` without the optional `removeItem` function gets an empty value instead of a removal. Clients with other tokens start with a new anonymous distinct id. An app with one token keeps its users' state.
 
 With several project tokens, only the first token to load keeps the 4.x opt-out choice, as in posthog-ios, which keeps opt-out per token. Clients of the other tokens start opted in (or at the `defaultOptIn` default), so call `optOut()` on each client that should stay opted out.
-
-The first token is chosen per storage object, so clients of several tokens over one store should share the same `customStorage` object, or all leave `customStorage` unset. Clients that each get their own object, such as one written inline per client or `customStorage: AsyncStorage` next to a client using the default storage, can each take over the 4.x state, and then each sends the 4.x queue to its own project.
 
 Going back to 4.x after upgrading resets each user's stored PostHog state, because 4.x reads only the entries 5.0 removed:
 
@@ -309,9 +307,9 @@ Going back to 4.x after upgrading resets each user's stored PostHog state, becau
 - unsent events and logs, which are not sent
 - the session and cached feature flags
 
-If you might roll back, keep the user's consent in your own storage and call `optOut()` from it at startup.
+Upgrading to 5.0 again keeps the state 5.0 stored before the rollback and drops what 4.x stored in between, including an opt-out made then.
 
-Upgrading to 5.0 again after a rollback takes over what 4.x recorded in the meantime, like the first upgrade: the first client to load replaces its token's stored state with the 4.x state, including an opt-out.
+If you might roll back, keep the user's consent in your own storage and call `optOut()` from it at startup.
 
 ## AI events
 

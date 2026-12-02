@@ -34,14 +34,13 @@ const storageNameFor = (prefix: string, projectToken: string): string => {
 }
 
 /**
- * The token that took over the 4.x entries of each storage backend, which every client shared whatever its token, in
- * this JS runtime. One token takes over both the events and the logs entry, and only its clients read them after
- * that, so a second token never loads another token's state even while an entry is still there, such as when its copy
- * failed or is still being written.
+ * The token a 4.x entry was taken over by, written into the entry before its content is copied. A client of another
+ * token leaves a marked entry alone, so an entry whose copy or removal was cut short stays with the token that took it.
  */
-const legacyEntryOwners = new WeakMap<object, string>()
-// Async takeovers run one at a time in the runtime, each until its `taken_by` mark lands, so two storage objects over
-// one store never both read the 4.x entries before either is marked.
+const LEGACY_TAKEN_BY_FIELD = 'taken_by'
+
+// Async takeovers run one at a time in the runtime, so a client that loads while another copies the 4.x entry finds
+// it marked, or finds its own token's copy.
 let legacyTakeovers: Promise<unknown> = Promise.resolve()
 const oneTakeoverAtATime = <T>(run: () => Promise<T>): Promise<T> => {
   const next = legacyTakeovers.then(run)
@@ -52,50 +51,15 @@ const oneTakeoverAtATime = <T>(run: () => Promise<T>): Promise<T> => {
   return next
 }
 
-/** Stands for the SDK's own storage, which builds a new wrapper for each client over the same files. */
-export const SDK_STORAGE_BACKEND = {}
-
-/**
- * Kept in a storage's own entry while the 4.x entry it copied is still there, so a later launch removes it even when
- * the removal failed or the app was killed first.
- */
-const LEGACY_PENDING_REMOVAL_KEY = '$posthog_rn_legacy_entry'
-
-/**
- * The token a 4.x entry was taken over by, written into the entry before its content is copied. Every client of every
- * token reads the entry, so on a later launch no other token takes an entry whose removal failed or was cut off.
- */
-const LEGACY_TAKEN_BY_FIELD = 'taken_by'
-
-const hasPendingRemoval = (content: string): boolean => {
-  try {
-    return JSON.parse(content)?.content?.[LEGACY_PENDING_REMOVAL_KEY] !== undefined
-  } catch {
-    return false
-  }
-}
-
-const takenByOf = (content: string): string | undefined => {
-  try {
-    const takenBy = JSON.parse(content)?.[LEGACY_TAKEN_BY_FIELD]
-    return typeof takenBy === 'string' ? takenBy : undefined
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * The 4.x entry a storage takes over when its own entry is missing, the other 4.x entry (events or logs) that goes to
- * the same token, and the backend that holds them.
- */
-type LegacyEntry = { name: string; sibling: string; projectToken: string; backend: object }
-
 const isMissing = (content: string | null | undefined): boolean =>
   content === null || content === undefined || content === ''
 
 /** Applies `fn` to a value that may be a promise, staying synchronous for a synchronous value. */
 const thenMaybe = <T, R>(value: T | Promise<T>, fn: (resolved: T) => R | Promise<R>): R | Promise<R> =>
   isPromise(value) ? value.then(fn) : fn(value)
+
+/** What a storage does with the 4.x entry of its kind: the events entry goes to a token, the logs entry is removed. */
+type LegacyEntry = { name: string; projectToken?: string }
 
 // Window over which storage mutations coalesce into one disk write. The
 // single-blob storage shape re-serializes the full cache on every write, so an
@@ -131,36 +95,40 @@ export class PostHogRNStorage {
   // stream of captures.
   private _persistTimer?: ReturnType<typeof setTimeout>
 
-  // The 4.x entry read for this storage, until its content is in memoryCache.
-  private _legacyTaken?: string
-  // The 4.x entry whose content memoryCache holds, removed once a write of this storage's own entry lands.
-  private _legacyToRemove?: string
-  private readonly _legacy?: LegacyEntry
-  // The write that records this token in the 4.x entry; the entry is removed only after it lands.
-  private _legacyClaim?: Promise<void>
-
   // Prefer the `create*Storage` factories below over calling this directly —
   // they're the only callers that know which file to bind to.
   constructor(storage: PostHogCustomStorage, storageKey: string, legacy?: LegacyEntry) {
     this.storage = storage
     this._storageKey = storageKey
 
-    this._legacy = legacy
     const ownResult = this.storage.getItem(this._storageKey)
-    const preloadResult = !legacy
-      ? ownResult
-      : isPromise(ownResult)
-        ? Promise.all([ownResult, this._readLegacy(legacy.name)]).then(([own, legacyContent]) =>
-            // Only a launch that still finds a 4.x entry waits for other takeovers.
+    let preloadResult: string | null | Promise<string | null> = ownResult
+    if (legacy?.projectToken !== undefined) {
+      const projectToken = legacy.projectToken
+      preloadResult = isPromise(ownResult)
+        ? oneTakeoverAtATime(async () => {
+            const own = await ownResult
+            const legacyContent = await this._readLegacy(legacy.name)
+            if (!isMissing(own) && isMissing(legacyContent)) {
+              return own
+            }
+            // Read again, as a same-token client earlier in line may have copied the 4.x entry since.
+            const freshOwn = await this.storage.getItem(this._storageKey)
+            return isMissing(legacyContent)
+              ? freshOwn
+              : this._takeOverLegacy(legacy.name, projectToken, freshOwn, legacyContent as string)
+          })
+        : thenMaybe(this._readLegacy(legacy.name), (legacyContent) =>
             isMissing(legacyContent)
-              ? this._takeOverLegacy(legacy, own, legacyContent ?? null)
-              : oneTakeoverAtATime(async () => {
-                  const content = await this._takeOverLegacy(legacy, own)
-                  await this._legacyClaim
-                  return content
-                })
+              ? ownResult
+              : this._takeOverLegacy(legacy.name, projectToken, ownResult, legacyContent as string)
           )
-        : thenMaybe(ownResult, (own) => this._takeOverLegacy(legacy, own))
+    } else if (legacy) {
+      // 4.x's queued logs aren't carried over.
+      void thenMaybe(this._readLegacy(legacy.name), (content) =>
+        isMissing(content) ? undefined : this._removeLegacy(legacy.name)
+      )
+    }
 
     if (isPromise(preloadResult)) {
       this.preloadPromise = preloadResult.then((res) => {
@@ -183,54 +151,44 @@ export class PostHogRNStorage {
   }
 
   /**
-   * Reads the 4.x entry for this storage's token. Its content is written under this storage's own name as soon as it
-   * is in memoryCache, and the 4.x entry is removed only after a write holding that content lands. Another token's
-   * client gets nothing, as on iOS, where the first token set up takes over the shared files.
+   * Gives this storage's token the 4.x entry when its own entry is missing and no other token took it: the entry is
+   * marked with the token, copied under this storage's own name, then removed. A token with its own entry already
+   * copied the 4.x entry, or 4.x wrote it after a rollback, so the token's own entry wins and the 4.x entry is removed.
+   * An entry marked for another token is left for that token, as its copy may not have landed.
    */
   private _takeOverLegacy(
-    legacy: LegacyEntry,
+    name: string,
+    projectToken: string,
     own: string | null,
-    // The 4.x entry's content when the caller already read it.
-    legacyContent?: string | null
+    legacyContent: string
   ): string | null | Promise<string | null> {
-    const hasOwn = !isMissing(own)
-    // An earlier launch copied the 4.x entry into this one and its removal is pending; populateMemoryCache finishes it.
-    if (hasOwn && hasPendingRemoval(own as string)) {
+    let parsed: Record<string, unknown> | undefined
+    try {
+      parsed = JSON.parse(legacyContent)
+    } catch {
+      // A 4.x entry that isn't JSON would be reset on load, so there's nothing to keep.
+    }
+    const takenBy = parsed?.[LEGACY_TAKEN_BY_FIELD]
+    if (typeof takenBy === 'string' && takenBy !== projectToken) {
       return own
     }
-    const fallback = hasOwn ? own : null
-    return thenMaybe(legacyContent !== undefined ? legacyContent : this._readLegacy(legacy.name), (content) => {
-      const owner = legacyEntryOwners.get(legacy.backend)
-      if (owner !== undefined && owner !== legacy.projectToken) {
-        return fallback
-      }
-      if (isMissing(content)) {
-        // A same-token client removes the 4.x entry only after its copy lands, so this storage's own entry holds it.
-        return hasOwn || owner === undefined ? fallback : this.storage.getItem(this._storageKey)
-      }
-      const present = content as string
-      const takenBy = takenByOf(present)
-      if (takenBy !== undefined && takenBy !== legacy.projectToken) {
-        legacyEntryOwners.set(legacy.backend, takenBy)
-        return fallback
-      }
-      // Marked for this token but not copied, as a completed copy keeps the pending-removal mark until the entry is
-      // gone: the other 4.x entry's takeover marked it, or the launch that marked it was cut short. Marked again so the
-      // other 4.x entry is marked too.
-      if (takenBy !== undefined) {
-        return this._takeLegacy(legacy, present)
-      }
-      // Each entry is marked on its own, so a launch cut short can leave one marked; that mark counts for both.
-      return thenMaybe(this._readLegacy(legacy.sibling), (sibling) => {
-        const claimant =
-          legacyEntryOwners.get(legacy.backend) ?? (isMissing(sibling) ? undefined : takenByOf(sibling as string))
-        if (claimant !== undefined && claimant !== legacy.projectToken) {
-          legacyEntryOwners.set(legacy.backend, claimant)
-          return fallback
+    if (!isMissing(own) || parsed === undefined) {
+      this._removeLegacy(name)
+      return own
+    }
+    const marked =
+      takenBy === projectToken
+        ? true
+        : this._write(name, JSON.stringify({ ...parsed, [LEGACY_TAKEN_BY_FIELD]: projectToken }), 'mark')
+    return thenMaybe(marked, () =>
+      thenMaybe(this._write(this._storageKey, legacyContent, 'copy'), (copied) => {
+        // A failed copy keeps the 4.x entry, marked for this token, for its next launch.
+        if (copied) {
+          this._removeLegacy(name)
         }
-        return this._takeLegacy(legacy, present)
+        return legacyContent
       })
-    })
+    )
   }
 
   /**
@@ -250,72 +208,34 @@ export class PostHogRNStorage {
     }
   }
 
-  private _takeLegacy(legacy: LegacyEntry, content: string): string {
-    legacyEntryOwners.set(legacy.backend, legacy.projectToken)
-    this._legacyClaim = this._claimLegacy(legacy, content)
-    this._legacyTaken = legacy.name
-    return content
-  }
-
-  private _claimLegacy(legacy: LegacyEntry, content: string): Promise<void> {
-    const failed = (err: unknown): void => {
-      console.warn('PostHog failed to mark the storage entry it moved from 4.x:', err)
+  /** Writes one entry during a takeover, resolving to whether it landed. */
+  private _write(name: string, value: string, step: string): boolean | Promise<boolean> {
+    const failed = (err: unknown): false => {
+      console.warn(`PostHog failed to ${step} the storage entry 4.x shared between tokens:`, err)
+      return false
     }
-    const mark = (text: string): string =>
-      JSON.stringify({ ...JSON.parse(text), [LEGACY_TAKEN_BY_FIELD]: legacy.projectToken })
     try {
-      const marked = this.storage.setItem(legacy.name, mark(content))
-      // The other 4.x entry is marked too, so it stays this token's once this one is removed.
-      const siblingMarked = thenMaybe(marked, () =>
-        thenMaybe(this.storage.getItem(legacy.sibling), (sibling) =>
-          isMissing(sibling) || takenByOf(sibling as string) !== undefined
-            ? undefined
-            : this.storage.setItem(legacy.sibling, mark(sibling as string))
-        )
-      )
-      return Promise.resolve(siblingMarked).then(undefined, failed)
+      const result = this.storage.setItem(name, value)
+      return isPromise(result) ? result.then(() => true, failed) : true
     } catch (err) {
-      // A 4.x entry that isn't JSON is reset on load, so there is nothing to keep from another token.
-      failed(err)
-      return Promise.resolve()
+      return failed(err)
     }
   }
 
-  // Removes the 4.x entry. Storages without removeItem, such as a customStorage, get an empty value, which reads as
-  // missing. A failed removal is tried again after the next write lands.
-  private _removeLegacy(): void {
-    const name = this._legacyToRemove
-    if (name === undefined) {
-      return
+  // Storages without removeItem, such as a customStorage, get an empty value, which reads as missing. A failed
+  // removal is tried again on the next launch.
+  private _removeLegacy(name: string): void {
+    const failed = (err: unknown): void => {
+      console.warn('PostHog failed to remove the storage entry 4.x shared between tokens:', err)
     }
-    this._legacyToRemove = undefined
-    const retry = (err: unknown): void => {
-      console.warn('PostHog failed to remove the storage entry it moved from 4.x:', err)
-      this._legacyToRemove ??= name
-    }
-    const removed = (): void => {
-      if (this.memoryCache[LEGACY_PENDING_REMOVAL_KEY] !== undefined) {
-        this.removeItem(LEGACY_PENDING_REMOVAL_KEY)
+    try {
+      const result =
+        typeof this.storage.removeItem === 'function' ? this.storage.removeItem(name) : this.storage.setItem(name, '')
+      if (isPromise(result)) {
+        void result.then(undefined, failed)
       }
-    }
-    const remove = (): void => {
-      try {
-        const storage = this.storage
-        const result = typeof storage.removeItem === 'function' ? storage.removeItem(name) : storage.setItem(name, '')
-        if (isPromise(result)) {
-          void result.then(removed, retry)
-        } else {
-          removed()
-        }
-      } catch (err) {
-        retry(err)
-      }
-    }
-    // The entry is marked as taken first, so removing it can't race that write.
-    if (this._legacyClaim) {
-      void this._legacyClaim.then(remove)
-    } else {
-      remove()
+    } catch (err) {
+      failed(err)
     }
   }
 
@@ -353,8 +273,6 @@ export class PostHogRNStorage {
   }
 
   persist(): void {
-    // Only a write serialized after the 4.x content reached memoryCache holds it.
-    const copiesLegacy = this._legacyToRemove !== undefined
     const payload = {
       version: POSTHOG_STORAGE_VERSION,
       content: this.memoryCache,
@@ -381,12 +299,7 @@ export class PostHogRNStorage {
     // resolved boolean is the source of truth for waitForPersistSuccess().
     if (isPromise(result)) {
       const promise: Promise<boolean> = result
-        .then(() => {
-          if (copiesLegacy) {
-            this._removeLegacy()
-          }
-          return true
-        })
+        .then(() => true)
         .catch((err) => {
           console.warn('PostHog storage persist failed:', err)
           return false
@@ -395,8 +308,6 @@ export class PostHogRNStorage {
           this._pendingPromises.delete(promise)
         })
       this._pendingPromises.add(promise)
-    } else if (copiesLegacy) {
-      this._removeLegacy()
     }
   }
 
@@ -465,20 +376,6 @@ export class PostHogRNStorage {
         e
       )
     }
-    // The 4.x content is written under this storage's own name right away.
-    if (this._legacyTaken !== undefined) {
-      this.memoryCache[LEGACY_PENDING_REMOVAL_KEY] = this._legacyTaken
-      this._legacyToRemove = this._legacyTaken
-      this._legacyTaken = undefined
-      this.persist()
-    } else if (this._legacy && this.memoryCache[LEGACY_PENDING_REMOVAL_KEY] === this._legacy.name) {
-      // An earlier launch copied the 4.x entry into this one but didn't remove it.
-      if (!legacyEntryOwners.has(this._legacy.backend)) {
-        legacyEntryOwners.set(this._legacy.backend, this._legacy.projectToken)
-      }
-      this._legacyToRemove = this._legacy.name
-      this._removeLegacy()
-    }
   }
 }
 
@@ -502,31 +399,30 @@ export class PostHogRNSyncMemoryStorage extends PostHogRNStorage {
 // Factory functions that bind the storage instance to the project token's
 // SDK-internal file. The file names never leave this module — callers
 // (including tests) reach storages only through these helpers. With
-// `takeOverLegacy`, a token whose own file is missing takes over the file 4.x
-// shared between tokens, unless another token already did in this runtime.
+// `takeOverLegacy`, a token whose own file is missing takes over the events
+// file 4.x shared between tokens, unless another token already did, and the
+// 4.x logs file is removed.
 export function createEventsStorage(
   customStorage: PostHogCustomStorage,
   projectToken: string,
-  takeOverLegacy: boolean = true,
-  backend: object = SDK_STORAGE_BACKEND
+  takeOverLegacy: boolean = true
 ): PostHogRNStorage {
   return new PostHogRNStorage(
     customStorage,
     storageNameFor(EVENTS_STORAGE_PREFIX, projectToken),
-    takeOverLegacy ? { name: LEGACY_EVENTS_NAME, sibling: LEGACY_LOGS_NAME, projectToken, backend } : undefined
+    takeOverLegacy ? { name: LEGACY_EVENTS_NAME, projectToken } : undefined
   )
 }
 
 export function createLogsStorage(
   customStorage: PostHogCustomStorage,
   projectToken: string,
-  takeOverLegacy: boolean = true,
-  backend: object = SDK_STORAGE_BACKEND
+  takeOverLegacy: boolean = true
 ): PostHogRNStorage {
   return new PostHogRNStorage(
     customStorage,
     storageNameFor(LOGS_STORAGE_PREFIX, projectToken),
-    takeOverLegacy ? { name: LEGACY_LOGS_NAME, sibling: LEGACY_EVENTS_NAME, projectToken, backend } : undefined
+    takeOverLegacy ? { name: LEGACY_LOGS_NAME } : undefined
   )
 }
 
