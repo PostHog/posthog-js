@@ -1,5 +1,12 @@
 # @posthog/webpack-plugin
 
+## 1.9.1
+
+### Patch Changes
+
+- [#6019](https://github.com/PostHog/posthog-js/pull/6019) [`d4b44f3`](https://github.com/PostHog/posthog-js/commit/d4b44f3a768c4115db390450e527aa2a97d23960) Thanks [@marandaneto](https://github.com/marandaneto)! - Honour `sourcemaps.failOnError: false` on Turbopack builds: a failed release resolution or sourcemap upload logs the error and continues the build, after deleting the maps that were not uploaded.
+  (2026-12-02)
+
 ## 1.9.0
 
 ### Minor Changes

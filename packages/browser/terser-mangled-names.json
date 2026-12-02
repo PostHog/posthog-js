@@ -746,6 +746,7 @@
         "_readFlagsResponse",
         "_readLegacyFromRawStorage",
         "_readMetaCookie",
+        "_rearmStaleRefreshIfFresh",
         "_reattachIntervalId",
         "_reattachWidgetIfDetached",
         "_rebuildEventProperties",

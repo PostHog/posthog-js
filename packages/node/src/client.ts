@@ -964,6 +964,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         onLocalDrops: (errors, summary) => this._reportCaptureLoss(errors, summary),
         onError: (error) => this._events.emit('error', error),
         onFlush: (messages) => this._events.emit('flush', messages),
+        onAiContentRemoved: (event, bytesBeforeRemoval, bytesAfterRemoval, limit) =>
+          // console.warn, not this._logger: the logger only prints in debug mode. Names and sizes only, never content.
+          console.warn(
+            `[PostHog] Event ${event} has ${bytesBeforeRemoval} bytes of properties, over the ${limit} byte limit for AI events, so it is sent without its content (${bytesAfterRemoval} bytes)`
+          ),
         onBackgroundFlush: (flush) => this._onLaneBackgroundFlush(flush),
         logger: this._logger,
       })
@@ -988,6 +993,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       targetBatchBytes: CAPTURE_BATCH_TARGET_BYTES,
       maxEventBytes: isAi ? AI_MAX_PROPERTIES_BYTES : ANALYTICS_MAX_EVENT_BYTES,
       maxEventBytesOf: isAi ? 'properties' : 'event',
+      removeAiContentWhenTooLarge: isAi,
     }
   }
 
@@ -1175,7 +1181,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
-   * Send transactional email from PostHog templates or inline code, read send status, and update topic preferences.
+   * Send transactional email from PostHog templates, or transactional and marketing email from inline code, read send
+   * status, and update topic preferences.
    *
    * - **Credentials and scopes.** Needs `secretKey` (`phs_...`). `send` needs `transactional_email:write`, `get` needs `transactional_email:read` or `transactional_email:write`, `setPreferences` needs `messaging_preference:write`, and `hog_flow:write` keys cover all three. Set `enableLocalEvaluation: false` when the key is only for email.
    * - **Routing and retries.** Requests go to `appHost`, or the PostHog Cloud app host for `host`. Configure `emailRequestTimeoutMs` and `emailRequestMaxRetries` per client.
@@ -1886,8 +1893,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * Capture an AI event on the dedicated AI capture endpoint.
    *
    * Beta: the signature is stable; operational limits (per-event size cap,
-   * batching, endpoint) may change without notice. Delivery is async, and no
-   * redaction or truncation is applied to the payload.
+   * batching, endpoint) may change without notice. Delivery is async. The
+   * payload is sent as given, except that an event whose properties exceed the
+   * per-event size cap is sent without its content properties.
    *
    * {@label Capture}
    *
