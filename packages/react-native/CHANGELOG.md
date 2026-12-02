@@ -1,5 +1,35 @@
 # posthog-react-native
 
+## 4.90.1
+
+### Patch Changes
+
+- [#5962](https://github.com/PostHog/posthog-js/pull/5962) [`138b3b5`](https://github.com/PostHog/posthog-js/commit/138b3b5fcc2ed7281ee197c546f62ec73ba49af6) Thanks [@ioannisj](https://github.com/ioannisj)! - Document that, with `@posthog/react-native-plugin` 3.0, the project's mobile masking setting can turn `maskAllTextInputs` and `maskAllImages` on but never off
+  (2026-12-02)
+
+## 4.90.0
+
+### Minor Changes
+
+- [#5961](https://github.com/PostHog/posthog-js/pull/5961) [`c33987d`](https://github.com/PostHog/posthog-js/commit/c33987d9a3b93ebddf3e880ead90d8b1700c8c23) Thanks [@rafaeelaudibert](https://github.com/rafaeelaudibert)! - The iOS and Android Hermes source map uploads use hog, PostHog's new CLI, when it is installed, and keep using posthog-cli otherwise, with a warning that posthog-cli is deprecated. With hog, the build warns about each posthog-cli variable it still reads, and suggests the job's OIDC token when a CI that supports it uploads with a personal API key. Expo's config plugin now injects Android Gradle plugin 1.9.0, so native symbol uploads on Android use hog too.
+  (2026-12-02)
+
+## 4.89.0
+
+### Minor Changes
+
+- [#5194](https://github.com/PostHog/posthog-js/pull/5194) [`c4fb72a`](https://github.com/PostHog/posthog-js/commit/c4fb72ab3811a016ed8bf6e8cad25628cc881bfb) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Support session replay v2 trigger groups, whose minimum duration needs `@posthog/react-native-plugin` 3.0 or later, and wait for the remote config before starting replay on a cold first launch
+  (2026-12-01)
+
+- [#5194](https://github.com/PostHog/posthog-js/pull/5194) [`c4fb72a`](https://github.com/PostHog/posthog-js/commit/c4fb72ab3811a016ed8bf6e8cad25628cc881bfb) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Add `sessionReplayConfig.iOSCaptureMethod` (`'standard'` or experimental `'gpu'`) to choose how iOS captures replay screenshots, and deprecate `screenshotModeBackgroundCapture`, which `@posthog/react-native-plugin` 3.0 ignores
+  (2026-12-01)
+
+### Patch Changes
+
+- Updated dependencies [[`c4fb72a`](https://github.com/PostHog/posthog-js/commit/c4fb72ab3811a016ed8bf6e8cad25628cc881bfb), [`c4fb72a`](https://github.com/PostHog/posthog-js/commit/c4fb72ab3811a016ed8bf6e8cad25628cc881bfb)]:
+  - @posthog/react-native-plugin@3.0.0
+  - @posthog/core@1.69.8
+
 ## 4.88.4
 
 ### Patch Changes
