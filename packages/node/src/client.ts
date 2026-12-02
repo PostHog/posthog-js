@@ -1255,9 +1255,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * })
    * if (error) {
    *   console.error(error.code, error.message)
+   * } else {
+   *   const status = await client.emails.get(data.id) // later, for example from a job
    * }
-   *
-   * const status = await client.emails.get(data.id) // later, for example from a job
    *
    * // From a preference center: opt out of one topic, keep the rest
    * await client.emails.setPreferences({ to: 'user@example.com', topics: { newsletter: false } })

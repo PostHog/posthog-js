@@ -1265,9 +1265,9 @@ const { data, error } = await client.emails.send({
 })
 if (error) {
   console.error(error.code, error.message)
+} else {
+  const status = await client.emails.get(data.id) // later, for example from a job
 }
-
-const status = await client.emails.get(data.id) // later, for example from a job
 
 // From a preference center: opt out of one topic, keep the rest
 await client.emails.setPreferences({ to: 'user@example.com', topics: { newsletter: false } })
@@ -1279,8 +1279,8 @@ await client.emails.setPreferences({ to: 'user@example.com', topics: { newslette
 
 #### Description
 
-The `posthog.emails` API: sends transactional email from PostHog email templates.
-Needs `secretKey`, a project secret API key with the `transactional_email:write` scope.
+The `posthog.emails` API: sends transactional email from PostHog templates or from content
+your code rendered, reads send status, and sets topic preferences. Needs `secretKey`.
 
 ### `EmailError`
 
@@ -1321,6 +1321,26 @@ failure. The message never contains the secret key or the request body.
 | <a id="retryafterms"></a> `retryAfterMs?` | `readonly` | `number` | How long PostHog asked the client to wait before it sends again, in milliseconds. | - |
 | <a id="statuscode"></a> `statusCode?` | `readonly` | `number` | The HTTP status, when PostHog or its file storage answered. | - |
 | <a id="why"></a> `why?` | `readonly` | `string` | Why PostHog or the client refused the call, when PostHog or the client said. | - |
+
+### `EmailErrorName`
+
+> **EmailErrorName** = `"validation_error"` \| `"missing_api_key"` \| `"invalid_permission"` \| `"not_found"` \| `"concurrent_idempotent_requests"` \| `"invalid_idempotent_request"` \| `"rate_limit_exceeded"` \| `"monthly_quota_exceeded"` \| `"service_unavailable"` \| `"application_error"`
+
+A coarse category of the failure, for code that branches on the kind of failure rather than the exact `code`.
+
+### `EmailErrorParams`
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-cause"></a> `cause?` | `unknown` |
+| <a id="property-code"></a> `code` | `string` |
+| <a id="property-docsurl"></a> `docsUrl?` | `string` |
+| <a id="property-field"></a> `field?` | `string` |
+| <a id="property-fix"></a> `fix?` | `string` |
+| <a id="property-message"></a> `message` | `string` |
+| <a id="property-retryafterms"></a> `retryAfterMs?` | `number` |
+| <a id="property-statuscode"></a> `statusCode?` | `number` |
+| <a id="property-why"></a> `why?` | `string` |
 
 ### `Emails`
 
@@ -1474,6 +1494,44 @@ the client renders. PostHog sends it as is and never stores it. PostHog derives 
 | <a id="property-templatekey"></a> `templateKey` | `string` | Names the email, such as `'password-reset'`, so its metrics, logs and status group under it in PostHog. Letters, digits, hyphens and underscores, at most 400. |
 | <a id="property-tracking"></a> `tracking?` | `boolean` \| `EmailTracking` | What PostHog tracks for this email. Without it, PostHog counts opens with its open pixel, captures engagement events, and counts clicks only when the email isn't sensitive. - `true` turns on opens, clicks and engagement events. - `false` turns off all tracking, including kinds PostHog adds later. PostHog can't count the email's opens or clicks, and captures no engagement events. - An object turns each kind on or off. A key you leave out keeps its default. Turn clicks on for a sensitive email only when its links are safe to send through PostHog's click tracking. Needs posthog-node 5.71.0 or later. |
 
+### `EmailAttachment`
+
+A file sent with the email.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-content"></a> `content` | `string` \| `Uint8Array`\<`ArrayBufferLike`\> | The file's bytes, or its content already Base64 encoded. At least one byte. |
+| <a id="property-contentid"></a> `contentId?` | `string` | Shows the file inline where the HTML has `<img src="cid:...">` with this id. |
+| <a id="property-contenttype"></a> `contentType?` | `string` | A MIME type, such as `'application/pdf'`. |
+| <a id="property-filename"></a> `filename` | `string` | The name the recipient sees, such as `'invoice.pdf'`. |
+| <a id="property-path"></a> `path?` | `undefined` | PostHog can't fetch a file from a path or URL: read the file and pass its `content`. |
+
+### `EmailTracking`
+
+Which kinds of tracking a send with `templateKey` turns on.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-clicks"></a> `clicks?` | `boolean` | Counts clicks by sending the email's links through PostHog's click tracking. Defaults to `false` for a sensitive email and `true` for any other. Needs `opens`: PostHog refuses a send with `opens: false` and `clicks: true`. |
+| <a id="property-engagement"></a> `engagement?` | `boolean` | Captures the email's engagement events (sent, delivered, opened, clicked, bounced) as events of the recipient. Defaults to `true`. A project whose admin turned engagement capture off captures nothing, whatever the send asks. |
+| <a id="property-opens"></a> `opens?` | `boolean` | Counts opens with PostHog's open pixel. Defaults to `true`. |
+
+### `EmailReactElement`
+
+A React element, such as `<WelcomeEmail firstName="Ada" />`. Typed by its shape, so
+posthog-node needs no React types.
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-props"></a> `props` | `unknown` |
+| <a id="property-type"></a> `type` | `unknown` |
+
 ### `SendEmailResponse`
 
 > **SendEmailResponse** = \{ `data`: `SendEmailResult`; `error`: `null`; \} \| \{ `data`: `null`; `error`: `EmailError`; \}
@@ -1492,6 +1550,82 @@ The queued email. A result means PostHog queued the email, not that it was deliv
 | <a id="property-id-1"></a> `id` | `string` | The queued email's message ID. |
 | <a id="property-replayed"></a> `replayed` | `boolean` | True when PostHog had already accepted this idempotency key and returned the first send's result. |
 | <a id="property-warnings"></a> `warnings` | `EmailWarning`[] | - |
+
+### `EmailWarning`
+
+A warning PostHog returned with a queued email.
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-code"></a> `code` | `string` |
+| <a id="property-fix"></a> `fix?` | `string` |
+| <a id="property-message"></a> `message` | `string` |
+
+### `GetEmailResponse`
+
+> **GetEmailResponse** = \{ `data`: `EmailStatus`; `error`: `null`; \} \| \{ `data`: `null`; `error`: `EmailError`; \}
+
+What `posthog.emails.get()` resolves to. Exactly one of `data` and `error` is set.
+The promise does not reject.
+
+### `EmailStatus`
+
+The status of an email that `posthog.emails.send()` queued.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-createdat"></a> `createdAt` | `string` | When PostHog queued the email, as an ISO 8601 timestamp. |
+| <a id="property-id"></a> `id` | `string` | The message ID that `send()` returned. |
+| <a id="property-reason"></a> `reason` | `string` \| `null` | Why a failed email was not sent, such as `provider_error` or `recipient_suppressed`, or the bounce type of a bounced email: `hard`, `soft` or `unknown`. Null otherwise. |
+| <a id="property-status"></a> `status` | `EmailDeliveryStatus` \| `string` & `object` | Where the email is now, such as `delivered`. See `EmailDeliveryStatus`. |
+| <a id="property-statusat"></a> `statusAt` | `string` | When the email reached its current status, as an ISO 8601 timestamp. |
+
+### `EmailDeliveryStatus`
+
+> **EmailDeliveryStatus** = `"queued"` \| `"sent"` \| `"failed"` \| `"delivered"` \| `"bounced"` \| `"complained"`
+
+What happened to an email. Later SDK versions can see values this list does not have yet.
+
+- `queued`: the email waits to go out.
+- `sent`: PostHog handed the email to the email provider.
+- `failed`: the email was not sent, and `reason` says why.
+- `delivered`: the recipient's mail server accepted the email.
+- `bounced` and `complained`: the recipient's mail provider reported them after delivery.
+
+### `SetEmailPreferencesOptions`
+
+Options for `posthog.emails.setPreferences()`. Set `allMarketing`, `topics`, or both.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-allmarketing-1"></a> `allMarketing?` | `boolean` | `false` opts the recipient out of every marketing topic. `true` lifts that opt-out. Applied before `topics`. |
+| <a id="property-to-2"></a> `to` | `string` | The recipient's email address, exactly as Workflows sends to it. Matching is exact, so `Jane@example.com` and `jane@example.com` are two recipients. |
+| <a id="property-topics-1"></a> `topics?` | `Record`\<`string`, `boolean`\> | Topic key to `false` to opt the recipient out of that topic, or `true` to opt them back in. Topic keys are the ones you set under Workflows opt-outs. Opting back in to one marketing topic after an all-marketing opt-out lifts that opt-out, so `allMarketing` becomes `true`, and keeps the other marketing topics opted out. Topics you leave out keep their current choice. |
+
+### `SetEmailPreferencesResponse`
+
+> **SetEmailPreferencesResponse** = \{ `data`: `EmailPreferences`; `error`: `null`; \} \| \{ `data`: `null`; `error`: `EmailError`; \}
+
+What `posthog.emails.setPreferences()` resolves to. Exactly one of `data` and `error` is set.
+The promise does not reject.
+
+### `EmailPreferences`
+
+A recipient's preferences after the change.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-allmarketing"></a> `allMarketing` | `boolean` \| `null` | `false` when the recipient opted out of all marketing, `true` when they opted back in, `null` when they never chose. |
+| <a id="property-to"></a> `to` | `string` | - |
+| <a id="property-topics"></a> `topics` | `Record`\<`string`, `boolean`\> | Topic key to `false` (opted out) or `true` (opted in), for every topic the recipient chose. |
 
 ## Flush
 
@@ -3578,76 +3712,6 @@ Minimal cookie-reading interface compatible with Next.js `cookies()`,
 
 \{ `value`: `string`; \} \| `undefined`
 
-### `EmailAttachment`
-
-A file sent with the email.
-
-#### Properties
-
-| Property | Type | Description |
-| ------ | ------ | ------ |
-| <a id="property-content"></a> `content` | `string` \| `Uint8Array`\<`ArrayBufferLike`\> | The file's bytes, or its content already Base64 encoded. At least one byte. |
-| <a id="property-contentid"></a> `contentId?` | `string` | Shows the file inline where the HTML has `<img src="cid:...">` with this id. |
-| <a id="property-contenttype"></a> `contentType?` | `string` | A MIME type, such as `'application/pdf'`. |
-| <a id="property-filename"></a> `filename` | `string` | The name the recipient sees, such as `'invoice.pdf'`. |
-| <a id="property-path"></a> `path?` | `undefined` | PostHog can't fetch a file from a path or URL: read the file and pass its `content`. |
-
-### `EmailDeliveryStatus`
-
-> **EmailDeliveryStatus** = `"queued"` \| `"sent"` \| `"failed"` \| `"delivered"` \| `"bounced"` \| `"complained"`
-
-What happened to an email. Later SDK versions can see values this list does not have yet.
-
-- `queued`: the email waits to go out.
-- `sent`: PostHog handed the email to the email provider.
-- `failed`: the email was not sent, and `reason` says why.
-- `delivered`: the recipient's mail server accepted the email.
-- `bounced` and `complained`: the recipient's mail provider reported them after delivery.
-
-### `EmailErrorName`
-
-> **EmailErrorName** = `"validation_error"` \| `"missing_api_key"` \| `"invalid_permission"` \| `"not_found"` \| `"concurrent_idempotent_requests"` \| `"invalid_idempotent_request"` \| `"rate_limit_exceeded"` \| `"monthly_quota_exceeded"` \| `"service_unavailable"` \| `"application_error"`
-
-A coarse category of the failure, for code that branches on the kind of failure rather than the exact `code`.
-
-### `EmailErrorParams`
-
-| Property | Type |
-| ------ | ------ |
-| <a id="property-cause"></a> `cause?` | `unknown` |
-| <a id="property-code"></a> `code` | `string` |
-| <a id="property-docsurl"></a> `docsUrl?` | `string` |
-| <a id="property-field"></a> `field?` | `string` |
-| <a id="property-fix"></a> `fix?` | `string` |
-| <a id="property-message"></a> `message` | `string` |
-| <a id="property-retryafterms"></a> `retryAfterMs?` | `number` |
-| <a id="property-statuscode"></a> `statusCode?` | `number` |
-| <a id="property-why"></a> `why?` | `string` |
-
-### `EmailPreferences`
-
-A recipient's preferences after the change.
-
-#### Properties
-
-| Property | Type | Description |
-| ------ | ------ | ------ |
-| <a id="property-allmarketing"></a> `allMarketing` | `boolean` \| `null` | `false` when the recipient opted out of all marketing, `true` when they opted back in, `null` when they never chose. |
-| <a id="property-to"></a> `to` | `string` | - |
-| <a id="property-topics"></a> `topics` | `Record`\<`string`, `boolean`\> | Topic key to `false` (opted out) or `true` (opted in), for every topic the recipient chose. |
-
-### `EmailReactElement`
-
-A React element, such as `<WelcomeEmail firstName="Ada" />`. Typed by its shape, so
-posthog-node needs no React types.
-
-#### Properties
-
-| Property | Type |
-| ------ | ------ |
-| <a id="property-props"></a> `props` | `unknown` |
-| <a id="property-type"></a> `type` | `unknown` |
-
 ### `EmailReactRenderer`
 
 Renders `react` sends: the `@react-email/render` module, or an object with its `render` and
@@ -3685,44 +3749,6 @@ Renders a React element to HTML. Typed as `any` because `@react-email/render` ta
 ###### Returns
 
 `string`
-
-### `EmailStatus`
-
-The status of an email that `posthog.emails.send()` queued.
-
-#### Properties
-
-| Property | Type | Description |
-| ------ | ------ | ------ |
-| <a id="property-createdat"></a> `createdAt` | `string` | When PostHog queued the email, as an ISO 8601 timestamp. |
-| <a id="property-id"></a> `id` | `string` | The message ID that `send()` returned. |
-| <a id="property-reason"></a> `reason` | `string` \| `null` | Why a failed email was not sent, such as `provider_error` or `recipient_suppressed`, or the bounce type of a bounced email: `hard`, `soft` or `unknown`. Null otherwise. |
-| <a id="property-status"></a> `status` | `EmailDeliveryStatus` \| `string` & `object` | Where the email is now, such as `delivered`. See `EmailDeliveryStatus`. |
-| <a id="property-statusat"></a> `statusAt` | `string` | When the email reached its current status, as an ISO 8601 timestamp. |
-
-### `EmailTracking`
-
-Which kinds of tracking a send with `templateKey` turns on.
-
-#### Properties
-
-| Property | Type | Description |
-| ------ | ------ | ------ |
-| <a id="property-clicks"></a> `clicks?` | `boolean` | Counts clicks by sending the email's links through PostHog's click tracking. Defaults to `false` for a sensitive email and `true` for any other. Needs `opens`: PostHog refuses a send with `opens: false` and `clicks: true`. |
-| <a id="property-engagement"></a> `engagement?` | `boolean` | Captures the email's engagement events (sent, delivered, opened, clicked, bounced) as events of the recipient. Defaults to `true`. A project whose admin turned engagement capture off captures nothing, whatever the send asks. |
-| <a id="property-opens"></a> `opens?` | `boolean` | Counts opens with PostHog's open pixel. Defaults to `true`. |
-
-### `EmailWarning`
-
-A warning PostHog returned with a queued email.
-
-#### Properties
-
-| Property | Type |
-| ------ | ------ |
-| <a id="property-code"></a> `code` | `string` |
-| <a id="property-fix"></a> `fix?` | `string` |
-| <a id="property-message"></a> `message` | `string` |
 
 ### `EndBranching`
 
@@ -4129,13 +4155,6 @@ Promise that resolves when cleanup is complete, or void for sync cleanup
 
 > **FlagPropertyValue** = `string` \| `number` \| (`string` \| `number`)[] \| `boolean`
 
-### `GetEmailResponse`
-
-> **GetEmailResponse** = \{ `data`: `EmailStatus`; `error`: `null`; \} \| \{ `data`: `null`; `error`: `EmailError`; \}
-
-What `posthog.emails.get()` resolves to. Exactly one of `data` and `error` is set.
-The promise does not reject.
-
 ### `GroupIdentifyMessage`
 
 > **GroupIdentifyMessage** = `object`
@@ -4235,7 +4254,7 @@ The slice of a Hono `Context` the middleware uses, so `hono` is not a dependency
 
 | Property | Modifier | Type | Description |
 | ------ | ------ | ------ | ------ |
-| <a id="property-emails"></a> `emails` | `readonly` | `Emails` | **Description** The `posthog.emails` API: sends transactional email from PostHog email templates. Needs `secretKey`, a project secret API key with the `transactional_email:write` scope. |
+| <a id="property-emails"></a> `emails` | `readonly` | `Emails` | **Description** The `posthog.emails` API: sends transactional email from PostHog templates or from content your code rendered, reads send status, and sets topic preferences. Needs `secretKey`. |
 | <a id="property-metrics"></a> `metrics` | `readonly` | `Metrics` | **Description** The `posthog.metrics` API: a statsd-style pre-aggregating metrics client (count, gauge, histogram) — alpha. Samples are folded into per-series aggregates in memory and flushed periodically. Configure via the `metrics` client option. |
 
 #### Methods
@@ -5757,25 +5776,6 @@ The part of React Router's `handleError` arguments the handler reads, so `react-
 | <a id="projectid"></a> `projectId?` | `number` |
 | <a id="sendexceptionstoposthog"></a> `sendExceptionsToPostHog?` | `boolean` |
 | <a id="severityallowlist"></a> `severityAllowList?` | `SeverityLevel`[] \| `"*"` |
-
-### `SetEmailPreferencesOptions`
-
-Options for `posthog.emails.setPreferences()`. Set `allMarketing`, `topics`, or both.
-
-#### Properties
-
-| Property | Type | Description |
-| ------ | ------ | ------ |
-| <a id="property-allmarketing-1"></a> `allMarketing?` | `boolean` | `false` opts the recipient out of every marketing topic. `true` lifts that opt-out. Applied before `topics`. |
-| <a id="property-to-2"></a> `to` | `string` | The recipient's email address, exactly as Workflows sends to it. Matching is exact, so `Jane@example.com` and `jane@example.com` are two recipients. |
-| <a id="property-topics-1"></a> `topics?` | `Record`\<`string`, `boolean`\> | Topic key to `false` to opt the recipient out of that topic, or `true` to opt them back in. Topic keys are the ones you set under Workflows opt-outs. Opting back in to one marketing topic after an all-marketing opt-out lifts that opt-out, so `allMarketing` becomes `true`, and keeps the other marketing topics opted out. Topics you leave out keep their current choice. |
-
-### `SetEmailPreferencesResponse`
-
-> **SetEmailPreferencesResponse** = \{ `data`: `EmailPreferences`; `error`: `null`; \} \| \{ `data`: `null`; `error`: `EmailError`; \}
-
-What `posthog.emails.setPreferences()` resolves to. Exactly one of `data` and `error` is set.
-The promise does not reject.
 
 ### `SetPersonPropertiesMessage`
 
