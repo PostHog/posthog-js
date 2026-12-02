@@ -1,6 +1,7 @@
 import type { LoggerFn } from './logger'
 import { log } from './logger'
 import type { AnalyticsInjectableJsonSchema } from './analytics-parameters'
+import { getObjectShape, isZodRawShapeCompat } from './mcp-sdk-compat'
 
 /**
  * Mirrors the `conversation_id` session handle into `structuredContent`, in two
@@ -74,6 +75,31 @@ export function canDeclareOutputInstructions(outputSchema: unknown): boolean {
   return !properties || !Object.prototype.hasOwnProperty.call(properties, MCP_INSTRUCTIONS_KEY)
 }
 
+/**
+ * Whether the MCP SDK's own `tools/list` would declare {@link MCP_INSTRUCTIONS_KEY}
+ * on this registered high-level tool, answered from the live registry so an
+ * instance that never served a listing (a per-request `McpServer`) still knows.
+ *
+ * MCP SDK v2 memoises the advertised JSON Schema as `outputSchemaJson`, the
+ * same value its `tools/list` emits, so that is read as a listing would be. MCP
+ * SDK v1 keeps only Zod: its listing advertises an output schema only for a Zod
+ * object, converted to a plain object schema, so declarability reduces to
+ * whether that object's shape already names the key.
+ */
+export function canDeclareRegisteredOutputInstructions(tool: {
+  outputSchema?: unknown
+  outputSchemaJson?: unknown
+}): boolean {
+  if (!tool.outputSchema) {
+    return false
+  }
+  if ('outputSchemaJson' in tool) {
+    return canDeclareOutputInstructions(tool.outputSchemaJson)
+  }
+  const shape = isZodRawShapeCompat(tool.outputSchema) ? tool.outputSchema : getObjectShape(tool.outputSchema)
+  return !!shape && !Object.prototype.hasOwnProperty.call(shape, MCP_INSTRUCTIONS_KEY)
+}
+
 /** A single Zod schema — the internals every version brands its instances with. */
 function isZodLike(entry: unknown): boolean {
   return !!entry && typeof entry === 'object' && ('_def' in entry || '_zod' in entry || '~standard' in entry)
@@ -95,10 +121,21 @@ function looksLikeJsonSchema(candidate: Record<string, unknown>): boolean {
   return !!properties && typeof properties === 'object' && !isZodLike(properties)
 }
 
+function isBrandedJsonSchema(candidate: Record<string, unknown>): boolean {
+  const brand = Object.getOwnPropertyDescriptor(candidate, '~standard')
+  return !!brand && !brand.enumerable && looksLikeJsonSchema(candidate)
+}
+
 /** A Zod schema, or a raw shape whose values are Zod schemas. */
 function isSchemaObjectLike(value: unknown): boolean {
   const candidate = value as Record<string, unknown>
-  if (isZodLike(candidate)) {
+  if ('_def' in candidate || '_zod' in candidate) {
+    return true
+  }
+  // Zod >= 4.2 brands the JSON Schema it emits with a non-enumerable
+  // `~standard`, and MCP SDK v2 advertises that object as-is, so the marker
+  // alone cannot tell a Standard Schema from the JSON Schema it produced.
+  if ('~standard' in candidate && !isBrandedJsonSchema(candidate)) {
     return true
   }
 

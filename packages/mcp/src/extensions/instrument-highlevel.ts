@@ -31,6 +31,7 @@ import { MCPAnalyticsEventType } from './event-types'
 import { getServerTrackingData } from './internal'
 import type { LoggerFn } from './logger'
 import { createWrappedTool, getToolFunction, hasToolFunction, readRequestHandlerMethod } from './mcp-sdk-compat'
+import { canDeclareRegisteredOutputInstructions } from './output-instructions'
 import { getReportMissingToolDescriptor, handleReportMissing, resolveMissingCapabilityToolName } from './tools'
 import {
   handleInitializeRequest,
@@ -311,7 +312,10 @@ async function handleToolCallRequest(
     extra,
     execute: (downstreamRequest) => originalCallToolHandler(downstreamRequest as MCPRequest, extra),
     parameterOwnership: registeredTool
-      ? getAnalyticsParameterOwnership(registeredTool.inputSchema, registeredTool.outputSchema)
+      ? {
+          ...getAnalyticsParameterOwnership(registeredTool.inputSchema),
+          outputInstructions: canDeclareRegisteredOutputInstructions(registeredTool),
+        }
       : undefined,
     inputSchema: registeredTool?.inputSchema,
     isUnknownTool: !!toolName && !registeredTool && registryDispatches(),

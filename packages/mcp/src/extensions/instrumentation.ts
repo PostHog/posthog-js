@@ -462,15 +462,15 @@ function getActiveAnalyticsParameterOwnership(
   return {
     strip: enabledArgumentOwnership(enabled, ownership, false),
     read: enabledArgumentOwnership(enabled, ownership, true),
-    // Deliberately read off `listed`, never the override: only the advertised
-    // JSON Schema can say whether `tools/list` declared `_mcp_instructions` (an
-    // override is built from the live registry, which holds Zod on the
-    // high-level path). An instance that never served a listing has no answer
-    // and fails closed — writing an undeclared key fails the customer's entire
-    // tool result under `additionalProperties: false`. See ADR-0004 for the
-    // per-request-instance gap this leaves and the planned fix.
+    // A listing served on this instance wins; otherwise only an override that
+    // reads the registry the way the MCP SDK advertises it (the high-level path)
+    // may answer. With neither, fail closed — writing an undeclared key fails the
+    // customer's entire tool result under `additionalProperties: false` (ADR-0004).
     // A handle-free client's listing never declared `_mcp_instructions`.
-    outputInstructions: enabled.conversationId && !client.row?.handleFree && listed?.outputInstructions === true,
+    outputInstructions:
+      enabled.conversationId &&
+      !client.row?.handleFree &&
+      (listed ? listed.outputInstructions : override?.outputInstructions) === true,
   }
 }
 

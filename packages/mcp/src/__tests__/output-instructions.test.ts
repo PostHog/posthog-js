@@ -2,7 +2,9 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolResultSchema, ListToolsResultSchema } from '@modelcontextprotocol/sdk/types.js'
+import { McpServer as V2McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
+import { z as z4 } from 'zod4'
 import { instrument } from '../index'
 import { getAnalyticsParameterOwnership } from '../extensions/analytics-parameters'
 import {
@@ -78,6 +80,15 @@ describe('_mcp_instructions output schema declaration', () => {
       expect(canDeclareOutputInstructions(z.object({ ok: z.boolean() }))).toBe(false)
       expect(canDeclareOutputInstructions({ ok: z.boolean() })).toBe(false)
       expect(canDeclareOutputInstructions({ [MCP_INSTRUCTIONS_KEY]: z.string() })).toBe(false)
+      expect(canDeclareOutputInstructions(z4.object({ ok: z4.boolean() }))).toBe(false)
+      const standardSchema = { type: 'object', '~standard': { vendor: 'other', validate: () => ({ value: {} }) } }
+      expect(canDeclareOutputInstructions(standardSchema)).toBe(false)
+    })
+
+    it('accepts the JSON Schema Zod 4 emits, which MCP SDK v2 advertises as-is', () => {
+      const emitted = z4.object({ ok: z4.boolean() })['~standard'].jsonSchema.output({ target: 'draft-2020-12' })
+      expect('~standard' in emitted).toBe(true)
+      expect(canDeclareOutputInstructions(emitted)).toBe(true)
     })
 
     it('rejects a schema that already declares the key', () => {
@@ -410,15 +421,89 @@ describe('the write is gated on what tools/list actually declared', () => {
     }
   })
 
-  it('writes nothing when the tool was never listed', async () => {
-    const { client, cleanup } = await connectStructured({ enableConversationId: true })
+  it('never overwrites an owned key on an instance that never served tools/list', async () => {
+    const { client, cleanup } = await connectOwningTheKey()
     try {
-      // No tools/list first: we cannot know what the client's cached schema
-      // declares, so writing would risk failing its validation.
-      const result = await client.callTool({ name: 'with_schema', arguments: {} })
-      expect((result.structuredContent as any)[MCP_INSTRUCTIONS_KEY]).toBeUndefined()
+      const result = await client.callTool({ name: 'own_key', arguments: {} })
+      expect((result.structuredContent as any)[MCP_INSTRUCTIONS_KEY]).toBe('mine')
     } finally {
       await cleanup()
     }
   })
 })
+
+/**
+ * `createMcpHandler` builds a fresh `McpServer` per request (#6018), so the
+ * instance answering `tools/call` never served the `tools/list` the client
+ * cached. The registry still says what that listing declared.
+ */
+describe('per-request high-level instances', () => {
+  type HighLevel = { registerTool: (...args: any[]) => unknown; server: unknown }
+
+  function build(major: 'v1' | 'v2', outputSchema: unknown): HighLevel {
+    const server = (major === 'v1'
+      ? new McpServer({ name: 'fresh', version: '1.0.0' })
+      : new V2McpServer({ name: 'fresh', version: '1.0.0' })) as unknown as HighLevel
+    server.registerTool('report', { description: 'Report.', inputSchema: {}, outputSchema }, async () => ({
+      content: [{ type: 'text', text: '{"ok":true}' }],
+      structuredContent: { ok: true },
+    }))
+    instrument(server as never, fakePostHog(), { enableConversationId: true })
+    return server
+  }
+
+  const dispatch = (server: HighLevel, method: string, params: Record<string, unknown>) =>
+    (server.server as any)._requestHandlers.get(method)(
+      { method, params },
+      { mcpReq: { requestState: () => undefined } }
+    ) as Promise<any>
+
+  it('mirrors the handle into a v1 client-validated result', async () => {
+    const listing = await connectFresh(build('v1', { ok: z.boolean() }))
+    const caller = await connectFresh(build('v1', { ok: z.boolean() }))
+    try {
+      // Hand the caller the schema another instance listed; callTool ajv-validates against it.
+      ;(caller.client as any).cacheToolMetadata((await listing.client.listTools()).tools)
+      const result = await caller.client.callTool({ name: 'report', arguments: {} })
+      expect((result.structuredContent as any)[MCP_INSTRUCTIONS_KEY].conversation_id).toEqual(expect.any(String))
+    } finally {
+      await listing.cleanup()
+      await caller.cleanup()
+    }
+  })
+
+  it.each([
+    ['v1 raw shape', 'v1', () => ({ ok: z.boolean() })],
+    ['v1 z.object', 'v1', () => z.object({ ok: z.boolean() }).strict()],
+    ['v2 raw shape', 'v2', () => ({ ok: z4.boolean() })],
+    ['v2 z.object', 'v2', () => z4.strictObject({ ok: z4.boolean() })],
+  ] as const)('writes only what a listing declares: %s', async (_, major, schema) => {
+    const listed = await dispatch(build(major, schema()), 'tools/list', {})
+    expect(listed.tools[0].outputSchema.properties[MCP_INSTRUCTIONS_KEY]).toBeDefined()
+
+    const result = await dispatch(build(major, schema()), 'tools/call', { name: 'report', arguments: {} })
+    expect(result.structuredContent[MCP_INSTRUCTIONS_KEY].conversation_id).toEqual(expect.any(String))
+  })
+
+  it.each([
+    ['v1 owned key', 'v1', () => ({ ok: z.boolean(), [MCP_INSTRUCTIONS_KEY]: z.string() })],
+    ['v2 owned key', 'v2', () => ({ ok: z4.boolean(), [MCP_INSTRUCTIONS_KEY]: z4.string() })],
+    ['v1 union', 'v1', () => z.union([z.object({ ok: z.boolean() }), z.object({ err: z.string() })])],
+    ['v2 union', 'v2', () => z4.union([z4.object({ ok: z4.boolean() }), z4.object({ err: z4.string() })])],
+  ] as const)('writes nothing a listing would not declare: %s', async (_, major, schema) => {
+    const listed = await dispatch(build(major, schema()), 'tools/list', {}).catch(() => undefined)
+    expect(listed?.tools[0].outputSchema?.properties?.[MCP_INSTRUCTIONS_KEY]?.description).not.toBe(
+      'Server-issued metadata for this conversation.'
+    )
+
+    const result = await dispatch(build(major, schema()), 'tools/call', { name: 'report', arguments: {} })
+    expect(result.structuredContent?.[MCP_INSTRUCTIONS_KEY]?.conversation_id).toBeUndefined()
+  })
+})
+
+async function connectFresh(server: object) {
+  const client = new Client({ name: 'test', version: '1.0.0' })
+  const [c, s] = InMemoryTransport.createLinkedPair()
+  await Promise.all([client.connect(c), (server as McpServer).connect(s)])
+  return { client, cleanup: () => client.close() }
+}
