@@ -122,6 +122,7 @@ export type { LogSdkContext } from '@posthog/core'
 export { Compression }
 export type {
     RemoteConfig,
+    HeatmapsRemoteConfig,
     FlagVariant,
     SessionRecordingRemoteConfig,
     SessionRecordingUrlTrigger,
