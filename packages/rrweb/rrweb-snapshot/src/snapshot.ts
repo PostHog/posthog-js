@@ -407,11 +407,15 @@ export function needMaskingText(
       // as masking is applied to child text nodes only
       return false;
     }
-  } else if (dom.parentElement(node) === null) {
-    // should warn? maybe a text node isn't attached to a parent node yet?
-    return false;
   } else {
-    el = dom.parentElement(node)!;
+    const parent = dom.parentNode(node);
+    // text directly under a shadow root takes its masking from the shadow host
+    const owner =
+      dom.parentElement(node) ??
+      (parent && isShadowRoot(parent) ? dom.host(parent) : null);
+    // should warn? maybe a text node isn't attached to a parent node yet?
+    if (!owner) return false;
+    el = owner;
   }
   try {
     if (!checkAncestors) {

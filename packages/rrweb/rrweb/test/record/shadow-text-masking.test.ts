@@ -41,4 +41,24 @@ describe('text masking in a shadow host added after recording starts', () => {
     expect(recorded).not.toContain('secret');
     expect(recorded).toContain('******');
   });
+
+  it('masks an update to text directly under the shadow root of a masked host', async () => {
+    const host = document.createElement('div');
+    host.className = 'ph-mask';
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.appendChild(document.createTextNode('initial'));
+    document.body.appendChild(host);
+
+    const events: eventWithTime[] = [];
+    stop = record({
+      emit: (event) => events.push(event),
+      maskTextClass: 'ph-mask',
+    });
+    await settle();
+
+    (shadow.firstChild as Text).data = 'secret';
+    await settle();
+
+    expect(JSON.stringify(events)).not.toContain('secret');
+  });
 });
