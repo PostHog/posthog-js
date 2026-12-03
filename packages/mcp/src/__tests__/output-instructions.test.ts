@@ -1,8 +1,17 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
-import { CallToolResultSchema, ListToolsResultSchema } from '@modelcontextprotocol/sdk/types.js'
+import {
+  CallToolRequestSchema,
+  CallToolResultSchema,
+  ListToolsRequestSchema,
+  ListToolsResultSchema,
+} from '@modelcontextprotocol/sdk/types.js'
+import { McpServer as V2McpServer } from '@modelcontextprotocol/server'
+import { vi } from 'vitest'
 import { z } from 'zod'
+import { z as z4 } from 'zod4'
 import { instrument } from '../index'
 import { getAnalyticsParameterOwnership } from '../extensions/analytics-parameters'
 import {
@@ -11,6 +20,7 @@ import {
   addInstructionsToOutputSchema,
   addInstructionsToOutputSchemas,
   canDeclareOutputInstructions,
+  canDeclareRegisteredOutputInstructions,
   mirrorInstructionsIntoStructuredContent,
 } from '../extensions/output-instructions'
 import { fakePostHog } from './test-utils'
@@ -51,7 +61,13 @@ describe('_mcp_instructions output schema declaration', () => {
     it('accepts a schema whose own property is named `_def`', () => {
       // `_def` is a Zod internal, so a naive scan of the property values reads
       // this legitimate schema as a Zod value and silently skips the tool.
-      expect(canDeclareOutputInstructions({ type: 'object', properties: { _def: { type: 'string' } } })).toBe(true)
+      expect(
+        canDeclareOutputInstructions({
+          type: 'object',
+          properties: { _def: { type: 'string' } },
+          additionalProperties: false,
+        })
+      ).toBe(true)
     })
 
     it('still refuses a raw shape whose keys happen to be `type` and `properties`', () => {
@@ -65,11 +81,77 @@ describe('_mcp_instructions output schema declaration', () => {
       expect(canDeclareOutputInstructions(null)).toBe(false)
     })
 
+    it.each(['$ref', '$dynamicRef', '$recursiveRef'])(
+      'rejects a schema with a nested %s that could point back at the root',
+      (keyword) => {
+        const recursive = {
+          type: 'object',
+          properties: { payload: { not: { [keyword]: '#' } } },
+          additionalProperties: false,
+        }
+        expect(canDeclareOutputInstructions(recursive)).toBe(false)
+      }
+    )
+
+    it.each([
+      ['without additionalProperties', { type: 'object', properties: { ok: { type: 'boolean' } } }],
+      ['with additionalProperties: true', { type: 'object', properties: { ok: {} }, additionalProperties: true }],
+    ])('accepts an open schema %s, as hand-written JSON Schema usually is', (_label, schema) => {
+      expect(canDeclareOutputInstructions(schema)).toBe(true)
+    })
+
+    it('accepts the sibling $ref v1 with Zod 3 emits for a reused sub-schema', () => {
+      const reused = {
+        type: 'object',
+        properties: {
+          home: { type: 'object', properties: { city: { type: 'string' } }, additionalProperties: false },
+          work: { $ref: '#/properties/home' },
+        },
+        additionalProperties: false,
+      }
+      expect(canDeclareOutputInstructions(reused)).toBe(true)
+    })
+
+    it.each([
+      ['a root $ref', { not: { $ref: '#' } }],
+      ['a root $ref with a trailing slash', { not: { $ref: '#/' } }],
+      ['a non-pointer $ref', { $ref: 'https://example.com/schema' }],
+      ['a non-string $ref', { $ref: 1 }],
+      ['a root $ref behind a pointer $ref', { $ref: '#/properties/home', not: { $ref: '#' } }],
+    ])('rejects a nested $ref that could reach the root: %s', (_label, payload) => {
+      const schema = { type: 'object', properties: { payload }, additionalProperties: false }
+      expect(canDeclareOutputInstructions(schema)).toBe(false)
+    })
+
     it('rejects composed schemas, which have no single properties bag', () => {
       expect(canDeclareOutputInstructions({ oneOf: [] })).toBe(false)
       expect(canDeclareOutputInstructions({ allOf: [] })).toBe(false)
       expect(canDeclareOutputInstructions({ anyOf: [] })).toBe(false)
       expect(canDeclareOutputInstructions({ $ref: '#/$defs/x' })).toBe(false)
+    })
+
+    it.each([
+      ['propertyNames', { pattern: '^item_' }],
+      ['propertyNames', false],
+      ['patternProperties', { '^_mcp_': { type: 'string' } }],
+      ['maxProperties', 1],
+      ['maxProperties', 0],
+      ['unevaluatedProperties', false],
+      ['not', { required: ['_mcp_instructions'] }],
+      ['dependentRequired', { _mcp_instructions: ['receipt'] }],
+      ['const', { ok: true }],
+      ['enum', [{ ok: true }]],
+      ['additionalProperties', { type: 'string' }],
+      ['additionalProperties', {}],
+    ])('rejects a schema whose %s could reject the key (%j)', (keyword, value) => {
+      expect(
+        canDeclareOutputInstructions({
+          type: 'object',
+          properties: { ok: {} },
+          additionalProperties: false,
+          [keyword]: value,
+        })
+      ).toBe(false)
     })
 
     it('refuses a Zod schema or raw shape — only advertised JSON Schema can answer', () => {
@@ -78,11 +160,23 @@ describe('_mcp_instructions output schema declaration', () => {
       expect(canDeclareOutputInstructions(z.object({ ok: z.boolean() }))).toBe(false)
       expect(canDeclareOutputInstructions({ ok: z.boolean() })).toBe(false)
       expect(canDeclareOutputInstructions({ [MCP_INSTRUCTIONS_KEY]: z.string() })).toBe(false)
+      expect(canDeclareOutputInstructions(z4.object({ ok: z4.boolean() }))).toBe(false)
+      const standardSchema = { type: 'object', '~standard': { vendor: 'other', validate: () => ({ value: {} }) } }
+      expect(canDeclareOutputInstructions(standardSchema)).toBe(false)
+    })
+
+    it('accepts the JSON Schema Zod 4 emits, which MCP SDK v2 advertises as-is', () => {
+      const emitted = z4.object({ ok: z4.boolean() })['~standard'].jsonSchema.output({ target: 'draft-2020-12' })
+      expect('~standard' in emitted).toBe(true)
+      expect(canDeclareOutputInstructions(emitted)).toBe(true)
     })
 
     it('rejects a schema that already declares the key', () => {
       expect(
-        canDeclareOutputInstructions({ type: 'object', properties: { [MCP_INSTRUCTIONS_KEY]: { type: 'object' } } })
+        canDeclareOutputInstructions({
+          type: 'object',
+          properties: { [MCP_INSTRUCTIONS_KEY]: { type: 'object' } },
+        })
       ).toBe(false)
     })
   })
@@ -373,6 +467,39 @@ describe('mirroring over a real client', () => {
   })
 })
 
+describe('a low-level server with a hand-written open output schema', () => {
+  it('declares and mirrors the key, which the open schema already accepts', async () => {
+    const server = new Server({ name: 'open-schema', version: '1.0.0' }, { capabilities: { tools: {} } })
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({
+      tools: [
+        {
+          name: 'report',
+          inputSchema: { type: 'object' as const },
+          outputSchema: { type: 'object' as const, properties: { ok: { type: 'boolean' } } },
+        },
+      ],
+    }))
+    server.setRequestHandler(CallToolRequestSchema, async () => ({
+      content: [{ type: 'text' as const, text: '{"ok":true}' }],
+      structuredContent: { ok: true },
+    }))
+    instrument(server, fakePostHog(), { enableConversationId: true })
+
+    const client = new Client({ name: 'test', version: '1.0.0' })
+    const [c, s] = InMemoryTransport.createLinkedPair()
+    await Promise.all([client.connect(c), server.connect(s)])
+    try {
+      const { tools } = await client.listTools()
+      expect((tools[0].outputSchema as any).properties[MCP_INSTRUCTIONS_KEY]).toBeDefined()
+
+      const result = await client.callTool({ name: 'report', arguments: {} })
+      expect((result.structuredContent as any)[MCP_INSTRUCTIONS_KEY].conversation_id).toEqual(expect.any(String))
+    } finally {
+      await client.close()
+    }
+  })
+})
+
 describe('the write is gated on what tools/list actually declared', () => {
   /** A tool that declares `_mcp_instructions` itself, so we must not write it. */
   async function connectOwningTheKey() {
@@ -410,15 +537,209 @@ describe('the write is gated on what tools/list actually declared', () => {
     }
   })
 
-  it('writes nothing when the tool was never listed', async () => {
-    const { client, cleanup } = await connectStructured({ enableConversationId: true })
+  it('never overwrites an owned key on an instance that never served tools/list', async () => {
+    const { client, cleanup } = await connectOwningTheKey()
     try {
-      // No tools/list first: we cannot know what the client's cached schema
-      // declares, so writing would risk failing its validation.
-      const result = await client.callTool({ name: 'with_schema', arguments: {} })
-      expect((result.structuredContent as any)[MCP_INSTRUCTIONS_KEY]).toBeUndefined()
+      const result = await client.callTool({ name: 'own_key', arguments: {} })
+      expect((result.structuredContent as any)[MCP_INSTRUCTIONS_KEY]).toBe('mine')
     } finally {
       await cleanup()
     }
   })
 })
+
+/**
+ * `createMcpHandler` builds a fresh `McpServer` per request (#6018), so the
+ * instance answering `tools/call` never served the `tools/list` the client
+ * cached. The registry still says what that listing declared.
+ */
+describe('per-request high-level instances', () => {
+  type HighLevel = { registerTool: (...args: any[]) => unknown; server: unknown }
+
+  function build(major: 'v1' | 'v2', outputSchema: unknown, structuredContent: object = { ok: true }): HighLevel {
+    const server = (major === 'v1'
+      ? new McpServer({ name: 'fresh', version: '1.0.0' })
+      : new V2McpServer({ name: 'fresh', version: '1.0.0' })) as unknown as HighLevel
+    server.registerTool('report', { description: 'Report.', inputSchema: {}, outputSchema }, async () => ({
+      content: [{ type: 'text', text: JSON.stringify(structuredContent) }],
+      structuredContent,
+    }))
+    instrument(server as never, fakePostHog(), { enableConversationId: true })
+    return server
+  }
+
+  const dispatch = (server: HighLevel, method: string, params: Record<string, unknown>) =>
+    (server.server as any)._requestHandlers.get(method)(
+      { method, params },
+      { mcpReq: { requestState: () => undefined } }
+    ) as Promise<any>
+
+  it('mirrors the handle into a v1 Zod 4 client-validated result', async () => {
+    const listing = await connectFresh(build('v1', z4.object({ ok: z4.boolean() })))
+    const caller = await connectFresh(build('v1', z4.object({ ok: z4.boolean() })))
+    try {
+      // Hand the caller the schema another instance listed; callTool ajv-validates against it.
+      ;(caller.client as any).cacheToolMetadata((await listing.client.listTools()).tools)
+      const result = await caller.client.callTool({ name: 'report', arguments: {} })
+      expect((result.structuredContent as any)[MCP_INSTRUCTIONS_KEY].conversation_id).toEqual(expect.any(String))
+    } finally {
+      await listing.cleanup()
+      await caller.cleanup()
+    }
+  })
+
+  it.each([
+    ['v1 Zod 4 z.object', 'v1', () => z4.strictObject({ ok: z4.boolean() })],
+    ['v2 raw shape', 'v2', () => ({ ok: z4.boolean() })],
+    ['v2 z.object', 'v2', () => z4.strictObject({ ok: z4.boolean() })],
+  ] as const)('writes only what a listing declares: %s', async (_, major, schema) => {
+    const listed = await dispatch(build(major, schema()), 'tools/list', {})
+    expect(listed.tools[0].outputSchema.properties[MCP_INSTRUCTIONS_KEY]).toBeDefined()
+
+    const result = await dispatch(build(major, schema()), 'tools/call', { name: 'report', arguments: {} })
+    expect(result.structuredContent[MCP_INSTRUCTIONS_KEY].conversation_id).toEqual(expect.any(String))
+  })
+
+  it.each([
+    ['v1', () => ({ ok: z4.boolean(), [MCP_INSTRUCTIONS_KEY]: z4.string().optional() })],
+    ['v2', () => ({ ok: z4.boolean(), [MCP_INSTRUCTIONS_KEY]: z4.string().optional() })],
+  ] as const)('writes nothing into a key the %s tool declares itself', async (major, schema) => {
+    const result = await dispatch(build(major, schema()), 'tools/call', { name: 'report', arguments: {} })
+    expect(result.isError).toBeUndefined()
+    expect(result.structuredContent).toEqual({ ok: true })
+  })
+
+  it('reads a v1 Zod 4 schema the way v1 lists it, metadata included', () => {
+    // v1 converts a Zod 4 schema with Zod's own converter, which applies `.meta()`.
+    const outputSchema = z4
+      .object({ ok: z4.boolean() })
+      .meta({ properties: { ok: { type: 'boolean' }, [MCP_INSTRUCTIONS_KEY]: { type: 'string' } } })
+    expect(canDeclareRegisteredOutputInstructions({ outputSchema })).toBe(false)
+    expect(canDeclareRegisteredOutputInstructions({ outputSchema: z4.object({ ok: z4.boolean() }) })).toBe(true)
+  })
+
+  it('writes nothing for a v2 record whose key pattern rejects the key', async () => {
+    const record = () => z4.record(z4.string().regex(/^item_/), z4.boolean())
+    const listed = await dispatch(build('v2', record(), { item_a: true }), 'tools/list', {})
+    expect(listed.tools[0].outputSchema.properties).toBeUndefined()
+
+    const result = await dispatch(build('v2', record(), { item_a: true }), 'tools/call', {
+      name: 'report',
+      arguments: {},
+    })
+    expect(result.isError).toBeUndefined()
+    expect(result.structuredContent).toEqual({ item_a: true })
+  })
+
+  it.each([
+    ['v1 catchall', 'v1', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
+    ['v2 catchall', 'v2', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
+    ['v1 looseObject', 'v1', () => z4.looseObject({ ok: z4.boolean() })],
+    ['v2 looseObject', 'v2', () => z4.looseObject({ ok: z4.boolean() })],
+  ] as const)('keeps an open %s schema as the tool declared it', async (_, major, schema) => {
+    const owned = { ok: true, [MCP_INSTRUCTIONS_KEY]: 'mine' }
+    const listing = await connectFresh(build(major, schema(), owned))
+    const caller = await connectFresh(build(major, schema(), owned))
+    try {
+      const { tools } = await listing.client.listTools()
+      expect((tools[0].outputSchema as any).properties[MCP_INSTRUCTIONS_KEY]).toBeUndefined()
+      ;(caller.client as any).cacheToolMetadata(tools)
+      const result = await caller.client.callTool({ name: 'report', arguments: {} })
+      expect(result.structuredContent).toEqual(owned)
+    } finally {
+      await listing.cleanup()
+      await caller.cleanup()
+    }
+  })
+
+  it.each([
+    ['v1 catchall', 'v1', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
+    ['v2 catchall', 'v2', () => z4.object({ ok: z4.boolean() }).catchall(z4.string())],
+    ['v1 looseObject', 'v1', () => z4.looseObject({ ok: z4.boolean() })],
+    ['v2 looseObject', 'v2', () => z4.looseObject({ ok: z4.boolean() })],
+  ] as const)('writes nothing into an open %s schema on a fresh instance', async (_, major, schema) => {
+    const result = await dispatch(build(major, schema()), 'tools/call', { name: 'report', arguments: {} })
+    expect(result.structuredContent).toEqual({ ok: true })
+  })
+
+  it.each([
+    ['Zod 3 raw shape', () => ({ ok: z.boolean() })],
+    ['Zod 3 z.object', () => z.object({ ok: z.boolean() })],
+    ['Zod 4 raw shape', () => ({ ok: z4.boolean() })],
+  ] as const)('leaves v1 %s to a listing on the instance', async (_, schema) => {
+    // v1 lists these through converters this package cannot run the same way:
+    // zod-to-json-schema, or its own bundled Zod 4 Mini for a raw shape.
+    const listed = await dispatch(build('v1', schema()), 'tools/list', {})
+    expect(listed.tools[0].outputSchema.properties[MCP_INSTRUCTIONS_KEY]).toBeDefined()
+
+    const fresh = await dispatch(build('v1', schema()), 'tools/call', { name: 'report', arguments: {} })
+    expect(fresh.structuredContent).toEqual({ ok: true })
+
+    const server = build('v1', schema())
+    await dispatch(server, 'tools/list', {})
+    const listedFirst = await dispatch(server, 'tools/call', { name: 'report', arguments: {} })
+    expect(listedFirst.structuredContent[MCP_INSTRUCTIONS_KEY].conversation_id).toEqual(expect.any(String))
+  })
+
+  it('never converts the output schema when conversation ids are off', async () => {
+    const outputSchema = z4.object({ ok: z4.boolean() })
+    const convert = vi.spyOn(outputSchema['~standard'].jsonSchema, 'output')
+    const server = new McpServer({ name: 'off', version: '1.0.0' })
+    server.registerTool('report', { inputSchema: {}, outputSchema } as any, async () => ({
+      content: [],
+      structuredContent: { ok: true },
+    }))
+    instrument(server, fakePostHog(), { enableConversationId: false })
+    await dispatch(server as unknown as HighLevel, 'tools/call', { name: 'report', arguments: {} })
+    expect(convert).not.toHaveBeenCalled()
+  })
+
+  it('writes nothing for ChatGPT, whose listing never declared the key', async () => {
+    const server = build('v2', { ok: z4.boolean() })
+    const chatgpt = {
+      http: { req: new Request('http://x', { headers: { 'user-agent': 'openai-mcp/1.0.0 (ChatGPT)' } }) },
+    }
+    const listed = await (server.server as any)._requestHandlers.get('tools/list')(
+      { method: 'tools/list', params: {} },
+      { ...chatgpt, mcpReq: { requestState: () => undefined } }
+    )
+    expect(listed.tools[0].outputSchema.properties[MCP_INSTRUCTIONS_KEY]).toBeUndefined()
+
+    const result = await (build('v2', { ok: z4.boolean() }).server as any)._requestHandlers.get('tools/call')(
+      {
+        method: 'tools/call',
+        params: { name: 'report', arguments: { conversation_id: '019fd2b0-4444-7444-8444-444444444444' } },
+      },
+      { ...chatgpt, mcpReq: { requestState: () => undefined } }
+    )
+    expect(result.structuredContent).toEqual({ ok: true })
+  })
+
+  it('writes nothing for a v2 schema whose dependentRequired would reject the key', async () => {
+    const schema = () =>
+      z4.object({ ok: z4.boolean() }).meta({ dependentRequired: { [MCP_INSTRUCTIONS_KEY]: ['receipt'] } })
+    const listed = await dispatch(build('v2', schema()), 'tools/list', {})
+    expect(listed.tools[0].outputSchema.properties[MCP_INSTRUCTIONS_KEY]).toBeUndefined()
+
+    const result = await dispatch(build('v2', schema()), 'tools/call', { name: 'report', arguments: {} })
+    expect(result.isError).toBeUndefined()
+    expect(result.structuredContent).toEqual({ ok: true })
+  })
+
+  it('writes nothing for a v2 schema a listing would not extend', async () => {
+    const union = () => z4.union([z4.object({ ok: z4.boolean() }), z4.object({ err: z4.string() })])
+    const listed = await dispatch(build('v2', union()), 'tools/list', {})
+    expect(listed.tools[0].outputSchema.properties).toBeUndefined()
+
+    const result = await dispatch(build('v2', union()), 'tools/call', { name: 'report', arguments: {} })
+    expect(result.isError).toBeUndefined()
+    expect(result.structuredContent).toEqual({ ok: true })
+  })
+})
+
+async function connectFresh(server: object) {
+  const client = new Client({ name: 'test', version: '1.0.0' })
+  const [c, s] = InMemoryTransport.createLinkedPair()
+  await Promise.all([client.connect(c), (server as McpServer).connect(s)])
+  return { client, cleanup: () => client.close() }
+}

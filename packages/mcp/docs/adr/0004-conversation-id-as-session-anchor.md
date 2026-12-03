@@ -29,6 +29,7 @@ Companion decision (same revision): client name/version and protocol version now
 - `enableConversationId` stays opt-in; without a handle, behavior is exactly ADR-0003's.
 - `$mcp_initialize` / `$mcp_tools_list` still get the transport-derived id — the handle only rides `tools/call` arguments. `$mcp_initialize` is no longer a universal session anchor; anchor analysis on the first `$mcp_tool_call`.
 - Tool-argument "ownership" (which advertised schemas declared `_mcp_instructions`) is cached per instance from `tools/list`. A per-request instance that never served a listing fails closed and skips the `structuredContent` mirror — guessing would fail the customer's entire tool result under `additionalProperties: false`. Open follow-up: a process-scoped ownership cache.
+  **Update (#6018):** a high-level `McpServer` now answers this per request from its live tool registry, read the way its `tools/list` advertises the tool (MCP SDK v2's memoised `outputSchemaJson`, or the shape of a v1 Zod object), so a per-request instance mirrors the handle. A listing served on the instance still wins. Low-level servers keep failing closed. ADR-0011 rejects the process-scoped cache.
 - Era detection (gating the ADR-0003 token machinery off for 2026-07-28 clients, which must not see the header) is an open follow-up.
 
 ## References
