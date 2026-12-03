@@ -80,6 +80,9 @@ export abstract class PostHogCore extends PostHogCoreStateless {
   // This prevents dropping reload requests (e.g., from identify()) when preload is in progress
   private _pendingFlagsRequest?: PendingFlagsRequest
 
+  // Incremented by reset() and identity changes so a /flags response evaluated for a discarded identity is dropped.
+  private _flagsIdentityEpoch = 0
+
   // The cached /config sessionRecording that a /flags `false` replaced, so a later /flags object can restore it.
   private _sessionRecordingReplacedByFlags?: { value: PostHogRemoteConfig['sessionRecording'] }
 
@@ -210,6 +213,8 @@ export abstract class PostHogCore extends PostHogCoreStateless {
         PostHogPersistedProperty.LogsQueue,
         ...(propertiesToKeep || []),
       ]
+
+      this._flagsIdentityEpoch++
 
       // clean up props
       this.clearProps()
@@ -437,6 +442,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       const shouldTransitionToIdentified = idWasSupplied && !identityChanged && !this._isIdentified()
 
       if (identityChanged) {
+        this._flagsIdentityEpoch++
         // Reads made while opted out belong to the previous identity
         this.flagCallsPendingOptIn = new Set()
         // We keep the AnonymousId to be used by flags calls and identify to link the previousId
@@ -900,6 +906,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     const triggerOnRemoteConfig = options?.triggerOnRemoteConfig ?? false
     this._flagsResponsePromise = this._initPromise
       .then(async () => {
+        const identityEpoch = this._flagsIdentityEpoch
         const distinctId = this.getDistinctId()
         const groups = this.props.$groups || {}
         const personProperties =
@@ -927,6 +934,14 @@ export abstract class PostHogCore extends PostHogCoreStateless {
         )
 
         if (result === undefined) return undefined
+        if (identityEpoch !== this._flagsIdentityEpoch) {
+          this._logger.info('[FEATURE FLAGS] Discarding flags evaluated before reset() or identify().')
+          if (result.success) {
+            this.cacheSessionReplay('flags', result.response)
+            this.maybeNotifyRemoteConfig(triggerOnRemoteConfig, result.response)
+          }
+          return undefined
+        }
         if (!result.success) {
           if (!this.disableRemoteFeatureFlags) {
             // Keep the persisted gate alongside the kept flags — a failed request is not a
