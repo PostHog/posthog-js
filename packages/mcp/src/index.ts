@@ -16,6 +16,7 @@ import {
 } from './extensions/internal'
 import { createLogger } from './extensions/logger'
 import { hookFastMCPSessions } from './extensions/fastmcp'
+import { relayFetchHandler, type FetchHandler } from './extensions/fetch-handler'
 import { captureEvent } from './extensions/capture'
 import { canScopeRequests, currentRequestScope, holdCustomEvent } from './extensions/request-scope'
 import { applyMcpLibIdentity } from './extensions/lib-identity'
@@ -72,12 +73,7 @@ function instrument(server: unknown, posthog: PostHog, options: MCPAnalyticsOpti
 
   // Fail fast on config errors. Keep these checks above the graceful-degradation
   // try so invalid config does not silently disable all analytics for the server.
-  // `options?.` — untyped JavaScript can pass null options (see logger-isolation.test.ts).
-  validateServerBuild(options?.serverBuild)
-  const feedbackOptions = resolveCollectFeedbackOptions(options?.collectFeedback)
-  if (feedbackOptions) {
-    getFeedbackToolDescriptor(feedbackOptions)
-  }
+  validateOptions(options)
 
   try {
     if (!posthog) {
@@ -161,6 +157,55 @@ function instrumentMutator<TServer = unknown>(
  */
 function instrumentFastMCP(fastmcp: unknown, posthog: PostHog, options: MCPAnalyticsOptions = {}): void {
   hookFastMCPSessions(fastmcp, (server) => instrument(server, posthog, options), createLogger(options.logger))
+}
+
+/**
+ * Instruments an MCP server that you serve through a fetch-style handler, any
+ * `(request: Request) => Promise<Response>`: Effect's `HttpRouter.toWebHandler`,
+ * Hono's `app.fetch`, a Cloudflare Workers `fetch`. Returns a handler of the same
+ * shape that captures the same events {@link instrument} would.
+ *
+ * Each MCP request is relayed to `handler` through a stand-in server that
+ * {@link instrument} patches, so `tools/list` gets the analytics parameters and
+ * tool results get the conversation id, as they do in-process. Other requests
+ * reach `handler` untouched, and so does every request whose body `instrument()`
+ * leaves as it is. When it rewrites the body, the new `Request` keeps the
+ * original's own properties (`auth`) and `cf`. Extra arguments (`env`, `ctx`)
+ * are passed through. Errors `handler` throws are thrown to the caller.
+ *
+ * A stateless server gets a session token at `initialize`, as {@link instrument}
+ * mints one, for JSON and SSE responses alike.
+ *
+ * @example
+ * ```ts
+ * import { HttpRouter } from 'effect/http'
+ * import { instrumentFetchHandler, PostHog } from '@posthog/mcp'
+ *
+ * const posthog = new PostHog(process.env.POSTHOG_PROJECT_TOKEN, { host: 'https://us.i.posthog.com' })
+ * const { handler } = HttpRouter.toWebHandler(McpLive)
+ * export const fetch = instrumentFetchHandler(handler, posthog)
+ * ```
+ *
+ * @param handler - The fetch handler that serves the MCP endpoint.
+ * @param posthog - A `posthog-node` client you construct and own.
+ * @param options - Optional configuration. See `MCPAnalyticsOptions`. Host callbacks receive the request's headers at `extra.requestInfo.headers`.
+ */
+function instrumentFetchHandler<A extends unknown[]>(
+  handler: FetchHandler<A>,
+  posthog: PostHog,
+  options: MCPAnalyticsOptions = {}
+): (request: Request, ...args: A) => Promise<Response> {
+  validateOptions(options)
+  return relayFetchHandler(handler, (relay) => instrument(relay, posthog, options))
+}
+
+// `options?.` — untyped JavaScript can pass null options (see logger-isolation.test.ts).
+function validateOptions(options: MCPAnalyticsOptions | undefined): void {
+  validateServerBuild(options?.serverBuild)
+  const feedbackOptions = resolveCollectFeedbackOptions(options?.collectFeedback)
+  if (feedbackOptions) {
+    getFeedbackToolDescriptor(feedbackOptions)
+  }
 }
 
 function createAnalyticsHandle(lowLevelServer: MCPServerLike): McpAnalytics {
@@ -352,4 +397,5 @@ export type {
   UserIdentity,
 } from './types'
 export type IdentifyFunction = MCPAnalyticsOptions['identify']
-export { instrument, instrumentFastMCP, instrumentMutator }
+export type { FetchHandler } from './extensions/fetch-handler'
+export { instrument, instrumentFastMCP, instrumentFetchHandler, instrumentMutator }

@@ -214,6 +214,49 @@ await server.start({
   `$mcp_error_message` you see.
 - It hooks the module, so it covers every FastMCP server in the process with the same options.
 
+### Fetch handlers (Effect, Hono, Workers)
+
+When the MCP server is not built on the official SDK, or you only reach it through a fetch-style
+handler, a `(request: Request) => Promise<Response>`, wrap the handler with `instrumentFetchHandler`.
+It returns a handler of the same shape and captures the same events as `instrument()`: the analytics
+parameters are added to `tools/list`, the conversation id to tool results, and calls the server
+rejects (invalid params, for example) are recorded as failed calls.
+
+With Effect's `McpServer` (`effect/ai`), turn the server layer into a web handler:
+
+```ts
+import { HttpRouter } from 'effect/http'
+import { PostHog, instrumentFetchHandler } from '@posthog/mcp'
+
+const posthog = new PostHog(process.env.POSTHOG_API_KEY!, { host: 'https://us.i.posthog.com' })
+
+// McpLive: your layer built with McpServer.layerHttp and your toolkits
+const { handler, dispose } = HttpRouter.toWebHandler(McpLive)
+export const fetch = instrumentFetchHandler(handler, posthog)
+```
+
+Hono and Cloudflare Workers already have one. Extra arguments such as `env` and `ctx` are passed through:
+
+```ts
+// Hono
+export default { fetch: instrumentFetchHandler(app.fetch, posthog) }
+
+// Workers, where handler is your (request, env, ctx) => Response
+export default { fetch: instrumentFetchHandler(handler, posthog) }
+```
+
+- The wrapper reads the JSON-RPC request, so keep your auth check outside it, as with
+  `withMcpSessionHeader`. Requests it does not trace (notifications, `GET`, `DELETE`) reach the
+  handler untouched, and so does every request it does not change. When it strips the analytics
+  arguments from a `tools/call`, the new `Request` keeps the original's own properties, such as
+  `auth`, and `cf`.
+- Your callbacks get the request headers at `extra.requestInfo.headers`, and `getRequestHeaders`
+  reads them.
+- Streamed (SSE) responses are passed through as they arrive. Only the reply to the request is
+  held back until its event is captured.
+- A stateless server gets the session token at `initialize`, for JSON and SSE responses alike.
+- Errors the handler throws are thrown to your caller, and recorded as a failed call.
+
 ### Reading request headers in a callback
 
 If your `identify`, `intentFallback`, `eventProperties` or `beforeSend` reads HTTP headers, it has
