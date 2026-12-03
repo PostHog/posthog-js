@@ -1,17 +1,20 @@
-import type { GetServerSidePropsContext } from 'next'
 import type { PostHogOptions, IPostHog } from 'posthog-node'
 import { getOrCreateNodeClient } from '../server/clientCache.node.js'
 import { cookieStoreFromHeader, readPostHogCookie, isOptedOut, type ConsentConfig } from '../shared/cookie.js'
 import { resolveHostOrDefault, resolveProjectToken } from '../shared/config.js'
 import { readTracingHeaders, buildContextData } from '../shared/tracing-headers.js'
-import { resolveServerDistinctId, type PostHogDistinctIdResolver } from '../shared/identity.js'
+import {
+    resolveServerDistinctId,
+    type PagesPostHogContext,
+    type PostHogDistinctIdResolver,
+} from '../shared/identity.js'
 import { createOptedOutPostHogProxy, withRequestContext } from '../server/getPostHog.js'
 
 export async function getServerSidePostHog(
-    ctx: GetServerSidePropsContext,
+    ctx: PagesPostHogContext,
     projectToken?: string,
     options?: Partial<PostHogOptions>,
-    getDistinctId?: PostHogDistinctIdResolver,
+    getDistinctId?: PostHogDistinctIdResolver<PagesPostHogContext>,
     consent?: ConsentConfig
 ): Promise<IPostHog> {
     const resolvedProjectToken = resolveProjectToken(projectToken)

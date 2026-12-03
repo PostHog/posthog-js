@@ -33,6 +33,7 @@ vi.mock('posthog-js', () => ({ __esModule: true, default: { __loaded: false, ini
 vi.mock('posthog-node', () => ({ PostHog: vi.fn() }))
 
 import * as pagesNode from '../src/pages'
+import type { PagesPostHogContext } from '../src/pages'
 import * as pagesEdge from '../src/pages.edge'
 import * as indexNode from '../src/index'
 import * as indexEdge from '../src/index.edge'
@@ -54,6 +55,12 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
 
         it.each(['getServerSidePostHog', 'getPostHog'])('omits the removed bare getter %s', (name) => {
             expect(asRecord(pagesNode)[name]).toBeUndefined()
+        })
+
+        it('exports PagesPostHogContext as a type-only symbol', () => {
+            const checkType: ((ctx: PagesPostHogContext) => void) | undefined = undefined
+            expect(checkType).toBeUndefined()
+            expect(asRecord(pagesNode)['PagesPostHogContext']).toBeUndefined()
         })
     })
 
