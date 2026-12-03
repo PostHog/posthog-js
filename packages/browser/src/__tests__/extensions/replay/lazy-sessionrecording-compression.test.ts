@@ -122,6 +122,7 @@ async function setupLazyLoadedSessionRecording({ gzipSupported, gzipCompress, co
     const { ConsentManager } = await import('../../../consent')
     posthog.consent = new ConsentManager(posthog)
     vi.spyOn(posthog.consent, 'isOptedOut').mockReturnValue(false)
+    posthog.has_opted_out_capturing = () => posthog.consent.isOptedOut()
 
     let emit: (event: any) => void = () => {}
     const stopRrweb = vi.fn()
@@ -331,6 +332,32 @@ describe('LazyLoadedSessionRecording compression paths', () => {
             }),
             expect.any(Object)
         )
+    })
+
+    it('keeps held events still awaiting compression when a restart overtakes the deferred stop', async () => {
+        const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
+        const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
+
+        emit(createFullSnapshot({ content: 'held before restart' }))
+        lazyLoadedSessionRecording.stop()
+        expect(lazyLoadedSessionRecording['_isStoppingAfterCompression']).toBe(true)
+
+        lazyLoadedSessionRecording.start()
+        expect(posthog.capture).not.toHaveBeenCalled()
+
+        lazyLoadedSessionRecording['_releaseHoldAndFlush']()
+        lazyLoadedSessionRecording['_flushBuffer']()
+
+        const shipped = posthog.capture.mock.calls
+            .filter(([event]: any[]) => event === '$snapshot')
+            .flatMap(([, properties]: any[]) => properties.$snapshot_data)
+            .filter((event: any) => event.type === 2)
+            .map((event: any) => JSON.parse(gunzipSync(new Uint8Array(Buffer.from(event.data, 'binary'))).toString()))
+        expect(shipped).toEqual([{ content: 'held before restart' }])
     })
 
     it('discards in-flight async compression without a deferred flush', async () => {

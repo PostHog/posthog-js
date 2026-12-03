@@ -1155,9 +1155,13 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
 
         // A restart before a deferred stop drains: carry its held buffer now, while the hold
-        // still describes it, because the fresh-start hold below overwrites that state. Events
-        // still queued for compression are lost; the restart's full snapshot keeps it playable.
+        // still describes it, because the fresh-start hold below overwrites that state. A held
+        // buffer cannot flush, so draining the queue into it is safe. An unheld one is still
+        // dropped, not flushed (#3822).
         if (this._isStoppingAfterCompression) {
+            if (this._holdFlushUntilInteraction) {
+                this._drainCompressionQueueSync()
+            }
             this._invalidateCompressionQueue()
             this._clearOrCarryHeldBuffer()
         }
