@@ -105,6 +105,21 @@ export function shouldCompressEvent(event: eventWithTime): boolean {
 
 /** DOM depth an uncompressed event may carry and still parse within capture's JSON nesting limit. */
 export const UNCOMPRESSED_MAX_DEPTH = 50
+/** Capture never parses a gzipped snapshot, so this only has to fit the call stack and the parsers that read decompressed ones. */
+export const COMPRESSED_MAX_DEPTH = 100
+
+// returns the original array when nothing changed, so an untouched tree allocates nothing
+function mapKeepingIdentity<T>(items: T[], fn: (item: T) => T): T[] {
+    let out: T[] | undefined
+    items.forEach((item, i) => {
+        const mapped = fn(item)
+        if (mapped !== item && !out) {
+            out = items.slice(0, i)
+        }
+        out?.push(mapped)
+    })
+    return out ?? items
+}
 
 function capNodeDepth(node: serializedNodeWithId, levelsLeft: number): serializedNodeWithId {
     if (!node || !('childNodes' in node) || !isArray(node.childNodes) || node.childNodes.length === 0) {
@@ -113,13 +128,8 @@ function capNodeDepth(node: serializedNodeWithId, levelsLeft: number): serialize
     if (levelsLeft <= 1) {
         return { ...node, childNodes: [] }
     }
-    let changed = false
-    const childNodes = node.childNodes.map((child) => {
-        const capped = capNodeDepth(child, levelsLeft - 1)
-        changed = changed || capped !== child
-        return capped
-    })
-    return changed ? { ...node, childNodes } : node
+    const childNodes = mapKeepingIdentity(node.childNodes, (child) => capNodeDepth(child, levelsLeft - 1))
+    return childNodes === node.childNodes ? node : { ...node, childNodes }
 }
 
 /** Copies only the changed path, because rrweb's mirror still holds the original serialized nodes. */
@@ -133,13 +143,11 @@ export function capUncompressedEventDepth(event: eventWithTime): eventWithTime {
         event.data.source === IncrementalSource.Mutation &&
         isArray(event.data.adds)
     ) {
-        let changed = false
-        const adds = event.data.adds.map((add) => {
+        const adds = mapKeepingIdentity(event.data.adds, (add) => {
             const node = capNodeDepth(add.node, UNCOMPRESSED_MAX_DEPTH)
-            changed = changed || node !== add.node
             return node === add.node ? add : { ...add, node }
         })
-        return changed ? { ...event, data: { ...event.data, adds } } : event
+        return adds === event.data.adds ? event : { ...event, data: { ...event.data, adds } }
     }
     return event
 }

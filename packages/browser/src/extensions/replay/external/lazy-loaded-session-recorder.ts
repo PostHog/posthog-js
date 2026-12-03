@@ -38,6 +38,7 @@ import {
     buildCompressedFullSnapshotEvent,
     buildCompressedIncrementalEvent,
     capUncompressedEventDepth,
+    COMPRESSED_MAX_DEPTH,
     compressedResult,
     compressEventSync,
     serializeForCompression,
@@ -135,8 +136,6 @@ const MAX_TRIGGER_PENDING_BUFFER_INTERVAL_MILLIS = ONE_HOUR
 // A full snapshot runs as one uninterruptible task, so anything at this scale is a
 // visible freeze - no rendering, scrolling, or cursor movement - and worth a warning.
 const SLOW_FULL_SNAPSHOT_THRESHOLD_MS = 500
-// capture never parses a gzipped snapshot, so this only has to fit the call stack and the parsers that read decompressed ones
-const COMPRESSED_MAX_DEPTH = 100
 
 // why a flush is held. `status` still reads "active" for a held epoch, so the reason is
 // reported on captured events and logged, or a held recording looks like a shipping one.
