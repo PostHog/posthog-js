@@ -1,7 +1,13 @@
 import { gzipSync, strFromU8, strToU8 } from 'fflate'
 import { isArray } from '@posthog/core'
 
-import { EventType, IncrementalSource, type eventWithTime, type fullSnapshotEvent } from './rrweb-types'
+import {
+    EventType,
+    IncrementalSource,
+    type eventWithTime,
+    type fullSnapshotEvent,
+    type serializedNodeWithId,
+} from './rrweb-types'
 import { circularReferenceReplacer, estimateCompressedEventSize, estimateSize } from './sessionrecording-utils'
 import { createLogger } from '../utils/logger'
 
@@ -95,6 +101,47 @@ export function shouldCompressEvent(event: eventWithTime): boolean {
             (event.data.source === IncrementalSource.Mutation ||
                 event.data.source === IncrementalSource.StyleSheetRule))
     )
+}
+
+/** DOM depth an uncompressed event may carry and still parse within capture's JSON nesting limit. */
+export const UNCOMPRESSED_MAX_DEPTH = 50
+
+function capNodeDepth(node: serializedNodeWithId, levelsLeft: number): serializedNodeWithId {
+    if (!node || !('childNodes' in node) || !isArray(node.childNodes) || node.childNodes.length === 0) {
+        return node
+    }
+    if (levelsLeft <= 1) {
+        return { ...node, childNodes: [] }
+    }
+    let changed = false
+    const childNodes = node.childNodes.map((child) => {
+        const capped = capNodeDepth(child, levelsLeft - 1)
+        changed = changed || capped !== child
+        return capped
+    })
+    return changed ? { ...node, childNodes } : node
+}
+
+/** Copies only the changed path, because rrweb's mirror still holds the original serialized nodes. */
+export function capUncompressedEventDepth(event: eventWithTime): eventWithTime {
+    if (event.type === EventType.FullSnapshot && event.data) {
+        const node = capNodeDepth(event.data.node, UNCOMPRESSED_MAX_DEPTH)
+        return node === event.data.node ? event : { ...event, data: { ...event.data, node } }
+    }
+    if (
+        event.type === EventType.IncrementalSnapshot &&
+        event.data.source === IncrementalSource.Mutation &&
+        isArray(event.data.adds)
+    ) {
+        let changed = false
+        const adds = event.data.adds.map((add) => {
+            const node = capNodeDepth(add.node, UNCOMPRESSED_MAX_DEPTH)
+            changed = changed || node !== add.node
+            return node === add.node ? add : { ...add, node }
+        })
+        return changed ? { ...event, data: { ...event.data, adds } } : event
+    }
+    return event
 }
 
 export type CompressedEventResult = { event: eventWithTime | compressedEventWithTime; size: number }

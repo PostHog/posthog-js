@@ -37,6 +37,7 @@ import { strFromU8 } from 'fflate'
 import {
     buildCompressedFullSnapshotEvent,
     buildCompressedIncrementalEvent,
+    capUncompressedEventDepth,
     compressedResult,
     compressEventSync,
     serializeForCompression,
@@ -134,6 +135,8 @@ const MAX_TRIGGER_PENDING_BUFFER_INTERVAL_MILLIS = ONE_HOUR
 // A full snapshot runs as one uninterruptible task, so anything at this scale is a
 // visible freeze - no rendering, scrolling, or cursor movement - and worth a warning.
 const SLOW_FULL_SNAPSHOT_THRESHOLD_MS = 500
+// capture never parses a gzipped snapshot, so this only has to fit the call stack and the parsers that read decompressed ones
+const COMPRESSED_MAX_DEPTH = 100
 
 // why a flush is held. `status` still reads "active" for a held epoch, so the reason is
 // reported on captured events and logged, or a held recording looks like a shipping one.
@@ -412,6 +415,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _rrwebMethodFailures = 0
     private _lastRrwebMethodError: string | undefined = undefined
     private _rrwebRecordingAtLastFailure: boolean | undefined = undefined
+    private _recordedWithRaisedMaxDepth = false
     private _rrwebLiveRecorders = 0
     // set while rrweb's record() runs, because it emits Meta and FullSnapshot before it returns its stop handle
     private _rrwebStartInProgress: { stopRequested: boolean; startRequested: boolean } | undefined = undefined
@@ -1727,6 +1731,14 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
+        if (this._recordedWithRaisedMaxDepth && !('cv' in eventToSend)) {
+            const capped = capUncompressedEventDepth(eventToSend)
+            if (capped !== eventToSend) {
+                eventToSend = capped
+                size = estimateSize(capped)
+            }
+        }
+
         const properties = {
             $snapshot_bytes: size,
             $snapshot_data: eventToSend,
@@ -2897,6 +2909,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 ...sessionRecordingOptions.slimDOMOptions,
                 script: true,
             }
+        }
+
+        this._recordedWithRaisedMaxDepth = this._instance.config.session_recording.compress_events ?? true
+        if (this._recordedWithRaisedMaxDepth) {
+            sessionRecordingOptions.maxDepth = COMPRESSED_MAX_DEPTH
         }
 
         if (this._canvasRecording && this._canvasRecording.enabled) {
