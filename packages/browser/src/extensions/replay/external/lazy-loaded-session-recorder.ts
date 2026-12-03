@@ -410,8 +410,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _heldBufferCarriedAcrossStop:
         | { buffer: SnapshotBuffer; overflowed: boolean; reason: FlushHoldReason | undefined; shipsOnUnload: boolean }
         | undefined
-    // per page: held epochs dropped with data that never shipped, the denominator for hold losses
-    private _heldEpochsDiscarded = 0
     // decided when stop() is called: a deferred stop finishes later, after consent may be restored
     private _discardHeldBufferOnStop = false
     // a release while the recorder is stopped (e.g. an override during startSessionRecording's
@@ -1556,7 +1554,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // a stop while opted out drops held data now and latches until any deferred stop completes
         if (this._instance.has_opted_out_capturing()) {
             this._discardHeldBufferOnStop = true
-            this._dropHeldBufferCarriedAcrossStop()
+            this._heldBufferCarriedAcrossStop = undefined
         } else if (!this._isStoppingAfterCompression) {
             this._discardHeldBufferOnStop = false
         }
@@ -1597,39 +1595,22 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._heldEpochShipsOnUnload = false
     }
 
-    private _countHeldEpochDiscarded() {
-        if (this._holdFlushUntilInteraction && (this._buffer.data.length > 0 || this._queuedCompressionEvents > 0)) {
-            this._heldEpochsDiscarded += 1
-        }
-    }
-
     // Runs after the final flush, so a non-empty buffer under a hold is data that never shipped.
     // Rotations and opt-out still discard it: the next epoch belongs to another session, or the
     // visitor withdrew consent.
     private _clearOrCarryHeldBuffer() {
         const mustDiscard = this._isRestartingForSessionIdChange || this._discardHeldBufferOnStop
         if (mustDiscard) {
-            this._dropHeldBufferCarriedAcrossStop()
-        }
-        if (this._holdFlushUntilInteraction && this._buffer.data.length > 0 && !mustDiscard) {
-            this._dropHeldBufferCarriedAcrossStop()
+            this._heldBufferCarriedAcrossStop = undefined
+        } else if (this._holdFlushUntilInteraction && this._buffer.data.length > 0) {
             this._heldBufferCarriedAcrossStop = {
                 buffer: this._buffer,
                 overflowed: this._heldBufferOverflowed,
                 reason: this._flushHoldReason,
                 shipsOnUnload: this._heldEpochShipsOnUnload,
             }
-        } else {
-            this._countHeldEpochDiscarded()
         }
         this._clearBuffer()
-    }
-
-    private _dropHeldBufferCarriedAcrossStop() {
-        if (this._heldBufferCarriedAcrossStop) {
-            this._heldEpochsDiscarded += 1
-            this._heldBufferCarriedAcrossStop = undefined
-        }
     }
 
     // start() has already set this epoch's hold, so adopted data ships only when that hold releases
@@ -1644,7 +1625,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             carried.buffer.windowId !== this._windowId ||
             this._buffer.data.length > 0
         ) {
-            this._dropHeldBufferCarriedAcrossStop()
+            this._heldBufferCarriedAcrossStop = undefined
             return
         }
         this._heldBufferCarriedAcrossStop = undefined
@@ -1799,8 +1780,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     discard({ discardProducerEvents = false }: { discardProducerEvents?: boolean } = {}) {
-        this._countHeldEpochDiscarded()
-        this._dropHeldBufferCarriedAcrossStop()
+        this._heldBufferCarriedAcrossStop = undefined
         if (
             discardProducerEvents &&
             (this._selectMaskingFn || this._instance.config.session_recording.selectMaskingFn)
@@ -2933,9 +2913,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                   }
                 : {}),
             ...(this._rrwebRestarts > 0 ? { $sdk_debug_replay_rrweb_restarts: this._rrwebRestarts } : {}),
-            ...(this._heldEpochsDiscarded > 0
-                ? { $sdk_debug_replay_held_epochs_discarded: this._heldEpochsDiscarded }
-                : {}),
         }
     }
 

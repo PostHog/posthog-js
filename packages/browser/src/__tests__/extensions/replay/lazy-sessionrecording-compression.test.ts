@@ -384,7 +384,6 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         await Promise.resolve()
 
         expect(lazyLoadedSessionRecording['_heldBufferCarriedAcrossStop']).toBeUndefined()
-        expect(lazyLoadedSessionRecording.sdkDebugProperties.$sdk_debug_replay_held_epochs_discarded).toEqual(1)
     })
 
     it('discards a held epoch when an opt-out stop arrives while an earlier stop is still compressing', async () => {
@@ -411,22 +410,6 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         await Promise.resolve()
 
         expect(lazyLoadedSessionRecording['_heldBufferCarriedAcrossStop']).toBeUndefined()
-        expect(lazyLoadedSessionRecording.sdkDebugProperties.$sdk_debug_replay_held_epochs_discarded).toEqual(1)
-    })
-
-    it('counts a discarded held epoch whose only snapshot is still being compressed', async () => {
-        const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
-        const { emit, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
-            gzipSupported: true,
-            gzipCompress,
-        })
-        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
-        emit(createFullSnapshot({ content: 'awaiting compression' }))
-        expect(lazyLoadedSessionRecording['_buffer'].data).toEqual([])
-
-        lazyLoadedSessionRecording.discard()
-
-        expect(lazyLoadedSessionRecording.sdkDebugProperties.$sdk_debug_replay_held_epochs_discarded).toEqual(1)
     })
 
     it('discards in-flight async compression without a deferred flush', async () => {

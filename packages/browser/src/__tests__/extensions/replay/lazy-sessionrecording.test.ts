@@ -2146,7 +2146,6 @@ describe('Lazy SessionRecording', () => {
                     // apps stop and restart recording on auth refetches and flag flips; a held epoch
                     // must survive that churn without shipping a recording nobody interacted with
                     const lazy = () => sessionRecording['_lazyLoadedSessionRecording']
-                    const discardedCount = () => lazy().sdkDebugProperties.$sdk_debug_replay_held_epochs_discarded
 
                     it('ships the held data from before the restart on the first interaction', () => {
                         vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
@@ -2172,7 +2171,6 @@ describe('Lazy SessionRecording', () => {
                             }),
                             expect.any(Object)
                         )
-                        expect(discardedCount()).toBeUndefined()
                     })
 
                     it('keeps the held data through a repeated stop before the restart', () => {
@@ -2190,7 +2188,6 @@ describe('Lazy SessionRecording', () => {
                             expect.objectContaining({ $snapshot_data: expect.arrayContaining([beforeRestart]) }),
                             expect.any(Object)
                         )
-                        expect(discardedCount()).toBeUndefined()
                     })
 
                     it('keeps shipping nothing without an interaction', () => {
@@ -2229,7 +2226,7 @@ describe('Lazy SessionRecording', () => {
                         )
                     })
 
-                    it('discards and counts the held data when the session changes while stopped', () => {
+                    it('discards the held data when the session changes while stopped', () => {
                         vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
                         emitInactiveEvent(startingTimestamp + 100, 'unknown')
 
@@ -2245,10 +2242,9 @@ describe('Lazy SessionRecording', () => {
                         expect(shipped.flatMap(([, props]) => props.$snapshot_data)).not.toContainEqual(
                             expect.objectContaining({ timestamp: startingTimestamp + 100 })
                         )
-                        expect(discardedCount()).toEqual(1)
                     })
 
-                    it('discards and counts the held data when stopped by an opt-out', () => {
+                    it('discards the held data when stopped by an opt-out', () => {
                         vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
                         emitInactiveEvent(startingTimestamp + 100, 'unknown')
                         vi.spyOn(posthog, 'has_opted_out_capturing').mockReturnValue(true)
@@ -2256,10 +2252,9 @@ describe('Lazy SessionRecording', () => {
                         lazy().stop()
 
                         expect(lazy()['_heldBufferCarriedAcrossStop']).toBeUndefined()
-                        expect(discardedCount()).toEqual(1)
                     })
 
-                    it('counts held data dropped by discard()', () => {
+                    it('does not restore held data after discard()', () => {
                         vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
                         emitInactiveEvent(startingTimestamp + 100, 'unknown')
 
@@ -2274,7 +2269,6 @@ describe('Lazy SessionRecording', () => {
                                 .filter(([name]) => name === '$snapshot')
                                 .flatMap(([, props]) => props.$snapshot_data)
                         ).not.toContainEqual(expect.objectContaining({ timestamp: startingTimestamp + 100 }))
-                        expect(discardedCount()).toEqual(1)
                     })
                 })
 
