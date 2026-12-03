@@ -13,6 +13,9 @@
   "author": "PostHog Inc.",
   "version": "2.3.0",
   "license": "MIT",
+  "engines": {
+    "node": ">=22.22.0"
+  },
   "keywords": [
     "convex",
     "component",
