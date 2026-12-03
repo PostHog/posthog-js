@@ -190,25 +190,51 @@ function positive(value: unknown): number | undefined {
   return result !== undefined && result > 0 ? result : undefined
 }
 
-function withCancellationSignal(
-  options: CreateOptions,
-  cancellation: AbortSignal,
-  clientTimeout?: number
-): CreateOptions {
+interface StreamAbort {
+  options: CreateOptions
+  abort: () => void
+  startHopTimer: () => void
+  stopHopTimer: () => void
+}
+
+function createStreamAbort(options: CreateOptions, clientTimeout?: number): StreamAbort | undefined {
   const requestOptions = record(options) ?? {}
   const fetchOptions = record(requestOptions.fetch_options) ?? record(requestOptions.fetchOptions)
   const callerSignal = requestOptions.signal ?? fetchOptions?.signal
-  if (callerSignal !== undefined && callerSignal !== null && !(callerSignal instanceof AbortSignal)) return options
-  // The SDK drops its HTTP timeout when a request carries a signal, so enforce that timeout on ours.
-  const timeout = callerSignal
-    ? undefined
-    : (positive(requestOptions.timeout_ms) ?? positive(requestOptions.timeout) ?? positive(clientTimeout))
-  const signals: AbortSignal[] = [cancellation]
+  if (callerSignal !== undefined && callerSignal !== null && !(callerSignal instanceof AbortSignal)) return undefined
+
+  const cancellation = new AbortController()
+  const signals: AbortSignal[] = [cancellation.signal]
   if (callerSignal) signals.push(callerSignal)
-  if (timeout !== undefined) signals.push(AbortSignal.timeout(timeout))
-  const signal = signals.length === 1 ? cancellation : AbortSignal.any(signals)
-  const result: CreateOptions = { ...requestOptions, signal }
-  return result
+  // The SDK drops its HTTP timeouts when a request carries a signal, so the wrapper enforces them instead.
+  // A request timeout bounds the whole call, matching the SDK's continuation deadline.
+  const requestTimeout = callerSignal
+    ? undefined
+    : (positive(requestOptions.timeout_ms) ?? positive(requestOptions.timeout))
+  if (requestTimeout !== undefined) signals.push(AbortSignal.timeout(requestTimeout))
+  // The client timeout applies to each continuation hop, so it restarts at every hop boundary.
+  // Unlike the SDK, retries within one hop share that hop's budget.
+  const hopTimeout = callerSignal || requestTimeout !== undefined ? undefined : positive(clientTimeout)
+  const hopTimer = hopTimeout === undefined ? undefined : new AbortController()
+  if (hopTimer) signals.push(hopTimer.signal)
+
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const stopHopTimer = () => clearTimeout(timer)
+  const startHopTimer = () => {
+    if (!hopTimer || hopTimer.signal.aborted) return
+    stopHopTimer()
+    timer = setTimeout(
+      () => hopTimer.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')),
+      hopTimeout
+    )
+    // Like AbortSignal.timeout, an abandoned stream's timer must not keep the process alive.
+    if (typeof timer === 'object') timer.unref?.()
+  }
+  startHopTimer()
+
+  const signal = signals.length === 1 ? cancellation.signal : AbortSignal.any(signals)
+  const providerOptions: CreateOptions = { ...requestOptions, signal }
+  return { options: providerOptions, abort: () => cancellation.abort(), startHopTimer, stopHopTimer }
 }
 
 // @google/genai 2.32 added automatic continuation (and this export). Its streams queue cancellation behind a
@@ -312,24 +338,23 @@ export class WrappedInteractions {
       }
     }
 
+    let streamAbort: StreamAbort | undefined
     try {
       if (!this.client.interactions?.create) {
         throw new Error('Gemini Interactions requires @google/genai 2.18.0 or newer')
       }
 
-      const cancellation =
+      streamAbort =
         needsRequestAbort && requestData.stream === true && typeof AbortSignal.any === 'function'
-          ? new AbortController()
+          ? createStreamAbort(options, this.clientTimeout)
           : undefined
-      const providerOptions = cancellation
-        ? withCancellationSignal(options, cancellation.signal, this.clientTimeout)
-        : options
+      const providerOptions = streamAbort ? streamAbort.options : options
       const result = await (providerOptions === undefined
         ? this.client.interactions.create(request)
         : this.client.interactions.create(request, providerOptions))
       if (requestData.stream === true) {
         if (!isStream(result)) throw new Error('Gemini Interactions did not return a stream')
-        return this.wrapStream(result, capture, () => cancellation?.abort())
+        return this.wrapStream(result, capture, streamAbort)
       }
       if (isStream(result)) throw new Error('Gemini Interactions returned an unexpected stream')
 
@@ -354,7 +379,15 @@ export class WrappedInteractions {
       }
       return result as Interaction
     } catch (error) {
-      await capture(undefined, error)
+      streamAbort?.stopHopTimer()
+      let partialInteraction: RecordValue | undefined
+      try {
+        // @google/genai 2.32 reports the completed, billed hops of an interrupted unary continuation.
+        partialInteraction = record(record(error)?.partialInteraction)
+      } catch {
+        // Reading the error is telemetry preparation and must not replace it.
+      }
+      await capture(partialInteraction, error)
       throw error
     }
   }
@@ -367,7 +400,7 @@ export class WrappedInteractions {
       output?: FormattedMessage[],
       firstTokenTime?: number
     ) => Promise<void>,
-    abortRequest: () => void
+    streamAbort: StreamAbort | undefined
   ): ReadableStream<InteractionEvent> & AsyncIterable<InteractionEvent> {
     // Use the SDK stream's reader: an async generator would queue cancellation behind its next().
     const reader =
@@ -434,6 +467,7 @@ export class WrappedInteractions {
     const previousHopUsages: RecordValue[] = []
     let stepOffset = 0
     let hops = 1
+    let hopBoundary = false
     let error: unknown
     let firstTokenTime: number | undefined
     const steps = new Map<number, StreamStep>()
@@ -522,6 +556,7 @@ export class WrappedInteractions {
             }
             if (isFailure(interaction.status)) error = new Error(`Gemini interaction ${interaction.status}`)
             if (!completed) error = new Error('Gemini interaction stream ended without a terminal result')
+            hopBoundary = interaction.status === 'requires_continuation'
           } else if (eventType === 'error') {
             error = new Error('Gemini interaction stream failed')
           }
@@ -536,6 +571,7 @@ export class WrappedInteractions {
     const finish = async (status: 'incomplete' | 'cancelled' | 'failed', providerError?: unknown) => {
       if (captured) return
       captured = true
+      streamAbort?.stopHopTimer()
       try {
         const streamedSteps = [...steps.entries()]
           .sort(([left], [right]) => left - right)
@@ -571,6 +607,11 @@ export class WrappedInteractions {
     return new ReadableStream<InteractionEvent>({
       async pull(controller) {
         try {
+          if (hopBoundary) {
+            // The SDK opens the next continuation hop during this read, with a fresh client timeout.
+            hopBoundary = false
+            streamAbort?.startHopTimer()
+          }
           const result = await next()
           if (closed) return
           if (result.done) {
@@ -602,7 +643,7 @@ export class WrappedInteractions {
         let cancellationError: unknown
         try {
           const cancelling = cancelSource(reason)
-          abortRequest()
+          streamAbort?.abort()
           await cancelling
         } catch (providerError) {
           cancellationError = providerError
