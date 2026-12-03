@@ -37,6 +37,8 @@ import { strFromU8 } from 'fflate'
 import {
     buildCompressedFullSnapshotEvent,
     buildCompressedIncrementalEvent,
+    capUncompressedEventDepth,
+    COMPRESSED_MAX_DEPTH,
     compressedResult,
     compressEventSync,
     serializeForCompression,
@@ -1746,6 +1748,15 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
+        // also covers a cross-origin child iframe recorded at the raised depth while this page sends uncompressed
+        if (!('cv' in eventToSend)) {
+            const capped = capUncompressedEventDepth(eventToSend)
+            if (capped !== eventToSend) {
+                eventToSend = capped
+                size = estimateSize(capped)
+            }
+        }
+
         const properties = {
             $snapshot_bytes: size,
             $snapshot_data: eventToSend,
@@ -2922,6 +2933,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 ...sessionRecordingOptions.slimDOMOptions,
                 script: true,
             }
+        }
+
+        if (this._instance.config.session_recording.compress_events ?? true) {
+            sessionRecordingOptions.maxDepth = COMPRESSED_MAX_DEPTH
         }
 
         if (this._canvasRecording && this._canvasRecording.enabled) {

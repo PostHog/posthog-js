@@ -5,6 +5,7 @@ import { gunzipSync } from 'node:zlib'
 type SetupOptions = {
     gzipSupported: boolean
     gzipCompress?: VitestMock
+    compressEvents?: boolean
 }
 
 const createFullSnapshot = (data: Record<string, unknown> = {}) => ({
@@ -19,6 +20,17 @@ const createIncrementalSnapshot = (timestamp: number) => ({
     timestamp,
 })
 
+const createNestedNode = (depth: number, id = 1): Record<string, unknown> => ({
+    type: 2,
+    tagName: 'div',
+    attributes: {},
+    id,
+    childNodes: depth > 1 ? [createNestedNode(depth - 1, id + 1)] : [],
+})
+
+const nodeDepth = (node: { childNodes?: any[] }): number =>
+    1 + Math.max(0, ...(node.childNodes ?? []).map((child) => nodeDepth(child)))
+
 const createCustomSnapshot = () => ({
     type: 5,
     data: {
@@ -28,7 +40,7 @@ const createCustomSnapshot = () => ({
     timestamp: 124,
 })
 
-async function setupLazyLoadedSessionRecording({ gzipSupported, gzipCompress }: SetupOptions) {
+async function setupLazyLoadedSessionRecording({ gzipSupported, gzipCompress, compressEvents = true }: SetupOptions) {
     vi.resetModules()
 
     const gzipCompressMock =
@@ -76,7 +88,7 @@ async function setupLazyLoadedSessionRecording({ gzipSupported, gzipCompress }: 
         capture_pageview: false,
         session_recording: {
             maskAllInputs: false,
-            compress_events: true,
+            compress_events: compressEvents,
         },
         persistence: 'memory',
     })
@@ -230,6 +242,61 @@ describe('LazyLoadedSessionRecording compression paths', () => {
             }),
             expect.any(Object)
         )
+    })
+
+    it.each([
+        { compressEvents: true, maxDepth: 100 },
+        { compressEvents: false, maxDepth: undefined },
+    ])(
+        'records with maxDepth $maxDepth when compress_events is $compressEvents',
+        async ({ compressEvents, maxDepth }) => {
+            const { assignableWindow } = await setupLazyLoadedSessionRecording({ gzipSupported: true, compressEvents })
+
+            expect(assignableWindow.__PosthogExtensions__.rrweb.record.mock.calls[0][0].maxDepth).toBe(maxDepth)
+        }
+    )
+
+    it.each([
+        {
+            name: 'full snapshot',
+            event: {
+                type: 2,
+                data: { node: createNestedNode(80), initialOffset: { top: 0, left: 0 } },
+                timestamp: 123,
+            },
+            sentNode: (sent: any) => sent.data.node,
+        },
+        {
+            name: 'mutation',
+            event: {
+                type: 3,
+                data: {
+                    source: 0,
+                    adds: [{ parentId: 1, nextId: null, node: createNestedNode(80, 100) }],
+                    attributes: [],
+                    removes: [],
+                    texts: [],
+                },
+                timestamp: 123,
+            },
+            sentNode: (sent: any) => sent.data.adds[0].node,
+        },
+    ])('cuts a $name sent uncompressed to the depth capture can parse', async ({ event, sentNode }) => {
+        const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: false,
+            compressEvents: false,
+        })
+
+        emit(event)
+        lazyLoadedSessionRecording['_flushBuffer']()
+
+        const sent = posthog.capture.mock.calls
+            .filter(([name]: any[]) => name === '$snapshot')
+            .flatMap(([, properties]: any[]) => properties.$snapshot_data)
+            .find((e: any) => e.type === event.type)
+        expect(sent.cv).toBeUndefined()
+        expect(nodeDepth(sentNode(sent))).toBe(50)
+        expect(nodeDepth(sentNode(event))).toBe(80)
     })
 
     it('flushes in-flight async compression before stop teardown', async () => {
