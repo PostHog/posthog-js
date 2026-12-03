@@ -1068,6 +1068,8 @@ describe('PostHogMCP', () => {
       ['an email inside a URL', 'Confirm https://example.com/?to=ada@example.com&token=abc', ['ada', 'token=abc']],
       ['a phone number and a card', 'Call +1 415 555 0132 about 4111 1111 1111 1111', ['555', '4111']],
       ['a credential', 'Use https://svc:hunter2@internal.test/', ['hunter2']],
+      ['a password in JSON', 'Send {"password": "hunter2"}?', ['hunter2']],
+      ['a random key', 'Use aB3dE5gH7jK9mN1pQ3sT5vW7xY9z?', ['aB3dE5']],
     ])('masks %s in a message', async (_name, message, secrets) => {
       posthog.captureInputRequired({
         toolName: 'send_invoice',
@@ -1504,6 +1506,17 @@ describe('PostHogMCP', () => {
         PostHogMCPAnalyticsProperty.InputResponses
       )
     })
+  })
+
+  it('never reads a name as a random key', async () => {
+    const name = 'Get_Organization_Memberships_2xQ9'
+    const error = new Error('failed')
+    error.stack = `Error: failed\n    at ${name} (/app/src/index.js:1:1)`
+    posthog.captureToolCall({ toolName: name, isError: true, error })
+    await tick()
+
+    expect(onlyCapture(PostHogMCPAnalyticsEvent.ToolCall).properties[PostHogMCPAnalyticsProperty.ToolName]).toBe(name)
+    expect(JSON.stringify(onlyCapture('$exception').properties.$exception_list)).toContain(`"function":"${name}"`)
   })
 
   describe('captureToolCall given an input_required round', () => {

@@ -167,8 +167,9 @@ What is kept out:
 - **`requestState`**, `_meta`, and `task`.
 - **Personal data in a question.** Emails, phone numbers, card numbers, IP addresses, and US SSNs are
   removed from each `message`, which is then cut to 2,048 characters.
-- **Credentials** anywhere in a question, as in every captured value. Keys and methods also lose keys
-  of known vendors, such as `sk-proj-...`, and are cut to 256 characters.
+- **Credentials** anywhere in a question, its keys, and its methods, as in every captured value. That
+  includes keys of known vendors, such as `sk-proj-...`, and `"password": "..."` inside JSON text.
+  Values that look like a random key are hidden too. Keys and methods are cut to 256 characters.
 
 A `2025-11-25` client cannot get a round, so the MCP SDK asks the user itself, inside the same call.
 That whole exchange is one `$mcp_tool_call`. If the MCP SDK gives up, such as at its round cap, the call

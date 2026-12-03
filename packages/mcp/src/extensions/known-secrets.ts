@@ -42,7 +42,7 @@ const FORMATS = [
   'NR(?:AK|JS|II|MA|RA)-[A-Za-z0-9]{27}',
   // JWT, and a private key up to its end or the text's
   'eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{6,}',
-  '-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----(?:[^-]|-(?!----END ))*(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----)?',
+  '-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[^]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|$)',
 ]
 
 const KNOWN_SECRET_PATTERN = new RegExp(FORMATS.join('|'), 'g')

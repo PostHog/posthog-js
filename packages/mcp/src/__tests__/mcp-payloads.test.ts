@@ -1,5 +1,6 @@
 import {
   buildCapturedMcpParameters,
+  sanitizeParameters,
   redactPii,
   sanitizeCapturedValue,
   sanitizeFreeText,
@@ -32,8 +33,6 @@ describe('buildCapturedMcpParameters', () => {
 
     expect(parameters).toEqual({
       request: {
-        id: 102,
-        jsonrpc: '2.0',
         method: 'tools/call',
         params: {
           name: 'projects-get',
@@ -44,6 +43,89 @@ describe('buildCapturedMcpParameters', () => {
         },
       },
     })
+  })
+
+  it('keeps only the name and arguments of a tool call', () => {
+    const params = {
+      name: 'Get_Organization_Memberships_2',
+      arguments: { traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' },
+    }
+    const captured = buildCapturedMcpParameters({
+      id: 7,
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: { ...params, _meta: { 'openai/session': 'v1/conv-example-0001' }, task: {}, other: 'x' },
+    })
+
+    expect(captured).toEqual({ request: { method: 'tools/call', params } })
+    expect(sanitizeParameters(captured)).toEqual(captured)
+  })
+
+  it('captures empty arguments for a tool call without any', () => {
+    expect(buildCapturedMcpParameters({ method: 'tools/call', params: { name: 't' } })).toEqual({
+      request: { method: 'tools/call', params: { name: 't', arguments: {} } },
+    })
+  })
+
+  it('keeps the params of other requests', () => {
+    expect(buildCapturedMcpParameters({ id: 1, method: 'resources/read', params: { uri: 'file:///x' } })).toEqual({
+      request: { method: 'resources/read', params: { uri: 'file:///x' } },
+    })
+  })
+
+  it.each([
+    ['a vendor key', 'use sk-proj-Ab1Cd2Ef3Gh4Ij5Kl6Mn7 now', 'use [redacted] now'],
+    ['a random key', 'key aB3dE5gH7jK9mN1pQ3sT5vW7xY9z', 'key [redacted]'],
+    ['a JSON member', '{"password": "hunter2", "a": 1}', '{"password": "[redacted]", "a": 1}'],
+    ['a JSON member with an escaped quote', '{"token":"hunter\\"2"}', '{"token":"[redacted]"}'],
+    ['a JSON array', '{"secret": ["hunter2", "x]y"], "a": 1}', '{"secret": "[redacted]", "a": 1}'],
+    ['a JSON number', '{"api_key": 12.5}', '{"api_key": "[redacted]"}'],
+    ['a JSON member cut off', '{"password": "hunter2', '{"password": "[redacted]"'],
+    ['a trace id', '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01', undefined],
+    ['a UUID', '019A4F2E-1C3D-7B8A-9E0F-1A2B3C4D5E6F', undefined],
+    ['a date', '2026-07-28T10:15:34.123Z', undefined],
+    ['a path', '/Users/ada/src/Project2/index.ts', undefined],
+    ['an ordinary JSON member', '{"user": "ada"}', undefined],
+  ])('masks %s as it should, in arguments and a response', (_name, text, masked = text) => {
+    expect(buildCapturedMcpParameters({ method: 'tools/call', params: { name: 't', arguments: { text } } })).toEqual({
+      request: { method: 'tools/call', params: { name: 't', arguments: { text: masked } } },
+    })
+    expect(sanitizeCapturedValue({ structuredContent: { text } })).toEqual({ structuredContent: { text: masked } })
+  })
+
+  it('masks the keys of arguments, at any depth', () => {
+    const token = 'phc_AbCdEfGhIjKlMnOpQrStUvWx'
+    const args = { [token]: 1, nested: [{ 'https://u:hunter2@x.test/': 2 }], ['k'.repeat(300)]: 3 }
+
+    expect(buildCapturedMcpParameters({ method: 'tools/call', params: { name: 't', arguments: args } })).toEqual({
+      request: {
+        method: 'tools/call',
+        params: {
+          name: 't',
+          arguments: {
+            '[redacted]': 1,
+            nested: [{ 'https://%5Bredacted%5D@x.test/': 2 }],
+            [`${'k'.repeat(253)}...`]: 3,
+          },
+        },
+      },
+    })
+  })
+
+  it.each([
+    ['{"password":"'],
+    ['{"token":['],
+    ['-----BEGIN A PRIVATE KEY-----'],
+    ['"token" '],
+    ['sk-'],
+    ['aB3-'],
+    ['"\\"'],
+  ])('reads 12 MB of %s quickly', (part) => {
+    const long = part + part.repeat(12_000_000 / part.length)
+    const start = performance.now()
+    sanitizeCapturedValue(long)
+    sanitizeCapturedValue(part + 'x'.repeat(12_000_000))
+    expect(performance.now() - start).toBeLessThan(3000)
   })
 
   it("leaves out a retry's answers and the server's requestState", () => {

@@ -1,8 +1,5 @@
-import { shouldRedactKey } from '@posthog/core'
-
 import type { JsonRecord } from '../types'
-import { redactKnownSecrets } from './known-secrets'
-import { sanitizeCapturedValue, sanitizeFreeText, sanitizeFreeTextValue } from './mcp-payloads'
+import { sanitizeCapturedValue, sanitizeFreeText, sanitizeFreeTextValue, sanitizeNameText } from './mcp-payloads'
 import { renameEntries, TRUNCATION_SUFFIX } from './truncation'
 
 const MAX_NAME_LENGTH = 256
@@ -35,7 +32,7 @@ function isRecord(value: unknown): value is JsonRecord {
  * limit, never the length.
  */
 export function sanitizeName(name: string): string {
-  return sanitizeBounded(name, MAX_NAME_LENGTH, (text) => sanitizeCapturedValue(redactKnownSecrets(text)) as string)
+  return sanitizeBounded(name, MAX_NAME_LENGTH, (text) => sanitizeNameText(text) as string)
 }
 
 /**
@@ -70,30 +67,14 @@ function sanitizeInputRequest(request: unknown): unknown {
  */
 function sanitizeParams(params: JsonRecord): JsonRecord {
   const { message, ...rest } = params
-  const sanitized = sanitizeRecord(rest)
+  const sanitized = sanitizeCapturedValue(rest) as JsonRecord
   return message === undefined ? sanitized : { ...sanitized, message: sanitizeMessage(message) }
 }
 
 function sanitizeMessage(message: unknown): unknown {
   return typeof message === 'string'
-    ? sanitizeBounded(message, MAX_MESSAGE_LENGTH, (text) => sanitizeFreeText(redactKnownSecrets(text)))
+    ? sanitizeBounded(message, MAX_MESSAGE_LENGTH, sanitizeFreeText)
     : sanitizeFreeTextValue(message)
-}
-
-/** The passes of a captured value, which read a string but not the keys around it, plus those of a key. */
-function sanitizeNested(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(sanitizeNested)
-  }
-  return isRecord(value) ? sanitizeRecord(value) : sanitizeCapturedValue(value)
-}
-
-function sanitizeRecord(record: JsonRecord): JsonRecord {
-  const sanitized = Object.entries(record).map(([key, value]) => [
-    key,
-    shouldRedactKey(key) ? REDACTED_VALUE : sanitizeNested(value),
-  ])
-  return renameEntries(Object.fromEntries(sanitized), sanitizeName)
 }
 
 /**
