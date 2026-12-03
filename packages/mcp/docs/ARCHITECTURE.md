@@ -72,7 +72,6 @@ The pipeline lives in an exported `processMcpEvent()` function in `src/extension
    - Keys of known vendors (`known-secrets.ts`), and JSON members with a sensitive key inside any text (`json-members.ts`) → `"[redacted]"`.
    - Words that look like a random key (`random-secrets.ts`) → `"[redacted]"`. Never in a name: a tool, a model, an error type, or a stack frame.
    - Object keys get the passes of a name, then at most 256 characters.
-   - `$mcp_parameters` holds the request's `method` and `params`; a tool call's `params` hold only `name` and `arguments`.
    - An `input_required` round → `src/extensions/round-sanitization.ts`:
      - A `message` is sanitized as free text, from the original: the URL pass percent-encodes `@`, which hides an email from the email pattern. At most 2,048 characters.
      - Methods and keys, the keys inside a request included, are redacted, then cut to 256 characters. Of two keys that become equal, the one that sorts first by code point stays.

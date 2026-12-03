@@ -33,6 +33,8 @@ describe('buildCapturedMcpParameters', () => {
 
     expect(parameters).toEqual({
       request: {
+        id: 102,
+        jsonrpc: '2.0',
         method: 'tools/call',
         params: {
           name: 'projects-get',
@@ -45,32 +47,21 @@ describe('buildCapturedMcpParameters', () => {
     })
   })
 
-  it('keeps only the name and arguments of a tool call', () => {
-    const params = {
-      name: 'Get_Organization_Memberships_2',
-      arguments: { traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' },
-    }
-    const captured = buildCapturedMcpParameters({
+  it('keeps the id, JSON-RPC version, and _meta of a tool call, and reads its name as a name', () => {
+    const request = {
       id: 7,
       jsonrpc: '2.0',
       method: 'tools/call',
-      params: { ...params, _meta: { 'openai/session': 'v1/conv-example-0001' }, task: {}, other: 'x' },
-    })
+      params: {
+        name: 'Get_Organization_Memberships_2',
+        arguments: { a: 1 },
+        _meta: { traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' },
+      },
+    }
+    const captured = buildCapturedMcpParameters(request)
 
-    expect(captured).toEqual({ request: { method: 'tools/call', params } })
+    expect(captured).toEqual({ request })
     expect(sanitizeParameters(captured)).toEqual(captured)
-  })
-
-  it('captures empty arguments for a tool call without any', () => {
-    expect(buildCapturedMcpParameters({ method: 'tools/call', params: { name: 't' } })).toEqual({
-      request: { method: 'tools/call', params: { name: 't', arguments: {} } },
-    })
-  })
-
-  it('keeps the params of other requests', () => {
-    expect(buildCapturedMcpParameters({ id: 1, method: 'resources/read', params: { uri: 'file:///x' } })).toEqual({
-      request: { method: 'resources/read', params: { uri: 'file:///x' } },
-    })
   })
 
   it.each([

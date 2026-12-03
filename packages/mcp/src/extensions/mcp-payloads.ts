@@ -19,6 +19,7 @@ import { limitEntries, renameEntries, MAX_BREADTH, MAX_STRING_LENGTH, TRUNCATION
 
 const REDACTED_VALUE = '[redacted]'
 const CONTEXT_ARGUMENT_NAME = 'context'
+const CAPTURED_REQUEST_FIELDS = ['id', 'jsonrpc', 'method', 'params']
 /** For a name, which the random-key check would misread. */
 const NAME_OPTIONS: TextSanitizationOptions = {
   maxStringLength: MAX_STRING_LENGTH,
@@ -84,11 +85,11 @@ function calledName(parameters: unknown): string | undefined {
 }
 
 /**
- * The request as captured: its method and params, without a retry's
- * `inputResponses` and `requestState`, and without the injected `context`
- * argument, which `$mcp_intent` carries. A tool call keeps only its name
- * and arguments. The entry and nesting limits apply before sanitizing,
- * so a call with a huge argument object costs what a call at those limits costs.
+ * The request as captured: its id, JSON-RPC version, method, and params, without
+ * a retry's `inputResponses` and `requestState`, and without the injected
+ * `context` argument, which `$mcp_intent` carries. The entry and nesting limits
+ * apply before sanitizing, so a call with a huge argument object costs what a
+ * call at those limits costs.
  */
 export function buildCapturedMcpParameters(request: unknown): JsonRecord {
   return sanitizeParameters(limitEntries({ request: pickCapturedFields(request) })) as JsonRecord
@@ -98,18 +99,17 @@ function pickCapturedFields(request: unknown): unknown {
   if (!isRecord(request)) {
     return request
   }
-  const { method, params } = request
-  return { method, params: isRecord(params) ? pickCapturedParams(method, params) : params }
-}
-
-function pickCapturedParams(method: unknown, params: JsonRecord): JsonRecord {
-  // A retry's answers are captured only as `$mcp_input_responses`, and `requestState` is server state.
-  const { inputResponses: _inputResponses, requestState: _requestState, ...rest } = params
-  const kept: JsonRecord = method === 'tools/call' ? { name: rest.name, arguments: rest.arguments ?? {} } : rest
-  if (isRecord(kept.arguments)) {
-    kept.arguments = argumentsWithoutContext(kept.arguments)
+  const fields = Object.fromEntries(
+    CAPTURED_REQUEST_FIELDS.filter((key) => key in request).map((key) => [key, request[key]])
+  )
+  if (isRecord(fields.params)) {
+    // A retry's answers are captured only as `$mcp_input_responses`, and `requestState` is server state.
+    const { inputResponses: _inputResponses, requestState: _requestState, ...params } = fields.params
+    fields.params = isRecord(params.arguments)
+      ? { ...params, arguments: argumentsWithoutContext(params.arguments) }
+      : params
   }
-  return kept
+  return fields
 }
 
 /**
