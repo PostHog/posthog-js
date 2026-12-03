@@ -1,0 +1,11 @@
+---
+'posthog-node': minor
+'@posthog/ai': minor
+'@posthog/mcp': minor
+'@posthog/nuxt': minor
+'@posthog/nextjs-config': minor
+'@posthog/openfeature-node-provider': minor
+'@posthog/openfeature-web-provider': minor
+---
+
+Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
