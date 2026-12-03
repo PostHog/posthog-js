@@ -128,7 +128,6 @@ const ONE_KB = 1024
 const ONE_MINUTE = 1000 * 60
 const FIVE_MINUTES = ONE_MINUTE * 5
 const ONE_HOUR = ONE_MINUTE * 60
-const RRWEB_FIRST_SNAPSHOT_GRACE_MS = TWO_SECONDS
 const MIN_TRIGGER_PENDING_BUFFER_INTERVAL_MILLIS = 1000
 const MAX_TRIGGER_PENDING_BUFFER_INTERVAL_MILLIS = ONE_HOUR
 
@@ -898,13 +897,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
         this._rrwebRestartCheckPending = true
-        // deferred so a restart never runs inside the old recorder's emit, whose in-flight event would land after the new snapshot.
-        // before its first full snapshot rrweb may still be waiting to initialise after DOMContentLoaded, so it gets longer
-        const delay = isUndefined(this._lastFullSnapshotSessionId) ? RRWEB_FIRST_SNAPSHOT_GRACE_MS : 0
+        // deferred so a restart never runs inside the old recorder's emit, whose in-flight event would land after the new snapshot
         setTimeout(() => {
             this._rrwebRestartCheckPending = false
             this._restartRrwebIfNotRecording(stopRrweb)
-        }, delay)
+        }, 0)
     }
 
     // another rrweb recorder's stop clears the module-level recording flag, leaving this one emitting
