@@ -1135,19 +1135,20 @@ export class PostHog implements PostHogInterface {
                 },
                 ''
             )
-        } else if (!this.get_distinct_id()) {
-            // There is no need to set the distinct id
-            // or the device id if something was already stored
-            // in the persistence
+        } else if (!this._hasValidDistinctId()) {
+            const storedDistinctId = this.get_distinct_id()
+            if (!isUndefined(storedDistinctId) && !isEmptyString(storedDistinctId)) {
+                // A stored null/false would otherwise be sent on every event and dropped at ingestion.
+                logger.warn('Replacing invalid persisted distinct_id with a new anonymous ID', storedDistinctId)
+            }
             const uuid = this.config.get_device_id(uuidv7())
+            const storedDeviceId: unknown = this.get_property('$device_id')
+            const hasValidDeviceId = isString(storedDeviceId) && !isEmptyString(storedDeviceId)
 
-            this.register_once(
-                {
-                    distinct_id: uuid,
-                    $device_id: uuid,
-                },
-                ''
-            )
+            this.register({
+                distinct_id: uuid,
+                $device_id: hasValidDeviceId ? storedDeviceId : uuid,
+            })
             // distinct id == $device_id is a proxy for anonymous user
             this.persistence.set_property(USER_STATE, USER_STATE_ANONYMOUS)
         }
@@ -3426,6 +3427,11 @@ export class PostHog implements PostHogInterface {
             // oxlint-disable-next-line compat/compat
             Promise.resolve({ visible: false, disabledReason: SURVEYS_NOT_AVAILABLE })
         )
+    }
+
+    private _hasValidDistinctId(): boolean {
+        const distinctId: unknown = this.get_distinct_id()
+        return (isString(distinctId) && !isEmptyString(distinctId)) || isNumber(distinctId)
     }
 
     private _validateIdentifyId(id: string | undefined): id is string {
