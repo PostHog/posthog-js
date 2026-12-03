@@ -44,8 +44,10 @@ import {
   inputRequestMethods,
   isInputRequiredResult,
   LEGACY_INPUT_REQUIRED_MESSAGE,
+  observeToolRuns,
   readInputRequests,
   readInputResponses,
+  startToolRuns,
 } from './input-required'
 import { resolveToolCallIntent, setEventIntent, setExplicitContextIntent } from './intent'
 import { getServerTrackingData, handleIdentify, setServerTrackingData, withIdentity } from './internal'
@@ -199,8 +201,6 @@ interface TraceToolCallParams {
    * read it here to capture the real stack rather than the result envelope.
    */
   takeCapturedError?: () => unknown
-  /** Whether the tool's last run returned an `input_required` round, for adapters that see each run. */
-  lastRunAskedForInput?: () => boolean
   /**
    * The SDK knows the server has no tool by this name, so a rejected call is
    * recorded as `$mcp_unknown_tool`, not as a tool call.
@@ -240,7 +240,6 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
     extraEventProperties,
     omitCapturedParameters,
     takeCapturedError,
-    lastRunAskedForInput,
     isUnknownTool,
   } = params
   const resolvedEventType = eventType ?? MCPAnalyticsEventType.mcpToolsCall
@@ -308,6 +307,7 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
   const pendingCustomEvents: PendingCustomEvents | undefined = preparedEvent?.sessionWithoutHandle
     ? { events: [], overflow: preparedEvent.sessionWithoutHandle }
     : undefined
+  const lastRunAskedForInput = startToolRuns(extra)
   let result: unknown
   try {
     result = await runInRequestScope(data, preparedEvent, () => execute(downstreamRequest), pendingCustomEvents)
@@ -369,10 +369,10 @@ function isLegacyCall({ event, requestAttribution }: PreparedToolEvent): boolean
  */
 function setUnfinishedRoundErrorType(
   preparedEvent: PreparedToolEvent | null,
-  lastRunAskedForInput: TraceToolCallParams['lastRunAskedForInput'],
+  lastRunAskedForInput: () => boolean,
   extra: CompatibleRequestHandlerExtra | undefined
 ): void {
-  if (preparedEvent && isLegacyCall(preparedEvent) && lastRunAskedForInput?.() && !isAborted(extra)) {
+  if (preparedEvent && isLegacyCall(preparedEvent) && lastRunAskedForInput() && !isAborted(extra)) {
     preparedEvent.event.errorType = INPUT_REQUIRED_ERROR_TYPE
   }
 }
@@ -1020,6 +1020,7 @@ export function registerFallbackRequestHandler(
  * bare server to instrument() and only then registers its handlers.
  */
 export function patchRequestHandlers(server: MCPServerLike, patches: Record<string, HandlerPatch>): void {
+  observeToolRuns(server)
   for (const [handlerName, patch] of Object.entries(patches)) {
     const originalHandler = server._requestHandlers.get(handlerName)
     if (originalHandler) {

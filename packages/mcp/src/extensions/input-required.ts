@@ -1,5 +1,5 @@
 import type { CompatibleRequestHandlerExtra, JsonRecord, MCPRequestLike } from '../types'
-import { limitEntries, MAX_BREADTH } from './truncation'
+import { compareCodePoints, limitEntries, MAX_BREADTH } from './truncation'
 
 /**
  * `input_required` rounds from the 2026-07-28 revision. A tool that needs more
@@ -16,6 +16,8 @@ export const INPUT_REQUIRED_ERROR_TYPE = 'input_required'
 export const LEGACY_INPUT_REQUIRED_MESSAGE =
   'The tool asked for more input, which a client on a protocol revision before 2026-07-28 cannot receive'
 
+/** The one request that is a question to the user. */
+const ELICITATION_METHOD = 'elicitation/create'
 const ACTIONS = new Set<unknown>(['accept', 'decline', 'cancel'])
 
 /** Schema keywords whose keys are names the server chose, not keywords. */
@@ -49,10 +51,12 @@ export function readInputRequests(result: unknown): JsonRecord | undefined {
 }
 
 /**
- * A round's `inputRequests` under their keys, in key order: each request's
+ * A round's `inputRequests` under their keys, in key order: an elicitation's
  * `method` and `params` as the client receives them, without `_meta`, `task`, or
- * the values a form comes pre-filled with. Strings stay whole, because redaction
- * has to see past a string's cut.
+ * the values a form comes pre-filled with, and only the `method` of any other
+ * request. A sampling request is a prompt built from the conversation, the kind
+ * of text dropped from answers. Strings stay whole, because redaction has to see
+ * past a string's cut.
  */
 export function normalizeInputRequests(requests: unknown): JsonRecord {
   return mapEntries(requests, (request) => {
@@ -63,7 +67,7 @@ export function normalizeInputRequests(requests: unknown): JsonRecord {
     if (typeof request.method === 'string') {
       kept.method = request.method
     }
-    if (isRecord(request.params)) {
+    if (request.method === ELICITATION_METHOD && isRecord(request.params)) {
       const { _meta, task: _task, ...params } = request.params
       kept.params = params
     }
@@ -97,22 +101,23 @@ function withoutDefaults(schema: unknown, keysAreNames = false): unknown {
 /** The method of each request, in key order with duplicates kept. */
 export function inputRequestMethods(requests: JsonRecord): string[] {
   return Object.keys(requests)
-    .sort()
+    .sort(compareCodePoints)
     .map((key) => (requests[key] as JsonRecord).method)
     .filter((method): method is string => typeof method === 'string')
 }
 
 /**
  * What the user chose for each of a retry's `inputResponses`, in key order, or
- * `undefined` when there are none. Only an elicitation's `action` is kept: a
+ * `undefined` when the request carries none. Only an elicitation's `action` is kept: a
  * form's `content`, the client's roots, or a sampled message is what the user
  * typed or the client holds, and no redaction pass can make that safe.
  */
 export function normalizeInputResponses(responses: unknown): JsonRecord | undefined {
-  const choices = mapEntries(responses, (response) =>
-    isRecord(response) && ACTIONS.has(response.action) ? { action: response.action } : {}
-  )
-  return Object.keys(choices).length > 0 ? choices : undefined
+  return isRecord(responses)
+    ? mapEntries(responses, (response) =>
+        isRecord(response) && ACTIONS.has(response.action) ? { action: response.action } : {}
+      )
+    : undefined
 }
 
 /**
@@ -136,16 +141,96 @@ export function readInputResponses(
   }
 }
 
+// Set on the call's context. MCP SDK v2 copies the context each time it runs the
+// tool again for a legacy client, and the copies share this one record.
+const TOOL_RUNS = Symbol('__posthog_mcp_tool_runs__')
+
+interface ToolRuns {
+  lastAskedForInput: boolean
+}
+
+/** Starts a record of one call's tool runs. Returns whether the last one seen so far returned a round. */
+export function startToolRuns(extra: CompatibleRequestHandlerExtra | undefined): () => boolean {
+  const runs: ToolRuns = { lastAskedForInput: false }
+  if (extra) {
+    Reflect.set(extra, TOOL_RUNS, runs)
+  }
+  return () => runs.lastAskedForInput
+}
+
+/**
+ * Notes on each call's record what a run of its tool returned. MCP SDK v2 answers
+ * a legacy client's rounds itself, inside the handler this package wraps, but
+ * passes every run through one method. A server without that method, or with
+ * another shape of it, runs untouched and leaves the record empty.
+ */
+export function observeToolRuns(server: object): void {
+  const target = server as { _invokeInputRequiredCapableHandler?: unknown }
+  const invoke = target._invokeInputRequiredCapableHandler
+  if (typeof invoke !== 'function') {
+    return
+  }
+  target._invokeInputRequiredCapableHandler = function (
+    this: unknown,
+    method: unknown,
+    handler: unknown,
+    ...rest: unknown[]
+  ) {
+    const observed = typeof handler === 'function' ? observeRuns(handler as ToolRunner) : handler
+    return invoke.call(this, method, observed, ...rest)
+  }
+}
+
+type ToolRunner = (...args: unknown[]) => unknown
+
+function observeRuns(handler: ToolRunner): ToolRunner {
+  return async function (this: unknown, ...args: unknown[]) {
+    const extra = args[1]
+    const runs = isRecord(extra) ? (Reflect.get(extra, TOOL_RUNS) as ToolRuns | undefined) : undefined
+    if (runs) {
+      runs.lastAskedForInput = false
+    }
+    const result = await handler.apply(this, args)
+    if (runs) {
+      runs.lastAskedForInput = isInputRequiredResult(result)
+    }
+    return result
+  }
+}
+
 function mapEntries(value: unknown, read: (entry: unknown) => JsonRecord): JsonRecord {
   try {
     if (!isRecord(value)) {
       return {}
     }
-    const keys = Object.keys(value).sort().slice(0, MAX_BREADTH)
+    const keys = firstKeys(Object.keys(value), MAX_BREADTH)
     return Object.fromEntries(keys.map((key) => [key, readEntry(value, key, read)]))
   } catch {
     return {}
   }
+}
+
+/** The keys that sort first, in order. Sorting them all would let a client set the cost. */
+function firstKeys(keys: string[], count: number): string[] {
+  const first: string[] = []
+  for (const key of keys) {
+    if (first.length === count && compareCodePoints(key, first[count - 1]) >= 0) {
+      continue
+    }
+    let low = 0
+    let high = first.length
+    while (low < high) {
+      const middle = (low + high) >> 1
+      if (compareCodePoints(first[middle], key) < 0) {
+        low = middle + 1
+      } else {
+        high = middle
+      }
+    }
+    first.splice(low, 0, key)
+    first.length = Math.min(first.length, count)
+  }
+  return first
 }
 
 function readEntry(value: JsonRecord, key: string, read: (entry: unknown) => JsonRecord): JsonRecord {

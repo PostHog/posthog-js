@@ -48,12 +48,13 @@ import { captureException, httpStatus } from './exceptions'
 import { normalizeHeaderString } from './headers'
 import {
   inputRequestMethods,
+  isInputRequiredResult,
   normalizeInputRequests,
   normalizeInputResponses,
   readInputRequests,
 } from './input-required'
 import { applyMcpLibIdentity } from './lib-identity'
-import { log } from './logger'
+import { log, warn } from './logger'
 import {
   addModelParameterToTool,
   getModelDescription,
@@ -191,6 +192,7 @@ export class PostHogMCP extends PostHog {
   readonly #analyticsParameterOwnership = new Map<string, AnalyticsParameterOwnership>()
   // Least recently used first. At most MAX_CONNECTIONS, so a dispatcher that never ends its connections stays bounded.
   readonly #connections = new Map<string, ConnectionClock & { sessionId: string }>()
+  #warnedRoundAsToolCall = false
 
   constructor(apiKey: string, options: PostHogMCPOptions = {}) {
     const serverBuild = validateServerBuild(options.serverBuild)
@@ -245,8 +247,22 @@ export class PostHogMCP extends PostHog {
     await super.shutdown(Math.max(0, deadline - Date.now()))
   }
 
-  /** Capture a tool invocation. Emits `$mcp_tool_call` (+ an `$exception` sibling on error). */
+  /**
+   * Capture a tool invocation. Emits `$mcp_tool_call` (+ an `$exception` sibling on error).
+   *
+   * A `response` that is an `input_required` round is not a tool call: capture it with
+   * {@link captureInputRequired}. Passed here, it logs a warning and sends nothing, or the
+   * failed call without it when `isError` is set.
+   */
   captureToolCall(data: ToolCallCaptureData): void {
+    const isRound = isInputRequiredResult(data.response)
+    if (isRound) {
+      this.#warnRoundAsToolCall()
+      if (!data.isError) {
+        return
+      }
+    }
+    const error = isInputRequiredResult(data.error) ? undefined : data.error
     const event = baseEvent(MCPAnalyticsEventType.mcpToolsCall, data)
     applyClientConversation(
       event,
@@ -258,15 +274,15 @@ export class PostHogMCP extends PostHog {
     event.toolCategory = data.category
     event.inputResponses = normalizeInputResponses(data.inputResponses)
     event.parameters = data.parameters
-    event.response = data.response
+    event.response = isRound ? undefined : data.response
     event.duration = data.durationMs
     event.isError = data.isError
     event.errorType = data.errorType
     applyIntent(event, data.intent, data.intentSource)
     setEventModel(event, data.llmModel, data.llmModelSource)
     if (data.isError) {
-      event.error = captureException(data.error ?? `Tool ${data.toolName} returned an error`)
-      event.errorStatus = httpStatus(data.error)
+      event.error = captureException(error ?? `Tool ${data.toolName} returned an error`)
+      event.errorStatus = httpStatus(error)
     }
     this.#emit(event)
   }
@@ -706,6 +722,17 @@ export class PostHogMCP extends PostHog {
     void this.#sink
       .capture(event, { enableExceptionAutocapture: this.options.enableExceptionAutocapture ?? true })
       .catch((error) => log(`Warning: PostHogMCP failed to capture event - ${error}`))
+  }
+
+  #warnRoundAsToolCall(): void {
+    if (this.#warnedRoundAsToolCall) {
+      return
+    }
+    this.#warnedRoundAsToolCall = true
+    warn(
+      'captureToolCall() was given an input_required round, which is not a tool call, so the round was not sent. ' +
+        'Call captureInputRequired() for it instead.'
+    )
   }
 
   #withServerBuild(event: EventMessage): EventMessage {

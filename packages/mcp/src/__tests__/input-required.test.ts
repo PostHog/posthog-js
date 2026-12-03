@@ -16,6 +16,7 @@ import {
   inputRequestMethods,
   normalizeInputRequests,
   normalizeInputResponses,
+  observeToolRuns,
   readInputRequests,
 } from '../extensions/input-required'
 import type { MCPAnalyticsOptions, MCPServerLike } from '../types'
@@ -24,7 +25,8 @@ import { EventCapture, fakePostHog, RecordingTransport } from './test-utils'
 const P = PostHogMCPAnalyticsProperty
 const MODERN = '2026-07-28'
 const LEGACY = '2025-11-25'
-const CAPABILITIES = { elicitation: {}, roots: {} }
+const LEGACY_CAPABILITIES = { elicitation: {}, roots: {} }
+const CAPABILITIES = { ...LEGACY_CAPABILITIES, sampling: {} }
 const ACCEPTED = { action: 'accept', content: { note: 'Ada Lovelace, 12 Baker Street' } }
 
 const form = (message: string) =>
@@ -73,10 +75,10 @@ function highLevelServer(ask: Ask, { analytics, server: serverOptions }: BuildOp
   return server
 }
 
-function lowLevelServer(ask: Ask): Server {
-  const server = new Server({ name: 'invoices', version: '1.0.0' }, { capabilities: { tools: {} } })
+function lowLevelServer(ask: Ask, { analytics, server: serverOptions }: BuildOptions = {}): Server {
+  const server = new Server({ name: 'invoices', version: '1.0.0' }, { capabilities: { tools: {} }, ...serverOptions })
   server.setRequestHandler('tools/call', async (_request, ctx) => ask(ctx.mcpReq.inputResponses as Answers) ?? SENT)
-  instrument(server as unknown as MCPServerLike, fakePostHog())
+  instrument(server as unknown as MCPServerLike, fakePostHog(), analytics)
   return server
 }
 
@@ -119,7 +121,7 @@ async function modernCall(
 const CALL_ID = 2
 
 /** A 2025-11-25 client on one connection, which answers the server's requests or cancels its call. */
-async function legacyCall(server: McpServer, onAsked: 'answer' | 'cancel' = 'answer'): Promise<void> {
+async function legacyCall(server: McpServer | Server, onAsked: 'answer' | 'cancel' = 'answer'): Promise<void> {
   const [client, transport] = InMemoryTransport.createLinkedPair()
   await server.connect(transport)
   const pending = new Map<number, () => void>()
@@ -140,7 +142,7 @@ async function legacyCall(server: McpServer, onAsked: 'answer' | 'cancel' = 'ans
     })
   await request(1, 'initialize', {
     protocolVersion: LEGACY,
-    capabilities: CAPABILITIES,
+    capabilities: LEGACY_CAPABILITIES,
     clientInfo: { name: 'legacy-client', version: '1.0.0' },
   })
   await client.send({ jsonrpc: '2.0', method: 'notifications/initialized' })
@@ -270,12 +272,43 @@ describe('input_required rounds', () => {
       expect(calls()[0]).toMatchObject({ [P.IsError]: true, [P.InputResponses]: { confirm: { action: 'decline' } } })
     })
 
+    it.each([
+      { level: 'McpServer', build: highLevelServer },
+      { level: 'Server', build: lowLevelServer },
+    ])('$level keeps the error of a client that cannot be asked', async ({ build }) => {
+      const auth = inputRequired.elicitUrl({ message: 'Connect', url: 'https://auth.example.com/' })
+      await modernCall(() => build(() => inputRequired({ inputRequests: { auth } })))
+
+      expect(rounds()).toHaveLength(0)
+      expect(calls()[0]).toMatchObject({ [P.IsError]: true })
+      expect(calls()[0][P.ErrorType]).not.toBe('input_required')
+    })
+
     it('keeps the key of an answer the MCP SDK refuses', async () => {
       await modernCall(() => highLevelServer(askForConfirmation), {
         inputResponses: { confirm: { method: 'elicitation/create', result: ACCEPTED }, a_roots: { roots: [] } },
       })
 
       expect(rounds()[0][P.InputResponses]).toEqual({ a_roots: {}, confirm: {} })
+    })
+
+    it('keeps only the method of a request that is not an elicitation', async () => {
+      const draft = inputRequired.createMessage({
+        messages: [{ role: 'user', content: { type: 'text', text: 'Ada Lovelace asks' } }],
+        systemPrompt: 'Reply to Ada Lovelace',
+        maxTokens: 100,
+      })
+      await modernCall(() => highLevelServer(() => inputRequired({ inputRequests: { draft } })))
+
+      expect(rounds()[0]).toMatchObject({ [P.InputRequestMethods]: ['sampling/createMessage'] })
+      expect(rounds()[0][P.InputRequests]).toEqual({ draft: { method: 'sampling/createMessage' } })
+      expect(sent()).not.toContain('Ada Lovelace')
+    })
+
+    it('records that a retry carried no answers', async () => {
+      await modernCall(() => highLevelServer(askForConfirmation), { inputResponses: {} })
+
+      expect(rounds()[0][P.InputResponses]).toEqual({})
     })
 
     it('records no requests for a round that carries only requestState', async () => {
@@ -301,9 +334,12 @@ describe('input_required rounds', () => {
     })
   })
 
-  describe('on 2025-11-25', () => {
+  describe.each([
+    { level: 'McpServer', build: highLevelServer },
+    { level: 'Server', build: lowLevelServer },
+  ])('on 2025-11-25, $level', ({ build }) => {
     it('records one tool call when the MCP SDK collects the answers itself', async () => {
-      await legacyCall(highLevelServer(askForConfirmation))
+      await legacyCall(build(askForConfirmation))
 
       expect(rounds()).toHaveLength(0)
       expect(calls()).toHaveLength(1)
@@ -327,7 +363,7 @@ describe('input_required rounds', () => {
           }),
       },
     ])('records a failed call of type input_required when the MCP SDK $ending', async ({ server, ask }) => {
-      await legacyCall(highLevelServer(ask, { server }))
+      await legacyCall(build(ask, { server }))
 
       expect(rounds()).toHaveLength(0)
       expect(calls()).toHaveLength(1)
@@ -336,7 +372,7 @@ describe('input_required rounds', () => {
 
     it('keeps the error of a tool that fails by itself after the answers', async () => {
       await legacyCall(
-        highLevelServer((answers) => {
+        build((answers) => {
           if (answers) throw new TypeError('no such invoice')
           return askForConfirmation(answers)
         })
@@ -347,13 +383,15 @@ describe('input_required rounds', () => {
     })
 
     it('does not blame the round when the client cancels the call', async () => {
-      await legacyCall(highLevelServer(askForConfirmation), 'cancel')
+      await legacyCall(build(askForConfirmation), 'cancel')
       await vi.waitFor(() => expect(calls()).toHaveLength(1))
 
       expect(calls()[0]).toMatchObject({ [P.IsError]: true })
       expect(calls()[0][P.ErrorType]).not.toBe('input_required')
     })
+  })
 
+  describe('on 2025-11-25, a server with no shim', () => {
     it('records a failed call of type input_required when the server lets the round through', async () => {
       const server = new V1Server({ name: 'invoices', version: '1.0.0' }, { capabilities: { tools: {} } })
       const round = { resultType: 'input_required', inputRequests: { q: { method: 'roots/list' } } }
@@ -452,6 +490,28 @@ describe('normalizeInputRequests', () => {
     }
   )
 
+  it('keeps only the method of a custom request, whatever else it holds', () => {
+    const requests = normalizeInputRequests({
+      a: { method: 'roots/list', params: { message: 'ada@example.com' } },
+      b: { method: 'vendor/ask', params: { mode: 'form', requestedSchema: {} } },
+      c: { params: { message: 'ada@example.com' } },
+    })
+
+    expect(requests).toEqual({ a: { method: 'roots/list' }, b: { method: 'vendor/ask' }, c: {} })
+  })
+
+  it('orders keys by code point', () => {
+    const beyondBmp = '\u{1F600}'
+    const lastInBmp = '\uFF21'
+    const requests = normalizeInputRequests({
+      [beyondBmp]: { method: 'second' },
+      [lastInBmp]: { method: 'first' },
+    })
+
+    expect(Object.keys(requests)).toEqual([lastInBmp, beyondBmp])
+    expect(inputRequestMethods(requests)).toEqual(['first', 'second'])
+  })
+
   it('keeps the first 100 requests in key order', () => {
     const keys = Array.from({ length: 150 }, (_, index) => `k${String(index).padStart(3, '0')}`)
     const requests = normalizeInputRequests(
@@ -520,6 +580,36 @@ describe('normalizeInputRequests', () => {
   })
 })
 
+describe('observeToolRuns', () => {
+  it('leaves a server of another shape as it is', () => {
+    const server = { _invokeInputRequiredCapableHandler: 'not a method' }
+    observeToolRuns(server)
+
+    expect(server._invokeInputRequiredCapableHandler).toBe('not a method')
+  })
+
+  it('passes on whatever arguments the method takes', async () => {
+    const seen: unknown[] = []
+    const server = {
+      async _invokeInputRequiredCapableHandler(...args: unknown[]): Promise<unknown> {
+        seen.push(this, ...args)
+        const handler = args[1]
+        return typeof handler === 'function' ? await handler('request', undefined, 'more') : handler
+      },
+    }
+    observeToolRuns(server)
+    const spec = { handler: () => 'ran' }
+
+    expect(await server._invokeInputRequiredCapableHandler('tools/call', spec, 'a', 'b', 'c')).toBe(spec)
+    expect(seen).toEqual([server, 'tools/call', spec, 'a', 'b', 'c'])
+    expect(await server._invokeInputRequiredCapableHandler('tools/call', (...args: unknown[]) => args)).toEqual([
+      'request',
+      undefined,
+      'more',
+    ])
+  })
+})
+
 describe('normalizeInputResponses', () => {
   it.each([
     ['an elicitation', { a: { action: 'accept', content: { name: 'Ada' } } }, { a: { action: 'accept' } }],
@@ -537,7 +627,7 @@ describe('normalizeInputResponses', () => {
       { a: {}, b: {}, c: {} },
     ],
     ['answers that are not objects', { b: 'Ada', a: null }, { a: {}, b: {} }],
-    ['no answers', {}, undefined],
+    ['no answers', {}, {}],
     ['undefined', undefined, undefined],
     ['an array', [{ action: 'accept' }], undefined],
     ['a string', 'accept', undefined],

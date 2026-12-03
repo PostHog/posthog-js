@@ -3,12 +3,10 @@
 // Copyright (c) 2025 AgentCat, Inc. (formerly MCPcat)
 // Licensed under the MIT License: https://github.com/agentcathq/agentcat-typescript-sdk/blob/main/LICENSE
 
-import type { ErrorProperties, Event, JsonRecord, McpEvent } from '../types'
+import type { ErrorProperties, Event, McpEvent } from '../types'
 import { MCPAnalyticsEventType } from './event-types'
-import { sanitizeCapturedValue, sanitizeFreeText, sanitizeFreeTextValue } from './mcp-payloads'
-import { renameEntries, truncateString } from './truncation'
-
-const MAX_ROUND_KEY_LENGTH = 256
+import { sanitizeCapturedValue, sanitizeFreeText } from './mcp-payloads'
+import { sanitizeInputRequests, sanitizeInputResponses, sanitizeName } from './round-sanitization'
 
 type SanitizedRecord = Record<string, unknown>
 
@@ -47,19 +45,16 @@ export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
         : (sanitizeCapturedValue(result.resourceName) as string)
   }
 
-  // Entry by entry: the keys name the requests, so one such as `password` does
-  // not make the request under it a credential.
   if (result.inputRequests != null) {
-    result.inputRequests = mapValues(renameEntries(result.inputRequests, sanitizeRoundKey), sanitizeInputRequest)
+    result.inputRequests = sanitizeInputRequests(result.inputRequests)
   }
 
   if (result.inputResponses != null) {
-    result.inputResponses = renameEntries(result.inputResponses, sanitizeRoundKey)
+    result.inputResponses = sanitizeInputResponses(result.inputResponses)
   }
 
-  // Whole, and cut afterwards: a cut that drops a URL's `@` hides the password in front of it.
   if (result.inputRequestMethods != null) {
-    result.inputRequestMethods = result.inputRequestMethods.map((method) => sanitizeCapturedValue(method) as string)
+    result.inputRequestMethods = result.inputRequestMethods.map(sanitizeName)
   }
 
   // The intent comes straight from an agent-narrated `context` string, so it can
@@ -86,30 +81,6 @@ export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
   }
 
   return result
-}
-
-function sanitizeRoundKey(key: string): string {
-  return truncateString(sanitizeCapturedValue(key) as string, MAX_ROUND_KEY_LENGTH)
-}
-
-function mapValues(record: JsonRecord, map: (value: unknown) => unknown): JsonRecord {
-  return Object.fromEntries(Object.entries(record).map(([key, value]) => [key, map(value)]))
-}
-
-/**
- * A server often writes the user's own details into the question it asks, such
- * as the address an invoice goes to, so the message is sanitized as free text.
- * That pass reads the message as received: the pass for captured values
- * percent-encodes a URL's `@`, and an encoded address is no longer an email.
- */
-function sanitizeInputRequest(request: unknown): unknown {
-  const sanitized = sanitizeCapturedValue(request)
-  if (isRecord(request) && isRecord(request.params) && isRecord(sanitized) && isRecord(sanitized.params)) {
-    if (request.params.message !== undefined) {
-      sanitized.params.message = sanitizeFreeTextValue(request.params.message)
-    }
-  }
-  return sanitized
 }
 
 /**

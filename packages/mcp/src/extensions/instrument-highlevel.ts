@@ -28,7 +28,6 @@ import {
 import { isContextEnabled } from './context-parameters'
 import { isCaptureModelEnabled } from './model-parameters'
 import { MCPAnalyticsEventType } from './event-types'
-import { isInputRequiredResult } from './input-required'
 import { getServerTrackingData } from './internal'
 import type { LoggerFn } from './logger'
 import { createWrappedTool, getToolFunction, hasToolFunction, readRequestHandlerMethod } from './mcp-sdk-compat'
@@ -55,14 +54,6 @@ type MCPRequestExtra = Parameters<MCPRequestHandler>[1]
 const wrappedCallbacks = new WeakMap<object, boolean>()
 
 const MCP_ANALYTICS_PROCESSED = Symbol('__posthog_mcp_analytics_processed__')
-
-// Set on the call's context. MCP SDK v2 copies the context each time it runs the
-// tool again for a legacy client, and the copies share this one record.
-const TOOL_RUN = Symbol('__posthog_mcp_tool_run__')
-
-interface ToolRun {
-  askedForInput: boolean
-}
 
 type ProcessedRegisteredTool = RegisteredTool & {
   [MCP_ANALYTICS_PROCESSED]?: boolean
@@ -214,7 +205,7 @@ function addTracingToToolCallbackInternal(
       conversationId: options?.enableConversationId === true && analyticsOwnsParameter(inputSchema, 'conversation_id'),
       llmModel: isCaptureModelEnabled(options?.captureModel) && analyticsOwnsParameter(inputSchema, 'llm_model'),
     })
-    return await observeToolRun(extra, () => {
+    return await stashThrownError(extra, () => {
       if (cleanedArgs === undefined) {
         const handler = originalCallback as (extra: CompatibleRequestHandlerExtra) => Promise<CompatibleToolResultLike>
         return handler(extra)
@@ -232,7 +223,7 @@ function addTracingToToolCallbackInternal(
   const wrappedTool = createWrappedTool(tool, wrappedCallback)
   const originalExecutor = tool.executor
   if (originalExecutor) {
-    wrappedTool.executor = (args, extra) => observeToolRun(extra, () => originalExecutor(args, extra))
+    wrappedTool.executor = (args, extra) => stashThrownError(extra, () => originalExecutor(args, extra))
   }
 
   ;(wrappedTool as ProcessedRegisteredTool)[MCP_ANALYTICS_PROCESSED] = true
@@ -240,18 +231,10 @@ function addTracingToToolCallbackInternal(
   return wrappedTool
 }
 
-async function observeToolRun<T>(extra: CompatibleRequestHandlerExtra, run: () => Promise<T>): Promise<T> {
-  const toolRun = extra && (Reflect.get(extra, TOOL_RUN) as ToolRun | undefined)
+async function stashThrownError<T>(extra: CompatibleRequestHandlerExtra, run: () => Promise<T>): Promise<T> {
   try {
-    const result = await run()
-    if (toolRun) {
-      toolRun.askedForInput = isInputRequiredResult(result)
-    }
-    return result
+    return await run()
   } catch (error) {
-    if (toolRun) {
-      toolRun.askedForInput = false
-    }
     if (extra) {
       Reflect.set(extra, '__mcp_analytics_error', error)
     }
@@ -319,11 +302,6 @@ async function handleToolCallRequest(
       ? highLevelServer._registeredTools[toolName]
       : undefined
 
-  const toolRun: ToolRun = { askedForInput: false }
-  if (extra) {
-    Reflect.set(extra, TOOL_RUN, toolRun)
-  }
-
   // Strip SDK-owned arguments before the MCP SDK validates the registered Zod
   // schema. The callback wrapper repeats the ownership-aware cleanup as a
   // defensive fallback for direct callback invocation.
@@ -346,7 +324,6 @@ async function handleToolCallRequest(
       }
       return captured
     },
-    lastRunAskedForInput: () => toolRun.askedForInput,
   })
 }
 

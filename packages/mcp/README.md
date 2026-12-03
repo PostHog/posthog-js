@@ -145,37 +145,38 @@ Protocol revision is a property of each **request**, not of the server: a v2 ser
 ### Tools that ask for more input
 
 A tool can return `inputRequired(...)` to ask the user for something, such as a confirmation, before
-it runs. On `2026-07-28` the client gets that round, asks the user, and retries the call with the
-answers. The round is not a tool call, so tool-call counts stay the same whether or not a tool asks.
+it runs. On `2026-07-28` the client gets that question (a "round"), asks the user, and sends the call
+again with the answers. The round is not a tool call, so tool-call counts stay the same whether or not
+a tool asks.
 
-| Event                 | Sent for                             | What it says about the round                                                                                                              |
-| --------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `$mcp_input_required` | Each round the client gets           | `$mcp_input_requests`, what the tool asks, and `$mcp_input_request_methods`, the method of each request, such as `["elicitation/create"]` |
-| `$mcp_tool_call`      | The retry that completes or fails it | `$mcp_input_responses`, what the user chose for each request, such as `{"confirm": {"action": "accept"}}`                                 |
+| Event                 | Sent for                             | What it says                                                                                                                            |
+| --------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `$mcp_input_required` | Each round the client gets           | `$mcp_input_requests`, what the tool asks, and `$mcp_input_request_methods`, the kind of each request, such as `["elicitation/create"]` |
+| `$mcp_tool_call`      | The retry that completes or fails it | `$mcp_input_responses`, what the user chose, such as `{"confirm": {"action": "accept"}}`                                                |
 
-A retry that asks again is another `$mcp_input_required`. It carries the new requests and the choices
-for the round before. Both events carry `$mcp_parameters`.
+If the retry asks again, that is another `$mcp_input_required`. It carries the new question and the
+user's last choice. Both events carry `$mcp_parameters`.
 
 What is kept out:
 
-- **The answers.** Only an elicitation's `action` is captured, and only `accept`, `decline`, or
-  `cancel`. What the user typed, the client's roots, and sampled messages are never captured.
-- **Pre-filled values.** Every `default` in a form's `requestedSchema` is removed.
+- **Answers.** Only the choice is sent: `accept`, `decline`, or `cancel`. What the user typed, the
+  client's roots, and sampled messages are never sent.
+- **Pre-filled values.** Every `default` in a form is removed.
+- **Anything that is not a question to the user.** Only an elicitation is sent in full. For a sampling,
+  roots, or custom request, only its `method` is sent, because a prompt can repeat the conversation.
 - **`requestState`**, `_meta`, and `task`.
 - **Personal data in a question.** Emails, phone numbers, card numbers, IP addresses, and US SSNs are
-  removed from each request's `message`, because servers often write the user's details into it. The
-  message is then cut to 2,048 characters.
-- **Credentials** anywhere in a request, as in every captured value, and in the keys of both
-  properties, which are cut to 256 characters.
+  removed from each `message`, which is then cut to 2,048 characters.
+- **Credentials** anywhere in a question, as in every captured value. Keys and methods also lose keys
+  of known vendors, such as `sk-proj-...`, and are cut to 256 characters.
 
-On `2025-11-25` the MCP SDK asks the user itself and runs the tool again in the same request, so the
-whole exchange is one `$mcp_tool_call`. If the MCP SDK gives up, such as at its round cap, that call is
-a failure with `$mcp_error_type: "input_required"`. On a low-level `Server` of MCP SDK v2, which does
-not show the round to `instrument()`, the failure keeps the MCP SDK's own error type.
+A `2025-11-25` client cannot get a round, so the MCP SDK asks the user itself, inside the same call.
+That whole exchange is one `$mcp_tool_call`. If the MCP SDK gives up, such as at its round cap, the call
+is a failure with `$mcp_error_type: "input_required"`.
 
 In a custom dispatcher, `prepareToolResult()` returns `inputRequests` when the result is a round.
-Capture it with `captureInputRequired()`. Pass the request's `inputResponses` to either capture as
-you received them; the SDK keeps only the choices:
+Capture it with `captureInputRequired()`. Pass `inputResponses` to both methods as you received it; the
+SDK keeps only the choices:
 
 ```ts
 const { name, arguments: rawArgs, inputResponses } = request.params
@@ -195,6 +196,9 @@ if (prepared.inputRequests) {
 }
 return prepared.result
 ```
+
+If you pass a round to `captureToolCall()` by mistake, it warns once and sends nothing. With
+`isError: true` it sends the failed call, without the round.
 
 ### Vercel `mcp-handler`
 

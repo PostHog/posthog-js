@@ -16,7 +16,6 @@ export const MAX_EVENT_BYTES = 102_400 // 100KB
 // --- Field-level limit constants ---
 const MAX_USER_INTENT_LENGTH = 2048
 const MAX_ERROR_MESSAGE_LENGTH = 2048
-const MAX_INPUT_MESSAGE_LENGTH = 2048
 const MAX_RESOURCE_NAME_LENGTH = 256
 const MAX_METADATA_LENGTH = 256
 const MAX_STACK_FRAMES = 50
@@ -212,9 +211,9 @@ export function limitEntries(payload: unknown): unknown {
 
 // --- Field-level truncation helpers ---
 
-export function truncateString(str: string, maxLength: number): string
-export function truncateString(str: string | undefined, maxLength: number): string | undefined
-export function truncateString(str: string | undefined, maxLength: number): string | undefined {
+function truncateString(str: string, maxLength: number): string
+function truncateString(str: string | undefined, maxLength: number): string | undefined
+function truncateString(str: string | undefined, maxLength: number): string | undefined {
   if (str == null) {
     return str
   }
@@ -224,31 +223,37 @@ export function truncateString(str: string | undefined, maxLength: number): stri
   return str.slice(0, maxLength - TRUNCATION_SUFFIX.length) + TRUNCATION_SUFFIX
 }
 
-/** `entries` under other keys. Of two keys that become equal, the first keeps its entry. */
+/** `entries` under other keys. Of two keys that become equal, the one that sorts first keeps its entry. */
 export function renameEntries(entries: MutableRecord, rename: (key: string) => string): MutableRecord {
-  const renamed = new Map<string, unknown>()
-  for (const [key, value] of Object.entries(entries)) {
+  const kept = new Map<string, string>()
+  for (const key of Object.keys(entries)) {
     const name = rename(key)
-    if (!renamed.has(name)) {
-      renamed.set(name, value)
+    const other = kept.get(name)
+    if (other === undefined || compareCodePoints(key, other) < 0) {
+      kept.set(name, key)
     }
   }
-  return Object.fromEntries(renamed)
+  return Object.fromEntries([...kept].map(([name, key]) => [name, entries[key]]))
 }
 
-function truncateInputRequest(request: unknown): unknown {
-  if (!isRecord(request)) {
-    return request
+/** How far keys are compared by code point. Keys alike for longer compare as strings, which costs less. */
+const COMPARED_LENGTH = 1280
+
+/** Orders strings by Unicode code point. JavaScript's own order puts U+E000 to U+FFFF after the rest. */
+export function compareCodePoints(left: string, right: string): number {
+  const length = Math.min(left.length, right.length, COMPARED_LENGTH)
+  for (let index = 0; index < length; index++) {
+    const difference = codePointOrder(left.charCodeAt(index)) - codePointOrder(right.charCodeAt(index))
+    if (difference !== 0) {
+      return difference
+    }
   }
-  const { method, params } = request
-  const result = { ...request }
-  if (typeof method === 'string') {
-    result.method = truncateString(method, MAX_METADATA_LENGTH)
-  }
-  if (isRecord(params) && typeof params.message === 'string') {
-    result.params = { ...params, message: truncateString(params.message, MAX_INPUT_MESSAGE_LENGTH) }
-  }
-  return result
+  return left === right ? 0 : left < right ? -1 : 1
+}
+
+/** A code unit's place among code points: a surrogate, half of one past U+FFFF, comes last. */
+function codePointOrder(unit: number): number {
+  return unit >= 0xd800 && unit <= 0xdfff ? unit + 0x10000 : unit
 }
 
 function truncateStackFrames(frames: StackFrame[] | undefined): StackFrame[] | undefined {
@@ -428,8 +433,8 @@ function setNestedValue(obj: unknown, path: string[], value: unknown): void {
 const REDUCIBLE_FIELDS = ['parameters', 'response', 'identifyActorData', 'error', 'inputRequests'] as const
 /** Deep enough to keep each request's method, however little room is left. */
 const MIN_INPUT_REQUESTS_DEPTH = 2
-/** For an event whose own keys are too large, which nothing else can shorten. */
-const REDUCED_ROUND_KEY_LENGTH = 32
+/** For an event whose round names are too large on their own, which nothing else can shorten. */
+const REDUCED_ROUND_NAME_LENGTH = 32
 
 /**
  * Ensures an event fits within MAX_EVENT_BYTES by progressively reducing
@@ -461,16 +466,22 @@ function truncateToSize(event: MutableEvent): MutableEvent {
   const truncated = truncateLargestFields(smallest, MAX_EVENT_BYTES)
   return jsonByteSize(truncated) <= MAX_EVENT_BYTES
     ? truncated
-    : truncateLargestFields(shortenRoundKeys(smallest), MAX_EVENT_BYTES)
+    : truncateLargestFields(shortenRoundNames(smallest), MAX_EVENT_BYTES)
 }
 
-function shortenRoundKeys(event: MutableEvent): MutableEvent {
-  const shorten = (entries: MutableRecord | undefined): MutableRecord | undefined =>
-    entries && renameEntries(entries, (key) => truncateString(key, REDUCED_ROUND_KEY_LENGTH))
+function shortenRoundNames(event: MutableEvent): MutableEvent {
+  const shorten = (name: string): string => truncateString(name, REDUCED_ROUND_NAME_LENGTH)
+  const shortenMethod = (request: unknown): unknown =>
+    isRecord(request) && typeof request.method === 'string' ? { ...request, method: shorten(request.method) } : request
+  const { inputRequests, inputResponses, inputRequestMethods } = event
+  const shortened =
+    inputRequests &&
+    Object.fromEntries(Object.entries(inputRequests).map(([key, request]) => [key, shortenMethod(request)]))
   return {
     ...event,
-    inputRequests: shorten(event.inputRequests),
-    inputResponses: shorten(event.inputResponses),
+    inputRequests: shortened && renameEntries(shortened, shorten),
+    inputResponses: inputResponses && renameEntries(inputResponses, shorten),
+    inputRequestMethods: inputRequestMethods?.map(shorten),
   }
 }
 
@@ -529,12 +540,6 @@ export function truncateEvent<T extends Event | McpEvent>(event: T): T {
   // Agent-supplied free text, same trust level as a header. Real model ids are
   // tens of characters; anything past the metadata cap is junk, not a model.
   result.llmModel = truncateString(result.llmModel, MAX_METADATA_LENGTH)
-  result.inputRequestMethods = result.inputRequestMethods?.map((method) => truncateString(method, MAX_METADATA_LENGTH))
-  result.inputRequests =
-    result.inputRequests &&
-    Object.fromEntries(
-      Object.entries(result.inputRequests).map(([key, request]) => [key, truncateInputRequest(request)])
-    )
 
   // Error field limits — operate on the core `$exception_list` shape
   if (result.error != null && typeof result.error === 'object') {

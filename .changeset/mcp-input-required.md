@@ -2,4 +2,4 @@
 '@posthog/mcp': minor
 ---
 
-Record an `input_required` round as `$mcp_input_required` instead of a `$mcp_tool_call`, with what the tool asked and what the user chose, and add `PostHogMCP.captureInputRequired()` for custom dispatchers.
+Record a tool that asks the user for input as `$mcp_input_required`, with the question and the user's choice, instead of a second `$mcp_tool_call`
