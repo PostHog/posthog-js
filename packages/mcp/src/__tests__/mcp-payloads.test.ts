@@ -79,6 +79,7 @@ describe('buildCapturedMcpParameters', () => {
     ['a JSON array', '{"secret": ["hunter2", "x]y"], "a": 1}', '{"secret": "[redacted]", "a": 1}'],
     ['a JSON number', '{"api_key": 12.5}', '{"api_key": "[redacted]"}'],
     ['a JSON member cut off', '{"password": "hunter2', '{"password": "[redacted]"'],
+    ['a JSON member with an escaped key', '{"p\\u0061ssword": "hunter2"}', '{"p\\u0061ssword": "[redacted]"}'],
     ['a JSON object', '{"cookie": {"session": "hunter2}"}, "a": 1}', '{"cookie": "[redacted]", "a": 1}'],
     ['a JSON array of objects', '{"token": [{"v": "hunter2"}, ["x"]], "a": 1}', '{"token": "[redacted]", "a": 1}'],
     ['a JSON object cut off', '{"password": {"v": "hunter2', '{"password": "[redacted]"'],

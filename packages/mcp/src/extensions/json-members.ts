@@ -1,8 +1,8 @@
-const KEYS =
-  'authorization|cookie|set-cookie|x-api-key|api[-_]?key|api[-_]?token|access[-_]?token|refresh[-_]?token|token|password|secret|client[-_]?secret|private[-_]?key'
+import { shouldRedactKey } from '@posthog/core'
 
 // Lazy repeats: a greedy one over megabytes overflows the stack.
-const MEMBER_START = new RegExp(`"(?:${KEYS})"\\s*?:\\s*?(?!\\s)`, 'gi')
+// A key as long as a sensitive one, whose characters may be written as `\u0070`.
+const MEMBER_START = /"((?:[\w-]|\\u00[2-7][\da-f]){5,13})"\s*?:\s*?(?!\s)/gi
 const SCALAR = /-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false/y
 
 /**
@@ -17,7 +17,10 @@ export function redactJsonMembers(text: string): string {
   const parts: string[] = []
   let last = 0
   MEMBER_START.lastIndex = 0
-  while (MEMBER_START.exec(text)) {
+  for (let match = MEMBER_START.exec(text); match; match = MEMBER_START.exec(text)) {
+    if (!shouldRedactKey(decodeKey(match[1]))) {
+      continue
+    }
     const start = MEMBER_START.lastIndex
     const end = valueEnd(text, start)
     if (end > start) {
@@ -26,6 +29,10 @@ export function redactJsonMembers(text: string): string {
     }
   }
   return parts.join('') + text.slice(last)
+}
+
+function decodeKey(key: string): string {
+  return key.replace(/\\u(.{4})/g, (_match, code: string) => String.fromCharCode(parseInt(code, 16)))
 }
 
 function valueEnd(text: string, start: number): number {
