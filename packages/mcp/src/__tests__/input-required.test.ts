@@ -370,6 +370,27 @@ describe('input_required rounds', () => {
       expect(calls()[0]).toMatchObject({ [P.IsError]: true, [P.ErrorType]: 'input_required' })
     })
 
+    it('records a failed call of type input_required over HTTP without a version header', async () => {
+      const handler = createMcpHandler(() => build(askForConfirmation), { responseMode: 'json' })
+      const response = await handler.fetch(
+        new Request('http://localhost/mcp', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name: 'send_invoice', arguments: {} },
+          }),
+        })
+      )
+      await response.text()
+
+      expect(rounds()).toHaveLength(0)
+      expect(calls()).toHaveLength(1)
+      expect(calls()[0]).toMatchObject({ [P.IsError]: true, [P.ErrorType]: 'input_required' })
+    })
+
     it('keeps the error of a tool that fails by itself after the answers', async () => {
       await legacyCall(
         build((answers) => {

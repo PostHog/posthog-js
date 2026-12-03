@@ -70,6 +70,10 @@ describe('buildCapturedMcpParameters', () => {
   it.each([
     ['a vendor key', 'use sk-proj-Ab1Cd2Ef3Gh4Ij5Kl6Mn7 now', 'use [redacted] now'],
     ['a random key', 'key aB3dE5gH7jK9mN1pQ3sT5vW7xY9z', 'key [redacted]'],
+    ['a random key before a comma', 'Use aB3dE5gH7jK9mN1pQ3sT5vW7xY9z, then go', 'Use [redacted], then go'],
+    ['a random key in a code span', 'Use `aB3dE5gH7jK9mN1pQ3sT5vW7xY9z`', 'Use `[redacted]`'],
+    ['a UUID before a comma', '019A4F2E-1C3D-7B8A-9E0F-1A2B3C4D5E6F, then go', undefined],
+    ['a file name in JSON text', '{"file": "MyCompany-Report_2026.pdf"}', undefined],
     ['a JSON member', '{"password": "hunter2", "a": 1}', '{"password": "[redacted]", "a": 1}'],
     ['a JSON member with an escaped quote', '{"token":"hunter\\"2"}', '{"token":"[redacted]"}'],
     ['a JSON array', '{"secret": ["hunter2", "x]y"], "a": 1}', '{"secret": "[redacted]", "a": 1}'],

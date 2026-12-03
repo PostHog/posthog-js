@@ -7,6 +7,7 @@ import type { ErrorProperties, Event, McpEvent } from '../types'
 import { MCPAnalyticsEventType } from './event-types'
 import { sanitizeCapturedValue, sanitizeFreeText, sanitizeNameText, sanitizeParameters } from './mcp-payloads'
 import { sanitizeInputRequests, sanitizeInputResponses, sanitizeName } from './round-sanitization'
+import { limitEntries } from './truncation'
 
 type SanitizedRecord = Record<string, unknown>
 
@@ -27,11 +28,11 @@ export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
   const result = { ...event }
 
   if (result.response != null) {
-    result.response = sanitizeResponse(result.response)
+    result.response = sanitizeResponse(limitEntries(result.response))
   }
 
   if (result.parameters != null) {
-    result.parameters = sanitizeParameters(result.parameters)
+    result.parameters = sanitizeParameters(limitEntries(result.parameters))
   }
 
   // Every event type, not just `resources/read`: the `$exception` sibling

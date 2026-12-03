@@ -165,7 +165,8 @@ What is kept out:
 - **Pre-filled values.** Every `default` in a form is removed.
 - **Anything that is not a question to the user.** Only an elicitation is sent in full. For a sampling,
   roots, or custom request, only its `method` is sent, because a prompt can repeat the conversation.
-- **`requestState`**, `_meta`, and `task`.
+- **`requestState`**, and a question's `_meta` and `task`. The call's own `_meta` stays in `$mcp_parameters`;
+  remove it in `beforeSend` if you need to.
 - **Personal data in a question.** Emails, phone numbers, card numbers, IP addresses, and US SSNs are
   removed from each `message`, which is then cut to 2,048 characters.
 - **Credentials** anywhere in a question, its keys, and its methods, as in every captured value. That
@@ -183,7 +184,15 @@ SDK keeps only the choices:
 ```ts
 const { name, arguments: rawArgs, inputResponses } = request.params
 const preparedCall = posthog.prepareToolCall(name, rawArgs, { originalTool })
-const prepared = posthog.prepareToolResult(await runTool(name, preparedCall.args), preparedCall)
+let toolResult
+let thrown
+try {
+  toolResult = await runTool(name, preparedCall.args)
+} catch (error) {
+  thrown = error
+  toolResult = { content: [{ type: 'text', text: String(error) }], isError: true }
+}
+const prepared = posthog.prepareToolResult(toolResult, preparedCall)
 const capture = {
   toolName: name,
   inputResponses,
@@ -194,7 +203,12 @@ const capture = {
 if (prepared.inputRequests) {
   posthog.captureInputRequired({ ...capture, inputRequests: prepared.inputRequests })
 } else {
-  posthog.captureToolCall({ ...capture, intent: preparedCall.intent })
+  posthog.captureToolCall({
+    ...capture,
+    intent: preparedCall.intent,
+    isError: toolResult.isError === true,
+    error: thrown,
+  })
 }
 return prepared.result
 ```

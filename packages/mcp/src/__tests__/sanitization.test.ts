@@ -30,6 +30,17 @@ function makeEvent(overrides: Partial<Event>): LooseEvent {
   } as LooseEvent
 }
 
+describe('sanitizeEvent - entry limits', () => {
+  it.each(['response', 'parameters'])('reads only the entries of %s that the event can keep', (field) => {
+    let read = 0
+    const row = Object.defineProperty({}, 'a', { enumerable: true, get: () => ++read })
+    sanitizeEvent({ [field]: { rows: Array(10_000).fill(row) } } as unknown as Parameters<typeof sanitizeEvent>[0])
+
+    expect(read).toBeGreaterThan(0)
+    expect(read).toBeLessThan(1_000)
+  })
+})
+
 describe('sanitizeEvent - response content blocks', () => {
   it('should replace image and audio blocks but keep text blocks', () => {
     const event = makeEvent({

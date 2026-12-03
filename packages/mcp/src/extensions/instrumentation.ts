@@ -358,8 +358,12 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
   return finalResult
 }
 
-function isLegacyCall({ event, requestAttribution }: PreparedToolEvent): boolean {
-  return isLegacyRevision(event.protocolVersion ?? requestAttribution.protocolVersion)
+function requestVersion({ event, requestAttribution }: PreparedToolEvent): string | undefined {
+  return event.protocolVersion ?? requestAttribution.protocolVersion
+}
+
+function isLegacyCall(preparedEvent: PreparedToolEvent): boolean {
+  return isLegacyRevision(requestVersion(preparedEvent))
 }
 
 /**
@@ -372,7 +376,11 @@ function setUnfinishedRoundErrorType(
   lastRunAskedForInput: () => boolean,
   extra: CompatibleRequestHandlerExtra | undefined
 ): void {
-  if (preparedEvent && isLegacyCall(preparedEvent) && lastRunAskedForInput() && !isAborted(extra)) {
+  if (!preparedEvent || !lastRunAskedForInput() || isAborted(extra)) {
+    return
+  }
+  // A modern request declares its version, so one without a version is a legacy client's.
+  if (!requestVersion(preparedEvent) || isLegacyCall(preparedEvent)) {
     preparedEvent.event.errorType = INPUT_REQUIRED_ERROR_TYPE
   }
 }

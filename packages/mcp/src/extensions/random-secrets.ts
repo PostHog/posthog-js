@@ -7,6 +7,9 @@ const MIN_ENTROPY_BITS = 3.8
 const MIN_CHARACTER_CLASSES = 3
 /** In a repr or other structured text, never in a bare token. */
 const STRUCTURE = /[()[\]{}<>'"`,;]/
+/** Around a word in prose. Not `"`, which also wraps every value of JSON text, such as a file name. */
+const OPENING = "(`'"
+const CLOSING = ")`',;"
 /** An id or a hash: a UUID, a commit, or a `traceparent`. */
 const HEX_ID = /^[0-9a-f-]+$/i
 const PATH_WORD = /^[a-z][a-z.]*$/
@@ -19,10 +22,22 @@ export function redactRandomSecrets(text: string): string {
   // Split, not matched: a pattern over a word of megabytes overflows the stack.
   return text
     .split(/(\s)/)
-    .map((word) =>
-      word.length >= MIN_LENGTH && isRandom(word.slice(0, MAX_JUDGED).replace(MARKERS, '')) ? REDACTED_VALUE : word
-    )
+    .map((word) => (word.length >= MIN_LENGTH ? redactWord(word) : word))
     .join('')
+}
+
+/** Judges the word without the punctuation a sentence puts around it, and keeps that punctuation. */
+function redactWord(word: string): string {
+  let start = 0
+  let end = word.length
+  while (start < end && OPENING.includes(word[start])) {
+    start++
+  }
+  while (end > start && CLOSING.includes(word[end - 1])) {
+    end--
+  }
+  const judged = word.slice(start, Math.min(end, start + MAX_JUDGED)).replace(MARKERS, '')
+  return isRandom(judged) ? word.slice(0, start) + REDACTED_VALUE + word.slice(end) : word
 }
 
 function isRandom(word: string): boolean {
