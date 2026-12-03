@@ -4,6 +4,7 @@ const globallyReservedPrivateProperties = ['_addCaptureHook', '_send_request']
 const crossBundlePrivateProperties = [
     ...globallyReservedPrivateProperties,
     '_captureEvent',
+    '_isCookieOnly',
     '_onIdentityChanged',
     '_onOptOut',
     '_onIdentityCleared',

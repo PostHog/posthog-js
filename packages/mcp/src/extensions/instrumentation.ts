@@ -151,6 +151,12 @@ interface TraceToolCallParams {
   execute: ToolExecutor
   /** Optional schema-derived ownership override for adapters with direct registry access. */
   parameterOwnership?: AnalyticsParameterOwnership
+  /**
+   * Whether the server's own listing would declare `_mcp_instructions` for this
+   * tool. Called only when no listing on this instance answered and the handle
+   * could be mirrored, because answering may convert the whole output schema.
+   */
+  resolveOutputInstructions?: () => boolean
   inputSchema?: unknown
   /**
    * Event type to capture. Defaults to a tool call; the `get_more_tools` virtual
@@ -216,6 +222,7 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
     extra,
     execute,
     parameterOwnership,
+    resolveOutputInstructions,
     inputSchema,
     eventType,
     explicitContextIntent,
@@ -236,7 +243,8 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
     request.params?.name,
     parameterOwnership,
     isVirtualAnalyticsTool,
-    client
+    client,
+    resolveOutputInstructions
   )
   // Reading the argument and removing it are separate questions: deleting one the
   // application declared costs the customer their call, so the strip below still
@@ -450,7 +458,8 @@ function getActiveAnalyticsParameterOwnership(
   toolName: string | undefined,
   override: AnalyticsParameterOwnership | undefined,
   isVirtualAnalyticsTool: boolean,
-  client: RequestClient
+  client: RequestClient,
+  resolveOutputInstructions?: () => boolean
 ): ActiveAnalyticsParameterOwnership {
   const listed = toolName ? data.toolAnalyticsParameterOwnership.get(toolName) : undefined
   const ownership = override ?? listed
@@ -462,15 +471,15 @@ function getActiveAnalyticsParameterOwnership(
   return {
     strip: enabledArgumentOwnership(enabled, ownership, false),
     read: enabledArgumentOwnership(enabled, ownership, true),
-    // Deliberately read off `listed`, never the override: only the advertised
-    // JSON Schema can say whether `tools/list` declared `_mcp_instructions` (an
-    // override is built from the live registry, which holds Zod on the
-    // high-level path). An instance that never served a listing has no answer
-    // and fails closed — writing an undeclared key fails the customer's entire
-    // tool result under `additionalProperties: false`. See ADR-0004 for the
-    // per-request-instance gap this leaves and the planned fix.
+    // A listing served on this instance wins; otherwise only a resolver that
+    // reads the registry the way the MCP SDK advertises it (the high-level path)
+    // may answer. With neither, fail closed — writing an undeclared key fails the
+    // customer's entire tool result under `additionalProperties: false` (ADR-0004).
     // A handle-free client's listing never declared `_mcp_instructions`.
-    outputInstructions: enabled.conversationId && !client.row?.handleFree && listed?.outputInstructions === true,
+    outputInstructions:
+      enabled.conversationId &&
+      !client.row?.handleFree &&
+      (listed ? listed.outputInstructions === true : resolveOutputInstructions?.() === true),
   }
 }
 

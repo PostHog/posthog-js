@@ -1,5 +1,41 @@
 # posthog-node
 
+## 6.4.1
+
+### Patch Changes
+
+- [#6041](https://github.com/PostHog/posthog-js/pull/6041) [`755fe4c`](https://github.com/PostHog/posthog-js/commit/755fe4cffc34197425a2a6bff59ce4922608472c) Thanks [@shuaiyafei](https://github.com/shuaiyafei)! - Respect http-errors status codes in the NestJS interceptor.
+  (2026-12-03)
+
+## 6.4.0
+
+### Minor Changes
+
+- [#5819](https://github.com/PostHog/posthog-js/pull/5819) [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252) Thanks [@marandaneto](https://github.com/marandaneto)! - Add `personPropertyKeysKnownAbsent` and `groupPropertyKeysKnownAbsent` flag evaluation options, so local evaluation can resolve `is_not_set` and negated filters without a `/flags` request.
+  (2026-12-03)
+
+- [#6012](https://github.com/PostHog/posthog-js/pull/6012) [`dba0fad`](https://github.com/PostHog/posthog-js/commit/dba0fadd1cc53440d037b55ce0158b5d8b5f79a2) Thanks [@mayteio](https://github.com/mayteio)! - Add `headers` and `tags` options to `posthog.emails.send` for emails sent with `templateKey`.
+  (2026-12-03)
+
+### Patch Changes
+
+- [#5819](https://github.com/PostHog/posthog-js/pull/5819) [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252) Thanks [@marandaneto](https://github.com/marandaneto)! - Skip each group condition without a usable group key instead of returning `false` for the whole group flag, so a person condition in a group flag still matches. A group flag with a holdout above 0% and no usable group key now falls back to `/flags` instead of resolving locally.
+  (2026-12-03)
+
+- [#5819](https://github.com/PostHog/posthog-js/pull/5819) [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252) Thanks [@marandaneto](https://github.com/marandaneto)! - Read a group filter of another group type from that group type's properties and known-absent keys in local flag evaluation, and treat a group filter without `group_type_index` in a person condition as unsupported, as the flags service does.
+  (2026-12-03)
+
+- [#5819](https://github.com/PostHog/posthog-js/pull/5819) [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252) Thanks [@marandaneto](https://github.com/marandaneto)! - Read person properties for person filters and person cohort leaves in group conditions during local flag evaluation, as `/flags` does, instead of the group's properties. A person condition in a group flag now also buckets by the distinct id (or `$device_id` for device bucketing) instead of the group key, as `/flags` does, so people in a partial rollout can move in or out of it.
+  (2026-12-03)
+
+- [#5819](https://github.com/PostHog/posthog-js/pull/5819) [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252) Thanks [@marandaneto](https://github.com/marandaneto)! - Treat an empty, null, boolean, array, object or non-finite number group key as no group key in local flag evaluation, so its group conditions don't match.
+  (2026-12-03)
+
+- [#6030](https://github.com/PostHog/posthog-js/pull/6030) [`b194f6e`](https://github.com/PostHog/posthog-js/commit/b194f6ea78f24d3577e5631bc1049192f6379fe2) Thanks [@Silthus](https://github.com/Silthus)! - Deprecate the `category` option of `posthog.emails.send()`. Code-sent emails are staying strictly transactional, and the server feature flag for categories on code sends is off. A send that sets `category` is now refused with `invalid_form` before any request and never sends the field; send marketing email through a PostHog workflow. Sends without `category` are unchanged.
+  (2026-12-03)
+- Updated dependencies [[`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252)]:
+  - @posthog/core@1.70.0
+
 ## 6.3.0
 
 ### Minor Changes
