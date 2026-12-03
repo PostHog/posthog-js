@@ -596,6 +596,41 @@ function getJsonLdScripts(node: Node): HTMLScriptElement[] {
     return Array.from((node as Element).querySelectorAll('script')).filter(isJsonLdScript)
 }
 
+function hasPrivacyClassInDocument(doc: Document, classRules: ReadonlyArray<string | RegExp | undefined>): boolean {
+    const classNames: string[] = []
+    for (const rule of classRules) {
+        if (typeof rule === 'string') {
+            if (rule) {
+                if (doc.getElementsByClassName(rule).length > 0) {
+                    return true
+                }
+                classNames.push(rule)
+            }
+        } else if (rule) {
+            return true
+        }
+    }
+    if (!classNames.length) {
+        return false
+    }
+    const roots: Array<Document | ShadowRoot> = [doc]
+    const seen = new Set<Node>(roots)
+    while (roots.length) {
+        const root = roots.pop()!
+        for (const el of Array.from(root.querySelectorAll('*'))) {
+            if (root !== doc && classNames.some((name) => el.classList.contains(name))) {
+                return true
+            }
+            const shadow = el.shadowRoot
+            if (shadow && !seen.has(shadow)) {
+                seen.add(shadow)
+                roots.push(shadow)
+            }
+        }
+    }
+    return false
+}
+
 export function startJsonLdCapture(
     doc: Document,
     MutationObserverClass: typeof MutationObserver,
@@ -609,15 +644,11 @@ export function startJsonLdCapture(
     const getCaptureState = options.getCaptureState || (() => true)
     let remainingLength = MAX_JSON_LD_LENGTH
     const hasCapturedDomId = createCapturedDomIdMatcher(doc, options)
-    const hasPrivacyRuleMatch = (classRule?: string | RegExp, selector?: string | null): boolean =>
-        !!selector ||
-        (typeof classRule === 'string'
-            ? !!classRule && doc.getElementsByClassName(classRule).length > 0
-            : Boolean(classRule))
     const allowFreeText = (): boolean =>
         !options.maskTextFn &&
-        !hasPrivacyRuleMatch(options.maskTextClass, options.maskTextSelector) &&
-        !hasPrivacyRuleMatch(options.blockClass, options.blockSelector)
+        !options.maskTextSelector &&
+        !options.blockSelector &&
+        !hasPrivacyClassInDocument(doc, [options.maskTextClass, options.blockClass])
 
     const captureScript = (script: HTMLScriptElement): void => {
         try {

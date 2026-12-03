@@ -285,6 +285,32 @@ describe('JSON-LD replay capture', () => {
                 document.body.innerHTML = '<h1>Jane Doe</h1>'
             },
         },
+        {
+            name: 'maskTextClass string inside nested shadow root',
+            options: { maskTextClass: 'ph-mask' },
+            setup: () => {
+                const outer = document.createElement('div')
+                const inner = document.createElement('div')
+                const masked = document.createElement('span')
+                masked.className = 'ph-mask'
+                masked.textContent = 'Jane Doe'
+                outer.attachShadow({ mode: 'open' }).append(inner)
+                inner.attachShadow({ mode: 'open' }).append(masked)
+                document.body.append(outer)
+            },
+        },
+        {
+            name: 'blockClass string inside shadow root',
+            options: { blockClass: 'ph-no-capture' },
+            setup: () => {
+                const host = document.createElement('div')
+                const blocked = document.createElement('span')
+                blocked.className = 'ph-no-capture'
+                blocked.textContent = 'Jane Doe'
+                host.attachShadow({ mode: 'open' }).append(blocked)
+                document.body.append(host)
+            },
+        },
         { name: 'RegExp maskTextClass', options: { maskTextClass: /ph-mask/ }, setup: () => {} },
         { name: 'RegExp blockClass', options: { blockClass: /ph-no-capture/ }, setup: () => {} },
     ])('drops free-text fields in head JSON-LD when $name can hide DOM text', ({ options, setup }) => {
