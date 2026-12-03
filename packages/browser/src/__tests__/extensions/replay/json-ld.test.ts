@@ -437,8 +437,8 @@ describe('JSON-LD replay capture', () => {
                     '@context': 'https://schema.org',
                     '@type': 'Article',
                     datePublished: '2026-01-01',
-                    identifier: `${i}-${'s'.repeat(17_500)}`,
-                    headline: 'Article headline',
+                    genre: `${i}-${'s'.repeat(17_500)}`,
+                    headline: 'h'.repeat(1_500),
                 })
             )
         }
