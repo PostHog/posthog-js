@@ -107,6 +107,11 @@ describe('package.json#exports routing', () => {
 
 describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
     const expectedArtifacts = [
+        'index.js',
+        'index.d.ts',
+        'index.client.js',
+        'index.edge.js',
+        'client/ClientPostHogProvider.js',
         'pages.client.js',
         'pages.client.d.ts',
         'pages.edge.js',
@@ -131,6 +136,11 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
     it.each(expectedArtifacts)('emits dist/%s', async (artifact) => {
         const stat = await fs.stat(path.join(DIST_DIR, artifact))
         expect(stat.isFile()).toBe(true)
+    })
+
+    it("preserves the 'use client' directive at the top of dist/client/ClientPostHogProvider.js", async () => {
+        const source = await fs.readFile(path.join(DIST_DIR, 'client/ClientPostHogProvider.js'), 'utf8')
+        expect(source).toMatch(/^['"]use client['"]/)
     })
 })
 

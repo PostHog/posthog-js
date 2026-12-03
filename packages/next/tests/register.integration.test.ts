@@ -5,15 +5,15 @@ vi.mock('next/headers.js', () => ({
     headers: vi.fn(async () => new Headers()),
 }))
 vi.mock('../src/client/ClientPostHogProvider.js', () => ({
-    ClientPostHogProvider: ({
+    PostHogClientBoundary: ({
         projectToken,
-        options,
+        clientOptions,
         children,
     }: {
         projectToken: string
-        options: Record<string, unknown>
+        clientOptions: Record<string, unknown>
         children: unknown
-    }) => ({ type: 'ClientPostHogProvider', props: { projectToken, options, children } }),
+    }) => ({ type: 'PostHogClientBoundary', props: { projectToken, clientOptions, children } }),
 }))
 
 import { isFunction } from '@posthog/core'
@@ -398,11 +398,11 @@ describe('Next.js registerPostHog integration with shared node client cache', ()
 
             // PostHogProvider resolves the sole registered phc_ token and host without forwarding serverOptions.
             const rendered = (await PostHogProvider({ children: 'child' })) as unknown as {
-                props: { projectToken: string; options: Record<string, unknown> }
+                props: { projectToken: string; clientOptions: Record<string, unknown> }
             }
             expect(rendered.props.projectToken).toBe(projectToken)
-            expect(rendered.props.options.api_host).toBe(host)
-            expect(JSON.stringify(rendered.props.options)).not.toContain('phx_server_only_secret')
+            expect(rendered.props.clientOptions.api_host).toBe(host)
+            expect(JSON.stringify(rendered.props.clientOptions)).not.toContain('phx_server_only_secret')
 
             // Explicit clientOptions.api_host still takes precedence over registered server host,
             // and ui_host derives from the registered server host when api_host is a relative proxy path.
@@ -410,11 +410,11 @@ describe('Next.js registerPostHog integration with shared node client cache', ()
                 children: 'child',
                 clientOptions: { api_host: '/ingest' },
             })) as unknown as {
-                props: { projectToken: string; options: Record<string, unknown> }
+                props: { projectToken: string; clientOptions: Record<string, unknown> }
             }
             expect(proxied.props.projectToken).toBe(projectToken)
-            expect(proxied.props.options.api_host).toBe('/ingest')
-            expect(proxied.props.options.ui_host).toBe(host)
+            expect(proxied.props.clientOptions.api_host).toBe('/ingest')
+            expect(proxied.props.clientOptions.ui_host).toBe(host)
 
             expect(nodeCache?.size).toBe(1)
             expect(errorSpy).not.toHaveBeenCalled()
@@ -439,17 +439,17 @@ describe('Next.js registerPostHog integration with shared node client cache', ()
         const direct = (await PostHogProvider({
             projectToken: 'phc_split_host',
             children: 'child',
-        })) as unknown as { props: { options: Record<string, unknown> } }
-        expect(direct.props.options.api_host).toBe('https://us.i.posthog.com')
+        })) as unknown as { props: { clientOptions: Record<string, unknown> } }
+        expect(direct.props.clientOptions.api_host).toBe('https://us.i.posthog.com')
 
         // Reverse-proxy api_host derives ui_host from absolute NEXT_PUBLIC_POSTHOG_HOST instead of leaking the internal server host.
         const proxied = (await PostHogProvider({
             projectToken: 'phc_split_host',
             clientOptions: { api_host: '/ingest' },
             children: 'child',
-        })) as unknown as { props: { options: Record<string, unknown> } }
-        expect(proxied.props.options.api_host).toBe('/ingest')
-        expect(proxied.props.options.ui_host).toBe('https://us.posthog.com')
+        })) as unknown as { props: { clientOptions: Record<string, unknown> } }
+        expect(proxied.props.clientOptions.api_host).toBe('/ingest')
+        expect(proxied.props.clientOptions.ui_host).toBe('https://us.posthog.com')
 
         // Relative NEXT_PUBLIC_POSTHOG_HOST ('/ingest') keeps the proxy path and derives ui_host from the registered host.
         await registerPostHog({
@@ -461,17 +461,17 @@ describe('Next.js registerPostHog integration with shared node client cache', ()
         const envProxied = (await PostHogProvider({
             projectToken: 'phc_eu_proxy',
             children: 'child',
-        })) as unknown as { props: { options: Record<string, unknown> } }
-        expect(envProxied.props.options.api_host).toBe('/ingest')
-        expect(envProxied.props.options.ui_host).toBe('https://eu.posthog.com')
+        })) as unknown as { props: { clientOptions: Record<string, unknown> } }
+        expect(envProxied.props.clientOptions.api_host).toBe('/ingest')
+        expect(envProxied.props.clientOptions.ui_host).toBe('https://eu.posthog.com')
 
         // When NEXT_PUBLIC_POSTHOG_HOST is unset, PostHogProvider falls back to the registered host.
         delete process.env.NEXT_PUBLIC_POSTHOG_HOST
         const fallback = (await PostHogProvider({
             projectToken: 'phc_eu_proxy',
             children: 'child',
-        })) as unknown as { props: { options: Record<string, unknown> } }
-        expect(fallback.props.options.api_host).toBe('https://eu.i.posthog.com')
+        })) as unknown as { props: { clientOptions: Record<string, unknown> } }
+        expect(fallback.props.clientOptions.api_host).toBe('https://eu.i.posthog.com')
     })
 
     it('rejects credential-bearing registered server hosts from PostHogProvider browser props without logging credentials', async () => {
@@ -489,11 +489,11 @@ describe('Next.js registerPostHog integration with shared node client cache', ()
             const rendered = (await PostHogProvider({
                 projectToken: 'phc_cred_host',
                 children: 'child',
-            })) as unknown as { props: { options: Record<string, unknown> } }
+            })) as unknown as { props: { clientOptions: Record<string, unknown> } }
 
-            expect(rendered.props.options.api_host).toBe('https://us.i.posthog.com')
-            expect(JSON.stringify(rendered.props.options)).not.toContain('svc_user')
-            expect(JSON.stringify(rendered.props.options)).not.toContain('s3cr3t_pass')
+            expect(rendered.props.clientOptions.api_host).toBe('https://us.i.posthog.com')
+            expect(JSON.stringify(rendered.props.clientOptions)).not.toContain('svc_user')
+            expect(JSON.stringify(rendered.props.clientOptions)).not.toContain('s3cr3t_pass')
             expect(warnSpy).toHaveBeenCalledTimes(1)
             expect(String(warnSpy.mock.calls[0][0])).not.toContain('svc_user')
             expect(String(warnSpy.mock.calls[0][0])).not.toContain('s3cr3t_pass')
@@ -504,11 +504,11 @@ describe('Next.js registerPostHog integration with shared node client cache', ()
                 projectToken: 'phc_cred_host',
                 clientOptions: { api_host: '/ingest' },
                 children: 'child',
-            })) as unknown as { props: { options: Record<string, unknown> } }
+            })) as unknown as { props: { clientOptions: Record<string, unknown> } }
 
-            expect(proxied.props.options.api_host).toBe('/ingest')
-            expect(proxied.props.options.ui_host).toBeUndefined()
-            expect(JSON.stringify(proxied.props.options)).not.toContain('s3cr3t_pass')
+            expect(proxied.props.clientOptions.api_host).toBe('/ingest')
+            expect(proxied.props.clientOptions.ui_host).toBeUndefined()
+            expect(JSON.stringify(proxied.props.clientOptions)).not.toContain('s3cr3t_pass')
             expect(warnSpy).not.toHaveBeenCalled()
         } finally {
             warnSpy.mockRestore()
