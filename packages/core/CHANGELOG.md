@@ -1,5 +1,17 @@
 # @posthog/core
 
+## 1.70.0
+
+### Minor Changes
+
+- [#5819](https://github.com/PostHog/posthog-js/pull/5819) [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252) Thanks [@marandaneto](https://github.com/marandaneto)! - Add `personPropertyKeysKnownAbsent` and `groupPropertyKeysKnownAbsent` flag evaluation options, so local evaluation can resolve `is_not_set` and negated filters without a `/flags` request.
+  (2026-12-03)
+
+### Patch Changes
+
+- Updated dependencies [[`af4f754`](https://github.com/PostHog/posthog-js/commit/af4f7546ff9d9aa6e980f4228b3ad8d21745c614)]:
+  - @posthog/types@1.428.1
+
 ## 1.69.9
 
 ### Patch Changes

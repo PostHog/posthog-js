@@ -1,5 +1,12 @@
 # @posthog/types
 
+## 1.428.1
+
+### Patch Changes
+
+- [#6007](https://github.com/PostHog/posthog-js/pull/6007) [`af4f754`](https://github.com/PostHog/posthog-js/commit/af4f7546ff9d9aa6e980f4228b3ad8d21745c614) Thanks [@jordanm-posthog](https://github.com/jordanm-posthog)! - Heatmaps now respect the project's heatmap capture URL allowlist. When the allowlist is enforced, heatmap data is only sent for URLs that match it.
+  (2026-12-03)
+
 ## 1.428.0
 
 ### Minor Changes

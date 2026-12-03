@@ -1,5 +1,18 @@
 # @posthog/convex
 
+## 2.3.0
+
+### Minor Changes
+
+- [#5911](https://github.com/PostHog/posthog-js/pull/5911) [`76be0f2`](https://github.com/PostHog/posthog-js/commit/76be0f23410ced8882d7cba90a2c51fdb99d308d) Thanks [@posthog](https://github.com/apps/posthog)! - Add an event-only component, `@posthog/convex/events-only/convex.config`, that registers no flag-refresh cron.
+  (2026-12-03)
+
+### Patch Changes
+
+- Updated dependencies [[`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`dba0fad`](https://github.com/PostHog/posthog-js/commit/dba0fadd1cc53440d037b55ce0158b5d8b5f79a2), [`b194f6e`](https://github.com/PostHog/posthog-js/commit/b194f6ea78f24d3577e5631bc1049192f6379fe2)]:
+  - posthog-node@6.4.0
+  - @posthog/core@1.70.0
+
 ## 2.2.0
 
 ### Minor Changes

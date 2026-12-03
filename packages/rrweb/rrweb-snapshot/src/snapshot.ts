@@ -1789,7 +1789,10 @@ export function serializeNodeWithId(
             onStylesheetLoad,
             stylesheetLoadTimeout,
             keepIframeSrcFn,
-            depth: depth + 1,
+            // An iframe document is serialized from a new call stack and sent
+            // as its own event, so the depth of the iframe element in its
+            // parent page does not count against it.
+            depth: 0,
             maxDepth,
           });
 

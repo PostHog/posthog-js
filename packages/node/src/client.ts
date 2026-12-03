@@ -1235,8 +1235,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
-   * Send transactional email from PostHog templates, or transactional and marketing email from inline code, read send
-   * status, and update topic preferences.
+   * Send transactional email from PostHog templates or inline code, read send status, and update topic preferences.
    *
    * - **Credentials and scopes.** Needs `secretKey` (`phs_...`). `send` needs `transactional_email:write`, `get` needs `transactional_email:read` or `transactional_email:write`, `setPreferences` needs `messaging_preference:write`, and `hog_flow:write` keys cover all three. Set `enableLocalEvaluation: false` when the key is only for email.
    * - **Routing and retries.** Requests go to `appHost`, or the PostHog Cloud app host for `host`. Configure `emailRequestTimeoutMs` and `emailRequestMaxRetries` per client.
@@ -1248,8 +1247,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * const client = new PostHog('phc_...', { secretKey: 'phs_...', host: 'https://eu.i.posthog.com' })
    * const { data, error } = await client.emails.send({
    *   to: 'user@example.com',
-   *   templateId: '0190f6d2-7c1e-7b3a-9f5e-1c2d3e4f5a6b',
-   *   templateData: { name: 'Ada' },
+   *   templateKey: 'welcome',
+   *   subject: 'Welcome to Acme',
+   *   html: '<p>Hi Ada, welcome to Acme.</p>',
    *   distinctId: 'user_123',
    *   idempotencyKey: 'welcome:user_123',
    * })
