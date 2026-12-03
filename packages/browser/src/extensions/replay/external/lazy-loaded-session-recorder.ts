@@ -1553,8 +1553,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     stop(preserveStyleRuleSourceHandoff = false) {
-        if (!this._isStoppingAfterCompression) {
-            this._discardHeldBufferOnStop = this._instance.has_opted_out_capturing()
+        // a stop while opted out drops held data now and latches until any deferred stop completes
+        if (this._instance.has_opted_out_capturing()) {
+            this._discardHeldBufferOnStop = true
+            this._dropHeldBufferCarriedAcrossStop()
+        } else if (!this._isStoppingAfterCompression) {
+            this._discardHeldBufferOnStop = false
         }
         // Stop rrweb first: its teardown synchronously flushes any deferred
         // stylesheet mutations through the emit path, and they must reach the
@@ -1603,13 +1607,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // Rotations and opt-out still discard it: the next epoch belongs to another session, or the
     // visitor withdrew consent.
     private _clearOrCarryHeldBuffer() {
-        this._dropHeldBufferCarriedAcrossStop()
-        if (
-            this._holdFlushUntilInteraction &&
-            this._buffer.data.length > 0 &&
-            !this._isRestartingForSessionIdChange &&
-            !this._discardHeldBufferOnStop
-        ) {
+        const mustDiscard = this._isRestartingForSessionIdChange || this._discardHeldBufferOnStop
+        if (mustDiscard) {
+            this._dropHeldBufferCarriedAcrossStop()
+        }
+        if (this._holdFlushUntilInteraction && this._buffer.data.length > 0 && !mustDiscard) {
+            this._dropHeldBufferCarriedAcrossStop()
             this._heldBufferCarriedAcrossStop = {
                 buffer: this._buffer,
                 overflowed: this._heldBufferOverflowed,

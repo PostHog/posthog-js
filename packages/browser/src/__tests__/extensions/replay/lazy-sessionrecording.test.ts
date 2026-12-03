@@ -2175,6 +2175,24 @@ describe('Lazy SessionRecording', () => {
                         expect(discardedCount()).toBeUndefined()
                     })
 
+                    it('keeps the held data through a repeated stop before the restart', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        const beforeRestart = emitInactiveEvent(startingTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        lazy().stop()
+                        lazy().start()
+                        emitActiveEvent(startingTimestamp + 300)
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                        expect(posthog.capture).toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.objectContaining({ $snapshot_data: expect.arrayContaining([beforeRestart]) }),
+                            expect.any(Object)
+                        )
+                        expect(discardedCount()).toBeUndefined()
+                    })
+
                     it('keeps shipping nothing without an interaction', () => {
                         vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
                         emitInactiveEvent(startingTimestamp + 100, 'unknown')
