@@ -2597,6 +2597,9 @@ export class PostHog extends PostHogCore {
 
   // Evaluating a group's flag counts as a flag call: one per distinct key, however many groups name it.
   private _reportTriggerGroupFlagsCalled(triggerGroups: SessionReplayTriggerGroup[]): void {
+    if (this._isReplayExplicitlyStopped()) {
+      return
+    }
     const keys = new Set<string>()
     for (const group of triggerGroups) {
       const key = group.conditions.flag?.flag
@@ -2604,7 +2607,13 @@ export class PostHog extends PostHogCore {
         keys.add(key)
       }
     }
-    keys.forEach((key) => this._reportFlagCalled(key))
+    keys.forEach((key) => {
+      try {
+        this._reportFlagCalled(key)
+      } catch (e) {
+        this._logger.warn(`Failed to report the flag call for ${key}: ${e}.`)
+      }
+    })
   }
 
   // A key with no value is not reported. getFeatureFlag applies the switch, dedupe and opt-out queue.
