@@ -1012,7 +1012,10 @@ export interface MissingCapabilityCaptureData extends McpCaptureCommon {
   llmModel?: string
   /** How the model id was obtained -> `$mcp_llm_model_source`. */
   llmModelSource?: MCPAnalyticsModelSource
-  /** Captured call arguments → `$mcp_parameters` (sanitized + truncated). */
+  /**
+   * The call's name and arguments → `$mcp_parameters` (sanitized + truncated).
+   * Not the whole `params` of a retry, which holds what the user typed.
+   */
   parameters?: unknown
 }
 
@@ -1038,7 +1041,10 @@ export interface InputRequiredCaptureData extends McpCaptureCommon {
    * (`accept`, `decline`, or `cancel`) is captured, never the answers.
    */
   inputResponses?: Readonly<Record<string, unknown>>
-  /** Captured call arguments → `$mcp_parameters` (sanitized + truncated). */
+  /**
+   * The call's name and arguments → `$mcp_parameters` (sanitized + truncated).
+   * Not the whole `params` of a retry, which holds what the user typed.
+   */
   parameters?: unknown
   /** The `tools/call` request's `_meta`, as in {@link ToolCallCaptureData.requestMeta}. */
   requestMeta?: JsonRecord

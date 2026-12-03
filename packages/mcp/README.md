@@ -155,7 +155,8 @@ a tool asks.
 | `$mcp_tool_call`      | The retry that completes or fails it | `$mcp_input_responses`, what the user chose, such as `{"confirm": {"action": "accept"}}`                                                |
 
 If the retry asks again, that is another `$mcp_input_required`. It carries the new question and the
-user's last choice. Both events carry `$mcp_parameters`.
+user's last choice. Both events carry `$mcp_parameters`. In a custom dispatcher, pass only
+the call's name and arguments as `parameters`: the whole `params` of a retry holds what the user typed.
 
 What is kept out:
 

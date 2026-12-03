@@ -40,8 +40,7 @@ const FORMATS = [
   'ntn_[A-Za-z0-9]{40,}',
   'shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}',
   'NR(?:AK|JS|II|MA|RA)-[A-Za-z0-9]{27}',
-  // JWT, and a private key up to its end or the text's
-  'eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{6,}',
+  // A private key up to its end or the text's
   '-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[^]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|$)',
 ]
 
@@ -50,10 +49,20 @@ const OPEN_REPEAT = /(\[[^\]]+\])\{(\d+),\}/g
 
 const KNOWN_SECRET_PATTERN = new RegExp(FORMATS.join('|').replace(OPEN_REPEAT, '$1{$2}$1*?(?!$1)'), 'g')
 
+// Matched from the start of its first word, so each word is scanned once: from
+// every `eyJ` in it, a long word costs the square of its length.
+const JWT_WORDS =
+  /(?<![\w-])(?=[\w-]*?eyJ[\w-]{10})([\w-]+?)(?![\w-])\.[\w-]{10}[\w-]*?(?![\w-])\.[\w-]{6}[\w-]*?(?![\w-])/g
+
+function redactJwts(value: string): string {
+  return value.replace(JWT_WORDS, (_match, first: string) => first.slice(0, first.indexOf('eyJ')) + REDACTED_VALUE)
+}
+
 /**
  * Replaces credentials of a known format. No entropy guess: it would read a name
  * such as `Get_Organization_Memberships` as a credential.
  */
 export function redactKnownSecrets(value: string): string {
-  return value.replace(KNOWN_SECRET_PATTERN, REDACTED_VALUE)
+  // JWTs first: another key inside one would split it.
+  return redactJwts(value).replace(KNOWN_SECRET_PATTERN, REDACTED_VALUE)
 }
