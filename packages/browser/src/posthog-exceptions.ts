@@ -121,7 +121,8 @@ export class PostHogExceptions implements Extension {
         properties: Properties,
         timestamp?: Date,
         capturedProperties?: Properties,
-        lastAttachedStep?: ErrorTracking.ExceptionStep
+        lastAttachedStep?: ErrorTracking.ExceptionStep,
+        capturePostHogExceptions?: boolean
     ): CaptureResult | undefined {
         try {
             const drop = getExceptionDrop(
@@ -129,7 +130,8 @@ export class PostHogExceptions implements Extension {
                 {
                     suppressionRules: this._suppressionRules,
                     captureExtensionExceptions: this._captureExtensionExceptions,
-                    capturePostHogExceptions: !!this._instance.config.error_tracking.__capturePostHogExceptions,
+                    capturePostHogExceptions:
+                        !!capturePostHogExceptions || !!this._instance.config.error_tracking.__capturePostHogExceptions,
                 },
                 logger
             )
