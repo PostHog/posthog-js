@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.457.4
+
+### Patch Changes
+
+- [#6045](https://github.com/PostHog/posthog-js/pull/6045) [`776662a`](https://github.com/PostHog/posthog-js/commit/776662aabffa5d84711dbbdd385a30278220bcf0) Thanks [@ablaszkiewicz](https://github.com/ablaszkiewicz)! - Stop webpack's source-map-loader and Vite from warning about missing posthog-js sources
+  (2026-12-03)
+
 ## 1.457.3
 
 ### Patch Changes
