@@ -1243,8 +1243,8 @@ export interface IPostHog {
   readonly metrics: Metrics
 
   /**
-   * @description The `posthog.emails` API: sends transactional email from PostHog email templates.
-   * Needs `secretKey`, a project secret API key with the `transactional_email:write` scope.
+   * @description The `posthog.emails` API: sends transactional email from PostHog templates or from content
+   * your code rendered, reads send status, and sets topic preferences. Needs `secretKey`.
    */
   readonly emails: Emails
 
