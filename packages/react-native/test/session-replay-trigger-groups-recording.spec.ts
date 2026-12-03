@@ -300,6 +300,32 @@ describe('PostHog RN session replay v2 trigger groups', () => {
     expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionId)).not.toBe(expiredSessionId)
   })
 
+  it('leaves an expired SDK session alone when a non-matching event carries its own $session_id', async () => {
+    currentSessionRecording = v2Config([
+      {
+        id: 'g1',
+        name: 'Purchases',
+        sampleRate: 1,
+        conditions: { matchType: 'any', events: [{ name: 'purchase' }] },
+      },
+    ])
+    await warmup()
+
+    posthog = newPostHog()
+    await posthog.ready()
+    await wait(50)
+    const expiredSessionId = posthog.getSessionId()
+    const lastTimestamp = Date.now() - 2 * 60 * 60 * 1000
+    posthog.setPersistedProperty(PostHogPersistedProperty.SessionLastTimestamp, lastTimestamp)
+
+    posthog.capture('browse', { $session_id: 'caller-session' })
+    await wait(50)
+
+    expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionId)).toBe(expiredSessionId)
+    expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionLastTimestamp)).toBe(lastTimestamp)
+    expect(nativeStart).not.toHaveBeenCalled()
+  })
+
   it('re-arms on session rotation: recording stops and needs a fresh matching event', async () => {
     currentSessionRecording = v2Config([
       {
