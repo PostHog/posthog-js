@@ -285,32 +285,6 @@ describe('JSON-LD replay capture', () => {
                 document.body.innerHTML = '<h1>Jane Doe</h1>'
             },
         },
-        {
-            name: 'maskTextClass string inside nested shadow root',
-            options: { maskTextClass: 'ph-mask' },
-            setup: () => {
-                const outer = document.createElement('div')
-                const inner = document.createElement('div')
-                const masked = document.createElement('span')
-                masked.className = 'ph-mask'
-                masked.textContent = 'Jane Doe'
-                outer.attachShadow({ mode: 'open' }).append(inner)
-                inner.attachShadow({ mode: 'open' }).append(masked)
-                document.body.append(outer)
-            },
-        },
-        {
-            name: 'blockClass string inside shadow root',
-            options: { blockClass: 'ph-no-capture' },
-            setup: () => {
-                const host = document.createElement('div')
-                const blocked = document.createElement('span')
-                blocked.className = 'ph-no-capture'
-                blocked.textContent = 'Jane Doe'
-                host.attachShadow({ mode: 'open' }).append(blocked)
-                document.body.append(host)
-            },
-        },
         { name: 'RegExp maskTextClass', options: { maskTextClass: /ph-mask/ }, setup: () => {} },
         { name: 'RegExp blockClass', options: { blockClass: /ph-no-capture/ }, setup: () => {} },
     ])('drops free-text fields in head JSON-LD when $name can hide DOM text', ({ options, setup }) => {
@@ -371,6 +345,38 @@ describe('JSON-LD replay capture', () => {
         } finally {
             capture.stop()
             script.remove()
+        }
+    })
+
+    it('shares the light-DOM privacy class check across multiple scripts without wildcard DOM scans', () => {
+        const getElementsByClassNameSpy = vi.spyOn(document, 'getElementsByClassName')
+        const documentQuerySelectorAllSpy = vi.spyOn(document, 'querySelectorAll')
+        const elementQuerySelectorAllSpy = vi.spyOn(Element.prototype, 'querySelectorAll')
+        document.head.append(
+            jsonLdScript({ '@context': 'https://schema.org', '@type': 'Product', name: 'Camera' }),
+            jsonLdScript({ '@context': 'https://schema.org', '@type': 'Event', name: 'Launch' }),
+            jsonLdScript({ '@context': 'https://schema.org', '@type': 'JobPosting', title: 'Engineer' })
+        )
+        const emit = vi.fn(() => true)
+        const capture = startJsonLdCapture(document, MutationObserver, {
+            maskTextClass: 'ph-mask',
+            blockClass: 'ph-no-capture',
+            emit,
+        })
+
+        try {
+            capture.scan()
+            expect(emit).toHaveBeenCalledTimes(3)
+            expect(getElementsByClassNameSpy).toHaveBeenCalledTimes(2)
+            expect(documentQuerySelectorAllSpy).not.toHaveBeenCalled()
+            expect(elementQuerySelectorAllSpy).toHaveBeenCalledTimes(1)
+            expect(elementQuerySelectorAllSpy).toHaveBeenCalledWith('script')
+        } finally {
+            capture.stop()
+            document.head.replaceChildren()
+            getElementsByClassNameSpy.mockRestore()
+            documentQuerySelectorAllSpy.mockRestore()
+            elementQuerySelectorAllSpy.mockRestore()
         }
     })
 

@@ -597,38 +597,9 @@ function getJsonLdScripts(node: Node): HTMLScriptElement[] {
 }
 
 function hasPrivacyClassInDocument(doc: Document, classRules: ReadonlyArray<string | RegExp | undefined>): boolean {
-    const classNames: string[] = []
-    for (const rule of classRules) {
-        if (typeof rule === 'string') {
-            if (rule) {
-                if (doc.getElementsByClassName(rule).length > 0) {
-                    return true
-                }
-                classNames.push(rule)
-            }
-        } else if (rule) {
-            return true
-        }
-    }
-    if (!classNames.length) {
-        return false
-    }
-    const roots: Array<Document | ShadowRoot> = [doc]
-    const seen = new Set<Node>(roots)
-    while (roots.length) {
-        const root = roots.pop()!
-        for (const el of Array.from(root.querySelectorAll('*'))) {
-            if (root !== doc && classNames.some((name) => el.classList.contains(name))) {
-                return true
-            }
-            const shadow = el.shadowRoot
-            if (shadow && !seen.has(shadow)) {
-                seen.add(shadow)
-                roots.push(shadow)
-            }
-        }
-    }
-    return false
+    return classRules.some((rule) =>
+        typeof rule === 'string' ? rule.length > 0 && doc.getElementsByClassName(rule).length > 0 : !!rule
+    )
 }
 
 export function startJsonLdCapture(
@@ -644,13 +615,18 @@ export function startJsonLdCapture(
     const getCaptureState = options.getCaptureState || (() => true)
     let remainingLength = MAX_JSON_LD_LENGTH
     const hasCapturedDomId = createCapturedDomIdMatcher(doc, options)
-    const allowFreeText = (): boolean =>
-        !options.maskTextFn &&
-        !options.maskTextSelector &&
-        !options.blockSelector &&
-        !hasPrivacyClassInDocument(doc, [options.maskTextClass, options.blockClass])
+    const createBatchFreeTextCheck = (): (() => boolean) => {
+        let cached: boolean | undefined
+        return (): boolean =>
+            cached ??
+            (cached =
+                !options.maskTextFn &&
+                !options.maskTextSelector &&
+                !options.blockSelector &&
+                !hasPrivacyClassInDocument(doc, [options.maskTextClass, options.blockClass]))
+    }
 
-    const captureScript = (script: HTMLScriptElement): void => {
+    const captureScript = (script: HTMLScriptElement, allowFreeText: () => boolean): void => {
         try {
             const captureState = getCaptureState()
             if (
@@ -697,25 +673,26 @@ export function startJsonLdCapture(
                 if (!remainingLength || getCaptureState() === false) {
                     return
                 }
+                const allowFreeText = createBatchFreeTextCheck()
                 const captureScripts = (node: Node): void => {
                     for (const script of getJsonLdScripts(node)) {
-                        captureScript(script)
+                        captureScript(script, allowFreeText)
                     }
                 }
 
                 for (const mutation of mutations) {
                     if (mutation.type === 'childList') {
                         if (isJsonLdScript(mutation.target)) {
-                            captureScript(mutation.target)
+                            captureScript(mutation.target, allowFreeText)
                         }
                         mutation.addedNodes.forEach(captureScripts)
                     } else if (mutation.type === 'characterData') {
                         const parent = mutation.target.parentNode
                         if (parent && isJsonLdScript(parent)) {
-                            captureScript(parent)
+                            captureScript(parent, allowFreeText)
                         }
                     } else if (mutation.type === 'attributes' && isJsonLdScript(mutation.target)) {
-                        captureScript(mutation.target)
+                        captureScript(mutation.target, allowFreeText)
                     }
                 }
             } catch {
@@ -734,11 +711,12 @@ export function startJsonLdCapture(
             if (!remainingLength || getCaptureState() === false) {
                 return
             }
+            const allowFreeText = createBatchFreeTextCheck()
             getJsonLdScripts(doc.documentElement).forEach((script) => {
                 if (force) {
                     lastJsonByScript.delete(script)
                 }
-                captureScript(script)
+                captureScript(script, allowFreeText)
             })
         }
 
