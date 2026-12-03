@@ -1139,6 +1139,21 @@ describe('canvas rr_dataURL with a configured canvas mask provider', () => {
   });
 });
 
+describe('text masking in shadow DOM', () => {
+  it('masks shadow text under a masked host that has no light-DOM children', () => {
+    const host = document.createElement('div');
+    host.className = 'maskmask';
+    host.attachShadow({ mode: 'open' }).innerHTML = '<span>secret</span>';
+    document.body.appendChild(host);
+
+    const serialized = JSON.stringify(serializeNode(host));
+    document.body.removeChild(host);
+
+    expect(serialized).not.toContain('secret');
+    expect(serialized).toContain('******');
+  });
+});
+
 describe('maxDepth', () => {
   let warnSpy: ReturnType<typeof vi.spyOn>;
 

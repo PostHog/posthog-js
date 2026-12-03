@@ -394,7 +394,8 @@ export function needMaskingText(
   let el: Element;
   if (isElement(node)) {
     el = node;
-    if (!dom.childNodes(el).length) {
+    // a shadow host with no light-DOM children still passes the result to its shadow text
+    if (!dom.childNodes(el).length && !dom.shadowRoot(el)) {
       // optimisation: we can avoid any of the below checks on leaf elements
       // as masking is applied to child text nodes only
       return false;
