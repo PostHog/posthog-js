@@ -143,6 +143,24 @@ const SLOW_FULL_SNAPSHOT_THRESHOLD_MS = 500
 // reported on captured events and logged, or a held recording looks like a shipping one.
 type FlushHoldReason = 'no_interaction_since_recording_started' | 'no_interaction_since_session_rotated'
 
+// the session_recording options that decide what rrweb masks or blocks while recording
+const MASKING_CONFIG_KEYS = [
+    'blockClass',
+    'blockSelector',
+    'ignoreClass',
+    'maskTextClass',
+    'maskTextSelector',
+    'maskTextFn',
+    'maskAllInputs',
+    'maskInputOptions',
+    'maskInputFn',
+    'selectMaskingFn',
+    'maskAllElementAttributes',
+    'maskAttributeFn',
+] as const
+
+type HeldDataContext = { masking: unknown[]; identifiedDistinctId: string | undefined }
+
 /**
  * Extracts the network_timing value from a capturePerformance config.
  * Returns `true`/`false` if explicitly set, or `undefined` if not specified.
@@ -415,10 +433,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
               overflowed: boolean
               reason: FlushHoldReason | undefined
               shipsOnUnload: boolean
-              masking: string
-              identifiedDistinctId: string | undefined
+              context: HeldDataContext
           }
         | undefined
+    // taken when stop() begins: a deferred stop finishes after identify() or set_config() may run
+    private _heldDataContextAtStop: HeldDataContext | undefined
     // decided when stop() is called: a deferred stop finishes later, after consent may be restored
     private _discardHeldBufferOnStop = false
     // a release while the recorder is stopped (e.g. an override during startSessionRecording's
@@ -1567,6 +1586,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         } else if (!this._isStoppingAfterCompression) {
             this._discardHeldBufferOnStop = false
         }
+        if (!this._isStoppingAfterCompression) {
+            this._heldDataContextAtStop = this._heldDataContext()
+        }
         // Stop rrweb first: its teardown synchronously flushes any deferred
         // stylesheet mutations through the emit path, and they must reach the
         // buffer (or the compression queue, checked next) before the final
@@ -1617,8 +1639,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 overflowed: this._heldBufferOverflowed,
                 reason: this._flushHoldReason,
                 shipsOnUnload: this._heldEpochShipsOnUnload,
-                masking: this._maskingFingerprint(),
-                identifiedDistinctId: this._identifiedDistinctId(),
+                context: this._heldDataContextAtStop ?? this._heldDataContext(),
             }
         }
         this._clearBuffer()
@@ -1631,15 +1652,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         if (!carried) {
             return
         }
-        // events already went through rrweb's masking, so stricter masking now can't apply to them.
-        // An anonymous visitor signing in keeps the data; a switch between identified users doesn't.
-        const identifiedDistinctId = this._identifiedDistinctId()
         if (
             carried.buffer.sessionId !== this._sessionId ||
             carried.buffer.windowId !== this._windowId ||
             this._buffer.data.length > 0 ||
-            carried.masking !== this._maskingFingerprint() ||
-            (!isUndefined(carried.identifiedDistinctId) && carried.identifiedDistinctId !== identifiedDistinctId)
+            !this._canReuseHeldData(carried.context)
         ) {
             this._heldBufferCarriedAcrossStop = undefined
             return
@@ -1657,14 +1674,29 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._heldBufferOverflowed = carried.overflowed
     }
 
-    private _maskingFingerprint(): string {
-        return JSON.stringify(this._masking ?? null)
+    private _heldDataContext(): HeldDataContext {
+        const config = this._instance.config.session_recording || {}
+        return {
+            masking: [this._remoteConfig?.masking, ...MASKING_CONFIG_KEYS.map((key) => config[key])],
+            identifiedDistinctId:
+                this._instance.get_property(USER_STATE) === USER_STATE_IDENTIFIED
+                    ? this._instance.get_distinct_id()
+                    : undefined,
+        }
     }
 
-    private _identifiedDistinctId(): string | undefined {
-        return this._instance.get_property(USER_STATE) === USER_STATE_IDENTIFIED
-            ? this._instance.get_distinct_id()
-            : undefined
+    // Saved events already went through rrweb's masking, so any masking change discards them.
+    // An anonymous visitor signing in keeps them; a switch between identified users doesn't.
+    private _canReuseHeldData(saved: HeldDataContext): boolean {
+        const current = this._heldDataContext()
+        const sameMasking = saved.masking.every((value, i) => {
+            const now = current.masking[i]
+            return isFunction(value) || isFunction(now) ? value === now : JSON.stringify(value) === JSON.stringify(now)
+        })
+        return (
+            sameMasking &&
+            (isUndefined(saved.identifiedDistinctId) || saved.identifiedDistinctId === current.identifiedDistinctId)
+        )
     }
 
     // opt_out_capturing() doesn't stop an already stopped recorder, so core calls this on the

@@ -579,6 +579,43 @@ describe('real-core reset rotation', () => {
             expect(shippedSnapshotText()).not.toContain('user-a-page')
         })
 
+        it('discards the held data when a custom masking function changes while recording is stopped', async () => {
+            const posthog = await setup({
+                session_recording: { compress_events: false, maskTextFn: (text: string) => text },
+            })
+            _emit(marker('recorded-with-old-mask-fn'))
+
+            posthog.stopSessionRecording()
+            posthog.set_config({ session_recording: { compress_events: false, maskTextFn: () => '***' } })
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('recorded-with-old-mask-fn')
+        })
+
+        it('discards the held data when another identified user signs in while a stop is still compressing', async () => {
+            const posthog = await setup({ session_recording: { compress_events: true } })
+            posthog.identify('user-a')
+            await drain()
+            holdCompression()
+            const userAEventTimestamp = Date.now() - 12_345
+            _emit({ ...marker('user-a-compressing'), timestamp: userAEventTimestamp })
+
+            posthog.stopSessionRecording()
+            expect(
+                (posthog.sessionRecording as any)['_lazyLoadedSessionRecording']['_isStoppingAfterCompression']
+            ).toBe(true)
+            posthog.identify('user-b')
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            const shippedTimestamps = captured
+                .filter((c) => c.event === '$snapshot')
+                .flatMap((c) => c.properties.$snapshot_data.map((e: any) => e.timestamp))
+            expect(shippedTimestamps.length).toBeGreaterThan(0)
+            expect(shippedTimestamps).not.toContain(userAEventTimestamp)
+        })
+
         it('keeps the held data when an anonymous visitor signs in while recording is stopped', async () => {
             const posthog = await setup()
             _emit(marker('anonymous-page'))
