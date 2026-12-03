@@ -45,7 +45,10 @@ const FORMATS = [
   '-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[^]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|$)',
 ]
 
-const KNOWN_SECRET_PATTERN = new RegExp(FORMATS.join('|'), 'g')
+// A greedy repeat over megabytes overflows the stack. The lazy form matches the same text.
+const OPEN_REPEAT = /(\[[^\]]+\])\{(\d+),\}/g
+
+const KNOWN_SECRET_PATTERN = new RegExp(FORMATS.join('|').replace(OPEN_REPEAT, '$1{$2}$1*?(?!$1)'), 'g')
 
 /**
  * Replaces credentials of a known format. No entropy guess: it would read a name

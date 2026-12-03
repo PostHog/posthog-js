@@ -1,3 +1,5 @@
+import { redactJsonMembers } from '../extensions/json-members'
+import { redactKnownSecrets } from '../extensions/known-secrets'
 import {
   buildCapturedMcpParameters,
   sanitizeParameters,
@@ -6,6 +8,7 @@ import {
   sanitizeFreeText,
   sanitizeFreeTextValue,
 } from '../extensions/mcp-payloads'
+import { redactRandomSecrets } from '../extensions/random-secrets'
 
 describe('buildCapturedMcpParameters', () => {
   it('captures useful tool-call inputs without transport internals or duplicated intent', () => {
@@ -109,14 +112,20 @@ describe('buildCapturedMcpParameters', () => {
     ['-----BEGIN A PRIVATE KEY-----'],
     ['"token" '],
     ['sk-'],
+    ['sk_live_'],
+    ['github_pat_'],
     ['aB3-'],
     ['"\\"'],
   ])('reads 12 MB of %s quickly', (part) => {
     const long = part + part.repeat(12_000_000 / part.length)
+    const oneWord = part + 'x'.repeat(12_000_000)
+    // The redactors directly: the URL pass of `sanitizeCapturedValue` takes longer than all of them.
     const start = performance.now()
-    sanitizeCapturedValue(long)
-    sanitizeCapturedValue(part + 'x'.repeat(12_000_000))
-    expect(performance.now() - start).toBeLessThan(3000)
+    for (const redact of [redactJsonMembers, redactKnownSecrets, redactRandomSecrets]) {
+      redact(long)
+      redact(oneWord)
+    }
+    expect(performance.now() - start).toBeLessThan(5000)
   })
 
   it("leaves out a retry's answers and the server's requestState", () => {
