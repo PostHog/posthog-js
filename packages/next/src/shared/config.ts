@@ -52,12 +52,12 @@ export function getProjectTokenOption({ projectToken, apiKey }: ProjectTokenOpti
  *
  * Warns and returns undefined if none is available.
  */
-export function resolveProjectToken(projectToken?: unknown): string | undefined {
+export function resolveProjectToken(projectToken?: unknown, shouldWarn: boolean = true): string | undefined {
     const resolved =
         normalizeConfigValue(projectToken) ??
         normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN) ??
         normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_KEY)
-    if (!resolved) {
+    if (!resolved && shouldWarn) {
         // oxlint-disable-next-line no-console
         console.warn(
             '[PostHog Next.js] projectToken is required — set NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN or pass projectToken. PostHog will not be initialized'
@@ -169,7 +169,8 @@ export function isUsableClientProjectToken(projectToken: string, shouldWarn: boo
  * - `disable_capture_url_hashes: true` — strips URL `#hash` fragments from
  *   automatically captured URLs, matching posthog-js `defaults >= '2026-06-25'`
  *
- * Users can override any of these via the `clientOptions` prop on PostHogProvider.
+ * Users can override any of these via the `clientOptions` prop on PostHogProvider
+ * or ClientPostHogProvider.
  */
 export const NEXTJS_CLIENT_DEFAULTS: Partial<PostHogConfig> = {
     capture_pageview: false,
@@ -178,4 +179,20 @@ export const NEXTJS_CLIENT_DEFAULTS: Partial<PostHogConfig> = {
     opt_out_capturing_persistence_type: 'cookie',
     opt_out_persistence_by_default: true,
     disable_capture_url_hashes: true,
+}
+
+/**
+ * Resolves browser `posthog-js` options by applying `NEXTJS_CLIENT_DEFAULTS`,
+ * explicit overrides, `api_host` resolution, and automatic `ui_host` derivation
+ * for relative reverse-proxy paths.
+ */
+export function resolveClientOptions(clientOptions?: Partial<PostHogConfig>): Partial<PostHogConfig> {
+    const host = resolveHostOrDefault(clientOptions?.api_host)
+    const uiHost = resolveUiHost(host, clientOptions?.ui_host)
+    return {
+        ...NEXTJS_CLIENT_DEFAULTS,
+        ...clientOptions,
+        ...(host ? { api_host: host } : {}),
+        ...(uiHost ? { ui_host: uiHost } : {}),
+    }
 }
