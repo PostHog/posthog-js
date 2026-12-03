@@ -1905,6 +1905,66 @@ describe('posthog core', () => {
                 }
             )
 
+            it('replaces a persisted non-finite numeric distinct_id', async () => {
+                const token = uuidv7()
+                window.localStorage.setItem(`ph_${token}_posthog`, '{"distinct_id":1e999}')
+                const posthog = await createPosthogInstance(token, { persistence: 'localStorage' })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual(expect.stringMatching(/^[0-9a-f-]+$/))
+                } finally {
+                    posthog.persistence!.clear()
+                    await posthog.shutdown()
+                }
+            })
+
+            it('uses an identified bootstrap distinctID over an invalid persisted identified distinct_id', async () => {
+                const token = uuidv7()
+                window.localStorage.setItem(
+                    `ph_${token}_posthog`,
+                    JSON.stringify({ distinct_id: false, $device_id: false, $user_state: 'identified' })
+                )
+                const posthog = await createPosthogInstance(token, {
+                    persistence: 'localStorage',
+                    bootstrap: { distinctID: 'bootstrap-user', isIdentifiedID: true },
+                })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual('bootstrap-user')
+                    expect(posthog.persistence!.get_property(USER_STATE)).toEqual('identified')
+                } finally {
+                    posthog.persistence!.clear()
+                    await posthog.shutdown()
+                }
+            })
+
+            it('keeps a valid shared-cookie distinct_id written while the replacement ID is generated', async () => {
+                const token = uuidv7()
+                const storageKey = `ph_${token}_posthog`
+                document.cookie = `${storageKey}=${encodeURIComponent(JSON.stringify({ distinct_id: null }))}; path=/`
+                const posthog = await createPosthogInstance(token, {
+                    persistence: 'localStorage+cookie',
+                    cookieWinsOnConflict: true,
+                    get_device_id: (uuid) => {
+                        document.cookie = `${storageKey}=${encodeURIComponent(
+                            JSON.stringify({
+                                distinct_id: 'sibling-user',
+                                $device_id: 'sibling-device',
+                                $user_state: 'identified',
+                            })
+                        )}; path=/`
+                        return uuid
+                    },
+                })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual('sibling-user')
+                    expect(posthog.get_property('$device_id')).toEqual('sibling-device')
+                    expect(posthog.persistence!.get_property(USER_STATE)).toEqual('identified')
+                } finally {
+                    posthog.persistence!.clear()
+                    document.cookie = `${storageKey}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`
+                    await posthog.shutdown()
+                }
+            })
+
             it('keeps a valid persisted $device_id when replacing an invalid distinct_id', async () => {
                 const token = uuidv7()
                 window.localStorage.setItem(

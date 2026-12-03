@@ -1080,7 +1080,7 @@ export class PostHog implements PostHogInterface {
 
         if (config.bootstrap?.distinctID) {
             const bootstrapDistinctId = config.bootstrap.distinctID
-            const existingDistinctId = this.get_distinct_id()
+            const existingDistinctId = this._hasValidDistinctId() ? this.get_distinct_id() : undefined
             const existingUserState = this.persistence.get_property(USER_STATE)
 
             if (
@@ -1139,18 +1139,22 @@ export class PostHog implements PostHogInterface {
             const storedDistinctId = this.get_distinct_id()
             if (!isUndefined(storedDistinctId) && !isEmptyString(storedDistinctId)) {
                 // A stored null/false would otherwise be sent on every event and dropped at ingestion.
-                logger.warn('Replacing invalid persisted distinct_id with a new anonymous ID', storedDistinctId)
+                logger.warn(
+                    `Replacing invalid persisted distinct_id of type ${typeof storedDistinctId} with a new anonymous ID`
+                )
             }
             const uuid = this.config.get_device_id(uuidv7())
-            const storedDeviceId: unknown = this.get_property('$device_id')
-            const hasValidDeviceId = isString(storedDeviceId) && !isEmptyString(storedDeviceId)
-
-            this.register({
-                distinct_id: uuid,
-                $device_id: hasValidDeviceId ? storedDeviceId : uuid,
-            })
-            // distinct id == $device_id is a proxy for anonymous user
-            this.persistence.set_property(USER_STATE, USER_STATE_ANONYMOUS)
+            // get_device_id is user code, and a sibling subdomain may publish a valid identity meanwhile.
+            this.persistence.syncCookieProperties()
+            if (!this._hasValidDistinctId()) {
+                const storedDeviceId: unknown = this.get_property('$device_id')
+                const hasValidDeviceId = isString(storedDeviceId) && !isEmptyString(storedDeviceId)
+                this.register({
+                    distinct_id: uuid,
+                    $device_id: hasValidDeviceId ? storedDeviceId : uuid,
+                    [USER_STATE]: USER_STATE_ANONYMOUS,
+                })
+            }
         }
 
         // Exception hooks must be ready before init returns, even when other extensions are deferred,
@@ -3431,7 +3435,7 @@ export class PostHog implements PostHogInterface {
 
     private _hasValidDistinctId(): boolean {
         const distinctId: unknown = this.get_distinct_id()
-        return (isString(distinctId) && !isEmptyString(distinctId)) || isNumber(distinctId)
+        return (isString(distinctId) && !isEmptyString(distinctId)) || (isNumber(distinctId) && isFinite(distinctId))
     }
 
     private _validateIdentifyId(id: string | undefined): id is string {
