@@ -10,21 +10,34 @@ export function generateAnonymousId(): string {
 }
 
 /**
+ * Minimal request/response context accepted by `@posthog/next/pages`
+ * `createPostHog().getPostHog(...)`.
+ *
+ * Satisfied by both `GetServerSidePropsContext` and `{ req, res }` from a
+ * Pages Router API route (`NextApiRequest`, `NextApiResponse`). Both `req`
+ * and `res` are required so `getDistinctId` resolvers always receive
+ * non-optional `ctx.req` and `ctx.res` (for example,
+ * `getServerSession(ctx.req, ctx.res, authOptions)`).
+ */
+export type PagesPostHogContext = Pick<GetServerSidePropsContext, 'req' | 'res'>
+
+/**
  * Resolves the distinct id of the user making the current request, from a
  * server-side source of truth (e.g. the app's auth session).
  *
  * In App Router/no-arg `getPostHog()`, called at most once per request with
  * `undefined` context, so it may read request-scoped state such as
  * `cookies()` / `headers()` or auth helpers like next-auth's `auth()`. In
- * Pages Router/`getPostHog(ctx)`, called once per call with the provided
- * `GetServerSidePropsContext`, so Pages Router auth helpers (e.g.
+ * Pages Router/`getPostHog(ctx)` (or `getPostHog(req, res)`), called once per
+ * call with the provided `PagesPostHogContext` (`GetServerSidePropsContext` or
+ * `{ req, res }` from an API route), so Pages Router auth helpers (e.g.
  * `getServerSession(ctx.req, ctx.res, ...)`) can be used. Return
  * `null`/`undefined` when there is no authenticated user
  * to fall back to the client-provided identity (PostHog cookie / tracing
  * headers).
  */
-export type PostHogDistinctIdResolver = (
-    ctx?: GetServerSidePropsContext
+export type PostHogDistinctIdResolver<TCtx extends PagesPostHogContext = GetServerSidePropsContext> = (
+    ctx?: TCtx
 ) => string | null | undefined | Promise<string | null | undefined>
 
 /**
@@ -55,9 +68,9 @@ function isNextControlFlowError(error: unknown): boolean {
  * must not break the app's request handling. Next.js control-flow errors
  * (redirect, notFound, dynamic bailouts) are rethrown.
  */
-export async function resolveServerDistinctId(
-    resolver: PostHogDistinctIdResolver,
-    ctx?: GetServerSidePropsContext
+export async function resolveServerDistinctId<TCtx extends PagesPostHogContext = PagesPostHogContext>(
+    resolver: PostHogDistinctIdResolver<TCtx>,
+    ctx?: TCtx
 ): Promise<string | undefined> {
     try {
         const distinctId = await resolver(ctx)

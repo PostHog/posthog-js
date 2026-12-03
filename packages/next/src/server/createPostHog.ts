@@ -36,8 +36,9 @@ export interface CreatePostHogConfig extends ProjectTokenOptions {
      * Runs in request scope and may call `cookies()`/`headers()` or auth
      * helpers that do. In the App Router it runs at most once per request:
      * repeated `getPostHog()` calls share a single resolution. In the Pages
-     * Router (`@posthog/next/pages`) it runs once per `getPostHog(ctx)` call
-     * and receives that `GetServerSidePropsContext`. Skipped for opted-out
+     * Router (`@posthog/next/pages`) it runs once per `getPostHog(...)` call
+     * and receives the `PagesPostHogContext` (`GetServerSidePropsContext` or
+     * `{ req, res }` from a Pages Router API route). Skipped for opted-out
      * users. Errors are logged and treated as no identity; Next.js
      * control-flow errors propagate normally.
      */
