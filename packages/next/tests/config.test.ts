@@ -5,9 +5,11 @@ import {
     isSecretClientProjectToken,
     isUsableClientProjectToken,
     normalizeConfigValue,
+    resolveClientOptions,
     resolveHostOrDefault,
     resolveProjectToken,
     resolveUiHost,
+    withDefaultTracingHeaders,
 } from '../src/shared/config'
 
 describe('shared config', () => {
@@ -162,5 +164,24 @@ describe('shared config', () => {
         } finally {
             warnSpy.mockRestore()
         }
+    })
+
+    it('resolves client options with defaults, normalized host, and derived ui_host', () => {
+        process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://eu.i.posthog.com'
+
+        expect(resolveClientOptions({ api_host: '  /ingest  ', capture_exceptions: false })).toEqual({
+            ...NEXTJS_CLIENT_DEFAULTS,
+            api_host: '/ingest',
+            ui_host: 'https://eu.posthog.com',
+            capture_exceptions: false,
+        })
+    })
+
+    it('adds current hostname to tracing_headers unless already configured', () => {
+        expect(withDefaultTracingHeaders({ api_host: 'https://us.i.posthog.com' })).toEqual({
+            api_host: 'https://us.i.posthog.com',
+            tracing_headers: [window.location.hostname],
+        })
+        expect(withDefaultTracingHeaders({ tracing_headers: [] })).toEqual({ tracing_headers: [] })
     })
 })
