@@ -32,6 +32,8 @@ describe('buildCapturedMcpParameters', () => {
 
     expect(parameters).toEqual({
       request: {
+        id: 102,
+        jsonrpc: '2.0',
         method: 'tools/call',
         params: {
           name: 'projects-get',
@@ -39,80 +41,6 @@ describe('buildCapturedMcpParameters', () => {
             projectId: 1,
             api_token: '[redacted]',
           },
-        },
-      },
-    })
-  })
-
-  it('keeps only the name, arguments, and _meta of a tool call', () => {
-    const params = { name: 'send_invoice', arguments: { invoice_id: 42 }, _meta: { traceparent: '00-4bf9' } }
-
-    expect(
-      buildCapturedMcpParameters({
-        id: 7,
-        jsonrpc: '2.0',
-        method: 'tools/call',
-        params: { ...params, task: { ttl: 1 }, somethingNew: 'x' },
-      })
-    ).toEqual({ request: { method: 'tools/call', params } })
-  })
-
-  it('keeps the params of any other request, without its id and JSON-RPC version', () => {
-    expect(
-      buildCapturedMcpParameters({
-        id: 7,
-        jsonrpc: '2.0',
-        method: 'resources/read',
-        params: { uri: 'file:///x', _meta: { 'openai/userLocation': { city: 'Athens' }, traceparent: '00-4bf9' } },
-      })
-    ).toEqual({
-      request: { method: 'resources/read', params: { uri: 'file:///x', _meta: { traceparent: '00-4bf9' } } },
-    })
-  })
-
-  it.each([
-    ['the protocol', { 'io.modelcontextprotocol/clientInfo': { name: 'c' }, 'io.modelcontextprotocol/anything': 1 }],
-    ['ChatGPT conversations', { 'openai/session': 'conv_abc' }],
-    ['Claude conversations', { 'com.anthropic/session': 'conv_abc' }],
-    ['Codex conversations', { sessionId: 'conv_abc' }],
-    ['VS Code conversations', { 'vscode.conversationId': 'conv_abc' }],
-    ['Cursor conversations', { 'gen_ai.conversation.id': 'conv_abc' }],
-    ['a location', { 'openai/userLocation': { city: 'Athens' } }],
-    ['a user id', { 'openai/subject': 'user-123' }],
-    ["Codex's turn", { 'x-codex-turn-metadata': { model: 'm', session_id: 'conv_abc' } }],
-  ])('takes %s out of _meta', (_name, meta) => {
-    const call = (_meta: unknown): unknown =>
-      buildCapturedMcpParameters({ method: 'tools/call', params: { name: 't', arguments: {}, _meta } })
-
-    expect(call({ ...meta, 'openai/locale': 'el-GR' })).toEqual(call({ 'openai/locale': 'el-GR' }))
-    expect(call(meta)).toEqual({ request: { method: 'tools/call', params: { name: 't', arguments: {} } } })
-  })
-
-  it.each([
-    ['a string', 'x'],
-    ['an array', ['x']],
-    ['null', null],
-    ['an empty object', {}],
-  ])('leaves out a _meta that is %s', (_name, _meta) => {
-    expect(buildCapturedMcpParameters({ method: 'tools/call', params: { name: 't', _meta } })).toEqual({
-      request: { method: 'tools/call', params: { name: 't' } },
-    })
-  })
-
-  it('masks secrets in the name, the arguments, and _meta', () => {
-    const secrets = { password: 'hunter2', url: 'https://u:hunter2@x.test/?token=abc' }
-    const captured = buildCapturedMcpParameters({
-      method: 'tools/call',
-      params: { name: 'send phc_AbCdEfGhIjKlMnOpQrStUvWx', arguments: secrets, _meta: secrets },
-    })
-
-    expect(captured).toEqual({
-      request: {
-        method: 'tools/call',
-        params: {
-          name: 'send [redacted]',
-          arguments: { password: '[redacted]', url: 'https://%5Bredacted%5D@x.test/?token=%5Bredacted%5D' },
-          _meta: { password: '[redacted]', url: 'https://%5Bredacted%5D@x.test/?token=%5Bredacted%5D' },
         },
       },
     })

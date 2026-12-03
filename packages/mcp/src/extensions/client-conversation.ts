@@ -185,6 +185,17 @@ export function readClientConversation(
   return id === undefined ? undefined : { key: row.key, id }
 }
 
+/** The request without the client's conversation id, which the SDK hashes into `$session_id` but never sends. */
+export function omitClientConversation(request: MCPRequestLike, conversation?: ClientConversation): MCPRequestLike {
+  const meta = request.params?._meta
+  if (!conversation || !meta || !request.params) {
+    return request
+  }
+  const kept = { ...meta }
+  delete kept[conversation.key]
+  return { ...request, params: { ...request.params, _meta: kept } }
+}
+
 /**
  * Keyed so two clients' ids, or a client id and a conversation handle, never
  * share a hash input. Part of the cross-SDK contract: posthog-python derives the
