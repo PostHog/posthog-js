@@ -155,7 +155,8 @@ a tool asks.
 | `$mcp_tool_call`      | The retry that completes or fails it | `$mcp_input_responses`, what the user chose, such as `{"confirm": {"action": "accept"}}`                                                |
 
 If the retry asks again, that is another `$mcp_input_required`. It carries the new question and the
-user's last choice. Both events carry `$mcp_parameters`.
+user's last choice. Both events carry
+[`$mcp_parameters`](#what-mcp_parameters-holds).
 
 What is kept out:
 
@@ -199,6 +200,34 @@ return prepared.result
 
 If you pass a round to `captureToolCall()` by mistake, it warns once and sends nothing. With
 `isError: true` it sends the failed call, without the round.
+
+### What `$mcp_parameters` holds
+
+For a tool call, the tool's `name`, its `arguments`, and the request's `_meta`:
+
+```json
+{
+  "request": {
+    "method": "tools/call",
+    "params": {
+      "name": "send_invoice",
+      "arguments": { "invoice_id": 42 },
+      "_meta": { "traceparent": "00-4bf9...", "openai/locale": "en-US" }
+    }
+  }
+}
+```
+
+All three go through the same credential masking. Some `_meta` fields are taken out first:
+
+- **The protocol's own**, `io.modelcontextprotocol/...`. The client's name and version, and the protocol
+  version, have their own properties.
+- **Raw conversation ids**, such as `openai/session`. They become `$session_id`.
+- **Personal fields**: `openai/userLocation`, `openai/subject`, and `x-codex-turn-metadata`.
+
+A client can put anything else in `_meta`, and masking finds credentials, not personal data. Use
+`beforeSend` to remove more. In a custom dispatcher, `parameters` is sent as you pass it: credentials
+are masked, but nothing is taken out, so pass only what you want to send.
 
 ### Vercel `mcp-handler`
 

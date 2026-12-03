@@ -67,6 +67,7 @@ The pipeline lives in an exported `processMcpEvent()` function in `src/extension
    - `type: "image" | "audio"` content blocks → replaced with a text stub.
    - `type: "resource"` blocks with `.blob` → replaced.
    - Long base64-looking strings (≥10KB) → `"[binary data redacted...]"`.
+   - `$mcp_parameters` holds the request's `method` and `params`; a tool call's `params` hold only `name`, `arguments`, and `_meta`. `cleanRequestMeta` (`src/extensions/request-meta.ts`) first takes the protocol's fields, raw conversation ids, and personal fields out of `_meta`.
    - Keys matching `SENSITIVE_KEY_PATTERN` (`authorization`, `cookie`, `password`, `token`, `secret`, `api_key`, `private_key`, …) → value replaced with `"[redacted]"`.
    - PostHog API-key patterns (`ph[a-z]_...`) in string values → `"[redacted]"`.
    - An `input_required` round → `src/extensions/round-sanitization.ts`:

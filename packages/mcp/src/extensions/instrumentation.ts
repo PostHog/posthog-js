@@ -67,12 +67,7 @@ import {
   resolveSession,
 } from './session'
 import type { ResolvedSession } from './session'
-import {
-  omitClientConversation,
-  recognizeClient,
-  readRequestClientSignals,
-  resolveRequestClient,
-} from './client-conversation'
+import { recognizeClient, readRequestClientSignals, resolveRequestClient } from './client-conversation'
 import type { RequestClient } from './client-conversation'
 import {
   canCarrySessionId,
@@ -606,7 +601,7 @@ async function prepareToolCallEvent(
       sessionSource,
       conversationId: conversation.conversationId,
       resourceName: toolName || 'Unknown Tool Name',
-      parameters: buildCapturedMcpParameters(omitClientConversation(downstreamRequest, client.conversation)),
+      parameters: buildCapturedMcpParameters(downstreamRequest),
       inputResponses: readInputResponses(request, extra),
       eventType,
       timestamp: startTime,
