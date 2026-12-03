@@ -12,6 +12,7 @@ import { WEB_EXPERIMENTS } from './constants'
 import { isNullish, isString } from '@posthog/core'
 import { getQueryParam } from '@posthog/browser-common/utils/request-utils'
 import { isMatchingRegex } from '@posthog/browser-common/utils/regex-utils'
+import { propertyComparisons } from '@posthog/browser-common/utils/property-utils'
 import { applyUrlTargetingOverride } from '@posthog/browser-common/utils/url-targeting-utils'
 import { logger } from '@posthog/browser-common/utils/logger'
 import { isLikelyBot } from '@posthog/browser-common/utils/blocked-uas'
@@ -35,7 +36,7 @@ export const webExperimentUrlValidationMap: Record<
     icontains: (conditionsUrl, href) => href.toLowerCase().indexOf(conditionsUrl.toLowerCase()) > -1,
     not_icontains: (conditionsUrl, href) => href.toLowerCase().indexOf(conditionsUrl.toLowerCase()) === -1,
     regex: (conditionsUrl, href) => isMatchingRegex(href, conditionsUrl),
-    not_regex: (conditionsUrl, href) => !isMatchingRegex(href, conditionsUrl),
+    not_regex: (conditionsUrl, href) => propertyComparisons.not_regex([conditionsUrl], [href]),
     exact: (conditionsUrl, href) => href === conditionsUrl,
     is_not: (conditionsUrl, href) => href !== conditionsUrl,
 }

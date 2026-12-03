@@ -298,6 +298,8 @@ export enum PostHogPersistedProperty {
   PushRegistered = 'push_registered',
   // Session id for which an event trigger has activated session replay. only used by posthog-react-native
   SessionReplayEventTriggerActivatedSession = 'session_replay_event_trigger_activated_session',
+  // Session replay v2 trigger groups activated by events or screens in a session. only used by posthog-react-native
+  SessionReplayTriggerGroupsActivation = 'session_replay_trigger_groups_activation',
   SurveyLastSeenDate = 'survey_last_seen_date', // only used by posthog-react-native
   SurveysInProgress = 'surveys_in_progress', // only used by posthog-react-native
   SurveysSeen = 'surveys_seen', // only used by posthog-react-native
@@ -597,6 +599,16 @@ export type FeatureFlagRequestError = {
 }
 
 /**
+ * Property keys the caller knows are absent, sent to `/flags` as `person_property_keys_known_absent`
+ * and `group_property_keys_known_absent`. Empty lists are not sent.
+ */
+export type PostHogFlagsKnownAbsentPropertyKeys = {
+  personPropertyKeysKnownAbsent?: readonly string[]
+  /** Keyed by group type name. */
+  groupPropertyKeysKnownAbsent?: Readonly<Record<string, readonly string[]>>
+}
+
+/**
  * Result type for getFlags that includes either a successful response or error information.
  */
 export type GetFlagsResult =
@@ -659,6 +671,7 @@ export type SurveyAppearance = {
   introScreenDescriptionContentType?: SurveyQuestionDescriptionContentType
   introScreenButtonText?: string
   borderColor?: string
+  fontFamily?: string
   position?: SurveyPosition
   placeholder?: string
   shuffleQuestions?: boolean

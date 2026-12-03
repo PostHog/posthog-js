@@ -2,7 +2,7 @@
 import { createMockPostHog, createMockConfig } from '../../helpers/posthog-instance'
 import { PostHog } from '../../../posthog-core'
 import { Property, RemoteConfig, RemoteConfigResult } from '../../../types'
-import { EventType, IncrementalSource, type eventWithTime } from '../../../extensions/replay/types/rrweb-types'
+import { EventType, IncrementalSource, type eventWithTime } from '@posthog/browser-common/replay/rrweb-types'
 import { ConsentManager } from '../../../consent'
 import { SimpleEventEmitter } from '@posthog/browser-common/utils/simple-event-emitter'
 

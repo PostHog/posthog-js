@@ -1,5 +1,14 @@
 # posthog-ai
 
+## 8.23.2
+
+### Patch Changes
+
+- [#5902](https://github.com/PostHog/posthog-js/pull/5902) [`5d67bd1`](https://github.com/PostHog/posthog-js/commit/5d67bd155db70c74b5a17ce9c9ca76612451cbd3) Thanks [@ayannabansal](https://github.com/ayannabansal)! - Prompts.compile() no longer replaces placeholders such as {{constructor}} or {{toString}} with inherited object properties when no matching variable is provided
+  (2026-11-30)
+- Updated dependencies [[`a030387`](https://github.com/PostHog/posthog-js/commit/a030387a755f7a1d21abc6faf3064c10ca6315c5)]:
+  - @posthog/core@1.69.4
+
 ## 8.23.1
 
 ### Patch Changes

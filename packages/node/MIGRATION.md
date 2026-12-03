@@ -72,7 +72,7 @@ If you send events through your own reverse proxy, update it before you upgrade:
 - **Strip other values.** Strip any other `Authorization` value, such as session tokens your app adds to its own requests. See the [proxy reference](https://posthog.com/docs/advanced/proxy/proxy-reference).
 - **Pass the other headers through.** Pass every `PostHog-*` header, `Content-Type`, `Content-Encoding`, and `User-Agent` through unchanged. PostHog answers `400` without them, and the batch fails.
 - **Accept request bodies up to 20 MB.** AI requests are often larger than 1 MB, the default limit in nginx and ingress-nginx.
-- **Pass the capture response through.** A proxy that answers the capture path with its own `200` loses the batch. See unreadable `2xx` responses in [Update error handling](#update-error-handling).
+- **Pass the capture response through.** Return PostHog's status code, `Retry-After` header, and response body unchanged. `Retry-After` sets the minimum wait before the SDK resends events, up to a cap. A proxy that answers the capture path with its own `200` loses the batch. See unreadable `2xx` responses in [Update error handling](#update-error-handling).
 
 5.x.x halved a batch and retried it when it got a `413`. 6.x.x doesn't split batches. A `413` fails the whole batch, and the events are lost.
 
@@ -266,7 +266,7 @@ Analytics events and `captureAi()` events use separate lanes. Each lane has its 
 
 `captureAi()` and `captureAiImmediate()` send to `/i/v1/ai/events`. In 5.x.x they sent to the legacy AI endpoint.
 
-- **Large events.** The SDK drops an AI event whose `properties` are larger than 8 MiB before sending and reports it through `'error'`.
+- **Large events.** The SDK sends an AI event whose `properties` are larger than 8 MiB without `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and `$ai_tools`, adds `$ai_content_removal_reason: 'event_too_large'` and `$ai_event_bytes_before_removal`, and logs one warning with the event name and sizes. If it's still over 8 MiB, or has none of those properties, the SDK drops it and reports it through `'error'`.
 - **Event names.** PostHog drops an event sent with `captureAi()` whose name doesn't start with `$ai_` (`misrouted_event`), and `'error'` reports it. Send other events with `capture()`.
 - **`@posthog/ai` on 6.x.x.** `@posthog/ai` sends every AI event with `captureAi()` when the client is posthog-node 6.x.x. `enableFullAiCapture` then controls only string truncation and media redaction.
 - **`@posthog/ai` on 5.x.x.** Nothing changes. AI events use `capture()` unless `enableFullAiCapture` is set.
@@ -495,6 +495,8 @@ Legacy option properties still work, but an option overrides its legacy property
 | `$process_person_profile` | `process_person_profile`  |
 | `$cookieless_mode`        | `cookieless_mode`         |
 | `$ignore_sent_at`         | `disable_skew_correction` |
+
+An event without person processing doesn't update a person profile. If its distinct ID already belongs to a person, PostHog still links it to that person and, unless PostHog has turned off person processing for your project, bills it as an identified event. See [anonymous vs identified events](https://posthog.com/docs/data/anonymous-vs-identified-events).
 
 ### Send AI events with captureAi
 
