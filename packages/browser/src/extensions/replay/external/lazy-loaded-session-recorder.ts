@@ -436,9 +436,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
               context: HeldDataContext
           }
         | undefined
-    // taken when stop() begins: a deferred stop finishes after identify() or set_config() may run
-    private _heldDataContextAtStop: HeldDataContext | undefined
-    // decided when stop() is called: a deferred stop finishes later, after consent may be restored
+    // rrweb fixes masking when it starts, so this is taken when the epoch starts
+    private _heldDataContextAtStart: HeldDataContext | undefined
+    // set by an opt-out or a switch between identified users; cleared only when a new epoch starts,
+    // so it also covers a deferred stop that finishes after consent or identity changes again
     private _discardHeldBufferOnStop = false
     // a release while the recorder is stopped (e.g. an override during startSessionRecording's
     // restart) must survive the next start(), whose fresh-start hold would otherwise swallow it
@@ -1207,6 +1208,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             this._suppressNextFreshStartHold = false
             this._heldEpochShipsOnUnload = holdFreshStart
             this._heldBufferOverflowed = false
+            this._discardHeldBufferOnStop = false
         }
 
         // Invalidate any in-flight async cleanup queued by a prior stop(). On a session-id
@@ -1234,6 +1236,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._windowId = windowId
         this._sessionStartTimestamp = sessionStartTimestamp
 
+        // a re-entrant start() on a live recorder keeps the context its buffered events were recorded under
+        if (this._buffer.data.length === 0) {
+            this._heldDataContextAtStart = this._heldDataContext()
+        }
         this._adoptHeldBufferCarriedAcrossStop()
 
         // pick up snapshots a timing gate held when the previous page in this tab unloaded
@@ -1579,15 +1585,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     stop(preserveStyleRuleSourceHandoff = false) {
-        // a stop while opted out drops held data now and latches until any deferred stop completes
         if (this._instance.has_opted_out_capturing()) {
-            this._discardHeldBufferOnStop = true
-            this._heldBufferCarriedAcrossStop = undefined
-        } else if (!this._isStoppingAfterCompression) {
-            this._discardHeldBufferOnStop = false
-        }
-        if (!this._isStoppingAfterCompression) {
-            this._heldDataContextAtStop = this._heldDataContext()
+            this.discardHeldDataOnStop()
         }
         // Stop rrweb first: its teardown synchronously flushes any deferred
         // stylesheet mutations through the emit path, and they must reach the
@@ -1639,7 +1638,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 overflowed: this._heldBufferOverflowed,
                 reason: this._flushHoldReason,
                 shipsOnUnload: this._heldEpochShipsOnUnload,
-                context: this._heldDataContextAtStop ?? this._heldDataContext(),
+                context: this._heldDataContextAtStart ?? this._heldDataContext(),
             }
         }
         this._clearBuffer()
@@ -1663,6 +1662,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
         this._heldBufferCarriedAcrossStop = undefined
         this._buffer = carried.buffer
+        this._heldDataContextAtStart = carried.context
         if (!this._holdFlushUntilInteraction) {
             return
         }
@@ -1677,7 +1677,13 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _heldDataContext(): HeldDataContext {
         const config = this._instance.config.session_recording || {}
         return {
-            masking: [this._remoteConfig?.masking, ...MASKING_CONFIG_KEYS.map((key) => config[key])],
+            // functions compare by reference; everything else is serialized now so a later in-place
+            // edit counts as a change, with RegExps (which serialize to {}) written as source and flags
+            masking: [this._remoteConfig?.masking, ...MASKING_CONFIG_KEYS.map((key) => config[key])].map((value) =>
+                isFunction(value)
+                    ? value
+                    : JSON.stringify(value ?? null, (_key, v) => (v instanceof RegExp ? String(v) : v))
+            ),
             identifiedDistinctId:
                 this._instance.get_property(USER_STATE) === USER_STATE_IDENTIFIED
                     ? this._instance.get_distinct_id()
@@ -1689,23 +1695,18 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // An anonymous visitor signing in keeps them; a switch between identified users doesn't.
     private _canReuseHeldData(saved: HeldDataContext): boolean {
         const current = this._heldDataContext()
-        const sameMasking = saved.masking.every((value, i) => {
-            const now = current.masking[i]
-            return isFunction(value) || isFunction(now) ? value === now : JSON.stringify(value) === JSON.stringify(now)
-        })
+        const sameMasking = saved.masking.every((value, i) => value === current.masking[i])
         return (
             sameMasking &&
             (isUndefined(saved.identifiedDistinctId) || saved.identifiedDistinctId === current.identifiedDistinctId)
         )
     }
 
-    // opt_out_capturing() doesn't stop an already stopped recorder, so core calls this on the
-    // consent change itself
-    discardHeldDataAfterOptOut(): void {
+    // Core calls this on an opt-out or a switch between identified users, whether or not the
+    // recorder is running: neither change stops a recorder by itself.
+    discardHeldDataOnStop(): void {
         this._heldBufferCarriedAcrossStop = undefined
-        if (this._isStoppingAfterCompression) {
-            this._discardHeldBufferOnStop = true
-        }
+        this._discardHeldBufferOnStop = true
     }
 
     flushBeforeIdentityReset(): void {

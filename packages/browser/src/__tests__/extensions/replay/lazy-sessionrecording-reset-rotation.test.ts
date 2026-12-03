@@ -616,6 +616,69 @@ describe('real-core reset rotation', () => {
             expect(shippedTimestamps).not.toContain(userAEventTimestamp)
         })
 
+        it('discards the held data when the user switches before the app stops recording', async () => {
+            const posthog = await setup()
+            posthog.identify('user-a')
+            _emit(marker('user-a-before-switch'))
+
+            posthog.identify('user-b')
+            posthog.stopSessionRecording()
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('user-a-before-switch')
+        })
+
+        it('discards the held data when masking gets stricter before the app stops recording', async () => {
+            const posthog = await setup()
+            _emit(marker('unmasked-before-change'))
+
+            posthog.set_config({ session_recording: { compress_events: false, maskAllInputs: true } })
+            posthog.stopSessionRecording()
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('unmasked-before-change')
+        })
+
+        it('discards the held data when a masking option object is edited in place while stopped', async () => {
+            const maskInputOptions: Record<string, boolean> = { email: false }
+            const posthog = await setup({ session_recording: { compress_events: false, maskInputOptions } })
+            _emit(marker('email-unmasked'))
+
+            posthog.stopSessionRecording()
+            maskInputOptions.email = true
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('email-unmasked')
+        })
+
+        it('discards the held data when a regular expression masking rule changes while stopped', async () => {
+            const posthog = await setup({ session_recording: { compress_events: false, blockClass: /^private$/ } })
+            _emit(marker('recorded-with-old-regex'))
+
+            posthog.stopSessionRecording()
+            posthog.set_config({ session_recording: { compress_events: false, blockClass: /private|secret/ } })
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('recorded-with-old-regex')
+        })
+
+        it('discards the held data when an anonymous visitor signs in and then switches user while stopped', async () => {
+            const posthog = await setup()
+            _emit(marker('anonymous-then-switched'))
+
+            posthog.stopSessionRecording()
+            posthog.identify('user-a')
+            posthog.identify('user-b')
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('anonymous-then-switched')
+        })
+
         it('keeps the held data when an anonymous visitor signs in while recording is stopped', async () => {
             const posthog = await setup()
             _emit(marker('anonymous-page'))

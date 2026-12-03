@@ -3555,6 +3555,9 @@ export class PostHog implements PostHogInterface {
 
             const identityDidChange = new_distinct_id !== previous_distinct_id
             const shouldTransitionToIdentified = !identityDidChange && isKnownAnonymous
+            if (identityDidChange && !isKnownAnonymous) {
+                this.sessionRecording?.discardHeldDataOnStop()
+            }
 
             // send an $identify event any time the distinct_id is changing and the old ID is an anonymous ID
             // - logic on the server will determine whether or not to do anything with it.
@@ -5014,7 +5017,7 @@ export class PostHog implements PostHogInterface {
         if (!this.is_capturing()) {
             this.logs?._onOptOut()
             this.heatmaps?.discardPending()
-            this.sessionRecording?.discardHeldDataAfterOptOut()
+            this.sessionRecording?.discardHeldDataOnStop()
             this.exceptionObserver?.reset()
         }
 

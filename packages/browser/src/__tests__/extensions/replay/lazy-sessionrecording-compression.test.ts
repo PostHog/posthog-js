@@ -429,7 +429,7 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         emit(createFullSnapshot({ content: 'opted out mid stop' }))
 
         lazyLoadedSessionRecording.stop()
-        lazyLoadedSessionRecording.discardHeldDataAfterOptOut()
+        lazyLoadedSessionRecording.discardHeldDataOnStop()
         releaseCompression()
         await lazyLoadedSessionRecording['_compressionQueue']
         await Promise.resolve()
