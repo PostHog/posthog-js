@@ -19,7 +19,8 @@
  * stripping never reaches them.
  *
  * Rewrites in place, so a local `pnpm pack` leaves you without inlined sources until you build
- * again.
+ * again. The placeholders also stop tools from falling back to `src/` on disk, so rebuild before
+ * running a linked app against this checkout.
  */
 
 const fs = require('fs')
