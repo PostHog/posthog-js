@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.457.2
+
+### Patch Changes
+
+- [#6025](https://github.com/PostHog/posthog-js/pull/6025) [`30c7309`](https://github.com/PostHog/posthog-js/commit/30c730999224c904413eabbf4647b32e465bee84) Thanks [@posthog](https://github.com/apps/posthog)! - Session replay restarts its recorder when rrweb stops recording before the first full snapshot, so the recording does not play back black.
+  (2026-12-03)
+
 ## 1.457.1
 
 ### Patch Changes
