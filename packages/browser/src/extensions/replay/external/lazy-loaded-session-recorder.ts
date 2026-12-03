@@ -152,6 +152,9 @@ export const RECORDING_MAX_EVENT_SIZE = ONE_KB * ONE_KB * 0.9 // ~1mb (with some
 const RRWEB_NOT_RECORDING_ERROR = /^please (take full snapshot|add custom event) after start recording$/
 
 export const RECORDING_BUFFER_TIMEOUT = 2000 // 2 seconds
+// a fresh-start hold that has been visible this long ships before the unload: an unload flush must fit
+// sendBeacon's ~64KiB quota, which a held FullSnapshot often exceeds, so a quick exit lost it
+export const VISIBLE_FRESH_START_HOLD_RELEASE_MS = 5000
 export const SESSION_RECORDING_BATCH_KEY = 'recordings'
 // snapshots a timing gate still held when the page unloaded are parked under this key for the
 // next page in the same tab. sessionStorage dies with the tab, so a visit that really ended
@@ -396,6 +399,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // fresh-start holds ship on a clean unload (passive visits are captured, matching
     // pre-hold behavior); rotation-born holds don't — that unload ship was the incident
     private _heldEpochShipsOnUnload = false
+    private _visibleHoldReleaseTimer?: ReturnType<typeof setTimeout>
     // Sticky for the document lifetime: background tabs that are never foregrounded should
     // not release a fresh-start hold just because they unload.
     private _documentWasEverVisible: boolean
@@ -1275,6 +1279,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         addEventListener(window, 'offline', this._onOffline)
         addEventListener(window, 'online', this._onOnline)
         addEventListener(document, 'visibilitychange', this._onVisibilityChange)
+        this._syncVisibleHoldRelease()
 
         if (!this._onSessionIdListener && isFunction(this._sessionManager.onSessionId)) {
             this._onSessionIdListener = this._sessionManager.onSessionId(this._onSessionIdCallback)
@@ -1420,6 +1425,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
         clearInterval(this._fullSnapshotTimer)
         this._clearFlushBufferTimer()
+        this._clearVisibleHoldReleaseTimer()
 
         this._removePageViewCaptureHook?.()
         this._removePageViewCaptureHook = undefined
@@ -2227,6 +2233,34 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
     }
 
+    private _clearVisibleHoldReleaseTimer() {
+        clearTimeout(this._visibleHoldReleaseTimer)
+        this._visibleHoldReleaseTimer = undefined
+    }
+
+    private _canReleaseHoldWhileVisible(): boolean {
+        return (
+            this._holdFlushUntilInteraction && this._heldEpochShipsOnUnload && document?.visibilityState === 'visible'
+        )
+    }
+
+    // the dwell must be continuous: hiding the page restarts it on the next visible transition
+    private _syncVisibleHoldRelease() {
+        if (!this._canReleaseHoldWhileVisible()) {
+            this._clearVisibleHoldReleaseTimer()
+            return
+        }
+        if (!this._visibleHoldReleaseTimer) {
+            this._visibleHoldReleaseTimer = setTimeout(() => {
+                this._visibleHoldReleaseTimer = undefined
+                if (this.isStarted && this._canReleaseHoldWhileVisible()) {
+                    this._releaseHoldAndFlush()
+                    this._flushBuffer()
+                }
+            }, VISIBLE_FRESH_START_HOLD_RELEASE_MS)
+        }
+    }
+
     private _scheduleFlushBuffer() {
         if (!this._flushBufferTimer) {
             this._flushBufferTimer = setTimeout(() => {
@@ -2671,6 +2705,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             if (document.visibilityState === 'visible') {
                 this._documentWasEverVisible = true
             }
+            this._syncVisibleHoldRelease()
             const label = 'window ' + document.visibilityState
             this._tryAddCustomEvent(label, {})
         }

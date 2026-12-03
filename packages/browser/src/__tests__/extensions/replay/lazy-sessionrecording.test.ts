@@ -63,6 +63,7 @@ import {
     LazyLoadedSessionRecording,
     RECORDING_IDLE_THRESHOLD_MS,
     RECORDING_BUFFER_TIMEOUT,
+    VISIBLE_FRESH_START_HOLD_RELEASE_MS,
     RECORDING_MAX_EVENT_SIZE,
     RECORDING_REMOTE_CONFIG_TTL_MS,
     PENDING_BUFFER_STORAGE_SUFFIX,
@@ -2176,6 +2177,94 @@ describe('Lazy SessionRecording', () => {
                     )
                 })
 
+                describe('releasing a fresh-start hold after a visible dwell', () => {
+                    let visibilityState: VitestSpyInstance
+
+                    function restartHeldWhile(state: DocumentVisibilityState) {
+                        visibilityState.mockReturnValue(state)
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
+                        lazyRecorder.stop()
+                        lazyRecorder.start()
+                        expect(lazyRecorder['_holdFlushUntilInteraction']).toEqual(true)
+                        const snapshot = emitInactiveEvent(startingTimestamp + 200, 'unknown')
+                        ;(posthog.capture as Mock).mockClear()
+                        return snapshot
+                    }
+
+                    function setVisibility(state: DocumentVisibilityState) {
+                        visibilityState.mockReturnValue(state)
+                        document.dispatchEvent(new Event('visibilitychange'))
+                    }
+
+                    const expectShipped = (snapshot: eventWithTime) =>
+                        expect(posthog.capture).toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.objectContaining({ $snapshot_data: expect.arrayContaining([snapshot]) }),
+                            expect.any(Object)
+                        )
+                    const expectNothingShipped = () =>
+                        expect(posthog.capture).not.toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.anything(),
+                            expect.anything()
+                        )
+
+                    beforeEach(() => {
+                        visibilityState = vi.spyOn(document, 'visibilityState', 'get')
+                    })
+
+                    afterEach(() => {
+                        visibilityState.mockRestore()
+                    })
+
+                    it('ships the held epoch before the unload once the page stays visible', () => {
+                        const snapshot = restartHeldWhile('visible')
+
+                        vi.advanceTimersByTime(VISIBLE_FRESH_START_HOLD_RELEASE_MS - 1)
+                        expectNothingShipped()
+
+                        vi.advanceTimersByTime(1)
+                        expectShipped(snapshot)
+                        expect(sessionRecording['_lazyLoadedSessionRecording']['_holdFlushUntilInteraction']).toEqual(
+                            false
+                        )
+                    })
+
+                    it('does not release while the page stays hidden', () => {
+                        restartHeldWhile('hidden')
+
+                        vi.advanceTimersByTime(VISIBLE_FRESH_START_HOLD_RELEASE_MS * 10)
+
+                        expectNothingShipped()
+                    })
+
+                    it('restarts the dwell when the page is hidden before it elapses', () => {
+                        const snapshot = restartHeldWhile('visible')
+                        vi.advanceTimersByTime(VISIBLE_FRESH_START_HOLD_RELEASE_MS - 1000)
+
+                        setVisibility('hidden')
+                        vi.advanceTimersByTime(VISIBLE_FRESH_START_HOLD_RELEASE_MS)
+                        expectNothingShipped()
+
+                        setVisibility('visible')
+                        vi.advanceTimersByTime(VISIBLE_FRESH_START_HOLD_RELEASE_MS - 1)
+                        expectNothingShipped()
+                        vi.advanceTimersByTime(1)
+                        expectShipped(snapshot)
+                    })
+
+                    it('does not release a rotation-born hold however long the page is visible', () => {
+                        visibilityState.mockReturnValue('visible')
+                        const rotationTimestamp = rotateExternallyWhileUnknown()
+                        emitInactiveEvent(rotationTimestamp + 100, 'unknown')
+
+                        vi.advanceTimersByTime(VISIBLE_FRESH_START_HOLD_RELEASE_MS * 10)
+
+                        expectNothingShipped()
+                    })
+                })
+
                 // an explicit override is intent to record, so it releases the fresh-start hold —
                 // including overrideTrigger('url'), unlike an organic URL trigger match
                 it.each([
@@ -2711,6 +2800,31 @@ describe('Lazy SessionRecording', () => {
 
                     expect(rotations).toBeGreaterThan(100)
                     expect(shippedSessionIds()).toEqual(new Set())
+                })
+
+                describe.each([
+                    ['hidden', false],
+                    ['visible', true],
+                ] as const)('a zero-interaction tab that stays %s', (state, shipsFreshStart) => {
+                    it('ships only what the visible-dwell release allows across two days of rotations', () => {
+                        const visibilityState = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state)
+                        try {
+                            // restart under fake timers so the visible-dwell release can fire
+                            const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
+                            lazyRecorder.stop()
+                            lazyRecorder.start()
+                            emitInactiveWithoutAssertion(startingTimestamp + 100)
+                            vi.advanceTimersByTime(VISIBLE_FRESH_START_HOLD_RELEASE_MS)
+
+                            const rotations = runExternalRotations(startingTimestamp + 100, 2)
+
+                            expect(rotations).toBeGreaterThan(50)
+                            // only the first page's epoch may ship; rotation-born epochs stay held
+                            expect(shippedSessionIds()).toEqual(new Set(shipsFreshStart ? [sessionId] : []))
+                        } finally {
+                            visibilityState.mockRestore()
+                        }
+                    })
                 })
 
                 it('a single interaction ships exactly one session and later idle rotations add none', () => {
