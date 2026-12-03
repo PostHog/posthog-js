@@ -42,10 +42,17 @@ export const PERSONAL_DATA_URL_PARAMS = /* @__PURE__ */ (() => [
 ])()
 
 const decodeQueryKey = (key: string): string => {
+    const withSpaces = key.replace(/\+/g, ' ')
     try {
-        return decodeURIComponent(key.replace(/\+/g, ' '))
+        return decodeURIComponent(withSpaces)
     } catch {
-        return key
+        return withSpaces.replace(/(?:%[0-9a-fA-F]{2})+/g, (seq) => {
+            try {
+                return decodeURIComponent(seq)
+            } catch {
+                return seq.replace(/%[0-7][0-9a-fA-F]/g, (ascii) => decodeURIComponent(ascii))
+            }
+        })
     }
 }
 

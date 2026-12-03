@@ -247,6 +247,16 @@ describe('request utils', () => {
                 maskQueryParams('https://example.com/#route?access%5Ftoken=secret', ['access_token'], '<redacted>')
             ).toBe('https://example.com/#route?access%5Ftoken=secret')
         })
+
+        it('masks keys mixing valid and malformed percent escapes to match URLSearchParams', () => {
+            expect(
+                maskQueryParams(
+                    'https://example.com/callback?%61ccess%token=secret&%C3%A9%token=secret2&other%=%',
+                    ['access%token', 'é%token'],
+                    '<redacted>'
+                )
+            ).toBe('https://example.com/callback?%61ccess%token=<redacted>&%C3%A9%token=<redacted>&other%=%')
+        })
     })
 
     describe('_getHashParam', () => {
