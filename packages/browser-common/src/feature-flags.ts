@@ -1986,7 +1986,7 @@ export class PostHogFeatureFlags implements Extension {
             } as SendRequestInit)
             const json = response.json as Partial<FlagsResponse> | undefined
             const payloads = json ? normalizeFlagsResponse(json, this._logger).featureFlagPayloads : undefined
-            payload = payloads?.[key] || undefined
+            payload = payloads && hasOwnProperty.call(payloads, key) ? payloads[key] || undefined : undefined
         } catch (error) {
             this._logger.error('Remote config feature flag request failed', error)
             return
