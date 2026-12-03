@@ -13,7 +13,14 @@ vi.mock('posthog-node', () => ({
 
 import { NextRequest } from 'next/server'
 import type { NextFetchEvent } from 'next/server'
-import { captureRequestError, createOnRequestError, onRequestError, withPostHogProxy } from '../src/server.edge'
+import {
+    captureRequestError,
+    createOnRequestError,
+    createRegister,
+    onRequestError,
+    register,
+    withPostHogProxy,
+} from '../src/server.edge'
 
 describe('Next.js onRequestError edge runtime', () => {
     const originalEnv = process.env
@@ -190,5 +197,49 @@ describe('Next.js onRequestError edge runtime', () => {
             distinctId: undefined,
             properties: expect.objectContaining({ nextjs_route_type: 'middleware' }),
         })
+    })
+
+    it('exports edge-safe no-op register and createRegister without creating a PostHog client', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
+        delete process.env.NEXT_PUBLIC_POSTHOG_KEY
+
+        try {
+            await expect(register()).resolves.toBeUndefined()
+            await expect(createRegister({ projectToken: 'phc_edge_custom' })()).resolves.toBeUndefined()
+            expect(mockPostHog).not.toHaveBeenCalled()
+            expect(warnSpy).not.toHaveBeenCalled()
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('warns with an Edge-accurate hint when createOnRequestError is called with differing serverOptions', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+        try {
+            const firstHandler = createOnRequestError({
+                projectToken: 'phc_edge_warn_hint',
+                host: 'https://edge-warn.posthog.com',
+                serverOptions: { flushAt: 1 },
+            })
+            const secondHandler = createOnRequestError({
+                projectToken: 'phc_edge_warn_hint',
+                host: 'https://edge-warn.posthog.com',
+                serverOptions: { flushAt: 5 },
+            })
+
+            await firstHandler(new Error('first edge error'), { headers: {} }, {})
+            await secondHandler(new Error('second edge error'), { headers: {} }, {})
+
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+            const message = String(warnSpy.mock.calls[0]?.[0] ?? '')
+            expect(message).toContain('flushAt')
+            expect(message).toContain('createOnRequestError')
+            expect(message).toContain('createRegister is a no-op in Edge')
+            expect(message).not.toContain('createRegister({ serverOptions }) in instrumentation.ts')
+        } finally {
+            warnSpy.mockRestore()
+        }
     })
 })

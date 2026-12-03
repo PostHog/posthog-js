@@ -81,6 +81,8 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             ['captureRequestError', 'function'],
             ['onRequestError', 'function'],
             ['createOnRequestError', 'function'],
+            ['register', 'function'],
+            ['createRegister', 'function'],
             ['withPostHogProxy', 'function'],
             ['DEFAULT_INGEST_PATH', 'string'],
         ])('exposes %s as %s', (name, expectedType) => {
@@ -98,6 +100,8 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             ['captureRequestError', 'function'],
             ['onRequestError', 'function'],
             ['createOnRequestError', 'function'],
+            ['register', 'function'],
+            ['createRegister', 'function'],
             ['withPostHogProxy', 'function'],
             ['PostHogPageView', 'function'],
             ['DEFAULT_INGEST_PATH', 'string'],

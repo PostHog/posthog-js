@@ -89,6 +89,8 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
         'pages.d.ts',
         'server.edge.js',
         'server.edge.d.ts',
+        'server/register.js',
+        'server/register.d.ts',
     ]
     it.each(expectedArtifacts)('emits dist/%s', async (artifact) => {
         const stat = await fs.stat(path.join(DIST_DIR, artifact))
@@ -151,6 +153,7 @@ describeIfBuilt('Transitive import closure of each built barrel', () => {
             'pages.edge.js',
             { 'server-only': false, 'posthog-node': false, 'posthog-node/edge': false, 'next/cache.js': false },
         ],
+        ['index.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
         ['server.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
     ])('server/edge barrel %s keeps the expected bare imports', (file, expected) => {
         const imports = bareImportsReachableFrom(path.join(DIST_DIR, file))
