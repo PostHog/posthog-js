@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.457.3
+
+### Patch Changes
+
+- [#6043](https://github.com/PostHog/posthog-js/pull/6043) [`8d6f361`](https://github.com/PostHog/posthog-js/commit/8d6f361c18436e2f7e5a2302db6927fcfc644561) Thanks [@clr182](https://github.com/clr182)! - Record deeply nested content in a same-origin iframe after a full snapshot. The recorder's 50-level DOM depth limit now counts from the iframe's own document, not from the top of the parent page.
+  (2026-12-03)
+
 ## 1.457.2
 
 ### Patch Changes
