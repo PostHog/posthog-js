@@ -8,6 +8,20 @@ import type {
     NextRequestErrorRequest,
     OnRequestErrorOptions,
 } from './server/onRequestError.types.js'
+import type { NextRegister, RegisterOptions } from './server/register.types.js'
+
+/**
+ * Edge-safe no-op `register` hook factory. Node.js process exception listeners
+ * are not available in the Edge runtime.
+ */
+export function createRegister(_options: RegisterOptions = {}): NextRegister {
+    return async () => undefined
+}
+
+/**
+ * Edge-safe no-op Next.js instrumentation `register` hook.
+ */
+export const register: NextRegister = async () => undefined
 
 /**
  * Creates an edge-safe Next.js instrumentation `onRequestError` handler that
@@ -57,3 +71,4 @@ export type {
     OnRequestErrorBeforeCaptureContext,
     OnRequestErrorOptions,
 } from './server/onRequestError.types.js'
+export type { NextRegister, RegisterOptions } from './server/register.types.js'
