@@ -1,5 +1,12 @@
 # @posthog/mcp
 
+## 1.11.0
+
+### Minor Changes
+
+- [#6024](https://github.com/PostHog/posthog-js/pull/6024) [`cbfa2fb`](https://github.com/PostHog/posthog-js/commit/cbfa2fbe4a05e30de64bf882c35eb0d18c0ec440) Thanks [@marandaneto](https://github.com/marandaneto)! - feat: mirror `conversation_id` into `structuredContent` on per-request high-level `McpServer` instances, and declare `_mcp_instructions` on MCP SDK v2 output schemas. While you roll this out, a client that listed tools against a server on the previous version may reject results that now carry `_mcp_instructions` until it lists tools again.
+  (2026-12-03)
+
 ## 1.10.0
 
 ### Minor Changes
