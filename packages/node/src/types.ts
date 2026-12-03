@@ -23,6 +23,7 @@ import type { V1EventOptions } from './capture-v1/types'
 export type EventOptions = V1EventOptions
 
 import type { EmailReactRenderer, Emails } from './emails/types'
+import type { Push } from './push/types'
 import type { FeatureFlagEvaluations } from './feature-flag-evaluations'
 import type { FlagDefinitionCacheInput, FlagDefinitionCacheProvider } from './extensions/feature-flags/cache'
 
@@ -525,7 +526,7 @@ export type PostHogOptions = Omit<
    */
   personalApiKey?: string
   /**
-   * Your PostHog app host, such as `https://posthog.example.com`. `emails.send` sends there.
+   * Your PostHog app host, such as `https://posthog.example.com`. `emails.send` and `push.send` send there.
    *
    * Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not
    * receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or
@@ -540,16 +541,16 @@ export type PostHogOptions = Omit<
    */
   appHost?: string
   /**
-   * Timeout in milliseconds for each `posthog.emails` request: a send, a status read, a preferences
-   * change, or one attachment upload. Raise it when large files upload slowly. Rendering a `react`
-   * element has the same limit.
+   * Timeout in milliseconds for each `posthog.emails` and `posthog.push` request: a send, a status read,
+   * a preferences change, or one attachment upload. Raise it when large files upload slowly. Rendering a
+   * `react` element has the same limit.
    *
    * @default 15000
    */
   emailRequestTimeoutMs?: number
   /**
-   * Number of retries for a `posthog.emails` call after a network error, a rate limit, or an
-   * unavailable service. Every retry of a send carries the same idempotency key. Set to 0 when a
+   * Number of retries for a `posthog.emails` or `posthog.push` call after a network error, a rate limit,
+   * or an unavailable service. Every retry of a send carries the same idempotency key. Set to 0 when a
    * job runner already retries the send. A send's own `maxRetries` overrides it.
    *
    * @default 2
@@ -1247,6 +1248,12 @@ export interface IPostHog {
    * Needs `secretKey`, a project secret API key with the `transactional_email:write` scope.
    */
   readonly emails: Emails
+
+  /**
+   * @description The `posthog.push` API: sends transactional push notifications from PostHog push templates.
+   * Needs `secretKey`, a project secret API key with the `hog_flow:write` scope.
+   */
+  readonly push: Push
 
   /**
    * @description Starts a span without making it active, for work that can't wrap a callback.

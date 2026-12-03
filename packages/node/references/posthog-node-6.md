@@ -1445,8 +1445,8 @@ A template send takes no subject, body, sender, copies, or attachments: the temp
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-templatedata"></a> `templateData?` | `Record`\<`string`, `unknown`\> | Values for the template's `{{ variables.* }}` placeholders. Sent as `message_data`. |
-| <a id="property-templateid"></a> `templateId` | `string` | The UUID of an email template made transactional in PostHog. |
+| <a id="property-templatedata-1"></a> `templateData?` | `Record`\<`string`, `unknown`\> | Values for the template's `{{ variables.* }}` placeholders. Sent as `message_data`. |
+| <a id="property-templateid-1"></a> `templateId` | `string` | The UUID of an email template made transactional in PostHog. |
 
 ### `CodeEmailForm`
 
@@ -1489,7 +1489,7 @@ The queued email. A result means PostHog queued the email, not that it was deliv
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-id-1"></a> `id` | `string` | The queued email's message ID. |
+| <a id="property-id-2"></a> `id` | `string` | The queued email's message ID. |
 | <a id="property-replayed"></a> `replayed` | `boolean` | True when PostHog had already accepted this idempotency key and returned the first send's result. |
 | <a id="property-warnings"></a> `warnings` | `EmailWarning`[] | - |
 
@@ -2725,8 +2725,8 @@ config flag, versus `429` or `5xx` when the request should be tried again later.
 | Property | Modifier | Type | Default value | Description | Overrides |
 | ------ | ------ | ------ | ------ | ------ | ------ |
 | <a id="flagkey"></a> `flagKey` | `readonly` | `string` | `undefined` | The key of the flag whose payload was requested. | - |
-| <a id="name-3"></a> `name` | `public` | `string` | `'RemoteConfigPayloadError'` | - | `Error.name` |
-| <a id="statuscode-1"></a> `statusCode` | `readonly` | `number` | `undefined` | The HTTP status PostHog answered with. | - |
+| <a id="name-4"></a> `name` | `public` | `string` | `'RemoteConfigPayloadError'` | - | `Error.name` |
+| <a id="statuscode-2"></a> `statusCode` | `readonly` | `number` | `undefined` | The HTTP status PostHog answered with. | - |
 
 ## SDK utils
 
@@ -2756,6 +2756,43 @@ client.metrics.histogram('job.duration', 187, { unit: 'ms' })
 The `posthog.metrics` API: a statsd-style pre-aggregating metrics client (count,
 gauge, histogram) — alpha. Samples are folded into per-series aggregates in memory and flushed
 periodically. Configure via the `metrics` client option.
+
+### `PostHog.push`
+
+> **get** **push**(): `Push`
+
+The `posthog.push` API: sends transactional push notifications from PostHog push templates, and
+reads what happened to a sent one.
+
+Needs `secretKey`, a project secret API key with the `hog_flow:write` scope. Sends go
+where `emails` sends go, `appHost` or the PostHog Cloud app host of `host`, and use
+`emailRequestTimeoutMs` and `emailRequestMaxRetries`. `send` and `get` resolve to `{ data, error }`
+and do not reject. A disabled client sends nothing and returns the error `client_disabled`. After
+`shutdown()`, the client sends nothing and returns the error `client_closed`.
+
+##### Example
+
+```ts
+const client = new PostHog('phc_...', { secretKey: 'phs_...', host: 'https://eu.i.posthog.com' })
+const { data, error } = await client.push.send({
+  templateId: '0190f6d2-7c1e-7b3a-9f5e-1c2d3e4f5a6b',
+  distinctId: 'user_123',
+  templateData: { order_id: '1042' },
+  idempotencyKey: 'order-shipped:1042',
+})
+if (error) {
+  console.error(error.code, error.message)
+}
+```
+
+##### Returns
+
+`Push`
+
+#### Description
+
+The `posthog.push` API: sends transactional push notifications from PostHog push templates.
+Needs `secretKey`, a project secret API key with the `hog_flow:write` scope.
 
 ### `PostHog.getContext`
 
@@ -2999,6 +3036,46 @@ posthog.withContext({ distinctId: 'user_123' }, () => {
   posthog.capture({ event: 'button clicked' })
 })
 ```
+
+### `PushError`
+
+PostHog did not queue the push notification, or the client could not tell whether it did.
+
+Branch on `code`, PostHog's stable error code, or on `name`, a coarse category of the
+failure. The message never contains the secret key or the request body.
+
+#### Extends
+
+- `Error`
+
+#### Constructors
+
+##### Constructor
+
+> **new PushError**(`params`): `PushError`
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `params` | `EmailErrorParams` |
+
+###### Returns
+
+`PushError`
+
+#### Properties
+
+| Property | Modifier | Type | Description | Overrides |
+| ------ | ------ | ------ | ------ | ------ |
+| <a id="code-1"></a> `code` | `readonly` | `string` | PostHog's error code, such as `transactional_push_paused`, or an SDK code such as `network_error`. | - |
+| <a id="docsurl-1"></a> `docsUrl?` | `readonly` | `string` | - | - |
+| <a id="field-1"></a> `field?` | `readonly` | `string` | The request field the error is about, when PostHog named one. | - |
+| <a id="fix-1"></a> `fix?` | `readonly` | `string` | - | - |
+| <a id="name-3"></a> `name` | `public` | `EmailErrorName` | - | `Error.name` |
+| <a id="retryafterms-1"></a> `retryAfterMs?` | `readonly` | `number` | How long PostHog asked the client to wait before it sends again, in milliseconds. | - |
+| <a id="statuscode-1"></a> `statusCode?` | `readonly` | `number` | The HTTP status, when PostHog answered. | - |
+| <a id="why-1"></a> `why?` | `readonly` | `string` | - | - |
 
 ### `FeatureFlagError`
 
@@ -4136,6 +4213,13 @@ Promise that resolves when cleanup is complete, or void for sync cleanup
 What `posthog.emails.get()` resolves to. Exactly one of `data` and `error` is set.
 The promise does not reject.
 
+### `GetPushResponse`
+
+> **GetPushResponse** = \{ `data`: `PushStatus`; `error`: `null`; \} \| \{ `data`: `null`; `error`: `PushError`; \}
+
+What `posthog.push.get()` resolves to. Exactly one of `data` and `error` is set.
+The promise does not reject.
+
 ### `GroupIdentifyMessage`
 
 > **GroupIdentifyMessage** = `object`
@@ -4237,6 +4321,7 @@ The slice of a Hono `Context` the middleware uses, so `hono` is not a dependency
 | ------ | ------ | ------ | ------ |
 | <a id="property-emails"></a> `emails` | `readonly` | `Emails` | **Description** The `posthog.emails` API: sends transactional email from PostHog email templates. Needs `secretKey`, a project secret API key with the `transactional_email:write` scope. |
 | <a id="property-metrics"></a> `metrics` | `readonly` | `Metrics` | **Description** The `posthog.metrics` API: a statsd-style pre-aggregating metrics client (count, gauge, histogram) — alpha. Samples are folded into per-series aggregates in memory and flushed periodically. Configure via the `metrics` client option. |
+| <a id="property-push"></a> `push` | `readonly` | `Push` | **Description** The `posthog.push` API: sends transactional push notifications from PostHog push templates. Needs `secretKey`, a project secret API key with the `hog_flow:write` scope. |
 
 #### Methods
 
@@ -5455,7 +5540,7 @@ Supports multiple formats:
 | <a id="has_experiment"></a> `has_experiment?` | `boolean` | Whether the flag is linked to an experiment. Absent when the server does not report it. |
 | <a id="id"></a> `id` | `number` | - |
 | <a id="key-2"></a> `key` | `string` | - |
-| <a id="name-4"></a> `name` | `string` | - |
+| <a id="name-5"></a> `name` | `string` | - |
 | <a id="rollout_percentage-1"></a> `rollout_percentage` | `null` \| `number` | - |
 
 ### `PostHogFetchBodyBytes`
@@ -5564,7 +5649,7 @@ differently for cellular cost vs tab-suspension behavior).
 | ------ | ------ | ------ |
 | `__preview_capture_bot_pageviews?` | `boolean` | **Deprecated** Use `__previewCaptureBotPageviews` instead. This property will be removed in the next major version. |
 | `__previewCaptureBotPageviews?` | `boolean` | PREVIEW - MAY CHANGE WITHOUT WARNING - DO NOT USE IN PRODUCTION Enables collection of bot traffic as $bot_pageview events instead of dropping them. When enabled, events with a $raw_user_agent property that matches the bot detection list will have their $pageview event renamed to $bot_pageview. To use this feature, pass the user agent in event properties: `client.capture({ distinctId: 'user_123', event: '$pageview', properties: { $raw_user_agent: req.headers['user-agent'] } })` |
-| `appHost?` | `string` | Your PostHog app host, such as `https://posthog.example.com`. `emails.send` sends there. Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or `https://eu.posthog.com` from `host`. When `host` is not PostHog Cloud and `appHost` is not set, every `posthog.emails` call fails with `missing_app_host` and sends nothing. A self-hosted PostHog needs a version from 2026-11-18 or later, and an older one answers email calls with a 404. With `enableLocalEvaluation` on, the client polls flag definitions from `host` with `secretKey`, and `getRemoteConfigPayload()` always sends `secretKey` to `host`. When `host` is a proxy that must not see the key, set `enableLocalEvaluation: false` and don't call `getRemoteConfigPayload()` on this client. |
+| `appHost?` | `string` | Your PostHog app host, such as `https://posthog.example.com`. `emails.send` and `push.send` send there. Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or `https://eu.posthog.com` from `host`. When `host` is not PostHog Cloud and `appHost` is not set, every `posthog.emails` call fails with `missing_app_host` and sends nothing. A self-hosted PostHog needs a version from 2026-11-18 or later, and an older one answers email calls with a 404. With `enableLocalEvaluation` on, the client polls flag definitions from `host` with `secretKey`, and `getRemoteConfigPayload()` always sends `secretKey` to `host`. When `host` is a proxy that must not see the key, set `enableLocalEvaluation: false` and don't call `getRemoteConfigPayload()` on this client. |
 | `before_send?` | `BeforeSendFn` \| `BeforeSendFn`[] | **Deprecated** Use `beforeSend` instead. This property will be removed in the next major version. |
 | `beforeSend?` | `BeforeSendFn` \| `BeforeSendFn`[] | Allows modification or dropping of events before they're sent to PostHog. If an array is provided, the functions are run in order. If a function returns null, the event will be dropped. **Remarks** The hook gets a copy of the finished event: the event's own values, then the values filled from context, `register()` and `registerOptions()`, then the values the SDK adds (such as `$is_server`, `$geoip_disable`, feature flag properties and `options.process_person_profile`). It has the final say: it can change or remove any of them, and nothing is added after it. Set `$geoip_disable` in `properties` to change GeoIP; the `disableGeoip` and `groups` fields are already applied to the properties it sees. On `$identify`, `$create_alias`, `$merge_dangerously`, `$groupidentify`, `$set` and `$set_once` events it sees `options.process_person_profile` and no `$process_person_profile` property. Those events get their default from the event name the call used, so a hook that renames an event to one of them must set `options.process_person_profile` itself. |
 | `captureAiCompression?` | `"none"` \| `"gzip"` \| `"deflate"` \| `"zstd"` | How `captureAi` requests compress their body, with the same values as `captureCompression`. It does not read `captureCompression` or `disableCompression`. **Default** `'gzip'` |
@@ -5579,8 +5664,8 @@ differently for cellular cost vs tab-suspension behavior).
 | `disableCaptureUrlHashes?` | `boolean` | Whether to strip URL fragments (`#...`) from automatically captured request URLs. **Default** `false` |
 | `disableCompression?` | `boolean` | Whether to disable GZIP compression. Analytics capture requests use `captureCompression` when it is set, and `captureAi` requests use `captureAiCompression`. **Default** `false` |
 | `disableGeoip?` | `boolean` | Whether to disable GeoIP lookups for events and feature flag requests. When `true`, every event gets `$geoip_disable: true` unless the event, its context, or `register()` sets `$geoip_disable`. Pass `disableGeoip: false` (here or per call) and set `$ip` in event `properties` to geolocate from a client IP. Setting `$ip` alone still skips GeoIP while `disableGeoip` is `true`. **Default** `true` |
-| `emailRequestMaxRetries?` | `number` | Number of retries for a `posthog.emails` call after a network error, a rate limit, or an unavailable service. Every retry of a send carries the same idempotency key. Set to 0 when a job runner already retries the send. A send's own `maxRetries` overrides it. **Default** `2` |
-| `emailRequestTimeoutMs?` | `number` | Timeout in milliseconds for each `posthog.emails` request: a send, a status read, a preferences change, or one attachment upload. Raise it when large files upload slowly. Rendering a `react` element has the same limit. **Default** `15000` |
+| `emailRequestMaxRetries?` | `number` | Number of retries for a `posthog.emails` or `posthog.push` call after a network error, a rate limit, or an unavailable service. Every retry of a send carries the same idempotency key. Set to 0 when a job runner already retries the send. A send's own `maxRetries` overrides it. **Default** `2` |
+| `emailRequestTimeoutMs?` | `number` | Timeout in milliseconds for each `posthog.emails` and `posthog.push` request: a send, a status read, a preferences change, or one attachment upload. Raise it when large files upload slowly. Rendering a `react` element has the same limit. **Default** `15000` |
 | `enableExceptionAutocapture?` | `boolean` | Attach process `uncaughtException` and `unhandledRejection` listeners to capture unhandled errors automatically. **Default** `false` |
 | `enableFullAiCapture?` | `boolean` | Capture full AI content: PostHog AI wrapper events route through the dedicated AI capture endpoint, skip string truncation, and pass media (base64 / data URIs) through unredacted. Privacy mode always wins. Defaults to false. |
 | `enableLocalEvaluation?` | `boolean` | Whether to poll feature flag definitions for local evaluation when `secretKey`, `personalApiKey`, or `flagDefinitionCacheProvider` is set. Set to `false` when `secretKey` is only for `getRemoteConfigPayload()` or `emails`. **Default** `true` |
@@ -5680,6 +5765,83 @@ Common types shared across PostHog SDKs
 
 > **PropertyOperator** = `PropertyMatchType` \| `"gt"` \| `"lt"`
 
+### `Push`
+
+The `posthog.push` API: sends transactional push notifications from PostHog push templates, and
+reads what happened to a sent one.
+
+#### Methods
+
+##### get()
+
+> **get**(`id`): `Promise`\<`GetPushResponse`\>
+
+Read what happened to a push notification that `send()` queued, for 30 days after the send.
+
+Resolves to `{ data, error }` and does not reject. The error code is `not_found` when no push
+notification of this project has the ID, when it is older than 30 days, or for a few seconds
+after the send. Network errors, rate limits and an unavailable service are retried.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `id` | `string` |
+
+###### Returns
+
+`Promise`\<`GetPushResponse`\>
+
+##### send()
+
+> **send**(`options`): `Promise`\<`SendPushResponse`\>
+
+Queue one push notification from a transactional push template, to every device of one person.
+
+Resolves to `{ data, error }` and does not reject. `data` means PostHog queued the notification,
+not that a device received it. Network errors, rate limits, an in-flight idempotency key and an
+unavailable service are retried with the same idempotency key.
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options` | `SendPushOptions` |
+
+###### Returns
+
+`Promise`\<`SendPushResponse`\>
+
+### `PushDeliveryStatus`
+
+> **PushDeliveryStatus** = `"sending"` \| `"sent"` \| `"not_sent"` \| `"failed"`
+
+What happened to a sent push notification:
+
+- `sending`: it is still going out, or PostHog hasn't recorded its outcome yet.
+- `sent`: Apple or Google accepted it for at least one of the person's devices.
+- `not_sent`: none of the person's devices got it, and `reason` says why.
+- `failed`: the send stopped with an error.
+
+### `PushErrorName`
+
+> **PushErrorName** = `EmailErrorName`
+
+A coarse category of the failure, for code that branches on the kind of failure rather than the exact `code`.
+
+### `PushStatus`
+
+The status of a push notification that `posthog.push.send()` queued.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-createdat-1"></a> `createdAt` | `string` | When PostHog accepted the send, as an ISO 8601 timestamp. |
+| <a id="property-id-1"></a> `id` | `string` | The message ID that `send()` returned. |
+| <a id="property-reason-1"></a> `reason` | `string` \| `null` | Why a push notification was not sent or failed, such as `no_device` or `provider_error`. Null otherwise. |
+| <a id="property-status-1"></a> `status` | `string` & `object` \| `PushDeliveryStatus` | - |
+
 ### `RatingSurveyQuestion`
 
 > **RatingSurveyQuestion** = `SurveyQuestionBase` & `object`
@@ -5743,6 +5905,38 @@ The part of React Router's `handleError` arguments the handler reads, so `react-
 | <a id="onlyevaluatelocally-1"></a> `onlyEvaluateLocally?` | `boolean` | Skip remote `/flags` fallback and evaluate only against locally loaded flag definitions. |
 | <a id="personproperties-1"></a> `personProperties?` | `Properties` | Person properties used during flag evaluation instead of stored server properties. |
 | <a id="personpropertykeysknownabsent-1"></a> `personPropertyKeysKnownAbsent?` | `string`[] | Person property keys you know this person doesn't have. Local evaluation treats a listed key as absent even when `personProperties` has a value for it, so `is_not_set` and the negated operators match and every other supported operator doesn't, without a `/flags` request. A filter with an operator the SDK can't evaluate locally, or with an operator that needs a value but has none, still falls back to `/flags`. The list is sent to `/flags` when evaluation falls back to it. At most 1000 keys, counting duplicates; with a longer list no flags are evaluated and the event is sent without flag properties. |
+
+### `SendPushOptions`
+
+Options for `posthog.push.send()`.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-distinctid-2"></a> `distinctId` | `string` | The distinct ID of the person to notify. The notification goes to every device this person registered for the template's push channels. A person with no registered device gets nothing, and the send shows as skipped in the template's sends. |
+| <a id="property-idempotencykey-1"></a> `idempotencyKey?` | `string` | 1 to 255 visible ASCII characters. A send with a key that PostHog has already accepted queues nothing and returns the first send's result. Without it, the client makes a UUID that covers its own retries. Pass a key derived from what the notification is for, such as `order-shipped:1042`, to cover retries outside this call too. |
+| <a id="property-maxretries-1"></a> `maxRetries?` | `number` | Overrides the client's `emailRequestMaxRetries` for this send. `0` turns retries off. |
+| <a id="property-templatedata"></a> `templateData?` | `Record`\<`string`, `unknown`\> | Values for the template's `{{ variables.* }}` placeholders. Sent as `message_data`. The template can't read the person's properties, so pass everything it needs here. |
+| <a id="property-templateid"></a> `templateId` | `string` | The UUID of a push notification template made transactional in PostHog. |
+
+### `SendPushResponse`
+
+> **SendPushResponse** = \{ `data`: `SendPushResult`; `error`: `null`; \} \| \{ `data`: `null`; `error`: `PushError`; \}
+
+What `posthog.push.send()` resolves to. Exactly one of `data` and `error` is set.
+The promise does not reject.
+
+### `SendPushResult`
+
+The queued push notification. A result means PostHog queued it, not that a device received it.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-id-3"></a> `id` | `string` | The queued send's message ID. |
+| <a id="property-replayed-1"></a> `replayed` | `boolean` | True when PostHog had already accepted this idempotency key and returned the first send's result. |
 
 ### `SentryIntegrationOptions`
 
@@ -6049,7 +6243,7 @@ encoding — `userId: 42` reads as `42`, not `{ intValue: "42" }`.
 | <a id="property-parentspanid"></a> `parentSpanId?` | `readonly` | `string` | **`Experimental`** Absent on a root span. |
 | <a id="property-spanid-1"></a> `spanId` | `readonly` | `string` | **`Experimental`** |
 | <a id="property-starttime"></a> `startTime` | `public` | `number` | **`Experimental`** Millisecond epoch. |
-| <a id="property-status-1"></a> `status?` | `public` | `object` | **`Experimental`** |
+| <a id="property-status-2"></a> `status?` | `public` | `object` | **`Experimental`** |
 | `status.code` | `public` | `SpanStatusCode` | - |
 | `status.message?` | `public` | `string` | - |
 | <a id="property-traceid-1"></a> `traceId` | `readonly` | `string` | **`Experimental`** Assignment to any of the three identity fields is ignored with a debug warning: rewriting ids orphans children that already shipped. |
@@ -6380,4 +6574,4 @@ Additional capture options, sent to capture v1 unchanged.
 
 | Type Parameter |
 | ------ |
-| <a id="type-parameter-t-16"></a> `T` |
+| <a id="type-parameter-t-19"></a> `T` |
