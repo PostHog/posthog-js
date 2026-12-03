@@ -789,7 +789,7 @@ export interface SessionRecordingOptions {
      * JSON-LD inside a text mask or blocked element is never captured.
      * The recorder keeps properties on its universal safe list at every depth. This list includes `@type` values shaped like a Schema.org term, which means letters and digits only, and normalizes Schema.org enum IRIs (`https://schema.org/...`) on enum properties to bare terms while dropping non-term enum values.
      * It drops property branches that are not on the allowlist.
-     * Free-text entity fields (`ListItem.name`, `CreativeWork.headline`/`name`, `FAQPage.mainEntity` `Question`/`Answer` text, `Event.name`, `Place.name`, `JobPosting.title`) are dropped when `maskTextFn` is configured.
+     * Free-text entity fields (`ListItem.name`, `CreativeWork.headline`/`name` including software application names, `FAQPage.mainEntity` `Question`/`Answer` text, `Event.name`, `Place.name`, `JobPosting.title`) are dropped when `maskTextFn`, `maskTextSelector`, or a DOM element matching `maskTextClass` is active, or when free text would exceed output limits.
      * Retained strings starting with `http://`, `https://`, `//`, `/`, `./`, or `../` use replay URL masking, including query parameter and hash settings.
      * This applies to nested entities and scalar arrays, but not to the fixed `@context`, normalized `@type`, normalized Schema.org enum terms, or captured DOM IDs.
      * Other strings, including bare relative paths and URLs embedded in text, are unchanged.

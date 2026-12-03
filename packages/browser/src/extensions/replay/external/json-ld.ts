@@ -44,7 +44,8 @@ const ORGANIZATION_TYPES = [
     ),
 ]
 const PLACE_TYPES = 'Accommodation AdministrativeArea Country Place State'.split(' ')
-const SOFTWARE_APPLICATION_TYPES = 'MobileApplication SoftwareApplication WebApplication'.split(' ')
+const SOFTWARE_APPLICATION_TYPES = 'MobileApplication SoftwareApplication VideoGame WebApplication'.split(' ')
+const SCOPED_FAQ_ENTITY_TYPES = ['Question', 'Answer']
 
 const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
     AggregateOffer: {
@@ -195,7 +196,6 @@ const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
         aggregateRating: AGGREGATE_RATING_TYPES,
     },
     SoftwareApplication: {
-        name: true,
         applicationCategory: true,
         applicationSubCategory: true,
         operatingSystem: true,
@@ -212,7 +212,7 @@ const INHERITED_RULE_GROUPS: readonly JsonLdRuleGroup[] = [
     [
         [
             ...SOFTWARE_APPLICATION_TYPES,
-            ...'3DModel AboutPage Answer Article AudioObject Blog BlogPosting Book Clip CollectionPage Comment ContactPage Course CreativeWorkSeason CreativeWorkSeries DataCatalog DataDownload DataFeed Dataset DiscussionForumPosting Episode FAQPage Game HowTo HowToDirection HowToSection HowToStep HowToTip ImageObject LearningResource MediaObject Message Movie MusicPlaylist MusicRecording NewsArticle Photograph PodcastEpisode PodcastSeries ProfilePage QAPage Question Quiz Recipe Review ScholarlyArticle SearchResultsPage SiteNavigationElement SocialMediaPosting TVEpisode TVSeries TechArticle VacationRental VideoGame VideoObject WebPage WebPageElement WebSite'.split(
+            ...'3DModel AboutPage Answer Article AudioObject Blog BlogPosting Book Clip CollectionPage Comment ContactPage Course CreativeWorkSeason CreativeWorkSeries DataCatalog DataDownload DataFeed Dataset DiscussionForumPosting Episode FAQPage Game HowTo HowToDirection HowToSection HowToStep HowToTip ImageObject LearningResource MediaObject Message Movie MusicPlaylist MusicRecording NewsArticle Photograph PodcastEpisode PodcastSeries ProfilePage QAPage Question Quiz Recipe Review ScholarlyArticle SearchResultsPage SiteNavigationElement SocialMediaPosting TVEpisode TVSeries TechArticle VacationRental VideoObject WebPage WebPageElement WebSite'.split(
                 ' '
             ),
         ],
@@ -287,14 +287,18 @@ function sanitizeId(value: unknown, isCapturedDomId: IsCapturedDomId): string | 
     }
 }
 
-function getEntityRules(type: string): JsonLdEntityRules[] {
+function getEntityRules(type: string, allowedTypes?: readonly string[]): JsonLdEntityRules[] {
     const rules: JsonLdEntityRules[] = []
     for (const [types, groupRules] of INHERITED_RULE_GROUPS) {
         if (types.includes(type)) {
             rules.push(groupRules)
         }
     }
-    if (hasOwnProperty.call(ENTITY_RULES, type) && !rules.includes(ENTITY_RULES[type])) {
+    if (
+        hasOwnProperty.call(ENTITY_RULES, type) &&
+        !rules.includes(ENTITY_RULES[type]) &&
+        (!SCOPED_FAQ_ENTITY_TYPES.includes(type) || !!allowedTypes?.includes(type))
+    ) {
         rules.push(ENTITY_RULES[type])
     }
     return rules
@@ -372,7 +376,8 @@ function sanitizeEntity(
     const types = getEntityTypes(typeValue)
     const typesWithAllowedFields = types.filter(
         (type) =>
-            getEntityRules(type).length > 0 && (!allowedTypes || !allowedTypes.length || allowedTypes.includes(type))
+            getEntityRules(type, allowedTypes).length > 0 &&
+            (!allowedTypes || !allowedTypes.length || allowedTypes.includes(type))
     )
     const result: Record<string, unknown> = {}
 
@@ -397,7 +402,7 @@ function sanitizeEntity(
     }
 
     for (const type of typesWithAllowedFields) {
-        for (const rules of getEntityRules(type)) {
+        for (const rules of getEntityRules(type, allowedTypes)) {
             for (const property of Object.keys(rules)) {
                 const propertyValue = getOwnProperty(value, property)
                 const rule = rules[property]
@@ -451,6 +456,33 @@ function sanitizeRoot(
     return entity ? { '@context': SCHEMA_CONTEXT, ...entity } : null
 }
 
+function sanitizeParsedJsonLd(
+    value: unknown,
+    isCapturedDomId: IsCapturedDomId,
+    maskUrl: MaskJsonLdUrl | undefined,
+    allowFreeText: boolean
+): [unknown, string] | null {
+    const context: SanitizationContext = {
+        maskUrl,
+        allowFreeText,
+        remainingNodes: MAX_JSON_LD_NODES,
+        exceeded: false,
+    }
+    const sanitized = isArray(value)
+        ? value.map((root) => sanitizeRoot(root, isCapturedDomId, context))
+        : sanitizeRoot(value, isCapturedDomId, context)
+    if (
+        context.exceeded ||
+        isNull(sanitized) ||
+        (isArray(sanitized) && (!sanitized.length || sanitized.some(isNull)))
+    ) {
+        return null
+    }
+
+    const output = JSON.stringify(sanitized)
+    return output.length <= MAX_JSON_LD_OUTPUT_LENGTH ? [sanitized, output] : null
+}
+
 export function sanitizeJsonLd(
     text: string,
     isCapturedDomId: IsCapturedDomId = NO_CAPTURED_DOM_IDS,
@@ -463,25 +495,10 @@ export function sanitizeJsonLd(
 
     try {
         const value: unknown = JSON.parse(text)
-        const context: SanitizationContext = {
-            maskUrl,
-            allowFreeText,
-            remainingNodes: MAX_JSON_LD_NODES,
-            exceeded: false,
-        }
-        const sanitized = isArray(value)
-            ? value.map((root) => sanitizeRoot(root, isCapturedDomId, context))
-            : sanitizeRoot(value, isCapturedDomId, context)
-        if (
-            context.exceeded ||
-            isNull(sanitized) ||
-            (isArray(sanitized) && (!sanitized.length || sanitized.some(isNull)))
-        ) {
-            return null
-        }
-
-        const output = JSON.stringify(sanitized)
-        return output.length <= MAX_JSON_LD_OUTPUT_LENGTH ? [sanitized, output] : null
+        return (
+            sanitizeParsedJsonLd(value, isCapturedDomId, maskUrl, allowFreeText) ??
+            (allowFreeText ? sanitizeParsedJsonLd(value, isCapturedDomId, maskUrl, false) : null)
+        )
     } catch {
         return null
     }
@@ -592,7 +609,11 @@ export function startJsonLdCapture(
     const getCaptureState = options.getCaptureState || (() => true)
     let remainingLength = MAX_JSON_LD_LENGTH
     const hasCapturedDomId = createCapturedDomIdMatcher(doc, options)
-    const allowFreeText = !options.maskTextFn
+    const hasMaskedTextElement = (): boolean => {
+        const rule = options.maskTextClass
+        return typeof rule === 'string' ? !!rule && doc.getElementsByClassName(rule).length > 0 : Boolean(rule)
+    }
+    const allowFreeText = (): boolean => !options.maskTextFn && !options.maskTextSelector && !hasMaskedTextElement()
 
     const captureScript = (script: HTMLScriptElement): void => {
         try {
@@ -606,7 +627,11 @@ export function startJsonLdCapture(
             ) {
                 return
             }
-            const sanitized = sanitizeJsonLd(script.text, hasCapturedDomId, options.maskUrl, allowFreeText)
+            const allowFree = allowFreeText()
+            let sanitized = sanitizeJsonLd(script.text, hasCapturedDomId, options.maskUrl, allowFree)
+            if (sanitized && sanitized[1].length > remainingLength && allowFree) {
+                sanitized = sanitizeJsonLd(script.text, hasCapturedDomId, options.maskUrl, false)
+            }
             if (!sanitized) {
                 lastJsonByScript.delete(script)
                 return

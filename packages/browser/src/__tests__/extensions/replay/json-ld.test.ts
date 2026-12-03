@@ -256,7 +256,6 @@ describe('JSON-LD replay capture', () => {
                 },
                 {
                     '@type': 'WebApplication',
-                    name: 'Acme App',
                     applicationCategory: 'BusinessApplication',
                 },
                 {
@@ -267,28 +266,126 @@ describe('JSON-LD replay capture', () => {
         capture.stop()
     })
 
-    it('keeps free-text fields when maskTextSelector does not match the script element', () => {
-        document.body.append(
-            jsonLdScript({
-                '@context': 'https://schema.org',
-                '@type': 'BreadcrumbList',
-                itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Catalog' }],
-            })
-        )
-        const emit = vi.fn(() => true)
-        const capture = startJsonLdCapture(document, MutationObserver, {
-            maskTextSelector: '.pii',
-            emit,
+    it.each([
+        { name: 'maskTextSelector', options: { maskTextSelector: '.pii' }, setup: () => {} },
+        {
+            name: 'maskTextClass string present in DOM',
+            options: { maskTextClass: 'ph-mask' },
+            setup: () => {
+                document.body.className = 'ph-mask'
+                document.body.innerHTML = '<h1>Jane Doe</h1>'
+            },
+        },
+        { name: 'RegExp maskTextClass', options: { maskTextClass: /ph-mask/ }, setup: () => {} },
+    ])('drops free-text fields in head JSON-LD when $name can mask DOM text', ({ options, setup }) => {
+        setup()
+        const script = jsonLdScript({
+            '@context': 'https://schema.org',
+            '@graph': [
+                { '@type': 'ProfilePage', name: 'Jane Doe', headline: 'Jane Doe', dateModified: '2026-01-01' },
+                {
+                    '@type': 'BreadcrumbList',
+                    itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Jane Doe' }],
+                },
+                { '@type': 'WebApplication', name: 'Jane Workspace', applicationCategory: 'BusinessApplication' },
+            ],
         })
+        document.head.append(script)
+        const emit = vi.fn(() => true)
+        const capture = startJsonLdCapture(document, MutationObserver, { ...options, emit })
 
-        capture.scan()
+        try {
+            capture.scan()
+            expect(emit).toHaveBeenCalledWith({
+                '@context': 'https://schema.org',
+                '@graph': [
+                    { '@type': 'ProfilePage', dateModified: '2026-01-01' },
+                    { '@type': 'BreadcrumbList', itemListElement: [{ '@type': 'ListItem', position: 1 }] },
+                    { '@type': 'WebApplication', applicationCategory: 'BusinessApplication' },
+                ],
+            })
+            expect(JSON.stringify(emit.mock.calls)).not.toContain('Jane')
+        } finally {
+            capture.stop()
+            script.remove()
+            document.body.className = ''
+        }
+    })
 
-        expect(emit).toHaveBeenCalledWith({
+    it('keeps free-text fields when default maskTextClass has no matching elements in DOM', () => {
+        const script = jsonLdScript({
             '@context': 'https://schema.org',
             '@type': 'BreadcrumbList',
             itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Catalog' }],
         })
-        capture.stop()
+        document.head.append(script)
+        const emit = vi.fn(() => true)
+        const capture = startJsonLdCapture(document, MutationObserver, {
+            maskTextClass: 'ph-mask',
+            emit,
+        })
+
+        try {
+            capture.scan()
+            expect(emit).toHaveBeenCalledWith({
+                '@context': 'https://schema.org',
+                '@type': 'BreadcrumbList',
+                itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Catalog' }],
+            })
+        } finally {
+            capture.stop()
+            script.remove()
+        }
+    })
+
+    it('keeps structured JSON-LD when free text would exceed the output limit or recorder budget', () => {
+        const largeFaq = {
+            '@context': 'https://schema.org',
+            '@graph': [
+                { '@type': 'Organization', name: 'Acme' },
+                {
+                    '@type': 'FAQPage',
+                    mainEntity: Array.from({ length: 50 }, (_, i) => ({
+                        '@type': 'Question',
+                        name: `Question ${i}?`,
+                        acceptedAnswer: { '@type': 'Answer', text: 'a'.repeat(500) },
+                    })),
+                },
+            ],
+        }
+        expect(sanitizeJsonLd(JSON.stringify(largeFaq))?.[0]).toEqual({
+            '@context': 'https://schema.org',
+            '@graph': [{ '@type': 'Organization', name: 'Acme' }, { '@type': 'FAQPage' }],
+        })
+
+        for (let i = 0; i < 6; i++) {
+            document.body.append(
+                jsonLdScript({
+                    '@context': 'https://schema.org',
+                    '@type': 'FAQPage',
+                    headline: `FAQ ${i}`,
+                    mainEntity: Array.from({ length: 24 }, (_, q) => ({
+                        '@type': 'Question',
+                        name: `Question ${i}-${q}?`,
+                        acceptedAnswer: { '@type': 'Answer', text: 'b'.repeat(700) },
+                    })),
+                })
+            )
+        }
+        const productScript = jsonLdScript({ '@context': 'https://schema.org', '@type': 'Product', name: 'Camera' })
+        document.body.append(productScript)
+        const emit = vi.fn(() => true)
+        const capture = startJsonLdCapture(document, MutationObserver, { emit })
+        try {
+            capture.scan()
+            expect(emit).toHaveBeenLastCalledWith({
+                '@context': 'https://schema.org',
+                '@type': 'Product',
+                name: 'Camera',
+            })
+        } finally {
+            capture.stop()
+        }
     })
 
     it('supports scalar MonetaryAmount values and PriceSpecification on JobPosting.baseSalary', () => {

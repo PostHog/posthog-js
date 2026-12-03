@@ -813,6 +813,13 @@
                     "name": "Acme iOS",
                     "operatingSystem": "iOS",
                     "softwareVersion": "3.1"
+                },
+                {
+                    "@context": "https://schema.org",
+                    "@type": "VideoGame",
+                    "name": "Pixel Quest",
+                    "applicationCategory": "Game",
+                    "operatingSystem": "Windows"
                 }
             ],
             "expected": [
@@ -839,6 +846,13 @@
                     "name": "Acme iOS",
                     "operatingSystem": "iOS",
                     "softwareVersion": "3.1"
+                },
+                {
+                    "@context": "https://schema.org",
+                    "@type": "VideoGame",
+                    "name": "Pixel Quest",
+                    "applicationCategory": "Game",
+                    "operatingSystem": "Windows"
                 }
             ]
         },
@@ -1113,8 +1127,45 @@
                     },
                     {
                         "@type": "WebApplication",
-                        "name": "Acme App",
                         "applicationCategory": "BusinessApplication"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "Question and Answer bodies are scoped to FAQPage.mainEntity",
+            "capturedDomIds": [],
+            "input": {
+                "@context": "https://schema.org",
+                "@graph": [
+                    {
+                        "@type": "QAPage",
+                        "mainEntity": {
+                            "@type": "Question",
+                            "name": "Forum question?",
+                            "text": "Private forum post body",
+                            "acceptedAnswer": { "@type": "Answer", "text": "Private answer" }
+                        }
+                    },
+                    {
+                        "@type": "Question",
+                        "name": "Standalone question?",
+                        "text": "Private body",
+                        "datePublished": "2026-01-01",
+                        "acceptedAnswer": { "@type": "Answer", "text": "Private answer" }
+                    }
+                ]
+            },
+            "expected": {
+                "@context": "https://schema.org",
+                "@graph": [
+                    {
+                        "@type": "QAPage"
+                    },
+                    {
+                        "@type": "Question",
+                        "name": "Standalone question?",
+                        "datePublished": "2026-01-01"
                     }
                 ]
             }
