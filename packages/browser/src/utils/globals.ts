@@ -214,6 +214,7 @@ export interface LazyLoadedSessionRecordingInterface {
     tryAddCustomEvent(tag: string, payload: any): boolean
     setDocumentWasEverVisible?: (documentWasEverVisible: boolean) => void
     flushBeforeIdentityReset?: () => void
+    discardHeldDataAfterOptOut?: () => void
 }
 
 export interface LazyLoadedDeadClicksAutocaptureInterface {

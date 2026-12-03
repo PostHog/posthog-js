@@ -412,6 +412,31 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         expect(lazyLoadedSessionRecording['_heldBufferCarriedAcrossStop']).toBeUndefined()
     })
 
+    it('discards a held epoch when the visitor opts out while a stop is still compressing', async () => {
+        let releaseCompression: () => void = () => {}
+        const compressionGate = new Promise<void>((resolve) => {
+            releaseCompression = resolve
+        })
+        const gzipCompress = vi.fn(async (input: string) => {
+            await compressionGate
+            return new Blob([gzipSync(strToU8(input))])
+        })
+        const { emit, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
+        emit(createFullSnapshot({ content: 'opted out mid stop' }))
+
+        lazyLoadedSessionRecording.stop()
+        lazyLoadedSessionRecording.discardHeldDataAfterOptOut()
+        releaseCompression()
+        await lazyLoadedSessionRecording['_compressionQueue']
+        await Promise.resolve()
+
+        expect(lazyLoadedSessionRecording['_heldBufferCarriedAcrossStop']).toBeUndefined()
+    })
+
     it('discards in-flight async compression without a deferred flush', async () => {
         let releaseCompression: () => void = () => {}
         const compressionGate = new Promise<void>((resolve) => {

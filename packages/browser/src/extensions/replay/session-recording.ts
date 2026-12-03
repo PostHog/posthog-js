@@ -582,4 +582,8 @@ export class SessionRecording implements Extension {
     flushBeforeIdentityReset(): void {
         this._lazyLoadedSessionRecording?.flushBeforeIdentityReset?.()
     }
+
+    discardHeldDataAfterOptOut(): void {
+        this._lazyLoadedSessionRecording?.discardHeldDataAfterOptOut?.()
+    }
 }

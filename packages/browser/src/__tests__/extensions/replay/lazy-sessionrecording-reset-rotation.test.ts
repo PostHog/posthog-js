@@ -488,4 +488,107 @@ describe('real-core reset rotation', () => {
         expect(rows.filter((r) => r.tag === '$session_id_change').map((r) => r.sessionId)).toEqual([secondSessionId])
         expect(rows.filter((r) => r.href === 'https://x.com/gen-2').map((r) => r.sessionId)).toEqual([secondSessionId])
     })
+    describe('held data saved across a stop and start in the same session', () => {
+        const marker = (text: string) => ({
+            type: EventType.IncrementalSnapshot,
+            data: { source: IncrementalSource.Mutation, texts: [text], attributes: [], removes: [], adds: [] },
+            timestamp: Date.now(),
+        })
+        const shippedSnapshotText = (): string =>
+            captured
+                .filter((c) => c.event === '$snapshot')
+                .map((c) => JSON.stringify(c.properties.$snapshot_data))
+                .join()
+
+        const setup = async (config: Record<string, any> = {}): Promise<PostHog> => {
+            captured = []
+            installFakeRRweb()
+            const posthog: PostHog = await createPosthogInstance(
+                uuidv7(),
+                {
+                    disable_session_recording: false,
+                    advanced_disable_flags: true,
+                    session_recording: { compress_events: false },
+                    before_send: (cr: any) => {
+                        if (cr) {
+                            captured.push({ event: cr.event, properties: cr.properties })
+                        }
+                        return null
+                    },
+                    ...config,
+                },
+                { sessionRecording: { endpoint: '/s/' } } as any
+            )
+            await waitFor(() => expect(_emit).toBeDefined())
+            return posthog
+        }
+
+        const interactAndFlush = async (posthog: PostHog): Promise<void> => {
+            _emit(mouse())
+            await drain()
+            ;(posthog.sessionRecording as any)['_lazyLoadedSessionRecording']['_flushBuffer']()
+            await drain()
+        }
+
+        it('ships the held data from before the restart once the visitor interacts', async () => {
+            const posthog = await setup()
+            _emit(marker('before-restart'))
+
+            posthog.stopSessionRecording()
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).toContain('before-restart')
+        })
+
+        it('discards the held data when the visitor opts out while recording is stopped', async () => {
+            const posthog = await setup()
+            _emit(marker('before-opt-out'))
+
+            posthog.stopSessionRecording()
+            posthog.opt_out_capturing()
+            posthog.opt_in_capturing({ captureEventName: false })
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('before-opt-out')
+        })
+
+        it('discards the held data when masking gets stricter while recording is stopped', async () => {
+            const posthog = await setup()
+            _emit(marker('recorded-unmasked'))
+
+            posthog.stopSessionRecording()
+            posthog.set_config({ session_recording: { compress_events: false, maskAllInputs: true } })
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('recorded-unmasked')
+        })
+
+        it('discards the held data when another identified user signs in while recording is stopped', async () => {
+            const posthog = await setup()
+            posthog.identify('user-a')
+            _emit(marker('user-a-page'))
+
+            posthog.stopSessionRecording()
+            posthog.identify('user-b')
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('user-a-page')
+        })
+
+        it('keeps the held data when an anonymous visitor signs in while recording is stopped', async () => {
+            const posthog = await setup()
+            _emit(marker('anonymous-page'))
+
+            posthog.stopSessionRecording()
+            posthog.identify('signed-in-user')
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).toContain('anonymous-page')
+        })
+    })
 })

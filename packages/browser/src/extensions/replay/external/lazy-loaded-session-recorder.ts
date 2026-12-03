@@ -89,6 +89,8 @@ import {
     SDK_DEBUG_REPLAY_RRWEB_START_ATTEMPTED,
     SESSION_RECORDING_URL_TRIGGER_ACTIVATED_SESSION,
     SESSION_RECORDING_EVENT_TRIGGER_ACTIVATED_SESSION,
+    USER_STATE,
+    USER_STATE_IDENTIFIED,
 } from '../../../constants'
 import { sessionStore } from '../../../storage'
 import { PostHog } from '../../../posthog-core'
@@ -408,7 +410,14 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // one session (auth refetches, flag flips) would lose everything before the restart; the next
     // start() adopts it only for the same session and window, so it still ships only on a release.
     private _heldBufferCarriedAcrossStop:
-        | { buffer: SnapshotBuffer; overflowed: boolean; reason: FlushHoldReason | undefined; shipsOnUnload: boolean }
+        | {
+              buffer: SnapshotBuffer
+              overflowed: boolean
+              reason: FlushHoldReason | undefined
+              shipsOnUnload: boolean
+              masking: string
+              identifiedDistinctId: string | undefined
+          }
         | undefined
     // decided when stop() is called: a deferred stop finishes later, after consent may be restored
     private _discardHeldBufferOnStop = false
@@ -1608,6 +1617,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 overflowed: this._heldBufferOverflowed,
                 reason: this._flushHoldReason,
                 shipsOnUnload: this._heldEpochShipsOnUnload,
+                masking: this._maskingFingerprint(),
+                identifiedDistinctId: this._identifiedDistinctId(),
             }
         }
         this._clearBuffer()
@@ -1620,10 +1631,15 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         if (!carried) {
             return
         }
+        // events already went through rrweb's masking, so stricter masking now can't apply to them.
+        // An anonymous visitor signing in keeps the data; a switch between identified users doesn't.
+        const identifiedDistinctId = this._identifiedDistinctId()
         if (
             carried.buffer.sessionId !== this._sessionId ||
             carried.buffer.windowId !== this._windowId ||
-            this._buffer.data.length > 0
+            this._buffer.data.length > 0 ||
+            carried.masking !== this._maskingFingerprint() ||
+            (!isUndefined(carried.identifiedDistinctId) && carried.identifiedDistinctId !== identifiedDistinctId)
         ) {
             this._heldBufferCarriedAcrossStop = undefined
             return
@@ -1639,6 +1655,25 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
         this._heldEpochShipsOnUnload = this._heldEpochShipsOnUnload && carried.shipsOnUnload
         this._heldBufferOverflowed = carried.overflowed
+    }
+
+    private _maskingFingerprint(): string {
+        return JSON.stringify(this._masking ?? null)
+    }
+
+    private _identifiedDistinctId(): string | undefined {
+        return this._instance.get_property(USER_STATE) === USER_STATE_IDENTIFIED
+            ? this._instance.get_distinct_id()
+            : undefined
+    }
+
+    // opt_out_capturing() doesn't stop an already stopped recorder, so core calls this on the
+    // consent change itself
+    discardHeldDataAfterOptOut(): void {
+        this._heldBufferCarriedAcrossStop = undefined
+        if (this._isStoppingAfterCompression) {
+            this._discardHeldBufferOnStop = true
+        }
     }
 
     flushBeforeIdentityReset(): void {

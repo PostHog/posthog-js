@@ -5014,6 +5014,7 @@ export class PostHog implements PostHogInterface {
         if (!this.is_capturing()) {
             this.logs?._onOptOut()
             this.heatmaps?.discardPending()
+            this.sessionRecording?.discardHeldDataAfterOptOut()
             this.exceptionObserver?.reset()
         }
 
