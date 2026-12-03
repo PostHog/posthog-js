@@ -256,33 +256,47 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         }
     )
 
-    it('cuts a full snapshot sent uncompressed to the depth capture can parse', async () => {
+    it.each([
+        {
+            name: 'full snapshot',
+            event: {
+                type: 2,
+                data: { node: createNestedNode(80), initialOffset: { top: 0, left: 0 } },
+                timestamp: 123,
+            },
+            sentNode: (sent: any) => sent.data.node,
+        },
+        {
+            name: 'mutation',
+            event: {
+                type: 3,
+                data: {
+                    source: 0,
+                    adds: [{ parentId: 1, nextId: null, node: createNestedNode(80, 100) }],
+                    attributes: [],
+                    removes: [],
+                    texts: [],
+                },
+                timestamp: 123,
+            },
+            sentNode: (sent: any) => sent.data.adds[0].node,
+        },
+    ])('cuts a $name sent uncompressed to the depth capture can parse', async ({ event, sentNode }) => {
         const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
             gzipSupported: false,
+            compressEvents: false,
         })
-        const data = { node: createNestedNode(80), initialOffset: { top: 0, left: 0 } }
 
-        const originalStringify = JSON.stringify
-        const stringifySpy = vi.spyOn(JSON, 'stringify').mockImplementation((value: any, ...rest: any[]) => {
-            if (value === data) {
-                throw new TypeError('compression fails')
-            }
-            return originalStringify(value, ...rest)
-        })
-        try {
-            emit(createFullSnapshot(data))
-        } finally {
-            stringifySpy.mockRestore()
-        }
+        emit(event)
         lazyLoadedSessionRecording['_flushBuffer']()
 
-        const snapshot = posthog.capture.mock.calls
-            .filter(([event]: any[]) => event === '$snapshot')
+        const sent = posthog.capture.mock.calls
+            .filter(([name]: any[]) => name === '$snapshot')
             .flatMap(([, properties]: any[]) => properties.$snapshot_data)
-            .find((event: any) => event.type === 2)
-        expect(snapshot.cv).toBeUndefined()
-        expect(nodeDepth(snapshot.data.node)).toBe(50)
-        expect(nodeDepth(data.node)).toBe(80)
+            .find((e: any) => e.type === event.type)
+        expect(sent.cv).toBeUndefined()
+        expect(nodeDepth(sentNode(sent))).toBe(50)
+        expect(nodeDepth(sentNode(event))).toBe(80)
     })
 
     it('flushes in-flight async compression before stop teardown', async () => {

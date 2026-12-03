@@ -414,7 +414,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _rrwebMethodFailures = 0
     private _lastRrwebMethodError: string | undefined = undefined
     private _rrwebRecordingAtLastFailure: boolean | undefined = undefined
-    private _recordedWithRaisedMaxDepth = false
     private _rrwebLiveRecorders = 0
     // set while rrweb's record() runs, because it emits Meta and FullSnapshot before it returns its stop handle
     private _rrwebStartInProgress: { stopRequested: boolean; startRequested: boolean } | undefined = undefined
@@ -1730,7 +1729,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
-        if (this._recordedWithRaisedMaxDepth && !('cv' in eventToSend)) {
+        // also covers a cross-origin child iframe recorded at the raised depth while this page sends uncompressed
+        if (!('cv' in eventToSend)) {
             const capped = capUncompressedEventDepth(eventToSend)
             if (capped !== eventToSend) {
                 eventToSend = capped
@@ -2910,8 +2910,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             }
         }
 
-        this._recordedWithRaisedMaxDepth = this._instance.config.session_recording.compress_events ?? true
-        if (this._recordedWithRaisedMaxDepth) {
+        if (this._instance.config.session_recording.compress_events ?? true) {
             sessionRecordingOptions.maxDepth = COMPRESSED_MAX_DEPTH
         }
 
