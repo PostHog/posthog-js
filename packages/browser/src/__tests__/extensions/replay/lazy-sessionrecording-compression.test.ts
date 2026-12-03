@@ -360,6 +360,48 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         expect(shipped).toEqual([{ content: 'held before restart' }])
     })
 
+    it('discards a held epoch stopped by an opt-out even when consent returns before compression finishes', async () => {
+        let releaseCompression: () => void = () => {}
+        const compressionGate = new Promise<void>((resolve) => {
+            releaseCompression = resolve
+        })
+        const gzipCompress = vi.fn(async (input: string) => {
+            await compressionGate
+            return new Blob([gzipSync(strToU8(input))])
+        })
+        const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
+        emit(createFullSnapshot({ content: 'opted out' }))
+
+        const optedOut = vi.spyOn(posthog.consent, 'isOptedOut').mockReturnValue(true)
+        lazyLoadedSessionRecording.stop()
+        optedOut.mockReturnValue(false)
+        releaseCompression()
+        await lazyLoadedSessionRecording['_compressionQueue']
+        await Promise.resolve()
+
+        expect(lazyLoadedSessionRecording['_heldBufferCarriedAcrossStop']).toBeUndefined()
+        expect(lazyLoadedSessionRecording.sdkDebugProperties.$sdk_debug_replay_held_epochs_discarded).toEqual(1)
+    })
+
+    it('counts a discarded held epoch whose only snapshot is still being compressed', async () => {
+        const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
+        const { emit, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
+        emit(createFullSnapshot({ content: 'awaiting compression' }))
+        expect(lazyLoadedSessionRecording['_buffer'].data).toEqual([])
+
+        lazyLoadedSessionRecording.discard()
+
+        expect(lazyLoadedSessionRecording.sdkDebugProperties.$sdk_debug_replay_held_epochs_discarded).toEqual(1)
+    })
+
     it('discards in-flight async compression without a deferred flush', async () => {
         let releaseCompression: () => void = () => {}
         const compressionGate = new Promise<void>((resolve) => {

@@ -412,6 +412,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         | undefined
     // per page: held epochs dropped with data that never shipped, the denominator for hold losses
     private _heldEpochsDiscarded = 0
+    // decided when stop() is called: a deferred stop finishes later, after consent may be restored
+    private _discardHeldBufferOnStop = false
     // a release while the recorder is stopped (e.g. an override during startSessionRecording's
     // restart) must survive the next start(), whose fresh-start hold would otherwise swallow it
     private _suppressNextFreshStartHold = false
@@ -1551,6 +1553,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     stop(preserveStyleRuleSourceHandoff = false) {
+        if (!this._isStoppingAfterCompression) {
+            this._discardHeldBufferOnStop = this._instance.has_opted_out_capturing()
+        }
         // Stop rrweb first: its teardown synchronously flushes any deferred
         // stylesheet mutations through the emit path, and they must reach the
         // buffer (or the compression queue, checked next) before the final
@@ -1588,8 +1593,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._heldEpochShipsOnUnload = false
     }
 
-    private _countHeldEpochDiscarded(buffer: SnapshotBuffer = this._buffer) {
-        if (this._holdFlushUntilInteraction && buffer.data.length > 0) {
+    private _countHeldEpochDiscarded() {
+        if (this._holdFlushUntilInteraction && (this._buffer.data.length > 0 || this._queuedCompressionEvents > 0)) {
             this._heldEpochsDiscarded += 1
         }
     }
@@ -1603,7 +1608,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             this._holdFlushUntilInteraction &&
             this._buffer.data.length > 0 &&
             !this._isRestartingForSessionIdChange &&
-            !this._instance.has_opted_out_capturing()
+            !this._discardHeldBufferOnStop
         ) {
             this._heldBufferCarriedAcrossStop = {
                 buffer: this._buffer,
