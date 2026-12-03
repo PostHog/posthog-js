@@ -58,7 +58,8 @@ If you send events through your own reverse proxy, update it before you upgrade:
 - Pass `Authorization` through unchanged when it starts with `Bearer phc_`, or is `Bearer <your project token>` for a token older than the `phc_` prefix. The project token is no longer in the request body, and PostHog answers `401` without it.
 - Pass every `PostHog-*` header, `Content-Type`, `Content-Encoding` and `User-Agent` through unchanged. PostHog answers `400` without them.
 - On react-native-web, if your proxy answers CORS preflight requests with a fixed `Access-Control-Allow-Headers` list, add `Authorization`, `PostHog-Sdk-Info`, `PostHog-Attempt`, `PostHog-Request-Id` and `PostHog-Request-Timestamp` to it, next to `Content-Type`, `Content-Encoding` and any `requestHeaders` you set. 4.x didn't send these on capture requests. Without them the browser blocks every capture request, and events stay queued.
-- Return PostHog's response body unchanged. The SDK drops a batch whose `2xx` response has no PostHog `results` body.
+- Return PostHog's status code, response body and `Retry-After` header unchanged. The SDK drops a batch whose `2xx` response has no PostHog `results` body, and waits as long as `Retry-After` asks, up to 30 seconds, before it resends. On react-native-web, if your proxy sets its own CORS response headers, add `Access-Control-Expose-Headers: Retry-After`, or the browser hides it from the SDK.
+- Forward the client IP in `X-Forwarded-For`, or PostHog geolocates every event to your proxy.
 - Accept request bodies up to 20 MB. Analytics requests carry up to 5 MiB of events, and a single AI event can be over 8 MiB.
 - Answer capture requests directly instead of redirecting them. React Native's fetch follows every redirect, including one to another origin, so a redirect can send your `requestHeaders` to that origin. The native SDKs follow only same-origin `307` and `308` redirects.
 
