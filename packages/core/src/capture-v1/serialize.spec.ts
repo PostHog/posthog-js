@@ -1,7 +1,8 @@
-import { type PostHogEventProperties, safeJsonStringify } from '@posthog/core'
+import type { PostHogEventProperties } from '../types'
+import { safeJsonStringify } from '../utils'
 
-import { buildV1Body, serializeV1Event, wireProblem } from '@/capture-v1/serialize'
-import { buildV1Event } from '@/capture-v1/transform'
+import { buildV1Body, serializeV1Event, wireProblem } from './serialize'
+import { buildV1Event } from './transform'
 
 const utf8Bytes = (value: string): number => Buffer.byteLength(value, 'utf8')
 
@@ -55,6 +56,13 @@ describe('serializeV1Event', () => {
       text: '\\ud800',
       nested: { x: ['\ufffd'] },
     })
+    expect(serialized.bytes).toBe(utf8Bytes(serialized.json))
+  })
+
+  it('repairs lone surrogates in option keys and values to U+FFFD', () => {
+    const serialized = serializeV1Event(message({ options: { custom: 'a\ud800', ['k\udc00']: true } }))
+
+    expect(JSON.parse(serialized.json).options).toEqual({ custom: 'a\ufffd', ['k\ufffd']: true })
     expect(serialized.bytes).toBe(utf8Bytes(serialized.json))
   })
 

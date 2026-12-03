@@ -5,7 +5,6 @@ import { setupFetch, waitForExpect } from './test-utils'
 vi.mock('../src/optional/OptionalPlugin', () => ({
   OptionalReactNativePluginVersion: undefined,
   OptionalReactNativePlugin: {
-    start: vi.fn(() => Promise.resolve()),
     setup: vi.fn(() => Promise.resolve()),
     startSession: vi.fn(() => Promise.resolve()),
     endSession: vi.fn(() => Promise.resolve()),
@@ -14,6 +13,9 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
     startRecording: vi.fn(() => Promise.resolve()),
     stopRecording: vi.fn(() => Promise.resolve()),
     addExceptionStep: vi.fn(() => Promise.resolve()),
+    setOptOut: vi.fn(async () => {}),
+    reset: vi.fn(async () => {}),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
 }))
 
