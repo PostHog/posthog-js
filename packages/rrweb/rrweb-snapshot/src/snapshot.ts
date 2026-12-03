@@ -407,21 +407,21 @@ export function needMaskingText(
     el = dom.parentElement(node)!;
   }
   try {
-    if (typeof maskTextClass === 'string') {
-      if (checkAncestors) {
-        if (el.closest(`.${maskTextClass}`)) return true;
-      } else {
+    if (!checkAncestors) {
+      if (typeof maskTextClass === 'string') {
         if (el.classList.contains(maskTextClass)) return true;
-      }
-    } else {
-      if (classMatchesRegex(el, maskTextClass, checkAncestors)) return true;
+      } else if (classMatchesRegex(el, maskTextClass, false)) return true;
+      return !!maskTextSelector && el.matches(maskTextSelector);
     }
-    if (maskTextSelector) {
-      if (checkAncestors) {
-        if (el.closest(maskTextSelector)) return true;
-      } else {
-        if (el.matches(maskTextSelector)) return true;
-      }
+    // closest() stops at a shadow root, so continue from each shadow host up to the document
+    let scope: Element | null = el;
+    while (scope) {
+      if (typeof maskTextClass === 'string') {
+        if (scope.closest(`.${maskTextClass}`)) return true;
+      } else if (classMatchesRegex(scope, maskTextClass, true)) return true;
+      if (maskTextSelector && scope.closest(maskTextSelector)) return true;
+      const root = dom.getRootNode(scope);
+      scope = isShadowRoot(root) ? dom.host(root) : null;
     }
   } catch (e) {
     //
