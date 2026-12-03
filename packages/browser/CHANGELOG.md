@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.457.1
+
+### Patch Changes
+
+- [#6029](https://github.com/PostHog/posthog-js/pull/6029) [`3642eea`](https://github.com/PostHog/posthog-js/commit/3642eeaca4c5604689f5e900fd56afe836457664) Thanks [@clr182](https://github.com/clr182)! - Show the click indicator for every click in a replay, not only the first one.
+  (2026-12-03)
+
 ## 1.457.0
 
 ### Minor Changes
