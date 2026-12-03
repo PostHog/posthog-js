@@ -2142,6 +2142,124 @@ describe('Lazy SessionRecording', () => {
                     )
                 })
 
+                describe('stop and start within one session', () => {
+                    // apps stop and restart recording on auth refetches and flag flips; a held epoch
+                    // must survive that churn without shipping a recording nobody interacted with
+                    const lazy = () => sessionRecording['_lazyLoadedSessionRecording']
+                    const discardedCount = () => lazy().sdkDebugProperties.$sdk_debug_replay_held_epochs_discarded
+
+                    it('ships the held data from before the restart on the first interaction', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        const beforeRestart = emitInactiveEvent(startingTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        lazy().start()
+                        const afterRestart = emitInactiveEvent(startingTimestamp + 200, 'unknown')
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+                        expect(posthog.capture).not.toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.anything(),
+                            expect.anything()
+                        )
+
+                        const interaction = emitActiveEvent(startingTimestamp + 300)
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                        expect(posthog.capture).toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.objectContaining({
+                                $snapshot_data: [beforeRestart, afterRestart, interaction],
+                            }),
+                            expect.any(Object)
+                        )
+                        expect(discardedCount()).toBeUndefined()
+                    })
+
+                    it('keeps shipping nothing without an interaction', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        emitInactiveEvent(startingTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        lazy().start()
+                        lazy().stop()
+                        lazy().start()
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT * 3)
+
+                        expect(posthog.capture).not.toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.anything(),
+                            expect.anything()
+                        )
+                        expect(lazy()['_holdFlushUntilInteraction']).toEqual(true)
+                    })
+
+                    it('keeps a rotation-born hold from shipping on unload after the restart', () => {
+                        const rotationTimestamp = rotateExternallyWhileUnknown()
+                        emitInactiveEvent(rotationTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        lazy().start()
+                        expect(lazy().sdkDebugProperties.$sdk_debug_replay_flush_hold_reason).toEqual(
+                            'no_interaction_since_session_rotated'
+                        )
+                        lazy()['_onBeforeUnload']()
+
+                        expect(posthog.capture).not.toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.anything(),
+                            expect.anything()
+                        )
+                    })
+
+                    it('discards and counts the held data when the session changes while stopped', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        emitInactiveEvent(startingTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        sessionIdGeneratorMock.mockImplementation(() => 'session-after-stop')
+                        sessionManager.resetSessionId()
+                        lazy().start()
+                        emitActiveEvent(startingTimestamp + 300)
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                        const shipped = (posthog.capture as Mock).mock.calls.filter(([name]) => name === '$snapshot')
+                        expect(shipped.map(([, props]) => props.$session_id)).toEqual(['session-after-stop'])
+                        expect(shipped.flatMap(([, props]) => props.$snapshot_data)).not.toContainEqual(
+                            expect.objectContaining({ timestamp: startingTimestamp + 100 })
+                        )
+                        expect(discardedCount()).toEqual(1)
+                    })
+
+                    it('discards and counts the held data when stopped by an opt-out', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        emitInactiveEvent(startingTimestamp + 100, 'unknown')
+                        vi.spyOn(posthog, 'has_opted_out_capturing').mockReturnValue(true)
+
+                        lazy().stop()
+
+                        expect(lazy()['_heldBufferCarriedAcrossStop']).toBeUndefined()
+                        expect(discardedCount()).toEqual(1)
+                    })
+
+                    it('counts held data dropped by discard()', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        emitInactiveEvent(startingTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        lazy().discard()
+                        lazy().start()
+                        emitActiveEvent(startingTimestamp + 300)
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                        expect(
+                            (posthog.capture as Mock).mock.calls
+                                .filter(([name]) => name === '$snapshot')
+                                .flatMap(([, props]) => props.$snapshot_data)
+                        ).not.toContainEqual(expect.objectContaining({ timestamp: startingTimestamp + 100 }))
+                        expect(discardedCount()).toEqual(1)
+                    })
+                })
+
                 it('an override while stopped survives the restart instead of being swallowed by the fresh-start hold', () => {
                     vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
                     const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']

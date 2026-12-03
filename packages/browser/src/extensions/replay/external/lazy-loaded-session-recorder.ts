@@ -404,6 +404,14 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // set when a held buffer hit the size cap and stopped collecting to bound memory; a
     // release ships what was held and takes a fresh full snapshot to resume playable
     private _heldBufferOverflowed = false
+    // A held epoch that stop() would otherwise discard. Apps that stop and restart recording within
+    // one session (auth refetches, flag flips) would lose everything before the restart; the next
+    // start() adopts it only for the same session and window, so it still ships only on a release.
+    private _heldBufferCarriedAcrossStop:
+        | { buffer: SnapshotBuffer; overflowed: boolean; reason: FlushHoldReason | undefined; shipsOnUnload: boolean }
+        | undefined
+    // per page: held epochs dropped with data that never shipped, the denominator for hold losses
+    private _heldEpochsDiscarded = 0
     // a release while the recorder is stopped (e.g. an override during startSessionRecording's
     // restart) must survive the next start(), whose fresh-start hold would otherwise swallow it
     private _suppressNextFreshStartHold = false
@@ -1146,6 +1154,14 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
+        // A restart before a deferred stop drains: carry its held buffer now, while the hold
+        // still describes it, because the fresh-start hold below overwrites that state. Events
+        // still queued for compression are lost; the restart's full snapshot keeps it playable.
+        if (this._isStoppingAfterCompression) {
+            this._invalidateCompressionQueue()
+            this._clearOrCarryHeldBuffer()
+        }
+
         // any epoch that starts without confirmed user activity is held until there's
         // evidence someone cares (interaction, event trigger, or explicit override) —
         // a tab nobody touches (prefetch, background load) must not ship a billable
@@ -1185,6 +1201,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._sessionId = sessionId
         this._windowId = windowId
         this._sessionStartTimestamp = sessionStartTimestamp
+
+        this._adoptHeldBufferCarriedAcrossStop()
 
         // pick up snapshots a timing gate held when the previous page in this tab unloaded
         this._restorePendingBuffer()
@@ -1511,7 +1529,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
                 this._isStoppingAfterCompression = false
                 this._flushBuffer()
-                this._clearBuffer()
+                this._clearOrCarryHeldBuffer()
                 this._releaseHoldAfterStop()
                 this._teardown()
                 logger.info('stopped')
@@ -1542,10 +1560,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
-        // for a held (interaction-less) epoch the flush is suppressed, so this
-        // flush-then-clear discards it — correct for rotation restarts and opt-out alike
+        // for a held (interaction-less) epoch the flush is suppressed; the held buffer is carried
+        // to a same-session restart instead of being discarded
         this._flushBuffer()
-        this._clearBuffer()
+        this._clearOrCarryHeldBuffer()
         this._releaseHoldAfterStop()
         this._teardown(preserveStyleRuleSourceHandoff)
         logger.info('stopped')
@@ -1564,6 +1582,70 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _releaseHoldAfterStop() {
         this._setFlushHold(undefined, { preserveLogDedup: this._isRestartingForSessionIdChange })
         this._heldEpochShipsOnUnload = false
+    }
+
+    private _countHeldEpochDiscarded(buffer: SnapshotBuffer = this._buffer) {
+        if (this._holdFlushUntilInteraction && buffer.data.length > 0) {
+            this._heldEpochsDiscarded += 1
+        }
+    }
+
+    // Runs after the final flush, so a non-empty buffer under a hold is data that never shipped.
+    // Rotations and opt-out still discard it: the next epoch belongs to another session, or the
+    // visitor withdrew consent.
+    private _clearOrCarryHeldBuffer() {
+        this._dropHeldBufferCarriedAcrossStop()
+        if (
+            this._holdFlushUntilInteraction &&
+            this._buffer.data.length > 0 &&
+            !this._isRestartingForSessionIdChange &&
+            !this._instance.has_opted_out_capturing()
+        ) {
+            this._heldBufferCarriedAcrossStop = {
+                buffer: this._buffer,
+                overflowed: this._heldBufferOverflowed,
+                reason: this._flushHoldReason,
+                shipsOnUnload: this._heldEpochShipsOnUnload,
+            }
+        } else {
+            this._countHeldEpochDiscarded()
+        }
+        this._clearBuffer()
+    }
+
+    private _dropHeldBufferCarriedAcrossStop() {
+        if (this._heldBufferCarriedAcrossStop) {
+            this._heldEpochsDiscarded += 1
+            this._heldBufferCarriedAcrossStop = undefined
+        }
+    }
+
+    // start() has already set this epoch's hold, so adopted data ships only when that hold releases
+    // (or right away when an override released it while stopped)
+    private _adoptHeldBufferCarriedAcrossStop() {
+        const carried = this._heldBufferCarriedAcrossStop
+        if (!carried) {
+            return
+        }
+        if (
+            carried.buffer.sessionId !== this._sessionId ||
+            carried.buffer.windowId !== this._windowId ||
+            this._buffer.data.length > 0
+        ) {
+            this._dropHeldBufferCarriedAcrossStop()
+            return
+        }
+        this._heldBufferCarriedAcrossStop = undefined
+        this._buffer = carried.buffer
+        if (!this._holdFlushUntilInteraction) {
+            return
+        }
+        // a rotation-born hold must not become a fresh-start hold that ships on unload
+        if (carried.reason) {
+            this._setFlushHold(carried.reason)
+        }
+        this._heldEpochShipsOnUnload = this._heldEpochShipsOnUnload && carried.shipsOnUnload
+        this._heldBufferOverflowed = carried.overflowed
     }
 
     flushBeforeIdentityReset(): void {
@@ -1705,6 +1787,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     discard({ discardProducerEvents = false }: { discardProducerEvents?: boolean } = {}) {
+        this._countHeldEpochDiscarded()
+        this._dropHeldBufferCarriedAcrossStop()
         if (
             discardProducerEvents &&
             (this._selectMaskingFn || this._instance.config.session_recording.selectMaskingFn)
@@ -2837,6 +2921,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                   }
                 : {}),
             ...(this._rrwebRestarts > 0 ? { $sdk_debug_replay_rrweb_restarts: this._rrwebRestarts } : {}),
+            ...(this._heldEpochsDiscarded > 0
+                ? { $sdk_debug_replay_held_epochs_discarded: this._heldEpochsDiscarded }
+                : {}),
         }
     }
 
