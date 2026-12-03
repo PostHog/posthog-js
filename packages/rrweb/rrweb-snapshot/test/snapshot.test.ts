@@ -14,6 +14,7 @@ import snapshot, {
   resetStylesheetLoadTracking,
   serializeNodeWithId,
   onceLinkStylesheetUpToDate,
+  needMaskingText,
 } from '../src/snapshot';
 import { elementNode, serializedNodeWithId, NodeType } from '../src/types';
 import { Mirror, absolutifyURLs } from '../src/utils';
@@ -1151,6 +1152,49 @@ describe('text masking in shadow DOM', () => {
 
     expect(serialized).not.toContain('secret');
     expect(serialized).toContain('******');
+  });
+});
+
+describe('text masking in a same-origin iframe', () => {
+  const maskedFrame = () => {
+    const iframe = document.createElement('iframe');
+    iframe.className = 'maskmask';
+    document.body.appendChild(iframe);
+    iframe.contentDocument!.body.innerHTML = '<p>secret</p>';
+    return iframe;
+  };
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('masks the document of a masked iframe in a full snapshot', async () => {
+    const iframe = maskedFrame();
+    const loaded: serializedNodeWithId[] = [];
+    serializeNodeWithId(iframe, {
+      doc: document,
+      mirror: new Mirror(),
+      blockClass: 'blockblock',
+      blockSelector: null,
+      maskTextClass: 'maskmask',
+      maskTextSelector: null,
+      skipChild: false,
+      inlineStylesheet: true,
+      slimDOMOptions: {},
+      onIframeLoad: (_iframe, node) => loaded.push(node),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(loaded).toHaveLength(1);
+    expect(JSON.stringify(loaded)).not.toContain('secret');
+    expect(JSON.stringify(loaded)).toContain('******');
+  });
+
+  it('masks text added later inside a masked iframe', () => {
+    const iframe = maskedFrame();
+    const text = iframe.contentDocument!.querySelector('p')!.firstChild!;
+
+    expect(needMaskingText(text, 'maskmask', null, true)).toBe(true);
   });
 });
 

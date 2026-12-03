@@ -333,6 +333,16 @@ export function _isBlockedElement(
   return false;
 }
 
+// The page embedding this recorder is not part of its recording, so the walk stops at the top document.
+function frameElementOf(root: Node): Element | null {
+  if (root.nodeType !== root.DOCUMENT_NODE || root === document) return null;
+  try {
+    return (root as Document).defaultView?.frameElement ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // Includes ancestors, shadow hosts and parent frames, which closest() does
 // not cross.
 function isBlockedIncludingAncestors(
@@ -349,14 +359,7 @@ function isBlockedIncludingAncestors(
       return true;
     let parent: Node | null = dom.parentNode(node);
     if (parent && isShadowRoot(parent)) parent = dom.host(parent);
-    // The page embedding this recorder is not part of its recording.
-    if (!parent && node.nodeType === node.DOCUMENT_NODE && node !== document) {
-      try {
-        parent = (node as Document).defaultView?.frameElement ?? null;
-      } catch {
-        parent = null;
-      }
-    }
+    if (!parent) parent = frameElementOf(node);
     node = parent;
   }
   return false;
@@ -394,8 +397,12 @@ export function needMaskingText(
   let el: Element;
   if (isElement(node)) {
     el = node;
-    // a shadow host with no light-DOM children still passes the result to its shadow text
-    if (!dom.childNodes(el).length && !dom.shadowRoot(el)) {
+    // a shadow host or iframe with no light-DOM children still passes the result to its own content
+    if (
+      !dom.childNodes(el).length &&
+      !dom.shadowRoot(el) &&
+      el.tagName !== 'IFRAME'
+    ) {
       // optimisation: we can avoid any of the below checks on leaf elements
       // as masking is applied to child text nodes only
       return false;
@@ -413,7 +420,7 @@ export function needMaskingText(
       } else if (classMatchesRegex(el, maskTextClass, false)) return true;
       return !!maskTextSelector && el.matches(maskTextSelector);
     }
-    // closest() stops at a shadow root, so continue from each shadow host up to the document
+    // closest() stops at a shadow root or an iframe document, so continue from each host up to the top document
     let scope: Element | null = el;
     while (scope) {
       if (typeof maskTextClass === 'string') {
@@ -421,7 +428,7 @@ export function needMaskingText(
       } else if (classMatchesRegex(scope, maskTextClass, true)) return true;
       if (maskTextSelector && scope.closest(maskTextSelector)) return true;
       const root = dom.getRootNode(scope);
-      scope = isShadowRoot(root) ? dom.host(root) : null;
+      scope = isShadowRoot(root) ? dom.host(root) : frameElementOf(root);
     }
   } catch (e) {
     //
