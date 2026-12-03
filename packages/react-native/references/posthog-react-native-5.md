@@ -3047,10 +3047,11 @@ Options for a call that sends an event, such as `capture()`, `identify()` or `al
 
 ### `PostHogCustomStorage`
 
-| Property | Type |
-| ------ | ------ |
-| <a id="property-getitem"></a> `getItem` | (`key`) => `string` \| `Promise`\<`string` \| `null`\> \| `null` |
-| <a id="property-setitem"></a> `setItem` | (`key`, `value`) => `void` \| `Promise`\<`void`\> |
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-getitem"></a> `getItem` | (`key`) => `string` \| `Promise`\<`string` \| `null`\> \| `null` | - |
+| <a id="property-removeitem"></a> `removeItem?` | (`key`) => `void` \| `Promise`\<`void`\> | Deletes an entry. Used to delete the storage entries 4.x shared between project tokens once 5.0 no longer needs them. Without it, those entries are set to an empty value instead. |
+| <a id="property-setitem"></a> `setItem` | (`key`, `value`) => `void` \| `Promise`\<`void`\> | - |
 
 ### `PostHogErrorBoundaryFallbackProps`
 
@@ -3490,7 +3491,7 @@ Common types shared across PostHog SDKs
 | Property | Type |
 | ------ | ------ |
 | <a id="id-3"></a> `id` | `number` |
-| <a id="name-3"></a> `name?` | `string` |
+| <a id="name-4"></a> `name?` | `string` |
 | <a id="steps"></a> `steps?` | `ActionStepType`[] |
 
 ### `SurveyAppearance`

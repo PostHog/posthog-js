@@ -321,6 +321,11 @@ export type PostHogSessionReplayConfig = {
 export interface PostHogCustomStorage {
   getItem: (key: string) => string | null | Promise<string | null>
   setItem: (key: string, value: string) => void | Promise<void>
+  /**
+   * Deletes an entry. Used to delete the storage entries 4.x shared between project tokens once 5.0 no longer
+   * needs them. Without it, those entries are set to an empty value instead.
+   */
+  removeItem?: (key: string) => void | Promise<void>
 }
 
 /**

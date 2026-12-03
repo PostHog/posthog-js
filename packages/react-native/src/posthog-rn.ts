@@ -111,6 +111,10 @@ export { PostHogPersistedProperty }
 // project takes over, since it replaces a client the app no longer uses (e.g. a remounted
 // PostHogProvider).
 let nativeSessionOwner: PostHog | undefined
+
+/** How many clients of each project token in this JS runtime haven't shut down, as posthog-ios and posthog-android track. */
+const liveProjectTokens = new Map<string, number>()
+
 // Once per process: the plugin-less replay warning prints without debug, so every client repeating it is noise.
 let replayPluginMissingWarned = false
 
@@ -550,6 +554,9 @@ export class PostHog extends PostHogCoreBase {
   private _captureAiCompression: 'gzip' | 'none' = 'gzip'
   private _analyticsCompression: 'gzip' | 'none' = 'gzip'
   private _loggedNoGzip = false
+  // Set when another client in this JS runtime had this client's project token when it was created.
+  private _sharesProjectToken = false
+  private _tracksProjectToken = false
   private _captureAiTimeoutMs = CAPTURE_AI_DEFAULT_TIMEOUT_MS
   private _appProperties: PostHogCustomAppProperties = {}
   private _appLanguage: string | undefined
@@ -727,6 +734,13 @@ export class PostHog extends PostHogCoreBase {
       maxBatchSize: options?.maxBatchSize ?? DEFAULT_MAX_BATCH_SIZE,
     }
     super(normalizedProjectToken, personalApiKey ? { ...batchingOptions, disabled: true } : batchingOptions)
+    // A personal API key disables the client and is a secret, so it's neither tracked nor logged.
+    if (normalizedProjectToken && !personalApiKey) {
+      const live = liveProjectTokens.get(normalizedProjectToken) ?? 0
+      this._sharesProjectToken = live > 0
+      liveProjectTokens.set(normalizedProjectToken, live + 1)
+      this._tracksProjectToken = true
+    }
     this.on('featureflags', () => {
       this._featureFlagsLoaded = true
     })
@@ -777,13 +791,16 @@ export class PostHog extends PostHogCoreBase {
     let storagePromise: Promise<void> | undefined
 
     let theStorage: PostHogCustomStorage | undefined
-    if (this._persistence === 'file') {
+    // A personal API key is a secret, and storage names hold the token, so its disabled client keeps state in memory.
+    if (this._persistence === 'file' && !personalApiKey) {
       theStorage = options?.customStorage ?? buildOptimisticAsyncStorage()
     }
 
     if (theStorage) {
-      this._eventsStorage = createEventsStorage(theStorage)
-      this._logsStorage = createLogsStorage(theStorage)
+      // A missing token is no project's token, so it leaves the 4.x state for a project's client.
+      const takeOverLegacy = normalizedProjectToken !== ''
+      this._eventsStorage = createEventsStorage(theStorage, this.projectToken, takeOverLegacy)
+      this._logsStorage = createLogsStorage(theStorage, this.projectToken, takeOverLegacy)
       // AI events can be megabytes, so they are stored only in Expo's cache directory, outside the
       // app's backups. Custom storage and AsyncStorage (whose Android rows and database are
       // size-limited) keep them in memory. A disabled client leaves stored AI events for a later enabled launch.
@@ -1073,8 +1090,8 @@ export class PostHog extends PostHogCoreBase {
 
   /**
    * Resolves the storage instance for a given persisted-property key.
-   * `LogsQueue` routes to `_logsStorage` (dedicated `.posthog-rn-logs.json`
-   * file); every other key routes to `_eventsStorage`. Single source of
+   * `LogsQueue` routes to `_logsStorage` (the token's dedicated logs file);
+   * every other key routes to `_eventsStorage`. Single source of
    * truth for routing — extending to new logs-scoped keys is a one-line
    * edit here.
    */
@@ -1131,6 +1148,15 @@ export class PostHog extends PostHogCoreBase {
    */
   async _shutdown(shutdownTimeoutMs: number = 30000): Promise<void> {
     this._isShutDown = true
+    if (this._tracksProjectToken) {
+      this._tracksProjectToken = false
+      const live = (liveProjectTokens.get(this.projectToken) ?? 1) - 1
+      if (live > 0) {
+        liveProjectTokens.set(this.projectToken, live)
+      } else {
+        liveProjectTokens.delete(this.projectToken)
+      }
+    }
     this._cancelManualRecordingStart()
     this._cancelAutomaticStartRetry()
     clearTimeout(this._replayConfigLoadRetry?.timer)
@@ -1236,6 +1262,12 @@ export class PostHog extends PostHogCoreBase {
 
   debug(enabled: boolean = true): void {
     super.debug(enabled)
+    // Debug mode can only be turned on once the client exists, so this is logged then, like the native SDKs log it
+    // at setup when debug is on. Once per client.
+    if (enabled && this._sharesProjectToken) {
+      this._sharesProjectToken = false
+      this._logger.info(`Project token: ${this.projectToken} already has a PostHog instance.`)
+    }
     // Once per client: requests going out uncompressed is otherwise invisible.
     if (
       enabled &&

@@ -87,11 +87,11 @@ describe('fatal exception persistence', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(fetch).toHaveBeenCalled()
     expect(previous).not.toHaveBeenCalled()
-    expect(stored.get('.posthog-rn.json')).not.toContain('fatal-persist-me')
+    expect(stored.get('.posthog-rn-test-token.json')).not.toContain('fatal-persist-me')
 
     pending.splice(0).forEach((finish) => finish())
     await vi.advanceTimersByTimeAsync(0)
-    expect(stored.get('.posthog-rn.json')).toContain('fatal-persist-me')
+    expect(stored.get('.posthog-rn-test-token.json')).toContain('fatal-persist-me')
     expect(previous).toHaveBeenCalledTimes(1)
   })
 
@@ -113,7 +113,7 @@ describe('fatal exception persistence', () => {
 
     pending.splice(0).forEach((finish) => finish())
     await vi.advanceTimersByTimeAsync(0)
-    expect(stored.get('.posthog-rn.json')).toContain('fatal-during-preload')
+    expect(stored.get('.posthog-rn-test-token.json')).toContain('fatal-during-preload')
     expect(previous).toHaveBeenCalledTimes(1)
   })
 

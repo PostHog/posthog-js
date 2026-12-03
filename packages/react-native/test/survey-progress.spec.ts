@@ -25,7 +25,7 @@ function setup() {
     },
   }
   function open(project = 'project') {
-    const storage = createEventsStorage(backend)
+    const storage = createEventsStorage(backend, 'shared')
     const client = {
       projectToken: project,
       getPersistedProperty: (key: PostHogPersistedProperty) => storage.getItem(key),
