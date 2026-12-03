@@ -417,6 +417,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _rrwebStartInProgress: { stopRequested: boolean; startRequested: boolean } | undefined = undefined
     private _lastRrwebRestartAt: number | undefined = undefined
     private _rrwebRestarts = 0
+    private _rrwebRestartCheckPending = false
+    // rrweb emits Meta only once it has initialised, which after a deferred start is past the page's own
+    // DOMContentLoaded listeners (e.g. ones adding masking classes). A recorder that never initialised,
+    // or never records in this frame, can't be healed by a restart.
+    private _rrwebEmittedMeta = false
     // the heal restart keeps the remote config trusted, so the replacement keeps the project's masking
     private _isRestartingRrweb = false
     // the cost object most recently read from rrweb; each snapshot produces a fresh
@@ -799,7 +804,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     private _tryAddCustomEvent(tag: string, payload: any): boolean {
-        return this._tryRRWebMethod(newQueuedEvent(() => getRRWebRecord()!.addCustomEvent(tag, payload)))
+        const added = this._tryRRWebMethod(newQueuedEvent(() => getRRWebRecord()!.addCustomEvent(tag, payload)))
+        if (!added) {
+            this._scheduleRrwebRestartCheck()
+        }
+        return added
     }
 
     private _canCaptureJsonLd(): boolean {
@@ -876,12 +885,23 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     private _tryTakeFullSnapshot(): boolean {
         const taken = this._tryRRWebMethod(newQueuedEvent(() => getRRWebRecord()!.takeFullSnapshot()))
-        const stopRrweb = this._stopRrweb
-        if (!taken && stopRrweb) {
-            // deferred so a restart never runs inside the old recorder's emit, whose in-flight event would land after the new snapshot
-            setTimeout(() => this._restartRrwebIfNotRecording(stopRrweb), 0)
+        if (!taken) {
+            this._scheduleRrwebRestartCheck()
         }
         return taken
+    }
+
+    private _scheduleRrwebRestartCheck(): void {
+        const stopRrweb = this._stopRrweb
+        if (!stopRrweb || this._rrwebRestartCheckPending) {
+            return
+        }
+        this._rrwebRestartCheckPending = true
+        // deferred so a restart never runs inside the old recorder's emit, whose in-flight event would land after the new snapshot
+        setTimeout(() => {
+            this._rrwebRestartCheckPending = false
+            this._restartRrwebIfNotRecording(stopRrweb)
+        }, 0)
     }
 
     // another rrweb recorder's stop clears the module-level recording flag, leaving this one emitting
@@ -891,8 +911,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         if (
             this._stopRrweb !== stopRrweb ||
             this._rrwebStartInProgress ||
-            // before its first full snapshot rrweb may simply not have initialised yet
-            isUndefined(this._lastFullSnapshotSessionId) ||
+            !this._rrwebEmittedMeta ||
             this._rrwebAttached ||
             !['interactive', 'complete'].includes(document?.readyState ?? '') ||
             (!isUndefined(this._lastRrwebRestartAt) && now - this._lastRrwebRestartAt < FIVE_MINUTES)
@@ -1785,6 +1804,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
         if (event.type !== EventType.IncrementalSnapshot) {
             return
+        }
+
+        if (isUndefined(this._lastFullSnapshotSessionId) && !this._rrwebAttached) {
+            // these incrementals can never be drawn, and a page with no custom events or periodic
+            // snapshot timer yet would otherwise never notice that rrweb stopped recording
+            this._scheduleRrwebRestartCheck()
         }
 
         if (
@@ -3024,6 +3049,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         const sourceHandoff = this._styleRuleSourceHandoff
         const startAttempt = { stopRequested: false, startRequested: false }
         this._rrwebStartInProgress = startAttempt
+        this._rrwebEmittedMeta = false
         let stopRrweb: listenerHandler | undefined
         try {
             stopRrweb = rrwebRecord({
@@ -3038,6 +3064,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                     ) {
                         sourceHandoff.cancel()
                         return
+                    }
+                    if (event.type === EventType.Meta) {
+                        this._rrwebEmittedMeta = true
                     }
                     this.onRRwebEmit(event, nonInteractive)
                 },
