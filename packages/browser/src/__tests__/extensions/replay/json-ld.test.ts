@@ -430,6 +430,39 @@ describe('JSON-LD replay capture', () => {
         }
     })
 
+    it('does not zero the remaining budget on unchanged rescans after large payloads', () => {
+        for (let i = 0; i < 5; i++) {
+            document.body.append(
+                jsonLdScript({
+                    '@context': 'https://schema.org',
+                    '@type': 'Article',
+                    datePublished: '2026-01-01',
+                    identifier: `${i}-${'s'.repeat(17_500)}`,
+                    headline: 'Article headline',
+                })
+            )
+        }
+        const emit = vi.fn(() => true)
+        const capture = startJsonLdCapture(document, MutationObserver, { emit })
+        try {
+            capture.scan()
+            expect(emit).toHaveBeenCalledTimes(5)
+
+            const lateProduct = jsonLdScript({ '@context': 'https://schema.org', '@type': 'Product', name: 'Tripod' })
+            document.body.append(lateProduct)
+            capture.scan()
+
+            expect(emit).toHaveBeenCalledTimes(6)
+            expect(emit).toHaveBeenLastCalledWith({
+                '@context': 'https://schema.org',
+                '@type': 'Product',
+                name: 'Tripod',
+            })
+        } finally {
+            capture.stop()
+        }
+    })
+
     it('supports scalar MonetaryAmount values and PriceSpecification on JobPosting.baseSalary', () => {
         const result = sanitizeJsonLd(
             JSON.stringify([

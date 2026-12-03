@@ -638,8 +638,12 @@ export function startJsonLdCapture(
             ) {
                 return
             }
+            const previousJson = lastJsonByScript.get(script)
             const allowFree = allowFreeText()
             let sanitized = sanitizeJsonLd(script.text, hasCapturedDomId, options.maskUrl, allowFree)
+            if (sanitized && previousJson === sanitized[1]) {
+                return
+            }
             if (sanitized && sanitized[1].length > remainingLength && allowFree) {
                 sanitized = sanitizeJsonLd(script.text, hasCapturedDomId, options.maskUrl, false)
             }
@@ -652,7 +656,7 @@ export function startJsonLdCapture(
                 lastJsonByScript.set(script, json)
                 return
             }
-            if (lastJsonByScript.get(script) !== json) {
+            if (previousJson !== json) {
                 if (json.length > remainingLength) {
                     remainingLength = 0
                     return
