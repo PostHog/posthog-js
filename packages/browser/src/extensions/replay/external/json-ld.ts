@@ -609,11 +609,15 @@ export function startJsonLdCapture(
     const getCaptureState = options.getCaptureState || (() => true)
     let remainingLength = MAX_JSON_LD_LENGTH
     const hasCapturedDomId = createCapturedDomIdMatcher(doc, options)
-    const hasMaskedTextElement = (): boolean => {
-        const rule = options.maskTextClass
-        return typeof rule === 'string' ? !!rule && doc.getElementsByClassName(rule).length > 0 : Boolean(rule)
-    }
-    const allowFreeText = (): boolean => !options.maskTextFn && !options.maskTextSelector && !hasMaskedTextElement()
+    const hasPrivacyRuleMatch = (classRule?: string | RegExp, selector?: string | null): boolean =>
+        !!selector ||
+        (typeof classRule === 'string'
+            ? !!classRule && doc.getElementsByClassName(classRule).length > 0
+            : Boolean(classRule))
+    const allowFreeText = (): boolean =>
+        !options.maskTextFn &&
+        !hasPrivacyRuleMatch(options.maskTextClass, options.maskTextSelector) &&
+        !hasPrivacyRuleMatch(options.blockClass, options.blockSelector)
 
     const captureScript = (script: HTMLScriptElement): void => {
         try {

@@ -4160,12 +4160,12 @@ describe('Lazy SessionRecording', () => {
             }
         )
 
-        it.each(['unmasked', 'maskTextFn', 'maskTextSelector', 'ph-mask'] as const)(
+        it.each(['unmasked', 'maskTextFn', 'maskTextSelector', 'ph-mask', 'ph-no-capture'] as const)(
             'gates free-text JSON-LD fields at recorder start when %s',
             async (mode) => {
                 const heading = document.createElement('h1')
-                if (mode === 'ph-mask') {
-                    heading.className = 'ph-mask'
+                if (mode === 'ph-mask' || mode === 'ph-no-capture') {
+                    heading.className = mode
                 }
                 heading.textContent = 'Account'
                 document.body.appendChild(heading)

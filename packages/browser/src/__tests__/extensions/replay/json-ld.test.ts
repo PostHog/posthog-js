@@ -268,6 +268,7 @@ describe('JSON-LD replay capture', () => {
 
     it.each([
         { name: 'maskTextSelector', options: { maskTextSelector: '.pii' }, setup: () => {} },
+        { name: 'blockSelector', options: { blockSelector: '.private' }, setup: () => {} },
         {
             name: 'maskTextClass string present in DOM',
             options: { maskTextClass: 'ph-mask' },
@@ -276,8 +277,17 @@ describe('JSON-LD replay capture', () => {
                 document.body.innerHTML = '<h1>Jane Doe</h1>'
             },
         },
+        {
+            name: 'blockClass string present in DOM',
+            options: { blockClass: 'ph-no-capture' },
+            setup: () => {
+                document.body.className = 'ph-no-capture'
+                document.body.innerHTML = '<h1>Jane Doe</h1>'
+            },
+        },
         { name: 'RegExp maskTextClass', options: { maskTextClass: /ph-mask/ }, setup: () => {} },
-    ])('drops free-text fields in head JSON-LD when $name can mask DOM text', ({ options, setup }) => {
+        { name: 'RegExp blockClass', options: { blockClass: /ph-no-capture/ }, setup: () => {} },
+    ])('drops free-text fields in head JSON-LD when $name can hide DOM text', ({ options, setup }) => {
         setup()
         const script = jsonLdScript({
             '@context': 'https://schema.org',
