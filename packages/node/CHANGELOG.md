@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.4.1
+
+### Patch Changes
+
+- [#6041](https://github.com/PostHog/posthog-js/pull/6041) [`755fe4c`](https://github.com/PostHog/posthog-js/commit/755fe4cffc34197425a2a6bff59ce4922608472c) Thanks [@shuaiyafei](https://github.com/shuaiyafei)! - Respect http-errors status codes in the NestJS interceptor.
+  (2026-12-03)
+
 ## 6.4.0
 
 ### Minor Changes
