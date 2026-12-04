@@ -22,7 +22,7 @@
     "prebuild": "node ../../tooling/write-version.mjs",
     "build": "rslib build",
     "dev": "rslib build -w",
-    "prepublishOnly": "pnpm lint && pnpm build && pnpm test:unit",
+    "prepublishOnly": "pnpm lint && pnpm build && pnpm test:unit && pnpm test:bundlers",
     "package": "pnpm pack --out $PACKAGE_DEST/%s.tgz"
   },
   "engines": {
