@@ -64,6 +64,41 @@ if (posthogJsVersion === unpublishedPosthogJs) {
   }
 }
 
+// With clientLoading: 'lazy', posthog-js must be in a chunk that no static import reaches from the entry chunk,
+// and that some chunk imports dynamically.
+function assertPostHogJsIsLazyLoaded(page) {
+  const clientDir = join(fixtureDir, '.output', 'public', '_nuxt')
+  const entry = page.match(/<script type="module" src="\/_nuxt\/([^"]+\.js)"/)?.[1]
+  assert.ok(entry, 'entry chunk not found in the rendered page')
+  const sources = new Map(
+    readdirSync(clientDir)
+      .filter((filename) => filename.endsWith('.js'))
+      .map((filename) => [filename, readFileSync(join(clientDir, filename), 'utf8')])
+  )
+  const posthogChunks = [...sources].filter(([, source]) => source.includes('PostHog was initialized without a token'))
+  assert.equal(posthogChunks.length, 1, `expected posthog-js in one chunk, found ${posthogChunks.map(([f]) => f)}`)
+  const [posthogChunk] = posthogChunks[0]
+
+  const staticallyReachable = new Set()
+  const pending = [entry]
+  while (pending.length) {
+    const chunk = pending.pop()
+    if (staticallyReachable.has(chunk)) continue
+    assert.ok(sources.has(chunk), `cannot inspect statically imported chunk ${chunk}`)
+    staticallyReachable.add(chunk)
+    for (const [, imported] of sources.get(chunk).matchAll(/(?:\bfrom|\bimport)\s*[`"']\.\/([^`"']+\.js)[`"']/g)) {
+      pending.push(imported)
+    }
+  }
+  assert.ok(!staticallyReachable.has(posthogChunk), 'posthog-js is statically imported from the entry chunk')
+  assert.ok(
+    [...sources.values()].some((source) =>
+      new RegExp(`\\bimport\\(\\s*[\`"']\\./${posthogChunk.replace('.', '\\.')}[\`"']`).test(source)
+    ),
+    'posthog-js is not dynamically imported'
+  )
+}
+
 try {
   const packagesToWaitFor = new Map()
   function packBuiltPackage(root, name, localDependencies = {}) {
@@ -141,7 +176,7 @@ try {
   )
   writeFileSync(
     join(fixtureDir, 'nuxt.config.mjs'),
-    `export default defineNuxtConfig({ modules: ['@posthog/nuxt'], posthogConfig: { publicKey: 'phc_test', host: '${posthogHost}', serverConfig: { enableExceptionAutocapture: true, flushAt: 100, flushInterval: 0, disableCompression: true, disableRemoteConfig: true } } })\n`
+    `export default defineNuxtConfig({ modules: ['@posthog/nuxt'], posthogConfig: { publicKey: 'phc_test', host: '${posthogHost}', clientLoading: 'lazy', serverConfig: { enableExceptionAutocapture: true, flushAt: 100, flushInterval: 0, disableCompression: true, disableRemoteConfig: true } } })\n`
   )
   mkdirSync(join(fixtureDir, 'server', 'plugins'), { recursive: true })
   writeFileSync(
@@ -167,7 +202,8 @@ try {
   })
 
   const nuxtHost = `http://127.0.0.1:${nuxtPort}`
-  await waitForServer(nuxtHost)
+  const page = await (await waitForServer(nuxtHost)).text()
+  assertPostHogJsIsLazyLoaded(page)
   nuxtServer.kill('SIGUSR2')
   await new Promise((resolve) => setTimeout(resolve, 100))
   const exit = once(nuxtServer, 'exit')

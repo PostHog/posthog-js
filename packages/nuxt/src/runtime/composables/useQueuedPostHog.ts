@@ -1,0 +1,32 @@
+import { useNuxtApp } from '#app'
+import type { PostHog } from 'posthog-js'
+import { noopPostHog, type QueuedPostHog } from '../client/queue'
+
+/**
+ * Get a PostHog client for calls that don't return a value, such as `capture` and `identify`
+ *
+ * @remarks
+ * With `clientLoading: 'lazy'`, calls made before posthog-js loads are queued and replayed in order
+ * once it initializes, so they aren't lost. While it loads, calls beyond the first 100 are dropped,
+ * except consent, identity, and session recording calls. Once the queue has been replayed, and with
+ * the default eager loading, calls go straight to the PostHog client.
+ *
+ * Only methods that don't return a value are available. Use `usePostHog()` for everything else.
+ * During server-side rendering, calls are ignored.
+ *
+ * @example
+ * ```ts
+ * const posthog = useQueuedPostHog()
+ * posthog.capture('event')
+ * ```
+ *
+ * @returns A PostHog client limited to calls that can be queued
+ */
+export function useQueuedPostHog(): QueuedPostHog {
+  const { $posthog, $posthogQueued } = useNuxtApp()
+  return (
+    ($posthogQueued as (() => QueuedPostHog) | undefined)?.() ??
+    ($posthog as (() => PostHog | undefined) | undefined)?.() ??
+    noopPostHog
+  )
+}
