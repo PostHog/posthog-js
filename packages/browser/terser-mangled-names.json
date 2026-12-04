@@ -551,6 +551,7 @@
         "_loadRemoteConfigJSON",
         "_loadRemoteConfigJs",
         "_loadRequests",
+        "_loadSavedSuppressionRules",
         "_loadScript",
         "_loadTickets",
         "_loadTicketsAndReconcileView",

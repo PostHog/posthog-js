@@ -25,9 +25,16 @@ export class PostHogExceptions implements Extension {
 
     constructor(instance: PostHog) {
         this._instance = instance
-        this._suppressionRules = this._instance.persistence?.get_property(ERROR_TRACKING_SUPPRESSION_RULES) ?? []
         this._exceptionStepsConfig = ErrorTracking.resolveExceptionStepsConfig(this._getExceptionStepsConfig())
         this._exceptionStepsBuffer = new ErrorTracking.ExceptionStepsBuffer(this._exceptionStepsConfig)
+    }
+
+    // PostHog calls this in _init, once persistence exists and before remote config is requested. It can't be in the
+    // constructor: the default bundles create this extension before persistence exists. The rules stay in memory
+    // because reset() clears persistence.
+    _loadSavedSuppressionRules(): void {
+        const saved = this._instance.get_property(ERROR_TRACKING_SUPPRESSION_RULES)
+        this._suppressionRules = isArray(saved) ? saved : []
     }
 
     onConfigChange() {
