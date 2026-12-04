@@ -86,6 +86,13 @@ function joinAddons(...addons: (string | undefined)[]): string {
     return addons.filter(Boolean).join('\n')
 }
 
+function fileExists(filePath: string): Promise<boolean> {
+    return fs.access(filePath).then(
+        () => true,
+        () => false
+    )
+}
+
 export default function posthogRollupPlugin(userOptions: PostHogRollupPluginOptions): Plugin {
     const posthogOptions = resolveConfig(userOptions)
     const eventReleaseMode = posthogOptions.sourcemaps.releaseMode === 'event'
@@ -325,6 +332,12 @@ export default function posthogRollupPlugin(userOptions: PostHogRollupPluginOpti
                     // them would abort the CLI's all-or-nothing upload.
                     if (!determineChunkIdFromSource(chunk.code)) continue
 
+                    // Rolldown emits no map for a chunk with no mapped code, such as an entry
+                    // that only re-exports (SvelteKit's env.js). hog rejects a selected file
+                    // that has no map, which would abort the whole upload.
+                    const mapFileName = chunk.sourcemapFileName ?? `${fileName}.map`
+                    if (!chunk.map && !(await fileExists(path.resolve(...basePaths, mapFileName)))) continue
+
                     filePaths.push(path.resolve(...basePaths, fileName))
 
                     // hog can only associate a hidden map located right next to
@@ -333,7 +346,6 @@ export default function posthogRollupPlugin(userOptions: PostHogRollupPluginOpti
                     // upload no symbols. Fail fast instead. hog follows a visible
                     // map's sourceMappingURL, but only into the selected paths, so
                     // the map's directory joins the selection.
-                    const mapFileName = chunk.sourcemapFileName ?? `${fileName}.map`
                     if (mapFileName === `${fileName}.map`) {
                         mapPaths.push(path.resolve(...basePaths, mapFileName))
                     } else if (options.sourcemap !== 'hidden') {

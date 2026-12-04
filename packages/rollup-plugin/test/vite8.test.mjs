@@ -73,6 +73,83 @@ process.stdin.on('end', () => {
     )
 })
 
+test('leaves a chunk that Vite 8 emits without a sourcemap out of the upload', async (t) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-rollup-plugin-vite-'))
+    t.after(() => fs.rm(root, { recursive: true, force: true }))
+
+    // Like hog, the upload rejects a selected file that has no map next to it.
+    const capturePath = path.join(root, 'hog-call.json')
+    const cliPath = path.join(root, 'hog.mjs')
+    await fs.writeFile(
+        cliPath,
+        `#!/usr/bin/env node
+import fs from 'node:fs'
+if (process.argv[3] !== 'upload') process.exit(0)
+let stdin = ''
+process.stdin.setEncoding('utf8')
+process.stdin.on('data', (chunk) => { stdin += chunk })
+process.stdin.on('end', () => {
+    for (const file of stdin.trim().split('\\n')) {
+        if (!fs.existsSync(file + '.map')) {
+            process.stderr.write(file + " isn't a valid js artifact.\\n")
+            process.exit(1)
+        }
+    }
+    fs.writeFileSync(process.env.HOG_CAPTURE_PATH, JSON.stringify({ args: process.argv.slice(2), stdin }))
+})
+`
+    )
+    await fs.chmod(cliPath, 0o755)
+    await fs.writeFile(path.join(root, 'shared.js'), 'export function boom() { throw new Error("boom") }\n')
+    await fs.writeFile(
+        path.join(root, 'app.js'),
+        'import { boom } from "./shared.js"\nexport const run = () => boom()\n'
+    )
+    // Rolldown emits no map for an entry that only re-exports, as SvelteKit's env.js does.
+    await fs.writeFile(path.join(root, 'env.js'), 'export { boom } from "./shared.js"\n')
+
+    const previousCapturePath = process.env.HOG_CAPTURE_PATH
+    process.env.HOG_CAPTURE_PATH = capturePath
+    t.after(() => {
+        if (previousCapturePath === undefined) {
+            delete process.env.HOG_CAPTURE_PATH
+        } else {
+            process.env.HOG_CAPTURE_PATH = previousCapturePath
+        }
+    })
+
+    await build({
+        configFile: false,
+        root,
+        logLevel: 'silent',
+        plugins: [
+            posthogRollupPlugin({
+                personalApiKey: 'phx_test',
+                projectId: '1',
+                cliBinaryPath: cliPath,
+                sourcemaps: { deleteAfterUpload: false },
+            }),
+        ],
+        build: {
+            lib: { entry: { app: path.join(root, 'app.js'), env: path.join(root, 'env.js') }, formats: ['es'] },
+            outDir: 'dist',
+        },
+    })
+
+    const files = await fs.readdir(path.join(root, 'dist'))
+    assert.ok(files.includes('env.mjs') && !files.includes('env.mjs.map'), 'env.mjs should be built without a map')
+
+    const cliCall = JSON.parse(await fs.readFile(capturePath, 'utf8'))
+    const uploadedChunks = cliCall.stdin
+        .trim()
+        .split('\n')
+        .map((file) => path.basename(file))
+        .sort()
+    assert.equal(uploadedChunks.length, 2)
+    assert.equal(uploadedChunks[0], 'app.mjs')
+    assert.match(uploadedChunks[1], /^shared-.*\.mjs$/)
+})
+
 test('keeps the release snippet exactly as hog matches it through Vite 8 Oxc minification', async (t) => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-rollup-plugin-vite-'))
     t.after(() => fs.rm(root, { recursive: true, force: true }))

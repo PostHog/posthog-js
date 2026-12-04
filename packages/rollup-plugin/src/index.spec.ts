@@ -586,6 +586,21 @@ describe('posthogRollupPlugin', () => {
             )
         })
 
+        it('excludes chunks without a sourcemap from the upload', async () => {
+            const plugin = testPlugin(options)
+            await fs.writeFile(path.join(dir, 'env.js'), 'export { a } from "./index.js";')
+
+            await plugin.writeBundle.handler({ dir } as OutputOptions, {
+                ...bundle,
+                'env.js': { type: 'chunk', code: injectedCode, map: null, sourcemapFileName: null },
+            })
+
+            expect(runSourcemapCli).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.objectContaining({ filePaths: [path.join(dir, 'index.js')] })
+            )
+        })
+
         it('does not fail the build when map cleanup fails after a successful upload', async () => {
             const plugin = testPlugin(options)
             const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -603,7 +618,7 @@ describe('posthogRollupPlugin', () => {
 
             await expect(
                 plugin.writeBundle.handler({ dir, sourcemap: 'hidden' } as OutputOptions, {
-                    'index.js': { type: 'chunk', code: injectedCode, sourcemapFileName: 'maps/index.js.map' },
+                    'index.js': { type: 'chunk', code: injectedCode, map: {}, sourcemapFileName: 'maps/index.js.map' },
                 })
             ).rejects.toThrow('custom output.sourcemapFileNames')
 
