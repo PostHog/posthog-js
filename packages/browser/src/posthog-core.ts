@@ -189,7 +189,7 @@ const __NOOP = () => {}
 
 // Strings identify() rejects as distinct IDs because they come from a caller bug, not a real user.
 const isPlaceholderDistinctId = (id: string): boolean =>
-    isDistinctIdStringLike(id) || ['undefined', 'null'].includes(id.toLowerCase())
+    isDistinctIdStringLike(id) || includes(['undefined', 'null'], id.toLowerCase())
 
 const CONSENT_COOKIELESS_WARN = 'Consent opt in/out is not valid with cookieless_mode="always" and will be ignored'
 const RESET_CONSENT_WARN =
