@@ -1183,6 +1183,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             this._strategy.stop()
         }
         if (isV2) {
+            // V2 never reads the shared V1 matcher, so a listener it still holds would outlive the switch.
+            this._linkedFlagMatching.stop()
             this._strategy = new V2TriggerGroupStrategy(
                 this._instance,
                 this._urlTriggerMatching,

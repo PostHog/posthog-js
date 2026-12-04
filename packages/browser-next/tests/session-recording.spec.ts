@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { createPostHog as createRoot } from '../src/composition/npm/index'
 import { createSessionRecording } from '../src/products/session-recording/session-recording'
+import { createReplayTriggerHost } from '../src/products/session-recording/replay-trigger-host'
 import { flags } from '../src/products/flags/flags'
 import type { BrowserExtension } from '../src/core/context/browser-client'
 import type { IPostHog } from '../src/core/types'
@@ -1141,6 +1142,17 @@ describe('session recording ingestion controls', () => {
             expect(dispose).toHaveBeenCalledTimes(1)
             product.updateFlags({ 'replay-flag': 'variant' })
             expect(flagCalledEvents(captured)).toHaveLength(1)
+        })
+
+        it('reports capture as permitted only while the client can capture', async () => {
+            const { posthog } = await setup({})
+            const triggerHost = createReplayTriggerHost(posthog)
+
+            expect(triggerHost.is_capturing?.()).toBe(true)
+            posthog.optOut()
+            expect(triggerHost.is_capturing?.()).toBe(false)
+            posthog.optIn()
+            expect(triggerHost.is_capturing?.()).toBe(true)
         })
     })
 

@@ -6995,6 +6995,75 @@ describe('Lazy SessionRecording', () => {
     })
 
     describe('linked flags', () => {
+        describe('V1 linked flag after a switch to V2 trigger groups', () => {
+            const loaded = { 'v1-flag': true, 'group-flag': true }
+
+            const switchV1ToV2ThroughBailedStop = () => {
+                const getFeatureFlag = vi.fn()
+                ;(posthog as any).featureFlags = { getFlagVariants: vi.fn(() => ({ ...loaded })), getFeatureFlag }
+                const live: Array<(...args: any[]) => void> = []
+                ;(posthog as any).onFeatureFlags = (callback: (...args: any[]) => void) => {
+                    live.push(callback)
+                    callback(Object.keys(loaded), { ...loaded })
+                    return () => {
+                        const index = live.indexOf(callback)
+                        if (index >= 0) live.splice(index, 1)
+                    }
+                }
+                sessionRecording.onRemoteConfig(
+                    makeFlagsResponse({ sessionRecording: { endpoint: '/s/', linkedFlag: 'v1-flag' } })
+                )
+                const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
+                lazyRecorder['_isStoppingAfterCompression'] = true
+                lazyRecorder['_queuedCompressionEvents'] = 1
+                lazyRecorder['_compressionQueue'] = new Promise<void>(() => {})
+                lazyRecorder['_stopRecordingProducers']()
+                sessionRecording.onRemoteConfig(
+                    makeFlagsResponse({
+                        sessionRecording: {
+                            endpoint: '/s/',
+                            version: 2,
+                            triggerGroups: [
+                                {
+                                    id: 'g',
+                                    name: 'G',
+                                    sampleRate: 1.0,
+                                    conditions: { matchType: 'any', flag: 'group-flag' },
+                                },
+                            ],
+                        },
+                    } as any)
+                )
+                return { lazyRecorder, live, getFeatureFlag }
+            }
+
+            it('switches to the V2 strategy', () => {
+                const { lazyRecorder } = switchV1ToV2ThroughBailedStop()
+                expect(lazyRecorder.isStarted).toBe(true)
+                expect(lazyRecorder['_strategy'].constructor.name).toBe('V2TriggerGroupStrategy')
+            })
+
+            it('does not read the V1 linked flag once trigger groups replace it', () => {
+                const { live, getFeatureFlag } = switchV1ToV2ThroughBailedStop()
+                getFeatureFlag.mockClear()
+                live.slice().forEach((callback) => callback(Object.keys(loaded), { ...loaded }))
+                expect(getFeatureFlag).not.toHaveBeenCalledWith('v1-flag')
+            })
+
+            it('does not read any flag after the V2 recorder stops', () => {
+                const { live, getFeatureFlag } = switchV1ToV2ThroughBailedStop()
+                sessionRecording.stopRecording()
+                getFeatureFlag.mockClear()
+                live.slice().forEach((callback) => callback(Object.keys(loaded), { ...loaded }))
+                expect(getFeatureFlag).not.toHaveBeenCalled()
+            })
+
+            it('keeps only the trigger group flag listener', () => {
+                const { live } = switchV1ToV2ThroughBailedStop()
+                expect(live).toHaveLength(1)
+            })
+        })
+
         it('uses the active snapshot interval immediately after a linked flag matches', () => {
             vi.useFakeTimers()
             try {

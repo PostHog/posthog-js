@@ -1077,6 +1077,70 @@ describe('replay linked flag flag-called events', () => {
         expect(flagCalledEvents(capture)).toHaveLength(0)
     })
 
+    it('a stop() from before_send during the immediate flags callback leaves no live reader', async () => {
+        let stops = 0
+        const ref: { matching?: LinkedFlagMatching } = {}
+        const posthog: PostHog = await createPosthogInstance(undefined, {
+            before_send: (event: any) => {
+                if (event?.event === '$feature_flag_called' && event?.properties?.$feature_flag === 'test-flag') {
+                    stops++
+                    ref.matching?.stop()
+                }
+                return event
+            },
+        } as any)
+        posthog.updateFlags({ 'test-flag': true })
+        const matching = new LinkedFlagMatching(posthog)
+        ref.matching = matching
+        const onStarted = vi.fn()
+        matching.onConfig({ linkedFlag: 'test-flag' } as any, onStarted)
+        const stopsDuringOnConfig = stops
+        const getFeatureFlag = vi.spyOn(posthog.featureFlags, 'getFeatureFlag')
+        onStarted.mockClear()
+
+        posthog.updateFlags({ 'test-flag': false })
+        posthog.updateFlags({ 'test-flag': true })
+
+        expect({
+            stopsDuringOnConfig,
+            linkedFlagReadsAfterStop: getFeatureFlag.mock.calls.filter(([key]) => key === 'test-flag').length,
+            activationsAfterStop: onStarted.mock.calls.length,
+        }).toEqual({ stopsDuringOnConfig: 1, linkedFlagReadsAfterStop: 0, activationsAfterStop: 0 })
+    })
+
+    it.each(['constructor', 'toString', 'hasOwnProperty'])(
+        'a linked flag named %s that is not loaded neither matches nor is reported',
+        async (key) => {
+            const { posthog, capture } = await setUp()
+            const onStarted = vi.fn()
+            new LinkedFlagMatching(posthog).onConfig({ linkedFlag: key } as any, onStarted)
+            const getFeatureFlag = vi.spyOn(posthog.featureFlags, 'getFeatureFlag')
+
+            posthog.updateFlags({ 'other-flag': true })
+
+            expect(onStarted).not.toHaveBeenCalled()
+            expect(getFeatureFlag).not.toHaveBeenCalledWith(key)
+            expect(flagCalledEvents(capture)).toHaveLength(0)
+        }
+    )
+
+    it('a flags load while opted out is not sent at opt-in; the next load after opt-in is', async () => {
+        const { posthog, capture } = await setUp()
+        linkTo(posthog)
+        posthog.updateFlags({ 'test-flag': true })
+        posthog.opt_out_capturing()
+        posthog.updateFlags({ 'test-flag': false })
+        capture.mockClear()
+
+        posthog.opt_in_capturing({ captureEventName: false })
+        expect(flagCalledEvents(capture)).toHaveLength(0)
+
+        posthog.updateFlags({ 'test-flag': false })
+        const events = flagCalledEvents(capture)
+        expect(events).toHaveLength(1)
+        expect(events[0][1]).toMatchObject({ $feature_flag: 'test-flag', $feature_flag_response: false })
+    })
+
     it('reload with the same value sends one event in total', async () => {
         const { posthog, capture } = await setUp()
         linkTo(posthog)

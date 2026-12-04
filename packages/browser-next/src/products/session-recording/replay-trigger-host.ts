@@ -80,6 +80,7 @@ export const createReplayTriggerHost = (client: IPostHog): ReplayDebugHost => {
             unregister: (key) => client.kv.remove(key),
         },
         onFeatureFlags,
+        is_capturing: () => client.canCapture,
         featureFlags: {
             getFlagVariants: () => variantsOf(featureFlagsProduct?.getAllFeatureFlags() ?? []),
             getFeatureFlag: (key) => featureFlagsProduct?.getFeatureFlag(key),

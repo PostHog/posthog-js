@@ -23,7 +23,7 @@ import type {
     SessionRecordingTriggerGroup,
     SessionRecordingUrlTrigger,
 } from '../types/remote-config'
-import { isNullish, isBoolean, isNumber, isString, isObject, isUndefined } from '@posthog/core'
+import { isNullish, isBoolean, isNumber, isString, isObject, isUndefined, hasOwnProperty } from '@posthog/core'
 import { PERSISTENCE_FEATURE_FLAG_EVALUATED_AT } from '../constants'
 import { logger } from '../utils/logger'
 import { getTargetingUrl, type UrlTargetingInstance } from '../utils/url-targeting-utils'
@@ -48,6 +48,8 @@ export interface ReplayTriggerHost extends UrlTargetingInstance {
             context?: { errorsLoading?: boolean }
         ) => void
     ): () => void
+    /** Whether events can be captured now; the linked flag is not reported while it returns false. */
+    is_capturing?(): boolean
     /** Reads flags the way the app does, so a read sends `$feature_flag_called`. Without it the linked flag is not reported. */
     featureFlags?: {
         getFlagVariants(): Record<string, string | boolean>
@@ -454,6 +456,7 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
     private _flagListenerCleanup: () => void = () => {}
     private _tracksActivation = false
     private _trackedFlag: { flag: string; variant: string | null } | null = null
+    private _generation = 0
     private _onStarted: (flag: string, variant: string | null) => void = () => {}
     constructor(private readonly _instance: ReplayTriggerHost) {}
 
@@ -513,14 +516,25 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
             const tracksActivation = wasTracking || !this.linkedFlagSeen
             this._tracksActivation = tracksActivation
             this._trackedFlag = linkedFlag
-            this._flagListenerCleanup = this._instance.onFeatureFlags((_flags, variants, context) => {
+            // The host can call back before onFeatureFlags returns, and that callback can stop this matcher.
+            const generation = this._generation
+            const isStale = () => generation !== this._generation
+            const cleanup = this._instance.onFeatureFlags((_flags, variants, context) => {
+                if (isStale()) {
+                    return
+                }
                 if (tracksActivation) {
                     this._trackActivation(flag, variant, variants, (...args) => this._onStarted(...args))
                 }
-                if (!context?.errorsLoading) {
+                if (!isStale() && !context?.errorsLoading) {
                     this._reportFlagCalled(flag)
                 }
             })
+            if (isStale()) {
+                cleanup()
+            } else {
+                this._flagListenerCleanup = cleanup
+            }
         }
     }
 
@@ -530,7 +544,7 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
         variants: Record<string, string | boolean>,
         onStarted: (flag: string, variant: string | null) => void
     ): void {
-        const flagIsPresent = isObject(variants) && linkedFlag in variants
+        const flagIsPresent = isObject(variants) && hasOwnProperty.call(variants, linkedFlag)
         let linkedFlagMatches = false
         if (flagIsPresent) {
             const variantForFlagKey = variants[linkedFlag]
@@ -556,6 +570,11 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
     }
 
     private _reportFlagCalled(flag: string): void {
+        // The core holds a read made while capture is off and sends it at opt-in, so it would report a flag
+        // evaluated before consent. The first flags callback after opt-in reports it instead.
+        if (this._instance.is_capturing?.() === false) {
+            return
+        }
         // Mirrors the core's staleness rule instead of reading the flag: an old pinned core reloads flags from
         // every flags callback while the cache is stale.
         if (this._isFlagCacheStale()) {
@@ -563,7 +582,7 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
         }
         const featureFlags = this._instance.featureFlags
         // The callback variants drop false flags; getFlagVariants keeps them and drops failed ones.
-        if (featureFlags && flag in featureFlags.getFlagVariants()) {
+        if (featureFlags && hasOwnProperty.call(featureFlags.getFlagVariants(), flag)) {
             featureFlags.getFeatureFlag(flag)
         }
     }
@@ -585,9 +604,11 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
     }
 
     stop(): void {
+        this._generation++
         this._flagListenerCleanup()
         this._flagListenerCleanup = () => {}
         this._tracksActivation = false
+        this._trackedFlag = null
     }
 }
 

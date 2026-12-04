@@ -299,6 +299,7 @@ describe('V2 Trigger Groups', () => {
                     // posthog-js calls a new listener back at once; browser-next after a microtask
                     const setUpReplaying = (loaded: Variants | undefined, replay: 'sync' | 'async' = 'sync') => {
                         const listeners: Listener[] = []
+                        const getFeatureFlag = vi.fn()
                         const instance = createMockPostHog({
                             register_for_session: vi.fn(),
                             get_property: () => undefined,
@@ -319,12 +320,12 @@ describe('V2 Trigger Groups', () => {
                             }),
                             featureFlags: {
                                 getFlagVariants: vi.fn(() => ({ ...(loaded ?? {}) })),
-                                getFeatureFlag: vi.fn(),
+                                getFeatureFlag,
                             } as any,
                         })
                         const publish = (variants: Variants) =>
                             listeners.slice().forEach((callback) => callback(Object.keys(variants), variants))
-                        return { linked: new LinkedFlagMatching(instance), listeners, publish }
+                        return { linked: new LinkedFlagMatching(instance), listeners, publish, getFeatureFlag }
                     }
 
                     it('re-evaluates a new linked flag against the loaded flags', () => {
@@ -394,6 +395,19 @@ describe('V2 Trigger Groups', () => {
                         expect(listeners).toHaveLength(1)
                         expect(first).not.toHaveBeenCalled()
                         expect(second).toHaveBeenCalledWith('flag-a', null)
+                    })
+
+                    it('leaves no listener when onStarted stops it during the first callback', () => {
+                        const { linked, listeners, publish, getFeatureFlag } = setUpReplaying({ 'flag-a': true })
+                        const onStarted = vi.fn(() => linked.stop())
+                        linked.onConfig({ linkedFlag: 'flag-a' } as any, onStarted)
+
+                        publish({ 'flag-a': false })
+                        publish({ 'flag-a': true })
+
+                        expect(listeners).toHaveLength(0)
+                        expect(onStarted).toHaveBeenCalledTimes(1)
+                        expect(getFeatureFlag).not.toHaveBeenCalled()
                     })
                 })
             })
