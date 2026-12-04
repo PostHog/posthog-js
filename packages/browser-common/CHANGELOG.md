@@ -1,5 +1,12 @@
 # @posthog/browser-common
 
+## 0.15.5
+
+### Patch Changes
+
+- [#6050](https://github.com/PostHog/posthog-js/pull/6050) [`c59b460`](https://github.com/PostHog/posthog-js/commit/c59b460fc161a8233cd0ae38d285b1dafcf6feee) Thanks [@marandaneto](https://github.com/marandaneto)! - Fix `getRemoteConfigPayload` returning undefined for `/flags?v=2` responses, and decode JSON payloads like `getFeatureFlagPayload`.
+  (2026-12-04)
+
 ## 0.15.4
 
 ### Patch Changes
