@@ -1,5 +1,14 @@
 # posthog-js
 
+## 1.457.10
+
+### Patch Changes
+
+- [#6049](https://github.com/PostHog/posthog-js/pull/6049) [`41c7a37`](https://github.com/PostHog/posthog-js/commit/41c7a37c0c592c35ca30a79622ba96370215538e) Thanks [@marandaneto](https://github.com/marandaneto)! - Keep a session recording that is waiting for user interaction when the app stops and restarts recording in the same session
+  (2026-12-04)
+- Updated dependencies [[`3b6bd14`](https://github.com/PostHog/posthog-js/commit/3b6bd1492ffc7dc92f94ce34a5df9a68ed4ccf1e)]:
+  - @posthog/core@1.71.3
+
 ## 1.457.9
 
 ### Patch Changes
