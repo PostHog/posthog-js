@@ -46,7 +46,7 @@ const finalTerser = (options) => ({
                     ...options,
                     module: outputOptions.format === 'es',
                     sourceMap: outputOptions.sourcemap
-                        ? { content: sourceMap, asObject: true, url: `${file.fileName}.map` }
+                        ? { content: sourceMap, asObject: true, includeSources: true, url: `${file.fileName}.map` }
                         : false,
                 })
             }

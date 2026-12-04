@@ -1,4 +1,6 @@
-import { expect, test } from './utils/posthog-playwright-test-base'
+import type { Page } from '@playwright/test'
+import type { CaptureResult } from '../../src/types'
+import { expect, test, type WindowWithPostHog } from './utils/posthog-playwright-test-base'
 import { start } from './utils/setup'
 import { pollUntilEventCaptured } from './utils/event-capture-utils'
 
@@ -167,5 +169,72 @@ test.describe('Heatmaps', () => {
         // Should not have captured any heatmap events
         const heatmapEvents = (await page.capturedEvents()).filter((event) => event.event === '$$heatmap')
         expect(heatmapEvents.length).toBe(0)
+    })
+
+    test.describe('capture url allowlist', () => {
+        test.use({ staticOverrides: {} })
+
+        const startWithAllowlist = (urlAllowlist: string[]) => ({
+            ...startOptions,
+            options: { ...startOptions.options, disable_compression: true, request_batching: false },
+            flagsResponseOverrides: {
+                heatmaps: { captureMode: 'url_allowlist' as const, urlAllowlist, urlAllowlistEnforced: true },
+            },
+        })
+
+        function observeHeatmapRequests(page: Page): CaptureResult[] {
+            const heatmaps: CaptureResult[] = []
+            page.on('request', (request) => {
+                if (request.method() === 'POST' && new URL(request.url()).pathname === '/e/') {
+                    const { batch } = request.postDataJSON() as { batch: CaptureResult[] }
+                    heatmaps.push(...batch.filter((event) => event.event === '$$heatmap'))
+                }
+            })
+            return heatmaps
+        }
+
+        test('captures events on a url in the enforced allowlist', async ({ page, context }) => {
+            const heatmaps = observeHeatmapRequests(page)
+            await start(startWithAllowlist(['http://localhost:2345/playground/cypress/*']), page, context)
+
+            await page.locator('[data-cy-custom-event-button]').click()
+
+            await expect
+                .poll(() => Object.keys(heatmaps[0]?.properties.$heatmap_data ?? {}))
+                .toEqual(['http://localhost:2345/playground/cypress/index.html'])
+        })
+
+        test('does not capture events on a url outside the enforced allowlist', async ({ page, context }) => {
+            const heatmaps = observeHeatmapRequests(page)
+            await start(startWithAllowlist(['http://localhost:2345/pricing']), page, context)
+
+            await page.locator('[data-cy-custom-event-button]').click()
+            await page.mouse.move(100, 100)
+
+            await page.waitForTimeout(2000)
+
+            expect(heatmaps).toHaveLength(0)
+        })
+
+        test('sends a rewritten heatmap URL when the final key matches the allowlist', async ({ page, context }) => {
+            const heatmaps = observeHeatmapRequests(page)
+            const publishedUrl = 'http://localhost:2345/pricing'
+            await start(startWithAllowlist([publishedUrl]), page, context)
+            await page.evaluate((url) => {
+                ;(window as WindowWithPostHog).posthog!.set_config({
+                    before_send: (event) => {
+                        const points = event?.properties.$heatmap_data?.[window.location.href]
+                        if (event?.event === '$$heatmap' && points) {
+                            event.properties.$heatmap_data = { [url]: points }
+                        }
+                        return event
+                    },
+                })
+            }, publishedUrl)
+
+            await page.locator('[data-cy-custom-event-button]').click()
+
+            await expect.poll(() => Object.keys(heatmaps[0]?.properties.$heatmap_data ?? {})).toEqual([publishedUrl])
+        })
     })
 })

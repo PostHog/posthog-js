@@ -8,12 +8,13 @@
 // Also covers PostHog/posthog-js#4275: public sourcemaps must be uploaded and
 // deleted before Nitro generates its public-asset manifest.
 //
-// Portability: avoids `import('../src/module.ts')` because Node 20 (declared
-// in package.json `engines`) cannot strip TS types. Instead reads module.ts
+// Portability: avoids `import('../src/module.ts')` so the test doesn't depend
+// on Node's TypeScript type stripping. Instead reads module.ts
 // as text and rewrites the TS-specific bits into a runnable function, the
 // same approach used by vue-plugin.test.mjs.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { buildHogEnv } from '@posthog/plugin-utils'
 
 // Normalize CRLF → LF so the single-line and end-of-line regexes below work
 // identically on Windows and POSIX checkouts.
@@ -37,7 +38,7 @@ const executableSource = source
   .replace(/\(directory: string, sourcemapsConfig: SourcemapsConfig\)/g, '(directory, sourcemapsConfig)')
   .replace(/\(sourcemapsConfig: SourcemapsConfig\)/g, '(sourcemapsConfig)')
   .replace(/\(args: string\[\]\)/g, '(args)')
-  .replace('(directory: string)', '(directory)')
+  .replace(/\(directory: string\)/g, '(directory)')
   .replace(/(let \w*[sS]ourcemapsError): unknown/g, '$1')
   .replace('(event: { name: string })', '(event)')
   .replace(/\): string \{/g, ') {')
@@ -62,6 +63,7 @@ const publicFiles = [
 ]
 
 function loadModule({
+  files = publicFiles,
   failPublicUpload = false,
   failServerUpload = false,
   failDelete,
@@ -82,9 +84,11 @@ function loadModule({
     addImportsDir: () => {},
     createResolver: () => ({ resolve: (p) => p }),
     getNuxtVersion: () => nuxtVersion,
-    resolveBinaryPath: () => '/fake/posthog-cli',
-    spawnLocal: async (bin, args) => {
-      spawnCalls.push({ bin, args: [...args] })
+    buildHogEnv: (options) => buildHogEnv(options, {}),
+    resolveCliBinaryPath: (configured) => configured ?? '/fake/hog',
+    hogStdio: () => 'inherit',
+    spawnLocal: async (bin, args, { env }) => {
+      spawnCalls.push({ bin, args: [...args], env })
       if (failPublicUpload && args.includes('upload') && args.includes(publicDir)) {
         if (failPublicUpload !== 'once' || publicUploadAttempts++ === 0) throw new Error('public upload failed')
       }
@@ -94,8 +98,7 @@ function loadModule({
       return { code: 0 }
     },
     existsSync: (path) => existingDirs.includes(path),
-    readdir: async (_directory, options) =>
-      options?.recursive ? publicFiles : publicFiles.filter((file) => !file.includes('/')),
+    readdir: async (_directory, options) => (options?.recursive ? files : files.filter((file) => !file.includes('/'))),
     rm: async (path) => {
       if (path === failDelete) throw new Error('EACCES')
       await new Promise((resolve) => setTimeout(resolve, 5))
@@ -158,8 +161,10 @@ async function runLifecycle({
   publicDir = '/build/.output/public',
   serverDir = '/build/.output/server',
   sourcemaps = {},
+  files,
 }) {
   const { mod, spawnCalls, deletedFiles } = loadModule({
+    files,
     failPublicUpload,
     failServerUpload,
     failDelete,
@@ -189,7 +194,7 @@ async function runLifecycle({
       debug: false,
       clientConfig: {},
       serverConfig: {},
-      cliBinaryPath: '/fake/posthog-cli',
+      cliBinaryPath: '/fake/hog',
       sourcemaps: {
         enabled: true,
         personalApiKey: 'phx_test',
@@ -239,7 +244,7 @@ async function runLifecycle({
 }
 
 function findCall(calls, op, directory) {
-  return calls.find((c) => c.args.includes(op) && c.args.includes('--directory') && c.args.includes(directory))
+  return calls.find((c) => c.args[0] === 'error-tracking' && c.args[1] === op && c.args[2] === directory)
 }
 
 // A Nitro server bundle is injected and uploaded whenever it is on disk, in SSR mode
@@ -306,6 +311,16 @@ for (const call of releaseCalls) {
     `expected the configured release on every CLI call. Got: ${dump}`
   )
 }
+
+// hog fails inject and upload on a directory with no sourcemaps, such as an API-only app's
+// public directory, so the module skips those directories rather than failing the build.
+const noMapCalls = await runLifecycle({ ssr: true, files: ['index.html', 'robots.txt'] })
+assert.deepEqual(
+  noMapCalls.map((c) => c.args),
+  [],
+  `no sourcemaps: expected no hog runs. Got: ${JSON.stringify(noMapCalls.map((c) => c.args))}`
+)
+assert.equal(noMapCalls.closeError, undefined, 'no sourcemaps: expected the build to pass')
 
 const retainedMapCalls = await runLifecycle({ ssr: true, deleteAfterUpload: false })
 const retainedMapDump = JSON.stringify(retainedMapCalls.map((c) => c.args))
@@ -430,5 +445,23 @@ const retryFailed = await runLifecycle({
   failPublicUpload: true,
 })
 assert.match(String(retryFailed.closeError), /continue the build\): public upload failed/)
+
+// Without a personal API key, hog must be left to log in with the CI job's OIDC token, which a
+// HOG_PERSONAL_API_KEY would override. The SDK's ingestion host becomes the app host those logins
+// are for.
+const keylessCalls = await runLifecycle({ ssr: true, sourcemaps: { personalApiKey: undefined } })
+for (const call of keylessCalls) {
+  assert.equal(call.env.HOG_PERSONAL_API_KEY, undefined, `expected no key. Got: ${JSON.stringify(call.args)}`)
+  assert.equal(call.env.HOG_PROJECT_ID, '123')
+  assert.equal(call.env.HOG_HOST, 'https://us.posthog.com')
+}
+
+const keyedCalls = await runLifecycle({ ssr: true })
+assert.ok(keyedCalls.length > 0)
+for (const call of keyedCalls) {
+  assert.equal(call.env.HOG_PERSONAL_API_KEY, 'phx_test')
+  // A key works on the ingestion host the build already talks to, which an egress allowlist may admit.
+  assert.equal(call.env.HOG_HOST, 'https://us.i.posthog.com')
+}
 
 console.log('ok sourcemaps-ssr.test.mjs')

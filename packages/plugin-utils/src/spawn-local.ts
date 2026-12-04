@@ -1,3 +1,4 @@
+import type { StdioOptions } from 'node:child_process'
 import { spawn } from 'cross-spawn'
 
 export interface CapturedRun {
@@ -40,17 +41,25 @@ export async function spawnLocalCapture(
     })
 }
 
+/** Where a command's stdout and stderr go. */
+export interface OutputStdio {
+    stdout: 'inherit' | 'ignore'
+    stderr: 'inherit' | 'ignore'
+}
+
 export async function spawnLocal(
     executable: string,
     args: string[],
     options: {
         env: NodeJS.ProcessEnv
-        stdio: 'inherit' | 'ignore'
+        stdio: 'inherit' | 'ignore' | OutputStdio
         cwd: string
         stdin?: string
     }
 ): Promise<void> {
-    const stdioOption = options.stdin !== undefined ? ['pipe' as const, options.stdio, options.stdio] : options.stdio
+    const output = typeof options.stdio === 'string' ? { stdout: options.stdio, stderr: options.stdio } : options.stdio
+    // hog never reads a build's stdin, so it gets none unless the caller pipes a file list.
+    const stdioOption: StdioOptions = [options.stdin !== undefined ? 'pipe' : 'ignore', output.stdout, output.stderr]
 
     const child = spawn(executable, [...args], {
         stdio: stdioOption,

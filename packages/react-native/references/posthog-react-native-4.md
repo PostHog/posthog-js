@@ -250,6 +250,7 @@ The CocoaPods and hybrid paths keep the plugin's iOS 13 minimum.
 | 1.x.x | Replace `PostHog.setup(...)` with `new PostHog(token, options)` or `PostHogProvider`. `PostHogProvider` replaces `captureApplicationLifecycleEvents` and `recordScreenViews`. Remove `captureDeepLinks`, `android`, and `iOS`.                                                                             |
 | 2.x.x | Replace `await PostHog.initAsync(...)` with `new PostHog(token, options)`.                                                                                                                                                                                                                                 |
 | 3.x.x | Rename `captureNativeAppLifecycleEvents` and `autocapture={{ captureLifecycleEvents: true }}` to `captureAppLifecycleEvents`. Remove `captureMode` and `maskPhotoLibraryImages`. Call `setPersonPropertiesForFlags` and `setGroupPropertiesForFlags` in place of `personProperties` and `groupProperties`. |
+| 4.x.x | See the [migration guide](https://github.com/PostHog/posthog-js/blob/main/packages/react-native/MIGRATION.md).                                                                                                                                                                                             |
 
 1.x.x wrapped the native iOS and Android SDKs. Later majors are written in JavaScript. On iOS, the SDK migrates the persisted distinct ID and anonymous ID. On Android, it can't load them, so call `identify` when the app loads. Anonymous Android users appear as new users.
 
@@ -1574,6 +1575,9 @@ Note: The event queue (`PostHogPersistedProperty.Queue`) and logs queue
 (`PostHogPersistedProperty.LogsQueue`) are always preserved regardless of
 what is passed in `propertiesToKeep`, to ensure in-flight data is not lost.
 
+A start that trigger groups hold, one still waiting for the first remote config, and a recording
+the app started that the groups paused are kept and re-gated for the new session.
+
 The project-level remote config (`PostHogPersistedProperty.RemoteConfig`,
 `PostHogPersistedProperty.SessionReplay`, `PostHogPersistedProperty.Surveys`) is also
 always preserved — it is not user data — so session replay and surveys keep working
@@ -1886,8 +1890,12 @@ This method will have no effect if PostHog is not enabled, or if session replay 
 A refused manual start is retried with successive delays of 1, 2, 4, 8, and 16 seconds,
 and on subsequent feature flags loads while pending. This promise resolves after the
 initial attempt, without waiting for retries or guaranteeing recording is active.
-A newer start supersedes an unfinished request. Stop, reset, opt-out, and shutdown
-cancel pending starts. Use `isSessionReplayActive()` to check the current recording state.
+A newer start supersedes an unfinished request. Stop, opt-out, and shutdown cancel pending
+starts, including one trigger groups hold. `reset()` cancels any other pending start, but keeps
+one trigger groups hold, one still waiting for the first remote config, and a recording the app
+started that the groups paused: each is re-gated for the new session. A start is only waiting
+for the config once this call has run, so await it before a `reset()` in the same tick.
+Use `isSessionReplayActive()` to check the current recording state.
 
 Note: This is only available on iOS and Android. On web/macOS, this is a no-op.
 
@@ -1926,6 +1934,8 @@ Stops the current session recording if one is in progress.
 Note: This is only available on iOS and Android. On web/macOS, this is a no-op.
 
 Requires `posthog-react-native-session-replay` version 1.3.0 or higher.
+
+It also cancels a start that trigger groups hold.
 
 #### Returns
 
@@ -3148,6 +3158,7 @@ Props for the PostHogMaskView component.
 | <a id="enumeration-member-sessionlasttimestamp"></a> `SessionLastTimestamp` | `"session_timestamp"` |
 | <a id="enumeration-member-sessionreplay"></a> `SessionReplay` | `"session_replay"` |
 | <a id="enumeration-member-sessionreplayeventtriggeractivatedsession"></a> `SessionReplayEventTriggerActivatedSession` | `"session_replay_event_trigger_activated_session"` |
+| <a id="enumeration-member-sessionreplaytriggergroupsactivation"></a> `SessionReplayTriggerGroupsActivation` | `"session_replay_trigger_groups_activation"` |
 | <a id="enumeration-member-sessionstarttimestamp"></a> `SessionStartTimestamp` | `"session_start_timestamp"` |
 | <a id="enumeration-member-surveylastseendate"></a> `SurveyLastSeenDate` | `"survey_last_seen_date"` |
 | <a id="enumeration-member-surveys"></a> `Surveys` | `"surveys"` |
@@ -3232,14 +3243,15 @@ Called by the native SDK with the current `distinctId` and `appId`. Return
 | <a id="capturelog-1"></a> `captureLog?` | `boolean` | Enable capturing of logs as console events **Default** `true` |
 | <a id="capturenetworktelemetry"></a> `captureNetworkTelemetry?` | `boolean` | Enable capturing network telemetry iOS only **Default** `true` |
 | <a id="capturetouches-1"></a> `captureTouches?` | `boolean` | Capture touch coordinates in session replay. Set to false to keep screenshots without recording taps that could reveal sensitive input on a known keypad layout. Does not change masking or `PostHogProvider` touch autocapture. Android and iOS only. Requires `@posthog/react-native-plugin` 2.9.0 or later; older plugins and `posthog-react-native-session-replay` ignore this option. Set before constructing PostHog. Changes after initialization do not update native state. **Default** `true` |
+| <a id="ioscapturemethod"></a> `iOSCaptureMethod?` | `"standard"` \| `"gpu"` | How iOS captures each replay screenshot. - `'standard'`: draws the window on the main thread. - `'gpu'`: experimental. Copies the window's layers and renders the copy on the GPU, in short main-thread steps. Content from another process, such as a web view's page, and Metal content are not captured. Falls back to `'standard'` when a capture can't be made this way. iOS only. `'gpu'` requires `@posthog/react-native-plugin` 3.0.0 or later; older plugins capture with `'standard'`. **Default** `'standard'` |
 | <a id="iosdebouncerdelayms"></a> ~~`iOSdebouncerDelayMs?`~~ | `number` | Deboucer delay used to reduce the number of snapshots captured and reduce performance impact This is used for capturing the view as a screenshot The lower the number more snapshots will be captured but higher the performance impact **Default** `1000` **Deprecated** please use throttleDelayMs instead |
-| <a id="maskallimages"></a> `maskAllImages?` | `boolean` | Enable masking of all images to a placeholder **Default** `true` |
+| <a id="maskallimages"></a> `maskAllImages?` | `boolean` | Enable masking of all images to a placeholder. The project setting can also turn this on. It never turns it off. Older `@posthog/react-native-plugin` versions and `posthog-react-native-session-replay` ignore the project setting. **Default** `true` |
 | <a id="maskallsandboxedviews"></a> `maskAllSandboxedViews?` | `boolean` | Enable masking of all sandboxed system views These may include UIImagePickerController, PHPickerViewController and CNContactPickerViewController iOS only **Default** `true` |
-| <a id="maskalltextinputs"></a> `maskAllTextInputs?` | `boolean` | Enable masking of all text and text input fields **Default** `true` |
+| <a id="maskalltextinputs"></a> `maskAllTextInputs?` | `boolean` | Enable masking of all text and text input fields. The project setting can also turn this on. It never turns it off. Older `@posthog/react-native-plugin` versions and `posthog-react-native-session-replay` ignore the project setting. **Default** `true` |
 | <a id="samplerate"></a> `sampleRate?` | `number` | Session replay sample rate between 0 and 1 Local config has precedence over remote config when both are set. If undefined, sampling is controlled by remote config (when available). |
 | <a id="screenshotcolormode"></a> `screenshotColorMode?` | `"ARGB_8888"` \| `"RGB_565"` | **`Experimental`** Experimental. Screenshot bitmap pixel format. ARGB_8888 preserves transparency and color precision. RGB_565 uses half the bitmap memory but reduces color precision and removes alpha, making transparent window regions appear black. Unsupported devices fall back to ARGB_8888. Android only. Requires `@posthog/react-native-plugin` 2.8.0 or later. **Default** `'ARGB_8888'` |
 | <a id="screenshotcompressionquality"></a> `screenshotCompressionQuality?` | `number` | **`Experimental`** Experimental. WebP compression quality, clamped to 0–100. Fractional values are truncated. Higher values generally retain more detail and produce larger payloads. Compression is lossy, except at quality 100 on Android 10, which uses lossless WebP. Non-finite values use the native default. Does not change screenshot resolution. Android only. Requires `@posthog/react-native-plugin` 2.8.0 or later. **Default** `30` |
-| <a id="screenshotmodebackgroundcapture"></a> `screenshotModeBackgroundCapture?` | `boolean` | Schedule screenshot image capture on a background queue. iOS only Experimental support Warning: Enabling this option will trigger Main Thread Checker warnings and may briefly freeze the app the first time a screenshot is captured. Consider disabling Main Thread Checker in your scheme's run diagnostics when enabling this. **Default** `false` |
+| <a id="screenshotmodebackgroundcapture"></a> ~~`screenshotModeBackgroundCapture?`~~ | `boolean` | Schedule screenshot image capture on a background queue. iOS only **Deprecated** ignored by `@posthog/react-native-plugin` 3.0 and later, because posthog-ios 4.0 removed background capture. Remove it, or use `iOSCaptureMethod: 'gpu'`. Ignored when `iOSCaptureMethod` is set. **Default** `false` |
 | <a id="screenshotscale"></a> `screenshotScale?` | `number` | **`Experimental`** Experimental. Multiplier for the physical width and height of screenshots, clamped to 0.1–1.0. For example, 0.5 captures half the width and height, or one quarter of the pixels. The logical replay viewport is unchanged. Non-finite values use the native default. Android only. Requires `@posthog/react-native-plugin` 2.8.0 or later. Does not enable session replay or change compression quality or color mode. **Default** `undefined, which uses the native default: one pixel per dp with posthog-android 3.74.0 or later, native resolution with older versions.` |
 | <a id="throttledelayms"></a> `throttleDelayMs?` | `number` | Throttling delay used to reduce the number of snapshots captured and reduce performance impact This is used for capturing the view as a wireframe or screenshot The lower the number more snapshots will be captured but higher the performance impact This value has precedence over iOSdebouncerDelayMs and androidDebouncerDelayMs If this is not set, we will take the max number between iOSdebouncerDelayMs and androidDebouncerDelayMs for back compatibility **Default** `1000` |
 | <a id="verifyscreenshotmaskalignment"></a> `verifyScreenshotMaskAlignment?` | `boolean` | Verify that masks remain aligned while capturing session replay screenshots. Android only. Requires `@posthog/react-native-plugin`. Enabling this can preserve screenshots during pixel-only redraws, including continuously animated content, but performs additional view hierarchy walks while a screenshot is captured. **Default** `false` |
@@ -3320,7 +3332,7 @@ Common types shared across PostHog SDKs
 | Property | Type |
 | ------ | ------ |
 | <a id="index"></a> `index` | `number` |
-| <a id="type-4"></a> `type` | *typeof* `SurveyQuestionBranchingType.SpecificQuestion` |
+| <a id="type-5"></a> `type` | *typeof* `SurveyQuestionBranchingType.SpecificQuestion` |
 
 ### `Survey`
 
@@ -3369,8 +3381,8 @@ Common types shared across PostHog SDKs
 
 | Property | Type |
 | ------ | ------ |
-| <a id="id-1"></a> `id` | `number` |
-| <a id="name"></a> `name?` | `string` |
+| <a id="id-3"></a> `id` | `number` |
+| <a id="name-3"></a> `name?` | `string` |
 | <a id="steps"></a> `steps?` | `ActionStepType`[] |
 
 ### `SurveyAppearance`
@@ -3542,7 +3554,7 @@ React Native survey appearance, including native-only text scaling options.
 | <a id="buttontext"></a> `buttonText?` | `string` |
 | <a id="description-2"></a> `description?` | `string` \| `null` |
 | <a id="descriptioncontenttype"></a> `descriptionContentType?` | `SurveyQuestionDescriptionContentType` |
-| <a id="id-2"></a> `id` | `string` |
+| <a id="id-4"></a> `id` | `string` |
 | <a id="optional"></a> `optional?` | `boolean` |
 | <a id="originalquestionindex"></a> `originalQuestionIndex` | `number` |
 | <a id="question"></a> `question` | `string` |

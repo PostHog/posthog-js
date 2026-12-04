@@ -1,9 +1,10 @@
 import { type Logger, type PostHogEventProperties, safeSetTimeout } from '@posthog/core'
 
-import { CaptureError, CaptureLossTally, type CaptureDroppedEvent, describeCaptureLoss } from '../capture-v1/errors'
-import type { V1SendOptions } from '../capture-v1/sender'
-import { type SerializedV1Event, serializeV1Event, wireProblem } from '../capture-v1/serialize'
-import type { CaptureEndpoint } from '../capture-v1/types'
+import { CaptureError, CaptureLossTally, type CaptureDroppedEvent, describeCaptureLoss } from '@posthog/core/capture-v1'
+import type { V1SendOptions } from '@posthog/core/capture-v1'
+import { type SerializedV1Event, serializeV1Event, wireProblem } from '@posthog/core/capture-v1'
+import type { CaptureEndpoint } from '@posthog/core/capture-v1'
+import { removeAiContent } from './ai-content-removal'
 
 /** Upper bound on the uuids one local-drop report lists; the message still carries the full count. */
 const MAX_REPORTED_LOCAL_DROPS = 100
@@ -28,6 +29,8 @@ export interface CaptureLaneConfig {
   maxEventBytes: number
   /** Whether `maxEventBytes` applies to the whole serialized event or to its `properties` only. */
   maxEventBytesOf: 'event' | 'properties'
+  /** Whether an over-size event is retried without its heavy AI properties before it is dropped. */
+  removeAiContentWhenTooLarge: boolean
 }
 
 export interface CaptureLaneHooks {
@@ -41,6 +44,8 @@ export interface CaptureLaneHooks {
   onError: (error: unknown) => void
   /** The messages one flush cycle sent. */
   onFlush: (messages: PostHogEventProperties[]) => void
+  /** An over-size event the lane sends without its AI content. Not a loss, so it is not reported as a drop. */
+  onAiContentRemoved?: (event: string, bytesBeforeRemoval: number, bytesAfterRemoval: number, limit: number) => void
   /** Each flush the lane starts on its own, from its timer or `flushAt`. */
   onBackgroundFlush?: (flush: Promise<void>) => void
   logger: Logger
@@ -71,7 +76,9 @@ const LOCAL_DROP_DETAILS: Record<LocalDropReason, string> = {
 }
 
 /** An event ready to send, or the uuid and reason of one dropped before sending. */
-type CheckedEvent = { event: SerializedV1Event } | { uuid: string; drop: LocalDropReason }
+type CheckedEvent =
+  | { event: SerializedV1Event; message?: PostHogEventProperties }
+  | { uuid: string; drop: LocalDropReason }
 
 /**
  * One capture endpoint's in-memory queue, flush timer, `flushAt` trigger, batching and
@@ -119,7 +126,7 @@ export class CaptureLane {
     if (this.queue.length >= this.config.maxQueueSize) {
       this.recordLocalDrop(this.queue.shift()!.uuid, 'queueFull')
     }
-    this.queue.push({ ...checked.event, message })
+    this.queue.push({ ...checked.event, message: checked.message ?? message })
 
     if (this.queue.length >= this.config.flushAt) {
       this.flushInBackground()
@@ -172,7 +179,37 @@ export class CaptureLane {
     } catch {
       return { uuid: String(message.uuid), drop: 'unserializable' }
     }
-    return this.isTooLarge(event) ? { uuid: event.uuid, drop: 'tooLarge' } : { event }
+    if (!this.isTooLarge(event)) {
+      return { event }
+    }
+    return this.stripAiContent(message, event) ?? { uuid: event.uuid, drop: 'tooLarge' }
+  }
+
+  private stripAiContent(message: PostHogEventProperties, event: SerializedV1Event): CheckedEvent | undefined {
+    if (!this.config.removeAiContentWhenTooLarge) {
+      return undefined
+    }
+    try {
+      const stripped = removeAiContent(message, event.propertiesBytes)
+      if (!stripped) {
+        return undefined
+      }
+      const strippedEvent = serializeV1Event(stripped)
+      if (this.isTooLarge(strippedEvent)) {
+        return undefined
+      }
+      this.safely(() =>
+        this.hooks.onAiContentRemoved?.(
+          String(message.event),
+          event.propertiesBytes,
+          strippedEvent.propertiesBytes,
+          this.config.maxEventBytes
+        )
+      )
+      return { event: strippedEvent, message: stripped }
+    } catch {
+      return undefined
+    }
   }
 
   /** Sends everything queued when the returned flush starts. Never rejects. */

@@ -188,6 +188,7 @@ app.get('/health', (req, res) => {
             // Definitions requests send v=2, and config version 2 flags evaluate locally.
             // /get_feature_flag honors allow_remote_fallback.
             'feature_flags_local_evaluation_v2',
+            'feature_flags_known_absent_v1',
             'feature_flag_payloads',
         ],
     })
@@ -362,21 +363,21 @@ app.post('/get_feature_flag', async (req, res) => {
         person_properties,
         groups,
         group_properties,
+        person_property_keys_known_absent,
+        group_property_keys_known_absent,
         disable_geoip,
         only_evaluate_locally = false,
-        // The SDK's default getter on the client with definitions: local first, then a /flags
-        // request for a flag that local evaluation cannot decide.
         allow_remote_fallback = false,
     } = req.body || {}
-    if (allow_remote_fallback && (only_evaluate_locally || req.body?.force_remote)) {
-        return res
-            .status(400)
-            .json({ error: 'allow_remote_fallback conflicts with only_evaluate_locally and force_remote' })
-    }
-    const force_remote = req.body?.force_remote ?? !(only_evaluate_locally || allow_remote_fallback)
+    const force_remote = req.body?.force_remote ?? (!only_evaluate_locally && !allow_remote_fallback)
 
     if (only_evaluate_locally && force_remote) {
         return res.status(400).json({ error: 'only_evaluate_locally conflicts with force_remote' })
+    }
+    if (allow_remote_fallback && (force_remote || only_evaluate_locally)) {
+        return res
+            .status(400)
+            .json({ error: 'allow_remote_fallback conflicts with force_remote and only_evaluate_locally' })
     }
 
     if (!key) {
@@ -392,6 +393,8 @@ app.post('/get_feature_flag', async (req, res) => {
                 groups,
                 personProperties: person_properties,
                 groupProperties: group_properties,
+                personPropertyKeysKnownAbsent: person_property_keys_known_absent,
+                groupPropertyKeysKnownAbsent: group_property_keys_known_absent,
                 disableGeoip: disable_geoip,
                 onlyEvaluateLocally: true,
                 sendFeatureFlagEvents: false,
@@ -406,8 +409,11 @@ app.post('/get_feature_flag', async (req, res) => {
             groups,
             personProperties: person_properties,
             groupProperties: group_properties,
+            personPropertyKeysKnownAbsent: person_property_keys_known_absent,
+            groupPropertyKeysKnownAbsent: group_property_keys_known_absent,
             disableGeoip: disable_geoip,
-            onlyEvaluateLocally: !(force_remote || allow_remote_fallback),
+            // allow_remote_fallback uses the default getter: local evaluation, then /flags when inconclusive.
+            ...(allow_remote_fallback ? {} : { onlyEvaluateLocally: !force_remote }),
         })
 
         // Flush the flag events so they cannot leak into the next test case.
