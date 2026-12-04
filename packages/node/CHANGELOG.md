@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.5.1
+
+### Patch Changes
+
+- [#6068](https://github.com/PostHog/posthog-js/pull/6068) [`2e33030`](https://github.com/PostHog/posthog-js/commit/2e330308eac06e93b8b74c14d11415f7a6db39bd) Thanks [@marandaneto](https://github.com/marandaneto)! - Keep remote config flag keys within a single URL path segment.
+  (2026-12-04)
+
 ## 6.5.0
 
 ### Minor Changes
