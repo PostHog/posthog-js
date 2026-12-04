@@ -15,12 +15,12 @@ const OSLO = 'Europe/Oslo'
 const filter = (operator: string, value: unknown): any => ({ key: 'joined', type: 'person', operator, value })
 
 const inOslo = (operator: string, value: unknown, joined: unknown): boolean =>
-  matchProperty(filter(operator, value), { joined }, undefined, undefined, OSLO)
+  matchProperty(filter(operator, value), { joined }, undefined, undefined, undefined, OSLO)
 
 /** The match in Oslo, or the reason it is undecided. */
 function outcomeInOslo(operator: string, value: unknown, properties: Record<string, unknown>): unknown {
   try {
-    return matchProperty(filter(operator, value), properties, undefined, undefined, OSLO)
+    return matchProperty(filter(operator, value), properties, undefined, undefined, undefined, OSLO)
   } catch (error) {
     expect(error).toBeInstanceOf(InconclusiveMatchError)
     return (error as InconclusiveMatchError).reason
@@ -107,7 +107,7 @@ describe('a version 1 date filter in the project timezone', () => {
 
   it('reads a date and time without an offset in UTC whatever the host timezone', () => {
     const inUtc = (joined: string): boolean =>
-      matchProperty(filter('is_date_before', '2024-03-31 10:00:00'), { joined }, undefined, undefined, 'UTC')
+      matchProperty(filter('is_date_before', '2024-03-31 10:00:00'), { joined }, undefined, undefined, undefined, 'UTC')
 
     expect(inUtc('2024-03-31T09:59:59Z')).toBe(true)
     expect(inUtc('2024-03-31T10:00:00Z')).toBe(false)
@@ -129,6 +129,15 @@ describe('a version 1 date filter in the project timezone', () => {
     expect(() => inOslo('is_date_before', '2024-03-31', undefined)).toThrow(InconclusiveMatchError)
     expect(inOslo('is_date_before', '2024-03-31', null)).toBe(false)
     expect(outcomeInOslo('is_date_before', '2024-03-31', {})).toBe('missing_context')
+  })
+
+  it('resolves a known-absent key without reading a date, as without the timezone', () => {
+    const knownAbsent = (value: string, properties: Record<string, unknown>): boolean =>
+      matchProperty(filter('is_date_before', value), properties, undefined, undefined, new Set(['joined']), OSLO)
+
+    // Each of these wall clocks is one the timezone skips.
+    expect(knownAbsent('2024-03-31 02:30', {})).toBe(false)
+    expect(knownAbsent('2024-03-31', { joined: '2024-03-31 02:30' })).toBe(false)
   })
 
   it('drops the digits of a fraction past nanoseconds, as the flags service does', () => {
@@ -256,6 +265,52 @@ describe('the project timezone of the definitions', () => {
     const withoutProperty = await posthog.evaluateFlags('reader', { onlyEvaluateLocally: true })
     expect(withoutProperty.unresolvedFlags).toEqual({ 'joined-in-skipped-hour': 'unsupported_definition' })
     expect(await posthog.getFeatureFlag('joined-in-skipped-hour', 'reader', { personProperties })).toBe('server-result')
+    // A known-absent key resolves without reading the filter value.
+    expect(
+      await posthog.getFeatureFlag('joined-in-skipped-hour', 'reader', {
+        personPropertyKeysKnownAbsent: ['joined'],
+        onlyEvaluateLocally: true,
+      })
+    ).toBe(false)
+  })
+
+  it('reads the person dates of a group condition in the timezone', async () => {
+    const organizationFlag = (key: string, properties: object[]): object => ({
+      ...dateFlag(key, properties),
+      filters: { aggregation_group_type_index: 0, groups: [{ properties, rollout_percentage: 100 }] },
+    })
+    const posthog = setUp({
+      flags: [
+        organizationFlag('organization-of-early-joiner', [filter('is_date_before', '2024-03-31')]),
+        organizationFlag('organization-in-recent-cohort', [{ key: 'id', type: 'cohort', value: 7 }]),
+        organizationFlag('organization-of-skipped-hour-joiner', [filter('is_date_before', '2024-03-31 02:30')]),
+      ],
+      cohorts: DEFINITIONS.cohorts,
+      group_type_mapping: { '0': 'organization' },
+      timezone: OSLO,
+    })
+    const groups = { organization: 'acme' }
+
+    // The person joined after midnight in Oslo. The organization's date is not the one read.
+    const flags = await posthog.getAllFlags('reader', {
+      groups,
+      personProperties: { joined: '2024-03-30T23:30:00Z' },
+      groupProperties: { organization: { joined: '2024-03-30T00:00:00Z' } },
+      onlyEvaluateLocally: true,
+    })
+    expect(flags).toEqual({ 'organization-of-early-joiner': false, 'organization-in-recent-cohort': true })
+    // Without the person's date, a filter value the timezone skips is the reason, whatever the
+    // organization has.
+    const withoutDate = await posthog.evaluateFlags('reader', {
+      groups,
+      groupProperties: { organization: { joined: null } },
+      onlyEvaluateLocally: true,
+    })
+    expect(withoutDate.unresolvedFlags).toEqual({
+      'organization-of-early-joiner': 'missing_context',
+      'organization-in-recent-cohort': 'missing_context',
+      'organization-of-skipped-hour-joiner': 'unsupported_definition',
+    })
   })
 
   it.each([
