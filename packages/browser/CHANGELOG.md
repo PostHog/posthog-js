@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.457.9
+
+### Patch Changes
+
+- [#6062](https://github.com/PostHog/posthog-js/pull/6062) [`7f7c334`](https://github.com/PostHog/posthog-js/commit/7f7c3345f007a7d02117aecfd53b4af2262c6df4) Thanks [@mohamedsalem401](https://github.com/mohamedsalem401)! - Drop exceptions that match the suppression rules saved on an earlier page load when they are captured before remote config loads.
+  (2026-12-04)
+
 ## 1.457.8
 
 ### Patch Changes
