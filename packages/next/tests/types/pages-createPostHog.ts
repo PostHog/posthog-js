@@ -37,13 +37,27 @@ export async function checkDefaultPagesCreatePostHog(
 
     const typedResult: PagesCreatePostHogResult = result
     await typedResult.getPostHog(gsspCtx)
+    await typedResult.getPostHog({ req: gsspCtx.req, res: gsspCtx.res, query: {}, resolvedUrl: '/' })
+    await typedResult.getPostHog({
+        req: apiReq,
+        res: apiRes,
+        query: { slug: 'hello' },
+        resolvedUrl: '/hello',
+        params: { slug: 'hello' },
+        locale: 'en',
+    })
     await typedResult.getPostHog({ req: apiReq, res: apiRes })
     await typedResult.getPostHog({ req: apiReq, res: typedApiRes })
     await typedResult.getPostHog(apiReq, apiRes)
     await typedResult.getPostHog(apiReq, typedApiRes)
 
+    const defaultNoConfig = createPostHog()
+    await defaultNoConfig.getPostHog({ req: gsspCtx.req, res: gsspCtx.res, query: {}, resolvedUrl: '/' })
+
     // @ts-expect-error res is required when calling getPostHog positionally
     void typedResult.getPostHog(apiReq)
+    // @ts-expect-error excess properties outside PagesPostHogContext and GetServerSidePropsContext are rejected
+    void typedResult.getPostHog({ req: apiReq, res: apiRes, unexpected: true })
 }
 
 export async function checkUtilityTypes(
@@ -124,6 +138,8 @@ export async function checkNarrowedApiRouteResolver(
 
     // @ts-expect-error GetServerSidePropsContext['req'] does not satisfy NextApiRequest
     void apiOnly.getPostHog(gsspCtx)
+    // @ts-expect-error narrowed TCtx does not widen to inline GetServerSidePropsContext literals
+    void apiOnly.getPostHog({ req: apiReq, res: apiRes, query: {}, resolvedUrl: '/' })
     // @ts-expect-error res is required when calling getPostHog positionally
     void apiOnly.getPostHog(apiReq)
 
@@ -159,7 +175,16 @@ export async function checkZeroArgAndSupertypeResolvers(
         getDistinctId: (ctx: { req: IncomingMessage; res: ServerResponse }) => String(ctx.req.headers['x-user'] ?? ''),
     })
     await httpOnly.getPostHog(gsspCtx)
+    await httpOnly.getPostHog({ req: gsspCtx.req, res: gsspCtx.res, query: {}, resolvedUrl: '/' })
     await httpOnly.getPostHog(apiReq, apiRes)
+
+    const conflictingOptional = createPostHog({
+        projectToken: 'phc_test123',
+        getDistinctId: (ctx: ExportedPagesPostHogContext & { resolvedUrl?: number }) => String(ctx.resolvedUrl ?? ''),
+    })
+    await conflictingOptional.getPostHog({ req: apiReq, res: apiRes })
+    // @ts-expect-error conflicting optional property prevents widening to GetServerSidePropsContext
+    void conflictingOptional.getPostHog({ req: gsspCtx.req, res: gsspCtx.res, query: {}, resolvedUrl: '/' })
 }
 
 export function checkRootDistinctIdResolverBackwardsCompatibility(): RootPostHogDistinctIdResolver {

@@ -1,4 +1,5 @@
-import { isObject } from '@posthog/core'
+import { isFunction, isObject } from '@posthog/core'
+import type { GetServerSidePropsContext } from 'next'
 import type { IPostHog } from 'posthog-node'
 import { getServerSidePostHog } from './getServerSidePostHog.js'
 import { getProjectTokenOption } from '../shared/config.js'
@@ -39,13 +40,25 @@ export interface PagesCreatePostHogResult<TCtx extends PagesPostHogContext = Pag
     getPostHog: [Pick<TCtx, 'req' | 'res'>] extends [TCtx]
         ? {
               (req: TCtx['req'], res: TCtx['res']): Promise<IPostHog>
-              (ctx: TCtx): Promise<IPostHog>
+              (
+                  ctx: [GetServerSidePropsContext] extends [TCtx] ? TCtx | GetServerSidePropsContext : TCtx
+              ): Promise<IPostHog>
           }
         : (ctx: TCtx) => Promise<IPostHog>
 }
 
+function isNonCallableObject(value: unknown): value is Record<string, unknown> {
+    return isObject(value) && !isFunction(value)
+}
+
 function isPagesPostHogContext(value: unknown): value is PagesPostHogContext {
-    return isObject(value) && 'req' in value && isObject(value.req) && 'res' in value && isObject(value.res)
+    return (
+        isNonCallableObject(value) &&
+        'req' in value &&
+        isNonCallableObject(value.req) &&
+        'res' in value &&
+        isNonCallableObject(value.res)
+    )
 }
 
 /**
@@ -104,7 +117,7 @@ export function createPostHog<TCtx extends PagesPostHogContext = PagesPostHogCon
     const getDistinctId = config.getDistinctId as SharedPostHogDistinctIdResolver<PagesPostHogContext> | undefined
 
     function getPostHog(req: PagesPostHogContext['req'], res: PagesPostHogContext['res']): Promise<IPostHog>
-    function getPostHog(ctx: PagesPostHogContext): Promise<IPostHog>
+    function getPostHog(ctx: PagesPostHogContext | GetServerSidePropsContext): Promise<IPostHog>
     async function getPostHog(
         ctxOrReq: PagesPostHogContext | PagesPostHogContext['req'],
         res?: PagesPostHogContext['res']
@@ -112,7 +125,7 @@ export function createPostHog<TCtx extends PagesPostHogContext = PagesPostHogCon
         let ctx: PagesPostHogContext
         if (isPagesPostHogContext(ctxOrReq)) {
             ctx = ctxOrReq
-        } else if (isObject(ctxOrReq) && isObject(res)) {
+        } else if (isNonCallableObject(ctxOrReq) && isNonCallableObject(res)) {
             ctx = { req: ctxOrReq as PagesPostHogContext['req'], res }
         } else {
             throw new TypeError(
