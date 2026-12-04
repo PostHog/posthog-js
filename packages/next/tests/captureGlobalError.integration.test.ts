@@ -1,6 +1,10 @@
+import React from 'react'
+import { render } from '@testing-library/react'
 import { isArray, isFunction } from '@posthog/core'
 import type { CaptureResult, PostHog } from 'posthog-js'
 import type { MockInstance } from 'vitest'
+
+const COLD_PATH_INSTANCE_PREFIX = '__posthog_next_global_error_'
 
 function clearAllCookies(): void {
     const cookies = document.cookie ? document.cookie.split(';') : []
@@ -10,6 +14,25 @@ function clearAllCookies(): void {
         if (name) {
             document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`
         }
+    }
+}
+
+async function shutdownAllInstances(primary: PostHog | undefined): Promise<void> {
+    if (!primary) {
+        return
+    }
+    const record = primary as unknown as Record<string, unknown>
+    for (const key of Object.keys(record)) {
+        if (!key.startsWith(COLD_PATH_INSTANCE_PREFIX)) {
+            continue
+        }
+        const named = record[key] as PostHog | undefined
+        if (named?.__loaded && isFunction(named.shutdown)) {
+            await named.shutdown()
+        }
+    }
+    if (primary.__loaded) {
+        await primary.shutdown()
     }
 }
 
@@ -42,7 +65,7 @@ describe('captureGlobalError (real posthog-js integration)', () => {
 
     afterEach(async () => {
         try {
-            await activePostHog?.shutdown()
+            await shutdownAllInstances(activePostHog)
             if (fetchSpy) {
                 expect(fetchSpy).not.toHaveBeenCalled()
             }
@@ -66,10 +89,11 @@ describe('captureGlobalError (real posthog-js integration)', () => {
         process.env = originalEnv
     })
 
-    it('cold-initializes posthog-js and synchronously emits $exception with digest and hash-stripped $current_url', async () => {
+    it('cold-initializes an isolated named instance and synchronously emits $exception without loading the primary singleton or mutating storage', async () => {
         const token = 'phc_integration_cold_hash'
         const captured: CaptureResult[] = []
-
+        const sessionPropsKey = `ph_${token}_session_registered_properties`
+        window.sessionStorage.setItem(sessionPropsKey, JSON.stringify(['existing_prop']))
         window.history.replaceState({}, '', 'http://localhost/dashboard?tab=overview#secret-token')
 
         const [{ posthog }, { captureGlobalError }] = await Promise.all([
@@ -85,9 +109,6 @@ describe('captureGlobalError (real posthog-js integration)', () => {
         captureGlobalError(error, {
             projectToken: token,
             clientOptions: {
-                disable_external_dependency_loading: true,
-                advanced_disable_feature_flags: true,
-                advanced_disable_flags: true,
                 before_send: (event) => {
                     if (event) {
                         captured.push(event)
@@ -97,7 +118,10 @@ describe('captureGlobalError (real posthog-js integration)', () => {
             },
         })
 
-        expect(posthog.__loaded).toBe(true)
+        expect(posthog.__loaded).toBe(false)
+        expect(document.cookie).toBe('')
+        expect(window.localStorage.length).toBe(0)
+        expect(window.sessionStorage.getItem(sessionPropsKey)).toBe(JSON.stringify(['existing_prop']))
         expect(captured).toHaveLength(1)
 
         const event = captured[0]
@@ -107,6 +131,189 @@ describe('captureGlobalError (real posthog-js integration)', () => {
         expect(event.properties?.nextjs_error_digest).toBe('NEXT_DIGEST_42')
         expect(event.properties?.$current_url).toBe('http://localhost/dashboard?tab=overview')
         expect(String(event.properties?.$current_url)).not.toContain('#secret-token')
+    })
+
+    it('allows ClientPostHogProvider to initialize the primary singleton normally after a cold-path error and reset()', async () => {
+        const coldToken = 'phc_integration_fallback_tenant'
+        const appToken = 'phc_integration_app_tenant'
+        const coldCaptured: CaptureResult[] = []
+        const primaryCaptured: CaptureResult[] = []
+
+        const [{ posthog }, { captureGlobalError }, { ClientPostHogProvider }] = await Promise.all([
+            import('posthog-js'),
+            import('../src/client/captureGlobalError'),
+            import('../src/client/ClientPostHogProvider'),
+        ])
+        activePostHog = posthog
+
+        captureGlobalError(new Error('Cold root layout crash'), {
+            projectToken: coldToken,
+            clientOptions: {
+                before_send: (event) => {
+                    if (event) {
+                        coldCaptured.push(event)
+                    }
+                    return null
+                },
+            },
+        })
+
+        expect(posthog.__loaded).toBe(false)
+        expect(coldCaptured).toHaveLength(1)
+        expect(document.cookie).toBe('')
+        expect(window.localStorage.length).toBe(0)
+
+        // Simulate reset() re-rendering the root layout with <ClientPostHogProvider>
+        render(
+            React.createElement(
+                ClientPostHogProvider,
+                {
+                    projectToken: appToken,
+                    options: {
+                        api_host: '/ingest',
+                        opt_out_capturing_by_default: true,
+                        opt_out_capturing_persistence_type: 'cookie',
+                        opt_out_persistence_by_default: true,
+                        disable_external_dependency_loading: true,
+                        advanced_disable_feature_flags: true,
+                        advanced_disable_flags: true,
+                        before_send: (event) => {
+                            if (event) {
+                                primaryCaptured.push(event)
+                            }
+                            return null
+                        },
+                    },
+                },
+                React.createElement('div', null, 'Recovered app')
+            )
+        )
+
+        expect(posthog.__loaded).toBe(true)
+        expect(posthog.config.token).toBe(appToken)
+        expect(posthog.config.api_host).toBe('/ingest')
+        expect(posthog.config.opt_out_capturing_by_default).toBe(true)
+        expect(posthog.has_opted_out_capturing()).toBe(true)
+
+        // Subsequent captureGlobalError takes the warm primary path and respects its consent config
+        captureGlobalError(new Error('Post-reset crash while opted out'))
+        expect(coldCaptured).toHaveLength(1)
+        expect(primaryCaptured).toHaveLength(0)
+        expect(document.cookie).not.toContain(`ph_${appToken}_posthog=`)
+        expect(window.localStorage.length).toBe(0)
+
+        // Once the user opts in, warm captureGlobalError sends to the app's primary singleton
+        posthog.opt_in_capturing()
+        captureGlobalError(new Error('Post-reset crash after opt-in'))
+        expect(coldCaptured).toHaveLength(1)
+        expect(primaryCaptured.filter((e) => e.event === '$exception')).toHaveLength(1)
+    })
+
+    it('preserves returning-user storage and isolates history/loaded/tracing when sharing PostHogProvider clientOptions for the same project', async () => {
+        const token = 'phc_integration_shared_opts'
+        const storageKey = `ph_${token}_posthog`
+        const sessionPropsKey = `ph_${token}_session_registered_properties`
+        const existingIdentity = JSON.stringify({ distinct_id: 'user-existing-123', $device_id: 'device-123' })
+        const existingSessionProps = JSON.stringify(['session_prop'])
+        document.cookie = `${storageKey}=${encodeURIComponent(existingIdentity)}; path=/`
+        window.localStorage.setItem(storageKey, existingIdentity)
+        window.sessionStorage.setItem(sessionPropsKey, existingSessionProps)
+
+        const coldCaptured: CaptureResult[] = []
+        const primaryCaptured: CaptureResult[] = []
+        const loadedSpy = vi.fn()
+        const createElementSpy = vi.spyOn(document, 'createElement')
+        const originalPushState = window.history.pushState
+        const originalReplaceState = window.history.replaceState
+
+        try {
+            const [{ posthog }, { captureGlobalError }, { ClientPostHogProvider }] = await Promise.all([
+                import('posthog-js'),
+                import('../src/client/captureGlobalError'),
+                import('../src/client/ClientPostHogProvider'),
+            ])
+            activePostHog = posthog
+
+            const sharedClientOptions = {
+                api_host: '/ingest',
+                persistence: 'localStorage+cookie' as const,
+                persistence_name: `${token}_posthog`,
+                capture_pageview: 'history_change' as const,
+                autocapture: true,
+                tracing_headers: ['localhost'],
+                loaded: loadedSpy,
+                disable_session_recording: false,
+                disable_surveys: false,
+                before_send: (event: CaptureResult | null) => {
+                    if (event) {
+                        coldCaptured.push(event)
+                    }
+                    return null
+                },
+            }
+
+            captureGlobalError(new Error('Cold crash with shared clientOptions'), {
+                projectToken: token,
+                clientOptions: sharedClientOptions,
+            })
+
+            expect(posthog.__loaded).toBe(false)
+            expect(coldCaptured).toHaveLength(1)
+            expect(loadedSpy).not.toHaveBeenCalled()
+            expect(
+                (window.history.pushState as unknown as { __posthog_wrapped__?: boolean }).__posthog_wrapped__
+            ).toBeUndefined()
+            expect(
+                createElementSpy.mock.calls.filter(([tagName]) => String(tagName).toLowerCase() === 'script')
+            ).toHaveLength(0)
+            expect(window.localStorage.getItem(storageKey)).toBe(existingIdentity)
+            expect(window.sessionStorage.getItem(sessionPropsKey)).toBe(existingSessionProps)
+            expect(document.cookie).toContain(`${storageKey}=${encodeURIComponent(existingIdentity)}`)
+
+            // After reset(), <ClientPostHogProvider> mounts with the same project token and shared options
+            render(
+                React.createElement(
+                    ClientPostHogProvider,
+                    {
+                        projectToken: token,
+                        options: {
+                            ...sharedClientOptions,
+                            disable_external_dependency_loading: true,
+                            advanced_disable_feature_flags: true,
+                            advanced_disable_flags: true,
+                            before_send: (event: CaptureResult | null) => {
+                                if (event) {
+                                    primaryCaptured.push(event)
+                                }
+                                return null
+                            },
+                        },
+                    },
+                    React.createElement('div', null, 'Recovered same-project app')
+                )
+            )
+
+            expect(posthog.__loaded).toBe(true)
+            expect(posthog.config.token).toBe(token)
+            expect(posthog.config.api_host).toBe('/ingest')
+            expect(posthog.get_distinct_id()).toBe('user-existing-123')
+            expect(loadedSpy).toHaveBeenCalledTimes(1)
+            expect(loadedSpy).toHaveBeenCalledWith(posthog)
+            expect((window.history.pushState as unknown as { __posthog_wrapped__?: boolean }).__posthog_wrapped__).toBe(
+                true
+            )
+
+            // Flush posthog-js's 1ms initial-pageview timer before test teardown so it cannot leak into later tests
+            await new Promise((resolve) => setTimeout(resolve, 10))
+
+            captureGlobalError(new Error('Warm crash after same-project recovery'))
+            expect(coldCaptured).toHaveLength(1)
+            expect(primaryCaptured.filter((e) => e.event === '$exception')).toHaveLength(1)
+        } finally {
+            createElementSpy.mockRestore()
+            window.history.pushState = originalPushState
+            window.history.replaceState = originalReplaceState
+        }
     })
 
     it('emits 0 events and writes no identity cookie when opt_out_capturing_by_default is true', async () => {
@@ -123,9 +330,6 @@ describe('captureGlobalError (real posthog-js integration)', () => {
             projectToken: token,
             clientOptions: {
                 opt_out_capturing_by_default: true,
-                disable_external_dependency_loading: true,
-                advanced_disable_feature_flags: true,
-                advanced_disable_flags: true,
                 before_send: (event) => {
                     if (event) {
                         captured.push(event)
@@ -135,7 +339,7 @@ describe('captureGlobalError (real posthog-js integration)', () => {
             },
         })
 
-        expect(posthog.__loaded).toBe(true)
+        expect(posthog.__loaded).toBe(false)
         expect(captured).toHaveLength(0)
         expect(document.cookie).not.toContain(`ph_${token}_posthog=`)
         expect(window.localStorage.length).toBe(0)
@@ -156,9 +360,6 @@ describe('captureGlobalError (real posthog-js integration)', () => {
         captureGlobalError(new Error('Previously opted-out crash'), {
             projectToken: token,
             clientOptions: {
-                disable_external_dependency_loading: true,
-                advanced_disable_feature_flags: true,
-                advanced_disable_flags: true,
                 before_send: (event) => {
                     if (event) {
                         captured.push(event)
@@ -168,9 +369,64 @@ describe('captureGlobalError (real posthog-js integration)', () => {
             },
         })
 
-        expect(posthog.__loaded).toBe(true)
+        expect(posthog.__loaded).toBe(false)
         expect(captured).toHaveLength(0)
         expect(document.cookie).not.toContain(`ph_${token}_posthog=`)
         expect(window.localStorage.length).toBe(0)
+    })
+
+    it('handles repeated cold-path calls with the same token and with a different explicit projectToken cleanly', async () => {
+        const tokenA = 'phc_integration_repeat_a'
+        const tokenB = 'phc_integration_repeat_b'
+        const capturedA: CaptureResult[] = []
+        const capturedB: CaptureResult[] = []
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+        try {
+            const [{ posthog }, { captureGlobalError }] = await Promise.all([
+                import('posthog-js'),
+                import('../src/client/captureGlobalError'),
+            ])
+            activePostHog = posthog
+
+            captureGlobalError(new Error('First tenant A error'), {
+                projectToken: tokenA,
+                clientOptions: {
+                    before_send: (event) => {
+                        if (event) {
+                            capturedA.push(event)
+                        }
+                        return null
+                    },
+                },
+            })
+
+            captureGlobalError(new Error('Second tenant A error'), {
+                projectToken: tokenA,
+            })
+
+            captureGlobalError(new Error('Tenant B error'), {
+                projectToken: tokenB,
+                clientOptions: {
+                    before_send: (event) => {
+                        if (event) {
+                            capturedB.push(event)
+                        }
+                        return null
+                    },
+                },
+            })
+
+            expect(posthog.__loaded).toBe(false)
+            expect(capturedA).toHaveLength(2)
+            expect(capturedB).toHaveLength(1)
+            expect(capturedA.every((e) => e.event === '$exception')).toBe(true)
+            expect(capturedB[0].event).toBe('$exception')
+            expect(warnSpy).not.toHaveBeenCalled()
+            expect(document.cookie).toBe('')
+            expect(window.localStorage.length).toBe(0)
+        } finally {
+            warnSpy.mockRestore()
+        }
     })
 })
