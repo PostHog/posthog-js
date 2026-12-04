@@ -96,11 +96,11 @@ function snapshot<T>(value: T, seen = new Map<object, unknown>()): T {
   return copy as T
 }
 
-function snapshotArgs(method: QueuedMethod, args: unknown[]): unknown[] {
-  const snapshotted = args.map((arg) => snapshot(arg))
-  if (method !== 'capture') return snapshotted
-  // Keeps the time of the call; $current_url is left to the SDK so its URL masking still applies.
-  const [event, properties, options] = snapshotted
+// Keeps the time of a capture call, even if its other arguments can't be copied. $current_url is left to the SDK so
+// its URL masking still applies.
+function stampCapture(method: QueuedMethod, args: unknown[]): unknown[] {
+  if (method !== 'capture') return args
+  const [event, properties, options] = args
   const captureOptions = (options ?? {}) as { timestamp?: Date }
   const timestamp = captureOptions.timestamp instanceof Date ? new Date(captureOptions.timestamp) : new Date()
   return [event, properties, { ...captureOptions, timestamp }]
@@ -125,9 +125,9 @@ export function createPostHogQueue() {
     } else if (closed) {
       return
     } else if (calls.length < MAX_QUEUED_CALLS || UNCAPPED_METHODS.includes(method)) {
-      let queuedArgs = args
+      let queuedArgs = stampCapture(method, args)
       try {
-        queuedArgs = snapshotArgs(method, args)
+        queuedArgs = queuedArgs.map((arg) => snapshot(arg))
       } catch (error) {
         // Keep the call with its original arguments so order, and identity changes in particular, are preserved.
         console.warn(`[PostHog] Could not copy the arguments of a queued ${method} call`, error)
