@@ -21,6 +21,7 @@ import {
     FACEBOOK_BROWSER_ID,
     FACEBOOK_CLICK_ID,
     FLAG_CALL_REPORTED,
+    GROUPS,
     PEOPLE_DISTINCT_ID_KEY,
     PERSISTENCE_FACEBOOK_BROWSER_ID,
     PERSISTENCE_FACEBOOK_CLICK_ID,
@@ -28,8 +29,10 @@ import {
     SDK_DEBUG_EXTENSIONS_INIT_METHOD,
     SDK_DEBUG_EXTENSIONS_INIT_TIME_MS,
     SESSION_RECORDING_REMOTE_CONFIG,
+    STORED_GROUP_PROPERTIES_KEY,
     STORED_PERSON_PROPERTIES_KEY,
     SURVEYS_REQUEST_TIMEOUT_MS,
+    USER_ID,
     USER_STATE,
     COOKIELESS_ALWAYS,
 } from './constants'
@@ -57,7 +60,7 @@ import { RetryQueue } from './retry-queue'
 import { ScrollManager } from './scroll-manager'
 import { SessionPropsManager } from './session-props'
 import { SessionIdManager } from './sessionid'
-import { localStore, sessionStore } from './storage'
+import { COOKIE_IDENTITY_BOUND_LOCAL_PROPERTIES, localStore, sessionStore } from './storage'
 import {
     CaptureLogOptions,
     CaptureOptions,
@@ -193,6 +196,15 @@ const RESET_CONSENT_WARN =
     'reset() cleared the stored consent, and capturing is now off because of `opt_out_capturing_by_default`. ' +
     'Call opt_in_capturing() again, and prefer calling reset() before opting in rather than after.'
 const SURVEYS_NOT_AVAILABLE = 'Surveys module not available'
+// Persisted state, besides COOKIE_IDENTITY_BOUND_LOCAL_PROPERTIES, that belongs to the owner of an invalid
+// stored distinct_id and must not follow the replacement ID.
+const INVALID_DISTINCT_ID_IDENTITY_BOUND_PROPERTIES = [
+    USER_ID,
+    GROUPS,
+    STORED_GROUP_PROPERTIES_KEY,
+    ENABLE_PERSON_PROCESSING,
+    ALIAS_ID_KEY,
+]
 const SANITIZE_DEPRECATED = 'sanitize_properties is deprecated. Use before_send instead'
 const DENYLIST_INVALID = 'Invalid value for property_denylist config: '
 
@@ -1037,6 +1049,17 @@ export class PostHog implements PostHogInterface {
                     this._clearSessionRegisteredProps()
                 }
             })
+        }
+
+        if (!isUndefined(this.get_distinct_id()) && !this._hasValidDistinctId()) {
+            // A sibling subdomain may already have published a valid identity whose state must be kept.
+            this.persistence.syncCookieProperties()
+            if (!this._hasValidDistinctId()) {
+                // The replacement ID is a new identity, so drop state bound to whoever owned the invalid one.
+                // Runs before feature flags load so they never cache the previous owner's flags.
+                this.persistence.unregister(COOKIE_IDENTITY_BOUND_LOCAL_PROPERTIES)
+                this.persistence.unregister(INVALID_DISTINCT_ID_IDENTITY_BOUND_PROPERTIES)
+            }
         }
 
         this._enrollFeatureFlags()

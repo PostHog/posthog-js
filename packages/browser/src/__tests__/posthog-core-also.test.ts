@@ -2080,6 +2080,81 @@ describe('posthog core', () => {
                 }
             })
 
+            it.each([undefined, { distinctID: 'bootstrap-anon' }] as const)(
+                'drops state bound to the previous identity when replacing an invalid distinct_id (bootstrap %j)',
+                async (bootstrap) => {
+                    const token = uuidv7()
+                    window.localStorage.setItem(
+                        `ph_${token}_posthog`,
+                        JSON.stringify({
+                            distinct_id: null,
+                            $device_id: 'existing-device',
+                            $user_id: 'old-user',
+                            $user_state: 'identified',
+                            $groups: { company: 'acme' },
+                            $stored_group_properties: { company: { name: 'Acme' } },
+                            $stored_person_properties: { email: 'old@example.com' },
+                            $epp: true,
+                            __alias: 'old-alias',
+                            $enabled_feature_flags: { beta: true },
+                            $active_feature_flags: ['beta'],
+                            $feature_flag_payloads: { beta: 'old-user-payload' },
+                            plan: 'pro',
+                        })
+                    )
+                    const beforeSend = vi.fn().mockReturnValue(null)
+                    const posthog = await createPosthogInstance(token, {
+                        persistence: 'localStorage',
+                        person_profiles: 'identified_only',
+                        before_send: beforeSend,
+                        bootstrap,
+                    })
+                    try {
+                        posthog.capture('test-event')
+
+                        const properties = beforeSend.mock.calls.find(([event]) => event.event === 'test-event')![0]
+                            .properties
+                        expect(properties).not.toHaveProperty('$user_id')
+                        expect(properties).not.toHaveProperty('$groups')
+                        expect(properties).not.toHaveProperty('$active_feature_flags')
+                        expect(properties).not.toHaveProperty('$feature/beta')
+                        expect(properties.$process_person_profile).toBe(false)
+                        // An anonymous bootstrap ID doubles as the device ID, as on a fresh install.
+                        expect(properties.$device_id).toEqual(bootstrap?.distinctID ?? 'existing-device')
+                        // Unlike reset(), the repair keeps super properties registered by app code.
+                        expect(properties.plan).toEqual('pro')
+                        expect(posthog.getFeatureFlag('beta')).toBeUndefined()
+                        expect(posthog.persistence!.props).not.toHaveProperty('$stored_person_properties')
+                        expect(posthog.persistence!.props).not.toHaveProperty('$stored_group_properties')
+                        expect(posthog.persistence!.props).not.toHaveProperty('__alias')
+                    } finally {
+                        posthog.persistence!.clear()
+                        await posthog.shutdown()
+                    }
+                }
+            )
+
+            it('keeps identity-bound state when the persisted distinct_id is valid', async () => {
+                const token = uuidv7()
+                window.localStorage.setItem(
+                    `ph_${token}_posthog`,
+                    JSON.stringify({
+                        distinct_id: 'old-user',
+                        $user_id: 'old-user',
+                        $user_state: 'identified',
+                        $groups: { company: 'acme' },
+                    })
+                )
+                const posthog = await createPosthogInstance(token, { persistence: 'localStorage' })
+                try {
+                    expect(posthog.get_property('$user_id')).toEqual('old-user')
+                    expect(posthog.getGroups()).toEqual({ company: 'acme' })
+                } finally {
+                    posthog.persistence!.clear()
+                    await posthog.shutdown()
+                }
+            })
+
             it('uses config.get_device_id for uuid generation if passed', () => {
                 const posthog = uninitialisedPostHog.init(
                     uuidv7(),
