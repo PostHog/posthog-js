@@ -1936,6 +1936,25 @@ describe('posthog core', () => {
                 }
             })
 
+            it('keeps a valid persisted $device_id when an identified bootstrap replaces an invalid distinct_id', async () => {
+                const token = uuidv7()
+                window.localStorage.setItem(
+                    `ph_${token}_posthog`,
+                    JSON.stringify({ distinct_id: null, $device_id: 'stored-device' })
+                )
+                const posthog = await createPosthogInstance(token, {
+                    persistence: 'localStorage',
+                    bootstrap: { distinctID: 'bootstrap-user', isIdentifiedID: true },
+                })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual('bootstrap-user')
+                    expect(posthog.get_property('$device_id')).toEqual('stored-device')
+                } finally {
+                    posthog.persistence!.clear()
+                    await posthog.shutdown()
+                }
+            })
+
             it('keeps a valid shared-cookie distinct_id written while the replacement ID is generated', async () => {
                 const token = uuidv7()
                 const storageKey = `ph_${token}_posthog`

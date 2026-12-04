@@ -1080,7 +1080,8 @@ export class PostHog implements PostHogInterface {
 
         if (config.bootstrap?.distinctID) {
             const bootstrapDistinctId = config.bootstrap.distinctID
-            const existingDistinctId = this._hasValidDistinctId() ? this.get_distinct_id() : undefined
+            const hasInvalidStoredDistinctId = !isUndefined(this.get_distinct_id()) && !this._hasValidDistinctId()
+            const existingDistinctId = hasInvalidStoredDistinctId ? undefined : this.get_distinct_id()
             const existingUserState = this.persistence.get_property(USER_STATE)
 
             if (
@@ -1115,7 +1116,8 @@ export class PostHog implements PostHogInterface {
                 )
             } else {
                 const uuid = this.config.get_device_id(uuidv7())
-                const deviceID = config.bootstrap.isIdentifiedID ? uuid : bootstrapDistinctId
+                const storedDeviceId = hasInvalidStoredDistinctId ? this._getValidStoredDeviceId() : undefined
+                const deviceID = config.bootstrap.isIdentifiedID ? (storedDeviceId ?? uuid) : bootstrapDistinctId
                 this.persistence.set_property(
                     USER_STATE,
                     config.bootstrap.isIdentifiedID ? USER_STATE_IDENTIFIED : USER_STATE_ANONYMOUS
@@ -1147,11 +1149,9 @@ export class PostHog implements PostHogInterface {
             // get_device_id is user code, and a sibling subdomain may publish a valid identity meanwhile.
             this.persistence.syncCookieProperties()
             if (!this._hasValidDistinctId()) {
-                const storedDeviceId: unknown = this.get_property('$device_id')
-                const hasValidDeviceId = isString(storedDeviceId) && !isEmptyString(storedDeviceId)
                 this.register({
                     distinct_id: uuid,
-                    $device_id: hasValidDeviceId ? storedDeviceId : uuid,
+                    $device_id: this._getValidStoredDeviceId() ?? uuid,
                     [USER_STATE]: USER_STATE_ANONYMOUS,
                 })
             }
@@ -3436,6 +3436,11 @@ export class PostHog implements PostHogInterface {
     private _hasValidDistinctId(): boolean {
         const distinctId: unknown = this.get_distinct_id()
         return (isString(distinctId) && !isEmptyString(distinctId)) || (isNumber(distinctId) && isFinite(distinctId))
+    }
+
+    private _getValidStoredDeviceId(): string | undefined {
+        const deviceId: unknown = this.get_property('$device_id')
+        return isString(deviceId) && !isEmptyString(deviceId) ? deviceId : undefined
     }
 
     private _validateIdentifyId(id: string | undefined): id is string {
