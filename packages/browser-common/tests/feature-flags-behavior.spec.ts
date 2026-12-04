@@ -3745,7 +3745,20 @@ describe('getRemoteConfigPayload', () => {
         featureFlags.getRemoteConfigPayload('test-flag', callback)
         await vi.runAllTimersAsync()
 
-        expect(callback).toHaveBeenCalledWith('{"a":1}')
+        expect(callback).toHaveBeenCalledWith({ a: 1 })
+    })
+
+    it('decodes a JSON-encoded remote config payload from a legacy response', async () => {
+        client.sendRequest = vi.fn().mockImplementation(async () => ({
+            statusCode: 200,
+            json: { featureFlagPayloads: { 'test-flag': '[1,"two"]' } },
+        }))
+        const callback = vi.fn()
+
+        featureFlags.getRemoteConfigPayload('test-flag', callback)
+        await vi.runAllTimersAsync()
+
+        expect(callback).toHaveBeenCalledWith([1, 'two'])
     })
 
     it.each(['constructor', '__proto__', 'toString'])(
