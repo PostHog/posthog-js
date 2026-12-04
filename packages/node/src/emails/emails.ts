@@ -272,10 +272,12 @@ export class EmailSender implements Emails {
           await this.request(appHost + SEND_PATH, 'POST', headers, body),
           prepared.scheduledAtMs,
           firstSentAtMs,
-          prepared.callerChoseKey,
-          (warning) => this.hooks.logger.warn(`PostHog email warning ${warning.code}: ${warning.message}`)
+          prepared.callerChoseKey
         )
       )
+      for (const warning of result.warnings) {
+        this.hooks.logger.warn(`PostHog email warning ${warning.code}: ${warning.message}`)
+      }
       return { data: result, error: null }
     } catch (error) {
       return { data: null, error: asEmailError(error, 'Sending the email failed unexpectedly.') }
@@ -1105,8 +1107,7 @@ function parseSendReply(
   { status, text: body, retryAfterMs }: Reply,
   scheduledAtMs: number | undefined,
   firstSentAtMs: number,
-  callerChoseKey: boolean,
-  logWarning: (warning: EmailWarning) => void
+  callerChoseKey: boolean
 ): SendEmailResult {
   const fields = replyFields(parseJson(body))
   if (status >= 200 && status < 300) {
@@ -1119,7 +1120,6 @@ function parseSendReply(
       })
     }
     const warnings = warningsOf(fields)
-    warnings.forEach(logWarning)
     const result = { id, replayed: fields.replayed === true, warnings }
     return scheduledAtMs === undefined
       ? result
@@ -1132,8 +1132,6 @@ function parseSendReply(
 }
 
 const CLOCK_SKEW_MS = 60_000
-const READ_AGAIN_AFTER_404 =
-  "A 404 right after the send means PostHog hasn't recorded the email's first status yet, so read it again a few seconds later."
 
 function confirmedSchedule(
   fields: Record<string, unknown>,
@@ -1156,8 +1154,8 @@ function confirmedSchedule(
     messageId,
     field: 'scheduledAt',
     fix: callerChoseKey
-      ? `Read the email's status with emails.get('${messageId}') before you send it again. ${READ_AGAIN_AFTER_404} To send it again, use the same idempotencyKey and the same request within 24 hours of the first request with that key, so PostHog queues no second email. After those 24 hours, read its status instead.`
-      : `Read the email's status with emails.get('${messageId}'). ${READ_AGAIN_AFTER_404} Don't send the email again: the client chose this send's idempotencyKey, so any new send queues a second email.`,
+      ? 'Read what happened to the email with emails.get(error.messageId). Sending it again with the same idempotencyKey queues no second email, and it cannot schedule this one again.'
+      : "Read what happened to the email with emails.get(error.messageId). Don't send it again: the client chose this send's idempotencyKey, so a new send with any key queues a second email.",
   })
 }
 

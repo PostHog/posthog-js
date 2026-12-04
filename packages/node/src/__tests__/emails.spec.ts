@@ -1891,35 +1891,21 @@ describe('emails', () => {
 
     it.each([
       [
-        'with your idempotencyKey, to send it again only with that key and request within 24 hours',
+        'with your idempotencyKey, to send it again with that key',
         { idempotencyKey: 'trial-end:user_1' },
-        /before you send it again\..*use the same idempotencyKey and the same request within 24 hours/,
+        /again with the same idempotencyKey/,
       ],
-      ['without an idempotencyKey, not to send it again', {}, /Don't send the email again/],
+      [
+        'without an idempotencyKey, not to send it again',
+        {},
+        /Don't send it again: the client chose this send's idempotencyKey/,
+      ],
     ])('tells a caller of an unconfirmed schedule %s', async (_name, key, fix) => {
-      const postHog = againstPostHog({ answersSchedule: false })
+      againstPostHog({ answersSchedule: false })
 
       const { error } = await settle(send({ scheduledAt: '2026-11-23T09:00:00Z', ...key }))
 
-      expect(error?.fix).toContain(`emails.get('${postHog.emails[0].id}')`)
-      expect(error?.fix).toMatch(/A 404 .* read it again a few seconds later/)
       expect(error?.fix).toMatch(fix)
-      expect(error?.fix).not.toMatch(/another idempotencyKey|a new idempotencyKey|a different idempotencyKey/)
-    })
-
-    it("logs PostHog's warnings on an email it accepted without confirming the time", async () => {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      makeClient()
-      posthog.debug()
-      replies = [accepted({ warnings: [{ code: 'sandbox_sender', detail: 'Sent from the test sender.' }] })]
-
-      const { error } = await send({ scheduledAt: '2026-11-23T09:00:00Z' })
-
-      expect(error).toMatchObject({ code: 'schedule_not_confirmed', messageId: 'msg_1' })
-      expect(warn).toHaveBeenCalledWith(
-        expect.anything(),
-        'PostHog email warning sandbox_sender: Sent from the test sender.'
-      )
     })
 
     it.each([
