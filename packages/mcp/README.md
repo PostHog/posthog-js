@@ -179,10 +179,12 @@ is a failure with `$mcp_error_type: "input_required"`.
 
 In a custom dispatcher, `prepareToolResult()` returns `inputRequests` when the result is a round.
 Capture it with `captureInputRequired()`. Pass `inputResponses` to both methods as you received it; the
-SDK keeps only the choices:
+SDK keeps only the choices. With MCP SDK 2.x, a `setRequestHandler('tools/call', (request, ctx) => ...)`
+handler finds them on `ctx.mcpReq.inputResponses`, not on `request.params`:
 
 ```ts
-const { name, arguments: rawArgs, inputResponses } = request.params
+const { name, arguments: rawArgs } = request.params
+const inputResponses = ctx.mcpReq?.inputResponses ?? request.params.inputResponses
 const preparedCall = posthog.prepareToolCall(name, rawArgs, { originalTool })
 let toolResult
 let thrown

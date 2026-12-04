@@ -92,7 +92,7 @@ const UNICODE_SPACE_PATTERN = /[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000]/g
 // long run of local-part chars with no valid `.tld`, `replace` rescans from
 // every start position. `$mcp_intent` is attacker-influenceable free text seen
 // before truncation, so an open-ended pattern is a reachable event-loop stall.
-const EMAIL_PATTERN = /[A-Za-z0-9._%+-]{1,64}(?:@|%40)[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}/g
+const EMAIL_PATTERN = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}/g
 const IPV4_PATTERN = /\b(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\b/g
 // Four forms: full 8-group, `::`-terminated (`2001:db8::`), a middle `::`
 // (`2001:db8::8a2e:1`), and a leading `::` (`::1`). The compressed branches use a

@@ -9,9 +9,11 @@ const MIN_CHARACTER_CLASSES = 3
 const STRUCTURE = /[()[\]{}<>'"`,;]/
 /** Around a word in prose. Not `"`, which also wraps every value of JSON text, such as a file name. */
 const OPENING = "(`'"
-const CLOSING = ")`',;"
+const CLOSING = ")`',;.:!?"
 /** An id or a hash: a UUID, a commit, or a `traceparent`. */
 const HEX_ID = /^[0-9a-f-]+$/i
+/** A date and time, such as a JS `Date` as text: its digits can look random. */
+const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/
 const PATH_WORD = /^[a-z][a-z.]*$/
 
 /**
@@ -41,7 +43,13 @@ function redactWord(word: string): string {
 }
 
 function isRandom(word: string): boolean {
-  if (word.length < MIN_LENGTH || STRUCTURE.test(word) || HEX_ID.test(word) || isPathOrUrl(word)) {
+  if (
+    word.length < MIN_LENGTH ||
+    STRUCTURE.test(word) ||
+    HEX_ID.test(word) ||
+    ISO_DATE_TIME.test(word) ||
+    isPathOrUrl(word)
+  ) {
     return false
   }
   const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z0-9]/].filter((characters) => characters.test(word)).length

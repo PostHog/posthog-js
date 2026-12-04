@@ -796,7 +796,10 @@ export interface ToolCallCaptureData extends McpCaptureCommon {
   llmModel?: string
   /** How the model id was obtained -> `$mcp_llm_model_source`. */
   llmModelSource?: MCPAnalyticsModelSource
-  /** Captured call arguments → `$mcp_parameters` (sanitized + truncated). */
+  /**
+   * Captured call arguments → `$mcp_parameters` (sanitized + truncated).
+   * Not the whole `params` of a retry, which holds what the user typed.
+   */
   parameters?: unknown
   /** Captured tool result → `$mcp_response` (sanitized + truncated). */
   response?: unknown
@@ -1012,10 +1015,7 @@ export interface MissingCapabilityCaptureData extends McpCaptureCommon {
   llmModel?: string
   /** How the model id was obtained -> `$mcp_llm_model_source`. */
   llmModelSource?: MCPAnalyticsModelSource
-  /**
-   * The call's name and arguments → `$mcp_parameters` (sanitized + truncated).
-   * Not the whole `params` of a retry, which holds what the user typed.
-   */
+  /** The call's name and arguments → `$mcp_parameters` (sanitized + truncated). */
   parameters?: unknown
 }
 

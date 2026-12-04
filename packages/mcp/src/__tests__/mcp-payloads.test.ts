@@ -93,6 +93,10 @@ describe('buildCapturedMcpParameters', () => {
     ['a trace id', '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01', undefined],
     ['a UUID', '019A4F2E-1C3D-7B8A-9E0F-1A2B3C4D5E6F', undefined],
     ['a date', '2026-07-28T10:15:34.123Z', undefined],
+    ['a date with spread digits', '2026-05-17T13:48:39.054Z', undefined],
+    ['a date in prose', 'Created at 2026-05-17T13:48:39.054Z ok', undefined],
+    ['a UUID ending a sentence', 'Order 019A4F2E-1C3D-7B8A-9E0F-1A2B3C4D5E6F. Then go', undefined],
+    ['a random key ending a sentence', 'Use aB3dE5gH7jK9mN1pQ3sT5vW7xY9z. Then go', 'Use [redacted]. Then go'],
     ['a path', '/Users/ada/src/Project2/index.ts', undefined],
     ['an ordinary JSON member', '{"user": "ada"}', undefined],
   ])('masks %s as it should, in arguments and a response', (_name, text, masked = text) => {

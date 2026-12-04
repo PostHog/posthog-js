@@ -1068,7 +1068,16 @@ describe('PostHogMCP', () => {
       ['an email inside a URL', 'Confirm https://example.com/?to=ada@example.com&token=abc', ['ada', 'token=abc']],
       ['a phone number and a card', 'Call +1 415 555 0132 about 4111 1111 1111 1111', ['555', '4111']],
       ['a credential', 'Use https://svc:hunter2@internal.test/', ['hunter2']],
-      ['an encoded email in a link', 'See https://a.test/?to=ada%40example.com&n=1', ['ada%40', 'example.com']],
+      [
+        'a link wrapping an encoded link',
+        `Open https://click.example/r?u=${encodeURIComponent('https://app.example/verify?email=ada@example.com&token=hunter2hunter2')}`,
+        ['hunter2'],
+      ],
+      [
+        'a gateway link with encoded credentials',
+        'Fetch https://gateway.example.com/fetch?url=https%3A%2F%2Fsvc%3Afakepass%40internal.example.com%2Fdoc%3Ftoken%3Dfakesecret',
+        ['fakepass', 'fakesecret'],
+      ],
       ['a password in JSON', 'Send {"password": "hunter2"}?', ['hunter2']],
       ['a random key', 'Use aB3dE5gH7jK9mN1pQ3sT5vW7xY9z?', ['aB3dE5']],
     ])('masks %s in a message', async (_name, message, secrets) => {

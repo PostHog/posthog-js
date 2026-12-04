@@ -41,6 +41,14 @@ describe('sanitizeEvent - entry limits', () => {
   })
 })
 
+describe('sanitizeEvent - dates', () => {
+  it.each(['response', 'parameters'] as const)('keeps a Date in %s, whatever its digits', (field) => {
+    const sanitized = sanitizeEvent(makeEvent({ [field]: { at: new Date('2026-05-17T13:48:39.054Z') } }))
+
+    expect(sanitized[field]).toEqual({ at: '2026-05-17T13:48:39.054Z' })
+  })
+})
+
 describe('sanitizeEvent - response content blocks', () => {
   it('should replace image and audio blocks but keep text blocks', () => {
     const event = makeEvent({
