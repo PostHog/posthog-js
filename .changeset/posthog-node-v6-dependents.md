@@ -1,6 +1,6 @@
 ---
 '@posthog/nuxt': minor
-'@posthog/convex': patch
+'@posthog/convex': minor
 '@posthog/openfeature-node-provider': minor
 ---
 
