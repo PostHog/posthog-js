@@ -93,6 +93,20 @@ function parseProperties(json: string | undefined): Record<string, unknown> | un
   }
 }
 
+/**
+ * posthog-node lets event properties win over its own `$lib` and `$geoip_disable` values, so a
+ * caller-supplied property could relabel the event or undo an explicit GeoIP opt-out.
+ */
+function eventProperties(json: string | undefined, disableGeoip?: boolean): Record<string, unknown> {
+  const properties: Record<string, unknown> = {
+    ...parseProperties(json),
+    $lib: 'posthog-convex',
+    $lib_version: version,
+  }
+  if (disableGeoip !== undefined) properties.$geoip_disable = disableGeoip
+  return properties
+}
+
 export const capture = action({
   args: {
     distinctId: v.string(),
@@ -111,7 +125,7 @@ export const capture = action({
     await client.captureImmediate({
       distinctId: args.distinctId,
       event: args.event,
-      properties: parseProperties(args.properties),
+      properties: eventProperties(args.properties, args.disableGeoip),
       groups: parseProperties(args.groups) as Record<string, string | number> | undefined,
       sendFeatureFlags: args.sendFeatureFlags,
       timestamp: args.timestamp ? new Date(args.timestamp) : undefined,
@@ -211,7 +225,7 @@ export const captureException = action({
     if (args.errorStack) error.stack = args.errorStack
     await client.captureExceptionImmediate(error, {
       distinctId: args.distinctId,
-      properties: parseProperties(args.additionalProperties),
+      properties: eventProperties(args.additionalProperties),
     })
   },
 })
@@ -582,7 +596,12 @@ export const refreshFlagDefinitions = action({
       return { status: 'error' as const, reason: 'unexpected-status' as const }
     }
 
-    let body: { flags?: unknown; group_type_mapping?: unknown; cohorts?: unknown; property_matching_version?: number }
+    let body: {
+      flags?: unknown
+      group_type_mapping?: unknown
+      cohorts?: unknown
+      property_matching_version?: number
+    }
     try {
       body = (await response.json()) as typeof body
     } catch (err) {

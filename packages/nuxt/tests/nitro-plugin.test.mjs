@@ -82,7 +82,11 @@ await handlers.error(error, { path: '/api/test', method: 'POST' })
 assert.deepEqual(calls[2], [
   'captureException',
   error,
-  { distinctId: 'event-id', properties: { $process_person_profile: false, path: '/api/test', method: 'POST' } },
+  {
+    distinctId: 'event-id',
+    properties: { $process_person_profile: false, path: '/api/test', method: 'POST' },
+    options: { process_person_profile: false },
+  },
 ])
 assert.deepEqual(calls[3], ['flush'])
 
@@ -91,7 +95,11 @@ await handlers.error(backgroundError)
 assert.deepEqual(calls[4], [
   'captureException',
   backgroundError,
-  { distinctId: 'event-id', properties: { $process_person_profile: false } },
+  {
+    distinctId: 'event-id',
+    properties: { $process_person_profile: false },
+    options: { process_person_profile: false },
+  },
 ])
 assert.deepEqual(calls[5], ['flush'])
 
@@ -167,18 +175,27 @@ for (const [filename, defineName, makeEvent] of [
   ['nitro-plugin-v2.ts', 'defineNitroPlugin', (path) => ({ path, method: 'POST' })],
   ['nitro-plugin-v3.ts', 'definePlugin', (url) => ({ req: { url, method: 'POST' } })],
 ]) {
-  for (const disableCaptureUrlHashes of [false, true, undefined]) {
+  for (const hashOptions of [
+    { disable_capture_url_hashes: false },
+    { disable_capture_url_hashes: true },
+    {},
+    { disableCaptureUrlHashes: false },
+    { disableCaptureUrlHashes: true },
+    { disableCaptureUrlHashes: true, disable_capture_url_hashes: false },
+    { disableCaptureUrlHashes: false, disable_capture_url_hashes: true },
+  ]) {
+    const disableCaptureUrlHashes = hashOptions.disableCaptureUrlHashes ?? hashOptions.disable_capture_url_hashes
     const adapter = loadAdapter(filename, defineName)
-    const serverConfig = {
-      enableExceptionAutocapture: true,
-      ...(disableCaptureUrlHashes === undefined ? {} : { disable_capture_url_hashes: disableCaptureUrlHashes }),
-    }
+    const serverConfig = { enableExceptionAutocapture: true, ...hashOptions }
     setupPostHogNitroPlugin({
       ...adapter.bindings,
       useRuntimeConfig: () => ({
         public: {
           posthog: { publicKey: 'phc_test', host: 'https://us.i.posthog.com' },
-          posthogClientConfig: { disable_capture_url_hashes: !disableCaptureUrlHashes, defaults: '2026-06-25' },
+          posthogClientConfig: {
+            disable_capture_url_hashes: !disableCaptureUrlHashes,
+            defaults: '2026-06-25',
+          },
         },
         posthogServerConfig: serverConfig,
       }),
@@ -224,18 +241,27 @@ for (const [filename, defineName, makeEvent] of [
                 ...(expected === undefined ? {} : { path: expected }),
                 method: 'POST',
               },
+              options: { process_person_profile: false },
             },
           ],
           ['flush'],
         ],
-        `${filename}, disable_capture_url_hashes=${disableCaptureUrlHashes}, target=${path}`
+        `${filename}, ${JSON.stringify(hashOptions)}, target=${path}`
       )
     }
     const before = calls.length
     await adapter.adapterHandlers.error(backgroundError, {})
     await adapter.adapterHandlers.close()
     assert.deepEqual(calls.slice(before), [
-      ['captureException', backgroundError, { distinctId: 'event-id', properties: { $process_person_profile: false } }],
+      [
+        'captureException',
+        backgroundError,
+        {
+          distinctId: 'event-id',
+          properties: { $process_person_profile: false },
+          options: { process_person_profile: false },
+        },
+      ],
       ['flush'],
       ['shutdown'],
     ])
