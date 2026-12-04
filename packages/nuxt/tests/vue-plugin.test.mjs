@@ -349,7 +349,7 @@ async function testLazyPluginKeepsCallsWhoseArgumentsCannotBeCopied() {
   posthog.identify = (id) => calls.push(`identify ${id}`)
   posthog.capture = (event, _properties, options) => {
     calls.push(event)
-    timestamps.push(options.timestamp)
+    if (event === 'next') timestamps.push(options.timestamp)
   }
   const warn = console.warn
   const warnings = []
@@ -365,6 +365,12 @@ async function testLazyPluginKeepsCallsWhoseArgumentsCannotBeCopied() {
     const before = Date.now()
     provide.posthogQueued().capture('next', throwing)
     const after = Date.now()
+    const throwingOptions = {
+      get timestamp() {
+        throw new Error('options getter failed')
+      },
+    }
+    assert.doesNotThrow(() => provide.posthogQueued().capture('bad options', {}, throwingOptions))
     await new Promise((resolve) => setTimeout(resolve, 20))
     await ready()
     assert.ok(timestamps[0].getTime() >= before && timestamps[0].getTime() <= after)
@@ -372,8 +378,8 @@ async function testLazyPluginKeepsCallsWhoseArgumentsCannotBeCopied() {
     console.warn = warn
   }
 
-  assert.deepEqual(calls, ['identify bob', 'next'])
-  assert.equal(warnings.length, 2)
+  assert.deepEqual(calls, ['identify bob', 'next', 'bad options'])
+  assert.equal(warnings.length, 3)
 }
 
 async function testLazyPluginKeepsFlushingAfterAFailingCall() {

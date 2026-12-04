@@ -125,8 +125,9 @@ export function createPostHogQueue() {
     } else if (closed) {
       return
     } else if (calls.length < MAX_QUEUED_CALLS || UNCAPPED_METHODS.includes(method)) {
-      let queuedArgs = stampCapture(method, args)
+      let queuedArgs = args
       try {
+        queuedArgs = stampCapture(method, args)
         queuedArgs = queuedArgs.map((arg) => snapshot(arg))
       } catch (error) {
         // Keep the call with its original arguments so order, and identity changes in particular, are preserved.
