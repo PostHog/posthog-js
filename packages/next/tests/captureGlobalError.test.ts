@@ -1,6 +1,11 @@
 import { posthog as posthogJs } from 'posthog-js'
 import { captureGlobalError } from '../src/client/captureGlobalError'
 
+interface MockNamedPostHog {
+    __loaded: boolean
+    captureException: ReturnType<typeof vi.fn>
+}
+
 vi.mock('posthog-js', () => {
     const posthog = {
         __loaded: false,
@@ -15,16 +20,45 @@ vi.mock('posthog-js', () => {
     }
 })
 
-const mockPostHogJs = posthogJs as vi.Mocked<typeof posthogJs> & { __loaded: boolean }
+const mockPostHogJs = posthogJs as vi.Mocked<typeof posthogJs> & {
+    __loaded: boolean
+    [key: string]: unknown
+}
+
+const COLD_PATH_INSTANCE_PREFIX = '__posthog_next_global_error_'
 
 describe('captureGlobalError', () => {
     const originalEnv = process.env
+    let namedInstances: Map<string, MockNamedPostHog>
 
     beforeEach(() => {
         vi.clearAllMocks()
+        namedInstances = new Map()
+        for (const key of Object.keys(mockPostHogJs)) {
+            if (key.startsWith(COLD_PATH_INSTANCE_PREFIX)) {
+                delete mockPostHogJs[key]
+            }
+        }
         ;(mockPostHogJs.init as vi.Mock).mockReset()
         ;(mockPostHogJs.captureException as vi.Mock).mockReset()
         mockPostHogJs.__loaded = false
+        ;(mockPostHogJs.init as vi.Mock).mockImplementation((_token: string, _config: unknown, name?: string) => {
+            if (!name || name === 'posthog') {
+                mockPostHogJs.__loaded = true
+                return mockPostHogJs
+            }
+            const existing = namedInstances.get(name)
+            if (existing) {
+                return existing
+            }
+            const namedClient: MockNamedPostHog = {
+                __loaded: true,
+                captureException: vi.fn(),
+            }
+            namedInstances.set(name, namedClient)
+            mockPostHogJs[name] = namedClient
+            return namedClient
+        })
         process.env = { ...originalEnv }
         delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
         delete process.env.NEXT_PUBLIC_POSTHOG_KEY
@@ -35,28 +69,55 @@ describe('captureGlobalError', () => {
         process.env = originalEnv
     })
 
-    it('initializes posthog-js with Next.js defaults and captures the error when not yet loaded', () => {
+    it('initializes an isolated named cold-path instance with conservative defaults without loading the primary singleton', () => {
         process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = 'phc_env_token'
         const error = new Error('Root layout failed')
+        const expectedName = `${COLD_PATH_INSTANCE_PREFIX}phc_env_token`
 
         captureGlobalError(error)
 
+        expect(mockPostHogJs.__loaded).toBe(false)
+        expect(mockPostHogJs.captureException).not.toHaveBeenCalled()
         expect(mockPostHogJs.init).toHaveBeenCalledTimes(1)
-        expect(mockPostHogJs.init).toHaveBeenCalledWith('phc_env_token', {
-            api_host: 'https://us.i.posthog.com',
-            capture_pageview: false,
-            capture_exceptions: true,
-            persistence: 'localStorage+cookie',
-            opt_out_capturing_persistence_type: 'cookie',
-            opt_out_persistence_by_default: true,
-            disable_capture_url_hashes: true,
-            tracing_headers: [window.location.hostname],
-        })
-        expect(mockPostHogJs.captureException).toHaveBeenCalledTimes(1)
-        expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error)
+        expect(mockPostHogJs.init).toHaveBeenCalledWith(
+            'phc_env_token',
+            {
+                api_host: 'https://us.i.posthog.com',
+                autocapture: false,
+                capture_pageview: false,
+                capture_pageleave: false,
+                capture_exceptions: false,
+                capture_performance: false,
+                capture_dead_clicks: false,
+                enable_heatmaps: false,
+                capture_webmcp: false,
+                disable_session_recording: true,
+                disable_surveys: true,
+                disable_conversations: true,
+                disable_product_tours: true,
+                disable_scroll_properties: true,
+                disable_external_dependency_loading: true,
+                advanced_disable_flags: true,
+                advanced_disable_feature_flags: true,
+                opt_in_site_apps: false,
+                tracing_headers: [],
+                trace_propagation_targets: [],
+                persistence: 'memory',
+                persistence_name: expectedName,
+                opt_out_capturing_persistence_type: 'cookie',
+                opt_out_persistence_by_default: true,
+                disable_capture_url_hashes: true,
+            },
+            expectedName
+        )
+
+        const namedClient = namedInstances.get(expectedName)
+        expect(namedClient).toBeDefined()
+        expect(namedClient!.captureException).toHaveBeenCalledTimes(1)
+        expect(namedClient!.captureException).toHaveBeenCalledWith(error)
     })
 
-    it('captures directly without re-initializing when posthog-js is already loaded', () => {
+    it('captures directly on the primary singleton without re-initializing when posthog-js is already loaded', () => {
         mockPostHogJs.__loaded = true
         const error = new Error('Already loaded error')
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
@@ -73,11 +134,9 @@ describe('captureGlobalError', () => {
         }
     })
 
-    it('does not re-initialize on subsequent calls after init marks posthog-js loaded', () => {
+    it('reuses the named cold-path instance on subsequent calls with the same token without re-initializing', () => {
         process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = 'phc_env_token'
-        ;(mockPostHogJs.init as vi.Mock).mockImplementation(() => {
-            mockPostHogJs.__loaded = true
-        })
+        const expectedName = `${COLD_PATH_INSTANCE_PREFIX}phc_env_token`
 
         const firstError = new Error('First failure')
         const secondError = new Error('Second failure')
@@ -85,10 +144,45 @@ describe('captureGlobalError', () => {
         captureGlobalError(firstError)
         captureGlobalError(secondError)
 
+        expect(mockPostHogJs.__loaded).toBe(false)
         expect(mockPostHogJs.init).toHaveBeenCalledTimes(1)
-        expect(mockPostHogJs.captureException).toHaveBeenCalledTimes(2)
-        expect(mockPostHogJs.captureException).toHaveBeenNthCalledWith(1, firstError)
-        expect(mockPostHogJs.captureException).toHaveBeenNthCalledWith(2, secondError)
+        expect(mockPostHogJs.captureException).not.toHaveBeenCalled()
+
+        const namedClient = namedInstances.get(expectedName)
+        expect(namedClient).toBeDefined()
+        expect(namedClient!.captureException).toHaveBeenCalledTimes(2)
+        expect(namedClient!.captureException).toHaveBeenNthCalledWith(1, firstError)
+        expect(namedClient!.captureException).toHaveBeenNthCalledWith(2, secondError)
+    })
+
+    it('creates separate named cold-path instances when called with different explicit projectTokens', () => {
+        const firstError = new Error('Tenant A failure')
+        const secondError = new Error('Tenant B failure')
+
+        captureGlobalError(firstError, { projectToken: 'phc_tenant_a' })
+        captureGlobalError(secondError, { projectToken: 'phc_tenant_b' })
+
+        expect(mockPostHogJs.__loaded).toBe(false)
+        expect(mockPostHogJs.init).toHaveBeenCalledTimes(2)
+        expect(mockPostHogJs.init).toHaveBeenNthCalledWith(
+            1,
+            'phc_tenant_a',
+            expect.objectContaining({ persistence_name: `${COLD_PATH_INSTANCE_PREFIX}phc_tenant_a` }),
+            `${COLD_PATH_INSTANCE_PREFIX}phc_tenant_a`
+        )
+        expect(mockPostHogJs.init).toHaveBeenNthCalledWith(
+            2,
+            'phc_tenant_b',
+            expect.objectContaining({ persistence_name: `${COLD_PATH_INSTANCE_PREFIX}phc_tenant_b` }),
+            `${COLD_PATH_INSTANCE_PREFIX}phc_tenant_b`
+        )
+
+        const clientA = namedInstances.get(`${COLD_PATH_INSTANCE_PREFIX}phc_tenant_a`)
+        const clientB = namedInstances.get(`${COLD_PATH_INSTANCE_PREFIX}phc_tenant_b`)
+        expect(clientA?.captureException).toHaveBeenCalledTimes(1)
+        expect(clientA?.captureException).toHaveBeenCalledWith(firstError)
+        expect(clientB?.captureException).toHaveBeenCalledTimes(1)
+        expect(clientB?.captureException).toHaveBeenCalledWith(secondError)
     })
 
     describe('project token resolution and validation', () => {
@@ -120,11 +214,12 @@ describe('captureGlobalError', () => {
         ])('resolves %s', (_label, options, env, expectedToken) => {
             Object.assign(process.env, env)
             const error = new Error('Token resolution test')
+            const expectedName = `${COLD_PATH_INSTANCE_PREFIX}${expectedToken}`
 
             captureGlobalError(error, options)
 
-            expect(mockPostHogJs.init).toHaveBeenCalledWith(expectedToken, expect.any(Object))
-            expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error)
+            expect(mockPostHogJs.init).toHaveBeenCalledWith(expectedToken, expect.any(Object), expectedName)
+            expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error)
         })
 
         it('warns and no-ops when no project token is configured', () => {
@@ -167,13 +262,14 @@ describe('captureGlobalError', () => {
         it('warns for non-phc_ custom tokens without echoing them, while still initializing and capturing', () => {
             const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
             const customToken = 'custom_non_phc_token'
+            const expectedName = `${COLD_PATH_INSTANCE_PREFIX}${customToken}`
             const error = new Error('Custom token error')
 
             try {
                 captureGlobalError(error, { projectToken: customToken })
 
-                expect(mockPostHogJs.init).toHaveBeenCalledWith(customToken, expect.any(Object))
-                expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error)
+                expect(mockPostHogJs.init).toHaveBeenCalledWith(customToken, expect.any(Object), expectedName)
+                expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error)
                 expect(warnSpy).toHaveBeenCalledTimes(1)
                 expect(String(warnSpy.mock.calls[0][0])).not.toContain(customToken)
             } finally {
@@ -182,32 +278,120 @@ describe('captureGlobalError', () => {
         })
     })
 
-    describe('clientOptions, host, ui_host, and tracing_headers', () => {
-        it('allows clientOptions to override NEXTJS_CLIENT_DEFAULTS', () => {
+    describe('clientOptions, host, and ui_host', () => {
+        it('applies routing, consent, and privacy clientOptions while pinning cold-path isolation settings', () => {
             const error = new Error('Custom options error')
+            const expectedName = `${COLD_PATH_INSTANCE_PREFIX}phc_test123`
+            const loadedSpy = vi.fn()
 
             captureGlobalError(error, {
                 projectToken: 'phc_test123',
                 clientOptions: {
-                    capture_exceptions: false,
-                    persistence: 'memory',
+                    opt_out_capturing_by_default: true,
                     disable_capture_url_hashes: false,
-                    tracing_headers: [],
-                },
+                    property_denylist: ['$ip'],
+                    persistence: 'localStorage+cookie',
+                    persistence_name: 'shared_app',
+                    cookie_name: 'legacy_shared_app',
+                    autocapture: true,
+                    capture_pageview: 'history_change',
+                    capture_pageleave: true,
+                    capture_exceptions: true,
+                    capture_performance: true,
+                    capture_dead_clicks: true,
+                    enable_heatmaps: true,
+                    capture_webmcp: true,
+                    disable_session_recording: false,
+                    disable_surveys: false,
+                    disable_conversations: false,
+                    disable_product_tours: false,
+                    disable_scroll_properties: false,
+                    disable_external_dependency_loading: false,
+                    advanced_disable_flags: false,
+                    advanced_disable_feature_flags: false,
+                    opt_in_site_apps: true,
+                    tracing_headers: ['api.example.com'],
+                    addTracingHeaders: ['api.example.com'],
+                    __add_tracing_headers: ['api.example.com'],
+                    trace_propagation_targets: ['api.example.com'],
+                    loaded: loadedSpy,
+                    logs: { captureConsoleLogs: true },
+                    metrics: { enabled: true },
+                } as any,
             })
 
+            const passedConfig = (mockPostHogJs.init as vi.Mock).mock.calls[0][1]
             expect(mockPostHogJs.init).toHaveBeenCalledWith(
                 'phc_test123',
                 expect.objectContaining({
-                    capture_exceptions: false,
                     persistence: 'memory',
+                    persistence_name: expectedName,
+                    autocapture: false,
+                    capture_pageview: false,
+                    capture_pageleave: false,
+                    capture_exceptions: false,
+                    capture_performance: false,
+                    capture_dead_clicks: false,
+                    enable_heatmaps: false,
+                    capture_webmcp: false,
+                    disable_session_recording: true,
+                    disable_surveys: true,
+                    disable_conversations: true,
+                    disable_product_tours: true,
+                    disable_scroll_properties: true,
+                    disable_external_dependency_loading: true,
+                    advanced_disable_flags: true,
+                    advanced_disable_feature_flags: true,
+                    opt_in_site_apps: false,
+                    tracing_headers: [],
+                    trace_propagation_targets: [],
                     opt_out_capturing_persistence_type: 'cookie',
                     opt_out_persistence_by_default: true,
+                    opt_out_capturing_by_default: true,
                     disable_capture_url_hashes: false,
-                    tracing_headers: [],
-                })
+                    property_denylist: ['$ip'],
+                }),
+                expectedName
             )
-            expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error)
+            expect(passedConfig).not.toHaveProperty('cookie_name')
+            expect(passedConfig).not.toHaveProperty('addTracingHeaders')
+            expect(passedConfig).not.toHaveProperty('__add_tracing_headers')
+            expect(passedConfig).not.toHaveProperty('loaded')
+            expect(passedConfig).not.toHaveProperty('logs')
+            expect(passedConfig).not.toHaveProperty('metrics')
+            expect(loadedSpy).not.toHaveBeenCalled()
+            expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error)
+        })
+
+        it('keeps cold-path isolation settings defined when clientOptions contains undefined-valued keys', () => {
+            const error = new Error('Undefined keys error')
+            const expectedName = `${COLD_PATH_INSTANCE_PREFIX}phc_undef_keys`
+
+            captureGlobalError(error, {
+                projectToken: 'phc_undef_keys',
+                clientOptions: {
+                    persistence: undefined,
+                    persistence_name: undefined,
+                    autocapture: undefined,
+                    capture_pageview: undefined,
+                    advanced_disable_flags: undefined,
+                    tracing_headers: undefined,
+                } as any,
+            })
+
+            expect(mockPostHogJs.init).toHaveBeenCalledWith(
+                'phc_undef_keys',
+                expect.objectContaining({
+                    persistence: 'memory',
+                    persistence_name: expectedName,
+                    autocapture: false,
+                    capture_pageview: false,
+                    advanced_disable_flags: true,
+                    tracing_headers: [],
+                }),
+                expectedName
+            )
+            expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error)
         })
 
         it('reads api_host from NEXT_PUBLIC_POSTHOG_HOST when not set in clientOptions', () => {
@@ -217,7 +401,8 @@ describe('captureGlobalError', () => {
 
             expect(mockPostHogJs.init).toHaveBeenCalledWith(
                 'phc_test123',
-                expect.objectContaining({ api_host: 'https://eu.i.posthog.com' })
+                expect.objectContaining({ api_host: 'https://eu.i.posthog.com' }),
+                `${COLD_PATH_INSTANCE_PREFIX}phc_test123`
             )
         })
 
@@ -234,8 +419,8 @@ describe('captureGlobalError', () => {
                 expect.objectContaining({
                     api_host: '/ingest',
                     ui_host: 'https://eu.posthog.com',
-                    tracing_headers: [window.location.hostname],
-                })
+                }),
+                `${COLD_PATH_INSTANCE_PREFIX}phc_test123`
             )
         })
 
@@ -255,22 +440,9 @@ describe('captureGlobalError', () => {
                 expect.objectContaining({
                     api_host: '/ingest',
                     ui_host: 'https://custom-ui.example.com',
-                })
+                }),
+                `${COLD_PATH_INSTANCE_PREFIX}phc_test123`
             )
-        })
-
-        it.each([
-            ['addTracingHeaders', { addTracingHeaders: ['api.example.com'] }],
-            ['__add_tracing_headers', { __add_tracing_headers: ['api.example.com'] }],
-        ])('preserves deprecated %s without adding tracing_headers', (_name, clientOptions) => {
-            captureGlobalError(new Error('Tracing alias'), {
-                projectToken: 'phc_test123',
-                clientOptions: clientOptions as any,
-            })
-
-            const passedConfig = (mockPostHogJs.init as vi.Mock).mock.calls[0][1]
-            expect(passedConfig).toMatchObject(clientOptions)
-            expect(passedConfig).not.toHaveProperty('tracing_headers')
         })
     })
 
@@ -394,6 +566,21 @@ describe('captureGlobalError', () => {
             }
         })
 
+        it('handles init returning undefined without throwing', () => {
+            ;(mockPostHogJs.init as vi.Mock).mockReturnValue(undefined)
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+
+            try {
+                expect(() =>
+                    captureGlobalError(new Error('Missing client'), { projectToken: 'phc_test123' })
+                ).not.toThrow()
+                expect(mockPostHogJs.captureException).not.toHaveBeenCalled()
+                expect(warnSpy).not.toHaveBeenCalled()
+            } finally {
+                warnSpy.mockRestore()
+            }
+        })
+
         it('handles malformed non-object options without throwing', () => {
             mockPostHogJs.__loaded = true
             const error = new Error('Malformed options')
@@ -404,6 +591,7 @@ describe('captureGlobalError', () => {
 
         it('ignores non-plain-object properties and clientOptions at runtime', () => {
             const error = new Error('Array options')
+            const expectedName = `${COLD_PATH_INSTANCE_PREFIX}phc_test123`
 
             expect(() =>
                 captureGlobalError(error, {
@@ -415,13 +603,15 @@ describe('captureGlobalError', () => {
 
             expect(mockPostHogJs.init).toHaveBeenCalledWith(
                 'phc_test123',
-                expect.objectContaining({ api_host: 'https://us.i.posthog.com' })
+                expect.objectContaining({ api_host: 'https://us.i.posthog.com' }),
+                expectedName
             )
-            expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error)
+            expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error)
         })
 
         it('does not throw if global process is undefined', () => {
             const error = new Error('Process-less browser')
+            const expectedName = `${COLD_PATH_INSTANCE_PREFIX}phc_test123`
             const originalProcess = globalThis.process
             Object.defineProperty(globalThis, 'process', {
                 value: undefined,
@@ -433,9 +623,10 @@ describe('captureGlobalError', () => {
                 expect(() => captureGlobalError(error, { projectToken: 'phc_test123' })).not.toThrow()
                 expect(mockPostHogJs.init).toHaveBeenCalledWith(
                     'phc_test123',
-                    expect.objectContaining({ api_host: 'https://us.i.posthog.com' })
+                    expect.objectContaining({ api_host: 'https://us.i.posthog.com' }),
+                    expectedName
                 )
-                expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error)
+                expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error)
             } finally {
                 Object.defineProperty(globalThis, 'process', {
                     value: originalProcess,

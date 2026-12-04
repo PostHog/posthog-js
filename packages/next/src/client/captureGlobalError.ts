@@ -1,37 +1,99 @@
 'use client'
 
-import { isArray, isUndefined } from '@posthog/core'
+import { isArray, isFunction, isUndefined } from '@posthog/core'
 import { posthog as posthogJs } from 'posthog-js'
-import type { PostHogConfig } from 'posthog-js'
+import type { PostHog, PostHogConfig } from 'posthog-js'
 import {
     getProjectTokenOption,
     isUsableClientProjectToken,
     normalizeConfigValue,
     resolveClientOptions,
     resolveProjectToken,
-    withDefaultTracingHeaders,
     type ProjectTokenOptions,
 } from '../shared/config.js'
 
+const COLD_PATH_INSTANCE_PREFIX = '__posthog_next_global_error_'
+
+const COLD_PATH_CLIENT_OVERRIDES: Partial<PostHogConfig> = {
+    persistence: 'memory',
+    autocapture: false,
+    capture_pageview: false,
+    capture_pageleave: false,
+    capture_exceptions: false,
+    capture_performance: false,
+    capture_dead_clicks: false,
+    enable_heatmaps: false,
+    capture_webmcp: false,
+    disable_session_recording: true,
+    disable_surveys: true,
+    disable_conversations: true,
+    disable_product_tours: true,
+    disable_scroll_properties: true,
+    disable_external_dependency_loading: true,
+    advanced_disable_flags: true,
+    advanced_disable_feature_flags: true,
+    opt_in_site_apps: false,
+    tracing_headers: [],
+    trace_propagation_targets: [],
+}
+
+function buildColdPathClientOptions(
+    clientOptions: Partial<PostHogConfig> | undefined,
+    instanceName: string
+): Partial<PostHogConfig> {
+    const resolved = resolveClientOptions(clientOptions)
+    delete resolved.cookie_name
+    delete resolved.addTracingHeaders
+    delete resolved.__add_tracing_headers
+    delete resolved.loaded
+    delete resolved.logs
+    delete resolved.metrics
+
+    return {
+        ...resolved,
+        ...COLD_PATH_CLIENT_OVERRIDES,
+        persistence_name: instanceName,
+    }
+}
+
 export interface CaptureGlobalErrorOptions extends ProjectTokenOptions {
     /**
-     * Optional `posthog-js` configuration overrides used if PostHog has not
-     * been initialized yet when `captureGlobalError` is called.
+     * Optional `posthog-js` configuration overrides used on the cold path when
+     * the primary `posthog-js` singleton has not been initialized yet.
      *
-     * When `captureGlobalError` initializes `posthog-js` before `<PostHogProvider>`
-     * mounts (for example, on a cold-load root-layout crash), these options configure
-     * the shared browser singleton for the rest of the page lifecycle —
-     * `<PostHogProvider>` will not re-initialize it after `reset()`. Apps that pass
-     * custom `clientOptions` to `<PostHogProvider>` — especially consent-gated
-     * (`opt_out_capturing_by_default: true`), reverse-proxy (`api_host: '/ingest'`),
-     * or privacy/filtering (`property_denylist`, `mask_personal_data_properties`)
-     * settings — should share and pass the same `clientOptions` object here.
+     * On a cold-load crash before `<PostHogProvider>` mounts, `captureGlobalError`
+     * initializes an isolated named `posthog-js` instance with memory-only
+     * persistence and non-error features disabled so the primary singleton remains
+     * uninitialized for `<PostHogProvider>` after `reset()`. Pass matching
+     * `clientOptions` (such as `api_host: '/ingest'`, `opt_out_capturing_by_default: true`,
+     * `property_denylist`, or `mask_personal_data_properties`) so the cold-path
+     * `$exception` event uses the same proxy, consent, and privacy settings.
      */
     clientOptions?: Partial<PostHogConfig>
     /**
      * Additional properties to attach to the captured `$exception` event.
      */
     properties?: Record<string, unknown>
+}
+
+function getColdPathInstanceName(projectToken: string): string {
+    return `${COLD_PATH_INSTANCE_PREFIX}${projectToken}`
+}
+
+function getExistingColdPathInstance(instanceName: string): PostHog | undefined {
+    if (!Object.prototype.hasOwnProperty.call(posthogJs, instanceName)) {
+        return undefined
+    }
+    const candidate = (posthogJs as unknown as Record<string, unknown>)[instanceName]
+    if (
+        candidate &&
+        typeof candidate === 'object' &&
+        (candidate as PostHog).__loaded &&
+        isFunction((candidate as PostHog).captureException)
+    ) {
+        return candidate as PostHog
+    }
+    return undefined
 }
 
 function getErrorDigest(error: unknown): string | undefined {
@@ -66,20 +128,22 @@ function buildGlobalErrorProperties(error: unknown, callerProperties?: unknown):
  * Captures a client-side exception from Next.js App Router's `app/global-error.tsx`.
  *
  * When `app/global-error.tsx` renders, Next.js replaces the root `app/layout.tsx`,
- * so `<PostHogProvider>` is not mounted. If `posthog-js` is already initialized
- * in the browser, this helper captures the exception directly; otherwise it
- * initializes the bundled `posthog-js` client with `@posthog/next`'s client
- * defaults before capturing.
+ * so `<PostHogProvider>` is not mounted. If the primary `posthog-js` singleton is
+ * already initialized in the browser, this helper captures the exception on it
+ * directly. Otherwise, it initializes an isolated named `posthog-js` instance
+ * with memory-only persistence and non-error features disabled (preserving
+ * cookie-based consent checks) so `<PostHogProvider>` can still initialize the
+ * primary singleton with your app's full configuration after `reset()`.
  *
- * When `captureGlobalError` initializes `posthog-js` before `<PostHogProvider>`
- * mounts (for example, on a cold-load root-layout crash), the options passed here
- * configure the shared browser singleton for the rest of the page lifecycle —
- * `<PostHogProvider>` will not re-initialize it after `reset()`. Apps that pass
- * custom `clientOptions` to `<PostHogProvider>` — especially consent-gated
- * (`opt_out_capturing_by_default: true`), reverse-proxy (`api_host: '/ingest'`),
- * or privacy/filtering (`property_denylist`, `mask_personal_data_properties`)
- * configurations — should share and pass the same `clientOptions` object to
- * `captureGlobalError(error, { clientOptions })`.
+ * When `<PostHogProvider>` is configured with custom `clientOptions` — such as a
+ * reverse proxy (`api_host: '/ingest'`), consent gating
+ * (`opt_out_capturing_by_default: true`), or privacy/filtering settings
+ * (`property_denylist`, `mask_personal_data_properties`) — pass matching
+ * `clientOptions` here so cold-path `$exception` capture applies the same rules.
+ * In multi-project apps, pass the explicit `projectToken` matching the active
+ * project; when `projectToken` is omitted, it falls back to
+ * `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN` (or legacy `NEXT_PUBLIC_POSTHOG_KEY`),
+ * which Next.js inlines into the client bundle.
  *
  * Safe to call during SSR (no-ops when `window` is unavailable) and never throws.
  * When `error` carries a Next.js `digest` string, it is attached as
@@ -101,9 +165,8 @@ function buildGlobalErrorProperties(error: unknown, callerProperties?: unknown):
  *   reset: () => void
  * }) {
  *   useEffect(() => {
- *     // Pass the same `clientOptions` used by `<PostHogProvider>` if you customize
- *     // consent, reverse-proxy (`api_host`), `property_denylist`, or
- *     // `mask_personal_data_properties` settings.
+ *     // Pass matching `clientOptions` (e.g. `api_host`, `opt_out_capturing_by_default`)
+ *     // and explicit `projectToken` in multi-project apps when customized on `<PostHogProvider>`.
  *     captureGlobalError(error)
  *   }, [error])
  *
@@ -126,25 +189,37 @@ export function captureGlobalError(error: unknown, options?: CaptureGlobalErrorO
     try {
         const opts = options && typeof options === 'object' ? options : undefined
 
-        if (!posthogJs.__loaded) {
+        let client: PostHog | undefined
+        if (posthogJs.__loaded) {
+            client = posthogJs
+        } else {
             const projectToken = resolveProjectToken(getProjectTokenOption(opts ?? {}))
             if (!projectToken || !isUsableClientProjectToken(projectToken)) {
                 return
             }
 
-            const clientOptions =
-                opts?.clientOptions && typeof opts.clientOptions === 'object' && !isArray(opts.clientOptions)
-                    ? opts.clientOptions
-                    : undefined
-            const resolvedOptions = withDefaultTracingHeaders(resolveClientOptions(clientOptions))
-            posthogJs.init(projectToken, resolvedOptions)
+            const instanceName = getColdPathInstanceName(projectToken)
+            client = getExistingColdPathInstance(instanceName)
+
+            if (!client) {
+                const clientOptions =
+                    opts?.clientOptions && typeof opts.clientOptions === 'object' && !isArray(opts.clientOptions)
+                        ? opts.clientOptions
+                        : undefined
+                const resolvedOptions = buildColdPathClientOptions(clientOptions, instanceName)
+                client = posthogJs.init(projectToken, resolvedOptions, instanceName)
+            }
+        }
+
+        if (!client || !isFunction(client.captureException)) {
+            return
         }
 
         const properties = buildGlobalErrorProperties(error, opts?.properties)
         if (isUndefined(properties)) {
-            posthogJs.captureException(error)
+            client.captureException(error)
         } else {
-            posthogJs.captureException(error, properties)
+            client.captureException(error, properties)
         }
     } catch (captureError) {
         // oxlint-disable-next-line no-console
