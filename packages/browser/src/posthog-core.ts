@@ -21,6 +21,7 @@ import {
     FACEBOOK_BROWSER_ID,
     FACEBOOK_CLICK_ID,
     FLAG_CALL_REPORTED,
+    GROUPS,
     PEOPLE_DISTINCT_ID_KEY,
     PERSISTENCE_FACEBOOK_BROWSER_ID,
     PERSISTENCE_FACEBOOK_CLICK_ID,
@@ -28,8 +29,10 @@ import {
     SDK_DEBUG_EXTENSIONS_INIT_METHOD,
     SDK_DEBUG_EXTENSIONS_INIT_TIME_MS,
     SESSION_RECORDING_REMOTE_CONFIG,
+    STORED_GROUP_PROPERTIES_KEY,
     STORED_PERSON_PROPERTIES_KEY,
     SURVEYS_REQUEST_TIMEOUT_MS,
+    USER_ID,
     USER_STATE,
     COOKIELESS_ALWAYS,
 } from './constants'
@@ -57,7 +60,7 @@ import { RetryQueue } from './retry-queue'
 import { ScrollManager } from './scroll-manager'
 import { SessionPropsManager } from './session-props'
 import { SessionIdManager } from './sessionid'
-import { localStore, sessionStore } from './storage'
+import { COOKIE_IDENTITY_BOUND_LOCAL_PROPERTIES, localStore, sessionStore } from './storage'
 import {
     CaptureLogOptions,
     CaptureOptions,
@@ -183,11 +186,25 @@ const instances: Record<string, PostHog> = {}
 let _executeArrayDepth = 0
 
 const __NOOP = () => {}
+
+// Strings identify() rejects as distinct IDs because they come from a caller bug, not a real user.
+const isPlaceholderDistinctId = (id: string): boolean =>
+    isDistinctIdStringLike(id) || includes(['undefined', 'null'], id.toLowerCase())
+
 const CONSENT_COOKIELESS_WARN = 'Consent opt in/out is not valid with cookieless_mode="always" and will be ignored'
 const RESET_CONSENT_WARN =
     'reset() cleared the stored consent, and capturing is now off because of `opt_out_capturing_by_default`. ' +
     'Call opt_in_capturing() again, and prefer calling reset() before opting in rather than after.'
 const SURVEYS_NOT_AVAILABLE = 'Surveys module not available'
+// Persisted state, besides COOKIE_IDENTITY_BOUND_LOCAL_PROPERTIES, that belongs to the owner of an invalid
+// stored distinct_id and must not follow the replacement ID.
+const INVALID_DISTINCT_ID_IDENTITY_BOUND_PROPERTIES = [
+    USER_ID,
+    GROUPS,
+    STORED_GROUP_PROPERTIES_KEY,
+    ENABLE_PERSON_PROCESSING,
+    ALIAS_ID_KEY,
+]
 const SANITIZE_DEPRECATED = 'sanitize_properties is deprecated. Use before_send instead'
 const DENYLIST_INVALID = 'Invalid value for property_denylist config: '
 
@@ -1034,6 +1051,17 @@ export class PostHog implements PostHogInterface {
             })
         }
 
+        if (!isUndefined(this.get_distinct_id()) && !this._hasValidDistinctId()) {
+            // A sibling subdomain may already have published a valid identity whose state must be kept.
+            this.persistence.syncCookieProperties()
+            if (!this._hasValidDistinctId()) {
+                // The replacement ID is a new identity, so drop state bound to whoever owned the invalid one.
+                // Runs before feature flags load so they never cache the previous owner's flags.
+                this.persistence.unregister(COOKIE_IDENTITY_BOUND_LOCAL_PROPERTIES)
+                this.persistence.unregister(INVALID_DISTINCT_ID_IDENTITY_BOUND_PROPERTIES)
+            }
+        }
+
         this._enrollFeatureFlags()
 
         // Conditionally defer extension initialization based on config
@@ -1080,7 +1108,8 @@ export class PostHog implements PostHogInterface {
 
         if (config.bootstrap?.distinctID) {
             const bootstrapDistinctId = config.bootstrap.distinctID
-            const existingDistinctId = this.get_distinct_id()
+            const hasInvalidStoredDistinctId = !isUndefined(this.get_distinct_id()) && !this._hasValidDistinctId()
+            const existingDistinctId = hasInvalidStoredDistinctId ? undefined : this.get_distinct_id()
             const existingUserState = this.persistence.get_property(USER_STATE)
 
             if (
@@ -1115,7 +1144,8 @@ export class PostHog implements PostHogInterface {
                 )
             } else {
                 const uuid = this.config.get_device_id(uuidv7())
-                const deviceID = config.bootstrap.isIdentifiedID ? uuid : bootstrapDistinctId
+                const storedDeviceId = hasInvalidStoredDistinctId ? this._getValidStoredDeviceId() : undefined
+                const deviceID = config.bootstrap.isIdentifiedID ? (storedDeviceId ?? uuid) : bootstrapDistinctId
                 this.persistence.set_property(
                     USER_STATE,
                     config.bootstrap.isIdentifiedID ? USER_STATE_IDENTIFIED : USER_STATE_ANONYMOUS
@@ -1135,21 +1165,24 @@ export class PostHog implements PostHogInterface {
                 },
                 ''
             )
-        } else if (!this.get_distinct_id()) {
-            // There is no need to set the distinct id
-            // or the device id if something was already stored
-            // in the persistence
+        } else if (!this._hasValidDistinctId()) {
+            const storedDistinctId = this.get_distinct_id()
+            if (!isUndefined(storedDistinctId) && !isEmptyString(storedDistinctId)) {
+                // A stored null/false would otherwise be sent on every event and dropped at ingestion.
+                logger.warn(
+                    `Replacing invalid persisted distinct_id of type ${typeof storedDistinctId} with a new anonymous ID`
+                )
+            }
             const uuid = this.config.get_device_id(uuidv7())
-
-            this.register_once(
-                {
+            // get_device_id is user code, and a sibling subdomain may publish a valid identity meanwhile.
+            this.persistence.syncCookieProperties()
+            if (!this._hasValidDistinctId()) {
+                this.register({
                     distinct_id: uuid,
-                    $device_id: uuid,
-                },
-                ''
-            )
-            // distinct id == $device_id is a proxy for anonymous user
-            this.persistence.set_property(USER_STATE, USER_STATE_ANONYMOUS)
+                    $device_id: this._getValidStoredDeviceId() ?? uuid,
+                    [USER_STATE]: USER_STATE_ANONYMOUS,
+                })
+            }
         }
 
         // Exception hooks must be ready before init returns, even when other extensions are deferred,
@@ -3428,6 +3461,26 @@ export class PostHog implements PostHogInterface {
         )
     }
 
+    private _hasValidDistinctId(): boolean {
+        const distinctId: unknown = this.get_distinct_id()
+        if (isNumber(distinctId)) {
+            return isFinite(distinctId)
+        }
+        if (!isString(distinctId) || isEmptyString(distinctId)) {
+            return false
+        }
+        // Ingestion refuses to merge placeholder IDs, so every browser holding one shares a person forever.
+        if (distinctId === COOKIELESS_SENTINEL_VALUE) {
+            return this._inCookielessMode()
+        }
+        return !isPlaceholderDistinctId(distinctId)
+    }
+
+    private _getValidStoredDeviceId(): string | undefined {
+        const deviceId: unknown = this.get_property('$device_id')
+        return isString(deviceId) && !isEmptyString(deviceId) ? deviceId : undefined
+    }
+
     private _validateIdentifyId(id: string | undefined): id is string {
         if (!id || isEmptyString(id)) {
             logger.critical('Unique user id has not been set in posthog.identify')
@@ -3439,7 +3492,7 @@ export class PostHog implements PostHogInterface {
             )
             return false
         }
-        if (isDistinctIdStringLike(id) || ['undefined', 'null'].includes(id.toLowerCase())) {
+        if (isPlaceholderDistinctId(id)) {
             logger.critical(
                 `The string "${id}" was set in posthog.identify which indicates an error. This ID should be unique to the user and not a hardcoded string.`
             )
