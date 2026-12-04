@@ -21,7 +21,7 @@ downloads it during hydration and it is usually cached by the time it runs.
 In lazy mode:
 
 - `usePostHog()` and `$posthog()` return `undefined` until `posthog-js` loads.
-- `useQueuedPostHog()` returns a client for calls that don't return a value,
+- `useQueuedPostHog()` returns a client for calls whose return value you don't need,
   such as `capture`, `identify`, `register`, and `group`. Calls made before
   `posthog-js` loads are queued and replayed in order once it initializes.
   After 100 queued calls, further calls are dropped, except consent, identity

@@ -3,7 +3,7 @@ import type { PostHog } from 'posthog-js'
 import { noopPostHog, type QueuedPostHog } from '../client/queue'
 
 /**
- * Get a PostHog client for calls that don't return a value, such as `capture` and `identify`
+ * Get a PostHog client for calls whose return value you don't need, such as `capture` and `identify`
  *
  * @remarks
  * With `clientLoading: 'lazy'`, calls made before posthog-js loads are queued and replayed in order
@@ -11,7 +11,7 @@ import { noopPostHog, type QueuedPostHog } from '../client/queue'
  * except consent, identity, group, and session recording calls. Once the queue has been replayed, and with
  * the default eager loading, calls go straight to the PostHog client.
  *
- * Only methods that don't return a value are available. Use `usePostHog()` for everything else.
+ * Only methods that can be used without relying on a return value are available, and they return nothing. Use `usePostHog()` for everything else.
  * During server-side rendering, calls are ignored. Nuxt plugins that use it must run after the PostHog
  * plugin, so add `dependsOn: ['posthog-client']` to them.
  *
