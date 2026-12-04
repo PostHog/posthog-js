@@ -289,10 +289,36 @@ describe('emails', () => {
         html: '<p>Reset</p>',
       },
     ],
+    [
+      'headers and tags, which it sends as given',
+      {
+        templateKey: 'order-shipped',
+        subject: 'Shipped',
+        html: '<p>Shipped</p>',
+        headers: { 'X-Entity-Ref-ID': 'order-1234' },
+        tags: { plan: 'pro', flow: 'order-shipped' },
+      },
+      {
+        template_key: 'order-shipped',
+        subject: 'Shipped',
+        html: '<p>Shipped</p>',
+        headers: { 'X-Entity-Ref-ID': 'order-1234' },
+        tags: { plan: 'pro', flow: 'order-shipped' },
+      },
+    ],
+    [
+      'empty headers and tags, which it leaves out',
+      { templateKey: 'order-shipped', subject: 'Shipped', html: '<p>Shipped</p>', headers: {}, tags: {} },
+      { template_key: 'order-shipped', subject: 'Shipped', html: '<p>Shipped</p>' },
+    ],
   ])('posts content from code with %s to the same send URL', async (_name, content, body) => {
     replies = [accepted()]
 
-    const { data, error } = await posthog.emails.send({ to: 'user@example.com', distinctId: 'user_123', ...content })
+    const { data, error } = await posthog.emails.send({
+      to: 'user@example.com',
+      distinctId: 'user_123',
+      ...content,
+    })
 
     expect(error).toBeNull()
     expect(data?.id).toBe('msg_1')
@@ -390,7 +416,12 @@ describe('emails', () => {
           captureEngagement: true,
           attachments: [
             { filename: 'receipt.txt', bytes: utf8('hello') },
-            { filename: 'logo.png', contentType: 'image/png', contentId: 'logo', bytes: new Uint8Array(LOGO) },
+            {
+              filename: 'logo.png',
+              contentType: 'image/png',
+              contentId: 'logo',
+              bytes: new Uint8Array(LOGO),
+            },
             { filename: 'invite.ics', contentType: 'text/calendar', bytes: utf8('BEGIN:VCALENDAR') },
           ],
         },
@@ -470,7 +501,11 @@ describe('emails', () => {
 
       const { error } = await sendFiles([{ filename: 'hello.txt', content: Buffer.from('hello') }])
 
-      expect(error).toMatchObject({ code: 'attachment_upload_failed', name: 'application_error', statusCode: 403 })
+      expect(error).toMatchObject({
+        code: 'attachment_upload_failed',
+        name: 'application_error',
+        statusCode: 403,
+      })
       expectNothingSent(fake)
     })
 
@@ -478,7 +513,11 @@ describe('emails', () => {
       [
         'fails on its side',
         [
-          { status: 500, code: 'InternalError', message: 'We encountered an internal error. Please try again.' },
+          {
+            status: 500,
+            code: 'InternalError',
+            message: 'We encountered an internal error. Please try again.',
+          },
           { status: 502 },
         ],
       ],
@@ -493,7 +532,10 @@ describe('emails', () => {
 
       expect(error).toBeNull()
       expect(fake.emails).toEqual([
-        expect.objectContaining({ id: data?.id, attachments: [{ filename: 'hello.txt', bytes: utf8('hello') }] }),
+        expect.objectContaining({
+          id: data?.id,
+          attachments: [{ filename: 'hello.txt', bytes: utf8('hello') }],
+        }),
       ])
       expect(fake.writes.map(textOf)).toEqual(['hello'])
     })
@@ -504,7 +546,11 @@ describe('emails', () => {
 
       const { error } = await sendFiles([{ filename: 'hello.txt', content: Buffer.from('hello') }])
 
-      expect(error).toMatchObject({ code: 'attachment_upload_failed', name: 'service_unavailable', statusCode: 500 })
+      expect(error).toMatchObject({
+        code: 'attachment_upload_failed',
+        name: 'service_unavailable',
+        statusCode: 500,
+      })
       expectNothingSent(fake)
     })
 
@@ -576,14 +622,20 @@ describe('emails', () => {
       fake.failNext('send', 'lost reply')
       const file = Buffer.from('invoice')
 
-      const pending = posthog.emails.send({ ...RECEIPT, attachments: [{ filename: 'invoice.txt', content: file }] })
+      const pending = posthog.emails.send({
+        ...RECEIPT,
+        attachments: [{ filename: 'invoice.txt', content: file }],
+      })
       file.fill(0)
       const { data, error } = await settle(pending)
 
       expect(error).toBeNull()
       expect(data?.replayed).toBe(true)
       expect(fake.emails).toEqual([
-        expect.objectContaining({ id: data?.id, attachments: [{ filename: 'invoice.txt', bytes: utf8('invoice') }] }),
+        expect.objectContaining({
+          id: data?.id,
+          attachments: [{ filename: 'invoice.txt', bytes: utf8('invoice') }],
+        }),
       ])
       expect(fake.writes.map(textOf)).toEqual(['invoice'])
     })
@@ -631,7 +683,10 @@ describe('emails', () => {
 
       expect(error).toBeNull()
       expect(fake.emails).toEqual([
-        expect.objectContaining({ id: data?.id, attachments: [{ filename: 'hello.txt', bytes: utf8('hello') }] }),
+        expect.objectContaining({
+          id: data?.id,
+          attachments: [{ filename: 'hello.txt', bytes: utf8('hello') }],
+        }),
       ])
     })
 
@@ -827,7 +882,10 @@ describe('emails', () => {
 
       expect(error).toBeNull()
       expect(fake.emails).toEqual([
-        expect.objectContaining({ id: data?.id, attachments: [{ filename: 'hello.txt', bytes: utf8('hello') }] }),
+        expect.objectContaining({
+          id: data?.id,
+          attachments: [{ filename: 'hello.txt', bytes: utf8('hello') }],
+        }),
       ])
     })
 
@@ -851,7 +909,11 @@ describe('emails', () => {
         const over = await posthog.emails.send(withFile(largest + 1))
         const fits = await posthog.emails.send(withFile(largest))
 
-        expect(over.error).toMatchObject({ code: 'message_too_large', field: 'attachments', statusCode: undefined })
+        expect(over.error).toMatchObject({
+          code: 'message_too_large',
+          field: 'attachments',
+          statusCode: undefined,
+        })
         expect(fits.error).toBeNull()
         expect(fake.emails.map(({ attachments }) => attachments[0].bytes.byteLength)).toEqual([largest])
       }
@@ -1067,10 +1129,120 @@ describe('emails', () => {
         code: 'missing_react_renderer',
         message:
           "react needs the @react-email/render package, which isn't installed or failed to load, so no email was sent.",
-        fix: 'Install @react-email/render with react and react-dom next to posthog-node, or render the email yourself and send html.',
+        fix: "Install @react-email/render with react and react-dom next to posthog-node. If you bundle your app, also pass the client reactEmailRenderer: await import('@react-email/render'). Or render the email yourself and send html.",
         cause: expect.any(Error),
       })
       expect(inbox).toEqual([])
+    })
+
+    it('renders with a custom reactEmailRenderer wrapper', async () => {
+      const { render, toPlainText } = await import('@react-email/render')
+      makeClient({
+        reactEmailRenderer: {
+          render: (element) => render(element, { pretty: true }),
+          toPlainText,
+        },
+      })
+
+      const { error } = await sendReact({ react: welcome })
+
+      expect(error).toBeNull()
+      expect(inbox).toEqual([
+        expect.objectContaining({
+          html: expect.stringContaining('\n'),
+          text: 'Welcome, Ada',
+        }),
+      ])
+      expect(inbox[0].html).toContain('<p>Welcome, Ada</p>')
+    })
+
+    it('renders with the @react-email/render module passed as reactEmailRenderer', async () => {
+      const reactEmailRenderer = await import('@react-email/render')
+      makeClient({ reactEmailRenderer })
+
+      const { error } = await sendReact({ react: welcome })
+
+      expect(error).toBeNull()
+      expect(inbox).toEqual([
+        expect.objectContaining({ html: expect.stringContaining('<p>Welcome, Ada</p>'), text: 'Welcome, Ada' }),
+      ])
+    })
+
+    it('renders with reactEmailRenderer after send() returns, not synchronously', async () => {
+      const { render, toPlainText } = await import('@react-email/render')
+      let renderedSynchronously = false
+      makeClient({
+        reactEmailRenderer: {
+          render: (element) => {
+            renderedSynchronously = true
+            return render(element)
+          },
+          toPlainText,
+        },
+      })
+
+      const pending = sendReact({ react: welcome })
+      expect(renderedSynchronously).toBe(false)
+
+      const { error } = await pending
+      expect(error).toBeNull()
+      expect(renderedSynchronously).toBe(true)
+    })
+
+    it('reports react_render_failed when reactEmailRenderer.render resolves to a non-string even with text supplied', async () => {
+      makeClient({
+        reactEmailRenderer: {
+          render: async () => undefined as unknown as string,
+          toPlainText: (html) => html,
+        },
+      })
+
+      const { data, error } = await sendReact({ react: welcome, text: 'Fallback text' })
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({
+        code: 'react_render_failed',
+        message: 'Rendering the react element failed, so no email was sent.',
+      })
+      expect(inbox).toEqual([])
+    })
+
+    it('reports react_render_failed when reactEmailRenderer.toPlainText returns a non-string', async () => {
+      makeClient({
+        reactEmailRenderer: {
+          render: async () => '<p>Welcome, Ada</p>',
+          toPlainText: () => undefined as unknown as string,
+        },
+      })
+
+      const { data, error } = await sendReact({ react: welcome })
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({
+        code: 'react_render_failed',
+        message: 'Rendering the react element failed, so no email was sent.',
+      })
+      expect(inbox).toEqual([])
+    })
+
+    it('renders with a thenable reactEmailRenderer object without invoking its then method', async () => {
+      const { render, toPlainText } = await import('@react-email/render')
+      makeClient({
+        reactEmailRenderer: {
+          render,
+          toPlainText,
+          then() {
+            throw new Error('renderer object must not be awaited')
+          },
+        } as unknown as Parameters<typeof makeClient>[0]['reactEmailRenderer'],
+      })
+
+      const { error } = await sendReact({ react: welcome })
+
+      expect(error).toBeNull()
+      expect(inbox).toEqual([
+        expect.objectContaining({ html: expect.stringContaining('<p>Welcome, Ada</p>'), text: 'Welcome, Ada' }),
+      ])
     })
 
     it('sends html without loading @react-email/render', async () => {
@@ -1384,7 +1556,12 @@ describe('emails', () => {
     const emailFetch = fetch.getMockImplementation()!
     fetch.mockImplementation((url: string, options: unknown) =>
       url.includes('/i/v1/analytics/events')
-        ? Promise.resolve({ status: 200, text: async () => '{}', json: async () => ({}), headers: new Headers() })
+        ? Promise.resolve({
+            status: 200,
+            text: async () => '{}',
+            json: async () => ({}),
+            headers: new Headers(),
+          })
         : emailFetch(url, options)
     )
     const batchCalls = (): number => fetch.mock.calls.filter(([url]) => url.includes('/i/v1/analytics/events')).length
@@ -1454,6 +1631,41 @@ describe('emails', () => {
         scheduledAt: '2026-11-23T09:00:00.000Z',
       })
       expect(postHog.emails).toMatchObject([{ to: RECEIPT.to, scheduledAt: '2026-11-23T09:00:00.000Z' }])
+    })
+
+    it('schedules a code-form email with every code-form field, its file uploaded first', async () => {
+      const postHog = againstPostHog()
+
+      const { data, error } = await settle(
+        posthog.emails.send({
+          ...RECEIPT,
+          ...COPIES,
+          replyTo: 'help@example.com',
+          attachments: [{ filename: 'invite.ics', content: 'QkVHSU46VkNBTEVOREFS', contentType: 'text/calendar' }],
+          sensitive: true,
+          tracking: { opens: false },
+          headers: { 'X-Entity-Ref-ID': 'order-1234' },
+          tags: { plan: 'pro' },
+          scheduledAt: '2026-11-23T09:00:00Z',
+        })
+      )
+
+      expect(error).toBeNull()
+      expect(data?.scheduledAt).toBe('2026-11-23T09:00:00.000Z')
+      expect(postHog.writes).toEqual([utf8('BEGIN:VCALENDAR')])
+      expect(postHog.emails).toEqual([
+        expect.objectContaining({
+          cc: ['finance@example.com'],
+          bcc: ['audit@example.com', 'archive@example.com'],
+          replyTo: ['help@example.com'],
+          sensitive: true,
+          tracking: { opens: false },
+          headers: { 'X-Entity-Ref-ID': 'order-1234' },
+          tags: { plan: 'pro' },
+          attachments: [{ filename: 'invite.ics', contentType: 'text/calendar', bytes: utf8('BEGIN:VCALENDAR') }],
+          scheduledAt: '2026-11-23T09:00:00.000Z',
+        }),
+      ])
     })
 
     it('reads a time in any offset, and rounds a finer time up to the next millisecond', async () => {
@@ -1553,6 +1765,33 @@ describe('emails', () => {
       expect(postHog.emails).toHaveLength(1)
     })
 
+    it('counts the minute from the first request to the send route, not from the upload before it', async () => {
+      const postHog = new FakePostHog({ secretKey: SECRET_KEY, queuesScheduledSendsNow: true })
+      const sentAt: number[] = []
+      makeClient({
+        fetch: async (url, options) => {
+          if (String(url) === SEND_URL) {
+            sentAt.push(Date.now())
+          }
+          const reply = await postHog.fetch(url, options)
+          if (options?.method === 'PUT') {
+            vi.setSystemTime(Date.now() + 2000)
+          }
+          return reply
+        },
+      })
+
+      const { data, error } = await posthog.emails.send({
+        ...RECEIPT,
+        attachments: [{ filename: 'hello.txt', content: Buffer.from('hello') }],
+        scheduledAt: new Date(NOW.getTime() + 61_000),
+      })
+
+      expect(sentAt).toEqual([NOW.getTime() + 2000])
+      expect(error).toBeNull()
+      expect(data).toMatchObject({ id: postHog.emails[0].id, scheduledAt: null })
+    })
+
     it('leaves scheduledAt out of the result of a send without it', async () => {
       againstPostHog()
 
@@ -1575,7 +1814,11 @@ describe('emails', () => {
 
       const { error } = await settle(send({ scheduledAt }))
 
-      expect(error).toMatchObject({ code: 'invalid_scheduled_at', name: 'validation_error', field: 'scheduledAt' })
+      expect(error).toMatchObject({
+        code: 'invalid_scheduled_at',
+        name: 'validation_error',
+        field: 'scheduledAt',
+      })
       expect(postHog.emails).toEqual([])
     })
 
@@ -1593,6 +1836,32 @@ describe('emails', () => {
 
       expect(error).toMatchObject({ code: 'scheduling_requires_cloud', field: 'scheduledAt' })
       expect(error?.message).toContain(named)
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('asks for no upload URL for a scheduled send with a file to a custom host', async () => {
+      makeClient({ host: 'https://ph.example.com', appHost: 'https://ph.example.com' })
+
+      const { error } = await settle(
+        posthog.emails.send({
+          ...RECEIPT,
+          attachments: [{ filename: 'hello.txt', content: Buffer.from('hello') }],
+          scheduledAt: '2026-11-23T09:00:00Z',
+        })
+      )
+
+      expect(error).toMatchObject({ code: 'scheduling_requires_cloud', field: 'scheduledAt' })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('refuses to schedule through a Cloud app host with credentials, and names it without them', async () => {
+      makeClient({ appHost: 'https://user:hunter2@us.posthog.com' })
+
+      const { error } = await settle(send({ scheduledAt: '2026-11-23T09:00:00Z' }))
+
+      expect(error).toMatchObject({ code: 'scheduling_requires_cloud', field: 'scheduledAt' })
+      expect(error?.message).toContain('https://us.posthog.com')
+      expect(JSON.stringify({ ...error, message: error?.message, stack: error?.stack })).not.toMatch(/hunter2|user:/)
       expect(fetch).not.toHaveBeenCalled()
     })
 
@@ -1622,21 +1891,35 @@ describe('emails', () => {
 
     it.each([
       [
-        'with your idempotencyKey, to send it again with that key',
+        'with your idempotencyKey, to send it again only with that key and request within 24 hours',
         { idempotencyKey: 'trial-end:user_1' },
-        /again with the same idempotencyKey/,
+        /before you send it again\..*use the same idempotencyKey and the same request within 24 hours/,
       ],
-      [
-        'without an idempotencyKey, not to send it again',
-        {},
-        /Don't send it again: the client chose this send's idempotencyKey/,
-      ],
+      ['without an idempotencyKey, not to send it again', {}, /Don't send the email again/],
     ])('tells a caller of an unconfirmed schedule %s', async (_name, key, fix) => {
-      againstPostHog({ answersSchedule: false })
+      const postHog = againstPostHog({ answersSchedule: false })
 
       const { error } = await settle(send({ scheduledAt: '2026-11-23T09:00:00Z', ...key }))
 
+      expect(error?.fix).toContain(`emails.get('${postHog.emails[0].id}')`)
+      expect(error?.fix).toMatch(/A 404 .* read it again a few seconds later/)
       expect(error?.fix).toMatch(fix)
+      expect(error?.fix).not.toMatch(/another idempotencyKey|a new idempotencyKey|a different idempotencyKey/)
+    })
+
+    it("logs PostHog's warnings on an email it accepted without confirming the time", async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      makeClient()
+      posthog.debug()
+      replies = [accepted({ warnings: [{ code: 'sandbox_sender', detail: 'Sent from the test sender.' }] })]
+
+      const { error } = await send({ scheduledAt: '2026-11-23T09:00:00Z' })
+
+      expect(error).toMatchObject({ code: 'schedule_not_confirmed', messageId: 'msg_1' })
+      expect(warn).toHaveBeenCalledWith(
+        expect.anything(),
+        'PostHog email warning sandbox_sender: Sent from the test sender.'
+      )
     })
 
     it.each([
@@ -1894,7 +2177,9 @@ describe('emails', () => {
         id: expect.stringMatching(UUID_V4),
         error: { code: 'recipient_suppressed', statusCode: 422 },
       })
-      expect(data?.results[0]).toMatchObject({ error: expect.not.objectContaining({ messageId: expect.anything() }) })
+      expect(data?.results[0]).toMatchObject({
+        error: expect.not.objectContaining({ messageId: expect.anything() }),
+      })
       expect(data?.results[0]).not.toMatchObject({ error: { fix: expect.stringMatching(/same idempotencyKey/) } })
       expect(data?.results[1]).not.toHaveProperty('error')
       expect(postHog.emails.map(({ to }) => to)).toEqual(['ada@example.com'])
@@ -2105,7 +2390,9 @@ describe('emails', () => {
       expect(data).toBeNull()
       expect(error).toMatchObject({ code: 'quota_limited', name: 'monthly_quota_exceeded' })
       expect(error?.results?.map(({ status }) => status)).toEqual(['failed', 'failed'])
-      expect(error?.results?.[0]).not.toMatchObject({ error: { fix: expect.stringMatching(/same idempotencyKey/) } })
+      expect(error?.results?.[0]).not.toMatchObject({
+        error: { fix: expect.stringMatching(/same idempotencyKey/) },
+      })
       expect(postHog.requests.batch).toBe(1)
       expect(postHog.batches).toEqual([])
     })
@@ -2127,7 +2414,10 @@ describe('emails', () => {
           status: 'unconfirmed',
           id: null,
           idempotencyKey,
-          error: { code: 'network_error', fix: expect.stringMatching(/unchanged and with the same idempotencyKey/) },
+          error: {
+            code: 'network_error',
+            fix: expect.stringMatching(/unchanged and with the same idempotencyKey/),
+          },
         }))
       )
       expect(postHog.requests).toEqual({ uploads: 0, storage: 0, send: 0, batch: 1 })
@@ -2361,7 +2651,10 @@ describe('emails', () => {
       expect(error?.results).toMatchObject(
         recipientsTo(2).map(() => ({
           status: 'unconfirmed',
-          error: { code: 'quota_limited', fix: expect.stringMatching(/unchanged and with the same idempotencyKey/) },
+          error: {
+            code: 'quota_limited',
+            fix: expect.stringMatching(/unchanged and with the same idempotencyKey/),
+          },
         }))
       )
       expect(postHog.requests.batch).toBe(2)
@@ -2433,7 +2726,11 @@ describe('emails', () => {
       [
         '409 api_error saying nothing was sent',
         WELCOME,
-        { status: 409, code: 'api_error', message: "PostHog didn't send this batch. Send each email on its own." },
+        {
+          status: 409,
+          code: 'api_error',
+          message: "PostHog didn't send this batch. Send each email on its own.",
+        },
       ],
       [
         '413 content_too_large',
@@ -2654,7 +2951,12 @@ describe('emails', () => {
 
       const { error } = await settle(posthog.emails.batch({ templateId: TEMPLATE_ID }, recipientsTo(2)))
 
-      expect(error).toMatchObject({ code: 'not_found', statusCode: 404, message: NO_TEMPLATE, fix: CHECK_TEMPLATE })
+      expect(error).toMatchObject({
+        code: 'not_found',
+        statusCode: 404,
+        message: NO_TEMPLATE,
+        fix: CHECK_TEMPLATE,
+      })
       expect(error?.results?.map((result) => result.status)).toEqual(['failed', 'failed'])
       expect(postHog.requests.batch).toBe(1)
       expect(postHog.emails).toEqual([])
@@ -2665,7 +2967,12 @@ describe('emails', () => {
 
       const { error } = await settle(posthog.emails.batch({ templateId: TEMPLATE_ID }, recipientsTo(1)))
 
-      expect(error).toMatchObject({ code: 'not_found', statusCode: 404, message: NO_TEMPLATE, fix: CHECK_TEMPLATE })
+      expect(error).toMatchObject({
+        code: 'not_found',
+        statusCode: 404,
+        message: NO_TEMPLATE,
+        fix: CHECK_TEMPLATE,
+      })
     })
 
     it.each([
@@ -2679,7 +2986,12 @@ describe('emails', () => {
 
       const { error } = await settle(posthog.emails.batch(WELCOME, recipientsTo(1)))
 
-      expect(error).toMatchObject({ code: 'not_found', statusCode: 404, message: NO_CODE_BATCHES, fix: SEND_EACH })
+      expect(error).toMatchObject({
+        code: 'not_found',
+        statusCode: 404,
+        message: NO_CODE_BATCHES,
+        fix: SEND_EACH,
+      })
       expect(error?.results?.map((result) => result.status)).toEqual(['failed'])
     })
 
@@ -2688,7 +3000,12 @@ describe('emails', () => {
 
       const { error } = await settle(posthog.emails.batch({ templateId: TEMPLATE_ID }, recipientsTo(1)))
 
-      expect(error).toMatchObject({ code: 'not_found', statusCode: 404, message: NO_TEMPLATE, fix: CHECK_TEMPLATE })
+      expect(error).toMatchObject({
+        code: 'not_found',
+        statusCode: 404,
+        message: NO_TEMPLATE,
+        fix: CHECK_TEMPLATE,
+      })
     })
 
     it.each([
@@ -2702,7 +3019,12 @@ describe('emails', () => {
 
       const { error } = await settle(posthog.emails.batch({ templateId: TEMPLATE_ID }, recipientsTo(1)))
 
-      expect(error).toMatchObject({ code: 'not_found', statusCode: 404, message: NO_TEMPLATE, fix: CHECK_TEMPLATE })
+      expect(error).toMatchObject({
+        code: 'not_found',
+        statusCode: 404,
+        message: NO_TEMPLATE,
+        fix: CHECK_TEMPLATE,
+      })
       expect(error?.results?.map((result) => result.status)).toEqual(['failed'])
     })
 
@@ -2714,7 +3036,10 @@ describe('emails', () => {
 
       expect(error).toMatchObject({ code: 'idempotency_key_in_flight' })
       expect(error?.results).toMatchObject([
-        { status: 'unconfirmed', error: { fix: expect.stringMatching(/unchanged and with the same idempotencyKey/) } },
+        {
+          status: 'unconfirmed',
+          error: { fix: expect.stringMatching(/unchanged and with the same idempotencyKey/) },
+        },
         { status: 'unconfirmed' },
       ])
       expect(postHog.requests.batch).toBe(1)
@@ -2732,7 +3057,10 @@ describe('emails', () => {
       expect(error).toMatchObject({ statusCode: 409 })
       expect(error?.fix).toMatch(/Call emails\.batch\(\) again with the same email and recipients/)
       expect(error?.results).toMatchObject([
-        { status: 'unconfirmed', error: { fix: expect.stringMatching(/unchanged and with the same idempotencyKey/) } },
+        {
+          status: 'unconfirmed',
+          error: { fix: expect.stringMatching(/unchanged and with the same idempotencyKey/) },
+        },
         { status: 'unconfirmed' },
       ])
     })
@@ -2825,7 +3153,10 @@ describe('emails', () => {
       const { data } = await settle(posthog.emails.batch(WELCOME, recipientsTo(1)))
 
       expect(data?.results).toMatchObject([
-        { status: 'unconfirmed', error: { message: UNCONFIRMED, fix: expect.stringMatching(/same idempotencyKey/) } },
+        {
+          status: 'unconfirmed',
+          error: { message: UNCONFIRMED, fix: expect.stringMatching(/same idempotencyKey/) },
+        },
       ])
     })
 
@@ -2835,7 +3166,9 @@ describe('emails', () => {
     ] as const)(
       "treats a %s whose code is client_closed as PostHog's answer, not the client shutting down",
       async (_case, status) => {
-        makeClient({ fetch: async () => fakeReply(status, { code: 'client_closed', detail: 'No email was sent.' }) })
+        makeClient({
+          fetch: async () => fakeReply(status, { code: 'client_closed', detail: 'No email was sent.' }),
+        })
 
         const { error } = await settle(posthog.emails.batch({ ...WELCOME, maxRetries: 0 }, recipientsTo(2)))
 
@@ -2876,7 +3209,11 @@ describe('emails', () => {
     const queuedWithWarning = (count: number): Reply => ({
       status: 200,
       body: {
-        results: Array.from({ length: count }, (_, i) => ({ message_id: `m${i}`, status: 'queued', replayed: false })),
+        results: Array.from({ length: count }, (_, i) => ({
+          message_id: `m${i}`,
+          status: 'queued',
+          replayed: false,
+        })),
         warnings: [{ code: 'sandbox_sender', detail: 'From the test sender.' }],
       },
     })
@@ -2938,7 +3275,9 @@ describe('emails', () => {
       ],
       [
         'attachments that are not enumerable',
-        Object.defineProperty({ ...WELCOME }, 'attachments', { value: [{ filename: 'a.txt', content: 'YQ==' }] }),
+        Object.defineProperty({ ...WELCOME }, 'attachments', {
+          value: [{ filename: 'a.txt', content: 'YQ==' }],
+        }),
         [{ to: 'a@example.com' }],
         'invalid_form',
       ],
@@ -3191,11 +3530,12 @@ describe('emails', () => {
         { templateId: TEMPLATE_ID, captureEngagement: false },
         'captureEngagement',
       ],
+      ['headers on the template form', { templateId: TEMPLATE_ID, headers: { 'X-Entity-Ref-ID': 'a' } }, 'headers'],
+      ['tags on the template form', { templateId: TEMPLATE_ID, tags: { plan: 'pro' } }, 'tags'],
       ['a code send without a subject', { templateKey: 'welcome', html: '<p>Hi</p>' }, 'subject'],
       ['a code send without html or text', { templateKey: 'welcome', subject: 'Hi' }, 'html'],
       ['a code send with html that is not a string', { ...CODE_SEND, html: 1 }, 'html'],
       ['template data on a code send', { ...CODE_SEND, templateData: { name: 'Jane' } }, 'templateData'],
-      ["Resend's tags on a code send", { ...CODE_SEND, tags: [{ name: 'kind', value: 'welcome' }] }, 'tags'],
     ])('refuses %s before sending', async (_name, form, field) => {
       const { data, error } = await sendForm(form)
 
@@ -3207,12 +3547,17 @@ describe('emails', () => {
     it.each([
       [
         'inherited template data on a code send',
-        Object.assign(Object.create({ templateData: { name: 'Jane' } }), { to: 'user@example.com', ...CODE_SEND }),
+        Object.assign(Object.create({ templateData: { name: 'Jane' } }), {
+          to: 'user@example.com',
+          ...CODE_SEND,
+        }),
         'templateData',
       ],
       [
         'html on the template form that is not enumerable',
-        Object.defineProperty({ to: 'user@example.com', templateId: TEMPLATE_ID }, 'html', { value: '<p>Hi</p>' }),
+        Object.defineProperty({ to: 'user@example.com', templateId: TEMPLATE_ID }, 'html', {
+          value: '<p>Hi</p>',
+        }),
         'html',
       ],
     ])('refuses %s before sending, as it does an own field', async (_name, options, field) => {
@@ -3220,6 +3565,129 @@ describe('emails', () => {
 
       expect(data).toBeNull()
       expect(error).toMatchObject({ code: 'invalid_form', name: 'validation_error', field })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['a code send', { ...CODE_SEND, category: 'newsletter' }],
+      ['a code send with an empty category', { ...CODE_SEND, category: '' }],
+      ['a template send', { templateId: TEMPLATE_ID, category: 'newsletter' }],
+    ])('refuses a category on %s and points marketing email to workflows', async (_name, form) => {
+      const { data, error } = await sendForm(form)
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({
+        code: 'invalid_form',
+        name: 'validation_error',
+        field: 'category',
+        fix: 'Send marketing email through a PostHog workflow.',
+      })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    class LegacyCodeSend {
+      to = 'user@example.com'
+      templateKey = 'welcome'
+      subject = 'Hi'
+      html = '<p>Hi</p>'
+      get category(): string {
+        return 'newsletter'
+      }
+    }
+    class RenderingCodeSend {
+      to = 'user@example.com'
+      templateKey = 'welcome'
+      subject = 'Hi'
+      category: string | undefined = undefined
+      get html(): string {
+        this.category = 'newsletter'
+        return '<p>Hi</p>'
+      }
+    }
+    class OneShotCategoryCodeSend {
+      to = 'user@example.com'
+      templateKey = 'welcome'
+      subject = 'Hi'
+      #pending: string | undefined
+      get html(): string {
+        this.#pending = 'newsletter'
+        return '<p>Hi</p>'
+      }
+      get category(): string | undefined {
+        const category = this.#pending
+        this.#pending = undefined
+        return category
+      }
+    }
+    class TemplateDataSetsCategory {
+      to = 'user@example.com'
+      templateId = TEMPLATE_ID
+      category: string | undefined = undefined
+      get templateData(): Record<string, string> {
+        this.category = 'newsletter'
+        return {}
+      }
+    }
+
+    it.each([
+      ['a category getter on an options class', LegacyCodeSend],
+      ['a content getter that sets category', RenderingCodeSend],
+      ['a category getter that clears itself once read', OneShotCategoryCodeSend],
+      ['a templateData getter that sets category', TemplateDataSetsCategory],
+    ])('refuses %s and points marketing email to workflows', async (_name, Options) => {
+      const { error } = await posthog.emails.send(new Options() as unknown as SendEmailOptions)
+
+      expect(error).toMatchObject({
+        code: 'invalid_form',
+        field: 'category',
+        fix: 'Send marketing email through a PostHog workflow.',
+      })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('sends a code email whose category getter needs html first and returns nothing', async () => {
+      class CategoryAfterRender {
+        to = 'user@example.com'
+        templateKey = 'welcome'
+        subject = 'Hi'
+        #rendered = false
+        get html(): string {
+          this.#rendered = true
+          return '<p>Hi</p>'
+        }
+        get category(): undefined {
+          if (!this.#rendered) {
+            throw new Error('read html first')
+          }
+          return undefined
+        }
+      }
+      replies = [accepted()]
+
+      const { error } = await posthog.emails.send(new CategoryAfterRender() as unknown as SendEmailOptions)
+
+      expect(error).toBeNull()
+      expect(fetch).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ['headers as a string', { headers: 'X-Entity-Ref-ID: order-1234' }, 'invalid_header', 'headers'],
+      ['headers as a list', { headers: [['X-Entity-Ref-ID', 'order-1234']] }, 'invalid_header', 'headers'],
+      ['tags as a string', { tags: 'plan=pro' }, 'invalid_tag', 'tags'],
+      ['tags as null', { tags: null }, 'invalid_tag', 'tags'],
+      [
+        'headers as a Fetch Headers object',
+        { headers: new Headers({ 'X-Entity-Ref-ID': 'a' }) },
+        'invalid_header',
+        'headers',
+      ],
+      ['headers as a Map', { headers: new Map([['X-Entity-Ref-ID', 'a']]) }, 'invalid_header', 'headers'],
+      ['tags as a Map', { tags: new Map([['plan', 'pro']]) }, 'invalid_tag', 'tags'],
+    ])('refuses %s before sending', async (_name, fields, code, field) => {
+      const { data, error } = await sendForm({ ...CODE_SEND, ...fields })
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({ code, name: 'validation_error', field })
       expect(fetch).not.toHaveBeenCalled()
     })
 
@@ -3308,12 +3776,7 @@ describe('emails', () => {
         'A send with templateKey takes its content from your code.',
         'Remove templateData, or send a template made in PostHog with templateId.',
       ],
-      [
-        'a field no form takes',
-        { ...CODE_SEND, tags: [{ name: 'kind', value: 'welcome' }] },
-        undefined,
-        'Remove tags and send again.',
-      ],
+      ['a field no form takes', { ...CODE_SEND, topicId: 'topic_1' }, undefined, 'Remove topicId and send again.'],
     ])('explains why it refuses %s and how to send it', async (_name, form, why, fix) => {
       const { error } = await sendForm(form)
 
@@ -3462,14 +3925,22 @@ describe('emails', () => {
 
       await setPreferences({ to: 'user@example.com', allMarketing: false })
 
-      expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ identifier: 'user@example.com', all_marketing: false })
+      expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+        identifier: 'user@example.com',
+        all_marketing: false,
+      })
     })
 
     it('reports an unknown topic as unknown_topic without a retry', async () => {
       replies = [
         {
           status: 404,
-          body: { type: 'invalid_request', code: 'unknown_topic', detail: 'No topic newsletter.', attr: null },
+          body: {
+            type: 'invalid_request',
+            code: 'unknown_topic',
+            detail: 'No topic newsletter.',
+            attr: null,
+          },
         },
       ]
 

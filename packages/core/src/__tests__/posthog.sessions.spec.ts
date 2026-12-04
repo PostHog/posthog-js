@@ -51,6 +51,60 @@ describe('PostHog Core', () => {
       expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionId)).not.toEqual(sessionId)
     })
 
+    it('stores the session timestamp at most once every 5 seconds', () => {
+      const timestampWrites = (): number[] =>
+        mocks.storage.setItem.mock.calls
+          .filter(([key]: [string]) => key === PostHogPersistedProperty.SessionLastTimestamp)
+          .map(([, value]: [string, number]) => value)
+
+      vi.setSystemTime(new Date('2022-01-01T12:00:00'))
+      posthog.capture('test')
+      vi.setSystemTime(new Date('2022-01-01T12:00:01'))
+      posthog.capture('test')
+      vi.setSystemTime(new Date('2022-01-01T12:00:04'))
+      posthog.capture('test')
+      expect(timestampWrites()).toEqual([new Date('2022-01-01T12:00:00').getTime()])
+
+      vi.setSystemTime(new Date('2022-01-01T12:00:05'))
+      posthog.capture('test')
+      expect(timestampWrites()).toEqual([
+        new Date('2022-01-01T12:00:00').getTime(),
+        new Date('2022-01-01T12:00:05').getTime(),
+      ])
+    })
+
+    it('expires the session from the latest activity, not the stored timestamp', () => {
+      vi.setSystemTime(new Date('2022-01-01T12:00:00'))
+      posthog.capture('test')
+      const sessionId = posthog.getPersistedProperty(PostHogPersistedProperty.SessionId)
+      vi.setSystemTime(new Date('2022-01-01T12:00:04'))
+      posthog.capture('test')
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionLastTimestamp)).toEqual(
+        new Date('2022-01-01T12:00:00').getTime()
+      )
+
+      // 30m02s after the stored timestamp, 29m58s after the latest activity
+      vi.setSystemTime(new Date('2022-01-01T12:30:02'))
+      posthog.capture('test')
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionId)).toEqual(sessionId)
+
+      vi.setSystemTime(new Date('2022-01-01T13:00:03'))
+      posthog.capture('test')
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionId)).not.toEqual(sessionId)
+    })
+
+    it('uses a session timestamp stored by someone else over the in-memory activity', () => {
+      vi.setSystemTime(new Date('2022-01-01T12:00:00'))
+      posthog.capture('test')
+      const sessionId = posthog.getPersistedProperty(PostHogPersistedProperty.SessionId)
+      vi.setSystemTime(new Date('2022-01-01T12:00:04'))
+      posthog.capture('test')
+
+      posthog.setPersistedProperty(PostHogPersistedProperty.SessionLastTimestamp, Date.now() - 31 * 60 * 1000)
+      posthog.capture('test')
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionId)).not.toEqual(sessionId)
+    })
+
     it('should reset sessionId if called', () => {
       posthog.capture('test')
       const sessionId = posthog.getPersistedProperty(PostHogPersistedProperty.SessionId)

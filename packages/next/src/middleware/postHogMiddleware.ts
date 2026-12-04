@@ -1,9 +1,23 @@
+import { isFunction } from '@posthog/core'
 import { NextResponse } from 'next/server.js'
 import type { NextRequest } from 'next/server.js'
-import { getPostHogCookieName, readPostHogCookie, serializePostHogCookie, isOptedOut } from '../shared/cookie.js'
+import {
+    getPostHogCookieName,
+    readPostHogCookie,
+    serializePostHogCookie,
+    isOptedOut,
+    type ConsentConfig,
+} from '../shared/cookie.js'
 import { generateAnonymousId } from '../shared/identity.js'
-import { resolveApiKey, resolveHostOrDefault } from '../shared/config.js'
-import { COOKIE_MAX_AGE_SECONDS, DEFAULT_INGEST_PATH } from '../shared/constants.js'
+import {
+    getProjectTokenOption,
+    isUsableClientProjectToken,
+    normalizeConfigValue,
+    resolveHost,
+    resolveProjectToken,
+    type ProjectTokenOptions,
+} from '../shared/config.js'
+import { COOKIE_MAX_AGE_SECONDS, DEFAULT_API_HOST, DEFAULT_INGEST_PATH } from '../shared/constants.js'
 
 export interface PostHogProxyOptions {
     /** Path prefix to intercept. Default: '/ingest'. */
@@ -15,12 +29,7 @@ export interface PostHogProxyOptions {
 /**
  * Configuration for the PostHog middleware.
  */
-export interface PostHogMiddlewareOptions {
-    /**
-     * PostHog project API key (starts with phc_).
-     * If omitted, reads from `NEXT_PUBLIC_POSTHOG_KEY` env var.
-     */
-    apiKey?: string
+export interface PostHogMiddlewareOptions extends ProjectTokenOptions {
     /** Cookie max age in seconds. Default: 365 days. */
     cookieMaxAgeSeconds?: number
     /**
@@ -41,27 +50,36 @@ export interface PostHogMiddlewareOptions {
      */
     response?: NextResponse
     /**
-     * Whether the middleware seeds the anonymous identity cookie on first visit.
+     * Whether the middleware manages the anonymous identity cookie.
      *
      * When `true` (the default), the middleware generates a UUIDv7 anonymous ID
-     * and sets the `ph_<key>_posthog` cookie on the first request so that server
-     * and client share the same identity from the first render.
+     * and sets the `ph_<key>_posthog` cookie on the first request (unless the user
+     * is opted out per `consent`) so that server and client share the same identity
+     * from the first render.
      *
-     * Set to `false` if you need user consent before setting any cookies. The
-     * middleware will not set the cookie and it will only be created by the
-     * client SDK.
+     * Set to `false` to disable middleware cookie seeding and cleanup completely
+     * (for example, when using `postHogMiddleware` only as a reverse proxy or with
+     * non-cookie client persistence). To defer cookie seeding until a user grants
+     * consent, keep `seedAnonymousCookie: true` and set
+     * `consent: { opt_out_capturing_by_default: true }`.
      */
     seedAnonymousCookie?: boolean
     /**
-     * Custom name for the consent cookie.
-     * Mirrors the client-side `consent_persistence_name` option.
+     * Consent configuration matching your client-side `PostHogProvider` / `createPostHog`
+     * settings (`opt_out_capturing_by_default`, `consent_persistence_name`,
+     * `opt_out_capturing_cookie_prefix`).
+     *
+     * Defaults to checking the `__ph_opt_in_out_<token>` cookie and treating users
+     * as opted in unless the cookie opts them out.
+     *
+     * @example
+     * ```ts
+     * export default postHogMiddleware({
+     *     consent: { opt_out_capturing_by_default: true },
+     * })
+     * ```
      */
-    consentCookieName?: string
-    /**
-     * Custom prefix for the consent cookie (appended with apiKey).
-     * Mirrors the client-side `opt_out_capturing_cookie_prefix` option.
-     */
-    consentCookiePrefix?: string
+    consent?: ConsentConfig
     /**
      * Proxy PostHog API requests through your app's domain.
      *
@@ -81,38 +99,235 @@ export interface PostHogMiddlewareOptions {
 
 interface ResolvedRewriteConfig {
     pathPrefix: string
-    host: string
+    apiTarget: URL | null
+    assetsTarget: URL | null
+    projectToken?: string
 }
 
-function resolveProxyConfig(proxy: boolean | PostHogProxyOptions | undefined): ResolvedRewriteConfig | null {
+const ALLOWED_PROXY_METHODS = new Set(['GET', 'POST', 'OPTIONS', 'HEAD'])
+const ALLOWED_PROXY_METHODS_HEADER = 'GET, POST, OPTIONS, HEAD'
+
+const POSTHOG_CLOUD_ASSETS_HOSTS: Record<string, string> = {
+    'us.i.posthog.com': 'us-assets.i.posthog.com',
+    'eu.i.posthog.com': 'eu-assets.i.posthog.com',
+    'app.posthog.com': 'us-assets.i.posthog.com',
+    'us.posthog.com': 'us-assets.i.posthog.com',
+    'eu.posthog.com': 'eu-assets.i.posthog.com',
+}
+
+const ALLOWED_PROXY_REQUEST_HEADERS = new Set([
+    'accept',
+    'accept-encoding',
+    'accept-language',
+    'access-control-request-headers',
+    'access-control-request-method',
+    'cache-control',
+    'cf-connecting-ip',
+    'content-encoding',
+    'content-length',
+    'content-type',
+    'dnt',
+    'fastly-client-ip',
+    'fly-client-ip',
+    'forwarded',
+    'if-modified-since',
+    'if-none-match',
+    'origin',
+    'sec-gpc',
+    'true-client-ip',
+    'user-agent',
+    'x-forwarded-for',
+    'x-real-ip',
+    'x-vercel-forwarded-for',
+])
+
+const BEARER_SCHEME_REGEX = /^bearer\s+/i
+const POSTHOG_TOKEN_PREFIX_REGEX = /^ph[csx]_[^\s,]+$/
+const ENCODED_PATH_SEPARATOR_REGEX = /%2f|%5c/i
+
+function parseProxyTargetUrl(rawHost: string): URL | null {
+    try {
+        // oxlint-disable-next-line compat/compat
+        const parsed = new URL(rawHost)
+        if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
+            return null
+        }
+        return parsed
+    } catch {
+        return null
+    }
+}
+
+function deriveAssetsTarget(apiTarget: URL): URL {
+    const cloudAssetsHost = POSTHOG_CLOUD_ASSETS_HOSTS[apiTarget.hostname.toLowerCase()]
+    if (cloudAssetsHost) {
+        const derived = new URL(apiTarget.toString())
+        derived.hostname = cloudAssetsHost
+        return derived
+    }
+
+    return apiTarget
+}
+
+function normalizePathPrefix(rawPrefix?: string): string {
+    const normalized = normalizeConfigValue(rawPrefix)
+    if (!normalized) {
+        return DEFAULT_INGEST_PATH
+    }
+    const withLeadingSlash = normalized.startsWith('/') ? normalized : `/${normalized}`
+    const withoutTrailingSlash = withLeadingSlash.replace(/\/+$/, '')
+    return withoutTrailingSlash || DEFAULT_INGEST_PATH
+}
+
+function resolveProxyConfig(
+    proxy: boolean | PostHogProxyOptions | undefined,
+    projectToken?: string
+): ResolvedRewriteConfig | null {
     if (!proxy) {
         return null
     }
     const options = typeof proxy === 'object' ? proxy : {}
-    const prefix = options.pathPrefix ?? DEFAULT_INGEST_PATH
-    return {
-        pathPrefix: prefix.startsWith('/') ? prefix : `/${prefix}`,
-        host: resolveHostOrDefault(options.host),
+    const pathPrefix = normalizePathPrefix(options.pathPrefix)
+
+    const explicitHost = normalizeConfigValue(options.host)
+    let apiTarget: URL | null
+    if (explicitHost) {
+        apiTarget = parseProxyTargetUrl(explicitHost)
+        if (!apiTarget) {
+            // oxlint-disable-next-line no-console
+            console.warn('[PostHog Next.js] Invalid proxy.host — proxy requests will be rejected')
+        }
+    } else {
+        const envHost = resolveHost()
+        if (envHost) {
+            apiTarget = parseProxyTargetUrl(envHost)
+            if (!apiTarget) {
+                // oxlint-disable-next-line no-console
+                console.warn(
+                    '[PostHog Next.js] Invalid NEXT_PUBLIC_POSTHOG_HOST — proxy requests will be rejected. Set proxy.host or use an absolute http(s) URL.'
+                )
+            }
+        } else {
+            apiTarget = parseProxyTargetUrl(DEFAULT_API_HOST)
+        }
     }
+
+    const assetsTarget = apiTarget ? deriveAssetsTarget(apiTarget) : null
+    return { pathPrefix, apiTarget, assetsTarget, projectToken }
+}
+
+function isAssetPath(pathname: string): boolean {
+    return (
+        pathname === '/static' ||
+        pathname.startsWith('/static/') ||
+        pathname === '/array' ||
+        pathname.startsWith('/array/')
+    )
+}
+
+function isAllowedPostHogAuthHeader(value: string, projectToken?: string): boolean {
+    const match = BEARER_SCHEME_REGEX.exec(value)
+    if (!match) {
+        return false
+    }
+    const token = value.slice(match[0].length).trim()
+    if (POSTHOG_TOKEN_PREFIX_REGEX.test(token)) {
+        return true
+    }
+    return Boolean(projectToken && token === projectToken)
+}
+
+function isAllowedProxyHeader(name: string, value: string, isAsset: boolean, projectToken?: string): boolean {
+    const lower = name.toLowerCase()
+    if (ALLOWED_PROXY_REQUEST_HEADERS.has(lower)) {
+        return true
+    }
+    if (lower.startsWith('posthog-') || lower.startsWith('sec-ch-ua') || lower.startsWith('sec-fetch-')) {
+        return true
+    }
+    if (!isAsset && (lower === 'referer' || lower === 'x-conversations-token')) {
+        return true
+    }
+    if (!isAsset && lower === 'authorization') {
+        return isAllowedPostHogAuthHeader(value, projectToken)
+    }
+    return false
+}
+
+function buildSanitizedProxyHeaders(
+    request: NextRequest,
+    target: URL,
+    isAsset: boolean,
+    projectToken?: string
+): Headers {
+    const sanitized = new Headers()
+    const rawHeaders = request.headers
+    if (rawHeaders && isFunction(rawHeaders.forEach)) {
+        rawHeaders.forEach((value, name) => {
+            if (isAllowedProxyHeader(name, value, isAsset, projectToken)) {
+                sanitized.set(name, value)
+            }
+        })
+    }
+    sanitized.set('host', target.host)
+    return sanitized
 }
 
 function rewriteToPostHog(request: NextRequest, config: ResolvedRewriteConfig): NextResponse {
-    const pathname = request.nextUrl.pathname.slice(config.pathPrefix.length) || '/'
-    // oxlint-disable-next-line compat/compat
-    const url = new URL(pathname, config.host)
-    // oxlint-disable-next-line compat/compat
-    const hostOrigin = new URL('/', config.host).origin
+    if (request.method && !ALLOWED_PROXY_METHODS.has(request.method.toUpperCase())) {
+        return new NextResponse('Method Not Allowed', {
+            status: 405,
+            headers: { Allow: ALLOWED_PROXY_METHODS_HEADER },
+        })
+    }
 
-    if (url.origin !== hostOrigin) {
+    if (!config.apiTarget) {
+        return new NextResponse('Invalid rewrite destination', { status: 400 })
+    }
+
+    const pathname = request.nextUrl.pathname.slice(config.pathPrefix.length) || '/'
+
+    if (pathname.startsWith('//') || pathname.includes('\\') || ENCODED_PATH_SEPARATOR_REGEX.test(pathname)) {
+        return new NextResponse('Invalid rewrite destination', { status: 400 })
+    }
+
+    let normalizedPathname: string
+    try {
+        // oxlint-disable-next-line compat/compat
+        const parsedPath = new URL(pathname, 'https://posthog.invalid')
+        if (parsedPath.origin !== 'https://posthog.invalid' || parsedPath.username || parsedPath.password) {
+            return new NextResponse('Invalid rewrite destination', { status: 400 })
+        }
+        normalizedPathname = parsedPath.pathname
+    } catch {
+        return new NextResponse('Invalid rewrite destination', { status: 400 })
+    }
+
+    const isAsset = isAssetPath(normalizedPathname)
+    const target = isAsset ? (config.assetsTarget ?? config.apiTarget) : config.apiTarget
+    const basePath = target.pathname.replace(/\/+$/, '')
+    const joinedPath = `${basePath}${pathname.startsWith('/') ? pathname : `/${pathname}`}`
+
+    let url: URL
+    try {
+        // oxlint-disable-next-line compat/compat
+        url = new URL(joinedPath, target.origin)
+    } catch {
+        return new NextResponse('Invalid rewrite destination', { status: 400 })
+    }
+
+    const escapesBasePath = basePath !== '' && url.pathname !== basePath && !url.pathname.startsWith(`${basePath}/`)
+    if (url.origin !== target.origin || url.username || url.password || escapesBasePath) {
         return new NextResponse('Invalid rewrite destination', { status: 400 })
     }
 
     url.search = request.nextUrl.search
-    return NextResponse.rewrite(url)
+    const headers = buildSanitizedProxyHeaders(request, target, isAsset, config.projectToken)
+    return NextResponse.rewrite(url, { request: { headers } })
 }
 
 function matchesPathPrefix(pathname: string, pathPrefix: string): boolean {
-    return pathname === pathPrefix || pathname.startsWith(pathPrefix.endsWith('/') ? pathPrefix : `${pathPrefix}/`)
+    return pathname === pathPrefix || pathname.startsWith(`${pathPrefix}/`)
 }
 
 /**
@@ -120,7 +335,7 @@ function matchesPathPrefix(pathname: string, pathPrefix: string): boolean {
  * on first visit and optionally rewrites API requests to PostHog's
  * ingest host.
  *
- * @example Standalone (simplest — reads apiKey from NEXT_PUBLIC_POSTHOG_KEY)
+ * @example Standalone (simplest — reads the project token from NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN)
  * ```ts
  * // middleware.ts
  * import { postHogMiddleware } from '@posthog/next'
@@ -141,8 +356,9 @@ function matchesPathPrefix(pathname: string, pathPrefix: string): boolean {
  * ```
  */
 export function postHogMiddleware(config: PostHogMiddlewareOptions = {}) {
-    const apiKey = resolveApiKey(config.apiKey)
-    const proxyConfig = resolveProxyConfig(config.proxy)
+    const resolvedToken = resolveProjectToken(getProjectTokenOption(config))
+    const projectToken = resolvedToken && isUsableClientProjectToken(resolvedToken) ? resolvedToken : undefined
+    const proxyConfig = resolveProxyConfig(config.proxy, projectToken)
 
     return async function middleware(request: NextRequest) {
         // Proxy ingest requests to PostHog's host. These are API calls
@@ -152,22 +368,16 @@ export function postHogMiddleware(config: PostHogMiddlewareOptions = {}) {
         }
 
         const response = config.response ?? NextResponse.next()
-        if (!apiKey) {
+        if (!projectToken || config.seedAnonymousCookie === false) {
             return response
         }
 
-        const cookieName = getPostHogCookieName(apiKey)
-        const state = readPostHogCookie(request.cookies, apiKey)
-
-        const shouldSeed = config.seedAnonymousCookie ?? true
-        const optedOut = isOptedOut(request.cookies, apiKey, {
-            opt_out_capturing_by_default: !shouldSeed,
-            consent_persistence_name: config.consentCookieName,
-            opt_out_capturing_cookie_prefix: config.consentCookiePrefix,
-        })
+        const cookieName = getPostHogCookieName(projectToken)
+        const state = readPostHogCookie(request.cookies, projectToken)
+        const optedOut = isOptedOut(request.cookies, projectToken, config.consent)
 
         if (optedOut) {
-            if (state) {
+            if (state || request.cookies.get(cookieName)) {
                 response.cookies.delete(cookieName)
             }
             return response

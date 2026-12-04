@@ -1,5 +1,126 @@
 # posthog-node
 
+## 6.5.2
+
+### Patch Changes
+
+- [#5996](https://github.com/PostHog/posthog-js/pull/5996) [`04aa59f`](https://github.com/PostHog/posthog-js/commit/04aa59f5129532b7681b0d1548e20cec5e151bff) Thanks [@andehen](https://github.com/andehen)! - Local flag evaluation leaves regex filters with nested repetition, such as `(a+)+`, or with more repetition than the flags service compiles, such as `\w{210}`, to the flags service instead of matching them locally.
+  (2026-12-04)
+
+- [#5992](https://github.com/PostHog/posthog-js/pull/5992) [`942eaa4`](https://github.com/PostHog/posthog-js/commit/942eaa4e5e7e194e39eccd3695e2cccfe6e1e451) Thanks [@andehen](https://github.com/andehen)! - Local evaluation of config version 2 flags reads dates without a UTC offset and relative dates in the project's timezone, which the flag definitions name in `timezone`. When the definitions name no timezone that the runtime knows, a rule with such a date falls back to the server.
+  (2026-12-04)
+- Updated dependencies [[`04aa59f`](https://github.com/PostHog/posthog-js/commit/04aa59f5129532b7681b0d1548e20cec5e151bff)]:
+  - @posthog/core@1.71.4
+
+## 6.5.1
+
+### Patch Changes
+
+- [#6068](https://github.com/PostHog/posthog-js/pull/6068) [`2e33030`](https://github.com/PostHog/posthog-js/commit/2e330308eac06e93b8b74c14d11415f7a6db39bd) Thanks [@marandaneto](https://github.com/marandaneto)! - Keep remote config flag keys within a single URL path segment.
+  (2026-12-04)
+
+## 6.5.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+## 6.4.2
+
+### Patch Changes
+
+- [#5990](https://github.com/PostHog/posthog-js/pull/5990) [`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Send a capture v1 request body uncompressed when compressing it takes longer than the request timeout, instead of waiting on the compressor
+  (2026-12-03)
+- Updated dependencies [[`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e), [`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e), [`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e), [`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e), [`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e), [`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e), [`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e), [`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e), [`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e), [`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e), [`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e), [`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e), [`a393b4f`](https://github.com/PostHog/posthog-js/commit/a393b4fbdc52c26321f1dfe28168a53f101a8f2e)]:
+  - @posthog/core@1.71.0
+
+## 6.4.1
+
+### Patch Changes
+
+- [#6041](https://github.com/PostHog/posthog-js/pull/6041) [`755fe4c`](https://github.com/PostHog/posthog-js/commit/755fe4cffc34197425a2a6bff59ce4922608472c) Thanks [@shuaiyafei](https://github.com/shuaiyafei)! - Respect http-errors status codes in the NestJS interceptor.
+  (2026-12-03)
+
+## 6.4.0
+
+### Minor Changes
+
+- [#5819](https://github.com/PostHog/posthog-js/pull/5819) [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252) Thanks [@marandaneto](https://github.com/marandaneto)! - Add `personPropertyKeysKnownAbsent` and `groupPropertyKeysKnownAbsent` flag evaluation options, so local evaluation can resolve `is_not_set` and negated filters without a `/flags` request.
+  (2026-12-03)
+
+- [#6012](https://github.com/PostHog/posthog-js/pull/6012) [`dba0fad`](https://github.com/PostHog/posthog-js/commit/dba0fadd1cc53440d037b55ce0158b5d8b5f79a2) Thanks [@mayteio](https://github.com/mayteio)! - Add `headers` and `tags` options to `posthog.emails.send` for emails sent with `templateKey`.
+  (2026-12-03)
+
+### Patch Changes
+
+- [#5819](https://github.com/PostHog/posthog-js/pull/5819) [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252) Thanks [@marandaneto](https://github.com/marandaneto)! - Skip each group condition without a usable group key instead of returning `false` for the whole group flag, so a person condition in a group flag still matches. A group flag with a holdout above 0% and no usable group key now falls back to `/flags` instead of resolving locally.
+  (2026-12-03)
+
+- [#5819](https://github.com/PostHog/posthog-js/pull/5819) [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252) Thanks [@marandaneto](https://github.com/marandaneto)! - Read a group filter of another group type from that group type's properties and known-absent keys in local flag evaluation, and treat a group filter without `group_type_index` in a person condition as unsupported, as the flags service does.
+  (2026-12-03)
+
+- [#5819](https://github.com/PostHog/posthog-js/pull/5819) [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252) Thanks [@marandaneto](https://github.com/marandaneto)! - Read person properties for person filters and person cohort leaves in group conditions during local flag evaluation, as `/flags` does, instead of the group's properties. A person condition in a group flag now also buckets by the distinct id (or `$device_id` for device bucketing) instead of the group key, as `/flags` does, so people in a partial rollout can move in or out of it.
+  (2026-12-03)
+
+- [#5819](https://github.com/PostHog/posthog-js/pull/5819) [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252) Thanks [@marandaneto](https://github.com/marandaneto)! - Treat an empty, null, boolean, array, object or non-finite number group key as no group key in local flag evaluation, so its group conditions don't match.
+  (2026-12-03)
+
+- [#6030](https://github.com/PostHog/posthog-js/pull/6030) [`b194f6e`](https://github.com/PostHog/posthog-js/commit/b194f6ea78f24d3577e5631bc1049192f6379fe2) Thanks [@Silthus](https://github.com/Silthus)! - Deprecate the `category` option of `posthog.emails.send()`. Code-sent emails are staying strictly transactional, and the server feature flag for categories on code sends is off. A send that sets `category` is now refused with `invalid_form` before any request and never sends the field; send marketing email through a PostHog workflow. Sends without `category` are unchanged.
+  (2026-12-03)
+- Updated dependencies [[`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252)]:
+  - @posthog/core@1.70.0
+
+## 6.3.0
+
+### Minor Changes
+
+- [#5638](https://github.com/PostHog/posthog-js/pull/5638) [`0114ec5`](https://github.com/PostHog/posthog-js/commit/0114ec5587a340f69a2983f8895d6d0ddeec3767) Thanks [@Silthus](https://github.com/Silthus)! - Add an optional `category` option to `posthog.emails.send()` code sends: the key of one of the project's message categories, such as `newsletter`.
+  (2026-12-02)
+
+- [#5997](https://github.com/PostHog/posthog-js/pull/5997) [`a34bb77`](https://github.com/PostHog/posthog-js/commit/a34bb772497302ee09a36d9f476a12461e6601c2) Thanks [@carlos-marchal-ph](https://github.com/carlos-marchal-ph)! - Send an AI event captured with `captureAi()` whose properties are over the size limit without its heavy properties (`$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state`, `$ai_tools`) instead of dropping it. The event gets `$ai_content_removal_reason` and `$ai_event_bytes_before_removal`, and a warning names it and its sizes. An event still over the limit is dropped as before.
+  (2026-12-02)
+
+## 6.2.3
+
+### Patch Changes
+
+- [#6006](https://github.com/PostHog/posthog-js/pull/6006) [`921cbf8`](https://github.com/PostHog/posthog-js/commit/921cbf879aa3b4c62fa4bd17784d806bc8e0e7ee) Thanks [@mayteio](https://github.com/mayteio)! - Document `posthog.emails` retries, idempotency key retention, `appHost`, and the version each email option needs in the SDK reference.
+  (2026-12-01)
+
+## 6.2.2
+
+### Patch Changes
+
+- [#5904](https://github.com/PostHog/posthog-js/pull/5904) [`59c4b32`](https://github.com/PostHog/posthog-js/commit/59c4b32c73996ce5c428b1a01283244c944e4699) Thanks [@andehen](https://github.com/andehen)! - Local evaluation reads each flag definition with the evaluator of its config version. Definitions in the current format are evaluated as before, and the definitions request is unchanged.
+  (2026-12-01)
+- Updated dependencies [[`82658c3`](https://github.com/PostHog/posthog-js/commit/82658c3d5f82e6cb80f2a979f57d9cd8e1e34b59)]:
+  - @posthog/core@1.69.7
+
+## 6.2.1
+
+### Patch Changes
+
+- [#5846](https://github.com/PostHog/posthog-js/pull/5846) [`d65dde7`](https://github.com/PostHog/posthog-js/commit/d65dde750ee315a1b36dcd954b8f82f4824e53c0) Thanks [@posthog](https://github.com/apps/posthog)! - Stamp `$release_id` from `POSTHOG_RELEASE_ID` on every event, not just exceptions
+  (2026-11-30)
+- Updated dependencies [[`d65dde7`](https://github.com/PostHog/posthog-js/commit/d65dde750ee315a1b36dcd954b8f82f4824e53c0)]:
+  - @posthog/core@1.69.3
+
+## 6.2.0
+
+### Minor Changes
+
+- [#5875](https://github.com/PostHog/posthog-js/pull/5875) [`53a87b0`](https://github.com/PostHog/posthog-js/commit/53a87b09a3ccce9090e7b366d349fdab5706c729) Thanks [@marandaneto](https://github.com/marandaneto)! - Stop bundling `@react-email/render` into apps that don't send React emails.
+
+  **Breaking for bundled apps that send `react` emails:** if you bundle your app (for example for Cloudflare Workers, Convex, or Vercel Edge) and `@react-email/render` isn't available in `node_modules` at runtime, `emails.send({ react })` now returns a `missing_react_renderer` error and doesn't send the email. Pass the renderer to the client to keep sending: `new PostHog(key, { reactEmailRenderer: await import('@react-email/render') })`. Plain Node apps with `@react-email/render` installed are unaffected. (2026-11-26)
+
+## 6.1.1
+
+### Patch Changes
+
+- [#5840](https://github.com/PostHog/posthog-js/pull/5840) [`11a927d`](https://github.com/PostHog/posthog-js/commit/11a927daeef9260566d58d05fe80a5a2bb889524) Thanks [@srednoff888-art](https://github.com/srednoff888-art)! - Local evaluation treats a filter type it can't evaluate, such as a cohort's `person_metadata` filter on first seen, as inconclusive instead of matching it against a person property with the same key. A later condition can still decide the flag, and otherwise it falls back to `/flags`
+  (2026-11-26)
+
 ## 6.1.0
 
 ### Minor Changes

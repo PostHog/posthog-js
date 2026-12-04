@@ -44,6 +44,7 @@ vi.mock('../src/surveys/components/SurveyModal', async () => {
       return R.createElement('div', {
         'data-testid': 'survey-modal',
         'data-survey-id': props.survey.id,
+        'data-font-family': props.appearance?.fontFamily,
         onClick: () => props.onClose(false, {}), // simulate a dismiss (not submitted)
       })
     },
@@ -93,7 +94,7 @@ const makeClient = (surveys: Survey[] = [popoverSurvey]) => {
     ready: vi.fn(() => Promise.resolve()),
     _onSurveysReady: vi.fn(() => Promise.resolve()),
     getSurveys: vi.fn(() => Promise.resolve(surveys)),
-    getFeatureFlags: vi.fn(() => ({})),
+    getFeatureFlagDetails: vi.fn(() => ({ featureFlags: {} })),
     onFeatureFlags: vi.fn(() => () => {}),
     getPersistedProperty: vi.fn((key: string) => storage.get(key)),
     setPersistedProperty: vi.fn((key: string, value: unknown) => storage.set(key, value)),
@@ -117,6 +118,34 @@ const flush = async () => {
     await new Promise((r) => setTimeout(r, 0))
   })
 }
+
+describe('PostHogSurveyProvider — survey font', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it.each([
+    ['inherit', 'Inter'],
+    ['Inherit', 'Inter'],
+    [undefined, 'Inter'],
+    ['', 'Inter'],
+    ['Georgia', 'Georgia'],
+    ['system-ui', 'system-ui'],
+  ])('survey font %j with provider font Inter renders %j', async (surveyFont, expected) => {
+    mockClient = makeClient([{ ...popoverSurvey, appearance: { fontFamily: surveyFont } } as Survey])
+    const { findByTestId } = render(
+      <PostHogSurveyProvider client={mockClient} defaultSurveyAppearance={{ fontFamily: 'Inter' }}>
+        <div />
+      </PostHogSurveyProvider>
+    )
+    await flush()
+    expect((await findByTestId('survey-modal')).getAttribute('data-font-family')).toBe(expected)
+  })
+})
 
 describe('PostHogSurveyProvider — autoPresentSurveys gating', () => {
   beforeEach(() => {
@@ -205,7 +234,7 @@ describe('PostHogSurveyProvider — autoPresentSurveys gating', () => {
     } as unknown as Survey
     mockClient = {
       ...makeClient([flaggedSurvey]),
-      getFeatureFlags: vi.fn(() => flags),
+      getFeatureFlagDetails: vi.fn(() => ({ featureFlags: flags })),
       onFeatureFlags: vi.fn((cb: any) => {
         flagCb = cb
         return () => {}
@@ -220,7 +249,7 @@ describe('PostHogSurveyProvider — autoPresentSurveys gating', () => {
     // Its linked flag flips off during the deferral window.
     await act(async () => {
       flags = {}
-      flagCb?.({})
+      flagCb?.({ flags: [], variants: {}, errorsLoading: false })
     })
 
     // Un-defer: the survey no longer matches, so nothing is presented.
@@ -334,8 +363,9 @@ describe('PostHogSurveyProvider — popup delay', () => {
     })
   }
   const setFlags = (flags: Record<string, boolean>) => {
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: flags })
     const callback = mockClient.onFeatureFlags.mock.calls[0][0]
-    act(() => callback(flags))
+    act(() => callback({ flags: [], variants: {}, errorsLoading: false }))
   }
 
   beforeEach(() => {
@@ -520,7 +550,7 @@ describe('PostHogSurveyProvider — popup delay', () => {
 
   it('starts a new delay after the pending survey loses and regains eligibility', async () => {
     mockClient = makeClient([{ ...delayedSurvey('pending', 10), targeting_flag_key: 'eligible' }])
-    mockClient.getFeatureFlags.mockReturnValue({ eligible: true })
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { eligible: true } })
     const view = renderProvider()
     await loadSurveys()
     await advance(4000)
@@ -596,7 +626,7 @@ describe('PostHogSurveyProvider — popup delay', () => {
 
   it('cancels a pending survey when its targeting flag turns off', async () => {
     mockClient = makeClient([{ ...delayedSurvey('flagged', 5), targeting_flag_key: 'eligible' }])
-    mockClient.getFeatureFlags.mockReturnValue({ eligible: true })
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { eligible: true } })
     const view = renderProvider()
     await loadSurveys()
     await advance(2000)
@@ -611,7 +641,7 @@ describe('PostHogSurveyProvider — popup delay', () => {
       { ...delayedSurvey('old', 1), targeting_flag_key: 'old-eligible' },
       delayedSurvey('replacement', 5),
     ])
-    mockClient.getFeatureFlags.mockReturnValue({ 'old-eligible': true })
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { 'old-eligible': true } })
     const view = renderProvider(false)
     await loadSurveys()
     await advance(1000)
@@ -654,7 +684,7 @@ describe('PostHogSurveyProvider — popup delay', () => {
       { ...delayedSurvey('shown', 1), targeting_flag_key: 'eligible' },
       delayedSurvey('replacement', 5),
     ])
-    mockClient.getFeatureFlags.mockReturnValue({ eligible: true })
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { eligible: true } })
     const view = renderProvider()
     await loadSurveys()
     await advance(1000)

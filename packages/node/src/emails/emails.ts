@@ -2,6 +2,7 @@ import {
   type Logger,
   type PostHogFetchOptions,
   type PostHogFetchResponse,
+  isPlainObject,
   parseRetryAfterMs,
   removeTrailingSlash,
   safeJsonStringify,
@@ -27,6 +28,7 @@ import {
   resultOf,
 } from './batch'
 import { EmailError } from './errors'
+import { importReactRenderer } from './react-renderer-import'
 import { type Reply, parseJson, replyError, replyFields, text, warningsOf } from './replies'
 import type {
   BatchEmailOptions,
@@ -35,6 +37,7 @@ import type {
   CodeEmailForm,
   EmailPreferences,
   EmailReactElement,
+  EmailReactRenderer,
   EmailStatus,
   EmailWarning,
   Emails,
@@ -70,10 +73,6 @@ const SCHEDULED_AT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}
 const CLOUD_APP_HOST_SET: ReadonlySet<string> = new Set([US_APP_HOST, EU_APP_HOST])
 
 type EveryField<Form> = Record<keyof Form, true>
-interface ReactRenderer {
-  render(element: EmailReactElement): Promise<string>
-  toPlainText(html: string): string
-}
 type UncheckedSend = { [Field in keyof SendTemplateEmailOptions]?: unknown }
 
 interface SendForm {
@@ -93,7 +92,7 @@ const SHARED_FIELDS: EveryField<SendEmailBase> = {
   scheduledAt: true,
 }
 const TEMPLATE_FIELDS: EveryField<TemplateEmailForm> = { templateId: true, templateData: true }
-const CODE_FIELDS: EveryField<CodeEmailForm> = {
+const CODE_FIELDS: EveryField<Omit<CodeEmailForm, 'category'>> = {
   templateKey: true,
   subject: true,
   from: true,
@@ -104,6 +103,8 @@ const CODE_FIELDS: EveryField<CodeEmailForm> = {
   attachments: true,
   sensitive: true,
   tracking: true,
+  headers: true,
+  tags: true,
   html: true,
   text: true,
   react: true,
@@ -160,6 +161,7 @@ export interface EmailSenderConfig {
   requestTimeoutMs: number
   maxRetries: number
   migratedFrom?: string
+  reactRenderer?: EmailReactRenderer
 }
 
 export interface EmailFetchOptions extends PostHogFetchOptions {
@@ -254,7 +256,7 @@ export class EmailSender implements Emails {
       const content =
         prepared.react === undefined
           ? prepared.content
-          : await withRenderedReact(prepared.content, prepared.react, this.config.requestTimeoutMs)
+          : await withRenderedReact(prepared.content, prepared.react, this.config, this.hooks.logger)
       if (prepared.react !== undefined) {
         refuseRenderedMessageOverLimit(prepared.files, content)
       }
@@ -270,12 +272,10 @@ export class EmailSender implements Emails {
           await this.request(appHost + SEND_PATH, 'POST', headers, body),
           prepared.scheduledAtMs,
           firstSentAtMs,
-          prepared.callerChoseKey
+          prepared.callerChoseKey,
+          (warning) => this.hooks.logger.warn(`PostHog email warning ${warning.code}: ${warning.message}`)
         )
       )
-      for (const warning of result.warnings) {
-        this.hooks.logger.warn(`PostHog email warning ${warning.code}: ${warning.message}`)
-      }
       return { data: result, error: null }
     } catch (error) {
       return { data: null, error: asEmailError(error, 'Sending the email failed unexpectedly.') }
@@ -294,7 +294,7 @@ export class EmailSender implements Emails {
       const content =
         prepared.react === undefined
           ? prepared.content
-          : await withRenderedReact(prepared.content, prepared.react, this.config.requestTimeoutMs)
+          : await withRenderedReact(prepared.content, prepared.react, this.config, this.hooks.logger)
       if (this.hooks.isClosed()) {
         throw new EmailError({
           code: 'client_closed',
@@ -507,7 +507,7 @@ export class EmailSender implements Emails {
     if (scheduling && !(appHost && CLOUD_APP_HOST_SET.has(appHost))) {
       throw new EmailError({
         code: 'scheduling_requires_cloud',
-        message: `This client sends email to ${appHost ?? removeTrailingSlash(this.config.host)}, and only PostHog Cloud schedules emails, so ${nothingDone}.`,
+        message: `This client sends email to ${withoutCredentials(appHost ?? removeTrailingSlash(this.config.host))}, and only PostHog Cloud schedules emails, so ${nothingDone}.`,
         field: 'scheduledAt',
         why: 'A self-hosted PostHog, or a proxy in front of PostHog Cloud, may send the email at once instead of at scheduledAt.',
         fix: 'Send through PostHog Cloud US or EU, or leave out scheduledAt to send the email now.',
@@ -657,6 +657,8 @@ function refuseSecondArgument(unexpected: unknown[]): void {
 
 function prepareSend(options: SendEmailOptions, defaultMaxRetries: number): PreparedSend {
   const send: UncheckedSend = fieldsOf(options, KNOWN_FIELDS)
+  // Read last, since a getter of another field can set category.
+  send.category = (Object(options ?? {}) as UncheckedSend).category
   const { to, distinctId, idempotencyKey, maxRetries } = send
   if (typeof to !== 'string' || !to.trim()) {
     throw invalid('invalid_recipient', 'to must be one email address as a nonempty string.', 'to')
@@ -815,9 +817,12 @@ function contentOf(send: UncheckedSend, distinctId: string | undefined): SendCon
       message: 'Send either templateId, or templateKey with subject and html, text or react.',
     })
   }
-  return send.templateKey === undefined
-    ? { content: templateContent(send, distinctId), files: [] }
-    : codeContent(send, distinctId)
+  const content =
+    send.templateKey === undefined
+      ? { content: templateContent(send, distinctId), files: [] }
+      : codeContent(send, distinctId)
+  refuseCategory(send)
+  return content
 }
 
 function templateContent(
@@ -888,7 +893,7 @@ function codeContent(
 }
 
 function codeFormFields(send: UncheckedSend): Record<string, unknown> {
-  const { from, replyTo, cc, bcc, captureEngagement, sensitive, tracking } = send
+  const { from, replyTo, cc, bcc, captureEngagement, sensitive, tracking, headers, tags } = send
   return {
     ...(from !== undefined && { from }),
     ...(replyTo !== undefined && unlessEmpty('reply_to', addressList(replyTo))),
@@ -897,7 +902,17 @@ function codeFormFields(send: UncheckedSend): Record<string, unknown> {
     ...(captureEngagement !== undefined && { capture_engagement: captureEngagement }),
     ...(sensitive !== undefined && { sensitive }),
     ...(tracking !== undefined && { tracking }),
+    ...(headers !== undefined && unlessEmptyObject('headers', headers, 'invalid_header')),
+    ...(tags !== undefined && unlessEmptyObject('tags', tags, 'invalid_tag')),
   }
+}
+
+// PostHog owns the names, values and limits, so the client only checks the shape.
+function unlessEmptyObject(field: string, value: unknown, code: string): Record<string, unknown> {
+  if (!isPlainObject(value)) {
+    throw invalid(code, `${field} must be an object of names to string values.`, field)
+  }
+  return Object.keys(value).length === 0 ? {} : { [field]: value }
 }
 
 function unlessEmpty(field: string, list: unknown): Record<string, unknown> {
@@ -941,12 +956,29 @@ function isReactElement(value: unknown): value is EmailReactElement {
 async function withRenderedReact(
   content: Record<string, unknown>,
   react: EmailReactElement,
-  timeoutMs: number
+  config: EmailSenderConfig,
+  logger: Logger
 ): Promise<Record<string, unknown>> {
-  const { render, toPlainText } = await loadReactRenderer()
+  await Promise.resolve()
+  const renderer = config.reactRenderer ?? (await loadReactRenderer(logger))
   try {
-    const html = await settleWithin(render(react), timeoutMs, 'Rendering the react element')
-    return { ...content, html, ...(content.text === undefined && { text: toPlainText(html) }) }
+    const html = await settleWithin(renderer.render(react), config.requestTimeoutMs, 'Rendering the react element')
+    if (typeof html !== 'string') {
+      throw new Error('reactEmailRenderer.render must return an HTML string.')
+    }
+    if (content.text !== undefined) {
+      return { ...content, html }
+    }
+    const text: unknown = renderer.toPlainText(html)
+    if (typeof text !== 'string') {
+      try {
+        Promise.prototype.then.call(text, undefined, () => {})
+      } catch {
+        void 0
+      }
+      throw new Error('reactEmailRenderer.toPlainText must return a string.')
+    }
+    return { ...content, html, text }
   } catch (cause) {
     throw new EmailError({
       code: 'react_render_failed',
@@ -968,24 +1000,49 @@ async function settleWithin<T>(work: Promise<T>, timeoutMs: number, what: string
   }
 }
 
-async function loadReactRenderer(): Promise<ReactRenderer> {
+async function loadReactRenderer(logger: Logger): Promise<EmailReactRenderer> {
   try {
-    return await import('@react-email/render')
+    return await importReactRenderer()
   } catch (cause) {
-    throw new EmailError({
+    const error = new EmailError({
       code: 'missing_react_renderer',
       message:
         "react needs the @react-email/render package, which isn't installed or failed to load, so no email was sent.",
-      fix: 'Install @react-email/render with react and react-dom next to posthog-node, or render the email yourself and send html.',
+      fix: "Install @react-email/render with react and react-dom next to posthog-node. If you bundle your app, also pass the client reactEmailRenderer: await import('@react-email/render'). Or render the email yourself and send html.",
       cause,
     })
+    try {
+      logger.warn(`PostHog email error ${error.code}: ${error.message} ${error.fix}`)
+    } catch {
+      void 0
+    }
+    throw error
   }
+}
+
+function refuseCategory(send: UncheckedSend): void {
+  if (send.category !== undefined) {
+    throw categoryRefusal()
+  }
+}
+
+function categoryRefusal(): EmailError {
+  return new EmailError({
+    code: 'invalid_form',
+    message: "posthog.emails.send doesn't take category, so no email was sent.",
+    field: 'category',
+    why: 'Code-sent emails are transactional only.',
+    fix: 'Send marketing email through a PostHog workflow.',
+  })
 }
 
 function refuseFieldsOutside(send: UncheckedSend, form: SendForm, otherForm: SendForm): void {
   const field = Object.entries(send).find(([name, value]) => value !== undefined && !form.fields.has(name))?.[0]
   if (field === undefined) {
     return
+  }
+  if (field === 'category' && form.call === 'send') {
+    throw categoryRefusal()
   }
   const message = `A ${form.call} with ${form.name} doesn't take ${field}, so no email was sent.`
   if (!otherForm.fields.has(field)) {
@@ -1022,6 +1079,10 @@ function isPlainHttp(url: string): boolean {
  * The app host for a send, or undefined when the client can't tell it.
  * PostHog Cloud ingestion hosts don't serve the app API, so they map to their region's app host.
  */
+function withoutCredentials(url: string): string {
+  return url.replace(/\/\/[^/?#]*@/, '//')
+}
+
 function resolveAppHost(host: string, appHost: string | undefined): string | undefined {
   const explicit = typeof appHost === 'string' ? removeTrailingSlash(appHost.trim()) : ''
   if (explicit) {
@@ -1044,7 +1105,8 @@ function parseSendReply(
   { status, text: body, retryAfterMs }: Reply,
   scheduledAtMs: number | undefined,
   firstSentAtMs: number,
-  callerChoseKey: boolean
+  callerChoseKey: boolean,
+  logWarning: (warning: EmailWarning) => void
 ): SendEmailResult {
   const fields = replyFields(parseJson(body))
   if (status >= 200 && status < 300) {
@@ -1056,15 +1118,22 @@ function parseSendReply(
         statusCode: status,
       })
     }
-    const result = { id, replayed: fields.replayed === true, warnings: warningsOf(fields) }
+    const warnings = warningsOf(fields)
+    warnings.forEach(logWarning)
+    const result = { id, replayed: fields.replayed === true, warnings }
     return scheduledAtMs === undefined
       ? result
-      : { ...result, scheduledAt: confirmedSchedule(fields, scheduledAtMs, firstSentAtMs, id, status, callerChoseKey) }
+      : {
+          ...result,
+          scheduledAt: confirmedSchedule(fields, scheduledAtMs, firstSentAtMs, id, status, callerChoseKey),
+        }
   }
   throw replyError(fields, status, retryAfterMs)
 }
 
 const CLOCK_SKEW_MS = 60_000
+const READ_AGAIN_AFTER_404 =
+  "A 404 right after the send means PostHog hasn't recorded the email's first status yet, so read it again a few seconds later."
 
 function confirmedSchedule(
   fields: Record<string, unknown>,
@@ -1087,8 +1156,8 @@ function confirmedSchedule(
     messageId,
     field: 'scheduledAt',
     fix: callerChoseKey
-      ? 'Read what happened to the email with emails.get(error.messageId). Sending it again with the same idempotencyKey queues no second email, and it cannot schedule this one again.'
-      : "Read what happened to the email with emails.get(error.messageId). Don't send it again: the client chose this send's idempotencyKey, so a new send with any key queues a second email.",
+      ? `Read the email's status with emails.get('${messageId}') before you send it again. ${READ_AGAIN_AFTER_404} To send it again, use the same idempotencyKey and the same request within 24 hours of the first request with that key, so PostHog queues no second email. After those 24 hours, read its status instead.`
+      : `Read the email's status with emails.get('${messageId}'). ${READ_AGAIN_AFTER_404} Don't send the email again: the client chose this send's idempotencyKey, so any new send queues a second email.`,
   })
 }
 

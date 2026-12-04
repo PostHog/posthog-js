@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 
-import { stripSourceMapSourcesContent } from '../../scripts/strip-sourcemap-sources-content'
+import { SOURCE_CONTENT_PLACEHOLDER, stripSourceMapSourcesContent } from '../../scripts/strip-sourcemap-sources-content'
 
 describe('stripSourceMapSourcesContent', () => {
     let packageRoot: string
@@ -29,7 +29,7 @@ describe('stripSourceMapSourcesContent', () => {
         expect(result.stderr).toContain('FAIL: no source maps found in dist/, lib/ or react/dist/')
     })
 
-    it.each(['main.js.map', 'module.mjs.map'])('retains %s while removing sourcesContent', (fileName) => {
+    it.each(['main.js.map', 'module.mjs.map'])('retains %s while replacing sourcesContent', (fileName) => {
         const mapPath = path.join(packageRoot, 'dist', fileName)
         fs.writeFileSync(
             mapPath,
@@ -45,7 +45,38 @@ describe('stripSourceMapSourcesContent', () => {
         expect(stripSourceMapSourcesContent(packageRoot)).toMatchObject({ stripped: 1, total: 1 })
         expect(fs.existsSync(mapPath)).toBe(true)
         const result = JSON.parse(fs.readFileSync(mapPath, 'utf8'))
-        expect(result).not.toHaveProperty('sourcesContent')
-        expect(result).toEqual({ version: 3, sources: ['main.ts'], names: ['value'], mappings: 'AAAA' })
+        expect(result).toEqual({
+            version: 3,
+            sources: ['main.ts'],
+            sourcesContent: [SOURCE_CONTENT_PLACEHOLDER],
+            names: ['value'],
+            mappings: 'AAAA',
+        })
+    })
+
+    // Bundlers that chain maps read every source without a string entry from disk, and our sources
+    // aren't in the package, so each one becomes a warning (webpack's source-map-loader, Vite).
+    it('gives every source a placeholder, including ones without inlined content', () => {
+        const mapPath = path.join(packageRoot, 'dist', 'module.mjs.map')
+        fs.writeFileSync(
+            mapPath,
+            JSON.stringify({
+                version: 3,
+                sources: ['../src/a.ts', '../../core/dist/b.mjs', '../src/c.ts'],
+                sourcesContent: ['export const a = 1', null],
+                names: [],
+                mappings: 'AAAA',
+            })
+        )
+
+        stripSourceMapSourcesContent(packageRoot)
+
+        const result = JSON.parse(fs.readFileSync(mapPath, 'utf8'))
+        expect(result.sourcesContent).toEqual([
+            SOURCE_CONTENT_PLACEHOLDER,
+            SOURCE_CONTENT_PLACEHOLDER,
+            SOURCE_CONTENT_PLACEHOLDER,
+        ])
+        expect(stripSourceMapSourcesContent(packageRoot)).toMatchObject({ stripped: 0, total: 1 })
     })
 })

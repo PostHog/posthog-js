@@ -4,83 +4,88 @@
 @interface RCT_EXTERN_MODULE(PosthogReactNativePlugin, RCTEventEmitter)
 
 RCT_EXTERN_METHOD(setup:(NSString)sessionId
-                 withSdkOptions:(NSDictionary)sdkOptions
-                 withPluginConfig:(NSDictionary)pluginConfig
-                 withResolver:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
-
-RCT_EXTERN_METHOD(start:(NSString)sessionId
-                 withSdkOptions:(NSDictionary)sdkOptions
-                 withSdkReplayConfig:(NSDictionary)sdkReplayConfig
-                 withDecideReplayConfig:(NSDictionary)decideReplayConfig
-                 withResolver:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 sdkOptions:(NSDictionary)sdkOptions
+                 pluginConfig:(NSDictionary)pluginConfig
+                 resolve:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(startSession:(NSString)sessionId
-                 withResolver:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 resolve:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(isEnabled:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(getSessionReplayDebugProperties:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 reject:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(setSessionReplayMinimumDuration:(NSDictionary)options
+                 resolve:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(endSession:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(identify:(NSString)distinctId
-                  withAnonymousId:(NSString)anonymousId
-                  withResolver:(RCTPromiseResolveBlock)resolve
-                  withRejecter:(RCTPromiseRejectBlock)reject)
+                  anonymousId:(NSString)anonymousId
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(startRecording:(BOOL)resumeCurrent
-                 withResolver:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 resolve:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(stopRecording:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(addExceptionStep:(NSString)message
-                 withProperties:(NSDictionary)properties
-                 withResolver:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 properties:(NSDictionary)properties
+                 resolve:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(captureFatalException:(NSString)distinctId
-                  withTimestamp:(NSString)timestamp
-                  withProperties:(NSDictionary)properties
-                  withResolver:(RCTPromiseResolveBlock)resolve
-                  withRejecter:(RCTPromiseRejectBlock)reject)
+                  timestamp:(NSString)timestamp
+                  properties:(NSDictionary)properties
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(markFatalExceptionHandled:(NSString)message
-                  withResolver:(RCTPromiseResolveBlock)resolve
-                  withRejecter:(RCTPromiseRejectBlock)reject)
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(setAppLanguage:(NSString)language
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+
+RCT_EXTERN_METHOD(gzip:(NSString)payload
+                  resolve:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(reset:(NSString)distinctId
-                 withAnonymousId:(NSString)anonymousId
-                 withResolver:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 anonymousId:(NSString)anonymousId
+                 resolve:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(registerPushNotificationToken:(NSString)deviceToken
-                 withAppId:(NSString)appId
-                 withResolver:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 appId:(NSString)appId
+                 resolve:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(unregisterPushNotificationToken:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(setOptOut:(BOOL)optOut
-                 withResolver:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 resolve:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(capturePushNotificationOpened:(NSDictionary)properties
-                 withResolver:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 resolve:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
 
 RCT_EXTERN_METHOD(providePushIdentityToken:(NSString)requestId
-                 withToken:(NSString)token
-                 withResolver:(RCTPromiseResolveBlock)resolve
-                 withRejecter:(RCTPromiseRejectBlock)reject)
+                 token:(NSString)token
+                 resolve:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject)
 
 + (BOOL)requiresMainQueueSetup
 {
@@ -88,6 +93,28 @@ RCT_EXTERN_METHOD(providePushIdentityToken:(NSString)requestId
 }
 
 @end
+
+#ifdef RCT_NEW_ARCH_ENABLED
+#import <PosthogReactNativePluginSpec/PosthogReactNativePluginSpec.h>
+
+// The New Architecture loads this module as a TurboModule. The Swift class implements the spec's
+// methods under the selectors the RCT_EXTERN_METHODs above export to the old architecture.
+@interface PosthogReactNativePlugin (TurboModule) <NativePosthogReactNativePluginSpec>
+@end
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wprotocol"
+@implementation PosthogReactNativePlugin (TurboModule)
+
+- (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:
+    (const facebook::react::ObjCTurboModule::InitParams &)params
+{
+  return std::make_shared<facebook::react::NativePosthogReactNativePluginSpecJSI>(params);
+}
+
+@end
+#pragma clang diagnostic pop
+#endif
 
 #if TARGET_OS_IOS
 #import <UIKit/UIKit.h>

@@ -1,6 +1,6 @@
 {
     "name": "@posthog/browser",
-    "version": "0.6.1",
+    "version": "0.7.2",
     "description": "A small, extension-based PostHog client for modern browsers",
     "license": "MIT",
     "repository": {
@@ -43,6 +43,11 @@
             "require": "./dist/products/surveys/surveys.js",
             "import": "./dist/products/surveys/surveys.mjs"
         },
+        "./tracing-headers": {
+            "types": "./dist/products/tracing-headers/tracing-headers.d.ts",
+            "require": "./dist/products/tracing-headers/tracing-headers.js",
+            "import": "./dist/products/tracing-headers/tracing-headers.mjs"
+        },
         "./autocapture": {
             "types": "./dist/products/autocapture/autocapture.d.ts",
             "require": "./dist/products/autocapture/autocapture.js",
@@ -52,6 +57,31 @@
             "types": "./dist/persistence/cookie.d.ts",
             "require": "./dist/persistence/cookie.js",
             "import": "./dist/persistence/cookie.mjs"
+        },
+        "./web-vitals": {
+            "types": "./dist/products/web-vitals/web-vitals.d.ts",
+            "require": "./dist/products/web-vitals/web-vitals.js",
+            "import": "./dist/products/web-vitals/web-vitals.mjs"
+        },
+        "./error-tracking": {
+            "types": "./dist/products/error-tracking/error-tracking.d.ts",
+            "require": "./dist/products/error-tracking/error-tracking.js",
+            "import": "./dist/products/error-tracking/error-tracking.mjs"
+        },
+        "./conversations": {
+            "types": "./dist/products/conversations/conversations.d.ts",
+            "require": "./dist/products/conversations/conversations.js",
+            "import": "./dist/products/conversations/conversations.mjs"
+        },
+        "./toolbar": {
+            "types": "./dist/products/toolbar/toolbar.d.ts",
+            "require": "./dist/products/toolbar/toolbar.js",
+            "import": "./dist/products/toolbar/toolbar.mjs"
+        },
+        "./session-recording": {
+            "types": "./dist/products/session-recording/session-recording.d.ts",
+            "require": "./dist/products/session-recording/session-recording.js",
+            "import": "./dist/products/session-recording/session-recording.mjs"
         }
     },
     "scripts": {
@@ -61,7 +91,7 @@
         "build": "rslib build",
         "dev": "rslib build -w",
         "test:unit": "vitest run",
-        "test:built": "node scripts/check-mixed-module-delivery.mjs",
+        "test:built": "node scripts/check-mixed-module-delivery.mjs && node scripts/check-packed-dependencies.mjs",
         "test:browser": "pnpm --filter @posthog-tooling/sdk-mock-server build && playwright test --config playwright.config.ts",
         "test:capture-v1-live": "pnpm build && node scripts/check-capture-v1-live.mjs",
         "test:mixed-modules": "rslib build && node scripts/check-mixed-module-delivery.mjs",
@@ -75,12 +105,15 @@
     },
     "dependencies": {
         "@posthog/browser-common": "workspace:^",
-        "@posthog/types": "workspace:^"
+        "@posthog/types": "workspace:^",
+        "web-vitals": "^6.2.1"
     },
     "devDependencies": {
         "@playwright/test": "1.52.0",
         "@posthog-tooling/sdk-mock-server": "workspace:*",
         "@posthog-tooling/tsconfig-base": "workspace:*",
+        "@posthog/rrweb-plugin-console-record": "workspace:*",
+        "@posthog/rrweb-record": "workspace:*",
         "@rslib/core": "catalog:",
         "@rspack/core": "2.1.10",
         "esbuild": "^0.25.0",

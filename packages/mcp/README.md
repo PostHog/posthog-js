@@ -142,6 +142,82 @@ Protocol revision is a property of each **request**, not of the server: a v2 ser
   request. A fetch-style handler can mint the token outside the server instead: wrap it in
   `withMcpSessionHeader`, as in the [Vercel `mcp-handler`](#vercel-mcp-handler) setup below.
 
+### Tools that ask for more input
+
+A tool can return `inputRequired(...)` to ask the user for something, such as a confirmation, before
+it runs. On `2026-07-28` the client gets that question (a "round"), asks the user, and sends the call
+again with the answers. The round is not a tool call, so tool-call counts stay the same whether or not
+a tool asks.
+
+| Event                 | Sent for                             | What it says                                                                                                                            |
+| --------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `$mcp_input_required` | Each round the client gets           | `$mcp_input_requests`, what the tool asks, and `$mcp_input_request_methods`, the kind of each request, such as `["elicitation/create"]` |
+| `$mcp_tool_call`      | The retry that completes or fails it | `$mcp_input_responses`, what the user chose, such as `{"confirm": {"action": "accept"}}`                                                |
+
+If the retry asks again, that is another `$mcp_input_required`. It carries the new question and the
+user's last choice. Both events carry `$mcp_parameters`. In a custom dispatcher, pass only
+the call's name and arguments as `parameters`: the whole `params` of a retry holds what the user typed.
+
+What is kept out:
+
+- **Answers.** Only the choice is sent: `accept`, `decline`, or `cancel`. What the user typed, the
+  client's roots, and sampled messages are never sent.
+- **Pre-filled values.** Every `default` in a form is removed.
+- **Anything that is not a question to the user.** Only an elicitation is sent in full. For a sampling,
+  roots, or custom request, only its `method` is sent, because a prompt can repeat the conversation.
+- **`requestState`**, and a question's `_meta` and `task`. The call's own `_meta` stays in `$mcp_parameters`;
+  remove it in `beforeSend` if you need to.
+- **Personal data in a question.** Emails, phone numbers, card numbers, IP addresses, and US SSNs are
+  removed from each `message`, which is then cut to 2,048 characters.
+- **Credentials** anywhere in a question, its keys, and its methods, as in every captured value. That
+  includes keys of known vendors, such as `sk-proj-...`, and `"password": "..."` inside JSON text.
+  Values that look like a random key are hidden too. Keys and methods are cut to 256 characters.
+
+A `2025-11-25` client cannot get a round, so the MCP SDK asks the user itself, inside the same call.
+That whole exchange is one `$mcp_tool_call`. If the MCP SDK gives up, such as at its round cap, the call
+is a failure with `$mcp_error_type: "input_required"`.
+
+In a custom dispatcher, `prepareToolResult()` returns `inputRequests` when the result is a round.
+Capture it with `captureInputRequired()`. Pass `inputResponses` to both methods as you received it; the
+SDK keeps only the choices. With MCP SDK 2.x, a `setRequestHandler('tools/call', (request, ctx) => ...)`
+handler finds them on `ctx.mcpReq.inputResponses`, not on `request.params`:
+
+```ts
+const { name, arguments: rawArgs } = request.params
+const inputResponses = ctx.mcpReq?.inputResponses ?? request.params.inputResponses
+const preparedCall = posthog.prepareToolCall(name, rawArgs, { originalTool })
+let toolResult
+let thrown
+try {
+  toolResult = await runTool(name, preparedCall.args)
+} catch (error) {
+  thrown = error
+  toolResult = { content: [{ type: 'text', text: String(error) }], isError: true }
+}
+const prepared = posthog.prepareToolResult(toolResult, preparedCall)
+const capture = {
+  toolName: name,
+  inputResponses,
+  durationMs,
+  sessionId: prepared.sessionId,
+  conversationId: prepared.conversationId,
+}
+if (prepared.inputRequests) {
+  posthog.captureInputRequired({ ...capture, inputRequests: prepared.inputRequests })
+} else {
+  posthog.captureToolCall({
+    ...capture,
+    intent: preparedCall.intent,
+    isError: toolResult.isError === true,
+    error: thrown,
+  })
+}
+return prepared.result
+```
+
+If you pass a round to `captureToolCall()` by mistake, it warns once and sends nothing. With
+`isError: true` it sends the failed call, without the round.
+
 ### Vercel `mcp-handler`
 
 [`mcp-handler`](https://github.com/vercel/mcp-handler) builds a fresh `McpServer` for every request
@@ -290,23 +366,34 @@ Whatever the agent narrates, the SDK redacts structured personal identifiers —
 numbers, IPv4/IPv6 addresses, Luhn-valid card numbers, and US SSNs — from `$mcp_intent` before it is
 sent. This is always on and needs no configuration. It is best-effort for those well-defined shapes,
 not for free-form personal data such as names or postal addresses, which a regex cannot catch without
-over-redacting ordinary prose. It also applies only to `$mcp_intent`: structured tool `arguments` and
-results are left as-is, because the same shapes are often legitimate data there. If you need a stronger
+over-redacting ordinary prose. It applies to narrated text, such as `$mcp_intent` and the question in
+[a tool's request for input](#tools-that-ask-for-more-input): structured tool `arguments` and results
+are left as-is, because the same shapes are often legitimate data there. If you need a stronger
 guarantee, `context: false` and the `beforeSend` hook above remain the ways to drop the field entirely.
 
 ### Defaults and opt-outs
 
-On fresh low-level instances, tools with an `outputSchema` deliver new handles through `content` only. Clients that consume only `structuredContent` will not echo those handles, so correlation is not guaranteed for that combination. Unknown ownership can also cause a prompt-back block to be appended for a schema that discovery would not extend; disable `enableConversationId` if that contract is unsuitable.
+A high-level `McpServer` mirrors the handle into `structuredContent` on a fresh instance per request too, because it reads what `tools/list` declares from its live tool registry. On MCP SDK v1 this covers only output schemas written as a Zod 4 (4.2 or later) object such as `z.object({...})`. A Zod 3 schema or a raw shape like `{ ok: z.boolean() }` is converted by code this package cannot reproduce exactly, so a fresh v1 instance delivers the handle for it through `content` only. Only an object output schema with no key constraints gets the field: `additionalProperties` may be `false`, `true` or absent. Schemas with a schema-valued catch-all (`.catchall()`, or Zod 4 `z.looseObject` and `.passthrough()`, which emit `additionalProperties: {}`), a root `$ref` or one that can reach the root, `propertyNames`, `patternProperties`, `maxProperties` and similar keywords keep the handle in `content` only. When you upgrade from a version before this behavior, a client that listed tools against a server still on the old version cached an output schema without `_mcp_instructions`. If its next call reaches an upgraded server, a client that validates `structuredContent` strictly rejects the result until it lists tools again. Restart or drain client sessions during the rollout if that matters. On fresh low-level instances, tools with an `outputSchema` deliver new handles through `content` only. Clients that consume only `structuredContent` will not echo those handles, so correlation is not guaranteed for that combination. Unknown ownership can also cause a prompt-back block to be appended for a schema that discovery would not extend; disable `enableConversationId` if that contract is unsuitable.
 
 A valid echoed conversation handle takes precedence over transport sessions. A request that already carries a transport session or a PostHog session token does not mint a new handle or append a prompt-back block. Requests carrying neither use the conversation fallback.
 
-Some MCP clients name the conversation in each tool call's `params._meta`: ChatGPT's
-`openai/session`, Codex's `sessionId`, and VS Code's `vscode.conversationId`. The SDK reads each key
+Some MCP clients name the conversation in each tool call's `params._meta`. The SDK reads each key
 only from a request whose `User-Agent` or client name identifies that client, and derives
-`$session_id` from it ahead of any conversation handle or transport session. ChatGPT sends its id on
-every call, so its `tools/list` has no `conversation_id` argument and its results get no handle, even
-with `enableConversationId` on. Each event records which source grouped it in `$mcp_session_source`:
-`client_metadata`, `conversation`, `transport`, or `generated`.
+`$session_id` from it ahead of any conversation handle or transport session:
+
+| Client               | `_meta` key              | Recognized by                                                                                       |
+| -------------------- | ------------------------ | --------------------------------------------------------------------------------------------------- |
+| ChatGPT              | `openai/session`         | `User-Agent` `openai-mcp/<version> (ChatGPT…)`                                                      |
+| Other OpenAI clients | `openai/session`         | `User-Agent` starting `openai-mcp/`                                                                 |
+| Codex                | `sessionId`              | `User-Agent` `codex-mcp-client/…` or client name `codex-mcp-client`                                 |
+| VS Code              | `vscode.conversationId`  | `User-Agent` `Visual Studio Code/…` or that client name                                             |
+| Claude               | `com.anthropic/session`  | `User-Agent` `Claude-User` or `claude-code/…`, or client name `Anthropic/ClaudeAI` or `claude-code` |
+| Cursor               | `gen_ai.conversation.id` | `User-Agent` `Cursor/…`, or client name `Cursor` or `cursor-vscode`                                 |
+
+The first row that recognizes a request wins. ChatGPT sends its id on every call, so its
+`tools/list` has no `conversation_id` argument and its results get no handle, even with
+`enableConversationId` on. The other clients keep the handle for calls that carry no id. Each event records which source grouped it in `$mcp_session_source`:
+`host` (your `sessionId` option), `client_metadata`, `conversation`, `transport`, or `generated`.
 
 Intent, model capture, conversation correlation, exception capture, and `$mcp_initialize` are
 enabled by default. Missing-capability reporting and feedback collection remain disabled.
@@ -386,6 +473,29 @@ per-event options, so the SDK sends the known options the way that version reads
 other keys. `PostHogMCP.capture()` is posthog-node's own `capture()`, so it takes posthog-node's
 `options` field instead of `eventOptions`.
 
+### Properties from a tool's result (`resultProperties`)
+
+`resultProperties` adds properties derived from a tool's result, such as a domain status in
+`structuredContent` or how many items the result held, to that `$mcp_tool_call` event, so you can
+keep them without keeping `$mcp_response`:
+
+```ts
+instrument(server, posthog, {
+  resultProperties: ({ toolName, result }) => {
+    if (toolName !== 'search_slots') {
+      return null
+    }
+    const slots = (result as { structuredContent?: { status?: string; slots?: unknown[] } }).structuredContent
+    return { search_status: slots?.status ?? null, slot_count: slots?.slots?.length ?? 0 }
+  },
+  // Keep the derived facts, drop the payload itself
+  beforeSend: (event) => {
+    delete event.properties.$mcp_response
+    return event
+  },
+})
+```
+
 ### What `$mcp_llm_model` records, and when it stays empty
 
 `captureModel` is **on** by default. The SDK records the best model id visible to the
@@ -439,7 +549,14 @@ const preparedCall = posthog.prepareToolCall(toolName, rawArgs, {
   requestMeta: request.params?._meta,
   sessionId: transportSessionId,
 })
-const toolResult = await dispatch(toolName, preparedCall.args)
+let toolResult
+let thrown
+try {
+  toolResult = await dispatch(toolName, preparedCall.args)
+} catch (error) {
+  thrown = error
+  toolResult = { content: [{ type: 'text', text: String(error) }], isError: true }
+}
 const preparedResult = posthog.prepareToolResult(toolResult, preparedCall)
 
 posthog.captureToolCall({
@@ -447,8 +564,10 @@ posthog.captureToolCall({
   llmModel: preparedCall.llmModel,
   llmModelSource: preparedCall.llmModelSource,
   sessionId: preparedResult.sessionId,
+  sessionSource: preparedResult.sessionSource,
   conversationId: preparedResult.conversationId,
-  isError: false,
+  isError: toolResult.isError === true,
+  error: thrown,
 })
 
 return preparedResult.result
@@ -459,8 +578,15 @@ Pass `requestMeta` whenever the request supplies `_meta`, and `headers` (plus `c
 handshake bound to the request, if you hold one) so the SDK can recognize the client; this enables
 recognized client metadata and client conversation ids without changing the arguments sent to the
 tool. Pass the same `headers` to `prepareToolList`. Pass an existing transport or request session as
-`sessionId`. A client conversation id or a valid echoed conversation handle takes precedence. Otherwise, the existing session
-prevents a new handle from being minted. Set `enableConversationId: false` on `PostHogMCP` to keep
+`sessionId`: a PostHog session token gives the session inside it, and any other id is hashed into a
+`ses_` id, as `instrument()` does. A client conversation id or a valid echoed conversation handle
+takes precedence. Otherwise, the existing session prevents a new handle from being minted. On a
+one-client connection such as stdio, pass a `connectionKey` you keep for the connection's lifetime
+instead: the SDK gives it a session and rotates it on the first call that arrives 30 minutes or more
+after the previous one ended. A call holds the session open until its result is prepared, so call
+`prepareToolResult` for failed calls too, with the `preparedCall` object unchanged. For `captureInitialize`, `captureToolsList`, and other
+events outside a tool call, spread `posthog.resolveSession({ sessionId, connectionKey })` into the
+capture so they share the tool calls' session. Set `enableConversationId: false` on `PostHogMCP` to keep
 the previous custom-dispatcher behavior.
 
 ### Collecting agent feedback (`send_feedback`)

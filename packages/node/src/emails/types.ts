@@ -14,7 +14,8 @@ export interface SendEmailBase {
    * queues nothing and returns the first send's result. The same key with other options sends
    * nothing and returns an error with code `idempotency_key_reused`. Without it, the client makes a UUID that
    * covers its own retries. Pass a key derived from what the email is for, such as
-   * `welcome:user_123`, to cover retries outside this call too.
+   * `welcome:user_123`, to cover retries outside this call too. PostHog keeps a key for 7 days
+   * after it queues the email, so finish every retry within 7 days.
    */
   idempotencyKey?: string
   /** Overrides the client's `emailRequestMaxRetries` for this send. `0` turns retries off. */
@@ -28,14 +29,19 @@ export interface SendEmailBase {
    * nothing and returns an error with code `scheduling_requires_cloud`. Work out a relative time, such as an hour from
    * now, once, and send the same time when you send again with the same `idempotencyKey`.
    *
-   * When PostHog accepts the email but doesn't confirm the time, such as when it queues a time more than a minute
-   * ahead to go out now, the client returns an error with code `schedule_not_confirmed` and the email's
-   * `messageId`.
+   * When the time has passed by PostHog's clock, PostHog sends the email now. The client accepts that as a send now
+   * when the time is at most 60 seconds after its first request to send the email, since the two clocks can drift.
+   * Uploading attachments comes before that request, and a retry doesn't move it. When PostHog accepts the email but
+   * doesn't confirm the time, such as when it sends now a later time, the client returns an error with code
+   * `schedule_not_confirmed` and the email's `messageId`.
    */
   scheduledAt?: Date | string
 }
 
-/** A template made transactional in PostHog, sent by its ID. */
+/**
+ * A template made transactional in PostHog, sent by its ID. Needs posthog-node 5.61.0 or later.
+ * A template send takes no subject, body, sender, copies, or attachments: the template sets them.
+ */
 export interface TemplateEmailForm {
   /** The UUID of an email template made transactional in PostHog. */
   templateId: string
@@ -49,18 +55,21 @@ interface CodeEmailFields {
    * in PostHog. Letters, digits, hyphens and underscores, at most 400.
    */
   templateKey: string
+  /** The subject line. */
   subject: string
   /** A verified sender, such as `'Acme <security@example.com>'`. Without it, the project's default sender. */
   from?: string
+  /** One address or a list of addresses that replies go to. */
   replyTo?: string | string[]
-  /** Bare addresses, such as `'finance@example.com'`, that get a copy. */
+  /** Bare addresses, such as `'finance@example.com'`, that get a copy. Needs posthog-node 5.72.0 or later. */
   cc?: string | string[]
-  /** Bare addresses that get a copy the other recipients never see. */
+  /** Bare addresses that get a copy the other recipients never see. Needs posthog-node 5.72.0 or later. */
   bcc?: string | string[]
   /**
    * Files sent with the email: at most 10, and at most 40 MB for the whole email after Base64
    * encoding, about 29 MB of files. The SDK checks both before any request. It uploads each file
    * PostHog doesn't have yet, then sends the email. When an upload fails, it sends nothing.
+   * Needs posthog-node 5.72.0 or later.
    */
   attachments?: EmailAttachment[]
   /**
@@ -80,7 +89,7 @@ interface CodeEmailFields {
    *
    * Without it, a send whose `templateKey` matches a template saved in PostHog follows that
    * template's setting, and any other send is sensitive. PostHog refuses `sensitive: false` when
-   * the matching template is sensitive.
+   * the matching template is sensitive. Needs posthog-node 5.71.0 or later.
    */
   sensitive?: boolean
   /**
@@ -93,9 +102,50 @@ interface CodeEmailFields {
    * - An object turns each kind on or off. A key you leave out keeps its default.
    *
    * Turn clicks on for a sensitive email only when its links are safe to send through PostHog's
-   * click tracking.
+   * click tracking. Needs posthog-node 5.71.0 or later.
    */
   tracking?: boolean | EmailTracking
+  /**
+   * @deprecated Code-sent emails are transactional only. A send that sets `category` is refused
+   * with `invalid_form` before any request, and no email is sent. Send marketing email through a
+   * PostHog workflow.
+   */
+  category?: string
+  /**
+   * Email headers that PostHog puts on the email itself, not on the request, such as
+   * `{ 'X-Entity-Ref-ID': 'order-1234' }`. The client leaves an empty object out and sends the
+   * rest as given. PostHog checks the names and values:
+   *
+   * - At most 8 headers. Allowed names are `In-Reply-To`, `References`, `List-Unsubscribe`,
+   *   `List-Unsubscribe-Post`, `List-Id`, and any name that starts with `X-`, except `X-PostHog-`
+   *   and `X-SES-`.
+   * - Each value is at most 870 ASCII characters, without line breaks. Only an `X-` header takes
+   *   non-ASCII text, up to 200 UTF-8 bytes.
+   * - A header that PostHog sets itself keeps PostHog's value.
+   *
+   * PostHog refuses a header it doesn't take with code `invalid_header`, and the client refuses a
+   * value that isn't an object with the same code. A send with `templateId` doesn't take headers,
+   * and the PostHog test sender refuses them with `sandbox_fields_unsupported`. A PostHog that
+   * doesn't take headers yet refuses them with `field_not_accepted`. Needs posthog-node 6.4.0 or
+   * later.
+   */
+  headers?: Record<string, string>
+  /**
+   * Tags that PostHog adds to the email's events, such as `{ plan: 'pro' }`. They come back as
+   * `$email_tags` on the sent, delivered, opened, clicked and bounced events, so you can break them
+   * down by `properties.$email_tags.plan`. The client leaves an empty object out and sends the
+   * rest as given. PostHog checks the names and values:
+   *
+   * - At most 10 tags.
+   * - A name is 1 to 64 letters, digits, `_` and `-`, and starts with a letter or digit.
+   * - A value is 1 to 256 of the same characters.
+   *
+   * PostHog refuses a tag it doesn't take with code `invalid_tag`, and the client refuses a value
+   * that isn't an object with the same code. A send with `templateId` doesn't take tags, and the
+   * PostHog test sender refuses them with `sandbox_fields_unsupported`. A PostHog that doesn't take
+   * tags yet refuses them with `field_not_accepted`. Needs posthog-node 6.4.0 or later.
+   */
+  tags?: Record<string, string>
 }
 
 /** Which kinds of tracking a send with `templateKey` turns on. */
@@ -140,9 +190,22 @@ export interface EmailReactElement {
 }
 
 /**
+ * Renders `react` sends: the `@react-email/render` module, or an object with its `render` and
+ * `toPlainText`.
+ */
+export interface EmailReactRenderer {
+  /**
+   * Renders a React element to HTML. Typed as `any` because `@react-email/render` takes
+   * `React.ReactNode`, which posthog-node doesn't depend on.
+   */
+  render(element: any): Promise<string>
+  toPlainText(html: string): string
+}
+
+/**
  * Email content from your code, named by a key: `html`, `text` or both, or a `react` element
  * the client renders. PostHog sends it as is and never stores it. PostHog derives a missing
- * `text` from the `html`.
+ * `text` from the `html`. Needs posthog-node 5.62.0 or later, and `react` needs 5.69.0 or later.
  */
 export type CodeEmailForm = CodeEmailFields &
   (
@@ -151,7 +214,9 @@ export type CodeEmailForm = CodeEmailFields &
     | {
         /**
          * A React Email element. The client renders it into `html`, and into `text` when the
-         * send has none. Needs the `@react-email/render` package installed next to posthog-node.
+         * send has none. Needs the `@react-email/render` package: posthog-node loads it from
+         * `node_modules` at runtime, or set the client's `reactEmailRenderer` option when you bundle
+         * your app, such as for Cloudflare Workers, Convex, or Vercel Edge.
          * The client renders the element after `send()` returns, so give each send its own
          * element and props, and don't change them while the send is pending.
          */
@@ -169,7 +234,10 @@ export type SendTemplateEmailOptions = SendEmailBase &
 
 export type SendCodeEmailOptions = SendEmailBase & CodeEmailForm & Without<TemplateEmailForm>
 
-/** Options for `posthog.emails.send()`: a template made in PostHog, or content from your code. */
+/**
+ * Options for `posthog.emails.send()`: a template made in PostHog (`templateId`), or content from
+ * your code (`templateKey`, `subject`, and `html`, `text`, or `react`). `to` is required for both.
+ */
 export type SendEmailOptions = SendTemplateEmailOptions | SendCodeEmailOptions
 
 /** A warning PostHog returned with a queued email. */
@@ -296,6 +364,7 @@ export type EmailDeliveryStatus = 'scheduled' | 'queued' | 'sent' | 'failed' | '
 export interface EmailStatus {
   /** The message ID that `send()` returned. */
   id: string
+  /** Where the email is now, such as `delivered`. See `EmailDeliveryStatus`. */
   status: EmailDeliveryStatus | (string & {})
   /** When PostHog queued the email, as an ISO 8601 timestamp. */
   createdAt: string
@@ -359,8 +428,19 @@ export interface Emails {
    * Queue one email, from a transactional email template or from content your code rendered.
    *
    * Resolves to `{ data, error }` and does not reject. `data` means PostHog queued the email,
-   * not that it was delivered. Network errors, rate limits, an in-flight idempotency key and
-   * an unavailable service are retried with the same idempotency key.
+   * not that it was delivered. `error` is an `EmailError`: branch on its `code`.
+   *
+   * The client retries a network error, a 429 rate limit (not `quota_limited` or `upload_quota_exceeded`),
+   * a 409 `idempotency_key_in_flight`, a 503, and a failed attachment upload with a 429 or 5xx. It
+   * retries each request up to the send's `maxRetries` or the client's `emailRequestMaxRetries` times
+   * (default 2), so a send with attachments can retry more times overall. Every retry of the send
+   * carries the same idempotency key. It waits about 1 second, then 2, doubling up to 30 seconds, or
+   * longer when the `Retry-After` header asks. When `Retry-After` asks for more than 30 seconds, it
+   * returns the error at once. Each request times out after `emailRequestTimeoutMs` (default 15000).
+   *
+   * A `network_error` or a 503 doesn't mean the email failed: PostHog may have queued it. Retry with
+   * the same `idempotencyKey` (pass your own, such as `welcome:user_123`, so a retry outside this
+   * call can reuse it), and don't resend it through another email provider.
    */
   send(options: SendEmailOptions): Promise<SendEmailResponse>
 
@@ -386,11 +466,15 @@ export interface Emails {
   batch(email: BatchEmailOptions, recipients: BatchEmailRecipient[]): Promise<BatchEmailResponse>
 
   /**
-   * Read the status of an email that `send()` queued, for 30 days after the send.
+   * Read the status of an email that `send()` queued, for 30 days after the send. Needs
+   * posthog-node 5.61.0 or later.
    *
-   * Resolves to `{ data, error }` and does not reject. The error code is `not_found` when no
-   * email of this project has the ID, when the email is older than 30 days, or for a few
-   * seconds after the send. Network errors, rate limits and an unavailable service are retried.
+   * Resolves to `{ data, error }` and does not reject. `data` is an `EmailStatus`: `id`, `status`,
+   * `createdAt`, `statusAt` and `reason`. The error code is `not_found` when no email of this
+   * project has the ID, when the email is older than 30 days, or for a few seconds after the send.
+   * The client doesn't retry `not_found`, so right after a send, wait a few seconds and call again
+   * before you treat the email as missing. Network errors, rate limits and an unavailable service
+   * are retried.
    */
   get(id: string): Promise<GetEmailResponse>
 
@@ -398,7 +482,7 @@ export interface Emails {
    * Opt one recipient out of topics, or back in, in one request. PostHog saves the whole change at once. The same
    * change twice ends the same, but a retry that lands after a newer change for the same recipient undoes that
    * change. A failed call may still have saved the change. Workflows sends skip a marketing topic the recipient
-   * opted out of.
+   * opted out of. Needs posthog-node 5.70.0 or later.
    *
    * Resolves to `{ data, error }` and does not reject. The error code is `unknown_topic` when a topic key names no
    * topic of the project, and nothing is saved. A plain `not_found` means the PostHog instance has no preferences

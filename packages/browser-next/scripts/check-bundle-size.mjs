@@ -12,10 +12,10 @@ const COMPLIANT_BASELINE_PENDING = 'Set binding budgets after P0 compliance and 
 const forbiddenInputs = [
     /(^|\/)packages\/browser\/(src|dist)\//,
     /(^|\/)\.\.\/browser\/(src|dist)\//,
-    /(^|\/)packages\/rrweb\//,
-    /(^|\/)\.\.\/rrweb\//,
-    /(^|\/)node_modules\/(posthog-js|core-js|fflate|rrweb|web-vitals)\//,
+    /(^|\/)node_modules\/(posthog-js|core-js)\//,
 ]
+// Third-party libraries that only lazily loaded chunks may contain, never an initial graph.
+const lazyLibraryInputs = [/(^|\/)node_modules\/(web-vitals|fflate|rrweb)\//, /(^|\/)(packages\/rrweb|\.\.\/rrweb)\//]
 // Heavy dependencies that only optional product chunks may load.
 const coreInput = /(^|\/)(packages\/core|\.\.\/core|node_modules\/@posthog\/core)\//
 const surveyUiInput = /(^|\/)node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?(?:preact|dompurify)\//
@@ -27,7 +27,26 @@ const autocaptureInput = /(^|\/)(autocapture|rageclick|autocapture-utils)\.(m?js
 const logsInput = /(^|\/)(logs|console-logs|logs-config|logs-utils)\.(m?js|ts)$/
 const surveysInput =
     /(^|\/)(surveys(?:-extension|-renderer|-storage)?|automatic-surveys|survey-event-receiver(?:-base)?|survey-action-matcher)\.(m?js|tsx?)$/
-const productInputs = [flagsInput, autocaptureInput, logsInput, surveysInput]
+const webVitalsInput = /(^|\/)(products\/web-vitals\/[^/]+|web-vitals)\.(m?js|ts)$/
+const tracingHeadersInput = /(^|\/)(products\/tracing-headers\/tracing-headers|utils\/tracing-headers)\.(m?js|ts)$/
+const errorTrackingInput = /(^|\/)(products\/error-tracking\/[^/]+|error-tracking|exception-autocapture)\.(m?js|ts)$/
+const toolbarInput = /(^|\/)(products\/toolbar\/(toolbar|toolbar-extension)|dist\/toolbar)\.(m?js|ts)$/
+const conversationsInput =
+    /(^|\/)(products\/conversations\/(conversations|conversations-extension)\.(m?js|ts)|dist\/conversations(-renderer)?[/.])/
+const sessionRecordingInput =
+    /(^|\/)(products\/session-recording\/(session-recording|recorder|rrweb|snapshot-delivery|replay-trigger-host)|dist\/replay\/[^/]+)\.(m?js|ts)$/
+const productInputs = [
+    flagsInput,
+    autocaptureInput,
+    logsInput,
+    surveysInput,
+    webVitalsInput,
+    tracingHeadersInput,
+    errorTrackingInput,
+    toolbarInput,
+    conversationsInput,
+    sessionRecordingInput,
+]
 
 // Client modules selected by entrypoint or explicit import.
 const analyticsCoreInput = /(^|\/)products\/analytics\/analytics-core\.(m?js|ts)$/
@@ -104,12 +123,19 @@ const rootInitialBoundary = {
     forbidden: clientOnly,
 }
 
-const report = async (name, result, outputs, outputKeys, { allowProducts = false, allowSurveyUi = false } = {}) => {
+const report = async (
+    name,
+    result,
+    outputs,
+    outputKeys,
+    { allowProducts = false, allowSurveyUi = false, allowLazyLibraries = false } = {}
+) => {
     const measured = sizes(outputs)
     const inputs = inputsOf(result, outputKeys)
     const forbidden = inputs.filter(
         (input) =>
             forbiddenInputs.some((pattern) => pattern.test(input)) ||
+            (!allowLazyLibraries && lazyLibraryInputs.some((pattern) => pattern.test(input))) ||
             (!allowProducts && (coreInput.test(input) || productInputs.some((pattern) => pattern.test(input)))) ||
             (!allowSurveyUi && (surveyUiInput.test(input) || surveyRenderingInput.test(input)))
     )
@@ -198,7 +224,7 @@ const reportSplit = async (name, split, { initialProducts = false, allowSurveyUi
     const initial = new Set(initialKeys)
     const totalKeys = Object.keys(split.outputs)
     const dynamicKeys = totalKeys.filter((key) => !initial.has(key))
-    const deferred = { allowProducts: true, allowSurveyUi }
+    const deferred = { allowProducts: true, allowSurveyUi, allowLazyLibraries: true }
     await report(`${name} initial`, split.result, split.contents(initialKeys), initialKeys, {
         allowProducts: initialProducts,
     })
@@ -215,6 +241,12 @@ const measureRoot = async () => {
         /\/products\/logs\/logs\.mjs$/,
         /\/products\/surveys\/automatic-surveys\.mjs$/,
         /\/products\/autocapture\/autocapture\.mjs$/,
+        /\/products\/web-vitals\/web-vitals\.mjs$/,
+        /\/products\/tracing-headers\/tracing-headers\.mjs$/,
+        /\/products\/error-tracking\/error-tracking\.mjs$/,
+        /\/products\/toolbar\/toolbar-extension\.mjs$/,
+        /\/products\/conversations\/conversations-extension\.mjs$/,
+        /\/products\/session-recording\/session-recording\.mjs$/,
     ]) {
         assert(
             loaded.some((entryPoint) => product.test(entryPoint)),
@@ -261,6 +293,16 @@ await measureSplit('explicit surveys', 'fixtures/static-surveys.ts', { initialPr
 await measureSplit('dynamic surveys', 'fixtures/dynamic-surveys.ts', { surveys: true })
 await measureStatic('static autocapture', 'fixtures/static-autocapture.ts', undefined, { allowProducts: true })
 await measureSplit('dynamic autocapture', 'fixtures/dynamic-autocapture.ts')
+// A static product keeps its third-party library behind the product's own dynamic import.
+await measureSplit('static web vitals', 'fixtures/static-web-vitals.ts', { initialProducts: true })
+await measureSplit('dynamic web vitals', 'fixtures/dynamic-web-vitals.ts')
+await measureStatic('static tracing headers', 'fixtures/static-tracing-headers.ts', undefined, { allowProducts: true })
+await measureSplit('root tracing headers', 'fixtures/root-tracing-headers.ts', { surveys: true })
+await measureSplit('static error tracking', 'fixtures/static-error-tracking.ts', { initialProducts: true })
+await measureSplit('root error tracking', 'fixtures/dynamic-error-tracking.ts', { surveys: true })
+await measureSplit('static toolbar', 'fixtures/static-toolbar.ts', { initialProducts: true })
+await measureSplit('static session recording', 'fixtures/static-session-recording.ts', { initialProducts: true })
+await measureSplit('static conversations', 'fixtures/static-conversations.ts', { initialProducts: true, surveys: true })
 
 // Negative controls: each guard must reject a real graph that crosses its boundary.
 for (const [guard, boundary, inputs, graph] of [['core', coreBoundary, staticFlagsInputs, 'static flags']]) {

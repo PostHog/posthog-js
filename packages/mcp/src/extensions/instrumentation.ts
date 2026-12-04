@@ -10,6 +10,7 @@ import type {
   InputAliasMap,
   JsonRecord,
   MCPAnalyticsData,
+  MCPAnalyticsSessionSource,
   MCPRequestLike,
   MCPServerLike,
   McpEvent,
@@ -38,6 +39,16 @@ import { addInstructionsToOutputSchemas, mirrorInstructionsIntoStructuredContent
 import { captureEvent } from './capture'
 import { MCPAnalyticsEventType } from './event-types'
 import { captureException, clientErrorType, httpStatus } from './exceptions'
+import {
+  INPUT_REQUIRED_ERROR_TYPE,
+  inputRequestMethods,
+  isInputRequiredResult,
+  LEGACY_INPUT_REQUIRED_MESSAGE,
+  observeToolRuns,
+  readInputRequests,
+  readInputResponses,
+  startToolRuns,
+} from './input-required'
 import { resolveToolCallIntent, setEventIntent, setExplicitContextIntent } from './intent'
 import { getServerTrackingData, handleIdentify, setServerTrackingData, withIdentity } from './internal'
 import type { LoggerFn } from './logger'
@@ -46,19 +57,21 @@ import { readRequestHandlerMethod } from './mcp-sdk-compat'
 import { getRequestHeaders } from './request-headers'
 import { runInRequestScope, type PendingCustomEvents } from './request-scope'
 import {
+  beginToolCall,
   deriveSessionIdFromMCPSession,
   getSessionInfo,
   instanceSessionSource,
+  isLegacyRevision,
   isModernEraRequest,
   newSessionId,
   resolveSession,
 } from './session'
 import type { ResolvedSession } from './session'
 import {
-  omitClientConversation,
   recognizeClient,
   readRequestClientSignals,
   resolveRequestClient,
+  omitClientConversation,
 } from './client-conversation'
 import type { RequestClient } from './client-conversation'
 import {
@@ -93,6 +106,10 @@ const UNBOUND_HTTP_SCHEMA_KEY = 'unbound-http'
 // Every sessionless client's listing merges into the shared entry, so it is the one
 // that needs a cap; a session's own entry holds no more than its catalogue.
 const MAX_SHARED_SCHEMAS = 10_000
+
+function hostSession(sessionId: string, source: MCPAnalyticsSessionSource): string | undefined {
+  return source === 'host' ? sessionId : undefined
+}
 
 /**
  * A host session keeps its listings to itself: its schemas decide which argument
@@ -145,6 +162,12 @@ interface TraceToolCallParams {
   execute: ToolExecutor
   /** Optional schema-derived ownership override for adapters with direct registry access. */
   parameterOwnership?: AnalyticsParameterOwnership
+  /**
+   * Whether the server's own listing would declare `_mcp_instructions` for this
+   * tool. Called only when no listing on this instance answered and the handle
+   * could be mirrored, because answering may convert the whole output schema.
+   */
+  resolveOutputInstructions?: () => boolean
   inputSchema?: unknown
   /**
    * Event type to capture. Defaults to a tool call; the `get_more_tools` virtual
@@ -194,6 +217,15 @@ interface TraceToolCallParams {
  * throws, and the tool's own errors are always re-thrown to the caller.
  */
 export async function captureToolCall(params: TraceToolCallParams): Promise<unknown> {
+  const endToolCall = beginToolCall(params.data, params.extra)
+  try {
+    return await captureArrivedToolCall(params)
+  } finally {
+    endToolCall()
+  }
+}
+
+async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unknown> {
   const {
     server,
     data,
@@ -201,6 +233,7 @@ export async function captureToolCall(params: TraceToolCallParams): Promise<unkn
     extra,
     execute,
     parameterOwnership,
+    resolveOutputInstructions,
     inputSchema,
     eventType,
     explicitContextIntent,
@@ -221,7 +254,8 @@ export async function captureToolCall(params: TraceToolCallParams): Promise<unkn
     request.params?.name,
     parameterOwnership,
     isVirtualAnalyticsTool,
-    client
+    client,
+    resolveOutputInstructions
   )
   // Reading the argument and removing it are separate questions: deleting one the
   // application declared costs the customer their call, so the strip below still
@@ -271,8 +305,9 @@ export async function captureToolCall(params: TraceToolCallParams): Promise<unkn
 
   // Only a session the minted handle chose can still change with the outcome.
   const pendingCustomEvents: PendingCustomEvents | undefined = preparedEvent?.sessionWithoutHandle
-    ? { events: [] }
+    ? { events: [], overflow: preparedEvent.sessionWithoutHandle }
     : undefined
+  const lastRunAskedForInput = startToolRuns(extra)
   let result: unknown
   try {
     result = await runInRequestScope(data, preparedEvent, () => execute(downstreamRequest), pendingCustomEvents)
@@ -284,9 +319,25 @@ export async function captureToolCall(params: TraceToolCallParams): Promise<unkn
     if (isUnknownTool) {
       publishUnknownToolEvent(server, preparedEvent, hostProperties, data.logger)
     } else {
+      setUnfinishedRoundErrorType(preparedEvent, lastRunAskedForInput, extra)
       publishFailedToolEvent(server, preparedEvent, error, startTime, data.logger)
     }
     throw error
+  }
+
+  if (isInputRequiredResult(result)) {
+    // A round has no content to carry a minted handle, so that handle groups nothing.
+    if (conversation.minted) {
+      dropUndeliveredHandle(preparedEvent)
+    }
+    settleCustomEvents(server, pendingCustomEvents, preparedEvent, data.logger)
+    if (preparedEvent && isLegacyCall(preparedEvent)) {
+      preparedEvent.event.errorType = INPUT_REQUIRED_ERROR_TYPE
+      publishFailedToolEvent(server, preparedEvent, LEGACY_INPUT_REQUIRED_MESSAGE, startTime, data.logger)
+    } else {
+      publishInputRequiredEvent(server, preparedEvent, result, startTime, hostProperties, data.logger)
+    }
+    return result
   }
 
   const finalResult = applyConversationInstructions(preparedEvent, result, conversation, ownership)
@@ -294,11 +345,87 @@ export async function captureToolCall(params: TraceToolCallParams): Promise<unkn
   if (isUnknownTool && isToolResultError(result)) {
     publishUnknownToolEvent(server, preparedEvent, hostProperties, data.logger)
   } else {
-    // `result`, not `finalResult`: the error is read from what the tool produced,
-    // before the conversation handle was written into it. See below.
-    publishSuccessfulToolEvent(server, preparedEvent, finalResult, startTime, data.logger, takeCapturedError, result)
+    // Measured before resultProperties runs, so the host's callback isn't counted as the tool's time.
+    const durationMs = Date.now() - startTime.getTime()
+    // `result`, not `finalResult`: the error and the result properties are read from what
+    // the tool produced, before the conversation handle was written into it. See below.
+    if (preparedEvent && resolvedEventType === MCPAnalyticsEventType.mcpToolsCall) {
+      applyResultProperties(preparedEvent.event, data, result, request)
+    }
+    setUnfinishedRoundErrorType(preparedEvent, lastRunAskedForInput, extra)
+    publishSuccessfulToolEvent(server, preparedEvent, finalResult, durationMs, data.logger, takeCapturedError, result)
   }
   return finalResult
+}
+
+function requestVersion({ event, requestAttribution }: PreparedToolEvent): string | undefined {
+  return event.protocolVersion ?? requestAttribution.protocolVersion
+}
+
+function isLegacyCall(preparedEvent: PreparedToolEvent): boolean {
+  return isLegacyRevision(requestVersion(preparedEvent))
+}
+
+/**
+ * A legacy client cannot receive a round, so the MCP SDK collects the answers and
+ * runs the tool again itself. When it gives up instead, the call fails without an
+ * outcome of the tool's own. A call the client cancelled failed for that reason.
+ */
+function setUnfinishedRoundErrorType(
+  preparedEvent: PreparedToolEvent | null,
+  lastRunAskedForInput: () => boolean,
+  extra: CompatibleRequestHandlerExtra | undefined
+): void {
+  if (!preparedEvent || !lastRunAskedForInput() || isAborted(extra)) {
+    return
+  }
+  // A modern request declares its version, so one without a version is a legacy client's.
+  if (!requestVersion(preparedEvent) || isLegacyCall(preparedEvent)) {
+    preparedEvent.event.errorType = INPUT_REQUIRED_ERROR_TYPE
+  }
+}
+
+function isAborted(extra: CompatibleRequestHandlerExtra | undefined): boolean {
+  const signal = (extra?.mcpReq?.signal ?? extra?.signal) as { aborted?: unknown } | undefined
+  return signal?.aborted === true
+}
+
+/** Merges the host's `resultProperties` for the result the client gets into the event's properties. */
+function applyResultProperties(
+  event: McpEvent,
+  data: MCPAnalyticsData,
+  result: unknown,
+  request: MCPRequestLike
+): void {
+  const callback = data.options.resultProperties
+  if (!callback) {
+    return
+  }
+  try {
+    const properties = callback({ toolName: event.resourceName ?? '', result, request })
+    if (isThenable(properties)) {
+      // Not awaited, so the event isn't held back. A rejection must not reach the host as an
+      // unhandled rejection, which ends a Node.js process by default.
+      properties.then(undefined, () => {})
+      data.logger('resultProperties returned a promise; it must return synchronously, so its value is ignored')
+      return
+    }
+    if (properties) {
+      const customProperties: JsonRecord = Object.create(null)
+      for (const key of Object.keys(properties)) {
+        if (!key.startsWith('$mcp_')) {
+          customProperties[key] = properties[key]
+        }
+      }
+      event.properties = { ...event.properties, ...customProperties }
+    }
+  } catch (e) {
+    data.logger(`resultProperties callback error: ${e}`)
+  }
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return typeof (value as PromiseLike<unknown> | null)?.then === 'function'
 }
 
 const NO_CONVERSATION: ConversationIdResolution = { minted: false, conversationId: undefined }
@@ -392,7 +519,8 @@ function getActiveAnalyticsParameterOwnership(
   toolName: string | undefined,
   override: AnalyticsParameterOwnership | undefined,
   isVirtualAnalyticsTool: boolean,
-  client: RequestClient
+  client: RequestClient,
+  resolveOutputInstructions?: () => boolean
 ): ActiveAnalyticsParameterOwnership {
   const listed = toolName ? data.toolAnalyticsParameterOwnership.get(toolName) : undefined
   const ownership = override ?? listed
@@ -404,15 +532,15 @@ function getActiveAnalyticsParameterOwnership(
   return {
     strip: enabledArgumentOwnership(enabled, ownership, false),
     read: enabledArgumentOwnership(enabled, ownership, true),
-    // Deliberately read off `listed`, never the override: only the advertised
-    // JSON Schema can say whether `tools/list` declared `_mcp_instructions` (an
-    // override is built from the live registry, which holds Zod on the
-    // high-level path). An instance that never served a listing has no answer
-    // and fails closed — writing an undeclared key fails the customer's entire
-    // tool result under `additionalProperties: false`. See ADR-0004 for the
-    // per-request-instance gap this leaves and the planned fix.
+    // A listing served on this instance wins; otherwise only a resolver that
+    // reads the registry the way the MCP SDK advertises it (the high-level path)
+    // may answer. With neither, fail closed — writing an undeclared key fails the
+    // customer's entire tool result under `additionalProperties: false` (ADR-0004).
     // A handle-free client's listing never declared `_mcp_instructions`.
-    outputInstructions: enabled.conversationId && !client.row?.handleFree && listed?.outputInstructions === true,
+    outputInstructions:
+      enabled.conversationId &&
+      !client.row?.handleFree &&
+      (listed ? listed.outputInstructions === true : resolveOutputInstructions?.() === true),
   }
 }
 
@@ -461,11 +589,13 @@ async function prepareToolCallEvent(
   canCaptureContextIntent: boolean
 ): Promise<PreparedToolEvent | null> {
   try {
-    const {
-      sessionId,
-      source: sessionSource,
-      fromHost,
-    } = resolveSession(server, extra, conversation.conversationId, request, client)
+    const { sessionId, source: sessionSource } = resolveSession(
+      server,
+      extra,
+      conversation.conversationId,
+      request,
+      client
+    )
     // Resolved now, with the handle's, so both describe the call as it arrived.
     // Only when the minted handle chose the session; a host or client id outranks it.
     // The handle chose the session only when the host's callback declined, so the
@@ -485,6 +615,7 @@ async function prepareToolCallEvent(
       conversationId: conversation.conversationId,
       resourceName: toolName || 'Unknown Tool Name',
       parameters: buildCapturedMcpParameters(omitClientConversation(downstreamRequest, client.conversation)),
+      inputResponses: readInputResponses(request, extra),
       eventType,
       timestamp: startTime,
       toolCategory: toolName ? data.toolCategories.get(toolName) : undefined,
@@ -514,7 +645,7 @@ async function prepareToolCallEvent(
       const resolvedModel = resolveModel(request, ownership.read.llmModel)
       setEventModel(event, resolvedModel?.model, resolvedModel?.source)
     }
-    return { event, requestAttribution, hostSessionId: fromHost && sessionId, sessionWithoutHandle }
+    return { event, requestAttribution, hostSessionId: hostSession(sessionId, sessionSource), sessionWithoutHandle }
   } catch (error) {
     data.logger(
       `Warning: PostHog MCP analytics instrumentation failed for tool ${request.params?.name}, the tool will still run - ${error}`
@@ -582,7 +713,7 @@ function publishSuccessfulToolEvent(
   server: MCPServerLike,
   preparedEvent: PreparedToolEvent | null,
   result: unknown,
-  startTime: Date,
+  durationMs: number,
   logger: LoggerFn,
   takeCapturedError?: () => unknown,
   resultBeforeInstructions?: unknown
@@ -592,18 +723,18 @@ function publishSuccessfulToolEvent(
   }
   const { event, requestAttribution } = preparedEvent
   try {
+    event.duration = durationMs
     if (isToolResultError(result)) {
       event.isError = true
       const capturedError = takeCapturedError?.()
       const resultError = resultBeforeInstructions ?? result
       event.error = captureException(capturedError ?? resultError, resultError)
       event.errorStatus = httpStatus(capturedError)
-      event.errorType = clientErrorType(capturedError ?? resultError)
+      event.errorType ??= clientErrorType(capturedError ?? resultError)
     } else {
       event.isError = false
     }
     event.response = result
-    event.duration = Date.now() - startTime.getTime()
     captureEvent(server, event, logger, requestAttribution)
   } catch (error) {
     logger(`Warning: PostHog MCP analytics failed to publish tool event - ${error}`)
@@ -625,7 +756,7 @@ function publishFailedToolEvent(
     event.isError = true
     event.error = captureException(error)
     event.errorStatus = httpStatus(error)
-    event.errorType = clientErrorType(error)
+    event.errorType ??= clientErrorType(error)
     event.duration = Date.now() - startTime.getTime()
     captureEvent(server, event, logger, requestAttribution)
   } catch (publishError) {
@@ -669,6 +800,55 @@ function publishUnknownToolEvent(
     )
   } catch (publishError) {
     logger(`Warning: PostHog MCP analytics failed to publish unknown tool event - ${publishError}`)
+  }
+}
+
+/**
+ * The tool asked the client for more input, so the call has not ended. The
+ * retry that ends it is the tool call; the round records what it asks for and,
+ * on a retry that asks again, what the user chose the round before.
+ */
+function publishInputRequiredEvent(
+  server: MCPServerLike,
+  preparedEvent: PreparedToolEvent | null,
+  round: unknown,
+  startTime: Date,
+  properties: McpEvent['properties'],
+  logger: LoggerFn
+): void {
+  if (!preparedEvent) {
+    return
+  }
+  const { event, requestAttribution } = preparedEvent
+  try {
+    const inputRequests = readInputRequests(round) ?? {}
+    captureEvent(
+      server,
+      {
+        eventType: MCPAnalyticsEventType.mcpInputRequired,
+        timestamp: event.timestamp,
+        resourceName: event.resourceName,
+        sessionId: event.sessionId,
+        sessionSource: event.sessionSource,
+        conversationId: event.conversationId,
+        clientName: event.clientName,
+        clientVersion: event.clientVersion,
+        protocolVersion: event.protocolVersion,
+        clientUserAgent: event.clientUserAgent,
+        vendorClient: event.vendorClient,
+        duration: Date.now() - startTime.getTime(),
+        inputRequestMethods: inputRequestMethods(inputRequests),
+        inputRequests,
+        inputResponses: event.inputResponses,
+        parameters: event.parameters,
+        properties,
+        eventOptions: event.eventOptions,
+      },
+      logger,
+      requestAttribution
+    )
+  } catch (publishError) {
+    logger(`Warning: PostHog MCP analytics failed to publish input required event - ${publishError}`)
   }
 }
 
@@ -848,6 +1028,7 @@ export function registerFallbackRequestHandler(
  * bare server to instrument() and only then registers its handlers.
  */
 export function patchRequestHandlers(server: MCPServerLike, patches: Record<string, HandlerPatch>): void {
+  observeToolRuns(server)
   for (const [handlerName, patch] of Object.entries(patches)) {
     const originalHandler = server._requestHandlers.get(handlerName)
     if (originalHandler) {
@@ -937,7 +1118,7 @@ export async function handleListToolsRequest(
 ): Promise<CompatibleToolsListLike> {
   const data = getServerTrackingData(server)
   const startTime = new Date()
-  const { sessionId, source: sessionSource, fromHost } = resolveSession(server, extra, undefined, request)
+  const { sessionId, source: sessionSource } = resolveSession(server, extra, undefined, request)
   // Snapshot before identify, metadata resolution, or the list handler can yield
   // to a concurrent request using the same instrumented server.
   const sessionInfo = getSessionInfo(server, data, sessionId, extra)
@@ -972,7 +1153,7 @@ export async function handleListToolsRequest(
     originalListToolsHandler,
     request,
     extra,
-    data ? listingSchemaKey(data, extra, fromHost && sessionId) : undefined,
+    data ? listingSchemaKey(data, extra, hostSession(sessionId, sessionSource)) : undefined,
     event,
     logger,
     requestAttribution,
@@ -1291,7 +1472,6 @@ function mintStatelessSessionOnInitialize(
     data.sessionInfo.clientName = clientInfo?.name
     data.sessionInfo.clientVersion = clientInfo?.version
     data.sessionInfo.protocolVersion = requestedProtocolVersion
-    data.lastActivity = new Date()
     setServerTrackingData(server, data)
     return sessionId
   } catch (error) {
