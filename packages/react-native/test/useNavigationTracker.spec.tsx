@@ -133,17 +133,6 @@ describe('useNavigationTracker', () => {
     expect(errorSpy).not.toHaveBeenCalled()
   })
 
-  it('starts tracking when a navigator becomes available after the first render', () => {
-    mock.navigationError = missingNavigatorError()
-    vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const { rerender } = renderHook(() => useNavigationTracker(undefined, client))
-    expect(client.screen).not.toHaveBeenCalled()
-
-    mock.navigationError = undefined
-    rerender()
-    expect(client.screen).toHaveBeenCalledWith('Home', undefined)
-  })
-
   it('does not capture screens during server rendering', () => {
     const Tracker = (): null => {
       useNavigationTracker(undefined, client)

@@ -10,7 +10,16 @@ const MISSING_NAVIGATOR_WARNING =
   'Set autocapture.captureScreens to false and call posthog.screen() manually, or render PostHogProvider inside the navigator. ' +
   'See https://posthog.com/docs/libraries/react-native#with-expo-router'
 
-const warnedMissingNavigator = new WeakSet<PostHog>()
+const warnedMissingNavigator = new WeakSet<object>()
+
+function warnMissingNavigatorOnce(posthog: PostHog | undefined): void {
+  // JavaScript callers can pass a non-object client, which WeakSet rejects.
+  if (typeof posthog !== 'object' || posthog === null || warnedMissingNavigator.has(posthog)) {
+    return
+  }
+  warnedMissingNavigator.add(posthog)
+  console.warn(MISSING_NAVIGATOR_WARNING)
+}
 
 function _useNavigationTrackerDisabled(): void {
   return
@@ -27,7 +36,6 @@ function _useNavigationTracker(options?: PostHogAutocaptureNavigationTrackerOpti
 
   let navigationState: any = undefined
   let navigation: any = undefined
-  let missingNavigator = false
 
   try {
     // oxlint-disable-next-line react/rules-of-hooks
@@ -40,17 +48,10 @@ function _useNavigationTracker(options?: PostHogAutocaptureNavigationTrackerOpti
     // oxlint-disable-next-line react/rules-of-hooks
     navigation = OptionalReactNativeNavigation.useNavigation()
   } catch {
-    missingNavigator = true
+    // The navigation hooks add their own React hooks once a navigator exists, so keep every hook below this return.
+    warnMissingNavigatorOnce(posthog)
+    return
   }
-
-  // oxlint-disable-next-line react/rules-of-hooks
-  useEffect(() => {
-    if (!missingNavigator || !posthog || warnedMissingNavigator.has(posthog)) {
-      return
-    }
-    warnedMissingNavigator.add(posthog)
-    console.warn(MISSING_NAVIGATOR_WARNING)
-  }, [missingNavigator, posthog])
 
   // oxlint-disable-next-line react/rules-of-hooks
   const trackRoute = useCallback((): void => {
