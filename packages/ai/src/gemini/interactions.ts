@@ -193,8 +193,9 @@ function positive(value: unknown): number | undefined {
 interface StreamAbort {
   options: CreateOptions
   abort: () => void
-  startHopTimer: () => void
-  stopHopTimer: () => void
+  resumeHopTimer: () => void
+  pauseHopTimer: () => void
+  resetHopTimer: () => void
 }
 
 function createStreamAbort(options: CreateOptions, clientTimeout?: number): StreamAbort | undefined {
@@ -218,23 +219,41 @@ function createStreamAbort(options: CreateOptions, clientTimeout?: number): Stre
   const hopTimer = hopTimeout === undefined ? undefined : new AbortController()
   if (hopTimer) signals.push(hopTimer.signal)
 
+  // The hop budget only runs while the wrapper waits on the provider, so a slow reader cannot exhaust it.
   let timer: ReturnType<typeof setTimeout> | undefined
-  const stopHopTimer = () => clearTimeout(timer)
-  const startHopTimer = () => {
-    if (!hopTimer || hopTimer.signal.aborted) return
-    stopHopTimer()
+  let remaining = hopTimeout ?? 0
+  let resumedAt = 0
+  const pauseHopTimer = () => {
+    if (timer === undefined) return
+    clearTimeout(timer)
+    timer = undefined
+    remaining = Math.max(0, remaining - (Date.now() - resumedAt))
+  }
+  const resumeHopTimer = () => {
+    if (!hopTimer || hopTimer.signal.aborted || timer !== undefined) return
+    resumedAt = Date.now()
     timer = setTimeout(
       () => hopTimer.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')),
-      hopTimeout
+      remaining
     )
     // Like AbortSignal.timeout, an abandoned stream's timer must not keep the process alive.
     if (typeof timer === 'object') timer.unref?.()
   }
-  startHopTimer()
+  const resetHopTimer = () => {
+    pauseHopTimer()
+    remaining = hopTimeout ?? 0
+  }
+  resumeHopTimer()
 
   const signal = signals.length === 1 ? cancellation.signal : AbortSignal.any(signals)
   const providerOptions: CreateOptions = { ...requestOptions, signal }
-  return { options: providerOptions, abort: () => cancellation.abort(), startHopTimer, stopHopTimer }
+  return {
+    options: providerOptions,
+    abort: () => cancellation.abort(),
+    resumeHopTimer,
+    pauseHopTimer,
+    resetHopTimer,
+  }
 }
 
 // @google/genai 2.32 added automatic continuation (and this export). Its streams queue cancellation behind a
@@ -354,6 +373,7 @@ export class WrappedInteractions {
         : this.client.interactions.create(request, providerOptions))
       if (requestData.stream === true) {
         if (!isStream(result)) throw new Error('Gemini Interactions did not return a stream')
+        streamAbort?.pauseHopTimer()
         return this.wrapStream(result, capture, streamAbort)
       }
       if (isStream(result)) throw new Error('Gemini Interactions returned an unexpected stream')
@@ -379,7 +399,7 @@ export class WrappedInteractions {
       }
       return result as Interaction
     } catch (error) {
-      streamAbort?.stopHopTimer()
+      streamAbort?.pauseHopTimer()
       let partialInteraction: RecordValue | undefined
       try {
         // @google/genai 2.32 reports the completed, billed hops of an interrupted unary continuation.
@@ -571,7 +591,7 @@ export class WrappedInteractions {
     const finish = async (status: 'incomplete' | 'cancelled' | 'failed', providerError?: unknown) => {
       if (captured) return
       captured = true
-      streamAbort?.stopHopTimer()
+      streamAbort?.pauseHopTimer()
       try {
         const streamedSteps = [...steps.entries()]
           .sort(([left], [right]) => left - right)
@@ -610,9 +630,15 @@ export class WrappedInteractions {
           if (hopBoundary) {
             // The SDK opens the next continuation hop during this read, with a fresh client timeout.
             hopBoundary = false
-            streamAbort?.startHopTimer()
+            streamAbort?.resetHopTimer()
           }
-          const result = await next()
+          streamAbort?.resumeHopTimer()
+          let result: IteratorResult<InteractionEvent>
+          try {
+            result = await next()
+          } finally {
+            streamAbort?.pauseHopTimer()
+          }
           if (closed) return
           if (result.done) {
             closed = true

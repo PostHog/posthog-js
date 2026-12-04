@@ -106,6 +106,54 @@ it('applies the client timeout to each automatic continuation hop like the SDK',
   expect(capture.mock.calls[0][0].properties.$ai_input_tokens).toBe(20)
 })
 
+it('does not count time spent by a slow reader against the continuation hop timeout', async () => {
+  const provider = await startProvider(async (_request, body, response) => {
+    const hop = body.continuation_token ? 2 : 1
+    const id = `hop_${hop}`
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    for (const event of [
+      { event_type: 'interaction.created', interaction: { id, status: 'in_progress' } },
+      { event_type: 'step.start', index: 0, step: { type: 'model_output' } },
+      { event_type: 'step.delta', index: 0, delta: { type: 'text', text: `part ${hop}` } },
+      { event_type: 'step.stop', index: 0 },
+      {
+        event_type: 'interaction.completed',
+        interaction: {
+          id,
+          status: hop === 1 ? 'requires_continuation' : 'completed',
+          ...(hop === 1 ? { continuation_token: 'tok_1' } : {}),
+          usage,
+        },
+      },
+    ]) {
+      response.write(frame(event))
+    }
+    response.end('event: done\ndata: [DONE]\n\n')
+  })
+  const { client, capture } = wrapped(provider.url, 1000)
+  const received: string[] = []
+  let error: unknown
+
+  try {
+    const stream = await client.interactions.create(
+      { model: 'gemini-synthetic', input: 'Hello', stream: true },
+      { maxRetries: 0 }
+    )
+    for await (const event of stream) {
+      received.push(event.event_type)
+      await sleep(300)
+    }
+  } catch (caught) {
+    error = caught
+  }
+
+  expect(error).toBeUndefined()
+  expect(received.filter((type) => type === 'interaction.completed')).toHaveLength(2)
+  expect(capture).toHaveBeenCalledTimes(1)
+  expect(capture.mock.calls[0][0].properties.$ai_is_error).toBeUndefined()
+  expect(capture.mock.calls[0][0].properties.$ai_input_tokens).toBe(20)
+})
+
 it('still enforces the client timeout on a stalled continuation hop', async () => {
   const provider = await startProvider(async (_request, body, response) => {
     if (body.continuation_token) {
