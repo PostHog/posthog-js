@@ -12,13 +12,13 @@ const MISSING_NAVIGATOR_WARNING =
 
 const warnedMissingNavigator = new WeakSet<object>()
 
-function warnMissingNavigatorOnce(posthog: PostHog | undefined): void {
+function warnMissingNavigatorOnce(posthog: PostHog | undefined, error: unknown): void {
   // JavaScript callers can pass a non-object client, which WeakSet rejects.
   if (typeof posthog !== 'object' || posthog === null || warnedMissingNavigator.has(posthog)) {
     return
   }
   warnedMissingNavigator.add(posthog)
-  console.warn(MISSING_NAVIGATOR_WARNING)
+  console.warn(MISSING_NAVIGATOR_WARNING, error)
 }
 
 function _useNavigationTrackerDisabled(): void {
@@ -47,9 +47,9 @@ function _useNavigationTracker(options?: PostHogAutocaptureNavigationTrackerOpti
   try {
     // oxlint-disable-next-line react/rules-of-hooks
     navigation = OptionalReactNativeNavigation.useNavigation()
-  } catch {
+  } catch (error) {
     // The navigation hooks add their own React hooks once a navigator exists, so keep every hook below this return.
-    warnMissingNavigatorOnce(posthog)
+    warnMissingNavigatorOnce(posthog, error)
     return
   }
 

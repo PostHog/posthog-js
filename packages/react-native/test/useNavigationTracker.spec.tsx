@@ -108,7 +108,8 @@ describe('useNavigationTracker', () => {
     })
     expect(warnSpy).toHaveBeenCalledTimes(1)
     expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('https://posthog.com/docs/libraries/react-native#with-expo-router')
+      expect.stringContaining('https://posthog.com/docs/libraries/react-native#with-expo-router'),
+      mock.navigationError
     )
     expect(errorSpy).not.toHaveBeenCalled()
     expect(client.screen).not.toHaveBeenCalled()
