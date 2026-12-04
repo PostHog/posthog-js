@@ -78,7 +78,7 @@ function snapshot<T>(value: T, seen = new Map<object, unknown>()): T {
     seen.set(raw, copy)
     for (const key of Object.keys(raw)) {
       const index = Number(key)
-      if (Number.isInteger(index)) copy[index] = snapshot(raw[index], seen)
+      if (String(index) === key && index >= 0 && index < raw.length) copy[index] = snapshot(raw[index], seen)
     }
     return copy as T
   }

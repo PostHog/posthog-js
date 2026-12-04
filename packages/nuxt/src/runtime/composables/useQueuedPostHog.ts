@@ -11,7 +11,8 @@ import { noopPostHog, type QueuedPostHog } from '../client/queue'
  * except consent, identity, group, and session recording calls. Once the queue has been replayed, and with
  * the default eager loading, calls go straight to the PostHog client.
  *
- * Only methods that can be used without relying on a return value are available, and they return nothing. Use `usePostHog()` for everything else.
+ * It is typed to expose only methods that can be queued, typed as returning nothing. Don't rely on their
+ * results: with eager loading this is the PostHog client itself. Use `usePostHog()` for everything else.
  * During server-side rendering, calls are ignored. Nuxt plugins that use it must run after the PostHog
  * plugin, so add `dependsOn: ['posthog-client']` to them.
  *

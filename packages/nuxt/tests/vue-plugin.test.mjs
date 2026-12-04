@@ -281,6 +281,8 @@ async function testLazyPluginSnapshotsQueuedCaptureProperties() {
   const withRef = vue.reactive({ quantity: vue.ref(1) })
   const sparse = []
   sparse[2] = 'sku'
+  const numericKey = []
+  numericKey['1e9'] = 'not an index'
   const jsonBag = JSON.parse('{"__proto__": {"injected": true}, "plain": 1}')
   const when = new Date('2020-01-01T00:00:00Z')
   const changedLater = new Date('2020-01-01T00:00:00Z')
@@ -294,7 +296,16 @@ async function testLazyPluginSnapshotsQueuedCaptureProperties() {
   }
   const price = new Money(150)
   const vueKeyBag = { sku: 'a', __v_raw: {} }
-  provide.posthogQueued().capture('edge_cases', { withRef, sparse, jsonBag, when, price, changedLater, vueKeyBag })
+  provide.posthogQueued().capture('edge_cases', {
+    withRef,
+    sparse,
+    jsonBag,
+    when,
+    price,
+    changedLater,
+    vueKeyBag,
+    numericKey,
+  })
   withRef.quantity = 2
   changedLater.setUTCFullYear(2021)
   cart.quantity = 2
@@ -316,6 +327,7 @@ async function testLazyPluginSnapshotsQueuedCaptureProperties() {
       price,
       changedLater: new Date('2020-01-01T00:00:00Z'),
       vueKeyBag: { sku: 'a', __v_raw: {} },
+      numericKey: [],
     },
   ])
   const edgeCases = captured[3]
