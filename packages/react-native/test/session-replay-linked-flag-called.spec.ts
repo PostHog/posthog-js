@@ -4,22 +4,29 @@ import { Linking, AppState } from 'react-native'
 import { wait, waitForExpect } from './test-utils'
 
 vi.mock('../src/optional/OptionalPlugin', () => ({
-  OptionalReactNativePluginVersion: undefined,
+  OptionalReactNativePluginVersion: '3.0.0',
   OptionalReactNativePlugin: {
-    start: vi.fn(async () => {}),
+    setup: vi.fn(async () => {}),
     startSession: vi.fn(async () => {}),
     endSession: vi.fn(async () => {}),
     isEnabled: vi.fn(async () => false),
     identify: vi.fn(async () => {}),
     startRecording: vi.fn(async () => {}),
     stopRecording: vi.fn(async () => {}),
+    setOptOut: vi.fn(async () => {}),
+    reset: vi.fn(async () => {}),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
 }))
 
 Linking.getInitialURL = vi.fn(() => Promise.resolve(null))
 AppState.addEventListener = vi.fn()
 
-const replay = OptionalReactNativePlugin as unknown as { start: vi.Mock }
+const replay = OptionalReactNativePlugin as unknown as { setup: vi.Mock; startRecording: vi.Mock }
+
+const recordingEnabled = (): boolean =>
+  replay.setup.mock.calls.some((call: any[]) => call[2]?.sessionReplay?.enabled === true) ||
+  replay.startRecording.mock.calls.length > 0
 
 describe('PostHog RN session replay v1 linked flag as called', () => {
   vi.useRealTimers()
@@ -32,7 +39,8 @@ describe('PostHog RN session replay v1 linked flag as called', () => {
   let flagCalls: Record<string, any>[] = []
 
   beforeEach(() => {
-    replay.start.mockClear()
+    replay.setup.mockClear()
+    replay.startRecording.mockClear()
     ;(OptionalReactNativePlugin.isEnabled as any).mockImplementation(async () => false)
     currentFlags = {}
     currentSessionRecording = {}
@@ -85,7 +93,7 @@ describe('PostHog RN session replay v1 linked flag as called', () => {
 
     await waitForExpect(2000, () => expect(callsFor('replay-flag')).toHaveLength(1))
     expect(callsFor('replay-flag')[0].$feature_flag_response).toBe(true)
-    expect(replay.start).toHaveBeenCalledTimes(1)
+    expect(recordingEnabled()).toBe(true)
   })
 
   it('reports a disabled linked flag once and does not record', async () => {
@@ -95,7 +103,7 @@ describe('PostHog RN session replay v1 linked flag as called', () => {
 
     await waitForExpect(2000, () => expect(callsFor('replay-flag')).toHaveLength(1))
     expect(callsFor('replay-flag')[0].$feature_flag_response).toBe(false)
-    expect(replay.start).not.toHaveBeenCalled()
+    expect(recordingEnabled()).toBe(false)
   })
 
   it('records but sends no report with sendFeatureFlagEvent off', async () => {
@@ -103,7 +111,7 @@ describe('PostHog RN session replay v1 linked flag as called', () => {
     currentFlags = { 'replay-flag': true }
     await start({ sendFeatureFlagEvent: false })
 
-    await waitForExpect(2000, () => expect(replay.start).toHaveBeenCalledTimes(1))
+    await waitForExpect(2000, () => expect(recordingEnabled()).toBe(true))
     expect(callsFor('replay-flag')).toHaveLength(0)
   })
 
@@ -114,7 +122,7 @@ describe('PostHog RN session replay v1 linked flag as called', () => {
 
     await waitForExpect(2000, () => expect(callsFor('replay-flag')).toHaveLength(1))
     expect(callsFor('replay-flag')[0].$feature_flag_response).toBe('control')
-    expect(replay.start).not.toHaveBeenCalled()
+    expect(recordingEnabled()).toBe(false)
   })
 
   it('sends nothing for a linked flag with no value', async () => {
@@ -171,7 +179,7 @@ describe('PostHog RN session replay v1 linked flag as called', () => {
     await posthog.ready()
     await posthog.reloadFeatureFlagsAsync()
 
-    await waitForExpect(2000, () => expect(replay.start).toHaveBeenCalledTimes(1))
+    await waitForExpect(2000, () => expect(recordingEnabled()).toBe(true))
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('Failed to report the flag call for constructor'))
   })
 })

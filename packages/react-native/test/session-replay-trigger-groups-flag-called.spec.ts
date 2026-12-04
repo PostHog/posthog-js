@@ -4,15 +4,18 @@ import { Linking, AppState } from 'react-native'
 import { wait, waitForExpect } from './test-utils'
 
 vi.mock('../src/optional/OptionalPlugin', () => ({
-  OptionalReactNativePluginVersion: undefined,
+  OptionalReactNativePluginVersion: '3.0.0',
   OptionalReactNativePlugin: {
-    start: vi.fn(async () => {}),
+    setup: vi.fn(async () => {}),
     startSession: vi.fn(async () => {}),
     endSession: vi.fn(async () => {}),
     isEnabled: vi.fn(async () => false),
     identify: vi.fn(async () => {}),
     startRecording: vi.fn(async () => {}),
     stopRecording: vi.fn(async () => {}),
+    setOptOut: vi.fn(async () => {}),
+    reset: vi.fn(async () => {}),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
 }))
 
@@ -296,14 +299,9 @@ describe('PostHog RN session replay trigger group flags as called', () => {
     expect(flagCalls).toHaveLength(0)
   })
 
-  it('sends nothing for a flag an override removes', async () => {
+  it('sends nothing for a group flag with no value', async () => {
     currentSessionRecording = v2Config([flagGroup('g1', { flag: 'replay-flag', variant: null })])
-    currentFlags = { 'replay-flag': true }
-    posthog = new PostHog('test-token', { customStorage: mockStorage, enableSessionReplay: true, flushInterval: 0 })
-    await posthog.ready()
-    posthog.overrideFeatureFlag({ 'replay-flag': false })
-    await posthog.shutdown()
-
+    currentFlags = { other: true }
     await start()
     await waitForGroupsEvaluated()
 

@@ -3725,7 +3725,7 @@ export class PostHog extends PostHogCoreBase {
 
   // A key with no value is not reported. getFeatureFlag applies the switch, dedupe and opt-out queue.
   private _reportFlagCalled(key: string): void {
-    const value = this.getFeatureFlags()?.[key]
+    const value = this.getFeatureFlagValues()?.[key]
     if (typeof value !== 'boolean' && typeof value !== 'string') {
       return
     }
