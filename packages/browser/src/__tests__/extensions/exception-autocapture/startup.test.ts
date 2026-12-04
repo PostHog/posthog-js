@@ -4,6 +4,7 @@ import { createPosthogInstance, createRemoteConfig } from '../../helpers/posthog
 import { PostHog } from '../../../posthog-core'
 import { CaptureResult, PostHogConfig, RemoteConfig } from '../../../types'
 import { ExceptionObserver } from '../../../extensions/exception-autocapture'
+import { ErrorTrackingExtensions } from '../../../extensions/extension-bundles'
 import { EXCEPTION_CAPTURE_ENABLED_SERVER_SIDE } from '../../../constants'
 import { RemoteConfigLoader } from '../../../remote-config'
 import { isArray, isUndefined } from '@posthog/core'
@@ -218,6 +219,94 @@ describe('exception autocapture during startup', () => {
             }),
         })
         expect(beforeSend).toHaveBeenCalledTimes(1)
+    })
+
+    describe.each([
+        { bundle: 'default', extensionClasses: undefined },
+        { bundle: 'slim', extensionClasses: ErrorTrackingExtensions },
+    ])('suppression rules saved by an earlier page load ($bundle bundle)', ({ extensionClasses }) => {
+        const persistence_name = 'startup-saved-suppression-rules'
+        let savedDefaults: typeof PostHog.__defaultExtensionClasses
+
+        const load = (config: Partial<PostHogConfig> = {}) =>
+            init({ persistence_name, __extensionClasses: extensionClasses, ...config })
+        const sentValues = () => beforeSend.mock.calls.map(([event]) => event!.properties.$exception_list[0].value)
+
+        beforeEach(async () => {
+            savedDefaults = PostHog.__defaultExtensionClasses
+            if (extensionClasses) {
+                // The slim bundle has no default extensions, error tracking only comes in through __extensionClasses
+                PostHog.__defaultExtensionClasses = {}
+            }
+
+            // First page load: remote config sends a rule for 'startup error' and it gets saved to persistence
+            await load()
+            instance!._onRemoteConfig({
+                ok: true,
+                config: createRemoteConfig({
+                    errorTracking: {
+                        suppressionRules: [
+                            {
+                                type: 'AND',
+                                values: [
+                                    {
+                                        key: '$exception_values',
+                                        operator: 'exact',
+                                        value: 'startup error',
+                                        type: 'error_tracking_issue_property',
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                }),
+            })
+            instance!.exceptionObserver!.dispose()
+        })
+
+        afterEach(() => {
+            instance?.persistence?.clear()
+            PostHog.__defaultExtensionClasses = savedDefaults
+        })
+
+        // Each test is the next page load. Its remote config only comes back when the test says so (load is mocked)
+
+        it('drops matching startup errors before remote config comes back', async () => {
+            await load({
+                loaded: () => {
+                    triggerError()
+                    triggerRejection()
+                },
+            })
+            expect(sentValues()).toEqual(['Importing a module script failed.'])
+        })
+
+        it.each([
+            ['fails', { ok: false } as const],
+            ['has no error tracking settings', { ok: true, config: createRemoteConfig() } as const],
+        ])('keeps using them when remote config %s', async (_, result) => {
+            await load()
+            instance!._onRemoteConfig(result)
+            triggerError()
+            expect(beforeSend).not.toHaveBeenCalled()
+        })
+
+        it('uses the rules remote config sends instead, even an empty list', async () => {
+            await load()
+            instance!._onRemoteConfig({
+                ok: true,
+                config: createRemoteConfig({ errorTracking: { suppressionRules: [] } }),
+            })
+            triggerError()
+            expect(sentValues()).toEqual(['startup error'])
+        })
+
+        it('keeps using them after reset() before remote config comes back', async () => {
+            await load()
+            instance!.reset()
+            triggerError()
+            expect(beforeSend).not.toHaveBeenCalled()
+        })
     })
 
     it('keeps each buffered exception’s original timestamp', async () => {
