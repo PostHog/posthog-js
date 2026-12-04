@@ -35,12 +35,18 @@ export type PostHogDistinctIdResolver = (
  * `next >= 13` peer range.
  */
 export function isNextControlFlowError(error: unknown): boolean {
-    const digest = (error as { digest?: unknown } | null | undefined)?.digest
+    let digest: unknown
+    try {
+        digest = (error as { digest?: unknown } | null | undefined)?.digest
+    } catch {
+        return false
+    }
     return (
         typeof digest === 'string' &&
-        (digest.startsWith('NEXT_REDIRECT') ||
-            digest === 'NEXT_NOT_FOUND' ||
-            digest.startsWith('NEXT_HTTP_ERROR_FALLBACK') ||
+        (digest === 'NEXT_NOT_FOUND' ||
+            digest === 'NEXT_REDIRECT' ||
+            digest.startsWith('NEXT_REDIRECT;') ||
+            digest.startsWith('NEXT_HTTP_ERROR_FALLBACK;') ||
             digest === 'DYNAMIC_SERVER_USAGE' ||
             digest === 'BAILOUT_TO_CLIENT_SIDE_RENDERING')
     )

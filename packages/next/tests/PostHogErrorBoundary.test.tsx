@@ -371,6 +371,13 @@ describe('PostHogErrorBoundary', () => {
                 'NEXT_NOT_FOUND',
             ],
             [
+                'legacy NEXT_REDIRECT',
+                () => {
+                    throw createDigestError('NEXT_REDIRECT')
+                },
+                'NEXT_REDIRECT',
+            ],
+            [
                 'NEXT_HTTP_ERROR_FALLBACK;403',
                 () => {
                     throw createDigestError('NEXT_HTTP_ERROR_FALLBACK;403')
@@ -426,6 +433,66 @@ describe('PostHogErrorBoundary', () => {
                 expect(mockPostHogJs.captureException).not.toHaveBeenCalled()
             }
         )
+
+        it.each(['NEXT_REDIRECT_TIMEOUT', 'NEXT_HTTP_ERROR_FALLBACK_CUSTOM'])(
+            'captures and renders fallback for ordinary errors with near-match digest %s',
+            (digest) => {
+                const onParentCatch = vi.fn()
+
+                render(
+                    <ParentRouterBoundary onCatch={onParentCatch}>
+                        <ClientPostHogProvider projectToken="phc_test123">
+                            <AppErrorBoundary fallback={<div data-testid="posthog-fallback">PostHog fallback</div>}>
+                                <ThrowingCallbackChild
+                                    thrower={() => {
+                                        throw createDigestError(digest)
+                                    }}
+                                />
+                            </AppErrorBoundary>
+                        </ClientPostHogProvider>
+                    </ParentRouterBoundary>
+                )
+
+                expect(onParentCatch).not.toHaveBeenCalled()
+                expect(screen.queryByTestId('router-boundary')).not.toBeInTheDocument()
+                expect(screen.getByTestId('posthog-fallback')).toHaveTextContent('PostHog fallback')
+                expect(mockPostHogJs.captureException).toHaveBeenCalledTimes(1)
+                const [capturedError] = (mockPostHogJs.captureException as vi.Mock).mock.calls[0]
+                expectCapturedComponentStack(capturedError, digest, 'ThrowingCallbackChild')
+            }
+        )
+
+        it('captures and renders fallback when reading error.digest throws', () => {
+            const onParentCatch = vi.fn()
+            const originalError = new Error('Throwing digest getter error')
+            Object.defineProperty(originalError, 'digest', {
+                get() {
+                    throw new TypeError('digest unavailable')
+                },
+            })
+
+            render(
+                <ParentRouterBoundary onCatch={onParentCatch}>
+                    <ClientPostHogProvider projectToken="phc_test123">
+                        <AppErrorBoundary fallback={<div data-testid="posthog-fallback">PostHog fallback</div>}>
+                            <ThrowingCallbackChild
+                                thrower={() => {
+                                    throw originalError
+                                }}
+                            />
+                        </AppErrorBoundary>
+                    </ClientPostHogProvider>
+                </ParentRouterBoundary>
+            )
+
+            expect(onParentCatch).not.toHaveBeenCalled()
+            expect(screen.queryByTestId('router-boundary')).not.toBeInTheDocument()
+            expect(screen.getByTestId('posthog-fallback')).toHaveTextContent('PostHog fallback')
+            expect(mockPostHogJs.captureException).toHaveBeenCalledTimes(1)
+            const [capturedError] = (mockPostHogJs.captureException as vi.Mock).mock.calls[0]
+            expect(capturedError).toBe(originalError)
+            expectCapturedComponentStack(capturedError, 'Throwing digest getter error', 'ThrowingCallbackChild')
+        })
     })
 
     describe('App Router (server PostHogProvider)', () => {
