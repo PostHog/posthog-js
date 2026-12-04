@@ -2,6 +2,7 @@ import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { fileURLToPath } from 'node:url'
 import { z } from 'zod'
 import { instrument } from '../index'
 import { PostHogMCPAnalyticsEvent, PostHogMCPAnalyticsProperty } from '../extensions/constants'
@@ -17,6 +18,11 @@ const SECRET_RESULT = 'result-secret'
 const SECRET_ERROR = 'error-secret'
 
 type Behaviour = 'returns' | 'throws' | 'isError'
+
+/** An error whose message names the function and file it is thrown from. */
+function lookupMembership(): TypeError {
+  return new TypeError(`${SECRET_ERROR}: lookupMembership failed in ${fileURLToPath(import.meta.url)}`)
+}
 
 /** A real server, instrumented before it connects so `initialize` is seen too. */
 async function run(
@@ -115,7 +121,7 @@ describe('payload capture options', () => {
   })
 
   describe('captureErrorMessages: false', () => {
-    it.each<{ name: string; behaviour: Behaviour; thrown?: unknown; types: string[] }>([
+    it.each<{ name: string; behaviour: Behaviour; thrown?: unknown; types: string[]; thrownFrom?: string }>([
       { name: 'throws an Error', behaviour: 'throws', types: ['TypeError'] },
       {
         name: 'throws an Error with a cause',
@@ -134,6 +140,13 @@ describe('payload capture options', () => {
         behaviour: 'throws',
         thrown: new TypeError(`lookup failed\n    at ${SECRET_ERROR} (/srv/${SECRET_ERROR}.js:1:1)`),
         types: ['TypeError'],
+      },
+      {
+        name: 'throws an Error whose message names where it was thrown',
+        behaviour: 'throws',
+        thrown: lookupMembership(),
+        types: ['TypeError'],
+        thrownFrom: 'lookupMembership',
       },
       {
         name: 'throws an object wrapping an Error whose message reads like a stack frame',
@@ -164,7 +177,7 @@ describe('payload capture options', () => {
       { name: 'returns isError', behaviour: 'isError', types: ['Error'] },
     ])(
       'replaces every message of a call that $name with a placeholder, and keeps the failure',
-      async ({ behaviour, thrown, types }) => {
+      async ({ behaviour, thrown, types, thrownFrom }) => {
         const { events, sent, named } = await run(
           { captureErrorMessages: false, captureResponses: false },
           behaviour,
@@ -182,6 +195,11 @@ describe('payload capture options', () => {
         )) {
           expect(entry.stacktrace.frames.length).toBeGreaterThan(0)
         }
+        if (thrownFrom) {
+          expect(exception.$exception_list[0].stacktrace.frames).toContainEqual(
+            expect.objectContaining({ function: thrownFrom })
+          )
+        }
         expect(JSON.stringify(sent)).not.toContain(SECRET_ERROR)
         if (behaviour === 'isError') {
           // An `isError` result's content is the response, which is never read for the error.
@@ -189,6 +207,16 @@ describe('payload capture options', () => {
         }
       }
     )
+
+    it('sends no stack that opens with a message the error no longer has', async () => {
+      const thrown = new TypeError(`lookup failed\n    at ${SECRET_ERROR} (/srv/${SECRET_ERROR}.js:1:1)`)
+      void thrown.stack
+      thrown.message = `membership ${thrown.message}`
+      const { sent, named } = await run({ captureErrorMessages: false, captureResponses: false }, 'throws', thrown)
+
+      expect(named(PostHogMCPAnalyticsEvent.Exception)[0].$exception_list).toMatchObject([{ type: 'TypeError' }])
+      expect(JSON.stringify(sent)).not.toContain(SECRET_ERROR)
+    })
 
     it('keeps the message by default', async () => {
       const { named } = await run({}, 'throws')
