@@ -445,6 +445,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // set by an opt-out or a switch between identified users; cleared only when a new epoch starts,
     // so it also covers a deferred stop that finishes after consent or identity changes again
     private _discardHeldBufferOnStop = false
+    // a deferred stop clears the reported hold reason right away, but the drain or a restart that
+    // overtakes it still has to carry the held epoch with its reason, even after an override released it
+    private _pendingHeldStop: { reason: FlushHoldReason | undefined; shipsOnUnload: boolean } | undefined
     // a release while the recorder is stopped (e.g. an override during startSessionRecording's
     // restart) must survive the next start(), whose fresh-start hold would otherwise swallow it
     private _suppressNextFreshStartHold = false
@@ -1187,16 +1190,23 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
-        // A restart before a deferred stop drains: carry its held buffer now, while the hold
-        // still describes it, because the fresh-start hold below overwrites that state. A held
-        // buffer cannot flush, so draining the queue into it is safe. An unheld one is still
-        // dropped, not flushed (#3822).
+        // A restart before a deferred stop drains: carry its held buffer now, because the
+        // fresh-start hold below overwrites that state. A held buffer cannot flush, so draining the
+        // queue into it is safe, unless it would be discarded or can't grow anyway. An unheld one
+        // is still dropped, not flushed: the bailed-out cleanup would have cleared it, and flushing
+        // it here would ship the prior session's snapshots with the new distinct_id (#3822).
+        // Invalidating also bumps the generation so the prior stop's async cleanup cannot tear
+        // down this new recorder, and a later stop() is not mistaken for the old one.
         if (this._isStoppingAfterCompression) {
-            if (this._holdFlushUntilInteraction) {
+            if (!isUndefined(this._pendingHeldStop) && !this._discardHeldBufferOnStop && !this._heldBufferOverflowed) {
+                // an override may have released the hold, but this drain must not flush mid-restart
+                const wasHeld = this._holdFlushUntilInteraction
+                this._holdFlushUntilInteraction = true
                 this._drainCompressionQueueSync()
+                this._holdFlushUntilInteraction = wasHeld
             }
-            this._invalidateCompressionQueue()
             this._clearOrCarryHeldBuffer()
+            this._invalidateCompressionQueue()
         }
 
         // any epoch that starts without confirmed user activity is held until there's
@@ -1213,25 +1223,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             this._heldEpochShipsOnUnload = holdFreshStart
             this._heldBufferOverflowed = false
             this._discardHeldBufferOnStop = false
-        }
-
-        // Invalidate any in-flight async cleanup queued by a prior stop(). On a session-id
-        // rotation, _updateWindowAndSessionIds calls stop() then start() synchronously; if
-        // stop() took the _stopAfterCompressionQueueDrains path (non-empty compression queue),
-        // its async cleanup would later call _teardown() and silently tear down THIS new
-        // recorder once the drain promise resolves. Bumping the generation here causes that
-        // pending cleanup to bail at its generation check, and resetting the rest of the
-        // compression-stop state means a future stop() of this new recorder is not mistaken
-        // for the still-in-progress old one (which would make it a silent no-op).
-        // Guarded on the stop-in-progress flag because start() is also called re-entrantly
-        // on a live recorder (e.g. opt-in flows) where the queue holds the current session's
-        // events and must survive.
-        // Discard the buffer too — the bailed-out cleanup would have cleared it. Otherwise the
-        // prior session's snapshots flush under the old session id with the new distinct_id,
-        // mis-attributing the recording (#3822).
-        if (this._isStoppingAfterCompression) {
-            this._invalidateCompressionQueue()
-            this._clearBuffer()
         }
 
         // We want to ensure the sessionManager is reset if necessary on loading the recorder
@@ -1509,6 +1500,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._queuedCompressionEvents = 0
         this._compressionQueue = undefined
         this._isStoppingAfterCompression = false
+        this._pendingHeldStop = undefined
     }
 
     private _stopRecordingProducers(preserveStyleRuleSourceHandoff = false) {
@@ -1554,6 +1546,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
 
         this._isStoppingAfterCompression = true
+        if (this._holdFlushUntilInteraction) {
+            this._pendingHeldStop = { reason: this._flushHoldReason, shipsOnUnload: this._heldEpochShipsOnUnload }
+        }
         // The internal hold still suppresses the final flush, but it is no longer an actionable
         // diagnostic once stop() has returned to the caller.
         this._flushHoldReason = undefined
@@ -1633,15 +1628,21 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // Rotations and opt-out still discard it: the next epoch belongs to another session, or the
     // visitor withdrew consent.
     private _clearOrCarryHeldBuffer() {
-        const mustDiscard = this._isRestartingForSessionIdChange || this._discardHeldBufferOnStop
+        // opt-out is checked here too because a core older than this recorder never reports it
+        const mustDiscard =
+            this._isRestartingForSessionIdChange ||
+            this._discardHeldBufferOnStop ||
+            this._instance.has_opted_out_capturing()
+        const pending = this._pendingHeldStop
+        this._pendingHeldStop = undefined
         if (mustDiscard) {
             this._heldBufferCarriedAcrossStop = undefined
-        } else if (this._holdFlushUntilInteraction && this._buffer.data.length > 0) {
+        } else if ((this._holdFlushUntilInteraction || pending) && this._buffer.data.length > 0) {
             this._heldBufferCarriedAcrossStop = {
                 buffer: this._buffer,
                 overflowed: this._heldBufferOverflowed,
-                reason: this._flushHoldReason,
-                shipsOnUnload: this._heldEpochShipsOnUnload,
+                reason: this._flushHoldReason ?? pending?.reason,
+                shipsOnUnload: pending ? pending.shipsOnUnload : this._heldEpochShipsOnUnload,
                 context: this._heldDataContextAtStart ?? this._heldDataContext(),
             }
         }
@@ -2020,6 +2021,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     private _processQueuedCompressionEventSync(queuedEvent: QueuedCompressionEvent) {
         try {
+            // an overflowed held buffer drops every event, so don't compress them on the main thread
+            if (this._holdFlushUntilInteraction && this._heldBufferOverflowed) {
+                return
+            }
             let eventToSend: eventWithTime | compressedEventWithTime = queuedEvent.event
             let size: number | undefined
             if (queuedEvent.compressionEnabled) {

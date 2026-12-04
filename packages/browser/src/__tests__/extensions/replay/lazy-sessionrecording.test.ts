@@ -2254,6 +2254,46 @@ describe('Lazy SessionRecording', () => {
                         expect(lazy()['_heldBufferCarriedAcrossStop']).toBeUndefined()
                     })
 
+                    it('keeps an overflowed held buffer bounded across many restarts', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        emitInactiveEvent(startingTimestamp + 100, 'unknown')
+                        lazy()['_buffer'].size = RECORDING_MAX_EVENT_SIZE - 1
+                        emitInactiveEvent(startingTimestamp + 150, 'unknown')
+                        expect(lazy()['_heldBufferOverflowed']).toEqual(true)
+
+                        for (let i = 0; i < 30; i++) {
+                            lazy().stop()
+                            lazy().start()
+                            expect(lazy()['_heldBufferOverflowed']).toEqual(true)
+                            emitInactiveEvent(startingTimestamp + 200 + i, 'unknown')
+                        }
+
+                        expect(lazy()['_heldBufferOverflowed']).toEqual(true)
+                        expect(lazy()['_buffer'].size).toBeLessThan(RECORDING_MAX_EVENT_SIZE)
+                        expect(lazy()['_buffer'].data).toHaveLength(1)
+                    })
+
+                    it('uploads nothing from before the stop when restarted into a sampled-out session', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        emitInactiveEvent(startingTimestamp + 100, 'unknown')
+
+                        lazy().stop()
+                        posthog.persistence?.register({ [SESSION_RECORDING_IS_SAMPLED]: 'x' + sessionId })
+                        sessionRecording.onRemoteConfig(
+                            makeFlagsResponse({ sessionRecording: { endpoint: '/s/', sampleRate: '0.00' } })
+                        )
+                        lazy().start()
+                        expect(sessionRecording.status).toBe('disabled')
+                        emitActiveEvent(startingTimestamp + 300, false)
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                        expect(posthog.capture).not.toHaveBeenCalledWith(
+                            '$snapshot',
+                            expect.anything(),
+                            expect.anything()
+                        )
+                    })
+
                     it('does not restore held data after discard()', () => {
                         vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
                         emitInactiveEvent(startingTimestamp + 100, 'unknown')

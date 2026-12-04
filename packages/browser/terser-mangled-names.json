@@ -702,6 +702,7 @@
         "_pendingBufferStorageKey",
         "_pendingCompressionEvents",
         "_pendingCrossTabFeatureFlagChanges",
+        "_pendingHeldStop",
         "_pendingPageview",
         "_pendingPanelAction",
         "_pendingReloads",
