@@ -171,6 +171,7 @@ async function testLazyPluginQueuesCallsUntilPostHogLoads() {
   queued.capture('clicked', { button: 'signup' })
   const explicit = new Date('2020-01-01T00:00:00Z')
   queued.capture('backfilled', {}, { timestamp: explicit })
+  explicit.setUTCFullYear(2021)
   assert.equal(calls.length, 0)
 
   await ready()
@@ -186,7 +187,7 @@ async function testLazyPluginQueuesCallsUntilPostHogLoads() {
     ]
   )
   assert.ok(calls[3][3].timestamp instanceof Date)
-  assert.deepEqual(calls[4][3].timestamp, explicit)
+  assert.deepEqual(calls[4][3].timestamp, new Date('2020-01-01T00:00:00Z'))
 
   // A handle kept from before load forwards straight to the client.
   queued.capture('after load')
@@ -335,6 +336,31 @@ async function testLazyPluginStopsQueueingWhenInitThrows() {
   } finally {
     console.error = error
   }
+}
+
+async function testLazyPluginSkipsCallsWhoseArgumentsCannotBeCopied() {
+  const posthog = fakePostHog()
+  const captured = []
+  posthog.capture = (event) => captured.push(event)
+  const error = console.error
+  const errors = []
+  console.error = (...args) => errors.push(args)
+  try {
+    const { provide, ready } = loadLazyPlugin(posthog)
+    const throwing = {
+      get broken() {
+        throw new Error('getter failed')
+      },
+    }
+    assert.doesNotThrow(() => provide.posthogQueued().capture('broken', throwing))
+    provide.posthogQueued().capture('next')
+    await ready()
+  } finally {
+    console.error = error
+  }
+
+  assert.deepEqual(captured, ['next'])
+  assert.equal(errors.length, 1)
 }
 
 async function testLazyPluginKeepsFlushingAfterAFailingCall() {
@@ -530,6 +556,7 @@ await testLazyPluginKeepsConsentAndIdentityCallsBeyondTheCap()
 await testLazyPluginReplaysCallsQueuedDuringReplay()
 await testLazyPluginSnapshotsQueuedCaptureProperties()
 await testLazyPluginStopsQueueingWhenInitThrows()
+await testLazyPluginSkipsCallsWhoseArgumentsCannotBeCopied()
 await testLazyPluginKeepsFlushingAfterAFailingCall()
 await testLazyPluginStopsQueueingWhenPostHogFailsToLoad()
 testUseQueuedPostHogFallsBack()

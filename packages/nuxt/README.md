@@ -36,7 +36,8 @@ In lazy mode:
   `useFeatureFlagPayload` return the values from `clientConfig.bootstrap`, or
   `undefined` for flags that are not bootstrapped, and update once `posthog-js`
   loads and flags arrive. The same fallback applies during server rendering in
-  both modes.
+  both modes. Called outside a component or other Vue effect scope, such as
+  in route middleware, they return the value at that moment and do not update.
 - Autocapture and session recording start when `posthog-js` loads. Vue errors
   raised before then are queued with other calls when exception autocapture is
   enabled.

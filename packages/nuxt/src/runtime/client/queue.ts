@@ -100,7 +100,8 @@ function snapshotArgs(method: QueuedMethod, args: unknown[]): unknown[] {
   // Keeps the time of the call; $current_url is left to the SDK so its URL masking still applies.
   const [event, properties, options] = snapshotted
   const captureOptions = (options ?? {}) as { timestamp?: Date }
-  return [event, properties, { ...captureOptions, timestamp: captureOptions.timestamp ?? new Date() }]
+  const timestamp = captureOptions.timestamp instanceof Date ? new Date(captureOptions.timestamp) : new Date()
+  return [event, properties, { ...captureOptions, timestamp }]
 }
 
 function call(posthog: PostHog, method: QueuedMethod, args: unknown[]) {
@@ -122,7 +123,11 @@ export function createPostHogQueue() {
     } else if (closed) {
       return
     } else if (calls.length < MAX_QUEUED_CALLS || UNCAPPED_METHODS.includes(method)) {
-      calls.push([method, snapshotArgs(method, args)])
+      try {
+        calls.push([method, snapshotArgs(method, args)])
+      } catch (error) {
+        console.error(`[PostHog] Could not queue ${method} call`, error)
+      }
     } else if (!warned) {
       warned = true
       console.warn(`[PostHog] More than ${MAX_QUEUED_CALLS} calls before posthog-js loaded; dropping the rest.`)
