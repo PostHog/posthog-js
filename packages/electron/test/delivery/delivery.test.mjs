@@ -134,8 +134,6 @@ before(async () => {
         const warm = await launch(target.host, { options: { requestTimeout: 15000 } })
         await warm.command('capture', 'warm-up')
         await warm.command('flush')
-        await warm.command('quit')
-        await warm.exited
     } finally {
         for (const cleanup of cleanups.reverse()) await cleanup()
     }
@@ -190,7 +188,7 @@ test(
 test('native cancelled quit retains ownership and a usable client', { timeout: 30000 }, async (t) => {
     const { launch, storage, state } = await setup(t)
     const target = await ingestion(t)
-    const owner = await launch(target.host)
+    const owner = await launch(target.host, { options: { requestTimeout: 10000 } })
     const [namespace] = await readdir(storage)
     const lock = join(storage, namespace, '.owner')
     const lockBefore = await readFile(lock, 'utf8')
@@ -203,6 +201,11 @@ test('native cancelled quit retains ownership and a usable client', { timeout: 3
         ['after-native-cancel']
     )
     assert.equal(target.requests(), 0)
+    assert.equal((await owner.command('flush')).error, undefined)
+    assert.deepEqual(
+        target.received.map(({ event }) => event),
+        ['after-native-cancel']
+    )
     await owner.command('quit')
     assert.equal(await owner.exited, 0)
 })
