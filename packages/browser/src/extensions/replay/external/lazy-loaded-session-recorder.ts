@@ -143,7 +143,7 @@ const SLOW_FULL_SNAPSHOT_THRESHOLD_MS = 500
 // reported on captured events and logged, or a held recording looks like a shipping one.
 type FlushHoldReason = 'no_interaction_since_recording_started' | 'no_interaction_since_session_rotated'
 
-// the session_recording options that decide what rrweb masks or blocks while recording
+// the session_recording options that decide what is masked, blocked or redacted while recording
 const MASKING_CONFIG_KEYS = [
     'blockClass',
     'blockSelector',
@@ -157,6 +157,10 @@ const MASKING_CONFIG_KEYS = [
     'selectMaskingFn',
     'maskAllElementAttributes',
     'maskAttributeFn',
+    'maskCapturedNetworkRequestFn',
+    'maskNetworkRequestFn',
+    'recordHeaders',
+    'recordBody',
 ] as const
 
 type HeldDataContext = { masking: unknown[]; identifiedDistinctId: string | undefined }
@@ -1678,11 +1682,15 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         const config = this._instance.config.session_recording || {}
         return {
             // functions compare by reference; everything else is serialized now so a later in-place
-            // edit counts as a change, with RegExps (which serialize to {}) written as source and flags
-            masking: [this._remoteConfig?.masking, ...MASKING_CONFIG_KEYS.map((key) => config[key])].map((value) =>
+            // edit counts as a change; RegExps serialize to {}, so they're tagged to stay distinct from strings
+            masking: [
+                this._remoteConfig?.masking,
+                this._remoteConfig?.networkPayloadCapture,
+                ...MASKING_CONFIG_KEYS.map((key) => config[key]),
+            ].map((value) =>
                 isFunction(value)
                     ? value
-                    : JSON.stringify(value ?? null, (_key, v) => (v instanceof RegExp ? String(v) : v))
+                    : JSON.stringify(value ?? null, (_key, v) => (v instanceof RegExp ? { regexp: String(v) } : v))
             ),
             identifiedDistinctId:
                 this._instance.get_property(USER_STATE) === USER_STATE_IDENTIFIED

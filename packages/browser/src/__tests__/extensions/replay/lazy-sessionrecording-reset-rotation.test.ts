@@ -666,6 +666,32 @@ describe('real-core reset rotation', () => {
             expect(shippedSnapshotText()).not.toContain('recorded-with-old-regex')
         })
 
+        it('discards the held data when a regular expression rule replaces the same text as a class name', async () => {
+            const posthog = await setup({ session_recording: { compress_events: false, blockClass: '/private/' } })
+            _emit(marker('recorded-with-literal-class'))
+
+            posthog.stopSessionRecording()
+            posthog.set_config({ session_recording: { compress_events: false, blockClass: /private/ } })
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('recorded-with-literal-class')
+        })
+
+        it('discards the held data when a network redaction function is added while stopped', async () => {
+            const posthog = await setup()
+            _emit(marker('recorded-before-network-redaction'))
+
+            posthog.stopSessionRecording()
+            posthog.set_config({
+                session_recording: { compress_events: false, maskCapturedNetworkRequestFn: (request: any) => request },
+            })
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('recorded-before-network-redaction')
+        })
+
         it('discards the held data when an anonymous visitor signs in and then switches user while stopped', async () => {
             const posthog = await setup()
             _emit(marker('anonymous-then-switched'))
