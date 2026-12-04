@@ -450,8 +450,8 @@ A tool error often repeats its arguments, and an `isError` result's content is p
 `$mcp_response`. To keep argument values out of failures, turn all three off.
 
 A `PostHogMCP` client sends the `parameters` and `response` you pass, so leave them out to withhold
-them. Its `captureErrorMessages` option works as above: an `error` that is a thrown `Error` keeps its
-type and stack, and any other value is not read.
+them. Its `captureErrorMessages` option works as above: the `error` you pass keeps its type and
+stack, and its text is replaced.
 
 ### Identifying the deployed server build
 

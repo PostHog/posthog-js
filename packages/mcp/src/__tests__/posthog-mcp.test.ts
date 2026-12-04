@@ -1695,6 +1695,18 @@ describe('PostHogMCP', () => {
         type: 'Error',
       },
       {
+        name: 'a failed call with an error object that names its type',
+        send: (client: PostHogMCP) =>
+          client.captureToolCall({
+            toolName: 'Get_Org',
+            isError: true,
+            error: { name: 'RateLimitError', message: 'secret text' },
+          }),
+        event: PostHogMCPAnalyticsEvent.ToolCall,
+        message: 'Tool Get_Org returned an error',
+        type: 'RateLimitError',
+      },
+      {
         name: 'a failed listing',
         send: (client: PostHogMCP) => client.captureToolsList({ isError: true, error: new Error('secret text') }),
         event: PostHogMCPAnalyticsEvent.ToolsList,

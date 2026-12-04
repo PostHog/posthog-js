@@ -127,9 +127,9 @@ export interface PostHogMCPOptions extends PostHogOptions {
   /**
    * Capture the text of a failure as `$mcp_error_message` and the `$exception` value. On by
    * default; `false` sends `Tool <name> returned an error` (`tools/list returned an error` for
-   * a listing) and keeps the failure, `$mcp_error_type` and `$mcp_error_status`. Only a thrown
-   * `Error` passed as `error` keeps its type and stack. What `parameters` and `response` hold
-   * is what the caller passes, so leave them out to withhold them.
+   * a listing) and keeps the failure, its type and stack, `$mcp_error_type` and
+   * `$mcp_error_status`. What `parameters` and `response` hold is what the caller passes, so
+   * leave them out to withhold them.
    */
   captureErrorMessages?: boolean
 }

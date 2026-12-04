@@ -61,11 +61,12 @@ export function captureException(error: unknown, fallback?: unknown): CoreErrorT
 }
 
 /**
- * Records a failure on `event`. With `withholdText`, only a thrown `Error` is read, for its
- * type and stack: any other value is the text itself, so it is not read at all.
+ * Records a failure on `event`. With `withholdText`, a thrown value is still read for its type
+ * and stack, and its text is replaced before the event is sent. An `isError` result has neither:
+ * its content is the response, so it is not read at all.
  */
 export function setEventError(event: McpEvent, withholdText: boolean, error: unknown, fallback?: unknown): void {
-  event.error = captureException(withholdText && !(error instanceof Error) ? '' : error, fallback)
+  event.error = captureException(withholdText && isCallToolResult(error) ? '' : error, fallback)
   event.withholdErrorText = withholdText
 }
 

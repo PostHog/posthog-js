@@ -5,6 +5,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { z } from 'zod'
 import { instrument } from '../index'
 import { PostHogMCPAnalyticsEvent, PostHogMCPAnalyticsProperty } from '../extensions/constants'
+import * as payloads from '../extensions/mcp-payloads'
 import { McpEventSink } from '../extensions/sink'
 import type { MCPAnalyticsOptions, McpEvent, MCPServerLike } from '../types'
 import { fakePostHog } from './test-utils'
@@ -18,11 +19,15 @@ const SECRET_ERROR = 'error-secret'
 type Behaviour = 'returns' | 'throws' | 'isError'
 
 /** A real server, instrumented before it connects so `initialize` is seen too. */
-async function run(analytics: MCPAnalyticsOptions, behaviour: Behaviour = 'returns') {
+async function run(
+  analytics: MCPAnalyticsOptions,
+  behaviour: Behaviour = 'returns',
+  thrown: unknown = new TypeError(SECRET_ERROR)
+) {
   const server = new McpServer({ name: 'memberships', version: '1.0.0' })
   server.registerTool(TOOL, { inputSchema: { query: z.string() } }, async () => {
     if (behaviour === 'throws') {
-      throw new TypeError(SECRET_ERROR)
+      throw thrown
     }
     return {
       content: [{ type: 'text' as const, text: behaviour === 'isError' ? SECRET_ERROR : SECRET_RESULT }],
@@ -72,8 +77,10 @@ describe('payload capture options', () => {
 
   describe('captureParameters: false', () => {
     it('sends no $mcp_parameters on any event, and never builds them', async () => {
+      const build = vi.spyOn(payloads, 'buildCapturedMcpParameters')
       const { events, sent, named } = await run({ captureParameters: false })
 
+      expect(build).not.toHaveBeenCalled()
       expect(events.length).toBeGreaterThanOrEqual(3)
       for (const event of events) {
         expect(event.parameters).toBeUndefined()
@@ -105,26 +112,41 @@ describe('payload capture options', () => {
   })
 
   describe('captureErrorMessages: false', () => {
-    it.each<{ behaviour: Behaviour; type: string }>([
-      { behaviour: 'throws', type: 'TypeError' },
-      { behaviour: 'isError', type: 'Error' },
+    it.each<{ name: string; behaviour: Behaviour; thrown?: unknown; types: string[] }>([
+      { name: 'throws an Error', behaviour: 'throws', types: ['TypeError'] },
+      {
+        name: 'throws an Error with a cause',
+        behaviour: 'throws',
+        thrown: new TypeError(SECRET_ERROR, { cause: new RangeError(SECRET_ERROR) }),
+        types: ['TypeError', 'RangeError'],
+      },
+      {
+        name: 'throws an object that names its type',
+        behaviour: 'throws',
+        thrown: { name: 'RateLimitError', message: SECRET_ERROR },
+        types: ['RateLimitError'],
+      },
+      { name: 'returns isError', behaviour: 'isError', types: ['Error'] },
     ])(
-      'replaces the message of a call that $behaviour with a placeholder, and keeps the failure',
-      async ({ behaviour, type }) => {
-        const { events, named } = await run({ captureErrorMessages: false }, behaviour)
+      'replaces every message of a call that $name with a placeholder, and keeps the failure',
+      async ({ behaviour, thrown, types }) => {
+        const { events, sent, named } = await run(
+          { captureErrorMessages: false, captureResponses: false },
+          behaviour,
+          thrown
+        )
 
         const placeholder = `Tool ${TOOL} returned an error`
         const [call] = named(PostHogMCPAnalyticsEvent.ToolCall)
         const [exception] = named(PostHogMCPAnalyticsEvent.Exception)
-        expect(call).toMatchObject({ [P.IsError]: true, [P.ErrorMessage]: placeholder, [P.ErrorType]: type })
-        expect((exception.$exception_list as Array<{ value: string; type: string }>).map(({ value }) => value)).toEqual(
-          [placeholder]
-        )
-        expect(exception.$exception_list[0].type).toBe(type)
-        // An `isError` result's content is the response, which `captureResponses` governs.
-        expect(events.find((event) => event.resourceName === TOOL)?.error?.$exception_list?.[0].value).toBe(
-          behaviour === 'throws' ? SECRET_ERROR : ''
-        )
+        expect(call).toMatchObject({ [P.IsError]: true, [P.ErrorMessage]: placeholder, [P.ErrorType]: types[0] })
+        expect(exception.$exception_list).toMatchObject(types.map((type) => ({ type, value: placeholder })))
+        expect(exception.$exception_list).toHaveLength(types.length)
+        expect(JSON.stringify(sent)).not.toContain(SECRET_ERROR)
+        if (behaviour === 'isError') {
+          // An `isError` result's content is the response, which is never read for the error.
+          expect(events.find((event) => event.resourceName === TOOL)?.error?.$exception_list?.[0].value).toBe('')
+        }
       }
     )
 
