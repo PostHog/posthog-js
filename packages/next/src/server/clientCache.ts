@@ -1,10 +1,14 @@
-import { isArray, isNull, isObject, isUndefined } from '@posthog/core'
+import { isArray, isFunction, isNull, isObject, isUndefined } from '@posthog/core'
 
 type WaitUntil = (promise: Promise<unknown>) => void
 
 type CacheablePostHogOptions = {
     host?: string
     waitUntil?: WaitUntil
+    beforeSend?: unknown
+    before_send?: unknown
+    privacyMode?: boolean
+    disabled?: boolean
 }
 
 type PostHogConstructor<TClient, TOptions extends CacheablePostHogOptions> = new (
@@ -14,7 +18,7 @@ type PostHogConstructor<TClient, TOptions extends CacheablePostHogOptions> = new
 
 type CacheMeta = {
     initialOptions: Map<string, Record<string, unknown>>
-    warnedSignatures: Set<string>
+    warnedSignatures: Map<string, Set<string>>
 }
 
 export type ClientCacheOptions = {
@@ -41,11 +45,75 @@ function getCacheMeta(cache: object): CacheMeta {
     if (!meta) {
         meta = {
             initialOptions: new Map<string, Record<string, unknown>>(),
-            warnedSignatures: new Set<string>(),
+            warnedSignatures: new Map<string, Set<string>>(),
         }
         cacheMetaMap.set(cache, meta)
     }
     return meta
+}
+
+function hasBeforeSend(value: unknown): boolean {
+    return isFunction(value) || (isArray(value) && value.length > 0)
+}
+
+function computePrivacyFlags(options?: CacheablePostHogOptions): string {
+    let flags = ''
+    const beforeSend = options?.beforeSend ?? options?.before_send
+    if (hasBeforeSend(beforeSend)) {
+        flags += 'b'
+    }
+    if (options?.privacyMode === true) {
+        flags += 'p'
+    }
+    if (options?.disabled === true) {
+        flags += 'd'
+    }
+    return flags
+}
+
+function hasAllFlags(candidateFlags: string, requiredFlags: string): boolean {
+    for (let i = 0; i < requiredFlags.length; i++) {
+        if (!candidateFlags.includes(requiredFlags[i])) {
+            return false
+        }
+    }
+    return true
+}
+
+function buildCacheKey(baseKey: string, flags: string): string {
+    return flags ? `${baseKey}\0${flags}` : baseKey
+}
+
+function parseCacheKey(cacheKey: string): { baseKey: string; flags: string } {
+    const separatorIndex = cacheKey.indexOf('\0')
+    if (separatorIndex === -1) {
+        return { baseKey: cacheKey, flags: '' }
+    }
+    return {
+        baseKey: cacheKey.slice(0, separatorIndex),
+        flags: cacheKey.slice(separatorIndex + 1),
+    }
+}
+
+function findCachedClient<TClient>(
+    cache: Map<string, Promise<TClient> | TClient>,
+    baseKey: string,
+    requiredFlags: string
+): { key: string; entry: Promise<TClient> | TClient } | undefined {
+    const exactKey = buildCacheKey(baseKey, requiredFlags)
+    const exactEntry = cache.get(exactKey)
+    if (exactEntry) {
+        return { key: exactKey, entry: exactEntry }
+    }
+
+    for (const [entryKey, entryValue] of cache.entries()) {
+        const parsed = parseCacheKey(entryKey)
+        if (parsed.baseKey === baseKey && hasAllFlags(parsed.flags, requiredFlags)) {
+            return { key: entryKey, entry: entryValue }
+        }
+    }
+
+    return undefined
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -96,13 +164,8 @@ function snapshotDefinedOptions(options?: object): Record<string, unknown> {
     return snapshot
 }
 
-function clearWarnedSignaturesForKey(warnedSignatures: Set<string>, key: string): void {
-    const prefix = `${key}\0`
-    for (const signature of warnedSignatures) {
-        if (signature.startsWith(prefix)) {
-            warnedSignatures.delete(signature)
-        }
-    }
+function clearWarnedSignaturesForKey(warnedSignatures: Map<string, Set<string>>, key: string): void {
+    warnedSignatures.delete(key)
 }
 
 function warnOnIgnoredOptions(meta: CacheMeta, key: string, options?: object, cacheOptions?: ClientCacheOptions): void {
@@ -133,11 +196,16 @@ function warnOnIgnoredOptions(meta: CacheMeta, key: string, options?: object, ca
         return
     }
     ignoredKeys.sort()
-    const signature = `${key}\0${ignoredKeys.join(',')}`
-    if (meta.warnedSignatures.has(signature)) {
+    const signature = ignoredKeys.join(',')
+    let warnedForKey = meta.warnedSignatures.get(key)
+    if (warnedForKey?.has(signature)) {
         return
     }
-    meta.warnedSignatures.add(signature)
+    if (!warnedForKey) {
+        warnedForKey = new Set<string>()
+        meta.warnedSignatures.set(key, warnedForKey)
+    }
+    warnedForKey.add(signature)
     const hint = cacheOptions?.initializerHint ?? DEFAULT_INITIALIZER_HINT
     // oxlint-disable-next-line no-console
     console.warn(
@@ -154,10 +222,18 @@ const autoDetectedWaitUntil: Promise<WaitUntil | undefined> = import(/* webpackI
 /**
  * Returns a cached PostHog client, creating one if needed.
  *
- * Clients are cached by project key + host. Only the options from the first
- * call for a given key+host pair take effect; subsequent calls with different
- * options (e.g. flushAt, flushInterval) return the existing client and warn
- * once per ignored option set.
+ * Clients are cached by project key + host with one-way privacy-aware lookup over
+ * `beforeSend`, `privacyMode`, and `disabled`:
+ * - Exact privacy-profile hits reuse the cached client.
+ * - Callers with a subset of privacy flags reuse an already-cached stricter client
+ *   for the same project key + host so startup configuration (e.g. `createRegister`
+ *   with `beforeSend` or `privacyMode`) is shared and inherited everywhere.
+ * - Callers requiring privacy flags not present on any cached client fail closed
+ *   and receive a new client with those protections enforced.
+ *
+ * When an existing client is reused, subsequent calls with different non-key options
+ * (e.g. `flushAt`, `flushInterval`, `secretKey`, or a different `beforeSend` function)
+ * warn once per ignored option set.
  *
  * On first call, awaits auto-detection of @vercel/functions waitUntil
  * and merges it into options. Explicit options.waitUntil takes priority.
@@ -169,13 +245,15 @@ export async function getOrCreatePostHogClient<TClient, TOptions extends Cacheab
     options?: Partial<TOptions>,
     cacheOptions?: ClientCacheOptions
 ): Promise<TClient> {
-    const key = `${projectToken}:${options?.host ?? ''}`
+    const baseKey = `${projectToken}:${options?.host ?? ''}`
+    const requiredFlags = computePrivacyFlags(options)
+    const key = buildCacheKey(baseKey, requiredFlags)
     const meta = getCacheMeta(cache)
-    const cached = cache.get(key)
-    if (cached) {
-        const client = await cached
-        if (cache.get(key) === cached) {
-            warnOnIgnoredOptions(meta, key, options, cacheOptions)
+    const matched = findCachedClient(cache, baseKey, requiredFlags)
+    if (matched) {
+        const client = await matched.entry
+        if (cache.get(matched.key) === matched.entry) {
+            warnOnIgnoredOptions(meta, matched.key, options, cacheOptions)
         }
         return client
     }

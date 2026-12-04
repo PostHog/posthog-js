@@ -7,6 +7,7 @@ export {
     createRegister,
     onRequestError,
     register,
+    registerPostHog,
     withPostHogProxy,
 } from './server.edge.js'
 export { PostHogPageView } from './client/PostHogPageView.js'

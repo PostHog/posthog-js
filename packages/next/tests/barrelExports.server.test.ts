@@ -37,6 +37,8 @@ import * as pagesEdge from '../src/pages.edge'
 import * as indexNode from '../src/index'
 import * as indexEdge from '../src/index.edge'
 import * as indexReactServer from '../src/index.react-server'
+import * as instrumentationNode from '../src/instrumentation'
+import * as instrumentationEdge from '../src/instrumentation.edge'
 
 const asRecord = (mod: unknown) => mod as Record<string, unknown>
 
@@ -83,6 +85,7 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             ['createOnRequestError', 'function'],
             ['register', 'function'],
             ['createRegister', 'function'],
+            ['registerPostHog', 'function'],
             ['withPostHogProxy', 'function'],
             ['DEFAULT_INGEST_PATH', 'string'],
         ])('exposes %s as %s', (name, expectedType) => {
@@ -102,6 +105,7 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             ['createOnRequestError', 'function'],
             ['register', 'function'],
             ['createRegister', 'function'],
+            ['registerPostHog', 'function'],
             ['withPostHogProxy', 'function'],
             ['PostHogPageView', 'function'],
             ['DEFAULT_INGEST_PATH', 'string'],
@@ -111,6 +115,34 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
 
         it.each(['PostHogProvider', 'getPostHog', 'createPostHog'])('omits %s', (name) => {
             expect(asRecord(indexEdge)[name]).toBeUndefined()
+        })
+    })
+
+    describe("@posthog/next/instrumentation → 'node' / 'react-server' → instrumentation", () => {
+        it.each([
+            ['register', 'function'],
+            ['createRegister', 'function'],
+            ['registerPostHog', 'function'],
+            ['onRequestError', 'function'],
+            ['createOnRequestError', 'function'],
+            ['captureRequestError', 'function'],
+            ['withPostHogProxy', 'function'],
+        ])('exposes %s as %s', (name, expectedType) => {
+            expect(typeof asRecord(instrumentationNode)[name]).toBe(expectedType)
+        })
+    })
+
+    describe("@posthog/next/instrumentation → 'edge' → instrumentation.edge", () => {
+        it.each([
+            ['register', 'function'],
+            ['createRegister', 'function'],
+            ['registerPostHog', 'function'],
+            ['onRequestError', 'function'],
+            ['createOnRequestError', 'function'],
+            ['captureRequestError', 'function'],
+            ['withPostHogProxy', 'function'],
+        ])('exposes %s as %s', (name, expectedType) => {
+            expect(typeof asRecord(instrumentationEdge)[name]).toBe(expectedType)
         })
     })
 
