@@ -1,5 +1,14 @@
 # @posthog/browser-common
 
+## 0.15.4
+
+### Patch Changes
+
+- [#6054](https://github.com/PostHog/posthog-js/pull/6054) [`f36bb04`](https://github.com/PostHog/posthog-js/commit/f36bb04882626563bcc35ba30c7f85933dbb6c37) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Mask configured personal-data URL query parameters even when their keys are percent-encoded or `+`-encoded.
+  (2026-12-04)
+- Updated dependencies [[`acdf36a`](https://github.com/PostHog/posthog-js/commit/acdf36ab3e384d188c56905fd05260377a1d88dc)]:
+  - @posthog/core@1.71.1
+
 ## 0.15.3
 
 ### Patch Changes

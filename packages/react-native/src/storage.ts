@@ -4,9 +4,74 @@ import { PostHogCustomStorage } from './types'
 // Module-local: SDK-internal detail, not part of any public or reachable
 // surface. The factory functions below are the only way to obtain a storage
 // instance bound to one of these files.
-const EVENTS_STORAGE_FILE = '.posthog-rn.json'
-const LOGS_STORAGE_FILE = '.posthog-rn-logs.json'
+const EVENTS_STORAGE_PREFIX = '.posthog-rn'
+const LOGS_STORAGE_PREFIX = '.posthog-rn-logs'
+const STORAGE_SUFFIX = '.json'
 const POSTHOG_STORAGE_VERSION = 'v1'
+/** The entries 4.x shared between tokens. */
+const LEGACY_EVENTS_NAME = EVENTS_STORAGE_PREFIX + STORAGE_SUFFIX
+const LEGACY_LOGS_NAME = LOGS_STORAGE_PREFIX + STORAGE_SUFFIX
+
+/** A token made only of characters that are safe in a file name and in any storage key. */
+const NAME_SAFE_TOKEN = /^[A-Za-z0-9_-]+$/
+/** Tokens whose name could be another entry's: `logs` and `logs-…` read as a logs entry, `hex-…` as a spelled-out one. */
+const AMBIGUOUS_TOKEN = /^(logs(-|$)|hex-)/
+
+/**
+ * The entry name for a project token, such as `.posthog-rn-phc_abc.json`. Any other token is spelled as `hex-` and
+ * the hex code of each of its UTF-16 units, so the name is one file name with no separator or dot, and no two tokens
+ * or entry kinds share a name.
+ */
+const storageNameFor = (prefix: string, projectToken: string): string => {
+  const tokenPart =
+    NAME_SAFE_TOKEN.test(projectToken) && !AMBIGUOUS_TOKEN.test(projectToken)
+      ? projectToken
+      : 'hex-' +
+        Array.from({ length: projectToken.length }, (_, i) =>
+          projectToken.charCodeAt(i).toString(16).padStart(4, '0')
+        ).join('')
+  return `${prefix}-${tokenPart}${STORAGE_SUFFIX}`
+}
+
+/**
+ * The token a 4.x entry was taken over by, written into the entry before its content is copied. A client of another
+ * token leaves a marked entry alone, so an entry whose copy or removal was cut short stays with the token that took it.
+ */
+const LEGACY_TAKEN_BY_FIELD = 'taken_by'
+
+/** The token that took each 4.x entry in this runtime when writing its `taken_by` mark failed, until the entry is removed. */
+const unmarkedTakeovers = new Map<string, string>()
+
+// Takeovers run one at a time in the runtime, so a client that loads while another copies the 4.x entry finds it
+// marked, or finds its own token's copy.
+let legacyTakeovers: Promise<unknown> = Promise.resolve()
+const oneTakeoverAtATime = <T>(run: () => Promise<T>): Promise<T> => {
+  const next = legacyTakeovers.then(run)
+  legacyTakeovers = next.then(
+    () => undefined,
+    () => undefined
+  )
+  return next
+}
+
+const isMissing = (content: string | null | undefined): boolean =>
+  content === null || content === undefined || content === ''
+
+const parses = (content: string): boolean => {
+  try {
+    JSON.parse(content)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Applies `fn` to a value that may be a promise, staying synchronous for a synchronous value. */
+const thenMaybe = <T, R>(value: T | Promise<T>, fn: (resolved: T) => R | Promise<R>): R | Promise<R> =>
+  isPromise(value) ? value.then(fn) : fn(value)
+
+/** What a storage does with the 4.x entry of its kind: the events entry goes to a token, the logs entry is removed. */
+type LegacyEntry = { name: string; projectToken?: string }
 
 // Window over which storage mutations coalesce into one disk write. The
 // single-blob storage shape re-serializes the full cache on every write, so an
@@ -44,11 +109,51 @@ export class PostHogRNStorage {
 
   // Prefer the `create*Storage` factories below over calling this directly —
   // they're the only callers that know which file to bind to.
-  constructor(storage: PostHogCustomStorage, storageKey: string) {
+  constructor(storage: PostHogCustomStorage, storageKey: string, legacy?: LegacyEntry) {
     this.storage = storage
     this._storageKey = storageKey
 
-    const preloadResult = this.storage.getItem(this._storageKey)
+    const ownResult = this.storage.getItem(this._storageKey)
+    let preloadResult: string | null | Promise<string | null> = ownResult
+    if (legacy?.projectToken !== undefined) {
+      const { name, projectToken } = legacy
+      // Reads both entries again in line, as a takeover earlier in line may have marked or copied the 4.x entry since.
+      const takeOverInLine = (): Promise<string | null> =>
+        oneTakeoverAtATime(async () => {
+          const legacyContent = await this._readOrMissing(name)
+          const own = await this._readOrMissing(this._storageKey)
+          return isMissing(legacyContent) ? own : this._takeOverLegacy(name, projectToken, own, legacyContent as string)
+        })
+      // Only a launch that finds a 4.x entry waits in line, and an async one that has no entry of its own yet. A failed
+      // read of the own entry counts as missing while a 4.x entry is there, as a store whose read of a missing key
+      // rejects fails it on the first 5.0 launch; without a 4.x entry it fails the preload.
+      preloadResult = isPromise(ownResult)
+        ? Promise.all([
+            ownResult.then(
+              (value) => ({ value, failed: false, error: undefined as unknown }),
+              (error: unknown) => ({ value: null, failed: true, error })
+            ),
+            this._readOrMissing(name),
+          ]).then(([own, legacyContent]) => {
+            if (isMissing(legacyContent)) {
+              if (own.failed) {
+                throw own.error
+              }
+              if (!isMissing(own.value)) {
+                return own.value
+              }
+            }
+            return takeOverInLine()
+          })
+        : thenMaybe(this._readOrMissing(name), (legacyContent) =>
+            isMissing(legacyContent) ? ownResult : takeOverInLine()
+          )
+    } else if (legacy) {
+      // 4.x's queued logs aren't carried over.
+      void thenMaybe(this._readOrMissing(legacy.name), (content) =>
+        isMissing(content) ? undefined : this._removeLegacy(legacy.name)
+      )
+    }
 
     if (isPromise(preloadResult)) {
       this.preloadPromise = preloadResult.then((res) => {
@@ -67,6 +172,103 @@ export class PostHogRNStorage {
       )
     } else {
       this.populateMemoryCache(preloadResult)
+    }
+  }
+
+  /**
+   * Gives this storage's token the 4.x entry when its own entry is missing and no other token took it: the entry is
+   * marked with the token, copied under this storage's own name, then removed. A token with its own entry already
+   * copied the 4.x entry, or 4.x wrote it after a rollback, so the token's own entry wins and the 4.x entry is removed.
+   * An entry marked for another token is left for that token, as its copy may not have landed.
+   */
+  private _takeOverLegacy(
+    name: string,
+    projectToken: string,
+    own: string | null,
+    legacyContent: string
+  ): string | null | Promise<string | null> {
+    let parsed: Record<string, unknown> | undefined
+    try {
+      parsed = JSON.parse(legacyContent)
+    } catch {
+      // A 4.x entry that isn't JSON would be reset on load, so there's nothing to keep.
+    }
+    const takenBy = parsed?.[LEGACY_TAKEN_BY_FIELD] ?? unmarkedTakeovers.get(name)
+    if (typeof takenBy === 'string' && takenBy !== projectToken) {
+      return own
+    }
+    // An own entry that doesn't parse, such as a copy cut off mid-write, would be reset on load, so it counts as missing.
+    if ((!isMissing(own) && parses(own as string)) || parsed === undefined) {
+      this._removeLegacy(name)
+      return own
+    }
+    const marked =
+      takenBy === projectToken
+        ? true
+        : this._write(name, JSON.stringify({ ...parsed, [LEGACY_TAKEN_BY_FIELD]: projectToken }), 'mark')
+    return thenMaybe(marked, (markLanded) => {
+      if (!markLanded) {
+        unmarkedTakeovers.set(name, projectToken)
+      }
+      return thenMaybe(this._write(this._storageKey, legacyContent, 'copy'), (copied) => {
+        // A failed copy keeps the 4.x entry, marked for this token, for its next launch.
+        if (!copied) {
+          return legacyContent
+        }
+        // Without a mark, the entry stays this token's in the runtime until it's gone, so other stores' entries of the
+        // same name are taken over again after that.
+        return thenMaybe(this._removeLegacy(name), (removed) => {
+          if (removed && !markLanded) {
+            unmarkedTakeovers.delete(name)
+          }
+          return legacyContent
+        })
+      })
+    })
+  }
+
+  /**
+   * Reads an entry during a takeover, which a failed read leaves missing, so a store whose read of a missing key
+   * rejects, or a 4.x entry too big to read, keeps the token's state. The failure isn't logged, as such a store fails
+   * this read on every launch.
+   */
+  private _readOrMissing(name: string): string | null | Promise<string | null> {
+    const missing = (): null => null
+    try {
+      const result = this.storage.getItem(name)
+      return isPromise(result) ? result.then(undefined, missing) : result
+    } catch {
+      return missing()
+    }
+  }
+
+  /** Writes one entry during a takeover, resolving to whether it landed. */
+  private _write(name: string, value: string, step: string): boolean | Promise<boolean> {
+    const failed = (err: unknown): false => {
+      console.warn(`PostHog failed to ${step} the storage entry 4.x shared between tokens:`, err)
+      return false
+    }
+    try {
+      const result = this.storage.setItem(name, value)
+      return isPromise(result) ? result.then(() => true, failed) : true
+    } catch (err) {
+      return failed(err)
+    }
+  }
+
+  // Storages without removeItem, such as a customStorage, get an empty value, which reads as missing. A failed
+  // removal is tried again on the next launch.
+  private _removeLegacy(name: string): boolean | Promise<boolean> {
+    const failed = (err: unknown): false => {
+      console.warn('PostHog failed to remove the storage entry 4.x shared between tokens:', err)
+      return false
+    }
+    try {
+      const result =
+        typeof this.storage.removeItem === 'function' ? this.storage.removeItem(name) : this.storage.setItem(name, '')
+      return isPromise(result) ? result.then(() => true, failed) : true
+    } catch (err) {
+      return failed(err)
     }
   }
 
@@ -222,23 +424,48 @@ export class PostHogRNSyncMemoryStorage extends PostHogRNStorage {
 
     super(storage, storageKey)
   }
+
+  // The memory cache is the only copy, so serializing it would only hold a second one in memory.
+  persist(): void {}
 }
 
-// Factory functions that bind the storage instance to the correct SDK-internal
-// file. The file names never leave this module — callers (including tests)
-// reach storages only through these helpers.
-export function createEventsStorage(customStorage: PostHogCustomStorage): PostHogRNStorage {
-  return new PostHogRNStorage(customStorage, EVENTS_STORAGE_FILE)
+// Factory functions that bind the storage instance to the project token's
+// SDK-internal file. The file names never leave this module — callers
+// (including tests) reach storages only through these helpers. With
+// `takeOverLegacy`, a token whose own file is missing takes over the events
+// file 4.x shared between tokens, unless another token already did, and the
+// 4.x logs file is removed.
+export function createEventsStorage(
+  customStorage: PostHogCustomStorage,
+  projectToken: string,
+  takeOverLegacy: boolean = true
+): PostHogRNStorage {
+  return new PostHogRNStorage(
+    customStorage,
+    storageNameFor(EVENTS_STORAGE_PREFIX, projectToken),
+    takeOverLegacy ? { name: LEGACY_EVENTS_NAME, projectToken } : undefined
+  )
 }
 
-export function createLogsStorage(customStorage: PostHogCustomStorage): PostHogRNStorage {
-  return new PostHogRNStorage(customStorage, LOGS_STORAGE_FILE)
+export function createLogsStorage(
+  customStorage: PostHogCustomStorage,
+  projectToken: string,
+  takeOverLegacy: boolean = true
+): PostHogRNStorage {
+  return new PostHogRNStorage(
+    customStorage,
+    storageNameFor(LOGS_STORAGE_PREFIX, projectToken),
+    takeOverLegacy ? { name: LEGACY_LOGS_NAME } : undefined
+  )
 }
+
+/** Ends the name of each file holding one queued AI event's JSON, as in the native Android SDK. */
+export const AI_EVENT_FILE_SUFFIX = '.event'
 
 export function createEventsMemoryStorage(): PostHogRNStorage {
-  return new PostHogRNSyncMemoryStorage(EVENTS_STORAGE_FILE)
+  return new PostHogRNSyncMemoryStorage(EVENTS_STORAGE_PREFIX + STORAGE_SUFFIX)
 }
 
 export function createLogsMemoryStorage(): PostHogRNStorage {
-  return new PostHogRNSyncMemoryStorage(LOGS_STORAGE_FILE)
+  return new PostHogRNSyncMemoryStorage(LOGS_STORAGE_PREFIX + STORAGE_SUFFIX)
 }

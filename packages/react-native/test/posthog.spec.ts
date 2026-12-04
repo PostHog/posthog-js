@@ -71,24 +71,6 @@ describe('PostHog React Native', () => {
         })
       )
     })
-
-    it('should support deprecated evaluationEnvironments field', async () => {
-      posthog = new PostHog('test-token', {
-        evaluationEnvironments: ['production', 'mobile'],
-        flushInterval: 0,
-      })
-      await posthog.ready()
-
-      await posthog.reloadFeatureFlagsAsync()
-
-      expect((globalThis as any).window.fetch).toHaveBeenCalledWith(
-        expect.stringContaining('/flags/?v=2&config=true'),
-        expect.objectContaining({
-          method: 'POST',
-          body: expect.stringContaining('"evaluation_contexts":["production","mobile"]'),
-        })
-      )
-    })
   })
 
   let mockStorage: PostHogCustomStorage
@@ -145,7 +127,7 @@ describe('PostHog React Native', () => {
 
   it('should send custom request headers with SDK requests', async () => {
     posthog = new PostHog('test-token', {
-      requestHeaders: { Authorization: 'Bearer test-jwt' },
+      requestHeaders: { Authorization: 'Bearer test-jwt', 'X-Proxy-Token': 'proxy', 'User-Agent': 'my-app/1' },
       persistence: 'memory',
       flushInterval: 0,
       preloadFeatureFlags: false,
@@ -156,18 +138,27 @@ describe('PostHog React Native', () => {
     posthog.capture('test-event')
     await posthog.flush()
 
-    const expectedHeaders = expect.objectContaining({
-      Authorization: 'Bearer test-jwt',
-      'Content-Type': 'application/json',
-    })
-
     expect((globalThis as any).window.fetch).toHaveBeenCalledWith(
       expect.stringContaining('/flags/'),
-      expect.objectContaining({ headers: expectedHeaders })
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: 'Bearer test-jwt',
+          'X-Proxy-Token': 'proxy',
+          'Content-Type': 'application/json',
+        }),
+      })
     )
+    // Capture v1 authenticates with the project token and names the SDK in User-Agent, whatever requestHeaders say.
     expect((globalThis as any).window.fetch).toHaveBeenCalledWith(
-      expect.stringContaining('/batch/'),
-      expect.objectContaining({ headers: expectedHeaders })
+      expect.stringContaining('/i/v1/analytics/events'),
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: 'Bearer test-token',
+          'User-Agent': expect.stringMatching(/^posthog-react-native\//),
+          'X-Proxy-Token': 'proxy',
+          'Content-Type': 'application/json',
+        }),
+      })
     )
   })
 
@@ -204,6 +195,29 @@ describe('PostHog React Native', () => {
       expect(consoleErrorSpy).toHaveBeenCalledWith(
         'You must pass your PostHog project token. The client will be disabled.'
       )
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+
+  it('initializes disabled and never sends a personal API key', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    try {
+      posthog = new PostHog('phx_secret_personal_key', {
+        persistence: 'memory',
+        flushInterval: 0,
+        flushAt: 1,
+      })
+      await posthog.ready()
+
+      expect(posthog.isDisabled).toEqual(true)
+      posthog.capture('event')
+      await posthog.flush()
+
+      expect((globalThis as any).window.fetch).not.toHaveBeenCalled()
+      expect(consoleErrorSpy).toHaveBeenCalledTimes(1)
+      expect(String(consoleErrorSpy.mock.calls[0][0])).not.toContain('phx_secret_personal_key')
     } finally {
       consoleErrorSpy.mockRestore()
     }
@@ -509,8 +523,15 @@ describe('PostHog React Native', () => {
 
       const cb: (state: AppStateStatus) => void = (AppState.addEventListener as vi.Mock).mock.calls[1][1]
 
-      // act
+      expect(onCapture.mock.calls[1][0].properties).toMatchObject({ from_background: false })
+
+      // act: inactive and repeated states emit nothing
+      cb('inactive')
+      cb('active')
       cb('background')
+      cb('background')
+      cb('inactive')
+      cb('active')
       cb('active')
 
       // assert
@@ -524,13 +545,128 @@ describe('PostHog React Native', () => {
           },
         })
         expect(onCapture.mock.calls[3][0]).toMatchObject({
-          event: 'Application Became Active',
+          event: 'Application Opened',
           properties: {
+            $app_build: '1',
+            $app_version: '1.0.0',
+            from_background: true,
+          },
+        })
+      })
+    })
+
+    it('captures the launch Application Opened at the first foreground when launched in the background', async () => {
+      const currentState = AppState.currentState
+      const getInitialURL = Linking.getInitialURL
+      ;(AppState as { currentState: AppStateStatus }).currentState = 'background'
+      Linking.getInitialURL = vi.fn(() => Promise.resolve('https://example.com'))
+      try {
+        const onCapture = vi.fn()
+        posthog = new PostHog('1', {
+          customStorage: mockStorage,
+          captureAppLifecycleEvents: true,
+          customAppProperties: {
             $app_build: '1',
             $app_version: '1.0.0',
           },
         })
-      })
+        posthog.on('capture', onCapture)
+
+        await waitForExpect(200, () => {
+          expect(onCapture.mock.calls.map(([e]) => e.event)).toEqual(['Application Installed'])
+          expect(AppState.addEventListener).toHaveBeenCalledTimes(2)
+        })
+
+        const cb: (state: AppStateStatus) => void = (AppState.addEventListener as vi.Mock).mock.calls[1][1]
+        cb('background')
+        cb('active')
+        cb('background')
+        cb('active')
+
+        await waitForExpect(200, () => {
+          expect(onCapture.mock.calls.map(([e]) => e.event)).toEqual([
+            'Application Installed',
+            'Application Opened',
+            'Application Backgrounded',
+            'Application Opened',
+          ])
+          expect(onCapture.mock.calls[1][0].properties).toMatchObject({
+            from_background: false,
+            url: 'https://example.com',
+          })
+          expect(onCapture.mock.calls[3][0].properties).toMatchObject({ from_background: true })
+          expect(onCapture.mock.calls[3][0].properties).not.toHaveProperty('url')
+        })
+      } finally {
+        ;(AppState as { currentState: AppStateStatus }).currentState = currentState
+        Linking.getInitialURL = getInitialURL
+      }
+    })
+
+    it('captures the launch Application Opened when a foreground launch backgrounds during startup', async () => {
+      const currentState = AppState.currentState
+      const getInitialURL = Linking.getInitialURL
+      ;(AppState as { currentState: AppStateStatus }).currentState = 'active'
+      let resolveInitialUrl!: (url: string | null) => void
+      Linking.getInitialURL = vi.fn(
+        () =>
+          new Promise<string | null>((resolve) => {
+            resolveInitialUrl = resolve
+          })
+      )
+      try {
+        const onCapture = vi.fn()
+        posthog = new PostHog('1', {
+          customStorage: mockStorage,
+          captureAppLifecycleEvents: true,
+          customAppProperties: {
+            $app_build: '1',
+            $app_version: '1.0.0',
+          },
+        })
+        posthog.on('capture', onCapture)
+
+        await waitForExpect(200, () => {
+          expect(Linking.getInitialURL).toHaveBeenCalledTimes(1)
+        })
+
+        const ctorCb: (state: AppStateStatus) => void = (AppState.addEventListener as vi.Mock).mock.calls[0][1]
+        ;(AppState as { currentState: AppStateStatus }).currentState = 'background'
+        ctorCb('background')
+        resolveInitialUrl('https://example.com')
+
+        await waitForExpect(200, () => {
+          expect(AppState.addEventListener).toHaveBeenCalledTimes(2)
+          expect(onCapture.mock.calls.map(([e]) => e.event)).toEqual([
+            'Application Installed',
+            'Application Opened',
+            'Application Backgrounded',
+          ])
+        })
+
+        const cb: (state: AppStateStatus) => void = (AppState.addEventListener as vi.Mock).mock.calls[1][1]
+        ;(AppState as { currentState: AppStateStatus }).currentState = 'active'
+        ctorCb('active')
+        cb('active')
+
+        await waitForExpect(200, () => {
+          expect(onCapture.mock.calls.map(([e]) => e.event)).toEqual([
+            'Application Installed',
+            'Application Opened',
+            'Application Backgrounded',
+            'Application Opened',
+          ])
+        })
+        expect(onCapture.mock.calls[1][0].properties).toMatchObject({
+          from_background: false,
+          url: 'https://example.com',
+        })
+        expect(onCapture.mock.calls[3][0].properties).toMatchObject({ from_background: true })
+        expect(onCapture.mock.calls[3][0].properties).not.toHaveProperty('url')
+      } finally {
+        ;(AppState as { currentState: AppStateStatus }).currentState = currentState
+        Linking.getInitialURL = getInitialURL
+      }
     })
 
     it('should still track app open, background and foreground when the initial url cannot be read', async () => {
@@ -567,7 +703,7 @@ describe('PostHog React Native', () => {
 
   describe('async initialization', () => {
     beforeEach(async () => {
-      const semiAsyncStorage = createEventsStorage(mockStorage)
+      const semiAsyncStorage = createEventsStorage(mockStorage, '1')
       await semiAsyncStorage.preloadPromise
       semiAsyncStorage.setItem(PostHogPersistedProperty.AnonymousId, 'my-anonymous-id')
       // Storage writes are debounced; force the scheduled write to land in
@@ -634,7 +770,7 @@ describe('PostHog React Native', () => {
           cache[key] = value
         }),
       }
-      rnStorage = createEventsStorage(storage)
+      rnStorage = createEventsStorage(storage, '1')
       await rnStorage.preloadPromise
     })
 
@@ -647,7 +783,7 @@ describe('PostHog React Native', () => {
       await posthog[action]()
       expect(resetListener).toHaveBeenCalledOnce()
       expect(posthog.getPersistedProperty(PostHogPersistedProperty.SurveysInProgress)).toBeUndefined()
-      const restored = createEventsStorage(storage)
+      const restored = createEventsStorage(storage, '1')
       await restored.preloadPromise
       expect(restored.getItem(PostHogPersistedProperty.SurveysInProgress)).toBeUndefined()
     })
@@ -686,7 +822,7 @@ describe('PostHog React Native', () => {
       await posthog.ready()
       expect(resetListener).toHaveBeenCalledOnce()
       expect(posthog.getPersistedProperty(PostHogPersistedProperty.SurveysInProgress)).toEqual([otherProgress])
-      const restored = createEventsStorage(storage)
+      const restored = createEventsStorage(storage, '1')
       await restored.preloadPromise
       expect(restored.getItem(PostHogPersistedProperty.SurveysInProgress)).toEqual([otherProgress])
       expect(restored.getItem(PostHogPersistedProperty.OptedOut)).toBe(true)
@@ -726,26 +862,26 @@ describe('PostHog React Native', () => {
       posthog = new PostHog('1', {
         customStorage: storage,
         captureAppLifecycleEvents: false,
+        preloadFeatureFlags: false,
       })
 
       // Sync-storage init: feature flags should be readable immediately without
       // awaiting any preload. Specific storage.getItem call count is an
       // implementation detail and not asserted — only that sync behavior holds.
       expect(posthog.getFeatureFlag('flag')).toEqual(undefined)
-      posthog.overrideFeatureFlag({
-        flag: true,
-      })
+      posthog.updateFlags({ flag: true })
       expect(posthog.getFeatureFlag('flag')).toEqual(true)
 
-      // Shut down the first instance to persist the override and clear its
+      // Shut down the first instance to persist the flags and clear its
       // timers before replacing it.
       await posthog.shutdown()
 
-      // New instance but same sync storage — the override persisted via
-      // the first instance is visible to the second without preload.
+      // New instance but same sync storage — the flags persisted via
+      // the first instance are visible to the second without preload.
       posthog = new PostHog('1', {
         customStorage: storage,
         captureAppLifecycleEvents: false,
+        preloadFeatureFlags: false,
       })
 
       expect(posthog.getFeatureFlag('flag')).toEqual(true)
@@ -1207,6 +1343,20 @@ describe('PostHog React Native', () => {
         expect(cachedProps).toEqual({ email: 'test@example.com', name: 'Test User' })
       })
 
+      it.each(['', '   '])(
+        'ignores identify(%j) without caching its properties or identifying native',
+        async (blankId) => {
+          const enqueueNative = vi.spyOn(posthog as any, '_enqueueNative')
+          const anonymousId = posthog.getDistinctId()
+
+          posthog.identify(blankId, { plan: 'pro' })
+
+          expect(posthog.getDistinctId()).toBe(anonymousId)
+          expect(posthog.getPersistedProperty(PostHogPersistedProperty.PersonProperties)).toBeUndefined()
+          expect(enqueueNative).not.toHaveBeenCalledWith('identify', expect.anything())
+        }
+      )
+
       it('should merge person properties from multiple identify() calls', async () => {
         posthog.identify('user-123', { email: 'test@example.com' })
         posthog.identify('user-123', { name: 'Test User' })
@@ -1563,6 +1713,36 @@ describe('PostHog React Native', () => {
 
         expect((globalThis as any).window.fetch).not.toHaveBeenCalled()
       })
+
+      it('resets only the given group type and reloads feature flags by default', async () => {
+        posthog.setGroupPropertiesForFlags({ company: { name: 'Acme Inc' }, project: { tier: 'pro' } }, false)
+        ;(globalThis as any).window.fetch.mockClear()
+
+        posthog.resetGroupPropertiesForFlags('company')
+
+        expect(posthog.getPersistedProperty(PostHogPersistedProperty.GroupProperties)).toEqual({
+          project: { tier: 'pro' },
+        })
+        await waitForExpect(200, () => {
+          expect((globalThis as any).window.fetch).toHaveBeenCalledWith(
+            expect.stringContaining('/flags/'),
+            expect.any(Object)
+          )
+        })
+      })
+
+      it('does not reload feature flags when reloadFeatureFlags is false for a group type', async () => {
+        posthog.setGroupPropertiesForFlags({ company: { name: 'Acme Inc' }, project: { tier: 'pro' } }, false)
+        ;(globalThis as any).window.fetch.mockClear()
+
+        posthog.resetGroupPropertiesForFlags('project', false)
+
+        expect(posthog.getPersistedProperty(PostHogPersistedProperty.GroupProperties)).toEqual({
+          company: { name: 'Acme Inc' },
+        })
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        expect((globalThis as any).window.fetch).not.toHaveBeenCalled()
+      })
     })
 
     describe('reset with propertiesToKeep', () => {
@@ -1587,15 +1767,15 @@ describe('PostHog React Native', () => {
         })
         await posthog.ready()
 
-        posthog.overrideFeatureFlag({ testFlag: true })
+        posthog.setPersistedProperty(PostHogPersistedProperty.PersonProperties, { plan: 'pro' })
         posthog.register({ customProp: 'value' })
 
-        expect(posthog.getPersistedProperty(PostHogPersistedProperty.OverrideFeatureFlags)).toEqual({ testFlag: true })
+        expect(posthog.getPersistedProperty(PostHogPersistedProperty.PersonProperties)).toEqual({ plan: 'pro' })
         expect(posthog.getPersistedProperty(PostHogPersistedProperty.Props)).toEqual({ customProp: 'value' })
 
-        posthog.reset([PostHogPersistedProperty.OverrideFeatureFlags])
+        posthog.reset([PostHogPersistedProperty.PersonProperties])
 
-        expect(posthog.getPersistedProperty(PostHogPersistedProperty.OverrideFeatureFlags)).toEqual({ testFlag: true })
+        expect(posthog.getPersistedProperty(PostHogPersistedProperty.PersonProperties)).toEqual({ plan: 'pro' })
         expect(posthog.getPersistedProperty(PostHogPersistedProperty.Props)).toEqual(undefined)
       })
 
@@ -1808,7 +1988,7 @@ describe('PostHog React Native', () => {
 
     it('should lazy-init device_id for upgrades via getDeviceId()', async () => {
       // Simulate an upgrade: existing install has anonymous_id persisted but no device_id.
-      // PostHogRNStorage stores all properties in a single JSON blob under '.posthog-rn.json'.
+      // 4.x stored all properties in a single JSON blob under '.posthog-rn.json', which the first client takes over.
       const upgradeData = JSON.stringify({
         version: 'v1',
         content: { [PostHogPersistedProperty.AnonymousId]: 'existing-anon-id' },
@@ -1829,9 +2009,9 @@ describe('PostHog React Native', () => {
   })
 
   // Hybrid storage routing: `PostHogPersistedProperty.LogsQueue` routes to
-  // a dedicated `_logsStorage` instance backed by `.posthog-rn-logs.json`,
+  // a dedicated `_logsStorage` instance backed by `.posthog-rn-logs-<token>.json`,
   // while every other enum key stays in `_eventsStorage` backed by
-  // `.posthog-rn.json`. These tests lock in the routing invariants.
+  // `.posthog-rn-<token>.json`. These tests lock in the routing invariants.
   describe('logs storage routing', () => {
     it('routes LogsQueue to _logsStorage and other keys to _eventsStorage (bidirectional)', async () => {
       posthog = new PostHog('test-token', {
@@ -1883,7 +2063,7 @@ describe('PostHog React Native', () => {
       expect(logsMemoryCache[PostHogPersistedProperty.SessionId]).toBeUndefined()
     })
 
-    it('writes LogsQueue to .posthog-rn-logs.json and not to .posthog-rn.json', async () => {
+    it("writes LogsQueue to the token's logs file and not to its events file", async () => {
       posthog = new PostHog('test-token', {
         customStorage: mockStorage,
         captureAppLifecycleEvents: false,
@@ -1896,8 +2076,8 @@ describe('PostHog React Native', () => {
       // Let async persist complete on the logs storage
       await (posthog as any)._logsStorage.waitForPersist()
 
-      const logsFile = cache['.posthog-rn-logs.json']
-      const mainFile = cache['.posthog-rn.json']
+      const logsFile = cache['.posthog-rn-logs-test-token.json']
+      const mainFile = cache['.posthog-rn-test-token.json']
 
       expect(logsFile).toBeDefined()
       const logsParsed = JSON.parse(logsFile)
@@ -2322,7 +2502,7 @@ describe('PostHog React Native', () => {
       expect(attrs['screen.name']).toEqual({ stringValue: 'checkout' })
     })
 
-    it('captureLog tags records with feature_flags from getFeatureFlags()', async () => {
+    it('captureLog tags records with feature_flags from the loaded flag values', async () => {
       posthog = new PostHog('test-token', {
         customStorage: mockStorage,
         captureAppLifecycleEvents: false,
@@ -2331,9 +2511,9 @@ describe('PostHog React Native', () => {
       await posthog.ready()
       await (posthog as any)._logsStorage.preloadPromise
 
-      // Stub the flag store directly — `getFeatureFlags()` is the same
+      // Stub the flag store directly — `getFeatureFlagValues()` is the same
       // primitive logs reads at capture time.
-      vi.spyOn(posthog, 'getFeatureFlags').mockReturnValue({
+      vi.spyOn(posthog as any, 'getFeatureFlagValues').mockReturnValue({
         'new-checkout': true,
         'experiment-ab': 'variant-a',
       } as any)
@@ -2360,7 +2540,7 @@ describe('PostHog React Native', () => {
       await posthog.ready()
       await (posthog as any)._logsStorage.preloadPromise
 
-      vi.spyOn(posthog, 'getFeatureFlags').mockReturnValue(undefined)
+      vi.spyOn(posthog as any, 'getFeatureFlagValues').mockReturnValue(undefined)
 
       posthog.captureLog({ body: 'no-flags' })
 
@@ -2384,7 +2564,7 @@ describe('PostHog React Native', () => {
       // events, which emit `$active_feature_flags: []` for back-compat (the
       // shared helper preserves the empty array; only the caller's gate
       // differs).
-      vi.spyOn(posthog, 'getFeatureFlags').mockReturnValue({} as any)
+      vi.spyOn(posthog as any, 'getFeatureFlagValues').mockReturnValue({} as any)
 
       posthog.captureLog({ body: 'empty-flags' })
 
@@ -2533,7 +2713,7 @@ describe('Feature flag error tracking', () => {
     await posthog.flush()
 
     const calls = ((globalThis as any).window.fetch as vi.Mock).mock.calls
-    const captureCall = calls.find((call: any[]) => call[0].includes('/batch'))
+    const captureCall = calls.find((call: any[]) => call[0].includes('/i/v1/analytics/events'))
     expect(captureCall).toBeDefined()
     const body = JSON.parse(captureCall[1].body)
     const featureFlagEvent = body.batch.find((e: any) => e.event === '$feature_flag_called')
@@ -2574,7 +2754,7 @@ describe('Feature flag error tracking', () => {
     await posthog.flush()
 
     const calls = ((globalThis as any).window.fetch as vi.Mock).mock.calls
-    const captureCall = calls.find((call: any[]) => call[0].includes('/batch'))
+    const captureCall = calls.find((call: any[]) => call[0].includes('/i/v1/analytics/events'))
     expect(captureCall).toBeDefined()
     const body = JSON.parse(captureCall[1].body)
     const featureFlagEvent = body.batch.find((e: any) => e.event === '$feature_flag_called')
@@ -2609,7 +2789,7 @@ describe('Feature flag error tracking', () => {
     await posthog.flush()
 
     const calls = ((globalThis as any).window.fetch as vi.Mock).mock.calls
-    const captureCall = calls.find((call: any[]) => call[0].includes('/batch'))
+    const captureCall = calls.find((call: any[]) => call[0].includes('/i/v1/analytics/events'))
     expect(captureCall).toBeDefined()
     const body = JSON.parse(captureCall[1].body)
     const featureFlagEvent = body.batch.find((e: any) => e.event === '$feature_flag_called')
@@ -2638,7 +2818,7 @@ describe('Feature flag error tracking', () => {
     await posthog.flush()
 
     const calls = ((globalThis as any).window.fetch as vi.Mock).mock.calls
-    const captureCall = calls.find((call: any[]) => call[0].includes('/batch'))
+    const captureCall = calls.find((call: any[]) => call[0].includes('/i/v1/analytics/events'))
     expect(captureCall).toBeDefined()
     const body = JSON.parse(captureCall[1].body)
     const featureFlagEvent = body.batch.find((e: any) => e.event === '$feature_flag_called')
@@ -2671,7 +2851,7 @@ describe('Feature flag error tracking', () => {
     await posthog.flush()
 
     const calls = ((globalThis as any).window.fetch as vi.Mock).mock.calls
-    const captureCall = calls.find((call: any[]) => call[0].includes('/batch'))
+    const captureCall = calls.find((call: any[]) => call[0].includes('/i/v1/analytics/events'))
     expect(captureCall).toBeDefined()
     const body = JSON.parse(captureCall[1].body)
     const featureFlagEvent = body.batch.find((e: any) => e.event === '$feature_flag_called')
@@ -2715,7 +2895,7 @@ describe('Feature flag error tracking', () => {
     await posthog.flush()
 
     const calls = ((globalThis as any).window.fetch as vi.Mock).mock.calls
-    const captureCall = calls.find((call: any[]) => call[0].includes('/batch'))
+    const captureCall = calls.find((call: any[]) => call[0].includes('/i/v1/analytics/events'))
     expect(captureCall).toBeDefined()
     const body = JSON.parse(captureCall[1].body)
     const featureFlagEvent = body.batch.find((e: any) => e.event === '$feature_flag_called')
@@ -2725,9 +2905,13 @@ describe('Feature flag error tracking', () => {
   })
 
   it.each([
-    ['getFeatureFlag', (client: PostHog) => client.getFeatureFlag('my-flag', { sendEvent: false })],
-    ['isFeatureEnabled', (client: PostHog) => client.isFeatureEnabled('my-flag', { sendEvent: false })],
-  ] as const)('should not send $feature_flag_called from %s when sendEvent is false', async (_, callFn) => {
+    ['getFeatureFlag', (client: PostHog) => client.getFeatureFlag('my-flag', { sendFeatureFlagEvent: false })],
+    ['isFeatureEnabled', (client: PostHog) => client.isFeatureEnabled('my-flag', { sendFeatureFlagEvent: false })],
+    [
+      'getFeatureFlagResult',
+      (client: PostHog) => client.getFeatureFlagResult('my-flag', { sendFeatureFlagEvent: false })?.enabled,
+    ],
+  ] as const)('should not send $feature_flag_called from %s when sendFeatureFlagEvent is false', async (_, callFn) => {
     ;(globalThis as any).window.fetch = vi.fn().mockImplementation((url: string) => {
       if (url.includes('/flags/')) {
         return Promise.resolve({
@@ -2759,7 +2943,7 @@ describe('Feature flag error tracking', () => {
     await posthog.flush()
 
     const calls = ((globalThis as any).window.fetch as vi.Mock).mock.calls
-    const captureCall = calls.find((call: any[]) => call[0].includes('/batch'))
+    const captureCall = calls.find((call: any[]) => call[0].includes('/i/v1/analytics/events'))
     expect(captureCall).toBeUndefined()
   })
 })

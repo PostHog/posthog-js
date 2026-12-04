@@ -1,8 +1,9 @@
-import { type PostHogEventProperties, type PostHogFetchResponse, isGzipSupported } from '@posthog/core'
+import { isGzipSupported } from '../gzip'
+import type { PostHogEventProperties, PostHogFetchResponse } from '../types'
 
-import { CaptureError } from '@/capture-v1/errors'
-import { V1CaptureSender, type V1CaptureSenderConfig, type V1CaptureSenderHooks } from '@/capture-v1/sender'
-import { type SerializedV1Event, serializeV1Event } from '@/capture-v1/serialize'
+import { CaptureError } from './errors'
+import { V1CaptureSender, type V1CaptureSenderConfig, type V1CaptureSenderHooks } from './sender'
+import { type SerializedV1Event, serializeV1Event } from './serialize'
 
 const CLOCK_START = Date.parse('2024-01-01T00:00:00.000Z')
 
@@ -56,7 +57,7 @@ function makeSender(
     {
       host: 'https://t.posthog.com',
       path: '/i/v1/analytics/events',
-      apiKey: 'phc_test',
+      projectToken: 'phc_test',
       libraryId: 'posthog-node',
       libraryVersion: '1.2.3',
       userAgent: 'posthog-node/1.2.3',
@@ -134,6 +135,15 @@ describe('V1CaptureSender', () => {
       expect(headers['PostHog-Request-Id']).toBe('req-fixed')
       expect(headers['PostHog-Request-Timestamp']).toBe('2024-01-01T00:00:00.000Z')
       expect(headers['User-Agent']).toBe('posthog-node/1.2.3')
+    })
+
+    it('authenticates with the deprecated apiKey when an older SDK build passes no projectToken', async () => {
+      const { sender, fetch } = makeSender({ projectToken: undefined as unknown as string, apiKey: 'phc_legacy' })
+      fetch.mockResolvedValueOnce(makeResponse(200, { results: {} }))
+
+      await sender.send(v1Events([msg('u1')]))
+
+      expect(headersOf(fetch, 0)['Authorization']).toBe('Bearer phc_legacy')
     })
 
     it('omits User-Agent when not configured', async () => {
@@ -264,6 +274,42 @@ describe('V1CaptureSender', () => {
 
       expect((await sending).map((event) => event.uuid)).toEqual(['u1'])
       expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('clears the compression deadline when the external signal aborts', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        const compress = vi.fn(() => new Promise<null>(() => {}))
+        const { sender } = makeSender({ compression: 'gzip', isDebug: true }, { compress })
+        const controller = new AbortController()
+
+        const sending = sender.send(v1Events([msg('u1')]), { signal: controller.signal, keepUnsent: true })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(compress).toHaveBeenCalledTimes(1)
+        controller.abort(new Error('shutdown deadline'))
+        await sending
+
+        expect(vi.getTimerCount()).toBe(0)
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(errorSpy).not.toHaveBeenCalled()
+      } finally {
+        errorSpy.mockRestore()
+      }
+    })
+
+    it('stamps PostHog-Request-Timestamp after compression', async () => {
+      const clockRef: { clock?: { value: number } } = {}
+      const compress = vi.fn(async () => {
+        clockRef.clock!.value += 500
+        return compressed
+      })
+      const { sender, fetch, clock } = makeSender({ compression: 'gzip' }, { compress })
+      clockRef.clock = clock
+      fetch.mockResolvedValueOnce(makeResponse(200, { results: {} }))
+
+      await sender.send(v1Events([msg('u1')]))
+
+      expect(headersOf(fetch, 0)['PostHog-Request-Timestamp']).toBe(new Date(CLOCK_START + 500).toISOString())
     })
 
     it('does not compress when compression is none', async () => {
@@ -1150,7 +1196,7 @@ describe('V1CaptureSender', () => {
     const baseConfig: V1CaptureSenderConfig = {
       host: 'https://t.posthog.com',
       path: '/i/v1/analytics/events',
-      apiKey: 'phc_test',
+      projectToken: 'phc_test',
       libraryId: 'posthog-node',
       libraryVersion: '1.2.3',
       historicalMigration: false,
