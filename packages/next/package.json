@@ -1,6 +1,6 @@
 {
     "name": "@posthog/next",
-    "version": "0.11.1",
+    "version": "1.1.0",
     "bugs": {
         "url": "https://github.com/PostHog/posthog-js/issues"
     },
@@ -17,6 +17,9 @@
     },
     "type": "module",
     "license": "MIT",
+    "engines": {
+        "node": ">=22.22.0"
+    },
     "keywords": [
         "posthog",
         "nextjs",
@@ -76,10 +79,11 @@
         "package": "pnpm pack --out $PACKAGE_DEST/%s.tgz"
     },
     "dependencies": {
+        "@posthog/browser-common": "workspace:^",
         "@posthog/core": "workspace:^",
         "@posthog/react": "workspace:^",
         "posthog-js": "workspace:^",
-        "posthog-node": "^5.58.0",
+        "posthog-node": "workspace:^",
         "server-only": "^0.0.1"
     },
     "devDependencies": {

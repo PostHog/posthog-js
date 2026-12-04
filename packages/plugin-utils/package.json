@@ -1,11 +1,14 @@
 {
     "name": "@posthog/plugin-utils",
-    "version": "2.0.1",
+    "version": "2.2.0",
     "bugs": {
         "url": "https://github.com/PostHog/posthog-js/issues"
     },
     "description": "Shared CLI and sourcemap utilities for PostHog build plugins",
     "license": "MIT",
+    "engines": {
+        "node": ">=22.22.0"
+    },
     "repository": {
         "type": "git",
         "url": "git+https://github.com/PostHog/posthog-js.git",
@@ -38,7 +41,8 @@
         "package": "pnpm pack --out $PACKAGE_DEST/%s.tgz"
     },
     "dependencies": {
-        "cross-spawn": "^7.0.6"
+        "cross-spawn": "^7.0.6",
+        "hog": "catalog:"
     },
     "devDependencies": {
         "@posthog-tooling/tsconfig-base": "workspace:*",

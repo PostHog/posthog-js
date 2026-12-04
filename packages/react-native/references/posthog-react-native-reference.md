@@ -59,9 +59,6 @@ tableOfContents:
   - value: "Get feature flags"
     url: get-feature-flags
     depth: 0
-  - value: "Get feature flags and payloads"
-    url: get-feature-flags-and-payloads
-    depth: 0
   - value: "Get session ID"
     url: get-session-id
     depth: 0
@@ -227,17 +224,14 @@ export function App() {
 
 The optional `@posthog/react-native-plugin` package needs `posthog-ios`. Choose one path to resolve it.
 
-| Path                                                       | Requirements                                                                                                 | Setup                                                                                                                                                 |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CocoaPods                                                  | A project that uses CocoaPods                                                                                | Run `pod install` in `ios`. The plugin podspec adds `posthog-ios` for you. This is the default.                                                       |
-| CocoaPods with `posthog-ios` through Swift Package Manager | React Native 0.75 or later and dynamic frameworks                                                            | Set `"posthog.useSpm": "true"` in `ios/Podfile.properties.json`. Add `use_frameworks! :linkage => :dynamic` to `ios/Podfile`. Then run `pod install`. |
-| Full Swift Package Manager                                 | `@posthog/react-native-plugin` 2.4.0 or later, Xcode 16 or later, and an iOS 15.1 or later deployment target | Run `npx react-native spm add --deintegrate --yes` in `ios`. Don't run `pod install`.                                                                 |
-
-The hybrid path changes only how the plugin resolves `posthog-ios`. The plugin and your other dependencies still use CocoaPods.
+| Path                       | Requirements                                                                                             | Setup                                                                                                                         |
+| -------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| CocoaPods                  | React Native 0.75 or later and Xcode 26 or later                                                         | Run `pod install` in `ios`. The plugin podspec resolves `posthog-ios` 4.0 through Swift Package Manager. This is the default. |
+| Full Swift Package Manager | `@posthog/react-native-plugin` 3.0 or later, Xcode 26 or later, and an iOS 15 or later deployment target | Run `npx react-native spm add --deintegrate --yes` in `ios`. Don't run `pod install`.                                         |
 
 The full path uses React Native's experimental integration without CocoaPods. Every native dependency in your app must support it. `--deintegrate` removes CocoaPods from the iOS project, so commit or back up the project first. PostHog verifies this path with an iOS-only React Native 0.87.1 app and React Native Community CLI 20.2.0. It is not verified with Expo.
 
-The CocoaPods and hybrid paths keep the plugin's iOS 13 minimum.
+Both paths need an iOS 15 or later deployment target.
 
 ### Minimum versions
 
@@ -250,6 +244,7 @@ The CocoaPods and hybrid paths keep the plugin's iOS 13 minimum.
 | 1.x.x | Replace `PostHog.setup(...)` with `new PostHog(token, options)` or `PostHogProvider`. `PostHogProvider` replaces `captureApplicationLifecycleEvents` and `recordScreenViews`. Remove `captureDeepLinks`, `android`, and `iOS`.                                                                             |
 | 2.x.x | Replace `await PostHog.initAsync(...)` with `new PostHog(token, options)`.                                                                                                                                                                                                                                 |
 | 3.x.x | Rename `captureNativeAppLifecycleEvents` and `autocapture={{ captureLifecycleEvents: true }}` to `captureAppLifecycleEvents`. Remove `captureMode` and `maskPhotoLibraryImages`. Call `setPersonPropertiesForFlags` and `setGroupPropertiesForFlags` in place of `personProperties` and `groupProperties`. |
+| 4.x.x | See the [migration guide](https://github.com/PostHog/posthog-js/blob/main/packages/react-native/MIGRATION.md).                                                                                                                                                                                             |
 
 1.x.x wrapped the native iOS and Android SDKs. Later majors are written in JavaScript. On iOS, the SDK migrates the persisted distinct ID and anonymous ID. On Android, it can't load them, so call `identify` when the app loads. Anonymous Android users appear as new users.
 
@@ -380,23 +375,76 @@ export function MyApp() {
 
 > **capture**(`event`, `properties?`, `options?`): `void`
 
+Captures an event.
+
 #### Parameters
 
-| Parameter | Type |
-| ------ | ------ |
-| `event` | `string` |
-| `properties?` | `PostHogEventProperties` |
-| `options?` | `PostHogCaptureOptions` |
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `event` | `string` | The name of the event |
+| `properties?` | `PostHogEventProperties` | Optional properties to include with the event |
+| `options?` | `PostHogCaptureOptions` | Optional capture options |
 
 #### Returns
 
 `void`
 
+#### Examples
+
+```js
+posthog.capture('signed_up', { plan: 'pro' })
+```
+
+```js
+// Tell PostHog not to create or update a person profile for this event
+posthog.capture('signed_up', { plan: 'pro' }, { options: { process_person_profile: false } })
+```
+
+### `CaptureError`
+
+Surfaced on the client error channel whenever a capture batch did not
+fully deliver: some events were `drop`ped, some `retry` events outlived the
+attempt budget, or the batch hit a terminal transport/HTTP/parse failure.
+
+A 2xx with drops is still a partial failure and is reported here — a
+successful HTTP status does not mean every event was accepted.
+
+#### Extends
+
+- `Error`
+
+#### Constructors
+
+##### Constructor
+
+> **new CaptureError**(`options`): `CaptureError`
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `options` | `CaptureErrorParams` |
+
+###### Returns
+
+`CaptureError`
+
+#### Properties
+
+| Property | Modifier | Type | Overrides |
+| ------ | ------ | ------ | ------ |
+| <a id="cause"></a> `cause?` | `public` | `unknown` | `Error.cause` |
+| <a id="drops"></a> `drops` | `readonly` | `CaptureDroppedEvent`[] | - |
+| <a id="endpoint"></a> `endpoint` | `readonly` | `CaptureEndpoint` | - |
+| <a id="name"></a> `name` | `public` | `string` | `Error.name` |
+| <a id="requestid"></a> `requestId` | `readonly` | `string` | - |
+| <a id="retryexhausted"></a> `retryExhausted` | `readonly` | `string`[] | - |
+
 ## Identify
 
 ### `PostHog.identify`
 
-> **identify**(`distinctId?`, `properties?`, `options?`): `void`
+> **identify**(`distinctId`, `properties?`, `options?`): `void`
 
 Associates events with a specific user. Learn more about [identifying users](https://posthog.com/docs/product-analytics/identify)
 
@@ -404,7 +452,7 @@ Associates events with a specific user. Learn more about [identifying users](htt
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `distinctId?` | `string` | A unique identifier for your user. Typically either their email or database ID. |
+| `distinctId` | `string` | A unique identifier for your user. Typically either their email or database ID. |
 | `properties?` | `PostHogEventProperties` | Optional dictionary with key:value pairs to set the person properties |
 | `options?` | `PostHogCaptureOptions` | Optional capture options |
 
@@ -534,7 +582,7 @@ flush
 
 ### `PostHog.alias`
 
-> **alias**(`alias`): `void`
+> **alias**(`alias`, `options?`): `void`
 
 Assigns an alias to the current user.
 
@@ -546,6 +594,7 @@ For example, if a distinct ID used on the frontend is not available in your back
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
 | `alias` | `string` | The alias to assign to the current user |
+| `options?` | `PostHogCaptureOptions` | Optional capture options for the `$create_alias` event |
 
 #### Returns
 
@@ -560,11 +609,58 @@ posthog.alias('distinct_id')
 
 ## Capture AI
 
+### `PostHog.captureAi`
+
+> **captureAi**(`event`, `properties?`, `options?`): `string` \| `undefined`
+
+Captures an AI observability event, such as `$ai_generation`, `$ai_span`, `$ai_trace` or
+`$ai_embedding`, and sends it to PostHog's AI endpoint (`/i/v1/ai/events`), which accepts much
+larger events than PostHog.capture.
+
+Takes the same arguments as `capture()` and goes through the same `before_send`. The event is
+queued separately from other events. The SDK doesn't redact or truncate prompts, outputs or media,
+but an event over `captureAiMaxEventBytes` (8 MiB plus 64 KiB by default) is sent without
+`$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and
+`$ai_tools`, and one still over it is dropped. PostHog drops an event sent here whose name
+doesn't start with `$ai_`. `capture()` never sends events here, even ones named `$ai_*`.
+
+AI events use `flushAt`, `maxBatchSize` and `flushInterval` like other events, and
+`captureAiCompression`, `captureAiMaxQueueSize` and `captureAiRequestTimeoutMs` instead of the analytics
+settings. Requests carry up to about 5 MiB of events, and the SDK sends as soon as that much is
+queued. Up to 50 MiB of AI events are kept; beyond that, the oldest are dropped.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `event` | `string` | The AI event name, such as `$ai_generation` |
+| `properties?` | `PostHogEventProperties` | Properties attached only to this event |
+| `options?` | `PostHogCaptureOptions` | Same options as `capture()` |
+
+#### Returns
+
+`string` \| `undefined`
+
+The event's UUID, or `undefined` if it wasn't queued: the SDK is disabled, opted out or
+shut down, the name is empty, `before_send` dropped it, or it's over `captureAiMaxEventBytes` even without its AI content. Before the SDK
+finishes initializing it returns the UUID, and those checks run once initialization completes.
+
+#### Example
+
+```js
+posthog.captureAi('$ai_generation', {
+  $ai_trace_id: traceId,
+  $ai_model: 'gpt-4o',
+  $ai_provider: 'openai',
+})
+```
+
 ### `PostHog.captureTraceFeedback`
 
 > **captureTraceFeedback**(`traceId`, `userFeedback`): `void`
 
-Capture written user feedback for a LLM trace. Numeric values are converted to strings.
+Capture written user feedback for a LLM trace, as an `$ai_feedback` event sent with
+PostHog.captureAi. Numeric values are converted to strings.
 
 #### Parameters
 
@@ -581,7 +677,8 @@ Capture written user feedback for a LLM trace. Numeric values are converted to s
 
 > **captureTraceMetric**(`traceId`, `metricName`, `metricValue`): `void`
 
-Capture a metric for a LLM trace. Numeric values are converted to strings.
+Capture a metric for a LLM trace, as an `$ai_metric` event sent with PostHog.captureAi.
+Numeric values are converted to strings.
 
 #### Parameters
 
@@ -599,7 +696,7 @@ Capture a metric for a LLM trace. Numeric values are converted to strings.
 
 ### `PostHog.captureException`
 
-> **captureException**(`error`, `additionalProperties?`, `hint?`): `void`
+> **captureException**(`error`, `additionalProperties?`, `hint?`, `options?`): `void`
 
 Capture a caught exception manually
 
@@ -618,7 +715,8 @@ Override these fields with `additionalProperties`, or remove them using `before_
 | ------ | ------ | ------ |
 | `error` | `unknown` | The error to capture |
 | `additionalProperties?` | `PostHogEventProperties` | Any additional properties to add to the error event |
-| `hint?` | `EventHint` | - |
+| `hint?` | `EventHint` | Optional details about how the error was caught |
+| `options?` | `PostHogCaptureOptions` | Optional capture options for the `$exception` event |
 
 #### Returns
 
@@ -765,9 +863,9 @@ Enables or disables debug mode for detailed logging.
 
 #### Parameters
 
-| Parameter | Type |
-| ------ | ------ |
-| `enabled?` | `boolean` |
+| Parameter | Type | Default value |
+| ------ | ------ | ------ |
+| `enabled?` | `boolean` | `true` |
 
 #### Returns
 
@@ -839,7 +937,10 @@ flushLogs, and shutdown drains both before terminating.
 
 `Promise`\<`void`\>
 
-Promise that resolves when the flush is complete
+Promise that resolves when the flush is complete. Events PostHog didn't accept for now,
+such as after a network error or a `503`, stay queued and are sent again after a wait; a flush
+during that wait resolves without sending. Events PostHog dropped, such as after a `400` or `401`,
+are reported on `posthog.on('error')`. The promise resolves in all these cases.
 
 #### Example
 
@@ -950,25 +1051,24 @@ const distinctId = posthog.getDistinctId()
 Gets the value of a feature flag for the current user.
 
 Returns `true` or `false` for an evaluated boolean flag and a string for a multivariate flag.
-Returns `undefined` before flags load or when loading fails. For backwards compatibility, a
-missing key can resolve to `false` after a non-empty response is stored; use
-`getFeatureFlagResult()` to distinguish an unavailable key from a conclusive off result.
+Returns `undefined` when no evaluation is available, such as before flags load, after a failed
+first load, or for a key that isn't in the loaded flags.
 
-Globally inactive flags are omitted from remote responses, so they follow this missing-key
-behavior rather than carrying an explicit off evaluation.
+Globally inactive flags are omitted from remote responses, so they read as `undefined` rather
+than `false`.
 
 #### Parameters
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
 | `key` | `string` | The feature flag key |
-| `options?` | `FeatureFlagResultOptions` | Optional per-call settings |
+| `options?` | `PostHogFeatureFlagOptions` | Optional per-call settings |
 
 #### Returns
 
 `string` \| `boolean` \| `undefined`
 
-The current feature flag value, or undefined if flags are unavailable
+The current feature flag value, or undefined if no evaluation is available
 
 #### Example
 
@@ -977,74 +1077,44 @@ The current feature flag value, or undefined if flags are unavailable
 const value = posthog.getFeatureFlag('key-for-your-boolean-flag')
 ```
 
-### `useFeatureFlag`
+### `useFeatureFlagVariantKey`
 
-> **useFeatureFlag**(`flag`, `client?`): `FeatureFlagValue` \| `undefined`
+> **useFeatureFlagVariantKey**(`flag`, `client?`): `string` \| `boolean` \| `undefined`
 
-#### Parameters
-
-| Parameter | Type |
-| ------ | ------ |
-| `flag` | `string` |
-| `client?` | `PostHog` |
-
-#### Returns
-
-`FeatureFlagValue` \| `undefined`
-
-## Get feature flag payload
-
-### `PostHog.getFeatureFlagPayload`
-
-> **getFeatureFlagPayload**(`key`): `JsonType` \| `undefined`
-
-Gets the payload of a feature flag for the current user.
-
-Returns JsonType or undefined if not loaded yet or if there was a problem loading.
+A feature flag's value for the current user, updated when flags load: the variant key for a
+multivariate flag, or `true`/`false` for a boolean flag. `undefined` while flags are loading or when
+the flag doesn't exist.
 
 #### Parameters
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `key` | `string` | The feature flag key |
+| `flag` | `string` | Key of the feature flag |
+| `client?` | `PostHog` | A PostHog client to use instead of the one from `PostHogProvider` |
+
+#### Returns
+
+`string` \| `boolean` \| `undefined`
+
+## Get feature flag payload
+
+### `useFeatureFlagPayload`
+
+> **useFeatureFlagPayload**(`flag`, `client?`): `JsonType` \| `undefined`
+
+A feature flag's payload for the current user, updated when flags load. Reading it doesn't send a
+`$feature_flag_called` event.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `flag` | `string` | Key of the feature flag |
+| `client?` | `PostHog` | A PostHog client to use instead of the one from `PostHogProvider` |
 
 #### Returns
 
 `JsonType` \| `undefined`
-
-The feature flag payload or undefined if not loaded
-
-#### Deprecated
-
-Use `getFeatureFlagResult()` instead, which returns the flag value and payload from a single evaluation.
-
-#### Example
-
-```js
-// get feature flag payload
-const payload = posthog.getFeatureFlagResult('key-for-your-multivariate-flag')?.payload
-```
-
-### `useFeatureFlagWithPayload`
-
-> **useFeatureFlagWithPayload**(`flag`, `client?`): `FeatureFlagWithPayload`
-
-Returns a flag's value and payload, and updates when flags reload.
-
-#### Parameters
-
-| Parameter | Type |
-| ------ | ------ |
-| `flag` | `string` |
-| `client?` | `PostHog` |
-
-#### Returns
-
-`FeatureFlagWithPayload`
-
-#### Deprecated
-
-Use `useFeatureFlagResult()` instead, which returns the flag value and payload from a single evaluation.
 
 ## Get feature flag result
 
@@ -1052,19 +1122,29 @@ Use `useFeatureFlagResult()` instead, which returns the flag value and payload f
 
 > **getFeatureFlagResult**(`key`, `options?`): `FeatureFlagResult` \| `undefined`
 
-Returns the current evaluation result for a feature flag. `enabled: false` is a conclusive
-off result; `undefined` means no evaluation is available for the key.
+Gets the evaluation result for a feature flag: whether it's enabled, its variant, and its payload.
+
+`enabled: false` is a conclusive off result; `undefined` means no evaluation is available for the key.
 
 #### Parameters
 
-| Parameter | Type |
-| ------ | ------ |
-| `key` | `string` |
-| `options?` | `FeatureFlagResultOptions` |
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `key` | `string` | The feature flag key |
+| `options?` | `PostHogFeatureFlagOptions` | Optional per-call settings |
 
 #### Returns
 
 `FeatureFlagResult` \| `undefined`
+
+The flag's evaluation result, or undefined if none is available
+
+#### Example
+
+```js
+const result = posthog.getFeatureFlagResult('key-for-your-multivariate-flag')
+const payload = result?.payload
+```
 
 ### `useFeatureFlagResult`
 
@@ -1085,63 +1165,33 @@ off result; `undefined` means no evaluation is available for the key.
 
 ### `PostHog.getAllFeatureFlags`
 
-> **getAllFeatureFlags**(): `FeatureFlagResult`[]
+> **getAllFeatureFlags**(): `FeatureFlagResult`[] \| `undefined`
 
 Returns all currently cached feature flags as `FeatureFlagResult`s. This is a synchronous read of
 the flags from the last load (no network request) and does not send a `$feature_flag_called` event.
 
-#### Returns
-
-`FeatureFlagResult`[]
-
-### `PostHog.getFeatureFlags`
-
-> **getFeatureFlags**(): \{\[`key`: `string`\]: `FeatureFlagValue`; \} \| `undefined`
-
-Returns the value of every loaded flag, keyed by flag key.
+Returns `undefined` while no flags are cached, such as before the first successful load or when no
+flags were bootstrapped, and a list, empty when no flags apply, once they are.
 
 #### Returns
 
-\{\[`key`: `string`\]: `FeatureFlagValue`; \} \| `undefined`
+`FeatureFlagResult`[] \| `undefined`
 
-#### Deprecated
+### `useActiveFeatureFlags`
 
-Use `getAllFeatureFlags()` instead, which returns each flag's value and payload together.
+> **useActiveFeatureFlags**(`client?`): `string`[]
 
-### `useFeatureFlags`
-
-> **useFeatureFlags**(`client?`): \{\[`key`: `string`\]: `FeatureFlagValue`; \} \| `undefined`
+The keys of the feature flags enabled for the current user, updated when flags load.
 
 #### Parameters
 
-| Parameter | Type |
-| ------ | ------ |
-| `client?` | `PostHog` |
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `client?` | `PostHog` | A PostHog client to use instead of the one from `PostHogProvider` |
 
 #### Returns
 
-\{\[`key`: `string`\]: `FeatureFlagValue`; \} \| `undefined`
-
-## Get feature flags and payloads
-
-### `PostHog.getFeatureFlagsAndPayloads`
-
-> **getFeatureFlagsAndPayloads**(): `object`
-
-Returns the values and payloads of every loaded flag, as two maps keyed by flag key.
-
-#### Returns
-
-`object`
-
-| Name | Type |
-| ------ | ------ |
-| `flags` | \{\[`key`: `string`\]: `FeatureFlagValue`; \} \| `undefined` |
-| `payloads` | \{\[`key`: `string`\]: `JsonType`; \} \| `undefined` |
-
-#### Deprecated
-
-Use `getAllFeatureFlags()` instead, which returns each flag's value and payload together.
+`string`[]
 
 ## Get session ID
 
@@ -1166,7 +1216,7 @@ Any actual internal use case for the session_id should be handled by the session
 
 ### `PostHog.group`
 
-> **group**(`groupType`, `groupKey`, `properties?`): `void`
+> **group**(`groupType`, `groupKey`, `properties?`, `options?`): `void`
 
 Associates the current user with a group.
 
@@ -1180,6 +1230,7 @@ This is a paid feature and is not available on the open-source or free cloud pla
 | `groupType` | `string` | The type of group (e.g. 'company', 'team') |
 | `groupKey` | `string` | The unique identifier for the group |
 | `properties?` | `PostHogEventProperties` | Optional properties to set for the group |
+| `options?` | `PostHogCaptureOptions` | Optional capture options for the `$groupidentify` event |
 
 #### Returns
 
@@ -1223,14 +1274,17 @@ posthog.group('company', 'company_id_in_your_db', {
 
 > **groupIdentify**(`groupType`, `groupKey`, `groupProperties?`, `options?`): `void`
 
+Sends a `$groupidentify` event that sets properties on a group, without associating the
+current user's events with it. Use `group()` to do both.
+
 #### Parameters
 
-| Parameter | Type |
-| ------ | ------ |
-| `groupType` | `string` |
-| `groupKey` | `string` \| `number` |
-| `groupProperties?` | `PostHogEventProperties` |
-| `options?` | `PostHogCaptureOptions` |
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `groupType` | `string` | The type of group (e.g. 'company', 'team') |
+| `groupKey` | `string` \| `number` | The unique identifier for the group |
+| `groupProperties?` | `PostHogEventProperties` | Optional properties to set for the group |
+| `options?` | `PostHogCaptureOptions` | Optional capture options for the `$groupidentify` event |
 
 #### Returns
 
@@ -1240,32 +1294,29 @@ posthog.group('company', 'company_id_in_your_db', {
 
 ### `PostHog.isFeatureEnabled`
 
-> **isFeatureEnabled**(`key`, `options`): `boolean`
+> **isFeatureEnabled**(`key`, `options?`): `boolean`
 
 Checks if a feature flag is enabled for the current user.
 
-A `false` return value means the SDK resolved the current value as off. If no evaluation is
-available, this method returns `defaultValue` when provided. Without a default, it returns
-`undefined` before flags load; for backwards compatibility, a missing key can resolve to
-`false` after a non-empty response is stored.
+Returns `true` when the flag evaluates on and `false` when it evaluates off. When no evaluation is
+available, such as before flags load, after a failed first load, or for a key that isn't in the loaded
+flags, it returns `defaultValue`, or `false` when you don't pass one. Use `getFeatureFlagResult()` to
+tell an unavailable key from a conclusive off result.
 
-Globally inactive flags are omitted from remote responses, so they follow this missing-key
-behavior rather than carrying an explicit off evaluation.
-
-##### Parameters
+#### Parameters
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
 | `key` | `string` | The feature flag key |
-| `options` | `FeatureFlagResultOptions` & `object` & `object` | Optional per-call settings |
+| `options?` | `PostHogIsFeatureEnabledOptions` | Optional per-call settings |
 
-##### Returns
+#### Returns
 
 `boolean`
 
-True if the flag evaluates on, false if it evaluates off, or the missing-value fallback described above
+True if the flag evaluates on, false if it evaluates off, or `defaultValue` (`false` unless given) if no evaluation is available
 
-##### Examples
+#### Examples
 
 ```js
 // check if feature flag is enabled
@@ -1273,48 +1324,70 @@ const isEnabled = posthog.isFeatureEnabled('key-for-your-boolean-flag')
 ```
 
 ```js
-// fall back to false while flags are not loaded
-const isEnabled = posthog.isFeatureEnabled('key-for-your-boolean-flag', { defaultValue: false })
+// fall back to true while flags are not loaded
+const isEnabled = posthog.isFeatureEnabled('key-for-your-boolean-flag', { defaultValue: true })
 ```
 
-#### Call Signature
+### `useFeatureFlagEnabled`
 
-> **isFeatureEnabled**(`key`, `options?`): `boolean` \| `undefined`
+> **useFeatureFlagEnabled**(`flag`): `boolean` \| `undefined`
 
-Checks if a feature flag is enabled for the current user.
+Whether a feature flag is enabled for the current user, updated when flags load.
 
-A `false` return value means the SDK resolved the current value as off. If no evaluation is
-available, this method returns `defaultValue` when provided. Without a default, it returns
-`undefined` before flags load; for backwards compatibility, a missing key can resolve to
-`false` after a non-empty response is stored.
-
-Globally inactive flags are omitted from remote responses, so they follow this missing-key
-behavior rather than carrying an explicit off evaluation.
+Returns `false` when the flag evaluates off, and `undefined` while flags are loading or when the flag
+doesn't exist, so a conclusive "off" can be told apart from "no value yet".
 
 ##### Parameters
 
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
-| `key` | `string` | The feature flag key |
-| `options?` | `IsFeatureEnabledOptions` | Optional per-call settings |
+| `flag` | `string` | Key of the feature flag |
 
 ##### Returns
 
 `boolean` \| `undefined`
 
-True if the flag evaluates on, false if it evaluates off, or the missing-value fallback described above
+#### Call Signature
 
-##### Examples
+> **useFeatureFlagEnabled**(`flag`, `defaultValue`, `client?`): `boolean`
 
-```js
-// check if feature flag is enabled
-const isEnabled = posthog.isFeatureEnabled('key-for-your-boolean-flag')
-```
+Whether a feature flag is enabled for the current user, updated when flags load.
 
-```js
-// fall back to false while flags are not loaded
-const isEnabled = posthog.isFeatureEnabled('key-for-your-boolean-flag', { defaultValue: false })
-```
+Returns `false` when the flag evaluates off, and `undefined` while flags are loading or when the flag
+doesn't exist, so a conclusive "off" can be told apart from "no value yet".
+
+##### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `flag` | `string` | Key of the feature flag |
+| `defaultValue` | `boolean` | Returned instead of `undefined` while the value is unknown |
+| `client?` | `PostHog` | A PostHog client to use instead of the one from `PostHogProvider` |
+
+##### Returns
+
+`boolean`
+
+#### Call Signature
+
+> **useFeatureFlagEnabled**(`flag`, `defaultValue?`, `client?`): `boolean` \| `undefined`
+
+Whether a feature flag is enabled for the current user, updated when flags load.
+
+Returns `false` when the flag evaluates off, and `undefined` while flags are loading or when the flag
+doesn't exist, so a conclusive "off" can be told apart from "no value yet".
+
+##### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `flag` | `string` | Key of the feature flag |
+| `defaultValue?` | `boolean` | Returned instead of `undefined` while the value is unknown |
+| `client?` | `PostHog` | A PostHog client to use instead of the one from `PostHogProvider` |
+
+##### Returns
+
+`boolean` \| `undefined`
 
 ## Is opt out
 
@@ -1360,17 +1433,38 @@ const isActive = await posthog.isSessionReplayActive()
 
 ### `PostHog.onFeatureFlags`
 
-> **onFeatureFlags**(`cb`): () => `void`
+> **onFeatureFlags**(`callback`): () => `void`
+
+Calls `callback` whenever feature flags load, including when a load fails.
+
+The callback receives the enabled flags, their values, and whether the latest load failed. After a
+failed load the values are the last known ones, which can be empty. If flags have already loaded
+when you register, it's also called with the current values shortly afterwards.
 
 #### Parameters
 
-| Parameter | Type |
-| ------ | ------ |
-| `cb` | (`flags`) => `void` |
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `callback` | (`loaded`) => `void` | Called with the enabled flags, their values, and whether the latest load failed |
 
 #### Returns
 
+A function that stops further calls
+
 () => `void`
+
+#### Example
+
+```js
+const unsubscribe = posthog.onFeatureFlags(({ flags, variants, errorsLoading }) => {
+  if (errorsLoading) {
+    // flags and variants hold the last known values
+  }
+  if (variants['new-checkout'] === 'test') {
+    // show the test variant
+  }
+})
+```
 
 ## Opt in
 
@@ -1424,7 +1518,8 @@ posthog.optOut()
 Registers super properties that are sent with every event.
 
 Super properties are properties associated with events that are set once and then sent with every capture call.
-They persist across sessions and are stored locally.
+They persist across sessions and are stored locally. A registered `$process_person_profile` is left off
+`$identify`, `$create_alias`, `$merge_dangerously`, `$groupidentify`, `$set` and `$set_once` events.
 
 #### Parameters
 
@@ -1526,7 +1621,7 @@ posthog.reloadFeatureFlags()
 
 ### `PostHog.reloadFeatureFlagsAsync`
 
-> **reloadFeatureFlagsAsync**(): `Promise`\<`Record`\<`string`, `string` \| `boolean`\> \| `undefined`\>
+> **reloadFeatureFlagsAsync**(): `Promise`\<`PostHogFeatureFlagsLoaded`\>
 
 Reloads feature flags from the server asynchronously.
 
@@ -1535,15 +1630,15 @@ If you want to manually trigger a refresh and get the result, you can call this 
 
 #### Returns
 
-`Promise`\<`Record`\<`string`, `string` \| `boolean`\> \| `undefined`\>
+`Promise`\<`PostHogFeatureFlagsLoaded`\>
 
-Promise that resolves with the refreshed flags
+Promise that resolves with the enabled flags, their values, and whether the reload failed, as
+`onFeatureFlags` callbacks receive them. After a failed reload the values are the last known ones.
 
 #### Example
 
 ```js
-// reload feature flags and get result
-posthog.reloadFeatureFlagsAsync().then((refreshedFlags) => console.log(refreshedFlags))
+const { flags, variants, errorsLoading } = await posthog.reloadFeatureFlagsAsync()
 ```
 
 #### Remarks
@@ -1574,6 +1669,9 @@ Note: The event queue (`PostHogPersistedProperty.Queue`) and logs queue
 (`PostHogPersistedProperty.LogsQueue`) are always preserved regardless of
 what is passed in `propertiesToKeep`, to ensure in-flight data is not lost.
 
+A start that trigger groups hold, one still waiting for the first remote config, and a recording
+the app started that the groups paused are kept and re-gated for the new session.
+
 The project-level remote config (`PostHogPersistedProperty.RemoteConfig`,
 `PostHogPersistedProperty.SessionReplay`, `PostHogPersistedProperty.Surveys`) is also
 always preserved — it is not user data — so session replay and surveys keep working
@@ -1598,9 +1696,8 @@ posthog.reset()
 ```
 
 ```js
-// reset but keep feature flag overrides and app lifecycle properties
+// reset but keep app lifecycle properties
 posthog.reset([
-  PostHogPersistedProperty.OverrideFeatureFlags,
   PostHogPersistedProperty.InstalledAppBuild,
   PostHogPersistedProperty.InstalledAppVersion,
 ])
@@ -1614,21 +1711,45 @@ posthog.reset([
 
 Resets group properties for feature flag evaluation.
 
-#### Parameters
+##### Parameters
 
-| Parameter | Type | Default value | Description |
-| ------ | ------ | ------ | ------ |
-| `reloadFeatureFlags?` | `boolean` | `true` | Whether to reload feature flags after setting the properties. Defaults to true. |
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `reloadFeatureFlags?` | `boolean` | Whether to reload feature flags after setting the properties. Defaults to true. |
 
-#### Returns
+##### Returns
 
 `void`
 
-#### Example
+##### Example
 
 ```js
 // reset group properties for flags
 posthog.resetGroupPropertiesForFlags()
+```
+
+#### Call Signature
+
+> **resetGroupPropertiesForFlags**(`groupType`, `reloadFeatureFlags?`): `void`
+
+Resets the group properties of one group type for feature flag evaluation, keeping other group types.
+
+##### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `groupType` | `string` | The group type whose properties to reset |
+| `reloadFeatureFlags?` | `boolean` | Whether to reload feature flags after resetting the properties. Defaults to true. |
+
+##### Returns
+
+`void`
+
+##### Example
+
+```js
+// reset the company group's properties for flags
+posthog.resetGroupPropertiesForFlags('company')
 ```
 
 ## Reset person properties for flags
@@ -1700,14 +1821,13 @@ posthog.screen('dashboard', {
 
 ### `useNavigationTracker`
 
-> `const` **useNavigationTracker**: (`options?`, `navigationRef?`, `client?`) => `void`
+> `const` **useNavigationTracker**: (`options?`, `client?`) => `void`
 
 #### Parameters
 
 | Parameter | Type |
 | ------ | ------ |
 | `options?` | `PostHogAutocaptureNavigationTrackerOptions` |
-| `navigationRef?` | `PostHogNavigationRef` |
 | `client?` | `PostHog` |
 
 #### Returns
@@ -1747,7 +1867,7 @@ posthog.setGroupPropertiesForFlags({'company': {'property1': 'value', property2:
 
 ### `PostHog.setPersonProperties`
 
-> **setPersonProperties**(`userPropertiesToSet?`, `userPropertiesToSetOnce?`, `reloadFeatureFlags?`): `void`
+> **setPersonProperties**(`userPropertiesToSet?`, `userPropertiesToSetOnce?`, `reloadFeatureFlags?`, `options?`): `void`
 
 Sets properties on the person profile associated with the current `distinct_id`.
 Learn more about [identifying users](https://posthog.com/docs/product-analytics/identify)
@@ -1759,6 +1879,7 @@ Learn more about [identifying users](https://posthog.com/docs/product-analytics/
 | `userPropertiesToSet?` | \{\[`key`: `string`\]: `JsonType`; \} | `undefined` | Optional: An object of properties to store about the user. These properties will overwrite any existing values for the same keys. |
 | `userPropertiesToSetOnce?` | \{\[`key`: `string`\]: `JsonType`; \} | `undefined` | Optional: An object of properties to store about the user. If a property is previously set, this does not override that value. |
 | `reloadFeatureFlags?` | `boolean` | `true` | Whether to reload feature flags after setting the properties. Defaults to true. |
+| `options?` | `PostHogCaptureOptions` | `undefined` | Optional capture options for the `$set` event |
 
 #### Returns
 
@@ -1794,7 +1915,7 @@ posthog.setPersonProperties({ plan: 'premium' }, undefined, false)
 
 ### `PostHog.unsetPersonProperties`
 
-> **unsetPersonProperties**(`propertyNames`, `reloadFeatureFlags?`): `void`
+> **unsetPersonProperties**(`propertyNames`, `reloadFeatureFlags?`, `options?`): `void`
 
 Removes properties from the person profile associated with the current `distinct_id`.
 Learn more about [identifying users](https://posthog.com/docs/product-analytics/identify)
@@ -1805,6 +1926,7 @@ Learn more about [identifying users](https://posthog.com/docs/product-analytics/
 | ------ | ------ | ------ | ------ |
 | `propertyNames` | `string` \| `string`[] | `undefined` | The name (or names) of the person properties to remove. |
 | `reloadFeatureFlags?` | `boolean` | `true` | Whether to reload feature flags after removing the properties. Defaults to true. |
+| `options?` | `PostHogCaptureOptions` | `undefined` | Optional capture options for the `$set` event |
 
 #### Returns
 
@@ -1886,12 +2008,16 @@ This method will have no effect if PostHog is not enabled, or if session replay 
 A refused manual start is retried with successive delays of 1, 2, 4, 8, and 16 seconds,
 and on subsequent feature flags loads while pending. This promise resolves after the
 initial attempt, without waiting for retries or guaranteeing recording is active.
-A newer start supersedes an unfinished request. Stop, reset, opt-out, and shutdown
-cancel pending starts. Use `isSessionReplayActive()` to check the current recording state.
+A newer start supersedes an unfinished request. Stop, opt-out, and shutdown cancel pending
+starts, including one trigger groups hold. `reset()` cancels any other pending start, but keeps
+one trigger groups hold, one still waiting for the first remote config, and a recording the app
+started that the groups paused: each is re-gated for the new session. A start is only waiting
+for the config once this call has run, so await it before a `reset()` in the same tick.
+Use `isSessionReplayActive()` to check the current recording state.
 
 Note: This is only available on iOS and Android. On web/macOS, this is a no-op.
 
-Requires `posthog-react-native-session-replay` version 1.3.0 or higher.
+Requires `@posthog/react-native-plugin`.
 
 #### Parameters
 
@@ -1925,7 +2051,9 @@ Stops the current session recording if one is in progress.
 
 Note: This is only available on iOS and Android. On web/macOS, this is a no-op.
 
-Requires `posthog-react-native-session-replay` version 1.3.0 or higher.
+Requires `@posthog/react-native-plugin`.
+
+It also cancels a start that trigger groups hold.
 
 #### Returns
 
@@ -2116,6 +2244,60 @@ Surveys that rely on these conditions don't appear.
 
 ## SDK utils
 
+### `PostHog.captureFeatureInteraction`
+
+> **captureFeatureInteraction**(`flag`, `flagVariant?`): `void`
+
+Captures a `$feature_interaction` event when the user interacts with the feature behind a feature flag.
+
+The event carries `feature_flag` and, for multivariate flags, `feature_flag_variant`, and sets the
+person property `$feature_interaction/<flag>` to the variant. Without `flagVariant`, the SDK reads the
+flag's current value without capturing `$feature_flag_called`, and skips the event when the flag has no value.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `flag` | `string` | The feature flag key |
+| `flagVariant?` | `string` | The variant the user interacted with. Defaults to the flag's current value. |
+
+#### Returns
+
+`void`
+
+#### Example
+
+```js
+<Button onPress={() => posthog.captureFeatureInteraction('new-checkout')} title="Checkout" />
+```
+
+### `PostHog.captureFeatureView`
+
+> **captureFeatureView**(`flag`, `flagVariant?`): `void`
+
+Captures a `$feature_view` event when the user sees the feature behind a feature flag.
+
+The event carries `feature_flag` and, for multivariate flags, `feature_flag_variant`, and sets the
+person property `$feature_view/<flag>` to the variant. Without `flagVariant`, the SDK reads the flag's
+current value without capturing `$feature_flag_called`, and skips the event when the flag has no value.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `flag` | `string` | The feature flag key |
+| `flagVariant?` | `string` | The variant the user saw. Defaults to the flag's current value. |
+
+#### Returns
+
+`void`
+
+#### Example
+
+```js
+posthog.captureFeatureView('new-checkout')
+```
+
 ### `PostHog.capturePushNotificationOpened`
 
 > **capturePushNotificationOpened**(`options`): `Promise`\<`void`\>
@@ -2123,9 +2305,8 @@ Surveys that rely on these conditions don't appear.
 Captures `$push_notification_opened` when a user opens a push notification.
 Requires `@posthog/react-native-plugin`.
 
-Only for taps PostHogOptions.capturePushNotificationOpened cannot see itself —
-local notifications, plus Android taps while the app is running if
-`@posthog/react-native-plugin` is older than 2.6.0. A notification PostHog sent is still
+Only for taps PostHogOptions.capturePushNotificationOpened cannot see itself,
+such as local notifications. A notification PostHog sent is still
 counted once when both paths report it (same `posthog.invocation_id` and action within
 five minutes); one from another provider is counted twice.
 
@@ -2163,14 +2344,6 @@ app install, manual cache clearing, or OS-initiated storage cleanup.
 `string`
 
 The device ID, or an empty string if not yet initialized
-
-### `PostHog.getFeatureFlagDetails`
-
-> **getFeatureFlagDetails**(): `PostHogFeatureFlagDetails` \| `undefined`
-
-#### Returns
-
-`PostHogFeatureFlagDetails` \| `undefined`
 
 ### `PostHog.getSurveyDisplayLanguageOverride`
 
@@ -2276,7 +2449,7 @@ Not supported on web or macOS.
 
 Replaces (or merges into) the stored feature flags and payloads with locally supplied
 values, exactly as if they had been returned by the flags endpoint: the values are
-persisted, `getFeatureFlag()`/`getFeatureFlagPayload()` read them back, and
+persisted, `getFeatureFlag()`/`getFeatureFlagResult()` read them back, and
 `onFeatureFlags` listeners fire. Makes no network request.
 
 Intended for apps that evaluate flags outside the SDK (e.g. server-side local
@@ -2346,9 +2519,9 @@ Sync with plugin-server/src/types.ts
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-androidndkcrashes"></a> `androidNdkCrashes?` | `boolean` | Enables autocapture of native C/C++ (NDK) crashes on Android, through the optional native plugin. Requires Android 12 (API 31) or later and exception autocapture enabled in the project's error tracking settings. An NDK crash kills the process immediately, so it is captured on the next app launch from the records the OS kept, which means properties such as `$app_version` and the identity describe that launch rather than the crash. The first launch after enabling this also captures the native crashes the OS still holds from before. For readable stack traces, upload the app's `.so` debug symbols. With Expo, set `uploadNativeSymbols` on the `posthog-react-native/expo` config plugin: https://posthog.com/docs/error-tracking/upload-source-maps/react-native#native-crash-symbolication Ignored on other platforms. Disabled by default. Requires `@posthog/react-native-plugin` 2.12.0 or newer and `posthog-react-native` 4.78.0 or newer. |
+| <a id="property-androidndkcrashes"></a> `androidNdkCrashes?` | `boolean` | Enables autocapture of native C/C++ (NDK) crashes on Android, through the optional native plugin. Requires Android 12 (API 31) or later and exception autocapture enabled in the project's error tracking settings. An NDK crash kills the process immediately, so it is captured on the next app launch from the records the OS kept, which means properties such as `$app_version` and the identity describe that launch rather than the crash. The first launch after enabling this also captures the native crashes the OS still holds from before. For readable stack traces, upload the app's `.so` debug symbols. With Expo, set `uploadNativeSymbols` on the `posthog-react-native/expo` config plugin: https://posthog.com/docs/error-tracking/upload-source-maps/react-native#native-crash-symbolication Ignored on other platforms. Disabled by default. Requires `@posthog/react-native-plugin`. |
 | <a id="property-console"></a> `console?` | `boolean` \| `LogLevel`[] | - |
-| <a id="property-nativecrashes"></a> `nativeCrashes?` | `boolean` | Enables native iOS/Android/macOS crash autocapture through the optional native plugin. On Android this covers Java/Kotlin crashes; native C/C++ (NDK) crashes are enabled with `androidNdkCrashes`. On Apple platforms it covers signal crashes too. Disabled by default. Requires `@posthog/react-native-plugin` installed (2.2.0 or newer for macOS). |
+| <a id="property-nativecrashes"></a> `nativeCrashes?` | `boolean` | Enables native iOS/Android/macOS crash autocapture through the optional native plugin. On Android this covers Java/Kotlin crashes; native C/C++ (NDK) crashes are enabled with `androidNdkCrashes`. On Apple platforms it covers signal crashes too. Disabled by default. Requires `@posthog/react-native-plugin`. |
 | <a id="property-uncaughtexceptions"></a> `uncaughtExceptions?` | `boolean` | - |
 | <a id="property-unhandledrejections"></a> `unhandledRejections?` | `boolean` | - |
 
@@ -2410,6 +2583,31 @@ function that throws also drops the record (the error is logged).
 logs: { beforeSend: (record) => ({ ...record, body: record.body.replace(/token=\S+/g, 'token=[REDACTED]') }) }
 ```
 
+### `CaptureDroppedEvent`
+
+A single event the server explicitly rejected (`drop`).
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="property-details"></a> `details?` | `string` |
+| <a id="property-uuid"></a> `uuid` | `string` |
+
+### `CaptureEndpoint`
+
+> **CaptureEndpoint** = *typeof* `ANALYTICS_CAPTURE_ENDPOINT` \| *typeof* `AI_CAPTURE_ENDPOINT`
+
+### `CaptureErrorParams`
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-cause"></a> `cause?` | `unknown` | The underlying transport/HTTP/parse failure, when the whole batch failed. |
+| <a id="property-drops"></a> `drops` | `CaptureDroppedEvent`[] | Events the server rejected outright (billing/validation). |
+| <a id="property-endpoint"></a> `endpoint` | `CaptureEndpoint` | The capture lane the batch was sent to. |
+| <a id="property-requestid"></a> `requestId` | `string` | - |
+| <a id="property-retryexhausted"></a> `retryExhausted` | `string`[] | UUIDs of events still pending `retry` after the attempt budget was exhausted, or lost to a batch-level failure. |
+
 ### `CaptureEvent`
 
 > **CaptureEvent** = `object`
@@ -2424,6 +2622,7 @@ This is the interface exposed to the `before_send` hook, matching the web SDK's 
 | <a id="set"></a> `$set?` | `PostHogEventProperties` | Properties to set on the person (overrides existing values) |
 | <a id="set_once"></a> `$set_once?` | `PostHogEventProperties` | Properties to set on the person only once (does not override existing values) |
 | <a id="event-1"></a> `event` | `string` | The name of the event |
+| <a id="options"></a> `options?` | `object` | Settings that tell PostHog how to process the event, sent apart from its properties. |
 | <a id="properties"></a> `properties?` | `PostHogEventProperties` | Properties associated with the event (optional to allow compatibility with Node SDK's EventMessage) |
 | <a id="timestamp"></a> `timestamp?` | `Date` | Timestamp for the event |
 | <a id="uuid"></a> `uuid?` | `string` | UUID for the event (optional to allow compatibility with Node SDK's EventMessage). Must be a valid UUID. |
@@ -2467,18 +2666,6 @@ This is the interface exposed to the `before_send` hook, matching the web SDK's 
 | <a id="property-autocapture"></a> `autocapture?` | `boolean` \| `AutocaptureOptions` |
 | <a id="property-exceptionsteps"></a> `exceptionSteps?` | `ExceptionStepsOptions` |
 
-### `EvaluationReason`
-
-> **EvaluationReason** = `object`
-
-#### Properties
-
-| Property | Type |
-| ------ | ------ |
-| <a id="code"></a> `code` | `string` \| `undefined` |
-| <a id="condition_index"></a> `condition_index` | `number` \| `undefined` |
-| <a id="description"></a> `description` | `string` \| `undefined` |
-
 ### `EventHint`
 
 - `CoercingContext`
@@ -2491,6 +2678,28 @@ This is the interface exposed to the `before_send` hook, matching the web SDK's 
 | <a id="property-skipfirstlines-1"></a> `skipFirstLines?` | `number` |
 | <a id="property-syntheticexception-1"></a> `syntheticException?` | `Error` \| `null` |
 
+### `EventOptions`
+
+> **EventOptions** = `object`
+
+Settings that tell PostHog how to process one event, sent with the event apart from its
+properties. Keys and values are sent as given, including keys this type doesn't list.
+An option wins over its legacy `$process_person_profile`, `$cookieless_mode`, `$ignore_sent_at`
+or `$product_tour_id` property.
+
+#### Indexable
+
+> \[`key`: `string`\]: `JsonType` \| `undefined`
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="cookieless_mode"></a> `cookieless_mode?` | `boolean` | Whether PostHog processes this event in cookieless mode. |
+| <a id="disable_skew_correction"></a> `disable_skew_correction?` | `boolean` | Whether PostHog skips correcting this event's timestamp for client clock skew. |
+| <a id="process_person_profile"></a> `process_person_profile?` | `boolean` | Whether PostHog creates or updates a person profile for this event. |
+| <a id="product_tour_id"></a> `product_tour_id?` | `string` | The product tour this event belongs to. |
+
 ### `ExceptionStepsOptions`
 
 Controls the breadcrumb-style exception steps recorded via `addExceptionStep` and attached
@@ -2502,35 +2711,6 @@ to captured exceptions as `$exception_steps`.
 | ------ | ------ | ------ |
 | <a id="property-enabled"></a> `enabled?` | `boolean` | Whether exception steps are recorded and attached. **Default** `true` |
 | <a id="property-maxbytes"></a> `maxBytes?` | `number` | Total UTF-8 byte budget (~32KB) for the in-memory buffer. Oldest steps are evicted first when exceeded. **Default** `32768` |
-
-### `FeatureFlagDetail`
-
-> **FeatureFlagDetail** = `object`
-
-#### Properties
-
-| Property | Type |
-| ------ | ------ |
-| <a id="enabled-1"></a> `enabled` | `boolean` |
-| <a id="failed"></a> `failed?` | `boolean` |
-| <a id="key"></a> `key` | `string` |
-| <a id="metadata"></a> `metadata` | `FeatureFlagMetadata` \| `undefined` |
-| <a id="reason"></a> `reason` | `EvaluationReason` \| `undefined` |
-| <a id="variant"></a> `variant` | `string` \| `undefined` |
-
-### `FeatureFlagMetadata`
-
-> **FeatureFlagMetadata** = `object`
-
-#### Properties
-
-| Property | Type | Description |
-| ------ | ------ | ------ |
-| <a id="description-1"></a> `description` | `string` \| `undefined` | - |
-| <a id="has_experiment"></a> `has_experiment?` | `boolean` | Whether the flag is linked to an experiment. Absent when the server does not report it. |
-| <a id="id"></a> `id` | `number` \| `undefined` | - |
-| <a id="payload"></a> `payload` | `string` \| `undefined` | - |
-| <a id="version"></a> `version` | `number` \| `undefined` | - |
 
 ### `FeatureFlagResult`
 
@@ -2547,33 +2727,9 @@ Result of evaluating a feature flag, including both the flag value and its paylo
 | <a id="payload-1"></a> `payload?` | `readonly` | `JsonType` | - |
 | <a id="variant-1"></a> `variant?` | `readonly` | `string` | - |
 
-### `FeatureFlagResultOptions`
-
-> **FeatureFlagResultOptions** = `object`
-
-#### Properties
-
-| Property | Type | Description |
-| ------ | ------ | ------ |
-| <a id="sendevent"></a> `sendEvent?` | `boolean` | Whether to send a $feature_flag_called event. Defaults to true. |
-
 ### `FeatureFlagValue`
 
 > **FeatureFlagValue** = `string` \| `boolean`
-
-### `FeatureFlagWithPayload`
-
-> **FeatureFlagWithPayload** = \[`FeatureFlagValue` \| `undefined`, `JsonType` \| `undefined`\]
-
-### `IsFeatureEnabledOptions`
-
-> **IsFeatureEnabledOptions** = `FeatureFlagResultOptions` & `object`
-
-#### Type Declaration
-
-| Name | Type | Description |
-| ------ | ------ | ------ |
-| `defaultValue?` | `boolean` | Value to return when the flag has no value, e.g. flags have not loaded yet or no flag with that key exists. |
 
 ### `JsonType`
 
@@ -2760,39 +2916,6 @@ Log capture types
 | ------ | ------ |
 | <a id="type-2"></a> `type` | *typeof* `SurveyQuestionBranchingType.NextQuestion` |
 
-### `PartialWithRequired`
-
-> **PartialWithRequired**\<`T`, `K`\> = `{ [P in K]: T[P] }` & `{ [P in Exclude<keyof T, K>]?: T[P] }`
-
-Creates a type with all properties of T, but makes only K properties required while the rest remain optional.
-
-#### Type Parameters
-
-| Type Parameter | Description |
-| ------ | ------ |
-| <a id="type-parameter-t-8"></a> `T` | The base type containing all properties |
-| <a id="type-parameter-k"></a> `K` *extends* keyof `T` | Union type of keys from T that should be required |
-
-#### Example
-
-```ts
-interface User {
-  id: number;
-  name: string;
-  email?: string;
-  age?: number;
-}
-
-// Makes 'id' and 'name' required, but 'email' and 'age' optional
-type RequiredUser = PartialWithRequired<User, 'id' | 'name'>;
-
-const user: RequiredUser = {
-  id: 1,      // Must be provided
-  name: "John" // Must be provided
-  // email and age are optional
-};
-```
-
 ### `PostHogAutocaptureElement`
 
 > **PostHogAutocaptureElement** = `object` & `PostHogEventProperties`
@@ -2827,15 +2950,26 @@ const user: RequiredUser = {
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="capturescreens"></a> `captureScreens?` | `boolean` | Capture the screen name (or route name) and properties Only used for expo-router, @react-navigation/native and react-native-navigation For react-native-navigation, call `initReactNativeNavigation` before using this option. For @react-navigation/native v6 and below, wrap `PostHogProvider` within `NavigationContainer`. For @react-navigation/native v7 and above, because of a library change, you'll need to capture screens manually and disable this option. You can use the `onStateChange` callback from `NavigationContainer` to capture screens with [`PostHog.screen`](#posthogscreen). You can use the `usePostHog()` hook or your own `PostHog` instance to capture screens. Since `captureScreens` is disabled, you don't need to pass `navigationRef`, and the navigation mutation object is ignored. See: https://reactnavigation.org/docs/screen-tracking/ For expo-router, expo-router uses @react-navigation/native, but does not expose `NavigationContainer`, so capture screens manually and disable this option. expo-router always has access to a URL, so you can pass the URL to [`PostHog.screen`](#posthogscreen). You can use the `usePostHog()` hook or your own `PostHog` instance to capture screens. Since `captureScreens` is disabled, you don't need to pass `navigationRef`, and the navigation mutation object is ignored. See: https://docs.expo.dev/router/reference/screen-tracking/ **Default** `true` |
+| <a id="capturescreens"></a> `captureScreens?` | `boolean` | Capture the screen name (or route name) and properties Only used for expo-router, @react-navigation/native and react-native-navigation For react-native-navigation, call `initReactNativeNavigation` before using this option. For @react-navigation/native v6 and below, wrap `PostHogProvider` within `NavigationContainer`. For @react-navigation/native v7 and above, because of a library change, you'll need to capture screens manually and disable this option. You can use the `onStateChange` callback from `NavigationContainer` to capture screens with [`PostHog.screen`](#posthogscreen). You can use the `usePostHog()` hook or your own `PostHog` instance to capture screens. Since `captureScreens` is disabled, the navigation mutation object is ignored. See: https://reactnavigation.org/docs/screen-tracking/ For expo-router, expo-router uses @react-navigation/native, but does not expose `NavigationContainer`, so capture screens manually and disable this option. expo-router always has access to a URL, so you can pass the URL to [`PostHog.screen`](#posthogscreen). You can use the `usePostHog()` hook or your own `PostHog` instance to capture screens. Since `captureScreens` is disabled, the navigation mutation object is ignored. See: https://docs.expo.dev/router/reference/screen-tracking/ **Default** `true` |
 | <a id="capturetouches"></a> `captureTouches?` | `boolean` | Enable autocapture of touch events. On React Native Web this also captures `click` events — mouse, trackpad, keyboard activation and programmatic clicks — emitted with `$event_type: 'click'`, since browsers fire `touchend` only for touch input. **Default** `false` |
 | <a id="customlabelprop"></a> `customLabelProp?` | `string` | Custom prop name used to label elements for autocapture **Default** `'ph-label'` |
 | <a id="ignorelabels"></a> `ignoreLabels?` | `string`[] | List of element labels to ignore during autocapture **Default** `[]` |
 | <a id="maxelementscaptured"></a> `maxElementsCaptured?` | `number` | Maximum number of elements to capture in the component tree hierarchy **Default** `20` |
 | <a id="navigation"></a> `navigation?` | `PostHogAutocaptureNavigationTrackerOptions` | Used for mutating the screen name and properties Only used if captureScreens is true **Default** `Default to the route name and params` |
-| <a id="navigationref"></a> ~~`navigationRef?`~~ | `PostHogNavigationRef` | If you create a navigation ref with createNavigationContainerRef, you need to pass the navigation ref Only used for expo-router and @react-navigation/native if captureScreens is true **Deprecated** this is deprecated since it didn't work as expected, check out the `captureScreens` comments for capturing screen views semi-automatically |
 | <a id="nocaptureprop"></a> `noCaptureProp?` | `string` | Prop name used to prevent autocapture on an element and its children **Default** `'ph-no-capture'` |
 | <a id="propstocapture"></a> `propsToCapture?` | `string`[] | List of prop names to capture from elements **Default** `['style', 'testID', 'accessibilityLabel', 'ph-label', 'children']` |
+
+### `PostHogCaptureOptions`
+
+> **PostHogCaptureOptions** = `PostHogCaptureOptionsWithEventOptions` & `object`
+
+Options for a call that sends an event, such as `capture()`, `identify()` or `alias()`.
+
+#### Type Declaration
+
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `options?` | `EventOptions` | Settings that tell PostHog how to process the event. `before_send` can change them through the event's `options`. |
 
 ### `PostHogCaptureOptions`
 
@@ -2853,10 +2987,6 @@ const user: RequiredUser = {
 ### `PostHogCoreOptions`
 
 > **PostHogCoreOptions** = `object`
-
-#### Extended by
-
-- `PostHogOptions`
 
 #### Properties
 
@@ -2893,7 +3023,7 @@ const user: RequiredUser = {
 | <a id="preloadfeatureflags-2"></a> `preloadFeatureFlags?` | `boolean` | Whether to load feature flags when initialized or not **Default** `true` |
 | <a id="remoteconfigrequesttimeoutms"></a> `remoteConfigRequestTimeoutMs?` | `number` | Timeout in milliseconds for remote config calls **Default** `3000` |
 | <a id="requesttimeout"></a> `requestTimeout?` | `number` | Timeout in milliseconds for any calls **Default** `10000` |
-| <a id="sendfeatureflagevent"></a> `sendFeatureFlagEvent?` | `boolean` | Whether to track that `getFeatureFlag` was called (used by Experiments) In posthog-node this is also the default for reads from an `evaluateFlags()` snapshot (`isEnabled()` / `getFlag()`). Pass `sendFeatureFlagEvents` to one of those reads, or to a single-flag getter, to override it for that call. **Default** `true` |
+| <a id="sendfeatureflagevent-1"></a> `sendFeatureFlagEvent?` | `boolean` | Whether to track that `getFeatureFlag` was called (used by Experiments) In posthog-node this is also the default for reads from an `evaluateFlags()` snapshot (`isEnabled()` / `getFlag()`). Pass `sendFeatureFlagEvents` to one of those reads, or to a single-flag getter, to override it for that call. **Default** `true` |
 | <a id="sessionexpirationtimeseconds"></a> `sessionExpirationTimeSeconds?` | `number` | For Session Analysis how long before we expire a session in seconds **Default** `1800` |
 
 ### `PostHogCustomAppProperties`
@@ -2917,10 +3047,11 @@ const user: RequiredUser = {
 
 ### `PostHogCustomStorage`
 
-| Property | Type |
-| ------ | ------ |
-| <a id="property-getitem"></a> `getItem` | (`key`) => `string` \| `Promise`\<`string` \| `null`\> \| `null` |
-| <a id="property-setitem"></a> `setItem` | (`key`, `value`) => `void` \| `Promise`\<`void`\> |
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="property-getitem"></a> `getItem` | (`key`) => `string` \| `Promise`\<`string` \| `null`\> \| `null` | - |
+| <a id="property-removeitem"></a> `removeItem?` | (`key`) => `void` \| `Promise`\<`void`\> | Deletes an entry. Used to delete the storage entries 4.x shared between project tokens once 5.0 no longer needs them. Without it, those entries are set to an empty value instead. |
+| <a id="property-setitem"></a> `setItem` | (`key`, `value`) => `void` \| `Promise`\<`void`\> | - |
 
 ### `PostHogErrorBoundaryFallbackProps`
 
@@ -2966,29 +3097,31 @@ const user: RequiredUser = {
 
 \[`key`: `string`\]: `JsonType`
 
-### `PostHogFeatureFlagDetails`
+### `PostHogFeatureFlagOptions`
 
-> **PostHogFeatureFlagDetails** = `PartialWithRequired`\<`PostHogFlagsResponse`, `"flags"` \| `"featureFlags"` \| `"featureFlagPayloads"` \| `"requestId"`\>
+> **PostHogFeatureFlagOptions** = `object`
 
-These are the fields we care about from PostHogFlagsResponse for feature flags.
+Per-call settings for reading a feature flag.
 
-### `PostHogFlagsResponse`
+#### Properties
 
-> **PostHogFlagsResponse** = `Omit`\<`PostHogRemoteConfig`, `"hasFeatureFlags"`\> & `object`
-
-#### Type Declaration
-
-| Name | Type | Description |
+| Property | Type | Description |
 | ------ | ------ | ------ |
-| `errorsWhileComputingFlags` | `boolean` | - |
-| `evaluatedAt?` | `number` | - |
-| `featureFlagPayloads` | `object` | - |
-| `featureFlags` | `object` | - |
-| `flags` | `object` | - |
-| `minimalFlagCalledEvents?` | `boolean` | Server-controlled gate for minimal `$feature_flag_called` events. `true` only when the project opted in; omitted otherwise. Absence always means full events. |
-| `quotaLimited?` | `string`[] | - |
-| `requestId?` | `string` | - |
-| `sessionRecording?` | `boolean` \| \{\[`key`: `string`\]: `JsonType`; \} | - |
+| <a id="sendfeatureflagevent"></a> `sendFeatureFlagEvent?` | `boolean` | Whether this read sends a `$feature_flag_called` event. Defaults to the `sendFeatureFlagEvent` client option. |
+
+### `PostHogFeatureFlagsLoaded`
+
+> **PostHogFeatureFlagsLoaded** = `object`
+
+The feature flags passed to an `onFeatureFlags` callback. Disabled flags are left out.
+
+#### Properties
+
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="errorsloading"></a> `errorsLoading` | `boolean` | `true` if the latest attempt to load feature flags failed. `flags` and `variants` then hold the last known values, which can be empty. A quota-limited response is not a failure. |
+| <a id="flags"></a> `flags` | `string`[] | The keys of the enabled feature flags. |
+| <a id="variants"></a> `variants` | `Record`\<`string`, `string` \| `boolean`\> | The values of the enabled feature flags: `true` for a boolean flag, or the variant for a multivariate flag. |
 
 ### `PostHogGroupProperties`
 
@@ -2997,6 +3130,18 @@ These are the fields we care about from PostHogFlagsResponse for feature flags.
 #### Index Signature
 
 \[`type`: `string`\]: `string` \| `number`
+
+### `PostHogIsFeatureEnabledOptions`
+
+> **PostHogIsFeatureEnabledOptions** = `PostHogFeatureFlagOptions` & `object`
+
+Per-call settings for `isFeatureEnabled()`.
+
+#### Type Declaration
+
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `defaultValue?` | `boolean` | Value to return when the flag has no value, e.g. flags have not loaded yet or no flag with that key exists. Defaults to `false`. |
 
 ### `PostHogLogsConfig`
 
@@ -3034,86 +3179,64 @@ Props for the PostHogMaskView component.
 | ------ | ------ | ------ | ------ |
 | <a id="property-children"></a> `children` | `ReactNode` | The child components to mask from PostHog capture | `ViewProps.children` |
 
-### `PostHogNavigationRef`
-
-> **PostHogNavigationRef** = `object`
-
-#### Deprecated
-
-#### Properties
-
-| Property | Type |
-| ------ | ------ |
-| <a id="current"></a> ~~`current?`~~ | `PostHogNavigationRef` \| `any` |
-| <a id="isready"></a> ~~`isReady`~~ | () => `boolean` |
-
-#### Methods
-
-##### ~~getCurrentRoute()~~
-
-> **getCurrentRoute**(): `any`
-
-###### Returns
-
-`any`
-
 ### `PostHogOptions`
 
-- `PostHogCoreOptions`
+- `Omit`\<`PostHogCoreOptions`, `"evaluationEnvironments"` \| `"disableRemoteConfig"` \| `"disable_capture_url_hashes"`\>
 
 #### Properties
 
-| Property | Type | Description | Inherited from |
-| ------ | ------ | ------ | ------ |
-| <a id="property-addtracingheaders"></a> `addTracingHeaders?` | `string`[] | A list of hostnames for which to inject PostHog tracing headers (X-POSTHOG-DISTINCT-ID, X-POSTHOG-SESSION-ID) on outgoing `fetch` requests. Use this to link requests made from your app to session replays and LLM traces in PostHog. When set, the global `fetch` is patched on initialization and the headers are added to requests whose hostname matches one of the entries. Hostnames match exactly, so pass hostnames only, without a protocol or path. Requires the SDK to wire up `patchFetchForTracingHeaders` against this option (currently supported in posthog-react-native). | `PostHogCoreOptions.addTracingHeaders` |
-| <a id="property-before_send"></a> `before_send?` | `BeforeSendFn` \| `BeforeSendFn`[] | Allows modification or dropping of events before they're sent to PostHog. If an array is provided, the functions are run in order. If a function returns null, the event will be dropped. | `PostHogCoreOptions.before_send` |
-| <a id="property-bootstrap"></a> `bootstrap?` | `object` | Option to bootstrap the library with given distinctId and feature flags | `PostHogCoreOptions.bootstrap` |
-| `bootstrap.distinctId?` | `string` | - | - |
-| `bootstrap.featureFlagPayloads?` | `Record`\<`string`, `JsonType`\> | - | - |
-| `bootstrap.featureFlags?` | `Record`\<`string`, `FeatureFlagValue`\> | - | - |
-| `bootstrap.isIdentifiedId?` | `boolean` | - | - |
-| <a id="property-captureapplifecycleevents"></a> `captureAppLifecycleEvents?` | `boolean` | Captures app lifecycle events such as Application Installed, Application Updated, Application Opened, Application Became Active and Application Backgrounded. Application Installed and Application Updated events are not supported with persistence set to 'memory'. On by default from 4.39.0. **Default** `true` | - |
-| <a id="property-capturepushnotificationopened"></a> `capturePushNotificationOpened?` | `boolean` | Whether to automatically capture `$push_notification_opened` on a notification tap. Requires `@posthog/react-native-plugin`. Fires for pushes from any provider, not just PostHog's — but title and body are attached only for PostHog's own, so third-party notification text never reaches analytics. On Android, taps that launch the app and taps while it's running are both captured from `@posthog/react-native-plugin` 2.6.0 (earlier versions: cold starts only); call PostHog.capturePushNotificationOpened for the taps it misses. The native SDK builds and sends this event, so JS `before_send` never sees it. On iOS a tap can reach the app before your JS runs, so the SDK installs a hook at launch to catch a tap that cold-launches the app. Two switches gate automatic capture there, and `false` on either one means the SDK sends no `$push_notification_opened` of its own (an explicit PostHog.capturePushNotificationOpened call still captures): - This option set to `false` turns capture off when `setup()` runs and releases the launch hook, dropping the tap it was holding. The hook is still installed for the window between launch and `setup()`. - `com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_OPENED` set to `false` in `Info.plist` (Expo: `ios.infoPlist`) skips the launch hook entirely, so nothing is installed before your JS runs, and forces capture off at `setup()` even when this option is `true`. It is the same key posthog-flutter reads. Not supported on web. **Default** `true` | - |
-| <a id="property-capturepushnotificationsubscriptions"></a> `capturePushNotificationSubscriptions?` | `boolean` | Whether to automatically register this device's push token so PostHog Workflows can target it. Requires `@posthog/react-native-plugin`. Your app still owns permission — PostHog only observes the token the OS hands back, and never sees later refreshes. Forward those to PostHog.registerPushNotificationToken yourself. Not supported on web or macOS. **Default** `true` | - |
-| <a id="property-customappproperties"></a> `customAppProperties?` | `PostHogCustomAppProperties` \| ((`properties`) => `PostHogCustomAppProperties`) | Allows you to provide your own implementation of the common information about your App or a function to modify the default App properties generated | - |
-| <a id="property-customstorage"></a> `customStorage?` | `PostHogCustomStorage` | Allows you to provide a custom asynchronous storage such as async-storage, expo-file-system or a synchronous storage such as mmkv. If not provided, PostHog will attempt to use the best available storage via optional peer dependencies (async-storage, expo-file-system). If `persistence` is set to 'memory', this option will be ignored. | - |
-| <a id="property-defaultoptin"></a> `defaultOptIn?` | `boolean` | If set to false the SDK will not track until the `optIn` function is called. **Default** `true` | `PostHogCoreOptions.defaultOptIn` |
-| <a id="property-disable_capture_url_hashes"></a> `disable_capture_url_hashes?` | `boolean` | Whether to strip URL fragments (`#...`) from automatically captured URL fields. Disabled by default for backwards compatibility. Set to `true` to strip hashes from: - `$current_url` on automatically captured browser events, including `$pageview` - `$initial_current_url` - `$session_entry_url` - `$elements[*].attr__href` and `$external_click_url` for autocapture and dead-click autocapture - Next.js Pages Router `$pageview` `$current_url` - web vitals `$current_url` - logs `url.full` - conversations `current_url` and `request_url` - session replay rrweb meta/custom-event `href` URLs - heatmap data URLs If your SPA relies on hash-based routes for analytics, enabling this is a breaking behavior change. If you want to capture hashes selectively, leave this as `false` and use `before_send` to remove sensitive hash values before events are sent. **Default** `false` | `PostHogCoreOptions.disable_capture_url_hashes` |
-| <a id="property-disablecompression"></a> `disableCompression?` | `boolean` | Whether to disable GZIP compression **Default** `false` | `PostHogCoreOptions.disableCompression` |
-| <a id="property-disabled"></a> `disabled?` | `boolean` | If set to true the SDK is essentially disabled (useful for local environments where you don't want to track anything) **Default** `false` | `PostHogCoreOptions.disabled` |
-| <a id="property-disablegeoip"></a> `disableGeoip?` | `boolean` | Whether to disable GeoIP lookups **Default** `false` | `PostHogCoreOptions.disableGeoip` |
-| <a id="property-disableremoteconfig"></a> ~~`disableRemoteConfig?`~~ | `boolean` | Whether to load remote config when initialized or not **Deprecated** Remote config is now always loaded and this option is a no-op. It will be removed in a future version. **Default** `false` | `PostHogCoreOptions.disableRemoteConfig` |
-| <a id="property-disableremotefeatureflags"></a> `disableRemoteFeatureFlags?` | `boolean` | Advanced: whether to disable fetching and evaluating feature flags from PostHog entirely. When set to true, `reloadFeatureFlags()` and the reloads triggered by `identify()`, `group()`, `setPersonPropertiesForFlags()` and `reset()` become no-ops, and any request to the flags endpoint that still goes out (e.g. to fetch remote config or surveys) carries `disable_flags: true` so the server skips flag evaluation. Flag values must be supplied via the `bootstrap` option or `updateFlags()` instead; `getFeatureFlag()` and related methods keep working against those values. Until `updateFlags()` runs, reads return their not-loaded defaults, so use `bootstrap` for any flags needed at startup. Equivalent to the web SDK's `advanced_disable_feature_flags`. Note: surveys gated on feature flags will not evaluate unless the survey targeting flags are also provided via `updateFlags()`. This option cannot be toggled at runtime. `posthog-node` inherits this option but does not implement it (no-op). **Default** `false` | `PostHogCoreOptions.disableRemoteFeatureFlags` |
-| <a id="property-disablesurveys"></a> `disableSurveys?` | `boolean` | Whether to load surveys when initialized or not Requires the `PostHogSurveyProvider` to be used **Default** `false` | `PostHogCoreOptions.disableSurveys` |
-| <a id="property-enablepersistsessionidacrossrestart"></a> `enablePersistSessionIdAcrossRestart?` | `boolean` | If enabled, the session id ($session_id) will be persisted across app restarts. This is an option for back compatibility, so your current data isn't skewed with the new version of the SDK. If this is false, the session id will be always reset on app restart. **Default** `false` | - |
-| <a id="property-enablesessionreplay"></a> `enableSessionReplay?` | `boolean` | Enable Recording of Session Replays for Android and iOS Requires Record user sessions to be enabled in the PostHog Project Settings This option is read once, at setup. To record only some sessions, either gate recording from your project settings (sampling, a linked flag, or event triggers), or leave this option off and drive the recorder from your app with `startSessionRecording()` and `stopSessionRecording()`. **Default** `false` | - |
-| <a id="property-errortracking"></a> `errorTracking?` | `ErrorTrackingOptions` | Error Tracking Configuration | - |
-| <a id="property-evaluationcontexts"></a> `evaluationContexts?` | readonly `string`[] | Evaluation contexts for feature flags. When set, only feature flags that have at least one matching evaluation tag will be evaluated for this SDK instance. Feature flags with no evaluation tags will always be evaluated. Examples: ['production', 'web', 'mobile'] **Default** `undefined` | `PostHogCoreOptions.evaluationContexts` |
-| <a id="property-evaluationenvironments"></a> ~~`evaluationEnvironments?`~~ | readonly `string`[] | Evaluation environments for feature flags. **Deprecated** Use evaluationContexts instead. This property will be removed in a future version. | `PostHogCoreOptions.evaluationEnvironments` |
-| <a id="property-featureflagsrequestmaxretries"></a> `featureFlagsRequestMaxRetries?` | `number` | How many times feature flag requests retry after a transient network error. Set to 0 to disable feature flag request retries. **Default** `1` | `PostHogCoreOptions.featureFlagsRequestMaxRetries` |
-| <a id="property-featureflagsrequesttimeoutms"></a> `featureFlagsRequestTimeoutMs?` | `number` | Timeout in milliseconds for feature flag calls **Default** `10000 for stateful clients, 3000 for stateless` | `PostHogCoreOptions.featureFlagsRequestTimeoutMs` |
-| <a id="property-fetchretrycount"></a> `fetchRetryCount?` | `number` | How many times we will retry HTTP requests **Default** `3` | `PostHogCoreOptions.fetchRetryCount` |
-| <a id="property-fetchretrydelay"></a> `fetchRetryDelay?` | `number` | The delay between HTTP request retries in milliseconds **Default** `3000` | `PostHogCoreOptions.fetchRetryDelay` |
-| <a id="property-flushat"></a> `flushAt?` | `number` | The number of events to queue before sending to PostHog (flushing) **Default** `20` | `PostHogCoreOptions.flushAt` |
-| <a id="property-flushinterval"></a> `flushInterval?` | `number` | The interval in milliseconds between periodic flushes **Default** `10000` | `PostHogCoreOptions.flushInterval` |
-| <a id="property-historicalmigration"></a> `historicalMigration?` | `boolean` | Special flag to indicate ingested data is for a historical migration **Default** `false` | `PostHogCoreOptions.historicalMigration` |
-| <a id="property-host"></a> `host?` | `string` | PostHog API host, usually 'https://us.i.posthog.com' or 'https://eu.i.posthog.com' **Default** `'https://us.i.posthog.com'` | `PostHogCoreOptions.host` |
-| <a id="property-logs"></a> `logs?` | `PostHogLogsConfig` | Logs feature configuration. Enables structured log capture via `posthog.captureLog(...)` or `posthog.logger.info(...)`. Records ship to PostHog's logs product (`/i/v1/logs`) in OTLP format, batched on a timer, AppState change, buffer fill, or manual `flushLogs()`. Capture is **unconditional** — calling the API ships records as long as the SDK is initialized and the user hasn't opted out. The only blockers are `optedOut`, missing/empty `body`, and missing API key. All fields below are optional; per-SDK defaults apply (mobile defaults are tuned for cellular bandwidth and battery, ~50 logs/sec ceiling). **Examples** **Minimal — just service tagging, defaults for everything else** `new PostHog(key, { logs: { serviceName: 'my-app', environment: 'production' } })` **Tune for higher-volume logging** `new PostHog(key, { logs: { serviceName: 'my-app', rateCap: { maxLogs: 5000, windowMs: 60000 }, maxBufferSize: 500, beforeSend: (r) => r.body.includes('secret') ? null : r, } })` | - |
-| <a id="property-maxbatchsize"></a> `maxBatchSize?` | `number` | The maximum number of queued messages to be flushed as part of a single batch (must be higher than `flushAt`) **Default** `100` | `PostHogCoreOptions.maxBatchSize` |
-| <a id="property-maxqueuesize"></a> `maxQueueSize?` | `number` | The maximum number of cached messages either in memory or on the local storage (must be higher than `flushAt`) When the queue is full, the SDK drops the oldest event first. **Default** `1000` | `PostHogCoreOptions.maxQueueSize` |
-| <a id="property-overridedisplaylanguage"></a> `overrideDisplayLanguage?` | `string` \| `null` | Overrides the language used when rendering translated survey copy. When unset, the SDK falls back to the persisted person property `language` and then the device locale. | - |
-| <a id="property-persistence"></a> `persistence?` | `"memory"` \| `"file"` | Allows you to provide the storage type. 'file' will try to load the best available storage, the provided 'customStorage', 'customAsyncStorage' or in-memory storage. Events captured offline stay in the queue. A flush that fails with a network error keeps them and retries later. With 'file', the queue is stored on the device and survives an app restart. **Default** `'file'` | - |
-| <a id="property-personprofiles"></a> `personProfiles?` | `"always"` \| `"identified_only"` \| `"never"` | Determines when to create Person Profiles for users. - 'always': Always create a person profile for every user (anonymous and identified). - 'identified_only': Only create a person profile when the user is identified via identify(), alias(), or group(). Events captured before identification will NOT have person profiles and will be anonymous events. - 'never': Never create person profiles. identify(), alias(), and group() will be no-ops. **Default** `'identified_only'` **Examples** `// Only create profiles when users are identified (recommended for most apps) const posthog = new PostHog('<api_key>', { personProfiles: 'identified_only', }) // Later when user logs in: posthog.identify('user-123', { email: 'user@example.com' })` `// Always create profiles (for apps where you want to track all users) const posthog = new PostHog('<api_key>', { personProfiles: 'always', })` `// Never create profiles (anonymous analytics only) const posthog = new PostHog('<api_key>', { personProfiles: 'never', })` | `PostHogCoreOptions.personProfiles` |
-| <a id="property-preloadfeatureflags"></a> `preloadFeatureFlags?` | `boolean` | Whether to load feature flags when initialized or not **Default** `true` | `PostHogCoreOptions.preloadFeatureFlags` |
-| <a id="property-pushidentityprovider"></a> `pushIdentityProvider?` | `PostHogPushIdentityProvider` | Mints a signed identity-verification token for push subscription requests. Only needed when your PostHog project requires identity verification for push. Requires `@posthog/react-native-plugin`. Called with the current `distinctId` and `appId`. Mint on your backend (HS256, `sub` = distinctId, an `app_id` claim, `aud` = `posthog:push_identity`), never in the app. Return `null` to send the request unauthenticated; a slow or throwing implementation does the same after 10 seconds. | - |
-| <a id="property-rageclickconfig"></a> `rageClickConfig?` | `PostHogRageClickConfig` | Configure rage click (rage tap) detection on iOS. The native iOS SDK fires a `$rageclick` event when a user taps the same area repeatedly in quick succession. The default thresholds (3 taps, 30 points, 1 second) were tuned for web and frequently produce false positives on mobile. Raise the thresholds or set `enabled: false` to suppress them. Android is unaffected — posthog-android does not have native rage click detection. Requires `@posthog/react-native-plugin` version 2.7.0 or newer. | - |
-| <a id="property-remoteconfigrequesttimeoutms"></a> `remoteConfigRequestTimeoutMs?` | `number` | Timeout in milliseconds for remote config calls **Default** `3000` | `PostHogCoreOptions.remoteConfigRequestTimeoutMs` |
-| <a id="property-requestheaders"></a> `requestHeaders?` | `object` | A list of headers that should be sent with requests to the PostHog API. | - |
-| <a id="property-requesttimeout"></a> `requestTimeout?` | `number` | Timeout in milliseconds for any calls **Default** `10000` | `PostHogCoreOptions.requestTimeout` |
-| <a id="property-sendfeatureflagevent"></a> `sendFeatureFlagEvent?` | `boolean` | Whether to track that `getFeatureFlag` was called (used by Experiments) In posthog-node this is also the default for reads from an `evaluateFlags()` snapshot (`isEnabled()` / `getFlag()`). Pass `sendFeatureFlagEvents` to one of those reads, or to a single-flag getter, to override it for that call. **Default** `true` | `PostHogCoreOptions.sendFeatureFlagEvent` |
-| <a id="property-sessionexpirationtimeseconds"></a> `sessionExpirationTimeSeconds?` | `number` | For Session Analysis how long before we expire a session in seconds **Default** `1800` | `PostHogCoreOptions.sessionExpirationTimeSeconds` |
-| <a id="property-sessionreplayconfig"></a> `sessionReplayConfig?` | `PostHogSessionReplayConfig` | Configuration for Session Replay | - |
-| <a id="property-setdefaultpersonproperties"></a> `setDefaultPersonProperties?` | `boolean` | Automatically include common device and app properties in feature flag evaluation. When enabled, the following properties are sent with every /flags request: - $app_version: App version - $app_build: App build number - $app_namespace: App bundle identifier / namespace - $os_name: Operating system name - $os_version: Operating system version - $device_type: Device type (Mobile, Desktop) - $lib: Name of the SDK library - $lib_version: Version of the SDK library This ensures feature flags that rely on these properties work correctly without waiting for server-side processing of identify() calls. **Default** `true` | - |
+| Property | Type | Description | Overrides | Inherited from |
+| ------ | ------ | ------ | ------ | ------ |
+| <a id="property-addtracingheaders"></a> `addTracingHeaders?` | `string`[] | A list of hostnames for which to inject PostHog tracing headers (X-POSTHOG-DISTINCT-ID, X-POSTHOG-SESSION-ID) on outgoing `fetch` requests. Use this to link requests made from your app to session replays and LLM traces in PostHog. When set, the global `fetch` is patched on initialization and the headers are added to requests whose hostname matches one of the entries. Hostnames match exactly, so pass hostnames only, without a protocol or path. Requires the SDK to wire up `patchFetchForTracingHeaders` against this option (currently supported in posthog-react-native). | - | `Omit.addTracingHeaders` |
+| <a id="property-before_send"></a> `before_send?` | `BeforeSendFn` \| `BeforeSendFn`[] | Allows modification or dropping of events before they're sent to PostHog. If an array is provided, the functions are run in order. If a function returns null, the event will be dropped. | - | `Omit.before_send` |
+| <a id="property-bootstrap"></a> `bootstrap?` | `object` | Option to bootstrap the library with given distinctId and feature flags | - | `Omit.bootstrap` |
+| `bootstrap.distinctId?` | `string` | - | - | - |
+| `bootstrap.featureFlagPayloads?` | `Record`\<`string`, `JsonType`\> | - | - | - |
+| `bootstrap.featureFlags?` | `Record`\<`string`, `FeatureFlagValue`\> | - | - | - |
+| `bootstrap.isIdentifiedId?` | `boolean` | - | - | - |
+| <a id="property-captureaicompression"></a> `captureAiCompression?` | `"gzip"` \| `"none"` | How PostHog.captureAi request bodies are compressed, separately from `disableCompression`. On iOS and Android, `'gzip'` needs `@posthog/react-native-plugin` 3.0 or newer, which gzips natively; without it, bodies are sent uncompressed. **Default** `'gzip'` | - | - |
+| <a id="property-captureaimaxeventbytes"></a> `captureAiMaxEventBytes?` | `number` | Maximum size, in bytes, of a serialized PostHog.captureAi event. A larger event is sent without `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and `$ai_tools`, with `$ai_content_removal_reason: 'event_too_large'` and `$ai_event_bytes_before_removal` set, so its model, token and cost data still arrive. The SDK drops an event still over the limit, or with none of those properties, and `captureAi()` returns `undefined`. Use it to lower the limit: PostHog drops AI events whose properties are over 8 MiB, so a larger value, or a value of `0` or less, uses the default. **Default** `8454144 (8 MiB plus 64 KiB for the rest of the event)` | - | - |
+| <a id="property-captureaimaxqueuesize"></a> `captureAiMaxQueueSize?` | `number` | Maximum number of PostHog.captureAi events kept in their queue before the oldest are dropped. AI events can be megabytes, so this is lower than `maxQueueSize`. The queue also keeps at most 50 MiB of AI events, whatever this is set to. A value of `0` or less uses the default. With the default storage on iOS and Android, unsent AI events are stored as files in the app's cache directory, which isn't backed up, so they are sent on the next launch if the app is killed. The OS may clear that directory when the device is low on space. With `persistence: 'memory'`, `customStorage`, or where Expo's file system isn't available, unsent AI events are kept only in memory. **Default** `100` | - | - |
+| <a id="property-captureairequesttimeoutms"></a> `captureAiRequestTimeoutMs?` | `number` | Timeout, in milliseconds, of a PostHog.captureAi request. AI requests can carry several MB, so this is longer than `requestTimeout`. A value of `0` or less uses the default. After a request times out, its events are sent again in batches half the size. **Default** `60000` | - | - |
+| <a id="property-captureapplifecycleevents"></a> `captureAppLifecycleEvents?` | `boolean` | Captures app lifecycle events such as Application Installed, Application Updated, Application Opened and Application Backgrounded. Application Opened carries `from_background`: `false` at launch, `true` when the app returns from the background. Application Installed and Application Updated events are not supported with persistence set to 'memory'. On by default from 4.39.0. **Default** `true` | - | - |
+| <a id="property-capturepushnotificationopened"></a> `capturePushNotificationOpened?` | `boolean` | Whether to automatically capture `$push_notification_opened` on a notification tap. Requires `@posthog/react-native-plugin`. Fires for pushes from any provider, not just PostHog's — but title and body are attached only for PostHog's own, so third-party notification text never reaches analytics. On Android, taps that launch the app and taps while it's running are both captured; call PostHog.capturePushNotificationOpened for the taps it misses. The native SDK builds and sends this event, so JS `before_send` never sees it. On iOS a tap can reach the app before your JS runs, so the SDK installs a hook at launch to catch a tap that cold-launches the app. Two switches gate automatic capture there, and `false` on either one means the SDK sends no `$push_notification_opened` of its own (an explicit PostHog.capturePushNotificationOpened call still captures): - This option set to `false` turns capture off when `setup()` runs and releases the launch hook, dropping the tap it was holding. The hook is still installed for the window between launch and `setup()`. - `com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_OPENED` set to `false` in `Info.plist` (Expo: `ios.infoPlist`) skips the launch hook entirely, so nothing is installed before your JS runs, and forces capture off at `setup()` even when this option is `true`. It is the same key posthog-flutter reads. Not supported on web. **Default** `true` | - | - |
+| <a id="property-capturepushnotificationsubscriptions"></a> `capturePushNotificationSubscriptions?` | `boolean` | Whether to automatically register this device's push token so PostHog Workflows can target it. Requires `@posthog/react-native-plugin`. Your app still owns permission — PostHog only observes the token the OS hands back, and never sees later refreshes. Forward those to PostHog.registerPushNotificationToken yourself. Not supported on web or macOS. **Default** `true` | - | - |
+| <a id="property-customappproperties"></a> `customAppProperties?` | `PostHogCustomAppProperties` \| ((`properties`) => `PostHogCustomAppProperties`) | Allows you to provide your own implementation of the common information about your App or a function to modify the default App properties generated | - | - |
+| <a id="property-customstorage"></a> `customStorage?` | `PostHogCustomStorage` | Allows you to provide a custom asynchronous storage such as async-storage, expo-file-system or a synchronous storage such as mmkv. If not provided, PostHog will attempt to use the best available storage via optional peer dependencies (async-storage, expo-file-system). If `persistence` is set to 'memory', this option will be ignored. | - | - |
+| <a id="property-defaultoptin"></a> `defaultOptIn?` | `boolean` | If set to false the SDK will not track until the `optIn` function is called. **Default** `true` | - | `Omit.defaultOptIn` |
+| <a id="property-disablecompression"></a> `disableCompression?` | `boolean` | Whether to disable GZIP compression **Default** `false` | - | `Omit.disableCompression` |
+| <a id="property-disabled"></a> `disabled?` | `boolean` | If set to true the SDK is essentially disabled (useful for local environments where you don't want to track anything) **Default** `false` | - | `Omit.disabled` |
+| <a id="property-disablegeoip"></a> `disableGeoip?` | `boolean` | Whether to disable GeoIP lookups **Default** `false` | - | `Omit.disableGeoip` |
+| <a id="property-disableremotefeatureflags"></a> `disableRemoteFeatureFlags?` | `boolean` | Advanced: whether to disable fetching and evaluating feature flags from PostHog entirely. When set to true, `reloadFeatureFlags()` and the reloads triggered by `identify()`, `group()`, `setPersonPropertiesForFlags()` and `reset()` become no-ops, and any request to the flags endpoint that still goes out (e.g. to fetch remote config or surveys) carries `disable_flags: true` so the server skips flag evaluation. Flag values must be supplied via the `bootstrap` option or `updateFlags()` instead; `getFeatureFlag()` and related methods keep working against those values. Until `updateFlags()` runs, reads return their not-loaded defaults, so use `bootstrap` for any flags needed at startup. Equivalent to the web SDK's `advanced_disable_feature_flags`. Note: surveys gated on feature flags will not evaluate unless the survey targeting flags are also provided via `updateFlags()`. This option cannot be toggled at runtime. `posthog-node` inherits this option but does not implement it (no-op). **Default** `false` | - | `Omit.disableRemoteFeatureFlags` |
+| <a id="property-disablesurveys"></a> `disableSurveys?` | `boolean` | Whether to load surveys when initialized or not Requires the `PostHogSurveyProvider` to be used **Default** `false` | - | `Omit.disableSurveys` |
+| <a id="property-enablepersistsessionidacrossrestart"></a> `enablePersistSessionIdAcrossRestart?` | `boolean` | If enabled, the session id ($session_id) will be persisted across app restarts. This is an option for back compatibility, so your current data isn't skewed with the new version of the SDK. If this is false, the session id will be always reset on app restart. **Default** `false` | - | - |
+| <a id="property-enablesessionreplay"></a> `enableSessionReplay?` | `boolean` | Enable Recording of Session Replays for Android and iOS Requires Record user sessions to be enabled in the PostHog Project Settings This option is read once, at setup. To record only some sessions, either gate recording from your project settings (sampling, a linked flag, or event triggers), or leave this option off and drive the recorder from your app with `startSessionRecording()` and `stopSessionRecording()`. **Default** `false` | - | - |
+| <a id="property-errortracking"></a> `errorTracking?` | `ErrorTrackingOptions` | Error Tracking Configuration | - | - |
+| <a id="property-evaluationcontexts"></a> `evaluationContexts?` | readonly `string`[] | Evaluation contexts for feature flags. When set, only feature flags that have at least one matching evaluation tag will be evaluated for this SDK instance. Feature flags with no evaluation tags will always be evaluated. Examples: ['production', 'web', 'mobile'] **Default** `undefined` | - | `Omit.evaluationContexts` |
+| <a id="property-featureflagsrequestmaxretries"></a> `featureFlagsRequestMaxRetries?` | `number` | How many times feature flag requests retry after a transient network error. Set to 0 to disable feature flag request retries. **Default** `1` | - | `Omit.featureFlagsRequestMaxRetries` |
+| <a id="property-featureflagsrequesttimeoutms"></a> `featureFlagsRequestTimeoutMs?` | `number` | Timeout in milliseconds for feature flag calls **Default** `10000 for stateful clients, 3000 for stateless` | - | `Omit.featureFlagsRequestTimeoutMs` |
+| <a id="property-fetchretrycount"></a> `fetchRetryCount?` | `number` | How many times we will retry HTTP requests **Default** `3` | - | `Omit.fetchRetryCount` |
+| <a id="property-fetchretrydelay"></a> `fetchRetryDelay?` | `number` | The delay between HTTP request retries in milliseconds **Default** `3000` | - | `Omit.fetchRetryDelay` |
+| <a id="property-flushat"></a> `flushAt?` | `number` | The number of events to queue before sending to PostHog (flushing) **Default** `20` | - | `Omit.flushAt` |
+| <a id="property-flushinterval"></a> `flushInterval?` | `number` | The interval in milliseconds between periodic flushes **Default** `30000` | `Omit.flushInterval` | - |
+| <a id="property-historicalmigration"></a> `historicalMigration?` | `boolean` | Special flag to indicate ingested data is for a historical migration **Default** `false` | - | `Omit.historicalMigration` |
+| <a id="property-host"></a> `host?` | `string` | PostHog API host, usually 'https://us.i.posthog.com' or 'https://eu.i.posthog.com' **Default** `'https://us.i.posthog.com'` | - | `Omit.host` |
+| <a id="property-logs"></a> `logs?` | `PostHogLogsConfig` | Logs feature configuration. Enables structured log capture via `posthog.captureLog(...)` or `posthog.logger.info(...)`. Records ship to PostHog's logs product (`/i/v1/logs`) in OTLP format, batched on a timer, AppState change, buffer fill, or manual `flushLogs()`. Capture is **unconditional** — calling the API ships records as long as the SDK is initialized and the user hasn't opted out. The only blockers are `optedOut`, missing/empty `body`, and missing API key. All fields below are optional; per-SDK defaults apply (mobile defaults are tuned for cellular bandwidth and battery, ~50 logs/sec ceiling). **Examples** **Minimal — just service tagging, defaults for everything else** `new PostHog(key, { logs: { serviceName: 'my-app', environment: 'production' } })` **Tune for higher-volume logging** `new PostHog(key, { logs: { serviceName: 'my-app', rateCap: { maxLogs: 5000, windowMs: 60000 }, maxBufferSize: 500, beforeSend: (r) => r.body.includes('secret') ? null : r, } })` | - | - |
+| <a id="property-maxbatchsize"></a> `maxBatchSize?` | `number` | The maximum number of queued messages to be flushed as part of a single batch (must be higher than `flushAt`) **Default** `50` | `Omit.maxBatchSize` | - |
+| <a id="property-maxqueuesize"></a> `maxQueueSize?` | `number` | The maximum number of cached messages either in memory or on the local storage (must be higher than `flushAt`) When the queue is full, the SDK drops the oldest event first. **Default** `1000` | - | `Omit.maxQueueSize` |
+| <a id="property-overridedisplaylanguage"></a> `overrideDisplayLanguage?` | `string` \| `null` | Overrides the language used when rendering translated survey copy. When unset, the SDK falls back to the persisted person property `language` and then the device locale. | - | - |
+| <a id="property-persistence"></a> `persistence?` | `"memory"` \| `"file"` | Allows you to provide the storage type. 'file' will try to load the best available storage, the provided 'customStorage', 'customAsyncStorage' or in-memory storage. Events captured offline stay in the queue. A flush that fails with a network error keeps them and retries later. With 'file', the queue is stored on the device and survives an app restart. **Default** `'file'` | - | - |
+| <a id="property-personprofiles"></a> `personProfiles?` | `"always"` \| `"identified_only"` \| `"never"` | Determines when to create Person Profiles for users. - 'always': Always create a person profile for every user (anonymous and identified). - 'identified_only': Only create a person profile when the user is identified via identify(), alias(), or group(). Events captured before identification will NOT have person profiles and will be anonymous events. - 'never': Never create person profiles. identify(), alias(), and group() will be no-ops. **Default** `'identified_only'` **Examples** `// Only create profiles when users are identified (recommended for most apps) const posthog = new PostHog('<api_key>', { personProfiles: 'identified_only', }) // Later when user logs in: posthog.identify('user-123', { email: 'user@example.com' })` `// Always create profiles (for apps where you want to track all users) const posthog = new PostHog('<api_key>', { personProfiles: 'always', })` `// Never create profiles (anonymous analytics only) const posthog = new PostHog('<api_key>', { personProfiles: 'never', })` | - | `Omit.personProfiles` |
+| <a id="property-preloadfeatureflags"></a> `preloadFeatureFlags?` | `boolean` | Whether to load feature flags when initialized or not **Default** `true` | - | `Omit.preloadFeatureFlags` |
+| <a id="property-pushidentityprovider"></a> `pushIdentityProvider?` | `PostHogPushIdentityProvider` | Mints a signed identity-verification token for push subscription requests. Only needed when your PostHog project requires identity verification for push. Requires `@posthog/react-native-plugin`. Called with the current `distinctId` and `appId`. Mint on your backend (HS256, `sub` = distinctId, an `app_id` claim, `aud` = `posthog:push_identity`), never in the app. Return `null` to send the request unauthenticated; a slow or throwing implementation does the same after 10 seconds. | - | - |
+| <a id="property-rageclickconfig"></a> `rageClickConfig?` | `PostHogRageClickConfig` | Configure rage click (rage tap) detection on iOS. The native iOS SDK fires a `$rageclick` event when a user taps the same area repeatedly in quick succession. The default thresholds (3 taps, 30 points, 1 second) were tuned for web and frequently produce false positives on mobile. Raise the thresholds or set `enabled: false` to suppress them. Android is unaffected — posthog-android does not have native rage click detection. Requires `@posthog/react-native-plugin`. | - | - |
+| <a id="property-remoteconfigrequesttimeoutms"></a> `remoteConfigRequestTimeoutMs?` | `number` | Timeout in milliseconds for remote config calls **Default** `3000` | - | `Omit.remoteConfigRequestTimeoutMs` |
+| <a id="property-requestheaders"></a> `requestHeaders?` | `object` | Headers sent with requests to the PostHog API. On capture requests, headers the SDK sets itself, such as `Authorization` and `User-Agent`, replace yours. | - | - |
+| <a id="property-requesttimeout"></a> `requestTimeout?` | `number` | Timeout in milliseconds for any calls **Default** `10000` | - | `Omit.requestTimeout` |
+| <a id="property-sendfeatureflagevent"></a> `sendFeatureFlagEvent?` | `boolean` | Whether to track that `getFeatureFlag` was called (used by Experiments) In posthog-node this is also the default for reads from an `evaluateFlags()` snapshot (`isEnabled()` / `getFlag()`). Pass `sendFeatureFlagEvents` to one of those reads, or to a single-flag getter, to override it for that call. **Default** `true` | - | `Omit.sendFeatureFlagEvent` |
+| <a id="property-sessionexpirationtimeseconds"></a> `sessionExpirationTimeSeconds?` | `number` | For Session Analysis how long before we expire a session in seconds **Default** `1800` | - | `Omit.sessionExpirationTimeSeconds` |
+| <a id="property-sessionreplayconfig"></a> `sessionReplayConfig?` | `PostHogSessionReplayConfig` | Configuration for Session Replay | - | - |
+| <a id="property-setdefaultpersonproperties"></a> `setDefaultPersonProperties?` | `boolean` | Automatically include common device and app properties in feature flag evaluation. When enabled, the following properties are sent with every /flags request: - $app_version: App version - $app_build: App build number - $app_namespace: App bundle identifier / namespace - $os_name: Operating system name - $os_version: Operating system version - $device_type: Device type (Mobile, Desktop) - $lib: Name of the SDK library - $lib_version: Version of the SDK library This ensures feature flags that rely on these properties work correctly without waiting for server-side processing of identify() calls. **Default** `true` | - | - |
 
 ### `PostHogPersistedProperty`
 
@@ -3148,6 +3271,7 @@ Props for the PostHogMaskView component.
 | <a id="enumeration-member-sessionlasttimestamp"></a> `SessionLastTimestamp` | `"session_timestamp"` |
 | <a id="enumeration-member-sessionreplay"></a> `SessionReplay` | `"session_replay"` |
 | <a id="enumeration-member-sessionreplayeventtriggeractivatedsession"></a> `SessionReplayEventTriggerActivatedSession` | `"session_replay_event_trigger_activated_session"` |
+| <a id="enumeration-member-sessionreplaytriggergroupsactivation"></a> `SessionReplayTriggerGroupsActivation` | `"session_replay_trigger_groups_activation"` |
 | <a id="enumeration-member-sessionstarttimestamp"></a> `SessionStartTimestamp` | `"session_start_timestamp"` |
 | <a id="enumeration-member-surveylastseendate"></a> `SurveyLastSeenDate` | `"survey_last_seen_date"` |
 | <a id="enumeration-member-surveys"></a> `Surveys` | `"surveys"` |
@@ -3162,7 +3286,6 @@ Props for the PostHogProvider component.
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="property-apikey"></a> ~~`apiKey?`~~ | `string` | Your PostHog project token. Ignored when `projectToken` is set. **Deprecated** Use `projectToken` instead. This will be removed in the next major version. |
 | <a id="property-autocapture"></a> `autocapture?` | `boolean` \| `PostHogAutocaptureOptions` | Autocapture configuration - can be a boolean or detailed options. When not set, the default behavior is: - `captureScreens`: true - `captureTouches`: false - `captureAppLifecycleEvents`: true Set to `true` to enable all autocapture features (including touches). Set to `false` to disable all autocapture features. |
 | <a id="property-children-1"></a> `children` | `ReactNode` | The child components to render within the PostHog context |
 | <a id="property-client"></a> `client?` | `PostHog` | An existing PostHog client instance |
@@ -3228,20 +3351,18 @@ Called by the native SDK with the current `distinctId` and `appId`. Return
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="androiddebouncerdelayms"></a> ~~`androidDebouncerDelayMs?`~~ | `number` | Deboucer delay used to reduce the number of snapshots captured and reduce performance impact This is used for capturing the view as a screenshot The lower the number more snapshots will be captured but higher the performance impact Ps: it was 500ms (0.5s) by default until version 3.3.7 **Default** `1000` **Deprecated** please use throttleDelayMs instead |
 | <a id="capturelog-1"></a> `captureLog?` | `boolean` | Enable capturing of logs as console events **Default** `true` |
 | <a id="capturenetworktelemetry"></a> `captureNetworkTelemetry?` | `boolean` | Enable capturing network telemetry iOS only **Default** `true` |
-| <a id="capturetouches-1"></a> `captureTouches?` | `boolean` | Capture touch coordinates in session replay. Set to false to keep screenshots without recording taps that could reveal sensitive input on a known keypad layout. Does not change masking or `PostHogProvider` touch autocapture. Android and iOS only. Requires `@posthog/react-native-plugin` 2.9.0 or later; older plugins and `posthog-react-native-session-replay` ignore this option. Set before constructing PostHog. Changes after initialization do not update native state. **Default** `true` |
-| <a id="iosdebouncerdelayms"></a> ~~`iOSdebouncerDelayMs?`~~ | `number` | Deboucer delay used to reduce the number of snapshots captured and reduce performance impact This is used for capturing the view as a screenshot The lower the number more snapshots will be captured but higher the performance impact **Default** `1000` **Deprecated** please use throttleDelayMs instead |
-| <a id="maskallimages"></a> `maskAllImages?` | `boolean` | Enable masking of all images to a placeholder **Default** `true` |
+| <a id="capturetouches-1"></a> `captureTouches?` | `boolean` | Capture touch coordinates in session replay. Set to false to keep screenshots without recording taps that could reveal sensitive input on a known keypad layout. Does not change masking or `PostHogProvider` touch autocapture. Android and iOS only. Requires `@posthog/react-native-plugin`. Set before constructing PostHog. Changes after initialization do not update native state. **Default** `true` |
+| <a id="ioscapturemethod"></a> `iOSCaptureMethod?` | `"standard"` \| `"gpu"` | How iOS captures each replay screenshot. - `'standard'`: draws the window on the main thread. - `'gpu'`: experimental. Copies the window's layers and renders the copy on the GPU, in short main-thread steps. Content from another process, such as a web view's page, and Metal content are not captured. A custom `CALayer` subclass that is animating, such as a playing Lottie animation, is left out of the frame. Recording keeps roughly 25 to 30 MB more memory resident on average. Falls back to `'standard'` when a capture can't be made this way. iOS only. Requires `@posthog/react-native-plugin`. **Default** `'standard'` |
+| <a id="maskallimages"></a> `maskAllImages?` | `boolean` | Enable masking of all images to a placeholder. The project setting can also turn this on. It never turns it off. Older `@posthog/react-native-plugin` versions and `posthog-react-native-session-replay` ignore the project setting. **Default** `true` |
 | <a id="maskallsandboxedviews"></a> `maskAllSandboxedViews?` | `boolean` | Enable masking of all sandboxed system views These may include UIImagePickerController, PHPickerViewController and CNContactPickerViewController iOS only **Default** `true` |
-| <a id="maskalltextinputs"></a> `maskAllTextInputs?` | `boolean` | Enable masking of all text and text input fields **Default** `true` |
+| <a id="maskalltextinputs"></a> `maskAllTextInputs?` | `boolean` | Enable masking of all text and text input fields. The project setting can also turn this on. It never turns it off. Older `@posthog/react-native-plugin` versions and `posthog-react-native-session-replay` ignore the project setting. **Default** `true` |
 | <a id="samplerate"></a> `sampleRate?` | `number` | Session replay sample rate between 0 and 1 Local config has precedence over remote config when both are set. If undefined, sampling is controlled by remote config (when available). |
-| <a id="screenshotcolormode"></a> `screenshotColorMode?` | `"ARGB_8888"` \| `"RGB_565"` | **`Experimental`** Experimental. Screenshot bitmap pixel format. ARGB_8888 preserves transparency and color precision. RGB_565 uses half the bitmap memory but reduces color precision and removes alpha, making transparent window regions appear black. Unsupported devices fall back to ARGB_8888. Android only. Requires `@posthog/react-native-plugin` 2.8.0 or later. **Default** `'ARGB_8888'` |
-| <a id="screenshotcompressionquality"></a> `screenshotCompressionQuality?` | `number` | **`Experimental`** Experimental. WebP compression quality, clamped to 0–100. Fractional values are truncated. Higher values generally retain more detail and produce larger payloads. Compression is lossy, except at quality 100 on Android 10, which uses lossless WebP. Non-finite values use the native default. Does not change screenshot resolution. Android only. Requires `@posthog/react-native-plugin` 2.8.0 or later. **Default** `30` |
-| <a id="screenshotmodebackgroundcapture"></a> `screenshotModeBackgroundCapture?` | `boolean` | Schedule screenshot image capture on a background queue. iOS only Experimental support Warning: Enabling this option will trigger Main Thread Checker warnings and may briefly freeze the app the first time a screenshot is captured. Consider disabling Main Thread Checker in your scheme's run diagnostics when enabling this. **Default** `false` |
-| <a id="screenshotscale"></a> `screenshotScale?` | `number` | **`Experimental`** Experimental. Multiplier for the physical width and height of screenshots, clamped to 0.1–1.0. For example, 0.5 captures half the width and height, or one quarter of the pixels. The logical replay viewport is unchanged. Non-finite values use the native default. Android only. Requires `@posthog/react-native-plugin` 2.8.0 or later. Does not enable session replay or change compression quality or color mode. **Default** `undefined, which uses the native default: one pixel per dp with posthog-android 3.74.0 or later, native resolution with older versions.` |
-| <a id="throttledelayms"></a> `throttleDelayMs?` | `number` | Throttling delay used to reduce the number of snapshots captured and reduce performance impact This is used for capturing the view as a wireframe or screenshot The lower the number more snapshots will be captured but higher the performance impact This value has precedence over iOSdebouncerDelayMs and androidDebouncerDelayMs If this is not set, we will take the max number between iOSdebouncerDelayMs and androidDebouncerDelayMs for back compatibility **Default** `1000` |
+| <a id="screenshotcolormode"></a> `screenshotColorMode?` | `"ARGB_8888"` \| `"RGB_565"` | **`Experimental`** Experimental. Screenshot bitmap pixel format. ARGB_8888 preserves transparency and color precision. RGB_565 uses half the bitmap memory but reduces color precision and removes alpha, making transparent window regions appear black. Unsupported devices fall back to ARGB_8888. Android only. Requires `@posthog/react-native-plugin`. **Default** `'ARGB_8888'` |
+| <a id="screenshotcompressionquality"></a> `screenshotCompressionQuality?` | `number` | **`Experimental`** Experimental. WebP compression quality, clamped to 0–100. Fractional values are truncated. Higher values generally retain more detail and produce larger payloads. Compression is lossy, except at quality 100 on Android 10, which uses lossless WebP. Non-finite values use the native default. Does not change screenshot resolution. Android only. Requires `@posthog/react-native-plugin`. **Default** `30` |
+| <a id="screenshotscale"></a> `screenshotScale?` | `number` | **`Experimental`** Experimental. Multiplier for the physical width and height of screenshots, clamped to 0.1–1.0. For example, 0.5 captures half the width and height, or one quarter of the pixels. The logical replay viewport is unchanged. Non-finite values use the native default. Android only. Requires `@posthog/react-native-plugin`. Does not enable session replay or change compression quality or color mode. **Default** `undefined, which uses the native default of one pixel per dp.` |
+| <a id="throttledelayms"></a> `throttleDelayMs?` | `number` | Throttling delay used to reduce the number of snapshots captured and reduce performance impact This is used for capturing the view as a wireframe or screenshot The lower the number more snapshots will be captured but higher the performance impact **Default** `1000` |
 | <a id="verifyscreenshotmaskalignment"></a> `verifyScreenshotMaskAlignment?` | `boolean` | Verify that masks remain aligned while capturing session replay screenshots. Android only. Requires `@posthog/react-native-plugin`. Enabling this can preserve screenshots during pixel-only redraws, including continuously animated content, but performs additional view hierarchy walks while a screenshot is captured. **Default** `false` |
 
 ### `PostHogSurveyProviderProps`
@@ -3320,7 +3441,7 @@ Common types shared across PostHog SDKs
 | Property | Type |
 | ------ | ------ |
 | <a id="index"></a> `index` | `number` |
-| <a id="type-4"></a> `type` | *typeof* `SurveyQuestionBranchingType.SpecificQuestion` |
+| <a id="type-5"></a> `type` | *typeof* `SurveyQuestionBranchingType.SpecificQuestion` |
 
 ### `Survey`
 
@@ -3353,7 +3474,7 @@ Common types shared across PostHog SDKs
 | <a id="id"></a> `id` | `string` |
 | <a id="internal_targeting_flag_key"></a> `internal_targeting_flag_key?` | `string` |
 | <a id="linked_flag_key"></a> `linked_flag_key?` | `string` |
-| <a id="name"></a> `name` | `string` |
+| <a id="name-1"></a> `name` | `string` |
 | <a id="questions"></a> `questions` | `SurveyQuestion`[] |
 | <a id="schedule"></a> `schedule?` | `SurveySchedule` \| `null` |
 | <a id="start_date"></a> `start_date?` | `string` |
@@ -3369,8 +3490,8 @@ Common types shared across PostHog SDKs
 
 | Property | Type |
 | ------ | ------ |
-| <a id="id-1"></a> `id` | `number` |
-| <a id="name"></a> `name?` | `string` |
+| <a id="id-3"></a> `id` | `number` |
+| <a id="name-4"></a> `name?` | `string` |
 | <a id="steps"></a> `steps?` | `ActionStepType`[] |
 
 ### `SurveyAppearance`
@@ -3542,7 +3663,7 @@ React Native survey appearance, including native-only text scaling options.
 | <a id="buttontext"></a> `buttonText?` | `string` |
 | <a id="description-2"></a> `description?` | `string` \| `null` |
 | <a id="descriptioncontenttype"></a> `descriptionContentType?` | `SurveyQuestionDescriptionContentType` |
-| <a id="id-2"></a> `id` | `string` |
+| <a id="id-4"></a> `id` | `string` |
 | <a id="optional"></a> `optional?` | `boolean` |
 | <a id="originalquestionindex"></a> `originalQuestionIndex` | `number` |
 | <a id="question"></a> `question` | `string` |

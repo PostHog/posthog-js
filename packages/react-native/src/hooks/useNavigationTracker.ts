@@ -3,17 +3,29 @@ import { OptionalReactNativeNavigation } from '../optional/OptionalReactNativeNa
 import type { PostHog } from '../posthog-rn'
 import { PostHogAutocaptureNavigationTrackerOptions } from '../types'
 import { useOverridablePostHog } from './utils'
-import { PostHogNavigationRef } from '../types'
+
+const MISSING_NAVIGATOR_WARNING =
+  '[PostHog] Screen autocapture is disabled because no navigation context was found. ' +
+  'This usually means you use expo-router or PostHogProvider is outside your navigator. ' +
+  'Set autocapture.captureScreens to false and call posthog.screen() manually, or render PostHogProvider inside the navigator. ' +
+  'See https://posthog.com/docs/libraries/react-native#with-expo-router'
+
+const warnedMissingNavigator = new WeakSet<object>()
+
+function warnMissingNavigatorOnce(posthog: PostHog | undefined, error: unknown): void {
+  // JavaScript callers can pass a non-object client, which WeakSet rejects.
+  if (typeof posthog !== 'object' || posthog === null || warnedMissingNavigator.has(posthog)) {
+    return
+  }
+  warnedMissingNavigator.add(posthog)
+  console.warn(MISSING_NAVIGATOR_WARNING, error)
+}
 
 function _useNavigationTrackerDisabled(): void {
   return
 }
 
-function _useNavigationTracker(
-  options?: PostHogAutocaptureNavigationTrackerOptions,
-  navigationRef?: PostHogNavigationRef,
-  client?: PostHog
-): void {
+function _useNavigationTracker(options?: PostHogAutocaptureNavigationTrackerOptions, client?: PostHog): void {
   // oxlint-disable-next-line react-hooks/rules-of-hooks -- This internal function is exported as useNavigationTracker.
   const posthog = useOverridablePostHog(client, 'useNavigationTracker')
 
@@ -23,26 +35,21 @@ function _useNavigationTracker(
   }
 
   let navigationState: any = undefined
-  let navigation: any = navigationRef
+  let navigation: any = undefined
 
   try {
     // oxlint-disable-next-line react/rules-of-hooks
     navigationState = OptionalReactNativeNavigation.useNavigationState((state: any) => state)
-  } catch (error) {
-    // useNavigationState might not be available in static navigation setups
-    // We'll rely on the navigation object to get the current route
-    console.error('useNavigationState error', error)
+  } catch {
+    // Static navigation setups may not expose state; the navigation object still reports the current route.
   }
 
   try {
-    if (!navigation) {
-      // oxlint-disable-next-line react/rules-of-hooks
-      navigation = OptionalReactNativeNavigation.useNavigation()
-    }
+    // oxlint-disable-next-line react/rules-of-hooks
+    navigation = OptionalReactNativeNavigation.useNavigation()
   } catch (error) {
-    // useNavigation hook might not be available in static navigation setups
-    // Navigation tracking will be disabled in this case
-    console.error('useNavigation error', error)
+    // The navigation hooks add their own React hooks once a navigator exists, so keep every hook below this return.
+    warnMissingNavigatorOnce(posthog, error)
     return
   }
 
@@ -51,11 +58,11 @@ function _useNavigationTracker(
     if (!navigation || !posthog) {
       return
     }
-
-    // if you create a navigation ref with createNavigationContainerRef, you need to use the current property to get the navigation object
-    let currentNavigation = navigation
-    if (navigation.current) {
-      currentNavigation = navigation.current
+    if (typeof posthog.screen !== 'function') {
+      console.error(
+        '[PostHog] useNavigationTracker received a client without screen(). Call useNavigationTracker(options, client).'
+      )
+      return
     }
 
     let currentRoute: any = undefined
@@ -64,7 +71,7 @@ function _useNavigationTracker(
     try {
       let isReady = false
       try {
-        isReady = (currentNavigation as any).isReady()
+        isReady = (navigation as any).isReady()
       } catch (error) {
         // keep compatibility with older versions of react-navigation
         isReady = true
@@ -74,7 +81,7 @@ function _useNavigationTracker(
         return
       }
 
-      currentRoute = (currentNavigation as any).getCurrentRoute()
+      currentRoute = (navigation as any).getCurrentRoute()
     } catch (error) {
       // if this happens, we're not in a navigation context, so we can't track the route
       return

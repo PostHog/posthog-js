@@ -125,7 +125,7 @@
     },
     "overrides": [
         {
-            "files": ["packages/next/tests/**", "packages/next/vitest.config.ts"],
+            "files": ["packages/next/tests/**", "packages/next/vitest.config.ts", "packages/react/vitest.config.ts"],
             "rules": {
                 "compat/compat": "off"
             }
@@ -427,6 +427,7 @@
         "packages/react-native/src/tooling/**",
         "packages/web/src/version.ts",
         "packages/browser/**/test_fixtures/**",
-        "packages/convex/src/component/_generated/**"
+        "packages/convex/src/component/_generated/**",
+        "packages/convex/src/events-only/_generated/**"
     ]
 }

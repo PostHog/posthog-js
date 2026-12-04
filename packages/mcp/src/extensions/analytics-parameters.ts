@@ -23,6 +23,7 @@ export interface AnalyticsInjectableJsonSchema {
   anyOf?: unknown
   oneOf?: unknown
   properties?: Record<string, unknown>
+  propertyNames?: unknown
   required?: string[]
   type?: string
 }
