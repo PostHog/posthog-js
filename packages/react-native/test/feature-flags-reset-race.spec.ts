@@ -48,20 +48,20 @@ describe('PostHog RN feature flags across reset()', () => {
     await vi.waitFor(() => expect(flagResponses).toHaveLength(1))
     posthog.reset()
     flagResponses[0]({ featureFlags: { 'private-entitlement': 'admin' } })
-    await previousUser
 
     const listener = vi.fn()
     posthog.onFeatureFlags(listener)
-    await new Promise((resolve) => setTimeout(resolve, 10))
+    await vi.waitFor(() => expect(flagResponses).toHaveLength(2))
 
     expect(posthog.getFeatureFlag('private-entitlement')).toBeUndefined()
     expect(listener).not.toHaveBeenCalled()
 
-    await vi.waitFor(() => expect(flagResponses).toHaveLength(2))
     flagResponses[1]({ featureFlags: { beta: true } })
     await vi.waitFor(() =>
       expect(listener).toHaveBeenCalledWith({ flags: ['beta'], variants: { beta: true }, errorsLoading: false })
     )
     expect(listener).toHaveBeenCalledTimes(1)
+    // The caller of the discarded request is settled by the reload queued for the new identity.
+    await expect(previousUser).resolves.toMatchObject({ flags: ['beta'], variants: { beta: true } })
   })
 })

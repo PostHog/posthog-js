@@ -158,8 +158,8 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
   // Track if an additional reload was requested while a request was in flight
   // This prevents dropping reload requests (e.g., from identify()) when preload is in progress
   private _pendingFlagsRequest?: PendingFlagsRequest
-  // Counts reset() calls, so a /flags response requested for the previous identity isn't stored for the next.
-  private _flagsResetCount = 0
+  // Incremented by reset() and identity changes so a /flags response evaluated for a discarded identity is dropped.
+  private _flagsIdentityEpoch = 0
 
   // The cached /config sessionRecording that a /flags `false` replaced, so a later /flags object can restore it.
   private _sessionRecordingReplacedByFlags?: { value: PostHogRemoteConfig['sessionRecording'] }
@@ -289,7 +289,6 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
    */
   reset(propertiesToKeep?: PostHogPersistedProperty[]): void {
     this.wrap(() => {
-      this._flagsResetCount++
       const allPropertiesToKeep = [
         PostHogPersistedProperty.Queue,
         PostHogPersistedProperty.AiQueue,
@@ -297,6 +296,8 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
         PostHogPersistedProperty.LogsQueue,
         ...(propertiesToKeep || []),
       ]
+
+      this._flagsIdentityEpoch++
 
       // clean up props
       this.clearProps()
@@ -692,6 +693,7 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
       const shouldTransitionToIdentified = idWasSupplied && !identityChanged && !this._isIdentified()
 
       if (identityChanged) {
+        this._flagsIdentityEpoch++
         // Reads made while opted out belong to the previous identity
         this.flagCallsPendingOptIn = new Set()
         // We keep the AnonymousId to be used by flags calls and identify to link the previousId
@@ -1169,9 +1171,11 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
     const sendAnonDistinctId = options?.sendAnonDistinctId ?? true
     const fetchConfig = options?.fetchConfig ?? false
     const triggerOnRemoteConfig = options?.triggerOnRemoteConfig ?? false
+    let discardedForPreviousIdentity = false
+    let queuedReloadForNewIdentity: Promise<PostHogFeatureFlagsResponse | undefined> | undefined
     this._flagsResponsePromise = this._initPromise
       .then(async () => {
-        const resetCount = this._flagsResetCount
+        const identityEpoch = this._flagsIdentityEpoch
         const distinctId = this.getDistinctId()
         const groups = this.props.$groups || {}
         const personProperties =
@@ -1200,11 +1204,18 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
         )
 
         if (result === undefined) return undefined
-        // reset() ran while this request was in flight. Its flags belong to the previous identity, and
-        // reset() queued a reload for the new one, so only the remote config is still used.
-        const isForPreviousIdentity = resetCount !== this._flagsResetCount
+        if (identityEpoch !== this._flagsIdentityEpoch) {
+          this._logger.info('[FEATURE FLAGS] Discarding flags evaluated before reset() or identify().')
+          if (result.success) {
+            this.cacheSessionReplay('flags', result.response)
+            this.syncRemoteConfigSessionRecording(result.response)
+            this.maybeNotifyRemoteConfig(triggerOnRemoteConfig, result.response)
+          }
+          discardedForPreviousIdentity = true
+          return undefined
+        }
         if (!result.success) {
-          if (!this.disableRemoteFeatureFlags && !isForPreviousIdentity) {
+          if (!this.disableRemoteFeatureFlags) {
             // Keep the persisted gate alongside the kept flags — a failed request is not a
             // signal that the server turned minimal flag-called events off.
             const storedDetails = this.getStoredFlagDetails()
@@ -1221,7 +1232,7 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
         const res = result.response
 
         if (res?.quotaLimited?.includes(QuotaLimitedFeature.FeatureFlags)) {
-          if (!this.disableRemoteFeatureFlags && !isForPreviousIdentity) {
+          if (!this.disableRemoteFeatureFlags) {
             const storedDetails = this.getStoredFlagDetails()
             this.setKnownFeatureFlagDetails({
               flags: this.getKnownFeatureFlagDetails()?.flags ?? {},
@@ -1237,11 +1248,11 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
           return res
         }
         if (res?.featureFlags) {
-          if (this.disableRemoteFeatureFlags || isForPreviousIdentity) {
+          if (this.disableRemoteFeatureFlags) {
             this.cacheSessionReplay('flags', res)
             this.syncRemoteConfigSessionRecording(res)
             this.maybeNotifyRemoteConfig(triggerOnRemoteConfig, res)
-            return isForPreviousIdentity ? undefined : res
+            return res
           }
 
           let newFeatureFlagDetails = res
@@ -1290,6 +1301,13 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
         // Check if there's a pending reload request and execute it
         const pendingRequest = this._pendingFlagsRequest
         if (pendingRequest) {
+          // Registered here rather than when discarding: the reset()/identify() reload only queues
+          // itself after awaiting _initPromise, so it may not be pending yet at that point.
+          if (discardedForPreviousIdentity) {
+            queuedReloadForNewIdentity = new Promise((resolve, reject) => {
+              pendingRequest.waiters.push({ resolve, reject })
+            })
+          }
           this._pendingFlagsRequest = undefined
           this._logger.info('Executing pending feature flags reload.')
           // Execute the pending request and resolve its promise with the result
@@ -1302,7 +1320,8 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
             .catch((e) => pendingRequest.waiters.forEach((w) => w.reject(e)))
         }
       })
-    return this._flagsResponsePromise
+    const res = await this._flagsResponsePromise
+    return queuedReloadForNewIdentity ?? res
   }
 
   private setKnownFeatureFlagDetails(flagsResponse: PostHogFlagsStorageFormat | null): void {
