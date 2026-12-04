@@ -362,6 +362,24 @@ export class SessionReplayTriggerGroupsEvaluator {
     return { anyMatched, newlyActivated }
   }
 
+  // Whether the event matches any group's event or screen leg, recording nothing.
+  matchesAny(
+    eventName: string,
+    eventProperties: Record<string, unknown> | undefined,
+    personProperties: Record<string, unknown> | undefined
+  ): boolean {
+    if (eventName === '$snapshot') {
+      return false
+    }
+    return this.groups.some(
+      ({ conditions }) =>
+        (conditions.events.length > 0 &&
+          this.matchesEventLeg(conditions, eventName, eventProperties, personProperties)) ||
+        (eventName === SCREEN_EVENT_NAME &&
+          this.matchesScreenLeg(conditions, eventProperties?.[SCREEN_NAME_PROPERTY], personProperties))
+    )
+  }
+
   // Takes every $screen event, also while no group is armed, so the name is never a screen the app left.
   rememberScreen(sessionId: string, eventName: string, eventProperties: Record<string, unknown> | undefined): boolean {
     const screenName = eventName === SCREEN_EVENT_NAME ? eventProperties?.[SCREEN_NAME_PROPERTY] : undefined

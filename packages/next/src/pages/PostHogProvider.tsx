@@ -1,14 +1,18 @@
 import React from 'react'
 import type { PostHogConfig } from 'posthog-js'
 import { ClientPostHogProvider } from '../client/ClientPostHogProvider.js'
-import { NEXTJS_CLIENT_DEFAULTS, resolveApiKey, resolveHostOrDefault } from '../shared/config.js'
+import {
+    NEXTJS_CLIENT_DEFAULTS,
+    getProjectTokenOption,
+    isSecretClientProjectToken,
+    isUsableClientProjectToken,
+    resolveHostOrDefault,
+    resolveProjectToken,
+    resolveUiHost,
+    type ProjectTokenOptions,
+} from '../shared/config.js'
 
-export interface PagesPostHogProviderProps {
-    /**
-     * PostHog project API key (starts with phc_).
-     * If omitted, reads from `NEXT_PUBLIC_POSTHOG_KEY` env var.
-     */
-    apiKey?: string
+export interface PagesPostHogProviderProps extends ProjectTokenOptions {
     /** Optional posthog-js configuration overrides. */
     clientOptions?: Partial<PostHogConfig>
     children: React.ReactNode
@@ -25,38 +29,44 @@ export interface PagesPostHogProviderProps {
  *
  * export default function App({ Component, pageProps }: AppProps) {
  *   return (
- *     <PostHogProvider apiKey={process.env.NEXT_PUBLIC_POSTHOG_KEY!}>
+ *     <PostHogProvider projectToken={process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN!}>
  *       <Component {...pageProps} />
  *     </PostHogProvider>
  *   )
  * }
  * ```
  */
-let apiKeyWarned = false
-
-export function PostHogProvider({ apiKey: apiKeyProp, clientOptions, children }: PagesPostHogProviderProps) {
-    const apiKey = resolveApiKey(apiKeyProp)
-    if (!apiKey) {
+export function PostHogProvider({ clientOptions, children, ...tokenOptions }: PagesPostHogProviderProps) {
+    const warnedRef = React.useRef<{ secret?: boolean; nonPhc?: boolean }>({})
+    const projectToken = resolveProjectToken(getProjectTokenOption(tokenOptions))
+    if (!projectToken) {
         return <>{children}</>
     }
 
-    if (!apiKeyWarned && !apiKey.startsWith('phc_')) {
-        apiKeyWarned = true
-        // oxlint-disable-next-line no-console
-        console.warn(
-            `[PostHog Next.js] apiKey "${apiKey}" does not start with "phc_". This may not be a valid PostHog project API key.`
-        )
+    const isSecret = isSecretClientProjectToken(projectToken)
+    const shouldWarn = isSecret
+        ? !warnedRef.current.secret
+        : !projectToken.startsWith('phc_') && !warnedRef.current.nonPhc
+    if (isSecret) {
+        warnedRef.current.secret = true
+    } else if (!projectToken.startsWith('phc_')) {
+        warnedRef.current.nonPhc = true
+    }
+    if (!isUsableClientProjectToken(projectToken, shouldWarn)) {
+        return <>{children}</>
     }
 
     const host = resolveHostOrDefault(clientOptions?.api_host)
+    const uiHost = resolveUiHost(host, clientOptions?.ui_host)
     const resolvedOptions: Partial<PostHogConfig> = {
         ...NEXTJS_CLIENT_DEFAULTS,
         ...clientOptions,
         ...(host ? { api_host: host } : {}),
+        ...(uiHost ? { ui_host: uiHost } : {}),
     }
 
     return (
-        <ClientPostHogProvider apiKey={apiKey} options={resolvedOptions}>
+        <ClientPostHogProvider projectToken={projectToken} options={resolvedOptions}>
             {children}
         </ClientPostHogProvider>
     )

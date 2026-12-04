@@ -5,7 +5,7 @@ import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
 const dist = resolve(__dirname, '../dist');
-const vite6Baseline = { rawBytes: 1_290_000, gzipBytes: 312_500 };
+const vite6Baseline = { rawBytes: 1_299_000, gzipBytes: 314_000 };
 
 describe('build output', () => {
   it('stays within the Vite 6 size baseline', () => {

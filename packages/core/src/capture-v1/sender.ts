@@ -1,4 +1,5 @@
-import { type FetchLike, type PostHogFetchOptions, type PostHogFetchResponse, uuidv7 } from '@posthog/core'
+import type { FetchLike, PostHogFetchOptions, PostHogFetchResponse } from '../types'
+import { uuidv7 } from '../vendor/uuidv7'
 
 import { type CaptureCodec, type CaptureCompression, webCompressor } from './compression'
 import {
@@ -45,6 +46,9 @@ async function raceAbort<T>(work: Promise<T>, signal: AbortSignal | undefined): 
   }
 }
 
+// What a compression that outlasts the request timeout resolves to in encodeBody.
+const COMPRESSION_TIMED_OUT = Symbol('compression timed out')
+
 function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
     const onAbort = (): void => {
@@ -77,12 +81,20 @@ export interface V1CaptureSenderConfig {
   host: string
   /** The capture lane this sender posts to. */
   path: CaptureEndpoint
-  apiKey: string
+  /** The project token, sent as `Authorization: Bearer <projectToken>`. */
+  projectToken: string
+  /**
+   * @deprecated Pass `projectToken`. Read only when `projectToken` is missing, for SDK builds
+   * published before the rename.
+   */
+  apiKey?: string
   /** The `PostHog-Sdk-Info` library name. PostHog fills `$lib` from it only for an event that has no `$lib`. */
   libraryId: string
   libraryVersion: string
   /** Value for the `User-Agent` header, if the runtime allows setting it. */
   userAgent?: string
+  /** Extra headers sent on every request. A header the sender sets itself always wins, whatever its case. */
+  extraHeaders?: Record<string, string>
   historicalMigration: boolean
   /** The body encoding; a body that fails to compress is sent uncompressed. */
   compression: CaptureCompression
@@ -117,6 +129,40 @@ export interface V1SendOptions {
    * as undelivered.
    */
   keepUnsent?: boolean
+  /**
+   * For an SDK with a durable queue. When set, events the server asked to resend (a retryable
+   * status or `retry` results on the last attempt) and a batch of more than one event that got a
+   * `413` are returned to the caller unreported, and this is called once with why, so the caller can
+   * wait or halve the batch before sending them again. Unsent events (`keepUnsent`) also call it.
+   */
+  onDeferred?: (deferral: V1SendDeferral) => void
+  /**
+   * The request these events were kept from, when they are exactly the events it left to send again.
+   * The send reuses its request ID and `created_at` and continues its attempt numbers.
+   */
+  retryOf?: V1RequestIdentity
+}
+
+/** A capture request's identity, which a resend of the same events keeps. */
+export interface V1RequestIdentity {
+  requestId: string
+  /** The batch's `created_at`. */
+  createdAt: string
+  /** The `PostHog-Attempt` of the request's last attempt. */
+  attempt: number
+}
+
+export interface V1SendDeferral {
+  /** Why the events were kept, such as `HTTP 404`, for logs. */
+  reason: string
+  /** The server's `Retry-After`, when the last response carried one. */
+  retryAfterMs?: number
+  /** The batch got a `413` and should be resent in smaller batches. */
+  tooLarge: boolean
+  /** The last attempt hit `requestTimeoutMs` before a response was read. */
+  timedOut?: boolean
+  /** The request the events were kept from, for a resend of exactly those events to pass as `retryOf`. */
+  request: V1RequestIdentity
 }
 
 interface RedirectOutcome {
@@ -172,10 +218,12 @@ export class V1CaptureSender {
       return []
     }
 
-    const { signal, keepUnsent = false } = options
-    const requestId = this.generateRequestId()
+    const { signal, keepUnsent = false, onDeferred, retryOf } = options
+    const requestId = retryOf?.requestId ?? this.generateRequestId()
     // created_at is generated once and stays stable across every retry.
-    const createdAt = new Date(this.now()).toISOString()
+    const createdAt = retryOf?.createdAt ?? new Date(this.now()).toISOString()
+    const attemptsBefore = retryOf?.attempt ?? 0
+    let lastAttempt = attemptsBefore
     const url = `${this.config.host}${this.config.path}`
     const drops: CaptureDroppedEvent[] = []
     const loss = new CaptureLossTally()
@@ -184,10 +232,22 @@ export class V1CaptureSender {
     const unsent = (cause: unknown, failure: string): T[] => {
       if (keepUnsent) {
         this.surfacePartialDrops(requestId, drops, loss)
+        const timedOut = cause instanceof Error && timeoutErrors.has(cause)
+        onDeferred?.({
+          reason: failure,
+          tooLarge: false,
+          ...(timedOut ? { timedOut } : {}),
+          request: { requestId, createdAt, attempt: lastAttempt },
+        })
         return pending
       }
       this.surfaceBatchFailure(requestId, drops, pending, cause, loss, failure)
       return []
+    }
+    const deferred = (kept: T[], deferral: Omit<V1SendDeferral, 'request'>): T[] => {
+      this.surfacePartialDrops(requestId, drops, loss)
+      onDeferred?.({ ...deferral, request: { requestId, createdAt, attempt: lastAttempt } })
+      return kept
     }
 
     // Always make one attempt, so a bad budget reports a delivery error instead of dropping the batch silently.
@@ -203,7 +263,8 @@ export class V1CaptureSender {
       let captureAttempt: V1CaptureAttempt | undefined
       let retryDelayMs: number | undefined
       try {
-        captureAttempt = await this.sendOnce(url, payload, attempt, requestId, signal)
+        lastAttempt = attemptsBefore + attempt
+        captureAttempt = await this.sendOnce(url, payload, lastAttempt, requestId, signal)
         const { response, signal: attemptSignal, redirectFailure } = captureAttempt
         const { status } = response
         if (redirectFailure !== undefined) {
@@ -213,6 +274,12 @@ export class V1CaptureSender {
           return []
         }
         if (status < 200 || status >= 300) {
+          const tooLarge = status === 413 && pending.length > 1
+          if (onDeferred && (tooLarge || (isLastAttempt && RETRYABLE_STATUSES.has(status)))) {
+            const retryAfterMs = this.parseRetryAfter(response)
+            await captureAttempt.waitFor(captureAttempt.cancelBody()).catch(() => {})
+            return deferred(pending, { reason: `HTTP ${status}`, retryAfterMs, tooLarge })
+          }
           if (!isLastAttempt && RETRYABLE_STATUSES.has(status)) {
             const retryAfterMs = this.parseRetryAfter(response)
             await captureAttempt.waitFor(captureAttempt.cancelBody()).catch(() => {})
@@ -251,6 +318,13 @@ export class V1CaptureSender {
           if (retryable.length === 0) {
             this.surfacePartialDrops(requestId, drops, loss)
             return []
+          }
+          if (isLastAttempt && onDeferred) {
+            return deferred(retryable, {
+              reason: 'the server asked to retry them',
+              retryAfterMs: this.parseRetryAfter(response),
+              tooLarge: false,
+            })
           }
           if (isLastAttempt) {
             loss.add(`still marked for retry after ${maxAttempts} attempt(s) (HTTP ${status})`, retryable.length)
@@ -317,9 +391,13 @@ export class V1CaptureSender {
     requestId: string,
     externalSignal: AbortSignal | undefined
   ): Promise<V1CaptureAttempt> {
-    const headers = this.buildHeaders(attempt, requestId)
     // Compression runs on the libuv pool, so a busy pool must not hold the request past an external deadline.
-    const body = await raceAbort(this.encodeBody(payload, headers), externalSignal)
+    const { body, contentEncoding } = await this.encodeBody(payload, externalSignal)
+    // Built after compression, so the request timestamp is when the request starts.
+    const headers = this.buildHeaders(attempt, requestId)
+    if (contentEncoding) {
+      headers['Content-Encoding'] = contentEncoding
+    }
 
     const controller = new AbortController()
     let timeoutPhase = 'waiting for response headers'
@@ -459,31 +537,51 @@ export class V1CaptureSender {
     }
   }
 
-  /** Compresses `payload` with the configured codec and sets `Content-Encoding` to match. */
-  private async encodeBody(payload: string, headers: PostHogFetchOptions['headers']): Promise<string | Uint8Array> {
+  /** Compresses `payload` with the configured codec; `contentEncoding` names the codec when it compressed. */
+  private async encodeBody(
+    payload: string,
+    signal: AbortSignal | undefined
+  ): Promise<{ body: string | Uint8Array; contentEncoding?: string }> {
     const codec = this.config.compression
     if (codec === 'none') {
-      return payload
+      return { body: payload }
     }
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const compressed = await this.compress(payload, codec)
-      if (compressed !== null) {
-        headers['Content-Encoding'] = codec
-        return compressed
+      const compression = this.compress(payload, codec)
+      // A compressor that settles after the deadline is ignored, so it can't start a request late.
+      compression.catch(() => {})
+      const timedOut = new Promise<typeof COMPRESSION_TIMED_OUT>((resolve) => {
+        timer = setTimeout(() => resolve(COMPRESSION_TIMED_OUT), this.config.requestTimeoutMs)
+      })
+      const compressed = await raceAbort(Promise.race([compression, timedOut]), signal)
+      if (compressed === COMPRESSION_TIMED_OUT) {
+        if (this.config.isDebug) {
+          console.error(
+            `Capture request body ${codec} compression took over ${this.config.requestTimeoutMs}ms, sending it uncompressed`
+          )
+        }
+      } else if (compressed !== null) {
+        return { body: compressed, contentEncoding: codec }
       }
     } catch (error) {
+      if (signal?.aborted) {
+        throw error
+      }
       if (this.config.isDebug) {
         console.error(`Failed to ${codec} compress the capture request body`, error)
       }
+    } finally {
+      clearTimeout(timer)
     }
-    return payload
+    return { body: payload }
   }
 
   private buildHeaders(attempt: number, requestId: string): PostHogFetchOptions['headers'] {
     const sdkInfo = `${this.config.libraryId}/${this.config.libraryVersion}`
     const headers: { [key: string]: string } = {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${this.config.apiKey}`,
+      Authorization: `Bearer ${this.config.projectToken ?? this.config.apiKey}`,
       'PostHog-Sdk-Info': sdkInfo,
       'PostHog-Attempt': String(attempt),
       'PostHog-Request-Id': requestId,
@@ -492,6 +590,19 @@ export class V1CaptureSender {
     }
     if (this.config.userAgent) {
       headers['User-Agent'] = this.config.userAgent
+    }
+    const extraHeaders = this.config.extraHeaders
+    if (extraHeaders) {
+      const reserved = new Set([
+        'user-agent',
+        'content-encoding',
+        ...Object.keys(headers).map((name) => name.toLowerCase()),
+      ])
+      for (const [name, value] of Object.entries(extraHeaders)) {
+        if (!reserved.has(name.toLowerCase())) {
+          headers[name] = value
+        }
+      }
     }
     return headers
   }

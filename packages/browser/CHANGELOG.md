@@ -1,5 +1,63 @@
 # posthog-js
 
+## 1.457.7
+
+### Patch Changes
+
+- [#6050](https://github.com/PostHog/posthog-js/pull/6050) [`c59b460`](https://github.com/PostHog/posthog-js/commit/c59b460fc161a8233cd0ae38d285b1dafcf6feee) Thanks [@marandaneto](https://github.com/marandaneto)! - Fix `getRemoteConfigPayload` returning undefined for `/flags?v=2` responses, and decode JSON payloads like `getFeatureFlagPayload`.
+  (2026-12-04)
+- Updated dependencies [[`c59b460`](https://github.com/PostHog/posthog-js/commit/c59b460fc161a8233cd0ae38d285b1dafcf6feee)]:
+  - @posthog/browser-common@0.15.5
+
+## 1.457.6
+
+### Patch Changes
+
+- [#6054](https://github.com/PostHog/posthog-js/pull/6054) [`f36bb04`](https://github.com/PostHog/posthog-js/commit/f36bb04882626563bcc35ba30c7f85933dbb6c37) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Mask configured personal-data URL query parameters even when their keys are percent-encoded or `+`-encoded.
+  (2026-12-04)
+- Updated dependencies [[`acdf36a`](https://github.com/PostHog/posthog-js/commit/acdf36ab3e384d188c56905fd05260377a1d88dc), [`f36bb04`](https://github.com/PostHog/posthog-js/commit/f36bb04882626563bcc35ba30c7f85933dbb6c37)]:
+  - @posthog/core@1.71.1
+  - @posthog/browser-common@0.15.4
+
+## 1.457.5
+
+### Patch Changes
+
+- [#6044](https://github.com/PostHog/posthog-js/pull/6044) [`e89454a`](https://github.com/PostHog/posthog-js/commit/e89454a0683da5d573ff3c9e1139d58c4589fb9c) Thanks [@TueHaulund](https://github.com/TueHaulund)! - Record DOM nested up to 100 levels deep in session replay when event compression is on, instead of cutting it at 50. An event sent uncompressed is still cut at 50 levels so capture can parse it.
+
+  Mask text inside the shadow DOM of an element marked for text masking, including when that element has no other children or is added after recording starts. Mask the document of a same-origin iframe marked for text masking. (2026-12-03)
+
+- Updated dependencies [[`e89454a`](https://github.com/PostHog/posthog-js/commit/e89454a0683da5d573ff3c9e1139d58c4589fb9c)]:
+  - @posthog/browser-common@0.15.3
+
+## 1.457.4
+
+### Patch Changes
+
+- [#6045](https://github.com/PostHog/posthog-js/pull/6045) [`776662a`](https://github.com/PostHog/posthog-js/commit/776662aabffa5d84711dbbdd385a30278220bcf0) Thanks [@ablaszkiewicz](https://github.com/ablaszkiewicz)! - Stop webpack's source-map-loader and Vite from warning about missing posthog-js sources
+  (2026-12-03)
+
+## 1.457.3
+
+### Patch Changes
+
+- [#6043](https://github.com/PostHog/posthog-js/pull/6043) [`8d6f361`](https://github.com/PostHog/posthog-js/commit/8d6f361c18436e2f7e5a2302db6927fcfc644561) Thanks [@clr182](https://github.com/clr182)! - Record deeply nested content in a same-origin iframe after a full snapshot. The recorder's 50-level DOM depth limit now counts from the iframe's own document, not from the top of the parent page.
+  (2026-12-03)
+
+## 1.457.2
+
+### Patch Changes
+
+- [#6025](https://github.com/PostHog/posthog-js/pull/6025) [`30c7309`](https://github.com/PostHog/posthog-js/commit/30c730999224c904413eabbf4647b32e465bee84) Thanks [@posthog](https://github.com/apps/posthog)! - Session replay restarts its recorder when rrweb stops recording before the first full snapshot, so the recording does not play back black.
+  (2026-12-03)
+
+## 1.457.1
+
+### Patch Changes
+
+- [#6029](https://github.com/PostHog/posthog-js/pull/6029) [`3642eea`](https://github.com/PostHog/posthog-js/commit/3642eeaca4c5604689f5e900fd56afe836457664) Thanks [@clr182](https://github.com/clr182)! - Show the click indicator for every click in a replay, not only the first one.
+  (2026-12-03)
+
 ## 1.457.0
 
 ### Minor Changes

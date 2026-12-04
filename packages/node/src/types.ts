@@ -17,7 +17,7 @@ import type {
   TracesConfig,
 } from '@posthog/core'
 import { ContextData, ContextOptions } from './extensions/context/types'
-import type { V1EventOptions } from './capture-v1/types'
+import type { V1EventOptions } from '@posthog/core/capture-v1'
 
 /** Processing options sent with an event to capture v1. */
 export type EventOptions = V1EventOptions
@@ -1243,8 +1243,8 @@ export interface IPostHog {
   readonly metrics: Metrics
 
   /**
-   * @description The `posthog.emails` API: sends transactional email from PostHog email templates.
-   * Needs `secretKey`, a project secret API key with the `transactional_email:write` scope.
+   * @description The `posthog.emails` API: sends transactional email from PostHog templates or from content
+   * your code rendered, reads send status, and sets topic preferences. Needs `secretKey`.
    */
   readonly emails: Emails
 

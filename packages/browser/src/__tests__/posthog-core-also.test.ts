@@ -1348,6 +1348,35 @@ describe('posthog core', () => {
             expect(posthog.capture).toHaveBeenCalledWith('$pageleave')
         })
 
+        it('masks percent-encoded custom personal data query keys on $pageleave', () => {
+            const originalHref = window.location.href
+            window.history.replaceState({}, '', '/callback?%61ccess_token=secret1&access%5Ftoken=secret2&keep=ok')
+            try {
+                const enqueue = vi.fn()
+                const posthog = posthogWith(
+                    {
+                        capture_pageview: false,
+                        capture_pageleave: true,
+                        mask_personal_data_properties: true,
+                        custom_personal_data_properties: ['access_token'],
+                        request_batching: true,
+                    },
+                    { _requestQueue: { enqueue, unload: vi.fn() } as unknown as RequestQueue }
+                )
+
+                posthog._handle_unload()
+
+                expect(enqueue).toHaveBeenCalledTimes(1)
+                const queuedData = enqueue.mock.calls[0][0].data
+                expect(queuedData.event).toBe('$pageleave')
+                expect(queuedData.properties.$current_url).toBe(
+                    `${window.location.origin}/callback?%61ccess_token=<masked>&access%5Ftoken=<masked>&keep=ok`
+                )
+            } finally {
+                window.history.replaceState({}, '', originalHref)
+            }
+        })
+
         it('calls requestQueue unload', () => {
             const posthog = posthogWith(
                 {

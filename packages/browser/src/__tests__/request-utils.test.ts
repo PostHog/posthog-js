@@ -167,6 +167,18 @@ describe('request utils', () => {
                 ['query'],
                 'https://www.example.com/?query=<masked>#/route#section',
             ],
+            [
+                'masks percent-encoded query param keys',
+                'https://www.example.com/callback?access%5Ftoken=secret&%61ccess_token=secret2&safe=1',
+                ['access_token'],
+                'https://www.example.com/callback?access%5Ftoken=<masked>&%61ccess_token=<masked>&safe=1',
+            ],
+            [
+                'masks plus-encoded query param keys',
+                'https://www.example.com/callback?user+email=person@example.com&safe=1',
+                ['user email'],
+                'https://www.example.com/callback?user+email=<masked>&safe=1',
+            ],
         ])('%s', (_name, url, params, expected) => {
             expect(maskQueryParams(url, params, '<masked>')).toEqual(expected)
         })
