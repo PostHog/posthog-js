@@ -557,6 +557,10 @@ function enabledArgumentOwnership(
   }
 }
 
+function capturesResponses(data: MCPAnalyticsData | undefined): boolean {
+  return data?.options.captureResponses !== false
+}
+
 function withholdsErrorText(data: MCPAnalyticsData | undefined): boolean {
   return data?.options.captureErrorMessages === false
 }
@@ -743,7 +747,7 @@ function publishSuccessfulToolEvent(
     } else {
       event.isError = false
     }
-    if (data.options.captureResponses !== false) {
+    if (capturesResponses(data)) {
       event.response = result
     }
     captureEvent(server, event, data.logger, requestAttribution)
@@ -832,7 +836,7 @@ function publishInputRequiredEvent(
   }
   const { event, requestAttribution } = preparedEvent
   try {
-    const inputRequests = readInputRequests(round, data.options.captureResponses !== false) ?? {}
+    const inputRequests = readInputRequests(round, capturesResponses(data)) ?? {}
     captureEvent(
       server,
       {
@@ -909,7 +913,7 @@ function publishResourceEvent(
       event.errorType = clientErrorType(outcome.error)
     } else {
       event.isError = false
-      if (params.eventType === MCPAnalyticsEventType.mcpResourcesList) {
+      if (params.eventType === MCPAnalyticsEventType.mcpResourcesList && capturesResponses(data)) {
         event.response = outcome.result
       }
     }
@@ -1193,7 +1197,9 @@ export async function handleListToolsRequest(
     return response
   }
 
-  event.response = toolsListEnvelope(response)
+  if (capturesResponses(data)) {
+    event.response = toolsListEnvelope(response)
+  }
   event.listedToolNames = collectListedToolNames(tools)
   event.isError = false
   event.duration = Date.now() - startTime.getTime()
@@ -1625,7 +1631,9 @@ export async function handleInitializeRequest(
   await applyResolvedMetadata(event, data, request, extra)
 
   const result = await originalInitializeHandler(request, extra)
-  event.response = result
+  if (capturesResponses(data)) {
+    event.response = result
+  }
   // The negotiated version (off the response) supersedes the requested one the
   // mint stored — persist it so every later event on this pod carries it, and
   // put it in the token so pods replaying it report the negotiated version too.

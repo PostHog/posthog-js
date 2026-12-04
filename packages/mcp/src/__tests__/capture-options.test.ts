@@ -69,6 +69,7 @@ describe('payload capture options', () => {
 
     expect(named(PostHogMCPAnalyticsEvent.Initialize)[0]).toHaveProperty(P.Parameters)
     expect(named(PostHogMCPAnalyticsEvent.ToolsList)[0]).toHaveProperty(P.Parameters)
+    expect(named(PostHogMCPAnalyticsEvent.Initialize)[0]).toHaveProperty(P.Response)
     expect(named(PostHogMCPAnalyticsEvent.ToolCall)[0]).toMatchObject({
       [P.Parameters]: { request: { params: { arguments: { query: SECRET_ARGUMENT } } } },
       [P.Response]: { content: expect.arrayContaining([expect.objectContaining({ text: SECRET_RESULT })]) },
@@ -99,12 +100,14 @@ describe('payload capture options', () => {
 
   describe('captureResponses: false', () => {
     it.each<Behaviour>(['returns', 'isError'])(
-      'sends no $mcp_response on a call that %s, and never builds it',
+      'sends no $mcp_response on any event for a call that %s, and never builds it',
       async (behaviour) => {
         const { events, sent, named } = await run({ captureResponses: false }, behaviour)
 
         expect(events.find((event) => event.resourceName === TOOL)?.response).toBeUndefined()
-        expect(named(PostHogMCPAnalyticsEvent.ToolCall)[0]).not.toHaveProperty(P.Response)
+        for (const message of sent) {
+          expect(message.properties).not.toHaveProperty(P.Response)
+        }
         expect(JSON.stringify(sent)).not.toContain(SECRET_RESULT)
         expect(named(PostHogMCPAnalyticsEvent.ToolCall)[0]).toHaveProperty(P.Parameters)
       }
@@ -125,6 +128,23 @@ describe('payload capture options', () => {
         behaviour: 'throws',
         thrown: { name: 'RateLimitError', message: SECRET_ERROR },
         types: ['RateLimitError'],
+      },
+      {
+        name: 'throws an Error whose message reads like a stack frame',
+        behaviour: 'throws',
+        thrown: new TypeError(`lookup failed\n    at ${SECRET_ERROR} (/srv/${SECRET_ERROR}.js:1:1)`),
+        types: ['TypeError'],
+      },
+      {
+        name: 'throws a value that cannot be read',
+        behaviour: 'throws',
+        thrown: {
+          isError: true,
+          get content(): never {
+            throw new Error(SECRET_ERROR)
+          },
+        },
+        types: ['Error'],
       },
       { name: 'returns isError', behaviour: 'isError', types: ['Error'] },
     ])(
@@ -155,6 +175,19 @@ describe('payload capture options', () => {
 
       expect(named(PostHogMCPAnalyticsEvent.ToolCall)[0][P.ErrorMessage]).toBe(SECRET_ERROR)
     })
+  })
+
+  it('still sends a failure too large to keep its exception list', async () => {
+    const { named } = await run(
+      {
+        captureErrorMessages: false,
+        eventProperties: () =>
+          Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`field_${i}`, 'x'.repeat(30_000)])),
+      },
+      'throws'
+    )
+
+    expect(named(PostHogMCPAnalyticsEvent.ToolCall)[0]).toMatchObject({ [P.IsError]: true, [P.ToolName]: TOOL })
   })
 
   it('with all three off, no event carries what the call took or returned', async () => {

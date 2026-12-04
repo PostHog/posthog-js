@@ -439,7 +439,7 @@ instrument(server, posthog, {
 | Option                 | When `false`                                                                                                                                                                                                            |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `captureParameters`    | No event carries `$mcp_parameters`. Argument names (`$mcp_input_keys`), intent, model and conversation id are still captured.                                                                                           |
-| `captureResponses`     | `$mcp_tool_call` carries no `$mcp_response`, and each request in `$mcp_input_requests` keeps only its `method` and, for an elicitation, its `mode`.                                                                     |
+| `captureResponses`     | No event carries `$mcp_response`: tool results, resource listings, and the `tools/list` and `initialize` results. Each request in `$mcp_input_requests` keeps only its `method` and, for an elicitation, its `mode`.    |
 | `captureErrorMessages` | `$mcp_error_message` and the `$exception` value are `Tool <name> returned an error`, or `tools/list returned an error` for a failed listing. The failure, `$mcp_error_type` and `$mcp_error_status` are still captured. |
 
 An option that is off skips the work, not only the property: the SDK does not serialize, sanitize

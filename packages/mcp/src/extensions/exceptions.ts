@@ -66,8 +66,35 @@ export function captureException(error: unknown, fallback?: unknown): CoreErrorT
  * its content is the response, so it is not read at all.
  */
 export function setEventError(event: McpEvent, withholdText: boolean, error: unknown, fallback?: unknown): void {
-  event.error = captureException(withholdText && isCallToolResult(error) ? '' : error, fallback)
+  event.error = captureException(withholdText ? withoutText(error) : error, fallback)
   event.withholdErrorText = withholdText
+}
+
+const MAX_CAUSES = 10
+
+/**
+ * `error` without its text. An engine writes an `Error`'s message at the top of its stack, where
+ * the stack parser can read a message line as a frame, so the message is cut from the stack too.
+ * A value that throws when read is returned as it is, for `captureException` to recover from.
+ */
+function withoutText(error: unknown, causes = MAX_CAUSES): unknown {
+  try {
+    if (isCallToolResult(error)) {
+      return ''
+    }
+    if (!(error instanceof Error)) {
+      return error
+    }
+    const bare = new Error('')
+    bare.name = error.name || error.constructor.name
+    bare.stack = error.message ? error.stack?.replace(error.message, '') : error.stack
+    if (error.cause !== undefined && causes > 0) {
+      bare.cause = withoutText(error.cause, causes - 1)
+    }
+    return bare
+  } catch {
+    return error
+  }
 }
 
 /** JSON-RPC codes a server uses to reject what the client sent: bad params, an unknown resource. */
