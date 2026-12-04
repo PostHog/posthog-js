@@ -4,6 +4,14 @@ import type { PostHog } from '../posthog-rn'
 import { PostHogAutocaptureNavigationTrackerOptions } from '../types'
 import { useOverridablePostHog } from './utils'
 
+const MISSING_NAVIGATOR_WARNING =
+  '[PostHog] Screen autocapture is disabled because no navigation context was found. ' +
+  'This usually means you use expo-router or PostHogProvider is outside your navigator. ' +
+  'Set autocapture.captureScreens to false and call posthog.screen() manually, or render PostHogProvider inside the navigator. ' +
+  'See https://posthog.com/docs/libraries/react-native#with-expo-router'
+
+const warnedMissingNavigator = new WeakSet<PostHog>()
+
 function _useNavigationTrackerDisabled(): void {
   return
 }
@@ -19,25 +27,30 @@ function _useNavigationTracker(options?: PostHogAutocaptureNavigationTrackerOpti
 
   let navigationState: any = undefined
   let navigation: any = undefined
+  let missingNavigator = false
 
   try {
     // oxlint-disable-next-line react/rules-of-hooks
     navigationState = OptionalReactNativeNavigation.useNavigationState((state: any) => state)
-  } catch (error) {
-    // useNavigationState might not be available in static navigation setups
-    // We'll rely on the navigation object to get the current route
-    console.error('useNavigationState error', error)
+  } catch {
+    // Static navigation setups may not expose state; the navigation object still reports the current route.
   }
 
   try {
     // oxlint-disable-next-line react/rules-of-hooks
     navigation = OptionalReactNativeNavigation.useNavigation()
-  } catch (error) {
-    // useNavigation hook might not be available in static navigation setups
-    // Navigation tracking will be disabled in this case
-    console.error('useNavigation error', error)
-    return
+  } catch {
+    missingNavigator = true
   }
+
+  // oxlint-disable-next-line react/rules-of-hooks
+  useEffect(() => {
+    if (!missingNavigator || !posthog || warnedMissingNavigator.has(posthog)) {
+      return
+    }
+    warnedMissingNavigator.add(posthog)
+    console.warn(MISSING_NAVIGATOR_WARNING)
+  }, [missingNavigator, posthog])
 
   // oxlint-disable-next-line react/rules-of-hooks
   const trackRoute = useCallback((): void => {
