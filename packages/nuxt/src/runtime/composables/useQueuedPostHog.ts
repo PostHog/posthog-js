@@ -12,7 +12,8 @@ import { noopPostHog, type QueuedPostHog } from '../client/queue'
  * the default eager loading, calls go straight to the PostHog client.
  *
  * Only methods that don't return a value are available. Use `usePostHog()` for everything else.
- * During server-side rendering, calls are ignored.
+ * During server-side rendering, calls are ignored. Nuxt plugins that use it must run after the PostHog
+ * plugin, so add `dependsOn: ['posthog-client']` to them.
  *
  * @example
  * ```ts
@@ -23,10 +24,14 @@ import { noopPostHog, type QueuedPostHog } from '../client/queue'
  * @returns A PostHog client limited to calls that can be queued
  */
 export function useQueuedPostHog(): QueuedPostHog {
-  const { $posthog, $posthogQueued } = useNuxtApp()
-  return (
+  const { $posthog, $posthogQueued, ssrContext } = useNuxtApp()
+  const client =
     ($posthogQueued as (() => QueuedPostHog) | undefined)?.() ??
-    ($posthog as (() => PostHog | undefined) | undefined)?.() ??
-    noopPostHog
-  )
+    ($posthog as (() => PostHog | undefined) | undefined)?.()
+  if (!client && !ssrContext) {
+    console.error(
+      "[PostHog] useQueuedPostHog() was called before the PostHog plugin ran, so this call is ignored. In a Nuxt plugin, add dependsOn: ['posthog-client']."
+    )
+  }
+  return client ?? noopPostHog
 }

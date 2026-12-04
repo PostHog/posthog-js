@@ -471,8 +471,19 @@ function testUseQueuedPostHogFallsBack() {
     loadRuntime('composables/useQueuedPostHog.ts', { '#app': { useNuxtApp: () => nuxtApp }, vue }).useQueuedPostHog()
 
   assert.equal(load({ $posthog: () => posthog }), posthog)
-  const noop = load({})
-  assert.equal(noop.capture('server side'), undefined)
+
+  const error = console.error
+  const errors = []
+  console.error = (...args) => errors.push(args)
+  try {
+    load({ ssrContext: {} }).capture('server side')
+    assert.equal(errors.length, 0)
+    load({}).capture('before the plugin ran')
+    assert.equal(errors.length, 1)
+    assert.match(errors[0][0], /dependsOn: \['posthog-client'\]/)
+  } finally {
+    console.error = error
+  }
 }
 
 async function testFeatureFlagComposablePicksUpLateClient() {

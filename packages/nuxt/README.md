@@ -28,7 +28,8 @@ In lazy mode:
   (`identify`, `alias`, `reset`, `group`, `resetGroups`), and session recording
   start/stop calls.
   If `posthog-js` fails to load, queued calls, including consent calls, are
-  discarded, so persist consent choices in your app.
+  discarded, so persist consent choices in your app. In a Nuxt plugin, add
+  `dependsOn: ['posthog-client']` so it runs after the PostHog plugin.
   Queued `capture` calls keep the time they were made, and the returned client
   keeps working after `posthog-js` loads. With eager loading, it returns the
   PostHog client. Queued calls are replayed after `init`, so to start opted
