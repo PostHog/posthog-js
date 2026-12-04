@@ -40,6 +40,7 @@ import type {
   StartSpanOptions,
   TraceSdkContext,
   UnresolvedFlagReason,
+  PostHogFlagsKnownAbsentPropertyKeys,
 } from '@posthog/core'
 import {
   AllFlagsOptions,
@@ -87,22 +88,23 @@ import {
   type FeatureFlagEvaluationContext,
   FeatureFlagsPoller,
   InconclusiveMatchError,
+  isUsableGroupKey,
   RequiresServerEvaluation,
 } from './extensions/feature-flags/feature-flags'
 import ErrorTracking from './extensions/error-tracking'
 import { getActiveTraceProperties } from './extensions/error-tracking/trace-context'
 import { PostHogMemoryStorage } from './storage-memory'
 import { ContextData, ContextOptions, IPostHogContext } from './extensions/context/types'
-import { V1CaptureSender, type V1CaptureSenderConfig } from './capture-v1/sender'
-import { AI_CAPTURE_ENDPOINT, ANALYTICS_CAPTURE_ENDPOINT, type CaptureEndpoint } from './capture-v1/types'
-import type { CaptureError } from './capture-v1/errors'
+import { V1CaptureSender, type V1CaptureSenderConfig } from '@posthog/core/capture-v1'
+import { AI_CAPTURE_ENDPOINT, ANALYTICS_CAPTURE_ENDPOINT, type CaptureEndpoint } from '@posthog/core/capture-v1'
+import type { CaptureError } from '@posthog/core/capture-v1'
 import { RemoteConfigPayloadError } from './remote-config-errors'
 import { CaptureLane, type CaptureLaneConfig } from './capture-lane/lane'
 import { AI_MAX_PROPERTIES_BYTES, ANALYTICS_MAX_EVENT_BYTES, CAPTURE_BATCH_TARGET_BYTES } from './capture-lane/limits'
 import { type CaptureSettings, resolveCaptureSettings } from './capture-lane/settings'
-import { type CaptureCompressor, resolveCaptureCodec, webCompressor } from './capture-v1/compression'
-import { canonicalizeUuid, eventUuidv7 } from './capture-v1/uuid'
-import { readEventOptions } from './capture-v1/transform'
+import { type CaptureCompressor, resolveCaptureCodec, webCompressor } from '@posthog/core/capture-v1'
+import { canonicalizeUuid, eventUuidv7 } from '@posthog/core/capture-v1'
+import { readEventOptions } from '@posthog/core/capture-v1'
 import {
   dropIdentifyStyleLegacyPersonProfile,
   fillIdentifyStylePersonProfile,
@@ -417,6 +419,58 @@ function buildFlagEventProperties(flagValues: Record<string, FeatureFlagValue> |
     additionalProperties['$active_feature_flags'] = activeFlags
   }
   return additionalProperties
+}
+
+// The flags service rejects longer lists, so they fail here instead of on a remote fallback.
+const MAX_KNOWN_ABSENT_PROPERTY_KEYS = 1000
+// Persons-table fields such as `created_at` are not person properties, so known absence never hides them.
+const PERSON_METADATA_KEY_PREFIX = '__posthog_person_metadata__'
+
+type KnownAbsentPropertyKeys = {
+  /** The caller's lists, unchanged, for the `/flags` request. */
+  request: PostHogFlagsKnownAbsentPropertyKeys
+  person?: ReadonlySet<string>
+  groups?: Record<string, ReadonlySet<string>>
+}
+
+/** Throws when a list is over the flags service limit; never truncates. */
+function readKnownAbsentPropertyKeys(options: {
+  personPropertyKeysKnownAbsent?: string[]
+  groupPropertyKeysKnownAbsent?: Record<string, string[]>
+}): KnownAbsentPropertyKeys {
+  // Copies, so the keys sent to `/flags` are the ones validated and used locally.
+  const personPropertyKeysKnownAbsent = options.personPropertyKeysKnownAbsent?.slice()
+  const groupPropertyKeysKnownAbsent = options.groupPropertyKeysKnownAbsent
+    ? Object.fromEntries(
+        Object.entries(options.groupPropertyKeysKnownAbsent)
+          // Plain JavaScript callers can pass an undefined list; skip it as the `/flags` body does.
+          .filter(([, keys]) => keys !== undefined)
+          .map(([groupType, keys]) => [groupType, keys.slice()])
+      )
+    : undefined
+  const result: KnownAbsentPropertyKeys = {
+    request: { personPropertyKeysKnownAbsent, groupPropertyKeysKnownAbsent },
+  }
+  if (personPropertyKeysKnownAbsent) {
+    if (personPropertyKeysKnownAbsent.length > MAX_KNOWN_ABSENT_PROPERTY_KEYS) {
+      throw new Error(`personPropertyKeysKnownAbsent allows at most ${MAX_KNOWN_ABSENT_PROPERTY_KEYS} keys`)
+    }
+    result.person = new Set(personPropertyKeysKnownAbsent.filter((key) => !key.startsWith(PERSON_METADATA_KEY_PREFIX)))
+  }
+  if (groupPropertyKeysKnownAbsent) {
+    // No prototype, so a group type such as `constructor` has no inherited entry.
+    const groups: Record<string, ReadonlySet<string>> = Object.create(null)
+    for (const [groupType, keys] of Object.entries(groupPropertyKeysKnownAbsent)) {
+      if (keys.length > MAX_KNOWN_ABSENT_PROPERTY_KEYS) {
+        throw new Error(
+          `groupPropertyKeysKnownAbsent allows at most ${MAX_KNOWN_ABSENT_PROPERTY_KEYS} keys per group type`
+        )
+      }
+      groups[groupType] = new Set(keys)
+    }
+    result.groups = groups
+  }
+  return result
 }
 
 // The actual exported Nodejs API.
@@ -1027,7 +1081,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     return {
       host: this.host,
       path,
-      apiKey: this.apiKey,
+      projectToken: this.projectToken,
       libraryId: this.getLibraryId(),
       libraryVersion: this.getLibraryVersion(),
       userAgent: this.getCustomUserAgent() || undefined,
@@ -1181,8 +1235,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
-   * Send transactional email from PostHog templates, or transactional and marketing email from inline code, read send
-   * status, and update topic preferences.
+   * Send transactional email from PostHog templates or inline code, read send status, and update topic preferences.
    *
    * - **Credentials and scopes.** Needs `secretKey` (`phs_...`). `send` needs `transactional_email:write`, `get` needs `transactional_email:read` or `transactional_email:write`, `setPreferences` needs `messaging_preference:write`, and `hog_flow:write` keys cover all three. Set `enableLocalEvaluation: false` when the key is only for email.
    * - **Routing and retries.** Requests go to `appHost`, or the PostHog Cloud app host for `host`. Configure `emailRequestTimeoutMs` and `emailRequestMaxRetries` per client.
@@ -1194,16 +1247,17 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * const client = new PostHog('phc_...', { secretKey: 'phs_...', host: 'https://eu.i.posthog.com' })
    * const { data, error } = await client.emails.send({
    *   to: 'user@example.com',
-   *   templateId: '0190f6d2-7c1e-7b3a-9f5e-1c2d3e4f5a6b',
-   *   templateData: { name: 'Ada' },
+   *   templateKey: 'welcome',
+   *   subject: 'Welcome to Acme',
+   *   html: '<p>Hi Ada, welcome to Acme.</p>',
    *   distinctId: 'user_123',
    *   idempotencyKey: 'welcome:user_123',
    * })
    * if (error) {
    *   console.error(error.code, error.message)
+   * } else {
+   *   const status = await client.emails.get(data.id) // later, for example from a job
    * }
-   *
-   * const status = await client.emails.get(data.id) // later, for example from a job
    *
    * // From a preference center: opt out of one topic, keep the rest
    * await client.emails.setPreferences({ to: 'user@example.com', topics: { newsletter: false } })
@@ -2299,7 +2353,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     personProperties: Record<string, string> = {},
     groupProperties: Record<string, Record<string, string>> = {},
     disableGeoip?: boolean,
-    flagKeysToEvaluate?: string[]
+    flagKeysToEvaluate?: string[],
+    knownAbsentPropertyKeys?: PostHogFlagsKnownAbsentPropertyKeys
   ): Promise<PostHogFeatureFlagDetails | undefined> {
     const details = await super.getFeatureFlagDetailsStateless(
       distinctId,
@@ -2307,7 +2362,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       personProperties,
       groupProperties,
       disableGeoip,
-      flagKeysToEvaluate
+      flagKeysToEvaluate,
+      knownAbsentPropertyKeys
     )
     if (details !== undefined && !isPlainObject(details.flags)) {
       const message = '/flags response has a non-object `flags` field, treating it as a failed request'
@@ -2335,6 +2391,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       groups?: Record<string, string>
       personProperties?: Properties
       groupProperties?: Record<string, Properties>
+      personPropertyKeysKnownAbsent?: string[]
+      groupPropertyKeysKnownAbsent?: Record<string, string[]>
       onlyEvaluateLocally?: boolean
       sendFeatureFlagEvents?: boolean
       disableGeoip?: boolean
@@ -2346,6 +2404,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       return undefined
     }
 
+    const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys(options)
     const sendFeatureFlagEvents = options.sendFeatureFlagEvents ?? true
     // Check for overrides first - they take precedence over all evaluation
     if (this._flagOverrides !== undefined && key in this._flagOverrides) {
@@ -2379,7 +2438,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       distinctId,
       groups,
       this.personPropertiesForLocalEvaluation(distinctId, personProperties),
-      groupProperties
+      groupProperties,
+      knownAbsentPropertyKeys
     )
 
     // set defaults
@@ -2454,7 +2514,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         personProperties,
         groupProperties,
         disableGeoip,
-        [key]
+        [key],
+        knownAbsentPropertyKeys.request
       )
 
       if (flagsResponse === undefined) {
@@ -2636,6 +2697,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       groups?: Record<string, string>
       personProperties?: Properties
       groupProperties?: Record<string, Properties>
+      personPropertyKeysKnownAbsent?: string[]
+      groupPropertyKeysKnownAbsent?: Record<string, string[]>
       onlyEvaluateLocally?: boolean
       sendFeatureFlagEvents?: boolean
       disableGeoip?: boolean
@@ -2707,6 +2770,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       groups?: Record<string, string>
       personProperties?: Properties
       groupProperties?: Record<string, Properties>
+      personPropertyKeysKnownAbsent?: string[]
+      groupPropertyKeysKnownAbsent?: Record<string, string[]>
       onlyEvaluateLocally?: boolean
       /** @deprecated THIS OPTION HAS NO EFFECT, kept here for backwards compatibility reasons. */
       sendFeatureFlagEvents?: boolean
@@ -2921,6 +2986,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       groups?: Record<string, string>
       personProperties?: Properties
       groupProperties?: Record<string, Properties>
+      personPropertyKeysKnownAbsent?: string[]
+      groupPropertyKeysKnownAbsent?: Record<string, string[]>
       onlyEvaluateLocally?: boolean
       sendFeatureFlagEvents?: boolean
       disableGeoip?: boolean
@@ -3059,6 +3126,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
 
     const { groups, disableGeoip, flagKeys } = resolvedOptions || {}
     let { onlyEvaluateLocally, personProperties, groupProperties } = resolvedOptions || {}
+    const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys(resolvedOptions || {})
 
     const adjustedProperties = this.addLocalPersonAndGroupProperties(
       resolvedDistinctId,
@@ -3073,7 +3141,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       resolvedDistinctId,
       groups,
       this.personPropertiesForLocalEvaluation(resolvedDistinctId, personProperties),
-      groupProperties
+      groupProperties,
+      knownAbsentPropertyKeys
     )
 
     // set defaults
@@ -3099,7 +3168,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         personProperties,
         groupProperties,
         disableGeoip,
-        flagKeys
+        flagKeys,
+        knownAbsentPropertyKeys.request
       )
       featureFlags = {
         ...featureFlags,
@@ -3241,6 +3311,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
 
     const { groups, disableGeoip } = resolvedOptions || {}
     const flagKeys = resolvedOptions?.flagKeys ?? undefined
+    const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys(resolvedOptions || {})
 
     if (flagKeys?.length === 0) {
       return new FeatureFlagEvaluations({
@@ -3266,7 +3337,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       resolvedDistinctId,
       groups,
       this.personPropertiesForLocalEvaluation(resolvedDistinctId, personProperties),
-      groupProperties
+      groupProperties,
+      knownAbsentPropertyKeys
     )
 
     if (onlyEvaluateLocally == undefined) {
@@ -3322,7 +3394,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         personProperties,
         groupProperties,
         disableGeoip,
-        flagKeys
+        flagKeys,
+        knownAbsentPropertyKeys.request
       )
       if (details) {
         this._minimalFlagCalledEvents = details.minimalFlagCalledEvents === true
@@ -4203,6 +4276,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     const finalPersonProperties = sendFeatureFlagsOptions?.personProperties || {}
     const finalGroupProperties = sendFeatureFlagsOptions?.groupProperties || {}
     const flagKeys = sendFeatureFlagsOptions?.flagKeys
+    const { personPropertyKeysKnownAbsent, groupPropertyKeysKnownAbsent } = sendFeatureFlagsOptions || {}
+    const knownAbsentPropertyKeys = readKnownAbsentPropertyKeys({
+      personPropertyKeysKnownAbsent,
+      groupPropertyKeysKnownAbsent,
+    })
 
     // Check if we should only evaluate locally
     const onlyEvaluateLocally =
@@ -4213,13 +4291,17 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       if ((this.featureFlagsPoller?.featureFlags?.length || 0) > 0) {
         const groupsWithStringValues: Record<string, string> = {}
         for (const [key, value] of Object.entries(groups || {})) {
-          groupsWithStringValues[key] = String(value)
+          if (isUsableGroupKey(value)) {
+            groupsWithStringValues[key] = String(value)
+          }
         }
 
         return await this.getAllFlags(distinctId, {
           groups: groupsWithStringValues,
           personProperties: finalPersonProperties,
           groupProperties: finalGroupProperties,
+          personPropertyKeysKnownAbsent,
+          groupPropertyKeysKnownAbsent,
           disableGeoip,
           onlyEvaluateLocally: true,
           flagKeys,
@@ -4234,13 +4316,17 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if ((this.featureFlagsPoller?.featureFlags?.length || 0) > 0) {
       const groupsWithStringValues: Record<string, string> = {}
       for (const [key, value] of Object.entries(groups || {})) {
-        groupsWithStringValues[key] = String(value)
+        if (isUsableGroupKey(value)) {
+          groupsWithStringValues[key] = String(value)
+        }
       }
 
       return await this.getAllFlags(distinctId, {
         groups: groupsWithStringValues,
         personProperties: finalPersonProperties,
         groupProperties: finalGroupProperties,
+        personPropertyKeysKnownAbsent,
+        groupPropertyKeysKnownAbsent,
         disableGeoip,
         onlyEvaluateLocally: true,
         flagKeys,
@@ -4254,7 +4340,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         groups,
         finalPersonProperties,
         finalGroupProperties,
-        disableGeoip
+        disableGeoip,
+        undefined,
+        knownAbsentPropertyKeys.request
       )
     ).flags
   }
@@ -4267,7 +4355,14 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   ): { allPersonProperties: Properties; allGroupProperties: Record<string, Properties> } {
     const allPersonProperties = { ...(personProperties || {}) }
 
+    // Properties of a group type without a key still give the flags service group context and the
+    // values that group filters of that group type read.
     const allGroupProperties: Record<string, Properties> = {}
+    for (const [groupName, properties] of Object.entries(groupProperties || {})) {
+      if (properties != null) {
+        allGroupProperties[groupName] = properties
+      }
+    }
     if (groups) {
       for (const groupName of Object.keys(groups)) {
         allGroupProperties[groupName] = {
@@ -4288,13 +4383,16 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     distinctId: string,
     groups?: Record<string, string>,
     personProperties?: Properties,
-    groupProperties?: Record<string, Properties>
+    groupProperties?: Record<string, Properties>,
+    knownAbsentPropertyKeys?: KnownAbsentPropertyKeys
   ): FeatureFlagEvaluationContext {
     return {
       distinctId,
       groups: groups || {},
       personProperties: personProperties || {},
       groupProperties: groupProperties || {},
+      personPropertyKeysKnownAbsent: knownAbsentPropertyKeys?.person,
+      groupPropertyKeysKnownAbsent: knownAbsentPropertyKeys?.groups,
       evaluationCache: {},
     }
   }

@@ -103,6 +103,7 @@ export type recordOptions = {
     maskAllElementAttributes?: boolean
     maskAttributeFn?: MaskAttributeFn
     slimDOMOptions?: SlimDOMOptions | 'all' | true
+    maxDepth?: number
     ignoreCSSAttributes?: Set<string>
     attributeFilter?: string[]
     inlineStylesheet?: boolean

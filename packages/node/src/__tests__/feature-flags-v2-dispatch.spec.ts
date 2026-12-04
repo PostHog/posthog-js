@@ -1240,6 +1240,32 @@ describe('the definition cache', () => {
     expect(debug).toHaveBeenCalledWith('[FEATURE FLAGS] Loaded flags from cache (skipped fetch) (3 flags)')
   })
 
+  it('reads listed person keys as absent in the config version 2 flags it reads from `flags_v2`', async () => {
+    const notSet = (key: string): PostHogFeatureFlag =>
+      definition(`no-${key}`, filters([targeted(true, [person(key, 'is_not_set', null)])]))
+    const stored = { ...definitionsBody([]), flags_v2: [notSet('plan'), notSet('distinct_id')] }
+    const cache = new MemoryCache(stored, false)
+    const { client, remoteCalls } = setUp({ options: { flagDefinitionCacheProvider: cache as any } })
+
+    expect(
+      await client.getFeatureFlag('no-plan', DISTINCT_ID, {
+        personProperties: { plan: 'pro' },
+        personPropertyKeysKnownAbsent: ['plan'],
+      })
+    ).toBe(true)
+    expect(
+      await client.getFeatureFlag('no-distinct_id', DISTINCT_ID, { personPropertyKeysKnownAbsent: ['distinct_id'] })
+    ).toBe(true)
+    const snapshot = await client.evaluateFlags(DISTINCT_ID, {
+      flagKeys: ['no-plan'],
+      personPropertyKeysKnownAbsent: ['plan'],
+      onlyEvaluateLocally: true,
+    })
+    expect(snapshot.getFlag('no-plan')).toBe(true)
+    expect(snapshot.unresolvedFlags).toEqual({})
+    expect(remoteCalls()).toBe(0)
+  })
+
   it('has no config version 2 flags in data without `flags_v2`', async () => {
     const cache = new MemoryCache(definitionsBody([v1Definition('legacy-banner')]), false)
     const remote = remoteResponse({ 'reading-mode': { value: 'from-remote', reason: { code: 'targeting_match' } } })

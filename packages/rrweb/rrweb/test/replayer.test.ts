@@ -548,6 +548,28 @@ describe('replayer', function () {
     ).toEqual(0);
   });
 
+  it.each([true, false])(
+    'clears stale document scroll on backward seek (virtual dom: %s)',
+    async (useVirtualDom) => {
+      await page.evaluate(`events = ${JSON.stringify(scrollEvents)}`);
+      const positions = await page.evaluate((useVirtualDom) => {
+        const { Replayer } = (window as unknown as IWindow).rrweb;
+        const replayer = new Replayer(
+          (window as unknown as IWindow).events,
+          { useVirtualDom },
+        );
+        replayer.pause(1550);
+        const forward = replayer.iframe.contentWindow!.scrollY;
+        replayer.pause(550);
+        const backward = replayer.iframe.contentWindow!.scrollY;
+        replayer.destroy();
+        return { forward, backward };
+      }, useVirtualDom);
+
+      expect(positions).toEqual({ forward: 250, backward: 0 });
+    },
+  );
+
   it('can fast forward scroll events w/ a parent node that affects a child nodes height', async () => {
     await page.evaluate(`
       events = ${JSON.stringify(scrollWithParentStylesEvents)};

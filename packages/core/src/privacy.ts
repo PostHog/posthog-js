@@ -6,6 +6,8 @@
 export interface TextSanitizationOptions {
   maxStringLength: number
   truncationSuffix: string
+  /** Further credentials to redact, run on the text the URL pass has not rewritten yet. */
+  redactSecrets?: (text: string) => string
 }
 
 const REDACTED_VALUE = '[redacted]'
@@ -553,10 +555,15 @@ function headLength(value: string, scannedHeadLength: number): number {
   return end
 }
 
+function redactSecrets(value: string, options: TextSanitizationOptions): string {
+  const redacted = redactCredentials(value)
+  return options.redactSecrets ? options.redactSecrets(redacted) : redacted
+}
+
 function sanitizeString(value: string, options: TextSanitizationOptions): string {
   return isBinaryBlob(value)
     ? BINARY_REDACTED_VALUE
-    : redactCapturedHead(value, (head) => redactUrls(redactCredentials(head)), options)
+    : redactCapturedHead(value, (head) => redactUrls(redactSecrets(head, options)), options)
 }
 
 /**
@@ -575,7 +582,7 @@ export function sanitizeFreeText(value: string, options: TextSanitizationOptions
   if (isBinaryBlob(value)) {
     return BINARY_REDACTED_VALUE
   }
-  return redactCapturedHead(value, (head) => redactUrls(redactPii(redactCredentials(head))), options)
+  return redactCapturedHead(value, (head) => redactUrls(redactPii(redactSecrets(head, options))), options)
 }
 
 function passesLuhn(digits: string): boolean {
