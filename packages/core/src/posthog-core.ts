@@ -904,6 +904,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     const sendAnonDistinctId = options?.sendAnonDistinctId ?? true
     const fetchConfig = options?.fetchConfig ?? false
     const triggerOnRemoteConfig = options?.triggerOnRemoteConfig ?? false
+    let queuedReloadForNewIdentity: Promise<PostHogFeatureFlagsResponse | undefined> | undefined
     this._flagsResponsePromise = this._initPromise
       .then(async () => {
         const identityEpoch = this._flagsIdentityEpoch
@@ -938,7 +939,15 @@ export abstract class PostHogCore extends PostHogCoreStateless {
           this._logger.info('[FEATURE FLAGS] Discarding flags evaluated before reset() or identify().')
           if (result.success) {
             this.cacheSessionReplay('flags', result.response)
+            this.syncRemoteConfigSessionRecording(result.response)
             this.maybeNotifyRemoteConfig(triggerOnRemoteConfig, result.response)
+          }
+          // Awaiting the queued reload here would deadlock: it only starts in the finally below.
+          const pending = this._pendingFlagsRequest
+          if (pending) {
+            queuedReloadForNewIdentity = new Promise((resolve, reject) => {
+              pending.waiters.push({ resolve, reject })
+            })
           }
           return undefined
         }
@@ -1037,7 +1046,8 @@ export abstract class PostHogCore extends PostHogCoreStateless {
             .catch((e) => pendingRequest.waiters.forEach((w) => w.reject(e)))
         }
       })
-    return this._flagsResponsePromise
+    const res = await this._flagsResponsePromise
+    return queuedReloadForNewIdentity ?? res
   }
 
   private setKnownFeatureFlagDetails(flagsResponse: PostHogFlagsStorageFormat | null): void {

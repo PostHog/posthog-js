@@ -17,16 +17,18 @@ class RemoteConfigTrackingClient extends PostHogCoreTestClient {
 describe('PostHog Feature Flags: identity change while a request is in flight', () => {
   let posthog: RemoteConfigTrackingClient
   let flagsRequests: FlagsRequest[]
+  let configResponse: Record<string, unknown>
 
   beforeEach(() => {
     flagsRequests = []
+    configResponse = { hasFeatureFlags: true, supportedCompression: ['gzip-js'] }
     const [, mocks] = createTestClient('TEST_API_KEY', { flushAt: 1 }, (mocks) => {
       mocks.fetch.mockImplementation((url, options) => {
         if (url.includes('/config')) {
           return Promise.resolve({
             status: 200,
             text: () => Promise.resolve('ok'),
-            json: () => Promise.resolve({ hasFeatureFlags: true, supportedCompression: ['gzip-js'] }),
+            json: () => Promise.resolve(configResponse),
           })
         }
         if (!url.includes('/flags/?v=2')) {
@@ -213,6 +215,64 @@ describe('PostHog Feature Flags: identity change while a request is in flight', 
     expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionReplay)).toEqual({ endpoint: '/s/' })
     expect(posthog.onRemoteConfigCalls).toHaveLength(1)
     expect(posthog.onRemoteConfigCalls[0]).toMatchObject({ errorTracking: { autocaptureExceptions: true } })
+  })
+
+  const getCachedRemoteConfigSessionRecording = (): PostHogRemoteConfig['sessionRecording'] =>
+    posthog.getPersistedProperty<Omit<PostHogRemoteConfig, 'surveys'>>(PostHogPersistedProperty.RemoteConfig)
+      ?.sessionRecording
+
+  it('applies the project replay off switch from a discarded response', async () => {
+    configResponse = { ...configResponse, sessionRecording: { endpoint: '/s/', linkedFlag: 'record-me' } }
+    await posthog.reloadRemoteConfigAsync()
+    await waitForPromises()
+    expect(flagsRequests).toHaveLength(1)
+
+    posthog.identify('user-b')
+    flagsRequests[0].respond({}, { sessionRecording: false, quotaLimited: ['recordings'] })
+    await waitForPromises()
+
+    // The queued identify() reload omits config=true, so the server omits sessionRecording.
+    expect(flagsRequests).toHaveLength(2)
+    flagsRequests[1].respond({})
+    await waitForPromises()
+
+    expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionReplay)).toBeUndefined()
+    expect(getCachedRemoteConfigSessionRecording()).toBe(false)
+    expect(posthog.onRemoteConfigCalls).toHaveLength(1)
+  })
+
+  it('restores the cached replay config when a discarded response re-enables replay', async () => {
+    configResponse = { ...configResponse, sessionRecording: { endpoint: '/s/', consoleLogRecordingEnabled: true } }
+    await posthog.reloadRemoteConfigAsync()
+    await waitForPromises()
+    flagsRequests[0].respond({}, { sessionRecording: false })
+    await waitForPromises()
+    expect(getCachedRemoteConfigSessionRecording()).toBe(false)
+
+    posthog.reloadFeatureFlags()
+    await waitForPromises()
+    expect(flagsRequests).toHaveLength(2)
+    posthog.identify('user-b')
+    flagsRequests[1].respond({}, { sessionRecording: { endpoint: '/s/' } })
+    await waitForPromises()
+
+    expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionReplay)).toEqual({ endpoint: '/s/' })
+    expect(getCachedRemoteConfigSessionRecording()).toEqual({ endpoint: '/s/', consoleLogRecordingEnabled: true })
+  })
+
+  it('resolves the caller of a discarded request with the queued reload for the new identity', async () => {
+    const reload = posthog.reloadFeatureFlagsAsync()
+    await waitForPromises()
+    expect(flagsRequests).toHaveLength(1)
+
+    posthog.identify('user-b')
+    flagsRequests[0].respond({ 'pre-reset-flag': { enabled: true } })
+    await waitForPromises()
+    expect(flagsRequests).toHaveLength(2)
+    expect(flagsRequests[1].distinctId).toBe('user-b')
+
+    flagsRequests[1].respond({ 'b-flag': { enabled: true } })
+    await expect(reload).resolves.toEqual({ 'b-flag': true })
   })
 
   it('still stores the response when the identity has not changed', async () => {
