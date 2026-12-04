@@ -253,11 +253,19 @@ export class ExceptionObserver {
                 return
             }
 
+            // For a console value without an Error, the console wrapper builds the stack itself, so its
+            // innermost frames are the SDK's own and do not show that the SDK threw it. Other stacks keep
+            // the SDK filter.
+            const isSyntheticConsoleError =
+                captureType === 'capture_console_errors' &&
+                errorProperties.$exception_list?.[0]?.mechanism?.synthetic === true
+
             this._instance.exceptions?.sendExceptionEvent(
                 errorProperties,
                 timestamp,
                 capturedProperties,
-                lastAttachedStep
+                lastAttachedStep,
+                isSyntheticConsoleError
             )
         } catch {
             // Exception autocapture must never throw into customer code. Do not log here because
