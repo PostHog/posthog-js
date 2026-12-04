@@ -183,6 +183,11 @@ const instances: Record<string, PostHog> = {}
 let _executeArrayDepth = 0
 
 const __NOOP = () => {}
+
+// Strings identify() rejects as distinct IDs because they come from a caller bug, not a real user.
+const isPlaceholderDistinctId = (id: string): boolean =>
+    isDistinctIdStringLike(id) || ['undefined', 'null'].includes(id.toLowerCase())
+
 const CONSENT_COOKIELESS_WARN = 'Consent opt in/out is not valid with cookieless_mode="always" and will be ignored'
 const RESET_CONSENT_WARN =
     'reset() cleared the stored consent, and capturing is now off because of `opt_out_capturing_by_default`. ' +
@@ -3435,7 +3440,17 @@ export class PostHog implements PostHogInterface {
 
     private _hasValidDistinctId(): boolean {
         const distinctId: unknown = this.get_distinct_id()
-        return (isString(distinctId) && !isEmptyString(distinctId)) || (isNumber(distinctId) && isFinite(distinctId))
+        if (isNumber(distinctId)) {
+            return isFinite(distinctId)
+        }
+        if (!isString(distinctId) || isEmptyString(distinctId)) {
+            return false
+        }
+        // Ingestion refuses to merge placeholder IDs, so every browser holding one shares a person forever.
+        if (distinctId === COOKIELESS_SENTINEL_VALUE) {
+            return this._inCookielessMode()
+        }
+        return !isPlaceholderDistinctId(distinctId)
     }
 
     private _getValidStoredDeviceId(): string | undefined {
@@ -3454,7 +3469,7 @@ export class PostHog implements PostHogInterface {
             )
             return false
         }
-        if (isDistinctIdStringLike(id) || ['undefined', 'null'].includes(id.toLowerCase())) {
+        if (isPlaceholderDistinctId(id)) {
             logger.critical(
                 `The string "${id}" was set in posthog.identify which indicates an error. This ID should be unique to the user and not a hardcoded string.`
             )

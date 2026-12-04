@@ -8,6 +8,7 @@ import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { Compression, isArray, isUndefined } from '@posthog/core'
 import {
     AUTOCAPTURE_DISABLED_SERVER_SIDE,
+    COOKIELESS_SENTINEL_VALUE,
     ENABLE_PERSON_PROCESSING,
     GROUPS,
     HEATMAPS_ENABLED_SERVER_SIDE,
@@ -1904,6 +1905,85 @@ describe('posthog core', () => {
                     }
                 }
             )
+
+            it.each(['undefined', 'null', 'NULL', 'distinct_id', 'DistinctId', COOKIELESS_SENTINEL_VALUE])(
+                'replaces a persisted %j distinct_id that identify() would reject',
+                async (storedDistinctId) => {
+                    const token = uuidv7()
+                    window.localStorage.setItem(
+                        `ph_${token}_posthog`,
+                        JSON.stringify({ distinct_id: storedDistinctId, $device_id: 'existing-device' })
+                    )
+                    const posthog = await createPosthogInstance(token, { persistence: 'localStorage' })
+                    try {
+                        expect(posthog.get_distinct_id()).toEqual(expect.stringMatching(/^[0-9a-f-]+$/))
+                        expect(posthog.get_property('$device_id')).toEqual('existing-device')
+                        expect(posthog.persistence!.get_property(USER_STATE)).toEqual('anonymous')
+                    } finally {
+                        posthog.persistence!.clear()
+                        await posthog.shutdown()
+                    }
+                }
+            )
+
+            it('does not send a persisted placeholder distinct_id as $anon_distinct_id for an identified bootstrap', async () => {
+                const token = uuidv7()
+                window.localStorage.setItem(
+                    `ph_${token}_posthog`,
+                    JSON.stringify({ distinct_id: 'undefined', $device_id: 'undefined', $user_state: 'anonymous' })
+                )
+                const beforeSend = vi.fn().mockReturnValue(null)
+                const posthog = await createPosthogInstance(token, {
+                    persistence: 'localStorage',
+                    before_send: beforeSend,
+                    bootstrap: { distinctID: 'bootstrap-user', isIdentifiedID: true },
+                })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual('bootstrap-user')
+                    expect(posthog.persistence!.get_property(USER_STATE)).toEqual('identified')
+                    expect(beforeSend).not.toHaveBeenCalledWith(expect.objectContaining({ event: '$identify' }))
+                } finally {
+                    posthog.persistence!.clear()
+                    await posthog.shutdown()
+                }
+            })
+
+            it('replaces a templated "undefined" bootstrap distinctID with an anonymous ID', async () => {
+                const posthog = await createPosthogInstance(uuidv7(), {
+                    persistence: 'memory',
+                    bootstrap: { distinctID: String(undefined), isIdentifiedID: true },
+                })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual(expect.stringMatching(/^[0-9a-f-]+$/))
+                    expect(posthog.persistence!.get_property(USER_STATE)).toEqual('anonymous')
+                } finally {
+                    await posthog.shutdown()
+                }
+            })
+
+            it('keeps the cookieless sentinel distinct_id in cookieless mode', async () => {
+                const posthog = await createPosthogInstance(uuidv7(), { cookieless_mode: 'always' })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual(COOKIELESS_SENTINEL_VALUE)
+                } finally {
+                    await posthog.shutdown()
+                }
+            })
+
+            it('keeps a persisted distinct_id that only resembles a placeholder', async () => {
+                const token = uuidv7()
+                window.localStorage.setItem(
+                    `ph_${token}_posthog`,
+                    JSON.stringify({ distinct_id: 'null-user', $device_id: 'existing-device' })
+                )
+                const posthog = await createPosthogInstance(token, { persistence: 'localStorage' })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual('null-user')
+                } finally {
+                    posthog.persistence!.clear()
+                    await posthog.shutdown()
+                }
+            })
 
             it('replaces a persisted non-finite numeric distinct_id', async () => {
                 const token = uuidv7()
