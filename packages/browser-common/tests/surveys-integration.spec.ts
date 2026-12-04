@@ -1374,6 +1374,7 @@ describe('surveys', () => {
                 { type: SurveyQuestionType.Open, question: 'Next' },
             ] as unknown[] as SurveyQuestion[]
             expect(getNextSurveyStep(survey, 0, null)).toEqual(1)
+            expect(getNextSurveyStep(survey, 0, undefined)).toEqual(1)
             expect(getNextSurveyStep(survey, 0, 'something else')).toEqual(SurveyQuestionBranchingType.End)
         })
 
@@ -1390,6 +1391,26 @@ describe('surveys', () => {
             ] as unknown[] as SurveyQuestion[]
             expect(getNextSurveyStep(survey, 0, null)).toEqual(SurveyQuestionBranchingType.End)
         })
+
+        it.each([null, undefined])(
+            'skipping a final optional single choice without an open choice ends the survey (%s)',
+            (response) => {
+                survey.questions = [
+                    { type: SurveyQuestionType.Open, question: 'First' },
+                    {
+                        type: SurveyQuestionType.SingleChoice,
+                        question: 'Pick',
+                        optional: true,
+                        choices: ['A', 'B'],
+                        branching: {
+                            type: SurveyQuestionBranchingType.ResponseBased,
+                            responseValues: { 0: SurveyQuestionBranchingType.End },
+                        },
+                    },
+                ] as unknown[] as SurveyQuestion[]
+                expect(getNextSurveyStep(survey, 1, response)).toEqual(SurveyQuestionBranchingType.End)
+            }
+        )
 
         // Response-based branching, scale 1-3
         it('should branch out the negative/neutral/positive respondends correctly (scale 1-3)', () => {

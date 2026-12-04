@@ -181,6 +181,25 @@ describe('getNextSurveyStep', () => {
 
       expect(getNextSurveyStep(survey, 0, null)).toBe(SurveyQuestionBranchingType.End)
     })
+
+    it('skipping a final optional single choice without an open choice ends the survey', () => {
+      const survey = createBasicSurvey([
+        { type: SurveyQuestionType.Open, question: 'First' },
+        {
+          type: SurveyQuestionType.SingleChoice,
+          question: 'Pick',
+          optional: true,
+          choices: ['A', 'B'],
+          branching: {
+            type: SurveyQuestionBranchingType.ResponseBased,
+            responseValues: { 0: SurveyQuestionBranchingType.End },
+          },
+        },
+      ])
+
+      expect(getNextSurveyStep(survey, 1, null)).toBe(SurveyQuestionBranchingType.End)
+      expect(getNextSurveyStep(survey, 1, undefined as any)).toBe(SurveyQuestionBranchingType.End)
+    })
   })
 
   describe('Response-based branching - Rating', () => {

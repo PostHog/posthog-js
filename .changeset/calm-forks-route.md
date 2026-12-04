@@ -4,4 +4,4 @@
 'posthog-react-native': patch
 ---
 
-Skipping an optional single-choice question with an open choice no longer follows the open choice's branch; it continues to the next question.
+Skipping an optional single-choice question no longer follows the open choice's branch, and skipping it as the last question now ends the survey.
