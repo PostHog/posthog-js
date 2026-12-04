@@ -4198,18 +4198,19 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       return undefined
     }
 
-    // Percent-encoding leaves `.` and `..` unchanged, and they would resolve as dot segments
-    if (flagKey === '' || flagKey === '.' || flagKey === '..') {
-      this._events.emit('error', new Error('Remote config requires a non-empty, non-dot flag key'))
-      return undefined
-    }
-
     let flagKeySegment: string
     try {
       flagKeySegment = encodeURIComponent(flagKey)
     } catch (error) {
       // A key with an unpaired UTF-16 surrogate cannot be encoded
       this._events.emit('error', error)
+      return undefined
+    }
+
+    // Checked after encoding so non-string keys that stringify to a dot segment are caught too;
+    // percent-encoding leaves `.` and `..` unchanged, and they would resolve as dot segments
+    if (flagKeySegment === '' || flagKeySegment === '.' || flagKeySegment === '..') {
+      this._events.emit('error', new Error('Remote config requires a non-empty, non-dot flag key'))
       return undefined
     }
 

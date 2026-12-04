@@ -3793,15 +3793,15 @@ describe('PostHog Node.js', () => {
       )
     })
 
-    it.each(['', '.', '..', '\uD800'])(
-      'should send no request, emit an error and resolve undefined for the flag key "%s"',
+    it.each<unknown>(['', '.', '..', '\uD800', [''], ['.'], ['..'], new String('..'), { toString: () => '..' }])(
+      'should send no request, emit an error and resolve undefined for the flag key %p',
       async (flagKey) => {
         const client = createRemoteConfigClient()
         mockedFetch.mockResolvedValue(remoteConfigResponse(200, JSON.stringify({ a: 1 })))
         const errors: unknown[] = []
         client.on('error', (error) => errors.push(error))
 
-        await expect(client.getRemoteConfigPayload(flagKey)).resolves.toBeUndefined()
+        await expect(client.getRemoteConfigPayload(flagKey as string)).resolves.toBeUndefined()
 
         expect(mockedFetch).not.toHaveBeenCalled()
         expect(errors).toEqual([expect.any(Error)])
