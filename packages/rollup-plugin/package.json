@@ -6,6 +6,9 @@
     },
     "description": "PostHog Rollup plugin",
     "license": "MIT",
+    "engines": {
+        "node": ">=22.22.0"
+    },
     "repository": {
         "type": "git",
         "url": "git+https://github.com/PostHog/posthog-js.git",

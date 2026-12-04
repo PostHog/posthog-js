@@ -6,6 +6,9 @@
     },
     "description": "Webpack plugin for Posthog 🦔",
     "license": "MIT",
+    "engines": {
+        "node": ">=22.22.0"
+    },
     "repository": {
         "type": "git",
         "url": "https://github.com/PostHog/posthog-js.git",
