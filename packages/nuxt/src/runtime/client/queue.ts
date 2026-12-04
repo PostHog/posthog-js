@@ -103,7 +103,7 @@ function stampCapture(method: QueuedMethod, args: unknown[]): unknown[] {
   if (method !== 'capture') return args
   const [event, properties, options] = args
   const captureOptions = (options ?? {}) as { timestamp?: Date }
-  const timestamp = captureOptions.timestamp instanceof Date ? new Date(captureOptions.timestamp) : new Date()
+  const timestamp = captureOptions.timestamp === undefined ? new Date() : new Date(captureOptions.timestamp)
   return [event, properties, { ...captureOptions, timestamp }]
 }
 

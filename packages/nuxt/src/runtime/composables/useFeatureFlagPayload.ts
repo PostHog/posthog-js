@@ -26,6 +26,7 @@ export function useFeatureFlagPayload(flag: string): Ref {
   // Avoid recursively unwrapping JsonType while preserving the existing public Ref signature.
   return useFeatureFlagRef<unknown>(
     (posthog) => posthog.getFeatureFlagResult(flag, { send_event: false })?.payload,
-    (bootstrap) => ownValue(bootstrap.featureFlagPayloads, flag)
+    (bootstrap) => ownValue(bootstrap.featureFlagPayloads, flag),
+    (posthog) => posthog.getFeatureFlagResult(flag, { send_event: false }) !== undefined
   )
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import vm from 'node:vm'
 import ts from 'typescript'
 
 const require = createRequire(import.meta.url)
@@ -171,6 +172,9 @@ async function testLazyPluginQueuesCallsUntilPostHogLoads() {
   queued.capture('clicked', { button: 'signup' })
   const explicit = new Date('2020-01-01T00:00:00Z')
   queued.capture('backfilled', {}, { timestamp: explicit })
+  // A Date from another realm (for example a same-origin iframe) fails `instanceof Date` here.
+  const otherRealmDate = vm.runInNewContext("new Date('2019-01-01T00:00:00Z')")
+  queued.capture('other realm', {}, { timestamp: otherRealmDate })
   explicit.setUTCFullYear(2021)
   assert.equal(calls.length, 0)
 
@@ -184,10 +188,12 @@ async function testLazyPluginQueuesCallsUntilPostHogLoads() {
       ['register', { app: 'nuxt' }],
       ['capture', 'clicked'],
       ['capture', 'backfilled'],
+      ['capture', 'other realm'],
     ]
   )
   assert.ok(calls[3][3].timestamp instanceof Date)
   assert.deepEqual(calls[4][3].timestamp, new Date('2020-01-01T00:00:00Z'))
+  assert.equal(calls[5][3].timestamp.getTime(), Date.UTC(2019, 0, 1))
 
   // A handle kept from before load forwards straight to the client.
   queued.capture('after load')
@@ -545,6 +551,37 @@ function testFeatureFlagComposablesPreferClientValuesOverBootstrap() {
   scope.stop()
 }
 
+function testFeatureFlagPayloadKeepsTheClientResultWithoutPayload() {
+  const posthog = fakePostHog()
+  posthog.getFeatureFlag = (flag) => (flag === 'exp' ? 'b' : undefined)
+  posthog.getFeatureFlagResult = (flag) =>
+    flag === 'exp' ? { key: 'exp', variant: 'b', payload: undefined } : undefined
+  const modules = {
+    '#app': {
+      useNuxtApp: () => ({ $posthog: () => posthog }),
+      useRuntimeConfig: runtimeConfig({
+        bootstrap: {
+          featureFlags: { exp: 'a', other: 'a' },
+          featureFlagPayloads: { exp: { for: 'a' }, other: { for: 'a' } },
+        },
+      }),
+    },
+    vue,
+  }
+  const { useFeatureFlagVariantKey } = loadRuntime('composables/useFeatureFlagVariantKey.ts', modules)
+  const { useFeatureFlagPayload } = loadRuntime('composables/useFeatureFlagPayload.ts', modules)
+
+  const scope = vue.effectScope()
+  const [variant, payload, otherPayload] = scope.run(() => [
+    useFeatureFlagVariantKey('exp'),
+    useFeatureFlagPayload('exp'),
+    useFeatureFlagPayload('other'),
+  ])
+
+  assert.deepEqual([variant.value, payload.value, otherPayload.value], ['b', undefined, { for: 'a' }])
+  scope.stop()
+}
+
 function testFeatureFlagComposableOutsideScopeDoesNotSubscribe() {
   const posthog = fakePostHog()
   posthog.flags = { beta: true }
@@ -583,7 +620,8 @@ function testFeatureFlagComposableReadsEagerClientSynchronously() {
 async function testFeatureFlagComposablesFallBackToBootstrapUntilFlagsLoad() {
   const posthog = fakePostHog()
   posthog.getFeatureFlag = (flag) => posthog.flags[flag]
-  posthog.getFeatureFlagResult = (flag) => ({ payload: posthog.payloads?.[flag] })
+  posthog.getFeatureFlagResult = (flag) =>
+    flag in posthog.flags ? { key: flag, payload: posthog.payloads?.[flag] } : undefined
   const client = vue.shallowRef()
   const modules = {
     '#app': {
@@ -645,6 +683,7 @@ await testLazyPluginStopsQueueingWhenPostHogFailsToLoad()
 testUseQueuedPostHogFallsBack()
 await testFeatureFlagComposablePicksUpLateClient()
 testFeatureFlagComposablesPreferClientValuesOverBootstrap()
+testFeatureFlagPayloadKeepsTheClientResultWithoutPayload()
 testFeatureFlagComposableOutsideScopeDoesNotSubscribe()
 testFeatureFlagComposableReadsEagerClientSynchronously()
 await testFeatureFlagComposablesFallBackToBootstrapUntilFlagsLoad()
