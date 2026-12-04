@@ -4198,7 +4198,13 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       return undefined
     }
 
-    const url = `${this.host}/api/projects/@current/feature_flags/${flagKey}/remote_config?token=${encodeURIComponent(this.apiKey)}`
+    // Percent-encoding leaves `.` and `..` unchanged, and they would resolve as dot segments
+    if (flagKey === '' || flagKey === '.' || flagKey === '..') {
+      this._events.emit('error', new Error('Remote config requires a non-empty, non-dot flag key'))
+      return undefined
+    }
+
+    const url = `${this.host}/api/projects/@current/feature_flags/${encodeURIComponent(flagKey)}/remote_config?token=${encodeURIComponent(this.apiKey)}`
 
     const options: PostHogFetchOptions = {
       method: 'GET',
