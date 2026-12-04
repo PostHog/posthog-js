@@ -209,7 +209,10 @@ export const captureException = action({
     const error = new Error(args.errorMessage)
     if (args.errorName) error.name = args.errorName
     if (args.errorStack) error.stack = args.errorStack
-    await client.captureExceptionImmediate(error, args.distinctId, parseProperties(args.additionalProperties))
+    await client.captureExceptionImmediate(error, {
+      distinctId: args.distinctId,
+      properties: parseProperties(args.additionalProperties),
+    })
   },
 })
 

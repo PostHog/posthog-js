@@ -82,14 +82,17 @@ await handlers.error(error, { path: '/api/test', method: 'POST' })
 assert.deepEqual(calls[2], [
   'captureException',
   error,
-  'event-id',
-  { $process_person_profile: false, path: '/api/test', method: 'POST' },
+  { distinctId: 'event-id', properties: { $process_person_profile: false, path: '/api/test', method: 'POST' } },
 ])
 assert.deepEqual(calls[3], ['flush'])
 
 const backgroundError = new Error('background failure')
 await handlers.error(backgroundError)
-assert.deepEqual(calls[4], ['captureException', backgroundError, 'event-id', { $process_person_profile: false }])
+assert.deepEqual(calls[4], [
+  'captureException',
+  backgroundError,
+  { distinctId: 'event-id', properties: { $process_person_profile: false } },
+])
 assert.deepEqual(calls[5], ['flush'])
 
 await handlers.close()
@@ -214,11 +217,13 @@ for (const [filename, defineName, makeEvent] of [
           [
             'captureException',
             error,
-            'event-id',
             {
-              $process_person_profile: false,
-              ...(expected === undefined ? {} : { path: expected }),
-              method: 'POST',
+              distinctId: 'event-id',
+              properties: {
+                $process_person_profile: false,
+                ...(expected === undefined ? {} : { path: expected }),
+                method: 'POST',
+              },
             },
           ],
           ['flush'],
@@ -230,7 +235,7 @@ for (const [filename, defineName, makeEvent] of [
     await adapter.adapterHandlers.error(backgroundError, {})
     await adapter.adapterHandlers.close()
     assert.deepEqual(calls.slice(before), [
-      ['captureException', backgroundError, 'event-id', { $process_person_profile: false }],
+      ['captureException', backgroundError, { distinctId: 'event-id', properties: { $process_person_profile: false } }],
       ['flush'],
       ['shutdown'],
     ])

@@ -59,7 +59,7 @@
   "peerDependencies": {
     "@openfeature/core": "^1.11.0",
     "@openfeature/server-sdk": "^1.17.0",
-    "posthog-node": ">=5.21.2"
+    "posthog-node": "^6.0.0"
   },
   "devDependencies": {
     "@openfeature/core": "^1.11.0",

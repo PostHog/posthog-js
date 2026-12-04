@@ -105,7 +105,7 @@ export function setupPostHogNitroPlugin({ useRuntimeConfig, onError, onClose, wr
       client.withContext(
         scope,
         () => {
-          client.captureException(error, scope.distinctId ?? uuidv7(), props)
+          client.captureException(error, { distinctId: scope.distinctId ?? uuidv7(), properties: props })
         },
         { fresh: true }
       )
