@@ -1,5 +1,30 @@
 # @posthog/nextjs-config
 
+## 1.14.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e)]:
+  - @posthog/webpack-plugin@1.10.0
+  - @posthog/plugin-utils@2.2.0
+
+## 1.13.1
+
+### Patch Changes
+
+- [#6022](https://github.com/PostHog/posthog-js/pull/6022) [`d57ce48`](https://github.com/PostHog/posthog-js/commit/d57ce485bcf35e20d57848f7ee024c29644854c4) Thanks [@marandaneto](https://github.com/marandaneto)! - Delete Turbopack sourcemaps in readable folders even when another folder under `.next` cannot be read, and log the folders that could not be read instead of skipping the cleanup silently.
+  (2026-12-02)
+
+- [#6019](https://github.com/PostHog/posthog-js/pull/6019) [`d4b44f3`](https://github.com/PostHog/posthog-js/commit/d4b44f3a768c4115db390450e527aa2a97d23960) Thanks [@marandaneto](https://github.com/marandaneto)! - Honour `sourcemaps.failOnError: false` on Turbopack builds: a failed release resolution or sourcemap upload logs the error and continues the build, after deleting the maps that were not uploaded.
+  (2026-12-02)
+- Updated dependencies [[`d4b44f3`](https://github.com/PostHog/posthog-js/commit/d4b44f3a768c4115db390450e527aa2a97d23960)]:
+  - @posthog/webpack-plugin@1.9.1
+
 ## 1.13.0
 
 ### Minor Changes

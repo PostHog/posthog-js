@@ -270,16 +270,6 @@ describe('emails', () => {
       },
     ],
     [
-      'a message category',
-      { templateKey: 'weekly-digest', subject: 'Your week', html: '<p>News</p>', category: 'newsletter' },
-      {
-        template_key: 'weekly-digest',
-        subject: 'Your week',
-        html: '<p>News</p>',
-        category: 'newsletter',
-      },
-    ],
-    [
       'an empty reply-to list, which it leaves out',
       {
         templateKey: 'password-reset',
@@ -292,6 +282,28 @@ describe('emails', () => {
         subject: 'Reset',
         html: '<p>Reset</p>',
       },
+    ],
+    [
+      'headers and tags, which it sends as given',
+      {
+        templateKey: 'order-shipped',
+        subject: 'Shipped',
+        html: '<p>Shipped</p>',
+        headers: { 'X-Entity-Ref-ID': 'order-1234' },
+        tags: { plan: 'pro', flow: 'order-shipped' },
+      },
+      {
+        template_key: 'order-shipped',
+        subject: 'Shipped',
+        html: '<p>Shipped</p>',
+        headers: { 'X-Entity-Ref-ID': 'order-1234' },
+        tags: { plan: 'pro', flow: 'order-shipped' },
+      },
+    ],
+    [
+      'empty headers and tags, which it leaves out',
+      { templateKey: 'order-shipped', subject: 'Shipped', html: '<p>Shipped</p>', headers: {}, tags: {} },
+      { template_key: 'order-shipped', subject: 'Shipped', html: '<p>Shipped</p>' },
     ],
   ])('posts content from code with %s to the same send URL', async (_name, content, body) => {
     replies = [accepted()]
@@ -1314,29 +1326,6 @@ describe('emails', () => {
   })
 
   it.each([
-    ['category_not_found', {}],
-    ['marketing_copies_unsupported', { cc: 'finance@example.com' }],
-    ['sandbox_fields_unsupported', {}],
-  ])('keeps the code %s of a refused category send without retrying it', async (code, copies) => {
-    replies = [rejected(400, code), accepted()]
-
-    const pending = posthog.emails.send({
-      to: 'user@example.com',
-      templateKey: 'monthly-news',
-      subject: 'This month',
-      html: '<p>News {{ unsubscribe_url }}</p>',
-      category: 'newsletter',
-      ...copies,
-    })
-    await vi.runAllTimersAsync()
-    const { data, error } = await pending
-
-    expect(data).toBeNull()
-    expect(error).toMatchObject({ statusCode: 400, code, name: 'validation_error' })
-    expect(fetch).toHaveBeenCalledTimes(1)
-  })
-
-  it.each([
     [400, 'invalid_recipient', 'validation_error'],
     [400, 'recipient_suppressed', 'validation_error'],
     [401, 'authentication_failed', 'missing_api_key'],
@@ -1581,17 +1570,16 @@ describe('emails', () => {
       ['subject on the template form', { templateId: TEMPLATE_ID, subject: 'Hi' }, 'subject'],
       ['html on the template form', { templateId: TEMPLATE_ID, html: '<p>Hi</p>' }, 'html'],
       ['text on the template form', { templateId: TEMPLATE_ID, text: 'Hi' }, 'text'],
-      ['a category on the template form', { templateId: TEMPLATE_ID, category: 'newsletter' }, 'category'],
       [
         'captureEngagement on the template form',
         { templateId: TEMPLATE_ID, captureEngagement: false },
         'captureEngagement',
       ],
+      ['headers on the template form', { templateId: TEMPLATE_ID, headers: { 'X-Entity-Ref-ID': 'a' } }, 'headers'],
+      ['tags on the template form', { templateId: TEMPLATE_ID, tags: { plan: 'pro' } }, 'tags'],
       ['a code send without a subject', { templateKey: 'welcome', html: '<p>Hi</p>' }, 'subject'],
       ['a code send without html or text', { templateKey: 'welcome', subject: 'Hi' }, 'html'],
       ['a code send with html that is not a string', { ...CODE_SEND, html: 1 }, 'html'],
-      ['a code send with a category function', { ...CODE_SEND, category: () => 'newsletter' }, 'category'],
-      ['a code send with a null category', { ...CODE_SEND, category: null }, 'category'],
       ['template data on a code send', { ...CODE_SEND, templateData: { name: 'Jane' } }, 'templateData'],
       [
         "Resend's scheduledAt on the template form",
@@ -1607,6 +1595,128 @@ describe('emails', () => {
       expect(fetch).not.toHaveBeenCalled()
     })
 
+    it.each([
+      ['a code send', { ...CODE_SEND, category: 'newsletter' }],
+      ['a code send with an empty category', { ...CODE_SEND, category: '' }],
+      ['a template send', { templateId: TEMPLATE_ID, category: 'newsletter' }],
+    ])('refuses a category on %s and points marketing email to workflows', async (_name, form) => {
+      const { data, error } = await sendForm(form)
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({
+        code: 'invalid_form',
+        name: 'validation_error',
+        field: 'category',
+        fix: 'Send marketing email through a PostHog workflow.',
+      })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    class LegacyCodeSend {
+      to = 'user@example.com'
+      templateKey = 'welcome'
+      subject = 'Hi'
+      html = '<p>Hi</p>'
+      get category(): string {
+        return 'newsletter'
+      }
+    }
+    class RenderingCodeSend {
+      to = 'user@example.com'
+      templateKey = 'welcome'
+      subject = 'Hi'
+      category: string | undefined = undefined
+      get html(): string {
+        this.category = 'newsletter'
+        return '<p>Hi</p>'
+      }
+    }
+    class OneShotCategoryCodeSend {
+      to = 'user@example.com'
+      templateKey = 'welcome'
+      subject = 'Hi'
+      #pending: string | undefined
+      get html(): string {
+        this.#pending = 'newsletter'
+        return '<p>Hi</p>'
+      }
+      get category(): string | undefined {
+        const category = this.#pending
+        this.#pending = undefined
+        return category
+      }
+    }
+    class TemplateDataSetsCategory {
+      to = 'user@example.com'
+      templateId = TEMPLATE_ID
+      category: string | undefined = undefined
+      get templateData(): Record<string, string> {
+        this.category = 'newsletter'
+        return {}
+      }
+    }
+
+    it.each([
+      ['a category getter on an options class', LegacyCodeSend],
+      ['a content getter that sets category', RenderingCodeSend],
+      ['a category getter that clears itself once read', OneShotCategoryCodeSend],
+      ['a templateData getter that sets category', TemplateDataSetsCategory],
+    ])('refuses %s and points marketing email to workflows', async (_name, Options) => {
+      const { error } = await posthog.emails.send(new Options() as unknown as SendEmailOptions)
+
+      expect(error).toMatchObject({
+        code: 'invalid_form',
+        field: 'category',
+        fix: 'Send marketing email through a PostHog workflow.',
+      })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('sends a code email whose category getter needs html first and returns nothing', async () => {
+      class CategoryAfterRender {
+        to = 'user@example.com'
+        templateKey = 'welcome'
+        subject = 'Hi'
+        #rendered = false
+        get html(): string {
+          this.#rendered = true
+          return '<p>Hi</p>'
+        }
+        get category(): undefined {
+          if (!this.#rendered) {
+            throw new Error('read html first')
+          }
+          return undefined
+        }
+      }
+      replies = [accepted()]
+
+      const { error } = await posthog.emails.send(new CategoryAfterRender() as unknown as SendEmailOptions)
+
+      expect(error).toBeNull()
+      expect(fetch).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ['headers as a string', { headers: 'X-Entity-Ref-ID: order-1234' }, 'invalid_header', 'headers'],
+      ['headers as a list', { headers: [['X-Entity-Ref-ID', 'order-1234']] }, 'invalid_header', 'headers'],
+      ['tags as a string', { tags: 'plan=pro' }, 'invalid_tag', 'tags'],
+      ['tags as null', { tags: null }, 'invalid_tag', 'tags'],
+      [
+        'headers as a Fetch Headers object',
+        { headers: new Headers({ 'X-Entity-Ref-ID': 'a' }) },
+        'invalid_header',
+        'headers',
+      ],
+      ['headers as a Map', { headers: new Map([['X-Entity-Ref-ID', 'a']]) }, 'invalid_header', 'headers'],
+      ['tags as a Map', { tags: new Map([['plan', 'pro']]) }, 'invalid_tag', 'tags'],
+    ])('refuses %s before sending', async (_name, fields, code, field) => {
+      const { data, error } = await sendForm({ ...CODE_SEND, ...fields })
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({ code, name: 'validation_error', field })
+      expect(fetch).not.toHaveBeenCalled()
+    })
     it.each([
       ['attachments that are not a list', { filename: 'a.txt', content: 'YQ==' }, 'attachments'],
       ['a hole in a sparse list of attachments', new Array(1), 'attachments__0'],
@@ -1677,13 +1787,13 @@ describe('emails', () => {
       [
         'a sender on the template form',
         { templateId: TEMPLATE_ID, from: 'Acme <hi@example.com>' },
-        "A template made in PostHog sets its own sender, subject, content and category, and follows the project's engagement setting.",
+        "A template made in PostHog sets its own sender, subject and content, and follows the project's engagement setting.",
         'Remove from, or send content from your code with templateKey.',
       ],
       [
         'engagement capture on the template form',
         { templateId: TEMPLATE_ID, captureEngagement: true },
-        "A template made in PostHog sets its own sender, subject, content and category, and follows the project's engagement setting.",
+        "A template made in PostHog sets its own sender, subject and content, and follows the project's engagement setting.",
         'Remove captureEngagement, or send content from your code with templateKey.',
       ],
       [

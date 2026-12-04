@@ -8,8 +8,8 @@
 // Also covers PostHog/posthog-js#4275: public sourcemaps must be uploaded and
 // deleted before Nitro generates its public-asset manifest.
 //
-// Portability: avoids `import('../src/module.ts')` because Node 20 (declared
-// in package.json `engines`) cannot strip TS types. Instead reads module.ts
+// Portability: avoids `import('../src/module.ts')` so the test doesn't depend
+// on Node's TypeScript type stripping. Instead reads module.ts
 // as text and rewrites the TS-specific bits into a runnable function, the
 // same approach used by vue-plugin.test.mjs.
 import assert from 'node:assert/strict'
