@@ -3003,7 +3003,7 @@ describe('Minimal $feature_flag_called events', () => {
     await posthog.flush()
 
     const batches = ((globalThis as any).window.fetch as vi.Mock).mock.calls
-      .filter((call: any[]) => call[0].includes('/batch'))
+      .filter((call: any[]) => call[0].includes('/i/v1/analytics/events'))
       .flatMap((call: any[]) => JSON.parse(call[1].body).batch)
     const fullEvent = batches.find((e: any) => e.event === 'full event')
     const flagCalled = batches.find((e: any) => e.event === '$feature_flag_called')
