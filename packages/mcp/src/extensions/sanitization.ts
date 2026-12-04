@@ -5,7 +5,9 @@
 
 import type { ErrorProperties, Event, McpEvent } from '../types'
 import { MCPAnalyticsEventType } from './event-types'
-import { sanitizeCapturedValue, sanitizeFreeText } from './mcp-payloads'
+import { sanitizeCapturedValue, sanitizeFreeText, sanitizeNameText, sanitizeParameters } from './mcp-payloads'
+import { sanitizeInputRequests, sanitizeInputResponses, sanitizeName } from './round-sanitization'
+import { limitEntries } from './truncation'
 
 type SanitizedRecord = Record<string, unknown>
 
@@ -26,11 +28,11 @@ export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
   const result = { ...event }
 
   if (result.response != null) {
-    result.response = sanitizeResponse(result.response)
+    result.response = sanitizeResponse(limitEntries(result.response))
   }
 
   if (result.parameters != null) {
-    result.parameters = sanitizeParameters(result.parameters)
+    result.parameters = sanitizeParameters(limitEntries(result.parameters))
   }
 
   // Every event type, not just `resources/read`: the `$exception` sibling
@@ -41,7 +43,19 @@ export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
     result.resourceName =
       result.eventType === MCPAnalyticsEventType.mcpUnknownTool
         ? sanitizeFreeText(result.resourceName)
-        : (sanitizeCapturedValue(result.resourceName) as string)
+        : (sanitizeNameText(result.resourceName) as string)
+  }
+
+  if (result.inputRequests != null) {
+    result.inputRequests = sanitizeInputRequests(result.inputRequests)
+  }
+
+  if (result.inputResponses != null) {
+    result.inputResponses = sanitizeInputResponses(result.inputResponses)
+  }
+
+  if (result.inputRequestMethods != null) {
+    result.inputRequestMethods = result.inputRequestMethods.map(sanitizeName)
   }
 
   // The intent comes straight from an agent-narrated `context` string, so it can
@@ -56,11 +70,11 @@ export function sanitizeEvent<T extends Event | McpEvent>(event: T): T {
   }
 
   if (result.llmModel != null) {
-    result.llmModel = sanitizeCapturedValue(result.llmModel) as string
+    result.llmModel = sanitizeNameText(result.llmModel) as string
   }
 
   if (result.errorType != null) {
-    result.errorType = sanitizeCapturedValue(result.errorType) as string
+    result.errorType = sanitizeNameText(result.errorType) as string
   }
 
   if (result.error != null) {
@@ -83,9 +97,9 @@ function sanitizeExceptionValues(error: ErrorProperties): ErrorProperties {
     ...error,
     $exception_list: error.$exception_list.map((exception) => ({
       ...exception,
-      type: sanitizeCapturedValue(exception.type) as string,
+      type: sanitizeNameText(exception.type) as string,
       value: sanitizeCapturedValue(exception.value) as string,
-      stacktrace: sanitizeCapturedValue(exception.stacktrace) as typeof exception.stacktrace,
+      stacktrace: sanitizeNameText(exception.stacktrace) as typeof exception.stacktrace,
     })),
   }
 }
@@ -153,12 +167,4 @@ function sanitizeResourceBlock(block: SanitizedRecord): unknown {
     }
   }
   return sanitizeCapturedValue(block)
-}
-
-/**
- * Recursively scans parameters for large base64-encoded strings and replaces them.
- * Uses a size gate (10KB) to avoid regex testing on small strings.
- */
-function sanitizeParameters(obj: unknown): unknown {
-  return sanitizeCapturedValue(obj)
 }

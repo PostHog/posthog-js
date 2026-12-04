@@ -10,6 +10,12 @@ import type {
 import type { LogsConfiguration } from '../products/logs/logs-options'
 import type { SurveysConfiguration } from '../products/surveys/surveys-options'
 import type { AutocaptureConfiguration } from '../products/autocapture/autocapture-options'
+import type { WebVitalsConfiguration } from '../products/web-vitals/web-vitals-options'
+import type { TracingHeadersOptions } from '../products/tracing-headers/tracing-headers-options'
+import type { ErrorTrackingConfiguration } from '../products/error-tracking/error-tracking-options'
+import type { ToolbarConfiguration } from '../products/toolbar/toolbar-options'
+import type { ConversationsConfiguration } from '../products/conversations/conversations-options'
+import type { SessionRecordingConfiguration } from '../products/session-recording/session-recording-options'
 import type { AnalyticsOptions, PersonProfileMode } from '../products/analytics/analytics-options'
 
 import type {
@@ -90,7 +96,16 @@ export interface PostHogOptions {
     apiHost?: string
     /** Origin used for requests targeting feature flags. Defaults to `apiHost`. */
     flagsHost?: string
-    /** Storage implementation. Pass `false` to keep all state in memory. */
+    /**
+     * PostHog app origin, used by the toolbar and session replay links. Defaults to the app origin for a PostHog
+     * Cloud `apiHost`, otherwise `apiHost`.
+     */
+    uiHost?: string
+    /**
+     * Storage implementation. Pass `false` to keep all SDK state in memory. Like posthog-js, surveys, conversations and
+     * the toolbar keep their own localStorage keys regardless; conversations writes its widget session to
+     * `ph_conv_<projectToken>` even while opted out.
+     */
     storage?: StorageLike | false
     /** Override the storage key. */
     persistenceKey?: string
@@ -133,6 +148,22 @@ export interface PostHogOptions {
     surveys?: SurveysConfiguration
     /** Acquire logs from saved/fresh console signals, or during initialization when configured explicitly. */
     logs?: LogsConfiguration
+    /** Acquire web vitals from saved/fresh project signals, or during initialization when `enabled` is true. */
+    webVitals?: WebVitalsConfiguration
+    /** Load tracing headers during initialization to add correlation headers to matching application requests. */
+    tracingHeaders?: TracingHeadersOptions
+    /** Acquire error tracking from saved/fresh exception autocapture signals, or during initialization when configured explicitly. */
+    errorTracking?: ErrorTrackingConfiguration
+    /** Load the toolbar when the URL or a previous toolbar session authorizes it. Pass `false` to disable. */
+    toolbar?: ToolbarConfiguration
+    /**
+     * Acquire conversations when remote configuration enables them, or during initialization when configured
+     * explicitly. Like posthog-js, conversations stores its widget session in `ph_conv_<projectToken>` localStorage
+     * regardless of `storage`, and sends widget requests while opted out.
+     */
+    conversations?: ConversationsConfiguration
+    /** Acquire session recording from saved/fresh enablement signals, or during initialization when configured explicitly. */
+    sessionRecording?: SessionRecordingConfiguration
     /** Install extensions before the factory resolves. Explicit instances take precedence over automatic product options. */
     extensions?: readonly Extension[]
 }
@@ -149,7 +180,19 @@ export interface RuntimeOptions {
 }
 
 /** Options for the manually composed `@posthog/browser/core` entrypoint. */
-export type CorePostHogOptions = Omit<PostHogOptions, 'flags' | 'logs' | 'surveys' | 'autocapture'>
+export type CorePostHogOptions = Omit<
+    PostHogOptions,
+    | 'flags'
+    | 'logs'
+    | 'surveys'
+    | 'autocapture'
+    | 'webVitals'
+    | 'tracingHeaders'
+    | 'errorTracking'
+    | 'toolbar'
+    | 'conversations'
+    | 'sessionRecording'
+>
 
 /** Capture V1's terminal verdict for one reported event. */
 export type CaptureOutcomeStatus = 'ok' | 'warning' | 'drop' | 'retry'

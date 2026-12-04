@@ -18,6 +18,8 @@
  * @param {boolean} [sendExceptionsToPostHog] Optional: capture exceptions as events in PostHog (default: true)
  */
 
+import { isNumber, isObject } from '@posthog/core'
+import { SESSION_RECORDING_FLUSHED_SIZE } from '../constants'
 import { PostHog } from '../posthog-core'
 import { SeverityLevel } from '../types'
 
@@ -69,6 +71,18 @@ export type SentryIntegrationOptions = {
 
 const NAME = 'posthog-js'
 
+// The recorder withholds snapshots below the minimum duration or while waiting for triggers,
+// so a started recorder doesn't mean a recording exists; flushed bytes for this session do.
+function hasFlushedRecording(posthog: PostHog): boolean {
+    const flushed = posthog.get_property(SESSION_RECORDING_FLUSHED_SIZE)
+    return (
+        isObject(flushed) &&
+        flushed.sessionId === posthog.get_session_id() &&
+        isNumber(flushed.size) &&
+        flushed.size > 0
+    )
+}
+
 export function createEventProcessor(
     _posthog: PostHog,
     {
@@ -89,7 +103,7 @@ export function createEventProcessor(
             `/project/${_posthog.config.token}/person/${_posthog.get_distinct_id()}`
         )
         event.tags['PostHog Person URL'] = personUrl
-        if (_posthog.sessionRecordingStarted()) {
+        if (hasFlushedRecording(_posthog)) {
             event.tags['PostHog Recording URL'] = _posthog.get_session_replay_url({ withTimestamp: true })
         }
 

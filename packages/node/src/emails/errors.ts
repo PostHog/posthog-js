@@ -33,13 +33,20 @@ export interface EmailErrorParams {
  * failure. The message never contains the secret key or the request body.
  */
 export class EmailError extends Error {
+  /** A coarse category of the failure, such as `rate_limit_exceeded`. */
   override name: EmailErrorName
-  /** PostHog's error code, such as `quota_limited`, or an SDK code such as `network_error`. */
+  /**
+   * PostHog's error code, such as `quota_limited`, or an SDK code, such as `network_error`,
+   * `missing_secret_key`, `missing_app_host`, `client_disabled` or `client_closed`.
+   */
   readonly code: string
   /** The HTTP status, when PostHog or its file storage answered. */
   readonly statusCode?: number
+  /** Why PostHog or the client refused the call, when PostHog or the client said. */
   readonly why?: string
+  /** What to change before you call again, when PostHog or the client said. */
   readonly fix?: string
+  /** A docs page about the error, when PostHog sent one. */
   readonly docsUrl?: string
   /** The request field the error is about, when PostHog named one. */
   readonly field?: string

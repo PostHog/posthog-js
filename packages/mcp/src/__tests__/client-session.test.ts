@@ -1,7 +1,8 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { PostHogMCP, instrument } from '../index'
-import { CLIENT_CONVERSATION_ROWS, recognizeClient } from '../extensions/client-conversation'
+import { recognizeClient } from '../extensions/client-conversation'
+import { deriveSessionIdFromMCPSession } from '../extensions/session'
 import { MCP_SESSION_HEADER, encodeSessionId } from '../extensions/session-token'
 import type { CompatibleRequestHandlerExtra, MCPAnalyticsOptions, MCPServerLike } from '../types'
 import { EventCapture, fakePostHog } from './test-utils'
@@ -22,13 +23,19 @@ const CODEX_ID = '019A4F2E-1C3D-7B8A-9E0F-1A2B3C4D5E6F'
 const CODEX_SESSION = 'ses_0fdf126b8e2c1f9689ca12f3dd3383e6'
 const VSCODE_ID = '3f1c2b7e-8d4a-4c6b-9a1e-5f2d7c8b9a0e'
 const VSCODE_SESSION = 'ses_0571acb894e6753d33e37e5c2b327c59'
+const OPENAI_ID = 'v1/conv-example-0002'
+const OPENAI_SESSION = 'ses_2f5d376a108d1c81981437baef65d7fd'
+const CLAUDE_ID = 'conv-example-0003'
+const CLAUDE_SESSION = 'ses_c17a08a8c1b6d9f73938338cab87f78f'
+const CURSOR_ID = 'conv-example-0004'
+const CURSOR_SESSION = 'ses_881d659a466ca5f7ff38c86ae42f638f'
 const HANDLE = '0190f0e8-7a6b-7c3d-9e4f-5a6b7c8d9e0f'
 const HANDLE_SESSION = 'ses_6df45f0102a182bcd5e8dd5dad6c65a0'
 const CODEX_CLIENT_META = { 'io.modelcontextprotocol/clientInfo': { name: 'codex-mcp-client', version: '0.50.0' } }
-const VSCODE_CLIENT_META = {
-  'io.modelcontextprotocol/clientInfo': { name: 'Visual Studio Code', version: '1.105.0' },
+const namedClientMeta = (name: string): Record<string, unknown> => ({
+  'io.modelcontextprotocol/clientInfo': { name, version: '1.0.0' },
   'io.modelcontextprotocol/protocolVersion': '2026-07-28',
-}
+})
 
 const MINTED_TOKEN = encodeSessionId({ sessionId: 'ses_minted', clientName: 'codex-mcp-client' })
 
@@ -144,12 +151,12 @@ describe('client conversation ids', () => {
     await callOnFreshPod({
       userAgent: CHATGPT,
       meta: { 'openai/session': CHATGPT_ID },
-      options: { sessionId: () => 'host-session' },
+      options: { enableConversationId: false, sessionId: () => 'tenant-42' },
     })
 
     const [call] = toolCalls()
-    expect(call.$session_id).not.toBe(CHATGPT_SESSION)
-    expect(call.$mcp_session_source).toBe('transport')
+    expect(call.$session_id).toBe('ses_49f24de273ad14bdc3c6e16273c81fd9')
+    expect(call.$mcp_session_source).toBe('host')
   })
 
   it('strips the handle it ignores before the handler runs', async () => {
@@ -188,7 +195,7 @@ describe('client conversation ids', () => {
     },
     {
       name: 'VS Code by client name',
-      input: { meta: { ...VSCODE_CLIENT_META, 'vscode.conversationId': VSCODE_ID } },
+      input: { meta: { ...namedClientMeta('Visual Studio Code'), 'vscode.conversationId': VSCODE_ID } },
       session: VSCODE_SESSION,
     },
     {
@@ -196,6 +203,36 @@ describe('client conversation ids', () => {
       input: { userAgent: 'Visual Studio Code - Insiders/1.106.0', meta: { 'vscode.conversationId': VSCODE_ID } },
       session: VSCODE_SESSION,
     },
+    ...['openai-mcp/1.0.0', 'openai-mcp/1.0.0 (Codex)'].map((userAgent) => ({
+      name: `other OpenAI by User-Agent ${userAgent}`,
+      input: { userAgent, meta: { 'openai/session': OPENAI_ID } },
+      session: OPENAI_SESSION,
+    })),
+    ...['Claude-User', 'claude-code/2.0.0'].map((userAgent) => ({
+      name: `Claude by User-Agent ${userAgent}`,
+      input: { userAgent, meta: { 'com.anthropic/session': CLAUDE_ID } },
+      session: CLAUDE_SESSION,
+    })),
+    ...['Anthropic/ClaudeAI', 'claude-code'].map((clientName) => ({
+      name: `Claude by client name ${clientName}`,
+      input: { meta: { ...namedClientMeta(clientName), 'com.anthropic/session': CLAUDE_ID } },
+      session: CLAUDE_SESSION,
+    })),
+    {
+      name: 'Claude with a 128-character id',
+      input: { userAgent: 'Claude-User', meta: { 'com.anthropic/session': 'x'.repeat(128) } },
+      session: 'ses_fb723fab90ff245e513b2b33fb55249e',
+    },
+    {
+      name: 'Cursor by User-Agent',
+      input: { userAgent: 'Cursor/2.0.0', meta: { 'gen_ai.conversation.id': CURSOR_ID } },
+      session: CURSOR_SESSION,
+    },
+    ...['Cursor', 'cursor-vscode'].map((clientName) => ({
+      name: `Cursor by client name ${clientName}`,
+      input: { meta: { ...namedClientMeta(clientName), 'gen_ai.conversation.id': CURSOR_ID } },
+      session: CURSOR_SESSION,
+    })),
   ])('sets the session from $name', async ({ input, session }) => {
     const result = await callOnFreshPod(input)
 
@@ -204,11 +241,29 @@ describe('client conversation ids', () => {
   })
 
   it.each([
-    { name: 'not a UUID', meta: { sessionId: 'not-a-uuid' } },
-    { name: 'the nil UUID', meta: { sessionId: '00000000-0000-0000-0000-000000000000' } },
-    { name: 'absent', meta: undefined },
-  ])('falls back to a handle when a Codex id is $name', async ({ meta }) => {
-    const result = await callOnFreshPod({ userAgent: CODEX, meta })
+    { name: 'Codex id is not a UUID', userAgent: CODEX, meta: { sessionId: 'not-a-uuid' } },
+    { name: 'Codex id is the nil UUID', userAgent: CODEX, meta: { sessionId: '00000000-0000-0000-0000-000000000000' } },
+    { name: 'Codex id is absent', userAgent: CODEX, meta: undefined },
+    { name: 'other OpenAI id is absent', userAgent: 'openai-mcp/1.0.0', meta: undefined },
+    { name: 'Claude id is absent', userAgent: 'Claude-User', meta: undefined },
+    { name: 'Claude Code id is absent', userAgent: 'claude-code/2.0.0', meta: undefined },
+    { name: 'Claude id is empty', userAgent: 'Claude-User', meta: { 'com.anthropic/session': '' } },
+    { name: 'Claude id is too long', userAgent: 'Claude-User', meta: { 'com.anthropic/session': 'x'.repeat(129) } },
+    { name: 'Claude id is not ASCII', userAgent: 'Claude-User', meta: { 'com.anthropic/session': 'conv-éxample' } },
+    { name: 'Claude id is not a string', userAgent: 'Claude-User', meta: { 'com.anthropic/session': 42 } },
+    {
+      name: 'Claude id is under Cursor’s key',
+      userAgent: 'Claude-User',
+      meta: { 'gen_ai.conversation.id': CURSOR_ID },
+    },
+    { name: 'Cursor id is absent', userAgent: 'Cursor/2.0.0', meta: undefined },
+    {
+      name: 'Cursor id is under Claude’s key',
+      userAgent: 'Cursor/2.0.0',
+      meta: { 'com.anthropic/session': CLAUDE_ID },
+    },
+  ])('falls back to a handle when the $name', async ({ userAgent, meta }) => {
+    const result = await callOnFreshPod({ userAgent, meta })
 
     expect(hasConversationIdBlock(result)).toBe(true)
     expect(toolCalls()[0].$mcp_session_source).toBe('conversation')
@@ -323,6 +378,9 @@ describe('client conversation ids', () => {
     { userAgent: CHATGPT, advertised: false },
     { userAgent: OTHER, advertised: true },
     { userAgent: CODEX, advertised: true },
+    { userAgent: 'openai-mcp/1.0.0', advertised: true },
+    { userAgent: 'Claude-User', advertised: true },
+    { userAgent: 'Cursor/2.0.0', advertised: true },
   ])('advertises conversation_id to $userAgent: $advertised', async ({ userAgent, advertised }) => {
     const properties = await listOnFreshPod(userAgent)
 
@@ -330,20 +388,40 @@ describe('client conversation ids', () => {
     expect('conversation_id' in properties).toBe(advertised)
   })
 
-  it.each([
-    { userAgent: 'openai-mcp/1.0.0 (ChatGPT)', key: 'openai/session' },
-    { userAgent: 'openai-mcp/1.0.0 ( chatgpt; web)', key: 'openai/session' },
-    { userAgent: 'openai-mcp/1.0.0 (Codex)', key: undefined },
-    { userAgent: 'openai-mcp/1.0.0 (ChatGPT-Agent)', key: undefined },
-    { userAgent: 'Mozilla/5.0 openai-mcp/1.0.0 (ChatGPT)', key: undefined },
-    { userAgent: 'CODEX-MCP-CLIENT/0.50.0', key: 'sessionId' },
-    { userAgent: 'Visual Studio Code/1.105.0', key: 'vscode.conversationId' },
-  ])('recognizes $userAgent as the $key row', ({ userAgent, key }) => {
-    expect(recognizeClient({ userAgent })?.key).toBe(key)
-  })
+  const CHATGPT_ROW = { key: 'openai/session', handleFree: true }
+  const OPENAI_ROW = { key: 'openai/session', handleFree: false }
+  const CODEX_ROW = { key: 'sessionId', handleFree: false }
+  const VSCODE_ROW = { key: 'vscode.conversationId', handleFree: false }
+  const CLAUDE_ROW = { key: 'com.anthropic/session', handleFree: false }
+  const CURSOR_ROW = { key: 'gen_ai.conversation.id', handleFree: false }
 
-  it('checks rows in table order', () => {
-    expect(recognizeClient({ userAgent: CHATGPT, clientName: 'codex-mcp-client' })).toBe(CLIENT_CONVERSATION_ROWS[0])
+  // Rows are checked in table order, so a signal that two rows recognize lands on the first.
+  it.each([
+    { userAgent: 'openai-mcp/1.0.0 (ChatGPT)', row: CHATGPT_ROW },
+    { userAgent: 'openai-mcp/1.0.0 ( chatgpt; web)', row: CHATGPT_ROW },
+    { userAgent: CHATGPT, clientName: 'codex-mcp-client', row: CHATGPT_ROW },
+    { userAgent: 'openai-mcp/1.0.0', row: OPENAI_ROW },
+    { userAgent: 'openai-mcp/1.0.0 (Codex)', row: OPENAI_ROW },
+    { userAgent: 'openai-mcp/1.0.0 (ChatGPT-Agent)', row: OPENAI_ROW },
+    { userAgent: 'OpenAI-MCP/1.0.0', row: OPENAI_ROW },
+    { userAgent: 'openai-mcp/1.0.0', clientName: 'codex-mcp-client', row: OPENAI_ROW },
+    { userAgent: 'Mozilla/5.0 openai-mcp/1.0.0 (ChatGPT)', row: undefined },
+    { userAgent: 'CODEX-MCP-CLIENT/0.50.0', row: CODEX_ROW },
+    { userAgent: 'Visual Studio Code/1.105.0', row: VSCODE_ROW },
+    { userAgent: 'Claude-User', row: CLAUDE_ROW },
+    { userAgent: 'claude-user', row: CLAUDE_ROW },
+    { userAgent: 'Claude-User/1.0', row: undefined },
+    { userAgent: 'claude-code/2.0.0', row: CLAUDE_ROW },
+    { clientName: 'Anthropic/ClaudeAI', row: CLAUDE_ROW },
+    { clientName: 'claude-code', row: CLAUDE_ROW },
+    { clientName: 'Claude', row: undefined },
+    { userAgent: 'Cursor/2.0.0', row: CURSOR_ROW },
+    { userAgent: 'Mozilla/5.0 Cursor/2.0.0', row: undefined },
+    { clientName: 'Cursor', row: CURSOR_ROW },
+    { clientName: 'cursor-vscode', row: CURSOR_ROW },
+  ])('recognizes User-Agent $userAgent, client name $clientName as $row.key', ({ row, ...client }) => {
+    const recognized = recognizeClient(client)
+    expect(recognized && { key: recognized.key, handleFree: recognized.handleFree }).toEqual(row)
   })
 
   it.each([
@@ -446,7 +524,7 @@ describe('client conversation ids', () => {
       {
         name: 'a carried session',
         options: { headers: { 'user-agent': CHATGPT }, sessionId: 'ses_carried' },
-        expected: { sessionId: 'ses_carried', minted: false },
+        expected: { sessionId: deriveSessionIdFromMCPSession('ses_carried'), minted: false },
       },
     ])('prepareToolCall resolves $name', ({ options, expected }) => {
       const call = client.prepareToolCall('search_docs', {}, options)

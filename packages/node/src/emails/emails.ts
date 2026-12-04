@@ -2,6 +2,7 @@ import {
   type Logger,
   type PostHogFetchOptions,
   type PostHogFetchResponse,
+  isPlainObject,
   parseRetryAfterMs,
   removeTrailingSlash,
   safeJsonStringify,
@@ -16,10 +17,12 @@ import {
   refuseRenderedMessageOverLimit,
 } from './attachments'
 import { EmailError } from './errors'
+import { importReactRenderer } from './react-renderer-import'
 import type {
   CodeEmailForm,
   EmailPreferences,
   EmailReactElement,
+  EmailReactRenderer,
   EmailStatus,
   EmailWarning,
   Emails,
@@ -55,10 +58,6 @@ const SCHEDULED_AT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}
 const CLOUD_APP_HOST_SET: ReadonlySet<string> = new Set([US_APP_HOST, EU_APP_HOST])
 
 type EveryField<Form> = Record<keyof Form, true>
-interface ReactRenderer {
-  render(element: EmailReactElement): Promise<string>
-  toPlainText(html: string): string
-}
 type UncheckedSend = { [Field in keyof SendTemplateEmailOptions]?: unknown }
 
 interface SendForm {
@@ -76,7 +75,7 @@ const SHARED_FIELDS: EveryField<SendEmailBase> = {
   scheduledAt: true,
 }
 const TEMPLATE_FIELDS: EveryField<TemplateEmailForm> = { templateId: true, templateData: true }
-const CODE_FIELDS: EveryField<CodeEmailForm> = {
+const CODE_FIELDS: EveryField<Omit<CodeEmailForm, 'category'>> = {
   templateKey: true,
   subject: true,
   from: true,
@@ -87,6 +86,8 @@ const CODE_FIELDS: EveryField<CodeEmailForm> = {
   attachments: true,
   sensitive: true,
   tracking: true,
+  headers: true,
+  tags: true,
   html: true,
   text: true,
   react: true,
@@ -115,6 +116,7 @@ export interface EmailSenderConfig {
   requestTimeoutMs: number
   maxRetries: number
   migratedFrom?: string
+  reactRenderer?: EmailReactRenderer
 }
 
 export interface EmailFetchOptions extends PostHogFetchOptions {
@@ -207,7 +209,7 @@ export class EmailSender implements Emails {
       const content =
         prepared.react === undefined
           ? prepared.content
-          : await withRenderedReact(prepared.content, prepared.react, this.config.requestTimeoutMs)
+          : await withRenderedReact(prepared.content, prepared.react, this.config, this.hooks.logger)
       if (prepared.react !== undefined) {
         refuseRenderedMessageOverLimit(prepared.files, content)
       }
@@ -633,9 +635,12 @@ function contentOf(send: UncheckedSend, distinctId: string | undefined): SendCon
       message: 'Send either templateId, or templateKey with subject and html, text or react.',
     })
   }
-  return send.templateKey === undefined
-    ? { content: templateContent(send, distinctId), files: [] }
-    : codeContent(send, distinctId)
+  const content =
+    send.templateKey === undefined
+      ? { content: templateContent(send, distinctId), files: [] }
+      : codeContent(send, distinctId)
+  refuseCategory(send)
+  return content
 }
 
 function templateContent(send: UncheckedSend, distinctId: string | undefined): Record<string, unknown> {
@@ -696,7 +701,7 @@ function codeContent(send: UncheckedSend, distinctId: string | undefined): SendC
 }
 
 function codeFormFields(send: UncheckedSend): Record<string, unknown> {
-  const { from, replyTo, cc, bcc, captureEngagement, sensitive, tracking } = send
+  const { from, replyTo, cc, bcc, captureEngagement, sensitive, tracking, headers, tags } = send
   return {
     ...(from !== undefined && { from }),
     ...(replyTo !== undefined && unlessEmpty('reply_to', addressList(replyTo))),
@@ -705,7 +710,17 @@ function codeFormFields(send: UncheckedSend): Record<string, unknown> {
     ...(captureEngagement !== undefined && { capture_engagement: captureEngagement }),
     ...(sensitive !== undefined && { sensitive }),
     ...(tracking !== undefined && { tracking }),
+    ...(headers !== undefined && unlessEmptyObject('headers', headers, 'invalid_header')),
+    ...(tags !== undefined && unlessEmptyObject('tags', tags, 'invalid_tag')),
   }
+}
+
+// PostHog owns the names, values and limits, so the client only checks the shape.
+function unlessEmptyObject(field: string, value: unknown, code: string): Record<string, unknown> {
+  if (!isPlainObject(value)) {
+    throw invalid(code, `${field} must be an object of names to string values.`, field)
+  }
+  return Object.keys(value).length === 0 ? {} : { [field]: value }
 }
 
 function unlessEmpty(field: string, list: unknown): Record<string, unknown> {
@@ -749,12 +764,29 @@ function isReactElement(value: unknown): value is EmailReactElement {
 async function withRenderedReact(
   content: Record<string, unknown>,
   react: EmailReactElement,
-  timeoutMs: number
+  config: EmailSenderConfig,
+  logger: Logger
 ): Promise<Record<string, unknown>> {
-  const { render, toPlainText } = await loadReactRenderer()
+  await Promise.resolve()
+  const renderer = config.reactRenderer ?? (await loadReactRenderer(logger))
   try {
-    const html = await settleWithin(render(react), timeoutMs, 'Rendering the react element')
-    return { ...content, html, ...(content.text === undefined && { text: toPlainText(html) }) }
+    const html = await settleWithin(renderer.render(react), config.requestTimeoutMs, 'Rendering the react element')
+    if (typeof html !== 'string') {
+      throw new Error('reactEmailRenderer.render must return an HTML string.')
+    }
+    if (content.text !== undefined) {
+      return { ...content, html }
+    }
+    const text: unknown = renderer.toPlainText(html)
+    if (typeof text !== 'string') {
+      try {
+        Promise.prototype.then.call(text, undefined, () => {})
+      } catch {
+        void 0
+      }
+      throw new Error('reactEmailRenderer.toPlainText must return a string.')
+    }
+    return { ...content, html, text }
   } catch (cause) {
     throw new EmailError({
       code: 'react_render_failed',
@@ -776,24 +808,49 @@ async function settleWithin<T>(work: Promise<T>, timeoutMs: number, what: string
   }
 }
 
-async function loadReactRenderer(): Promise<ReactRenderer> {
+async function loadReactRenderer(logger: Logger): Promise<EmailReactRenderer> {
   try {
-    return await import('@react-email/render')
+    return await importReactRenderer()
   } catch (cause) {
-    throw new EmailError({
+    const error = new EmailError({
       code: 'missing_react_renderer',
       message:
         "react needs the @react-email/render package, which isn't installed or failed to load, so no email was sent.",
-      fix: 'Install @react-email/render with react and react-dom next to posthog-node, or render the email yourself and send html.',
+      fix: "Install @react-email/render with react and react-dom next to posthog-node. If you bundle your app, also pass the client reactEmailRenderer: await import('@react-email/render'). Or render the email yourself and send html.",
       cause,
     })
+    try {
+      logger.warn(`PostHog email error ${error.code}: ${error.message} ${error.fix}`)
+    } catch {
+      void 0
+    }
+    throw error
   }
+}
+
+function refuseCategory(send: UncheckedSend): void {
+  if (send.category !== undefined) {
+    throw categoryRefusal()
+  }
+}
+
+function categoryRefusal(): EmailError {
+  return new EmailError({
+    code: 'invalid_form',
+    message: "posthog.emails.send doesn't take category, so no email was sent.",
+    field: 'category',
+    why: 'Code-sent emails are transactional only.',
+    fix: 'Send marketing email through a PostHog workflow.',
+  })
 }
 
 function refuseFieldsOutside(send: UncheckedSend, form: SendForm, otherForm: SendForm): void {
   const field = Object.entries(send).find(([name, value]) => value !== undefined && !form.fields.has(name))?.[0]
   if (field === undefined) {
     return
+  }
+  if (field === 'category') {
+    throw categoryRefusal()
   }
   const message = `A send with ${form.name} doesn't take ${field}, so no email was sent.`
   if (!otherForm.fields.has(field)) {

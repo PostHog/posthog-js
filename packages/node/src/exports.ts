@@ -7,9 +7,9 @@ export * from './types'
 export { enrichCurrentSpan } from './extensions/context/listeners'
 
 export { FeatureFlagEvaluations } from './feature-flag-evaluations'
-export { CaptureError } from './capture-v1/errors'
-export type { CaptureDroppedEvent, CaptureErrorParams } from './capture-v1/errors'
-export type { CaptureEndpoint } from './capture-v1/types'
+export { CaptureError } from '@posthog/core/capture-v1'
+export type { CaptureDroppedEvent, CaptureErrorParams } from '@posthog/core/capture-v1'
+export type { CaptureEndpoint } from '@posthog/core/capture-v1'
 export { EmailError } from './emails/errors'
 export type { EmailErrorName } from './emails/errors'
 export { RemoteConfigPayloadError } from './remote-config-errors'
@@ -19,6 +19,7 @@ export type {
   EmailDeliveryStatus,
   EmailPreferences,
   EmailReactElement,
+  EmailReactRenderer,
   Emails,
   EmailStatus,
   EmailTracking,
@@ -43,7 +44,8 @@ export type {
 // Re-export FeatureFlagError from core for backwards compatibility.
 // These were originally defined in posthog-node and moved to core for reuse across SDKs.
 export { FeatureFlagError } from '@posthog/core'
-export type { FeatureFlagErrorType, UnresolvedFlagReason } from '@posthog/core'
+export type { FeatureFlagErrorType } from '@posthog/core'
+export type { UnresolvedFlagReason } from './types'
 
 // Metrics types re-exported so consumers can name the `metrics` client option
 // and API surface without a direct @posthog/core dependency.

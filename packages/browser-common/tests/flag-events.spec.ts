@@ -53,12 +53,8 @@ const EXPOSURE_LEAVES_OUT = [
 const ajv = new Ajv2020({ strict: false, allErrors: true })
 ajv.addFormat('uuid', /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
 
-function contractSchema(name: string, withoutResponse = false): (properties: Record<string, any>) => void {
+function contractSchema(name: string): (properties: Record<string, any>) => void {
     const schema = load(name)
-    if (withoutResponse) {
-        delete schema.$id
-        schema.required = schema.required.filter((key: string) => key !== '$feature_flag_response')
-    }
     const validate = ajv.compile(schema)
     const declared = new Set(Object.keys(schema.properties))
     return (properties) => {
@@ -72,9 +68,6 @@ function contractSchema(name: string, withoutResponse = false): (properties: Rec
 }
 
 const checkFlagCalled = contractSchema('feature_flag_called_context.schema.json')
-// The call of a failed record has no `$feature_flag_response`, because the flag has no value. The
-// schema of this contract release still requires one, so this check drops only that requirement.
-const checkFlagCalledWithoutValue = contractSchema('feature_flag_called_context.schema.json', true)
 const checkExposure = contractSchema('experiment_exposure_properties.schema.json')
 
 // --- Responses ------------------------------------------------------------------------------
@@ -358,7 +351,6 @@ describe('$experiment_exposure', () => {
                         // Its call is the call of a flag that is off, with no error of its own.
                         expect(called.properties.$feature_flag_response).toBe(false)
                         expect(called.properties.$feature_flag_error).toBe(responseError)
-                        checkFlagCalled(called.properties)
                     } else if (body.flags[key]?.failed === true) {
                         // A failed flag has no value. Nothing is stored for it here, so a response
                         // that reports errors has no earlier value to keep either.
@@ -366,10 +358,8 @@ describe('$experiment_exposure', () => {
                         expect(called.properties.$feature_flag_error).toBe(
                             responseError ? responseError + ',evaluation_failed' : 'evaluation_failed'
                         )
-                        checkFlagCalledWithoutValue(called.properties)
-                    } else if (!isUndefined(called.properties.$feature_flag_response)) {
-                        checkFlagCalled(called.properties)
                     }
+                    checkFlagCalled(called.properties)
                     for (const exposure of exposures) {
                         checkExposure(exposure.properties)
                         for (const name of EXPOSURE_LEAVES_OUT) {
@@ -496,10 +486,12 @@ describe('$experiment_exposure', () => {
                     // The read has no value. Its call still names the config version and the reason.
                     expect(called.properties.$feature_flag_response).toBeUndefined()
                     expect(called.properties.$feature_flag_error).toBe('evaluation_failed')
-                    if (validOutcome) {
-                        checkFlagCalledWithoutValue(called.properties)
-                    }
-                } else if (validOutcome) {
+                    // A config version 2 call without a value must say that the evaluation failed.
+                    expect(() =>
+                        checkFlagCalled({ ...called.properties, $feature_flag_error: 'errors_while_computing_flags' })
+                    ).toThrow(/must match a schema in anyOf/)
+                }
+                if (validOutcome) {
                     checkFlagCalled(called.properties)
                 }
             }
@@ -583,6 +575,7 @@ describe('$experiment_exposure', () => {
                 expect(unavailable[0]!.properties.$feature_flag_error).toBe(
                     'errors_while_computing_flags,evaluation_failed'
                 )
+                checkFlagCalled(unavailable[0]!.properties)
 
                 // With one, the read reports the record that still supplies its value.
                 const harness = await setup()
