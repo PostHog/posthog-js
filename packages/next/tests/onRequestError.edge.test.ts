@@ -19,6 +19,7 @@ import {
     createRegister,
     onRequestError,
     register,
+    registerPostHog,
     withPostHogProxy,
 } from '../src/server.edge'
 
@@ -199,7 +200,7 @@ describe('Next.js onRequestError edge runtime', () => {
         })
     })
 
-    it('exports edge-safe no-op register and createRegister without creating a PostHog client', async () => {
+    it('exports edge-safe no-op register, createRegister, and registerPostHog without creating a PostHog client', async () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
         delete process.env.NEXT_PUBLIC_POSTHOG_KEY
@@ -207,6 +208,7 @@ describe('Next.js onRequestError edge runtime', () => {
         try {
             await expect(register()).resolves.toBeUndefined()
             await expect(createRegister({ projectToken: 'phc_edge_custom' })()).resolves.toBeUndefined()
+            await expect(registerPostHog({ projectToken: 'phc_edge_custom' })).resolves.toBeUndefined()
             expect(mockPostHog).not.toHaveBeenCalled()
             expect(warnSpy).not.toHaveBeenCalled()
         } finally {

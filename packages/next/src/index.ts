@@ -1,7 +1,9 @@
+import 'server-only'
+
 export { PostHogProvider } from './app/PostHogProvider.js'
 export { createPostHog } from './server/createPostHog.js'
 export { captureRequestError, createOnRequestError, onRequestError, withPostHogProxy } from './server/onRequestError.js'
-export { createRegister, register } from './server/register.js'
+export { createRegister, register, registerPostHog } from './server/register.js'
 export { postHogMiddleware } from './middleware/postHogMiddleware.js'
 export { PostHogPageView } from './client/PostHogPageView.js'
 export { DEFAULT_INGEST_PATH } from './shared/constants.js'

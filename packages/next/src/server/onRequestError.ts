@@ -1,5 +1,3 @@
-import 'server-only'
-
 import { captureNextRequestError, sendNextRequestError } from './captureRequestError.js'
 import { getOrCreateNodeClient } from './clientCache.node.js'
 import { isNodeRuntime } from './runtime.js'

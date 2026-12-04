@@ -55,6 +55,17 @@ describe('package.json#exports routing', () => {
         expect(pages.default).toBe('./dist/pages.client.js')
     })
 
+    it('./instrumentation routes each runtime to the correct barrel', () => {
+        const instrumentation = pkg.exports['./instrumentation']
+        expect(instrumentation.types).toBe('./dist/instrumentation.d.ts')
+        expect(instrumentation['edge-light']).toBe('./dist/instrumentation.edge.js')
+        expect(instrumentation.edge).toBe('./dist/instrumentation.edge.js')
+        expect(instrumentation.worker).toBe('./dist/instrumentation.edge.js')
+        expect(instrumentation['react-server']).toBe('./dist/instrumentation.js')
+        expect(instrumentation.node).toBe('./dist/instrumentation.js')
+        expect(instrumentation.default).toBe('./dist/instrumentation.js')
+    })
+
     it('. (root entry) keeps the existing per-runtime split intact', () => {
         const root = pkg.exports['.']
         expect(root.browser).toBe('./dist/index.client.js')
@@ -69,10 +80,13 @@ describe('package.json#exports routing', () => {
     // and picks the first matching condition. If `default` is reordered
     // above `browser`/`edge`/`react-server`, those more specific conditions
     // become unreachable and the per-runtime split silently breaks.
-    it.each([['./pages'], ['.']])('%s lists `default` last so specific conditions win', (subpath) => {
-        const keys = Object.keys(pkg.exports[subpath])
-        expect(keys.indexOf('default')).toBe(keys.length - 1)
-    })
+    it.each([['./pages'], ['./instrumentation'], ['.']])(
+        '%s lists `default` last so specific conditions win',
+        (subpath) => {
+            const keys = Object.keys(pkg.exports[subpath])
+            expect(keys.indexOf('default')).toBe(keys.length - 1)
+        }
+    )
 
     it('publishes dist/ (which carries the per-runtime barrels)', () => {
         expect(pkg.files).toContain('dist')
@@ -91,6 +105,10 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
         'server.edge.d.ts',
         'server/register.js',
         'server/register.d.ts',
+        'instrumentation.js',
+        'instrumentation.d.ts',
+        'instrumentation.edge.js',
+        'instrumentation.edge.d.ts',
     ]
     it.each(expectedArtifacts)('emits dist/%s', async (artifact) => {
         const stat = await fs.stat(path.join(DIST_DIR, artifact))
@@ -149,6 +167,8 @@ describeIfBuilt('Transitive import closure of each built barrel', () => {
         ['pages.edge.js', { 'server-only': false, 'posthog-node': false, 'posthog-node/edge': false }],
         ['index.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
         ['server.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
+        ['instrumentation.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
+        ['instrumentation.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
     ])('server/edge barrel %s keeps the expected bare imports', (file, expected) => {
         const imports = bareImportsReachableFrom(path.join(DIST_DIR, file))
         for (const [specifier, shouldBeReachable] of Object.entries(expected)) {

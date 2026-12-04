@@ -9,7 +9,7 @@ vi.mock('../src/server/clientCache.node', () => ({
     getOrCreateNodeClient: (...args: unknown[]) => mockGetOrCreateNodeClient(...args),
 }))
 
-import { createRegister, register } from '../src/server/register'
+import { createRegister, register, registerPostHog } from '../src/server/register'
 import type { NextRegister, RegisterOptions } from '../src/server/register'
 import { isNodeRuntime } from '../src/server/runtime'
 
@@ -304,6 +304,43 @@ describe('Next.js register / createRegister', () => {
             )
         } finally {
             vi.unstubAllGlobals()
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('exports registerPostHog for composing inside an existing register() function', async () => {
+        await registerPostHog({
+            projectToken: 'phc_composed',
+            host: 'https://eu.i.posthog.com',
+            serverOptions: { privacyMode: true },
+        })
+
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledTimes(1)
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
+            'phc_composed',
+            {
+                host: 'https://eu.i.posthog.com',
+                privacyMode: true,
+                enableExceptionAutocapture: true,
+            },
+            registerCacheOptions
+        )
+    })
+
+    it('registerPostHog is a silent no-op in Edge runtime and when disabled', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
+
+        try {
+            process.env.NEXT_RUNTIME = 'edge'
+            await registerPostHog({ projectToken: 'phc_ignored' })
+
+            process.env.NEXT_RUNTIME = 'nodejs'
+            await registerPostHog({ disabled: true })
+
+            expect(mockGetOrCreateNodeClient).not.toHaveBeenCalled()
+            expect(warnSpy).not.toHaveBeenCalled()
+        } finally {
             warnSpy.mockRestore()
         }
     })
