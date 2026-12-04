@@ -125,17 +125,31 @@ async function ingestion(t, status = 200) {
 }
 
 // The first real request on a fresh CI runner can exceed the fixtures' 500ms requestTimeout.
+// Best-effort with one deadline including teardown, so a stuck warm-up cannot block or fail the tests.
 before(async () => {
     const cleanups = []
     const context = { after: (cleanup) => cleanups.push(cleanup) }
+    const warmUp = async () => {
+        try {
+            const { launch } = await setup(context)
+            const target = await ingestion(context)
+            const warm = await launch(target.host, { options: { requestTimeout: 15000 } })
+            await warm.command('capture', 'warm-up')
+            await warm.command('flush')
+        } finally {
+            for (const cleanup of cleanups.reverse()) await cleanup()
+        }
+    }
+    let timer
+    const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timed out after 20s')), 20000)
+    })
     try {
-        const { launch } = await setup(context)
-        const target = await ingestion(context)
-        const warm = await launch(target.host, { options: { requestTimeout: 15000 } })
-        await warm.command('capture', 'warm-up')
-        await warm.command('flush')
+        await Promise.race([warmUp(), deadline])
+    } catch (error) {
+        console.warn(`Delivery warm-up failed; continuing: ${error.message}`)
     } finally {
-        for (const cleanup of cleanups.reverse()) await cleanup()
+        clearTimeout(timer)
     }
 })
 
