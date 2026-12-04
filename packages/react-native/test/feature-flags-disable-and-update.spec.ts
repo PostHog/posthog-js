@@ -56,15 +56,13 @@ describe('PostHog RN disableRemoteFeatureFlags and updateFlags', () => {
     await posthog.shutdown()
   })
 
-  // `disableRemoteConfig` is deprecated and a no-op: remote config always loads. Setting it
-  // here (alongside `disableRemoteFeatureFlags`) proves it no longer suppresses the config
-  // request and no longer routes config/surveys through the flags endpoint.
-  describe('with disableRemoteFeatureFlags and the deprecated disableRemoteConfig (now a no-op)', () => {
+  // Remote config always loads, even with remote feature flags disabled, and config/surveys
+  // never route through the flags endpoint.
+  describe('with disableRemoteFeatureFlags', () => {
     const newPostHog = (): PostHog =>
       new PostHog('test-token', {
         customStorage: mockStorage,
         flushInterval: 0,
-        disableRemoteConfig: true,
         disableRemoteFeatureFlags: true,
       })
 
@@ -103,11 +101,16 @@ describe('PostHog RN disableRemoteFeatureFlags and updateFlags', () => {
 
       expect(posthog.getFeatureFlag('local-flag')).toEqual(true)
       expect(posthog.getFeatureFlag('variant-flag')).toEqual('variant-a')
-      expect(posthog.getFeatureFlagPayload('variant-flag')).toEqual({ tier: 1 })
+      expect(posthog.getFeatureFlagResult('variant-flag', { sendFeatureFlagEvent: false })?.payload).toEqual({
+        tier: 1,
+      })
 
       // reload is a no-op resolving with the locally supplied flags
-      const flags = await posthog.reloadFeatureFlagsAsync()
-      expect(flags).toEqual({ 'local-flag': true, 'variant-flag': 'variant-a' })
+      await expect(posthog.reloadFeatureFlagsAsync()).resolves.toEqual({
+        flags: ['local-flag', 'variant-flag'],
+        variants: { 'local-flag': true, 'variant-flag': 'variant-a' },
+        errorsLoading: false,
+      })
 
       await posthog.shutdown()
       ;((globalThis as any).window.fetch as vi.Mock).mockClear()
@@ -116,7 +119,6 @@ describe('PostHog RN disableRemoteFeatureFlags and updateFlags', () => {
       posthog = new PostHog('test-token', {
         customStorage: mockStorage,
         flushInterval: 0,
-        disableRemoteConfig: true,
         preloadFeatureFlags: false,
         disableRemoteFeatureFlags: true,
       })
@@ -124,7 +126,9 @@ describe('PostHog RN disableRemoteFeatureFlags and updateFlags', () => {
       await wait(50)
 
       expect(posthog.getFeatureFlag('local-flag')).toEqual(true)
-      expect(posthog.getFeatureFlagPayload('variant-flag')).toEqual({ tier: 1 })
+      expect(posthog.getFeatureFlagResult('variant-flag', { sendFeatureFlagEvent: false })?.payload).toEqual({
+        tier: 1,
+      })
       expect(flagsCalls()).toHaveLength(0)
     })
   })

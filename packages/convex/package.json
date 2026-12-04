@@ -11,8 +11,11 @@
     "url": "https://github.com/PostHog/posthog-js/issues"
   },
   "author": "PostHog Inc.",
-  "version": "2.2.0",
+  "version": "2.4.1",
   "license": "MIT",
+  "engines": {
+    "node": ">=22.22.0"
+  },
   "keywords": [
     "convex",
     "component",

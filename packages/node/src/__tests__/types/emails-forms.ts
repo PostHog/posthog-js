@@ -64,7 +64,7 @@ export const wrongCombinations: SendEmailOptions[] = [
   { to, templateId, sensitive: false },
   // @ts-expect-error tracking takes only opens, clicks and engagement
   { to, templateKey: 'welcome', subject: 'Welcome', html: '<p>Hi</p>', tracking: { open: false } },
-  // @ts-expect-error a template made in PostHog keeps its own category
+  // @ts-expect-error a template made in PostHog takes no category
   { to, templateId, category: 'newsletter' },
   // @ts-expect-error a template made in PostHog keeps its own sender
   { to, templateId, from: 'security@example.com' },

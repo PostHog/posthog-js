@@ -1014,6 +1014,20 @@ describe('PostHog Feature Flags v4', () => {
           })
         })
 
+        it('keeps registered option properties on a minimal event', async () => {
+          mockFlagsEndpoint({ minimalFlagCalledEvents: true, hasExperiment: false })
+          posthog.register({ $cookieless_mode: true, $ignore_sent_at: true, $product_tour_id: 'tour-1' })
+
+          const properties = await getFlagCalledProperties()
+
+          expect(properties).toMatchObject({
+            $cookieless_mode: true,
+            $ignore_sent_at: true,
+            $product_tour_id: 'tour-1',
+          })
+          expect(properties).not.toHaveProperty('super_prop')
+        })
+
         it('should send the full event when gated but the flag has an experiment', async () => {
           mockFlagsEndpoint({ minimalFlagCalledEvents: true, hasExperiment: true })
 
@@ -1396,6 +1410,28 @@ describe('PostHog Feature Flags v4', () => {
           ['getFeatureFlag', () => posthog.getFeatureFlag('feature-1', { sendEvent: false })],
           ['isFeatureEnabled', () => posthog.isFeatureEnabled('feature-1', { sendEvent: false })],
         ] as const)('should NOT send event from %s when sendEvent: false', async (_, callFn) => {
+          expect(callFn()).toEqual(true)
+          await waitForPromises()
+          // Only the flags fetch call, no event capture
+          expect(mocks.fetch).toHaveBeenCalledTimes(1)
+        })
+
+        it.each([
+          [
+            'getFeatureFlagResult',
+            () => posthog.getFeatureFlagResult('feature-1', { sendFeatureFlagEvent: false })?.enabled,
+          ],
+          ['getFeatureFlag', () => posthog.getFeatureFlag('feature-1', { sendFeatureFlagEvent: false })],
+          ['isFeatureEnabled', () => posthog.isFeatureEnabled('feature-1', { sendFeatureFlagEvent: false })],
+          [
+            'isFeatureEnabled with a default',
+            () => posthog.isFeatureEnabled('feature-1', { sendFeatureFlagEvent: false, defaultValue: false }),
+          ],
+          [
+            'getFeatureFlag, where sendFeatureFlagEvent wins over sendEvent',
+            () => posthog.getFeatureFlag('feature-1', { sendFeatureFlagEvent: false, sendEvent: true }),
+          ],
+        ] as const)('should NOT send event from %s when sendFeatureFlagEvent: false', async (_, callFn) => {
           expect(callFn()).toEqual(true)
           await waitForPromises()
           // Only the flags fetch call, no event capture

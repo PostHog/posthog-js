@@ -90,16 +90,9 @@ interface CodeEmailFields {
    */
   tracking?: boolean | EmailTracking
   /**
-   * The key of one of the project's message categories, such as `'newsletter'`, for the email
-   * your code rendered. A marketing category skips recipients who opted out of it or of all
-   * marketing email, fills `{{ unsubscribe_url }}` with the recipient's preferences link, and
-   * adds List-Unsubscribe headers. A marketing email can't have `cc` or `bcc`.
-   *
-   * PostHog refuses the send with `category_not_found` when the project has no category with this
-   * key, `marketing_copies_unsupported` when a marketing email has `cc` or `bcc`, and
-   * `sandbox_fields_unsupported` when a marketing email would go out from PostHog's test sender
-   * because the project has no verified sending domain. A marketing email with `attachments` is
-   * refused with `workflow_can_wait` (verified sender) or `sandbox_fields_unsupported` (test sender).
+   * @deprecated Code-sent emails are transactional only. A send that sets `category` is refused
+   * with `invalid_form` before any request, and no email is sent. Send marketing email through a
+   * PostHog workflow.
    */
   category?: string
   /**
@@ -112,8 +105,7 @@ interface CodeEmailFields {
    *   and `X-SES-`.
    * - Each value is at most 870 ASCII characters, without line breaks. Only an `X-` header takes
    *   non-ASCII text, up to 200 UTF-8 bytes.
-   * - A header that PostHog sets itself, such as `List-Unsubscribe` on marketing email, keeps
-   *   PostHog's value.
+   * - A header that PostHog sets itself keeps PostHog's value.
    *
    * PostHog refuses a header it doesn't take with code `invalid_header`, and the client refuses a
    * value that isn't an object with the same code. A send with `templateId` doesn't take headers,
@@ -326,14 +318,13 @@ export interface EmailPreferences {
 export type SetEmailPreferencesResponse = { data: EmailPreferences; error: null } | { data: null; error: EmailError }
 
 /**
- * The `posthog.emails` API: sends transactional email from PostHog email templates, or
- * transactional and marketing email from content your code rendered, reads the status of each
- * email it sent, and sets a recipient's topic preferences.
+ * The `posthog.emails` API: sends transactional email from PostHog email templates or from
+ * content your code rendered, reads the status of each email it sent, and sets a recipient's
+ * topic preferences.
  */
 export interface Emails {
   /**
-   * Queue one email: a transactional email from a PostHog email template, or a transactional or
-   * marketing email from content your code rendered.
+   * Queue one email, from a transactional email template or from content your code rendered.
    *
    * Resolves to `{ data, error }` and does not reject. `data` means PostHog queued the email,
    * not that it was delivered. `error` is an `EmailError`: branch on its `code`.

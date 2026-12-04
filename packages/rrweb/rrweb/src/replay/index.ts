@@ -197,6 +197,16 @@ const defaultMouseTailConfig = {
   strokeStyle: 'red',
 } as const;
 
+/**
+ * Makes the browser apply pending style changes now, so a class removed before
+ * this call and added back after it restarts its CSS animation or transition.
+ * This must stay a method call: the posthog-js bundle is minified with terser's
+ * `pure_getters`, which deletes a bare property read such as `el.offsetWidth`.
+ */
+function forceReflow(el: HTMLElement): void {
+  el.getBoundingClientRect();
+}
+
 function indicatesTouchDevice(e: eventWithTime) {
   return (
     e.type == EventType.IncrementalSnapshot &&
@@ -1784,14 +1794,14 @@ export class Replayer {
                  * instead any effects of the click should already be covered by mutations
                  */
                 /*
-                 * removal and addition of .active class (along with void line to trigger repaint)
-                 * triggers the 'click' css animation in styles/style.css
+                 * removing .active, forcing a reflow and adding .active again restarts
+                 * the 'click' css animation in styles/style.css for every click
                  */
                 this.mouse.classList.remove('active');
-                void this.mouse.offsetWidth;
+                forceReflow(this.mouse);
                 this.mouse.classList.add('active');
               } else if (d.type === MouseInteractions.TouchStart) {
-                void this.mouse.offsetWidth; // needed for the position update of moveAndHover to apply without the .touch-active transition
+                forceReflow(this.mouse); // needed for the position update of moveAndHover to apply without the .touch-active transition
                 this.mouse.classList.add('touch-active');
               } else if (d.type === MouseInteractions.TouchEnd) {
                 this.mouse.classList.remove('touch-active');

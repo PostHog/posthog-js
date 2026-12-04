@@ -95,16 +95,16 @@ import ErrorTracking from './extensions/error-tracking'
 import { getActiveTraceProperties } from './extensions/error-tracking/trace-context'
 import { PostHogMemoryStorage } from './storage-memory'
 import { ContextData, ContextOptions, IPostHogContext } from './extensions/context/types'
-import { V1CaptureSender, type V1CaptureSenderConfig } from './capture-v1/sender'
-import { AI_CAPTURE_ENDPOINT, ANALYTICS_CAPTURE_ENDPOINT, type CaptureEndpoint } from './capture-v1/types'
-import type { CaptureError } from './capture-v1/errors'
+import { V1CaptureSender, type V1CaptureSenderConfig } from '@posthog/core/capture-v1'
+import { AI_CAPTURE_ENDPOINT, ANALYTICS_CAPTURE_ENDPOINT, type CaptureEndpoint } from '@posthog/core/capture-v1'
+import type { CaptureError } from '@posthog/core/capture-v1'
 import { RemoteConfigPayloadError } from './remote-config-errors'
 import { CaptureLane, type CaptureLaneConfig } from './capture-lane/lane'
 import { AI_MAX_PROPERTIES_BYTES, ANALYTICS_MAX_EVENT_BYTES, CAPTURE_BATCH_TARGET_BYTES } from './capture-lane/limits'
 import { type CaptureSettings, resolveCaptureSettings } from './capture-lane/settings'
-import { type CaptureCompressor, resolveCaptureCodec, webCompressor } from './capture-v1/compression'
-import { canonicalizeUuid, eventUuidv7 } from './capture-v1/uuid'
-import { readEventOptions } from './capture-v1/transform'
+import { type CaptureCompressor, resolveCaptureCodec, webCompressor } from '@posthog/core/capture-v1'
+import { canonicalizeUuid, eventUuidv7 } from '@posthog/core/capture-v1'
+import { readEventOptions } from '@posthog/core/capture-v1'
 import {
   dropIdentifyStyleLegacyPersonProfile,
   fillIdentifyStylePersonProfile,
@@ -1081,7 +1081,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     return {
       host: this.host,
       path,
-      apiKey: this.apiKey,
+      projectToken: this.projectToken,
       libraryId: this.getLibraryId(),
       libraryVersion: this.getLibraryVersion(),
       userAgent: this.getCustomUserAgent() || undefined,
@@ -1235,8 +1235,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
-   * Send transactional email from PostHog templates, or transactional and marketing email from inline code, read send
-   * status, and update topic preferences.
+   * Send transactional email from PostHog templates or inline code, read send status, and update topic preferences.
    *
    * - **Credentials and scopes.** Needs `secretKey` (`phs_...`). `send` needs `transactional_email:write`, `get` needs `transactional_email:read` or `transactional_email:write`, `setPreferences` needs `messaging_preference:write`, and `hog_flow:write` keys cover all three. Set `enableLocalEvaluation: false` when the key is only for email.
    * - **Routing and retries.** Requests go to `appHost`, or the PostHog Cloud app host for `host`. Configure `emailRequestTimeoutMs` and `emailRequestMaxRetries` per client.
@@ -1248,16 +1247,17 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * const client = new PostHog('phc_...', { secretKey: 'phs_...', host: 'https://eu.i.posthog.com' })
    * const { data, error } = await client.emails.send({
    *   to: 'user@example.com',
-   *   templateId: '0190f6d2-7c1e-7b3a-9f5e-1c2d3e4f5a6b',
-   *   templateData: { name: 'Ada' },
+   *   templateKey: 'welcome',
+   *   subject: 'Welcome to Acme',
+   *   html: '<p>Hi Ada, welcome to Acme.</p>',
    *   distinctId: 'user_123',
    *   idempotencyKey: 'welcome:user_123',
    * })
    * if (error) {
    *   console.error(error.code, error.message)
+   * } else {
+   *   const status = await client.emails.get(data.id) // later, for example from a job
    * }
-   *
-   * const status = await client.emails.get(data.id) // later, for example from a job
    *
    * // From a preference center: opt out of one topic, keep the rest
    * await client.emails.setPreferences({ to: 'user@example.com', topics: { newsletter: false } })
@@ -4198,7 +4198,23 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       return undefined
     }
 
-    const url = `${this.host}/api/projects/@current/feature_flags/${flagKey}/remote_config?token=${encodeURIComponent(this.apiKey)}`
+    let flagKeySegment: string
+    try {
+      flagKeySegment = encodeURIComponent(flagKey)
+    } catch (error) {
+      // A key with an unpaired UTF-16 surrogate cannot be encoded
+      this._events.emit('error', error)
+      return undefined
+    }
+
+    // Checked after encoding so non-string keys that stringify to a dot segment are caught too;
+    // percent-encoding leaves `.` and `..` unchanged, and they would resolve as dot segments
+    if (flagKeySegment === '' || flagKeySegment === '.' || flagKeySegment === '..') {
+      this._events.emit('error', new Error('Remote config requires a non-empty, non-dot flag key'))
+      return undefined
+    }
+
+    const url = `${this.host}/api/projects/@current/feature_flags/${flagKeySegment}/remote_config?token=${encodeURIComponent(this.apiKey)}`
 
     const options: PostHogFetchOptions = {
       method: 'GET',

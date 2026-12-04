@@ -28,6 +28,12 @@ export interface FlagDefinitionCacheData {
   property_matching_version?: number
   /** Legacy alias for property_matching_version. */
   propertyMatchingVersion?: number
+  /**
+   * The project's timezone, an IANA name such as `Europe/Oslo`, from the top-level `timezone` field
+   * of the flag-definitions payload. Absent when the payload had none, as from older servers;
+   * local evaluation then does not know the project's timezone.
+   */
+  timezone?: string
 }
 
 /**
