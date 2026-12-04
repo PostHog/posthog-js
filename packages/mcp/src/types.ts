@@ -497,6 +497,12 @@ export interface Event {
   identifyActorData?: JsonRecord
   /** Resolved distinct id for the session (from `identify().distinctId`). */
   identifyActorGivenId?: string
+  /** The method of each request of an `input_required` round → `$mcp_input_request_methods`. */
+  inputRequestMethods?: string[]
+  /** What an `input_required` round asks for → `$mcp_input_requests`. */
+  inputRequests?: JsonRecord
+  /** The user's choice for each answer a retry carries → `$mcp_input_responses`. */
+  inputResponses?: JsonRecord
   ipAddress?: string
   isError?: boolean
   listedToolNames?: string[]
@@ -790,10 +796,19 @@ export interface ToolCallCaptureData extends McpCaptureCommon {
   llmModel?: string
   /** How the model id was obtained -> `$mcp_llm_model_source`. */
   llmModelSource?: MCPAnalyticsModelSource
-  /** Captured call arguments → `$mcp_parameters` (sanitized + truncated). */
+  /**
+   * Captured call arguments → `$mcp_parameters` (sanitized + truncated).
+   * Not the whole `params` of a retry, which holds what the user typed.
+   */
   parameters?: unknown
   /** Captured tool result → `$mcp_response` (sanitized + truncated). */
   response?: unknown
+  /**
+   * On a retry that answers an `input_required` round, the request's
+   * `inputResponses`, as the client sent them → `$mcp_input_responses`. Only the
+   * user's choice (`accept`, `decline`, or `cancel`) is captured, never the answers.
+   */
+  inputResponses?: Readonly<Record<string, unknown>>
   /**
    * The `tools/call` request's `_meta`. With the {@link McpCaptureCommon.clientUserAgent}
    * or `_meta` client name that recognizes the client, its conversation id (such
@@ -981,6 +996,12 @@ export interface PreparedToolResult<TResult = unknown> {
   sessionSource?: MCPAnalyticsSessionSource
   /** The conversation handle to capture, if it reached the client. */
   conversationId?: string
+  /**
+   * Set when the result is an `input_required` round: what it asks for, to pass to
+   * {@link PostHogMCP.captureInputRequired}. Empty when the round has only
+   * `requestState`, and `undefined` for every other result.
+   */
+  inputRequests?: JsonRecord
 }
 
 /** Payload for {@link PostHogMCP.captureMissingCapability}. Emits `$mcp_missing_capability`. */
@@ -994,7 +1015,7 @@ export interface MissingCapabilityCaptureData extends McpCaptureCommon {
   llmModel?: string
   /** How the model id was obtained -> `$mcp_llm_model_source`. */
   llmModelSource?: MCPAnalyticsModelSource
-  /** Captured call arguments → `$mcp_parameters` (sanitized + truncated). */
+  /** The call's name and arguments → `$mcp_parameters` (sanitized + truncated). */
   parameters?: unknown
 }
 
@@ -1002,6 +1023,33 @@ export interface MissingCapabilityCaptureData extends McpCaptureCommon {
 export interface UnknownToolCaptureData extends McpCaptureCommon {
   /** The tool name the agent asked for → `$mcp_tool_name`, sanitized as free text. */
   toolName: string
+}
+
+/** Payload for {@link PostHogMCP.captureInputRequired}. Emits `$mcp_input_required`. */
+export interface InputRequiredCaptureData extends McpCaptureCommon {
+  /** The tool that asked for input → `$mcp_tool_name`. */
+  toolName: string
+  /**
+   * The round's `inputRequests` → `$mcp_input_requests` and
+   * `$mcp_input_request_methods`: {@link PreparedToolResult.inputRequests}, or the
+   * result's own. Pass it whole; the SDK drops `_meta` and `task` and redacts the rest.
+   */
+  inputRequests?: Readonly<Record<string, unknown>>
+  /**
+   * The request's `inputResponses`, as the client sent them, when it was itself a
+   * retry that asks again → `$mcp_input_responses`. Only the user's choice
+   * (`accept`, `decline`, or `cancel`) is captured, never the answers.
+   */
+  inputResponses?: Readonly<Record<string, unknown>>
+  /**
+   * The call's name and arguments → `$mcp_parameters` (sanitized + truncated).
+   * Not the whole `params` of a retry, which holds what the user typed.
+   */
+  parameters?: unknown
+  /** The `tools/call` request's `_meta`, as in {@link ToolCallCaptureData.requestMeta}. */
+  requestMeta?: JsonRecord
+  /** How long this round took, in milliseconds → `$mcp_duration_ms`. */
+  durationMs?: number
 }
 
 /** Payload for {@link PostHogMCP.captureFeedback}. Emits `$mcp_feedback`. */

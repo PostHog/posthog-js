@@ -10,7 +10,7 @@
         "format": "prettier --write 'src/**/*.{ts,tsx}'"
     },
     "devDependencies": {
-        "@types/node": "^20.19.9",
+        "@types/node": "^22",
         "@types/react": "^18.2.0",
         "@types/react-dom": "^18.2.0",
         "@typescript-eslint/eslint-plugin": "^8.42.0",

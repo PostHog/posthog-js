@@ -1,5 +1,12 @@
 # @posthog/core
 
+## 1.71.3
+
+### Patch Changes
+
+- [#5886](https://github.com/PostHog/posthog-js/pull/5886) [`3b6bd14`](https://github.com/PostHog/posthog-js/commit/3b6bd1492ffc7dc92f94ce34a5df9a68ed4ccf1e) Thanks [@gesh](https://github.com/gesh)! - Add an optional `redactSecrets` step to the text sanitization options, so a caller can mask more kinds of secrets
+  (2026-12-04)
+
 ## 1.71.2
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
     "name": "@posthog/next",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "bugs": {
         "url": "https://github.com/PostHog/posthog-js/issues"
     },
@@ -18,7 +18,7 @@
     "type": "module",
     "license": "MIT",
     "engines": {
-        "node": "^20.20.0 || >=22.22.0"
+        "node": ">=22.22.0"
     },
     "keywords": [
         "posthog",

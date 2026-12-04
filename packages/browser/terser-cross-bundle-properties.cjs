@@ -5,6 +5,7 @@ const crossBundlePrivateProperties = [
     ...globallyReservedPrivateProperties,
     '_captureEvent',
     '_isCookieOnly',
+    '_loadSavedSuppressionRules',
     '_onIdentityChanged',
     '_onOptOut',
     '_onIdentityCleared',

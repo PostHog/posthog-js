@@ -1189,7 +1189,10 @@ export class PostHog implements PostHogInterface {
         // and after initial identity is established so synchronous console errors carry a distinct_id.
         const ext = { ...PostHog.__defaultExtensionClasses, ...this.config.__extensionClasses }
         if (ext.exceptions) {
-            this._extensions.push((this.exceptions = this.exceptions ?? new ext.exceptions(this)))
+            this.exceptions = this.exceptions ?? new ext.exceptions(this)
+            // An exceptions class passed in __extensionClasses may not have it
+            this.exceptions._loadSavedSuppressionRules?.()
+            this._extensions.push(this.exceptions)
         }
         if (ext.exceptionObserver) {
             this._extensions.push((this.exceptionObserver = new ext.exceptionObserver(this)))
@@ -3608,6 +3611,9 @@ export class PostHog implements PostHogInterface {
 
             const identityDidChange = new_distinct_id !== previous_distinct_id
             const shouldTransitionToIdentified = !identityDidChange && isKnownAnonymous
+            if (identityDidChange && !isKnownAnonymous) {
+                this.sessionRecording?.discardHeldDataOnStop()
+            }
 
             // send an $identify event any time the distinct_id is changing and the old ID is an anonymous ID
             // - logic on the server will determine whether or not to do anything with it.
@@ -5067,6 +5073,7 @@ export class PostHog implements PostHogInterface {
         if (!this.is_capturing()) {
             this.logs?._onOptOut()
             this.heatmaps?.discardPending()
+            this.sessionRecording?.discardHeldDataOnStop()
             this.exceptionObserver?.reset()
         }
 
