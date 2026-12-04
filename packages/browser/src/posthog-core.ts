@@ -1189,7 +1189,10 @@ export class PostHog implements PostHogInterface {
         // and after initial identity is established so synchronous console errors carry a distinct_id.
         const ext = { ...PostHog.__defaultExtensionClasses, ...this.config.__extensionClasses }
         if (ext.exceptions) {
-            this._extensions.push((this.exceptions = this.exceptions ?? new ext.exceptions(this)))
+            this.exceptions = this.exceptions ?? new ext.exceptions(this)
+            // An exceptions class passed in __extensionClasses may not have it
+            this.exceptions._loadSavedSuppressionRules?.()
+            this._extensions.push(this.exceptions)
         }
         if (ext.exceptionObserver) {
             this._extensions.push((this.exceptionObserver = new ext.exceptionObserver(this)))
