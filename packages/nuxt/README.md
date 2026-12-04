@@ -16,7 +16,7 @@ to load `posthog-js` in a separate chunk once the app is ready (`onNuxtReady`),
 which keeps it out of the JavaScript every page needs before it can hydrate.
 
 Nuxt adds a low-priority `prefetch` hint for the lazy chunk, so the browser
-downloads it during hydration and it is usually cached by the time it runs.
+may download it during hydration and have it cached by the time it runs.
 
 In lazy mode:
 
