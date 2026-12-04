@@ -273,6 +273,22 @@ async function testLazyPluginSnapshotsQueuedCaptureProperties() {
   const nestedCart = vue.reactive({ items: [{ sku: 'a' }] })
   provide.posthogQueued().capture('nested_cart_updated', { cart: nestedCart })
   nestedCart.items[0].sku = 'b'
+  const withRef = vue.reactive({ quantity: vue.ref(1) })
+  const sparse = []
+  sparse[2] = 'sku'
+  const jsonBag = JSON.parse('{"__proto__": {"injected": true}, "plain": 1}')
+  const when = new Date('2020-01-01T00:00:00Z')
+  class Money {
+    constructor(cents) {
+      this.cents = cents
+    }
+    toJSON() {
+      return `${this.cents / 100} USD`
+    }
+  }
+  const price = new Money(150)
+  provide.posthogQueued().capture('edge_cases', { withRef, sparse, jsonBag, when, price })
+  withRef.quantity = 2
   cart.quantity = 2
   cart.items[0].sku = 'b'
   reactiveCart.items[0].sku = 'b'
@@ -284,7 +300,16 @@ async function testLazyPluginSnapshotsQueuedCaptureProperties() {
     { quantity: 1, items: [{ sku: 'a' }] },
     { items: [{ sku: 'a' }] },
     { cart: { items: [{ sku: 'a' }] } },
+    { withRef: { quantity: 1 }, sparse, jsonBag, when, price },
   ])
+  const edgeCases = captured[3]
+  assert.equal(edgeCases.sparse.length, 3)
+  assert.ok(!(0 in edgeCases.sparse))
+  assert.ok(Object.hasOwn(edgeCases.jsonBag, '__proto__'))
+  assert.deepEqual(edgeCases.jsonBag['__proto__'], { injected: true })
+  assert.equal(Object.getPrototypeOf(edgeCases.jsonBag), Object.prototype)
+  assert.equal(edgeCases.price, price)
+  assert.equal(JSON.stringify(edgeCases.price), '"1.5 USD"')
   assert.deepEqual(identified, [['alice', { name: 'Alice' }]])
 }
 

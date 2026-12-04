@@ -57,31 +57,41 @@ function createStub(onCall: (method: QueuedMethod, args: unknown[]) => void): Qu
   return stub as unknown as QueuedPostHog
 }
 
-// Copies property bags so later changes to the same object don't alter the queued call. Vue proxies, at any depth,
-// are unwrapped because structuredClone rejects them.
+function isPlainObject(value: object): boolean {
+  const prototype = Object.getPrototypeOf(value)
+  return prototype === Object.prototype || prototype === null
+}
+
+// Copies plain objects and arrays so later changes to them don't alter the queued call. Values are read through the
+// original object so Vue reactive objects give the values the SDK would see (refs unwrapped). Anything else, such as
+// Dates, class instances, and Errors, is passed through as is.
 function snapshot<T>(value: T, seen = new Map<object, unknown>()): T {
-  if (!value || typeof value !== 'object' || value instanceof Error) return value
+  if (!value || typeof value !== 'object') return value
+  const source = value as Record<PropertyKey, unknown>
   const raw = toRaw(value) as object
   if (seen.has(raw)) return seen.get(raw) as T
   if (Array.isArray(raw)) {
     const copy: unknown[] = []
+    copy.length = raw.length
     seen.set(raw, copy)
-    raw.forEach((item) => copy.push(snapshot(item, seen)))
-    return copy as T
-  }
-  if (Object.getPrototypeOf(raw) === Object.prototype || Object.getPrototypeOf(raw) === null) {
-    const copy: Record<string, unknown> = {}
-    seen.set(raw, copy)
-    for (const [key, item] of Object.entries(raw)) {
-      copy[key] = snapshot(item, seen)
+    for (let index = 0; index < raw.length; index++) {
+      if (index in raw) copy[index] = snapshot(source[index], seen)
     }
     return copy as T
   }
-  try {
-    return structuredClone(raw) as T
-  } catch {
-    return value
+  if (!isPlainObject(raw)) return value
+  const copy: Record<string, unknown> = {}
+  seen.set(raw, copy)
+  for (const key of Object.keys(raw)) {
+    // defineProperty keeps an own `__proto__` key as data instead of changing the copy's prototype.
+    Object.defineProperty(copy, key, {
+      value: snapshot(source[key], seen),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    })
   }
+  return copy as T
 }
 
 function snapshotArgs(method: QueuedMethod, args: unknown[]): unknown[] {
