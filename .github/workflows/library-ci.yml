@@ -147,6 +147,21 @@ jobs:
       - name: Node edge runtime tests
         run: pnpm --filter=posthog-node test:edge-compat
 
+  node-bundlers:
+    permissions:
+      contents: read
+    name: Node bundler tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup environment
+        uses: ./.github/actions/setup
+
+      - name: Node bundler tests
+        run: pnpm --filter=posthog-node test:bundlers
+
   ai-otel-consumers:
     permissions:
       contents: read
