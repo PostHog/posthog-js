@@ -507,4 +507,67 @@ describe('getNextSurveyStep', () => {
       consoleSpy.mockRestore()
     })
   })
+
+  describe('Last question', () => {
+    const rating = {
+      type: SurveyQuestionType.Rating,
+      question: 'Rate',
+      display: 'number',
+      scale: 5,
+      lowerBoundLabel: 'Low',
+      upperBoundLabel: 'High',
+    }
+
+    it.each([
+      [
+        'an unmapped single choice answer',
+        {
+          type: SurveyQuestionType.SingleChoice,
+          question: 'Pick',
+          choices: ['A', 'B'],
+          branching: {
+            type: SurveyQuestionBranchingType.ResponseBased,
+            responseValues: { 0: SurveyQuestionBranchingType.End },
+          },
+        },
+        'B',
+      ],
+      [
+        'an unmapped rating',
+        {
+          ...rating,
+          branching: {
+            type: SurveyQuestionBranchingType.ResponseBased,
+            responseValues: { negative: SurveyQuestionBranchingType.End },
+          },
+        },
+        5,
+      ],
+      [
+        'a skipped optional rating',
+        {
+          ...rating,
+          optional: true,
+          branching: {
+            type: SurveyQuestionBranchingType.ResponseBased,
+            responseValues: { negative: 0, neutral: 0, positive: 0 },
+          },
+        },
+        null,
+      ],
+      [
+        'next question branching',
+        {
+          type: SurveyQuestionType.Open,
+          question: 'Why?',
+          branching: { type: SurveyQuestionBranchingType.NextQuestion },
+        },
+        'because',
+      ],
+    ])('%s ends the survey', (_, lastQuestion, response) => {
+      const survey = createBasicSurvey([{ type: SurveyQuestionType.Open, question: 'First' }, lastQuestion])
+
+      expect(getNextSurveyStep(survey, 1, response)).toBe(SurveyQuestionBranchingType.End)
+    })
+  })
 })

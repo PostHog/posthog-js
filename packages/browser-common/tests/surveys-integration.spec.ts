@@ -1412,6 +1412,49 @@ describe('surveys', () => {
             }
         )
 
+        it.each([
+            [
+                'an unmapped single choice answer',
+                {
+                    type: SurveyQuestionType.SingleChoice,
+                    question: 'Pick',
+                    choices: ['A', 'B'],
+                    branching: {
+                        type: SurveyQuestionBranchingType.ResponseBased,
+                        responseValues: { 0: SurveyQuestionBranchingType.End },
+                    },
+                },
+                'B',
+            ],
+            [
+                'an unmapped rating',
+                {
+                    type: SurveyQuestionType.Rating,
+                    question: 'Rate',
+                    display: 'number',
+                    scale: 5,
+                    lowerBoundLabel: 'Low',
+                    upperBoundLabel: 'High',
+                    branching: {
+                        type: SurveyQuestionBranchingType.ResponseBased,
+                        responseValues: { negative: SurveyQuestionBranchingType.End },
+                    },
+                },
+                5,
+            ],
+            [
+                'next question branching',
+                { type: SurveyQuestionType.Open, question: 'Why?', branching: { type: 'next_question' } },
+                'because',
+            ],
+        ])('%s on the last question ends the survey', (_, lastQuestion, response) => {
+            survey.questions = [
+                { type: SurveyQuestionType.Open, question: 'First' },
+                lastQuestion,
+            ] as unknown[] as SurveyQuestion[]
+            expect(getNextSurveyStep(survey, 1, response)).toEqual(SurveyQuestionBranchingType.End)
+        })
+
         // Response-based branching, scale 1-3
         it('should branch out the negative/neutral/positive respondends correctly (scale 1-3)', () => {
             survey.questions = [
