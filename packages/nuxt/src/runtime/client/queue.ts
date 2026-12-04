@@ -125,11 +125,14 @@ export function createPostHogQueue() {
     } else if (closed) {
       return
     } else if (calls.length < MAX_QUEUED_CALLS || UNCAPPED_METHODS.includes(method)) {
+      let queuedArgs = args
       try {
-        calls.push([method, snapshotArgs(method, args)])
+        queuedArgs = snapshotArgs(method, args)
       } catch (error) {
-        console.error(`[PostHog] Could not queue ${method} call`, error)
+        // Keep the call with its original arguments so order, and identity changes in particular, are preserved.
+        console.warn(`[PostHog] Could not copy the arguments of a queued ${method} call`, error)
       }
+      calls.push([method, queuedArgs])
     } else if (!warned) {
       warned = true
       console.warn(`[PostHog] More than ${MAX_QUEUED_CALLS} calls before posthog-js loaded; dropping the rest.`)

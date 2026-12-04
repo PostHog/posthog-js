@@ -342,13 +342,14 @@ async function testLazyPluginStopsQueueingWhenInitThrows() {
   }
 }
 
-async function testLazyPluginSkipsCallsWhoseArgumentsCannotBeCopied() {
+async function testLazyPluginKeepsCallsWhoseArgumentsCannotBeCopied() {
   const posthog = fakePostHog()
-  const captured = []
-  posthog.capture = (event) => captured.push(event)
-  const error = console.error
-  const errors = []
-  console.error = (...args) => errors.push(args)
+  const calls = []
+  posthog.identify = (id) => calls.push(`identify ${id}`)
+  posthog.capture = (event) => calls.push(event)
+  const warn = console.warn
+  const warnings = []
+  console.warn = (...args) => warnings.push(args)
   try {
     const { provide, ready } = loadLazyPlugin(posthog)
     const throwing = {
@@ -356,15 +357,15 @@ async function testLazyPluginSkipsCallsWhoseArgumentsCannotBeCopied() {
         throw new Error('getter failed')
       },
     }
-    assert.doesNotThrow(() => provide.posthogQueued().capture('broken', throwing))
+    assert.doesNotThrow(() => provide.posthogQueued().identify('bob', throwing))
     provide.posthogQueued().capture('next')
     await ready()
   } finally {
-    console.error = error
+    console.warn = warn
   }
 
-  assert.deepEqual(captured, ['next'])
-  assert.equal(errors.length, 1)
+  assert.deepEqual(calls, ['identify bob', 'next'])
+  assert.equal(warnings.length, 1)
 }
 
 async function testLazyPluginKeepsFlushingAfterAFailingCall() {
@@ -480,15 +481,19 @@ function testFeatureFlagComposableOutsideScopeDoesNotSubscribe() {
   const posthog = fakePostHog()
   posthog.flags = { beta: true }
   posthog.flagsEndpointWasHit = true
+  // Nuxt runs route middleware in the app-wide scope, so that scope must not count as caller-owned.
+  const appScope = vue.effectScope()
   const { useFeatureFlagEnabled } = loadRuntime('composables/useFeatureFlagEnabled.ts', {
-    '#app': { useNuxtApp: () => ({ $posthog: () => posthog }), useRuntimeConfig: runtimeConfig() },
+    '#app': { useNuxtApp: () => ({ $posthog: () => posthog, _scope: appScope }), useRuntimeConfig: runtimeConfig() },
     vue,
   })
 
-  const enabled = useFeatureFlagEnabled('beta')
+  const outsideScope = useFeatureFlagEnabled('beta')
+  const inMiddleware = appScope.run(() => useFeatureFlagEnabled('beta'))
 
-  assert.equal(enabled.value, true)
+  assert.deepEqual([outsideScope.value, inMiddleware.value], [true, true])
   assert.equal(posthog.listeners.size, 0)
+  appScope.stop()
 }
 
 function testFeatureFlagComposableReadsEagerClientSynchronously() {
@@ -565,7 +570,7 @@ await testLazyPluginKeepsConsentAndIdentityCallsBeyondTheCap()
 await testLazyPluginReplaysCallsQueuedDuringReplay()
 await testLazyPluginSnapshotsQueuedCaptureProperties()
 await testLazyPluginStopsQueueingWhenInitThrows()
-await testLazyPluginSkipsCallsWhoseArgumentsCannotBeCopied()
+await testLazyPluginKeepsCallsWhoseArgumentsCannotBeCopied()
 await testLazyPluginKeepsFlushingAfterAFailingCall()
 await testLazyPluginStopsQueueingWhenPostHogFailsToLoad()
 testUseQueuedPostHogFallsBack()

@@ -9,7 +9,8 @@ export function useFeatureFlagRef<T>(
   read: (posthog: PostHog) => T,
   readBootstrap: (bootstrap: BootstrapConfig) => T | undefined
 ): Ref<T | undefined> {
-  const { $posthog } = useNuxtApp()
+  const nuxtApp = useNuxtApp()
+  const { $posthog } = nuxtApp
   const bootstrap = (useRuntimeConfig().public.posthogClientConfig as PostHogClientConfig | undefined)?.bootstrap
   const value = ref<T>() as Ref<T | undefined>
   let unsubscribe: (() => void) | undefined
@@ -20,8 +21,10 @@ export function useFeatureFlagRef<T>(
       current === undefined && bootstrap && !posthog?.flagsEndpointWasHit ? readBootstrap(bootstrap) : current
   }
 
-  // Without a scope (for example in route middleware) nothing could unsubscribe, so return the current value only.
-  if (!getCurrentScope()) {
+  // Outside a component or caller-owned scope nothing would unsubscribe, so return the current value only. Route
+  // middleware runs in the app-wide scope, which lives until the app is torn down, so it counts as no scope.
+  const scope = getCurrentScope()
+  if (!scope || scope === nuxtApp._scope) {
     update(($posthog as (() => PostHog | undefined) | undefined)?.())
     return value
   }
