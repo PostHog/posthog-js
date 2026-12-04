@@ -1,5 +1,14 @@
 # posthog-react-native
 
+## 5.0.1
+
+### Patch Changes
+
+- [#6065](https://github.com/PostHog/posthog-js/pull/6065) [`caba721`](https://github.com/PostHog/posthog-js/commit/caba7219a8d671acd5f7580372cbf84e13a16448) Thanks [@marandaneto](https://github.com/marandaneto)! - Warn once with a docs link when screen autocapture finds no navigator, instead of logging errors on every render.
+  (2026-12-04)
+- Updated dependencies [[`24f4dd4`](https://github.com/PostHog/posthog-js/commit/24f4dd413829c1ea01a37d552569a9a5af59cf1c)]:
+  - @posthog/core@1.71.2
+
 ## 5.0.0
 
 ### Major Changes

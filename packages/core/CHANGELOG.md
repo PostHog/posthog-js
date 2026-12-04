@@ -1,5 +1,12 @@
 # @posthog/core
 
+## 1.71.2
+
+### Patch Changes
+
+- [#6046](https://github.com/PostHog/posthog-js/pull/6046) [`24f4dd4`](https://github.com/PostHog/posthog-js/commit/24f4dd413829c1ea01a37d552569a9a5af59cf1c) Thanks [@marandaneto](https://github.com/marandaneto)! - Avoid `Array.prototype.includes` in `isDistinctIdStringLike` so it works in browsers without it, such as IE11.
+  (2026-12-04)
+
 ## 1.71.1
 
 ### Patch Changes
