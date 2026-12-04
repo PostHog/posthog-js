@@ -987,6 +987,32 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
     expect(await match('regex', pattern, value)).toBe('unsupported_definition')
   })
 
+  it.each(
+    ['regex', 'not_regex'].flatMap((operator) => [
+      // JavaScript backtracks exponentially here, where the service matches in linear time.
+      [operator, '^(a+)+$', 'aaaaaaaaaaaaaaaaaaaaaaaaaaa\n'],
+      // The service cannot compile 210 copies of \w.
+      [operator, '\\w{210}', 'a'.repeat(210)],
+    ])
+  )('leaves %s %j outside the portable subset to the server', async (operator, pattern, value) => {
+    expect(await match(operator, pattern, value)).toBe('unsupported_definition')
+  })
+
+  it.each(['^(a+)+$', '\\w{210}'])('does not negate the deferred pattern %j into a match', async (pattern) => {
+    const document = filters([targeted([{ ...person('plan', 'regex', pattern), negation: true }])])
+
+    expect(await evaluate(document, { plan: 'b' })).toMatchObject({
+      outcome: 'inconclusive',
+      reason: 'unsupported_definition',
+    })
+  })
+
+  it('leaves a pattern the service cannot compile to the server for a person without the property', async () => {
+    const document = filters([targeted([person('plan', 'not_regex', '\\w{210}')])])
+
+    expect(await evaluate(document, {})).toMatchObject({ outcome: 'inconclusive', reason: 'unsupported_definition' })
+  })
+
   it.each([
     ['gt', '5', '6', true],
     ['gt', 5, '6.0e0', true],
