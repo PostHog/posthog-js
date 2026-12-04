@@ -1195,7 +1195,23 @@
                         "headline": "Jane Doe",
                         "dateModified": "2026-01-03"
                     },
-                    { "@type": "QAPage", "name": "Support thread", "headline": "Account issue" }
+                    { "@type": "QAPage", "name": "Support thread", "headline": "Account issue" },
+                    {
+                        "@type": "DiscussionForumPosting",
+                        "name": "Forum post",
+                        "headline": "Billing bug on my account"
+                    },
+                    {
+                        "@type": ["ProfilePage", "WebPage"],
+                        "name": "Jane Doe",
+                        "headline": "Jane Doe",
+                        "dateModified": "2026-01-04"
+                    },
+                    {
+                        "@type": ["Message", "CreativeWork"],
+                        "name": "Direct message",
+                        "headline": "Re: overdue invoice"
+                    }
                 ]
             },
             "expected": {
@@ -1206,7 +1222,10 @@
                     { "@type": "SocialMediaPosting" },
                     { "@type": "Review" },
                     { "@type": "ProfilePage", "dateModified": "2026-01-03" },
-                    { "@type": "QAPage" }
+                    { "@type": "QAPage" },
+                    { "@type": "DiscussionForumPosting" },
+                    { "@type": ["ProfilePage", "WebPage"], "dateModified": "2026-01-04" },
+                    { "@type": ["Message", "CreativeWork"] }
                 ]
             }
         },

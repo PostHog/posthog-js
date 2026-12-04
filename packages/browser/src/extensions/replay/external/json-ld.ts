@@ -215,12 +215,12 @@ const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
 
 const PUBLIC_CREATIVE_WORK_TYPES = [
     ...SOFTWARE_APPLICATION_TYPES,
-    ...'3DModel AboutPage Article AudioObject Blog BlogPosting Book Clip CollectionPage ContactPage Course CreativeWorkSeason CreativeWorkSeries DataCatalog DataDownload DataFeed Dataset DiscussionForumPosting Episode FAQPage Game HowTo HowToDirection HowToSection HowToStep HowToTip ImageObject LearningResource MediaObject Movie MusicPlaylist MusicRecording NewsArticle Photograph PodcastEpisode PodcastSeries Quiz Recipe ScholarlyArticle SearchResultsPage SiteNavigationElement TVEpisode TVSeries TechArticle VacationRental VideoObject WebPage WebPageElement WebSite'.split(
+    ...'3DModel AboutPage Article AudioObject Blog BlogPosting Book Clip CollectionPage ContactPage Course CreativeWorkSeason CreativeWorkSeries DataCatalog DataDownload DataFeed Dataset Episode FAQPage Game HowTo HowToDirection HowToSection HowToStep HowToTip ImageObject LearningResource MediaObject Movie MusicPlaylist MusicRecording NewsArticle Photograph PodcastEpisode PodcastSeries Quiz Recipe ScholarlyArticle SearchResultsPage SiteNavigationElement TVEpisode TVSeries TechArticle VacationRental VideoObject WebPage WebPageElement WebSite'.split(
         ' '
     ),
 ]
 const USER_CONTENT_CREATIVE_WORK_TYPES =
-    'Answer Comment Message ProfilePage QAPage Question Review SocialMediaPosting'.split(' ')
+    'Answer Comment DiscussionForumPosting Message ProfilePage QAPage Question Review SocialMediaPosting'.split(' ')
 const CREATIVE_WORK_FREE_TEXT_RULES: JsonLdEntityRules = {
     name: FREE_TEXT_RULE,
     headline: FREE_TEXT_RULE,
@@ -312,10 +312,14 @@ function sanitizeId(value: unknown, isCapturedDomId: IsCapturedDomId): string | 
     }
 }
 
-function getEntityRules(type: string, allowedTypes?: readonly string[]): JsonLdEntityRules[] {
+function getEntityRules(
+    type: string,
+    allowedTypes?: readonly string[],
+    skipCreativeWorkFreeText = false
+): JsonLdEntityRules[] {
     const rules: JsonLdEntityRules[] = []
     for (const [types, groupRules] of INHERITED_RULE_GROUPS) {
-        if (types.includes(type)) {
+        if (types.includes(type) && (!skipCreativeWorkFreeText || groupRules !== CREATIVE_WORK_FREE_TEXT_RULES)) {
             rules.push(groupRules)
         }
     }
@@ -399,9 +403,10 @@ function sanitizeEntity(
     }
     const typeValue = getOwnProperty(value, '@type')
     const types = getEntityTypes(typeValue)
+    const skipCreativeWorkFreeText = types.some((type) => USER_CONTENT_CREATIVE_WORK_TYPES.includes(type))
     const typesWithAllowedFields = types.filter(
         (type) =>
-            getEntityRules(type, allowedTypes).length > 0 &&
+            getEntityRules(type, allowedTypes, skipCreativeWorkFreeText).length > 0 &&
             (!allowedTypes || !allowedTypes.length || allowedTypes.includes(type))
     )
     const result: Record<string, unknown> = {}
@@ -427,7 +432,7 @@ function sanitizeEntity(
     }
 
     for (const type of typesWithAllowedFields) {
-        for (const rules of getEntityRules(type, allowedTypes)) {
+        for (const rules of getEntityRules(type, allowedTypes, skipCreativeWorkFreeText)) {
             for (const property of Object.keys(rules)) {
                 const propertyValue = getOwnProperty(value, property)
                 const rule = rules[property]
