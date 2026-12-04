@@ -753,6 +753,30 @@ describe('createPostHog', () => {
             }
         })
 
+        it('rejects callable res values before invoking getDistinctId in both object and positional forms', async () => {
+            const getDistinctId = vi.fn(() => 'server-user')
+            const { getPostHog } = createPagesPostHog({ projectToken: 'phc_test123', getDistinctId })
+            const apiReq = createMockPagesRequest({
+                ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'cookie-user' }),
+            })
+            const apiRes = createMockPagesResponse()
+            const nextCallback = vi.fn()
+            const untypedGetPostHog = getPostHog as unknown as (...args: unknown[]) => Promise<unknown>
+            const expectedError = new TypeError(
+                '[PostHog Next.js] getPostHog() requires a Pages Router context ({ req, res }) or (req, res).'
+            )
+
+            await expect(untypedGetPostHog(apiReq, nextCallback)).rejects.toThrow(expectedError)
+            await expect(untypedGetPostHog({ req: apiReq, res: nextCallback })).rejects.toThrow(expectedError)
+            await expect(untypedGetPostHog(nextCallback, apiRes)).rejects.toThrow(expectedError)
+            await expect(untypedGetPostHog({ req: nextCallback, res: apiRes })).rejects.toThrow(expectedError)
+            await expect(untypedGetPostHog(nextCallback)).rejects.toThrow(expectedError)
+
+            expect(getDistinctId).not.toHaveBeenCalled()
+            expect(nextCallback).not.toHaveBeenCalled()
+            expect(mockWithContext).not.toHaveBeenCalled()
+        })
+
         it('preserves a context object when an unexpected second argument is passed', async () => {
             const ctx = createMockPagesContext({
                 ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'cookie-user' }),
