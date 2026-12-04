@@ -8,11 +8,11 @@ The React Native SDK 5.x.x sends analytics and AI events to the [capture v1](htt
 
 On posthog.com, use the copy page button at the top right to work through this with your agents.
 
-You don't need to make every change on the day you upgrade your SDK. Required changes fall in these categories:
+You don't need to make every change on the day you upgrade your SDK. Changes fall in these categories:
 
 - **Before you upgrade**: These are changes you should make before you upgrade your SDK to 5.x.x.
 - **During your upgrade**: These are changes that you need to make in the same PR that upgrades your SDK version.
-- **Follow ups**: These are changes that can come in follow up PRs, because 5.x.x still accepts the old names and options.
+- **Follow ups**: These are changes you can make in follow-up PRs. 5.x.x still accepts the legacy option properties and `$ai_` events on `capture()`.
 
 ## Checklist
 
@@ -21,10 +21,10 @@ Read the checklist first, then the sections that apply to you.
 **Before you upgrade**
 
 - [ ] You send events through a reverse proxy, or to a self-hosted PostHog → [Prepare your proxy](#prepare-your-proxy)
-- [ ] You call `captureTraceFeedback()` or `captureTraceMetric()`, which now send to `/i/v1/ai/events` → [Prepare your proxy](#prepare-your-proxy)
+- [ ] You call `captureTraceFeedback()` or `captureTraceMetric()`, which now send through `captureAi()` to `/i/v1/ai/events` → [Prepare your proxy](#prepare-your-proxy) and [Send AI events with captureAi](#send-ai-events-with-captureai)
 - [ ] You set `Authorization`, `User-Agent`, `Content-Type`, `Content-Encoding`, or a `PostHog-` header the SDK sets in `requestHeaders`, and expect capture requests to carry it → [Prepare your proxy](#prepare-your-proxy)
 - [ ] You pass a personal API key (`phx_...`) as the project token → [Use a project token](#use-a-project-token)
-- [ ] You build with React Native older than 0.75, or build for iOS with Xcode older than 26 or a deployment target below iOS 15 → [Check your toolchain](#check-your-toolchain)
+- [ ] You build for iOS or Android with React Native older than 0.75, or build for iOS with Xcode older than 26 or a deployment target below iOS 15 → [Check your toolchain](#check-your-toolchain)
 - [ ] You send distinct IDs or event names over 200 UTF-8 bytes, such as a JWT as the distinct ID → [Shorten long IDs](#shorten-long-ids)
 - [ ] You read `enabled` from `getFeatureFlagResult()` or `getAllFeatureFlags()` for a flag whose variant is an empty string, or filter on `$active_feature_flags` → [Rename empty variants](#rename-empty-variants)
 
@@ -41,17 +41,17 @@ Read the checklist first, then the sections that apply to you.
 - [ ] You call `getAllFeatureFlags()`, which returns `undefined` until flags are cached → [Check getAllFeatureFlags results](#check-getallfeatureflags-results)
 - [ ] You check `getFeatureFlag(key) === false`, `isFeatureEnabled(key) === undefined`, or `isFeatureEnabled(key) ?? fallback` for a flag that isn't in the loaded flags → [Check missing flags](#check-missing-flags)
 - [ ] You read a feature flag payload that isn't valid JSON, or bootstrap string payloads → [Check flag payloads](#check-flag-payloads)
-- [ ] You filter insights on `$used_bootstrap_value` → [Update flag filters](#update-flag-filters)
+- [ ] You filter insights, cohorts, or actions on `$used_bootstrap_value` or `$active_feature_flags` → [Update flag filters](#update-flag-filters)
 - [ ] You rely on `flush()` or `shutdown()` rejecting when delivery fails, or on `posthog.on('error')` firing for network errors → [Update error handling](#update-error-handling)
 - [ ] You rely on the default `flushInterval` (10 seconds) or `maxBatchSize` (100), or on `fetchRetryCount` or `fetchRetryDelay` for events → [Check retries and batches](#check-retries-and-batches)
-- [ ] You pass your own event `uuid` → [Check event IDs](#check-event-ids)
-- [ ] You set `$process_person_profile`, `$cookieless_mode`, `$ignore_sent_at`, or `$product_tour_id` to a value PostHog can't read, such as `'maybe'` → [Check dropped events](#check-dropped-events)
-- [ ] You register or pass `$session_id`, or a `$window_id` that isn't a string → [Check session IDs](#check-session-ids)
-- [ ] You read `$session_id` or `$window_id` from the raw request body, for example in a proxy → [Check session IDs](#check-session-ids)
+- [ ] You set `$process_person_profile`, `$cookieless_mode`, `$ignore_sent_at`, or `$product_tour_id` to a value PostHog can't read, such as `'maybe'` → [Check event values](#check-event-values)
+- [ ] You send `null` property values → [Check event values](#check-event-values)
+- [ ] You pass your own event `uuid` → [Check event values](#check-event-values)
+- [ ] You register or pass `$session_id`, or a `$window_id` that isn't a string → [Check event values](#check-event-values)
+- [ ] You read `$session_id` or `$window_id` from the raw request body, for example in a proxy → [Check event values](#check-event-values)
 - [ ] You register or pass a property the SDK also sets, such as `$os_name`, `$lib`, `$lib_version`, `$geoip_disable`, or `$recording_status` → [Check property precedence](#check-property-precedence)
 - [ ] You register `$is_identified` or `$process_person_profile` → [Check person processing](#check-person-processing)
 - [ ] You pass `$groups` in the properties of `capture()`, `screen()`, `captureException()`, or `identify()` → [Check per-event groups](#check-per-event-groups)
-- [ ] You send `null` property values → [Check null properties](#check-null-properties)
 - [ ] You use `Application Opened`, `Application Became Active`, or `Application Backgrounded` events in insights, cohorts, actions, survey display conditions, session replay event triggers, `before_send`, or `on('capture')` → [Update lifecycle filters](#update-lifecycle-filters)
 - [ ] You create clients with more than one project token → [Check stored state](#check-stored-state)
 - [ ] You might go back to 4.x.x after you ship 5.x.x → [Plan your rollback](#plan-your-rollback)
@@ -77,7 +77,7 @@ Feature flag, remote config, survey, and session replay requests are unchanged.
 
 If you self-host PostHog, check that it serves `/i/v1/analytics/events` before you upgrade. It must also serve `/i/v1/ai/events` if you use `captureAi()`, `captureTraceFeedback()`, or `captureTraceMetric()`.
 
-These statuses decide what happens to events:
+Responses to capture requests work like this:
 
 - **A `404`.** Events stay queued. The SDK resends them with backoff until the queue is full, then drops the oldest.
 - **A `400`, `401`, `403`, or `405`.** The SDK drops the events.
@@ -89,14 +89,16 @@ If you send events through your own reverse proxy, update it before you upgrade:
 - **Forward both routes.** Forward `/i/v1/analytics/events` and `/i/v1/ai/events` to PostHog.
 - **Pass `Authorization` through.** Pass it through unchanged when it starts with `Bearer phc_`, or is `Bearer <your project token>` for a token older than the `phc_` prefix. The project token is no longer in the request body, and PostHog answers `401` without it.
 - **Pass the other headers through.** Pass every `PostHog-*` header, `Content-Type`, `Content-Encoding`, and `User-Agent` through unchanged. PostHog answers `400` without them.
-- **Allow the new CORS headers.** On react-native-web, your proxy may answer CORS preflight requests with a fixed `Access-Control-Allow-Headers` list. Add `Authorization`, `PostHog-Sdk-Info`, `PostHog-Attempt`, `PostHog-Request-Id`, and `PostHog-Request-Timestamp` to it, next to `Content-Type`, `Content-Encoding`, and any `requestHeaders` you set. 4.x.x didn't send these on capture requests. Without them, the browser blocks every capture request, and events stay queued.
+- **Allow the new CORS headers.** On react-native-web, if your proxy answers CORS preflight requests with a fixed `Access-Control-Allow-Headers` list, add `Authorization`, `PostHog-Sdk-Info`, `PostHog-Attempt`, `PostHog-Request-Id`, and `PostHog-Request-Timestamp` to it. Keep `Content-Type`, `Content-Encoding`, and any `requestHeaders` you set in the list too. 4.x.x didn't send the new headers on capture requests. Without them, the browser blocks every capture request, and events stay queued.
 - **Pass the response through.** Return PostHog's status code, response body, and `Retry-After` header unchanged. The SDK drops a batch whose `2xx` response has no PostHog `results` body. It waits as long as `Retry-After` asks, up to 30 seconds, before it resends.
 - **Expose `Retry-After`.** On react-native-web, if your proxy sets its own CORS response headers, add `Access-Control-Expose-Headers: Retry-After`, or the browser hides it from the SDK.
 - **Forward the client IP.** Forward it in `X-Forwarded-For`, or PostHog geolocates every event to your proxy.
 - **Accept request bodies up to 20 MB.** Analytics requests carry up to 5 MiB of events, and a single AI event can be over 8 MiB.
 - **Don't redirect capture requests.** Answer them directly. React Native's fetch follows every redirect, including one to another origin, so a redirect can send your `requestHeaders` to that origin. The native SDKs follow only same-origin `307` and `308` redirects.
 
-The SDK sets its own `Authorization`, `User-Agent`, `Content-Type`, `Content-Encoding`, and `PostHog-` headers on capture requests. The same headers in `requestHeaders` no longer reach capture requests. Other `requestHeaders` still do, and feature flag requests still get all of them. If you authenticate your proxy with one of these headers in `requestHeaders`, use another header, such as `X-Proxy-Token`.
+`Authorization`, `User-Agent`, `Content-Type`, `Content-Encoding`, and the `PostHog-` headers the SDK sets no longer reach capture requests from `requestHeaders`. The SDK sets its own.
+
+Other `requestHeaders` still reach capture requests, and feature flag requests still get all of them. If you authenticate your proxy with one of these headers in `requestHeaders`, use another header, such as `X-Proxy-Token`.
 
 PostHog's managed reverse proxy already does all of this. See the [proxy guides](https://posthog.com/docs/advanced/proxy).
 
@@ -108,9 +110,9 @@ In 4.x.x, the SDK sent the key to PostHog with its requests. Pass your project t
 
 ### Check your toolchain
 
-On 5.x.x, install `@posthog/react-native-plugin` 3.0.0 or later in every iOS and Android app (see [Upgrade the native plugin](#upgrade-the-native-plugin)). Plugin 3.x.x needs React Native 0.75 or later, Xcode 26 or later, and iOS 15 or later. It pulls posthog-ios through Swift Package Manager.
+`@posthog/react-native-plugin` 3.0.0 or later needs React Native 0.75 or later, Xcode 26 or later, and iOS 15 or later. 5.x.x uses this plugin on iOS and Android (see [Upgrade the native plugin](#upgrade-the-native-plugin)).
 
-See the plugin's [migration guide](https://github.com/PostHog/posthog-js/blob/main/packages/react-native-plugin/MIGRATION.md) for its own steps.
+The plugin pulls posthog-ios through Swift Package Manager. See its [migration guide](https://github.com/PostHog/posthog-js/blob/main/packages/react-native-plugin/MIGRATION.md) for its own steps.
 
 ### Shorten long IDs
 
@@ -126,8 +128,6 @@ A flag whose variant is an empty string reads as disabled everywhere in 5.x.x, s
 - **`enabled`.** It's `false` in `getFeatureFlagResult()`, `getAllFeatureFlags()`, and `useFeatureFlagResult()`.
 - **Captured events.** They leave the flag out of `$active_feature_flags`. Disabled flags are also left out of `$active_feature_flags`.
 
-PostHog no longer accepts empty variants for new flags, so only flags created earlier through the API, MCP, or Terraform are affected.
-
 ## During your upgrade
 
 ### Upgrade the native plugin
@@ -141,12 +141,12 @@ npm uninstall posthog-react-native-session-replay
 npm install @posthog/react-native-plugin@^3
 ```
 
-Then run `pod install` in `ios`, or `npx expo prebuild --clean`. If you set them, remove `pod 'PostHog'` from your Podfile and `posthog.useSpm` from `ios/Podfile.properties.json`.
+Then run `pod install` in `ios`, or `npx expo prebuild --clean`. If you set them, remove `pod 'PostHog'` from your Podfile and `posthog.useSpm` from `ios/Podfile.properties.json`. See the plugin's [migration guide](https://github.com/PostHog/posthog-js/blob/main/packages/react-native-plugin/MIGRATION.md) for its own build steps.
 
 What the SDK does depends on the plugin:
 
 - **With the plugin.** The SDK gzips its analytics, AI, and log requests on iOS and Android, as 4.x.x already did on react-native-web. `disableCompression: true` turns analytics compression off.
-- **Without the plugin.** Requests are sent uncompressed, as in 4.x.x. Session replay, native crash capture, and push notification capture stay off. With `posthog.debug(true)`, the SDK logs this for gzip, session replay, and native crash capture.
+- **Without the plugin.** On iOS and Android, requests are sent uncompressed, as in 4.x.x. Session replay, native crash capture, and push notification capture stay off. With `posthog.debug(true)`, the SDK logs this for gzip, session replay, and native crash capture.
 - **With a plugin older than 3.0.0.** The SDK ignores it the same way, with a warning that asks you to upgrade it. The SDK then doesn't call the native SDK at all, so `reset()` and `optOut()` don't unregister a push token that the native SDK registered under 4.x.x.
 
 If you use push notifications, upgrade the plugin before you ship 5.x.x.
@@ -291,13 +291,10 @@ To tell a flag that's off from one with no value, use `getFeatureFlagResult(key)
 - **Valid JSON.** Valid JSON payloads, including `"text"` with quotes, `false`, `0`, and `null`, read as before.
 - **Bootstrapped payloads.** A string payload in `bootstrap.featureFlagPayloads` stays a string. `"123"` reads as `"123"`, where 4.x.x read it as `123`.
 
-If your code relied on getting the raw string back, make the payload valid JSON in PostHog.
-
 ### Update flag filters
 
-`$feature_flag_called` events carry `$used_bootstrap_value` only for a flag set in `bootstrap.featureFlags`, as posthog-ios and posthog-android send it. In 4.x.x every `$feature_flag_called` event carried it.
-
-To find flag calls for bootstrapped flags, filter on `$feature_flag_bootstrapped_response` being set.
+- **`$used_bootstrap_value`.** `$feature_flag_called` events carry `$used_bootstrap_value` only for a flag set in `bootstrap.featureFlags`, as posthog-ios and posthog-android send it. In 4.x.x every `$feature_flag_called` event carried it. To find flag calls for bootstrapped flags, filter on `$feature_flag_bootstrapped_response` being set.
+- **`$active_feature_flags`.** Captured events leave disabled flags, and flags whose variant is an empty string, out of `$active_feature_flags` (see [Rename empty variants](#rename-empty-variants)).
 
 ### Update error handling
 
@@ -328,22 +325,12 @@ posthog.on('error', (err) => report(err.message, (err.drops?.length ?? 0) + (err
 - **Early sends.** The SDK sends as soon as 5 MiB of events is queued, without waiting for `flushAt`.
 - **Timeouts.** A batch whose request reaches `requestTimeout` is sent again in batches half the size, so a slow network still delivers it.
 
-### Check event IDs
+### Check event values
 
-Event uuids are sent in lowercase. A `uuid` you pass that isn't a valid UUID is replaced with a new one.
-
-### Check dropped events
-
-5.x.x sends `$process_person_profile`, `$cookieless_mode`, `$ignore_sent_at`, and `$product_tour_id` as event options (see [Move to event options](#move-to-event-options)). PostHog reads common forms of a value, such as `'1'`, `'false'`, or `0` for a boolean.
-
-PostHog drops an event whose option value it can't read (`invalid_options`), such as `$cookieless_mode: 'maybe'` or `$product_tour_id: 1.5`, and `posthog.on('error')` reports it. 4.x.x sent the value as a property.
-
-Pass `true` or `false` for `$process_person_profile`, `$cookieless_mode`, and `$ignore_sent_at`, and a string for `$product_tour_id`.
-
-### Check session IDs
-
-- **Top-level fields.** `$session_id` and `$window_id` are sent as the top-level `session_id` and `window_id` fields of the event, like posthog-ios and posthog-android 4.x.x. In 4.x.x they were sent as properties.
-- **Values that aren't strings.** A `$window_id` that isn't a string, such as a number, or a `$session_id` that `before_send` sets to one, is dropped with a console warning. The event is sent without it.
+- **Option values.** 5.x.x sends `$process_person_profile`, `$cookieless_mode`, `$ignore_sent_at`, and `$product_tour_id` as event options (see [Move to event options](#move-to-event-options)). PostHog reads common forms of a value, such as `'1'`, `'false'`, or `0` for a boolean. It drops an event whose option value it can't read (`invalid_options`), such as `$cookieless_mode: 'maybe'` or `$product_tour_id: 1.5`, and `posthog.on('error')` reports it. 4.x.x sent the value as a property. Pass `true` or `false` for `$process_person_profile`, `$cookieless_mode`, and `$ignore_sent_at`, and a string for `$product_tour_id`.
+- **`null` and `undefined` properties.** `null` and `undefined` property values are left off events. Inside `$set`, `$set_once`, and `$group_set`, a `null` still clears the property. Array elements keep their positions.
+- **Event UUIDs.** Event uuids are sent in lowercase. A `uuid` you pass that isn't a valid UUID is replaced with a new one.
+- **Top-level session and window IDs.** `$session_id` and `$window_id` are sent as the top-level `session_id` and `window_id` fields of the event, like posthog-ios and posthog-android 4.x.x. In 4.x.x they were sent as properties. A `$window_id` that isn't a string, such as a number, or a `$session_id` that `before_send` sets to one, is dropped with a console warning, and the event is sent without it.
 - **Your own `$session_id`.** A registered or caller `$session_id` is sent on that event instead of the SDK's session ID. A `null`, blank, or non-string one counts as unset. In 4.x.x the SDK's session ID always won.
 
 ### Check property precedence
@@ -356,6 +343,8 @@ Pass `true` or `false` for `$process_person_profile`, `$cookieless_mode`, and `$
 - **Session replay debug properties.** A registered or caller `$recording_status` or `$sdk_debug_*` property wins over the SDK's session replay debug value, except `$sdk_debug_pending_queue_size`, which the SDK always sets. In 4.x.x the SDK's values replaced them.
 
 ### Check person processing
+
+5.x.x sets person processing on events the way posthog-ios 4.x.x, posthog-android 4.x.x, and posthog_flutter 6.x.x do.
 
 - **Your values win.** A registered or caller `$is_identified` or `$process_person_profile` replaces the SDK's value on that event. In 4.x.x the SDK's value always won. A `null` `$process_person_profile` counts as unset. A `null` `$is_identified` sends the event without `$is_identified`.
 - **Registered `$process_person_profile`.** A registered `$process_person_profile: false` now makes every event personless, also after `identify()`. A registered `true` processes anonymous users under `personProfiles: 'identified_only'`. Neither changes the `personProfiles` policy.
@@ -373,10 +362,6 @@ In 4.x.x it was saved as if passed to `group()`. That reloaded feature flags and
 Now it applies to that event only. Call `group()` for groups that should stay on later events and count for feature flags.
 
 A `$groups` passed to `identify()` is no longer saved either. In 4.x.x it was saved as if passed to `group()`.
-
-### Check null properties
-
-`null` and `undefined` property values are left off events. Inside `$set`, `$set_once`, and `$group_set`, a `null` still clears the property. Array elements keep their positions.
 
 ### Update lifecycle filters
 
@@ -444,7 +429,7 @@ posthog.capture('signed_up', {}, { options: { process_person_profile: false } })
 | `$ignore_sent_at`         | `disable_skew_correction` |
 | `$product_tour_id`        | `product_tour_id`         |
 
-The legacy properties still work. They're sent as their options, with their values unchanged, and an option wins over its property. For values PostHog can't read, see [Check dropped events](#check-dropped-events).
+The legacy properties still work. They're sent as their options, with their values unchanged, and an option wins over its property. For values PostHog can't read, see [Check event values](#check-event-values).
 
 `before_send` reads and changes options through `event.options`. A hook that returns a new event keeps them unless it sets `options`, and `options: {}` removes the ones passed on the call.
 
