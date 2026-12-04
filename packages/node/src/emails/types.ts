@@ -29,9 +29,11 @@ export interface SendEmailBase {
    * nothing and returns an error with code `scheduling_requires_cloud`. Work out a relative time, such as an hour from
    * now, once, and send the same time when you send again with the same `idempotencyKey`.
    *
-   * When PostHog accepts the email but doesn't confirm the time, such as when it queues a time more than a minute
-   * ahead to go out now, the client returns an error with code `schedule_not_confirmed` and the email's
-   * `messageId`.
+   * When the time has passed by PostHog's clock, PostHog sends the email now. The client accepts that as a send now
+   * when the time is at most 60 seconds after its first request to send the email, since the two clocks can drift.
+   * Uploading attachments comes before that request, and a retry doesn't move it. When PostHog accepts the email but
+   * doesn't confirm the time, such as when it sends now a later time, the client returns an error with code
+   * `schedule_not_confirmed` and the email's `messageId`.
    */
   scheduledAt?: Date | string
 }

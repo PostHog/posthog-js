@@ -42,6 +42,8 @@ const CODE_FORM_FIELDS = new Set([
   'distinct_id',
   'to',
   'attachments',
+  'headers',
+  'tags',
   'scheduled_at',
 ])
 const TRACKING_KINDS = new Set(['opens', 'clicks', 'engagement'])
@@ -98,6 +100,8 @@ export interface QueuedEmail {
   captureEngagement?: boolean
   tracking?: EmailTracking
   sensitive?: boolean
+  headers?: Record<string, string>
+  tags?: Record<string, string>
   distinctId?: string
   templateId?: string
   messageData?: Record<string, unknown>
@@ -458,6 +462,8 @@ export class FakePostHog {
       captureEngagement: capture_engagement ?? true,
       ...(tracking !== undefined && { tracking }),
       ...(body.sensitive !== undefined && { sensitive: body.sensitive }),
+      ...(isStringMap(body.headers) && { headers: body.headers }),
+      ...(isStringMap(body.tags) && { tags: body.tags }),
       attachments,
     }
   }
@@ -776,4 +782,13 @@ function fromHex(hex: string): Uint8Array {
 
 function toBase64(bytes: Uint8Array): string {
   return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
+}
+
+function isStringMap(value: unknown): value is Record<string, string> {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.values(value).every((item) => typeof item === 'string')
+  )
 }
