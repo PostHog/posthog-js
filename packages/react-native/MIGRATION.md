@@ -94,7 +94,7 @@ If you send events through your own reverse proxy, update it before you upgrade:
 
 `Authorization`, `User-Agent`, `Content-Type`, `Content-Encoding`, and the `PostHog-` headers the SDK sets no longer reach capture requests from `requestHeaders`. The SDK sets its own.
 
-Other `requestHeaders` still reach capture requests, and feature flag requests still get all of them. If you authenticate your proxy with one of these headers in `requestHeaders`, use another header, such as `X-Proxy-Token`.
+Other `requestHeaders` still reach capture requests, and feature flag requests still get all of them. If you authenticate your proxy with one of these headers in `requestHeaders`, use another header, such as `X-Proxy-Token`, and have your proxy remove it before it forwards the request to PostHog.
 
 PostHog's managed reverse proxy already does all of this. See the [proxy guides](https://posthog.com/docs/advanced/proxy).
 
@@ -114,7 +114,7 @@ The plugin pulls posthog-ios through Swift Package Manager. See its [migration g
 
 PostHog drops an event whose distinct ID or name is over 200 UTF-8 bytes (`distinct_id_too_large`, `event_name_too_long`), and `posthog.on('error')` reports it. In 4.x.x, capture shortened the distinct ID and kept the event.
 
-If you identify users with a long ID, such as a JWT, shorten or hash it before you upgrade. Otherwise every event for that user is dropped.
+If you identify users with a long ID, such as a JWT, switch to a short stable ID, such as your database user ID, or hash it before you upgrade. Otherwise every event for that user is dropped. Don't shorten a JWT, because the part you keep can still contain readable claims.
 
 ### Rename empty variants
 
