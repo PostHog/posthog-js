@@ -17378,16 +17378,6 @@
                             },
                             {
                                 "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
-                            },
-                            {
-                                "method": "GET",
                                 "path": "/static/loader.js",
                                 "query": {
                                     "project_token": [
@@ -22164,6 +22154,7 @@
                                     },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": true,
+                                    "$heatmaps_url_allowlist": null,
                                     "$initial_person_info": {
                                         "r": "$direct",
                                         "u": "<fixture-origin>/"
@@ -33380,6 +33371,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -34041,6 +34033,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -35952,6 +35945,7 @@
                                                                 },
                                                                 "maskTextClass": "ph-mask",
                                                                 "maskTextSelector": ".ph-mask",
+                                                                "maxDepth": 100,
                                                                 "recordCrossOriginIframes": false,
                                                                 "slimDOMOptions": {}
                                                             }
@@ -36880,6 +36874,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -39188,6 +39183,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -39747,6 +39743,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -42092,6 +42089,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -42753,6 +42751,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -45591,6 +45590,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -46504,6 +46504,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -49152,6 +49153,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -49787,6 +49789,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -51970,6 +51973,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -52572,6 +52576,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -55139,6 +55144,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -55626,6 +55632,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -58805,6 +58812,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -59353,6 +59361,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -59970,6 +59979,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -60562,6 +60572,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -62722,6 +62733,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -63791,6 +63803,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -102442,16 +102455,6 @@
                             },
                             {
                                 "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
-                            },
-                            {
-                                "method": "GET",
                                 "path": "/static/loader.js",
                                 "query": {
                                     "project_token": [
@@ -107228,6 +107231,7 @@
                                     },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": true,
+                                    "$heatmaps_url_allowlist": null,
                                     "$initial_person_info": {
                                         "r": "$direct",
                                         "u": "<fixture-origin>/"
@@ -118438,6 +118442,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -119087,6 +119092,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -120992,6 +120998,7 @@
                                                                 },
                                                                 "maskTextClass": "ph-mask",
                                                                 "maskTextSelector": ".ph-mask",
+                                                                "maxDepth": 100,
                                                                 "recordCrossOriginIframes": false,
                                                                 "slimDOMOptions": {}
                                                             }
@@ -121920,6 +121927,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -124228,6 +124236,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -124787,6 +124796,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -127132,6 +127142,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -127793,6 +127804,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -130631,6 +130643,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -131544,6 +131557,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -134192,6 +134206,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -134827,6 +134842,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -137010,6 +137026,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -137612,6 +137629,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -140179,6 +140197,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -140666,6 +140685,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -143845,6 +143865,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -144393,6 +144414,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -145010,6 +145032,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -145602,6 +145625,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -147762,6 +147786,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -148831,6 +148856,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -187410,16 +187436,6 @@
                             },
                             {
                                 "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
-                            },
-                            {
-                                "method": "GET",
                                 "path": "/static/loader.js",
                                 "query": {
                                     "project_token": [
@@ -192196,6 +192212,7 @@
                                     },
                                     "$feature_flag_request_id": "generated-id-8",
                                     "$heatmaps_enabled_server_side": true,
+                                    "$heatmaps_url_allowlist": null,
                                     "$initial_person_info": {
                                         "r": "$direct",
                                         "u": "<fixture-origin>/"
@@ -203404,6 +203421,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -204095,6 +204113,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -206044,6 +206063,7 @@
                                                                 },
                                                                 "maskTextClass": "ph-mask",
                                                                 "maskTextSelector": ".ph-mask",
+                                                                "maxDepth": 100,
                                                                 "recordCrossOriginIframes": false,
                                                                 "slimDOMOptions": {}
                                                             }
@@ -206972,6 +206992,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -209280,6 +209301,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -209839,6 +209861,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -212184,6 +212207,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -212845,6 +212869,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -215683,6 +215708,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -216596,6 +216622,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -219244,6 +219271,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -219879,6 +219907,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -222062,6 +222091,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -222664,6 +222694,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -225231,6 +225262,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -225718,6 +225750,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -228897,6 +228930,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -229445,6 +229479,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -230062,6 +230097,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -230654,6 +230690,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -232814,6 +232851,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -233883,6 +233921,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }

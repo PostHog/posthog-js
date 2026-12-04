@@ -53,7 +53,7 @@ test('native declarations match TypeScript and retain semantic build failures', 
         const build = (native: boolean) => {
             rmSync(output, { recursive: true, force: true })
             const compiler = join(fixture, 'node_modules/typescript')
-            rmSync(compiler, { force: true })
+            rmSync(compiler, { recursive: true, force: true })
             symlinkSync(
                 dirname(require.resolve(`${native ? 'typescript' : 'typescript-legacy'}/package.json`)),
                 compiler,

@@ -55,6 +55,40 @@ describe('feature flag regex compatibility', () => {
       ['Rust word-end escape', 'foo\\>', 'foo'],
       ['escaped punctuation inside a class', '[\\@]', '@'],
       ['non-word-boundary escape inside a class', '[\\B]', 'B'],
+      // The service matches these in linear time. JavaScript backtracks exponentially.
+      ['nested repetition', '^(a+)+$', 'aaaaaaaaaaaaaaaaaaaaaaaaaaa\n'],
+      ['nested star repetition', '^(?:a*)*b$', 'aaaa'],
+      ['optional term in a counted group', '^(?:a?){3}$', 'aa'],
+      ['range term in a counted group', '^(a{1,3}){20}$', 'a'],
+      ['repetition two groups deep', '^((?:a+)b)*$', 'ab'],
+      ['repeated label group', '^(?:[a-z0-9-]+\\.)+example\\.com$', 'www.example.com'],
+      ['quantified anchor group', '(?:^)*x', 'x'],
+      ['quantified capturing anchor group', '(^)+x', 'x'],
+      ['counted end-anchor group', 'x(?:$){2}', 'x'],
+      ['optional alternation of anchors', '(?:^|$)?x', 'x'],
+      ['repeated empty alternation', '(?:|)*x', 'x'],
+      ['repeated group holding an anchor', '(?:^a)*b', 'b'],
+      ['repeated group holding an empty group', '^(a())+$', 'a'],
+      // The service compiles at most 209 copies of \w within its 10 MiB program limit.
+      ['oversized word-class repetition', '\\w{210}', 'a'.repeat(210)],
+      ['word-class repetition above the bound', '^\\w{101}$', 'a'.repeat(101)],
+      ['word-class range above the bound', '^\\w{0,101}$', 'a'],
+      ['open word-class repetition above the bound', '^\\w{100,}$', 'a'.repeat(100)],
+      ['lazy word-class repetition above the bound', '\\w{101}?', 'a'.repeat(101)],
+      ['nested counts above the bound', '^(?:\\w{11}){10}$', 'a'.repeat(110)],
+      ['concatenated word classes above the bound', `^${'\\w'.repeat(101)}$`, 'a'.repeat(101)],
+      ['mixed Unicode classes above the bound', '^\\w{60}\\d{41}$', `${'a'.repeat(60)}${'1'.repeat(41)}`],
+      ['digit-class repetition above the bound', '^\\d{101}$', '1'.repeat(101)],
+      ['whitespace-class repetition above the bound', '^\\s{101}$', ' '.repeat(101)],
+      ['dot repetition above the bound', '^.{101}$', 'a'.repeat(101)],
+      ['negated class repetition above the bound', '^[^a]{101}$', 'b'.repeat(101)],
+      ['shorthand class repetition above the bound', '^[\\w.-]{101}$', 'a'.repeat(101)],
+      ['literal repetition above the bound', '^a{10001}$', 'a'.repeat(10001)],
+      ['ASCII class repetition above the bound', '^[a-z]{10001}$', 'a'.repeat(10001)],
+      ['nested literal counts above the bound', '^(?:a{1000}){11}$', 'a'.repeat(11000)],
+      // The service rejects groups nested 64 deep. JavaScript accepts them.
+      ['groups nested past the depth bound', `${'('.repeat(33)}a${')'.repeat(33)}`, 'a'],
+      ['groups nested past the service depth limit', `${'(?:'.repeat(64)}a${')'.repeat(64)}`, 'a'],
     ])('defers %s instead of guessing a boolean', (_name, pattern, input) => {
       expect(() => matchFeatureFlagProperty({ key: 'key', operator, value: pattern }, { key: input })).toThrow(
         InconclusiveMatchError
@@ -91,6 +125,14 @@ describe('feature flag regex compatibility', () => {
       ['empty pattern with Unicode input', '', 'é', true],
       ['empty pattern with carriage-return input', '', '\r', true],
       ['strict end anchor', '^foo$', 'foo\n', false],
+      ['optional group holding an optional term', '^(?:https?://)?example\\.com$', 'https://example.com', true],
+      ['repeated fixed-length group', '^(?:\\d{3}-){2}\\d{4}$', '555-123-4567', true],
+      ['word-class repetition at the bound', '^\\w{100}$', 'a'.repeat(100), true],
+      ['open word-class repetition at the bound', '^\\w{99,}$', 'a'.repeat(99), true],
+      ['nested counts at the bound', '^(?:\\w{10}){10}$', 'a'.repeat(100), true],
+      ['literal repetition at the bound', '^a{10000}$', 'a'.repeat(10000), true],
+      ['repeated pair at the bound', '^(?:ab){5000}$', 'ab'.repeat(5000), true],
+      ['groups nested at the depth bound', `^${'('.repeat(32)}a${')'.repeat(32)}$`, 'a', true],
     ] as const)('keeps %s local', (_name, pattern, input, expected) => {
       expect(matchFeatureFlagProperty({ key: 'key', operator, value: pattern }, { key: input })).toBe(
         operator === 'regex' ? expected : !expected

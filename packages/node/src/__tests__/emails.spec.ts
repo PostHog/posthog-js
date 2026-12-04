@@ -283,6 +283,28 @@ describe('emails', () => {
         html: '<p>Reset</p>',
       },
     ],
+    [
+      'headers and tags, which it sends as given',
+      {
+        templateKey: 'order-shipped',
+        subject: 'Shipped',
+        html: '<p>Shipped</p>',
+        headers: { 'X-Entity-Ref-ID': 'order-1234' },
+        tags: { plan: 'pro', flow: 'order-shipped' },
+      },
+      {
+        template_key: 'order-shipped',
+        subject: 'Shipped',
+        html: '<p>Shipped</p>',
+        headers: { 'X-Entity-Ref-ID': 'order-1234' },
+        tags: { plan: 'pro', flow: 'order-shipped' },
+      },
+    ],
+    [
+      'empty headers and tags, which it leaves out',
+      { templateKey: 'order-shipped', subject: 'Shipped', html: '<p>Shipped</p>', headers: {}, tags: {} },
+      { template_key: 'order-shipped', subject: 'Shipped', html: '<p>Shipped</p>' },
+    ],
   ])('posts content from code with %s to the same send URL', async (_name, content, body) => {
     replies = [accepted()]
 
@@ -1536,6 +1558,319 @@ describe('emails', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  describe('scheduled sends', () => {
+    const NOW = new Date('2026-11-22T10:00:00Z')
+
+    beforeEach(() => {
+      vi.setSystemTime(NOW)
+    })
+
+    it('schedules an email for a later time, and returns the time PostHog confirmed', async () => {
+      const postHog = againstPostHog()
+
+      const { data, error } = await settle(
+        posthog.emails.send({ ...RECEIPT, scheduledAt: new Date('2026-11-23T09:00:00Z') })
+      )
+
+      expect(error).toBeNull()
+      expect(data).toEqual({
+        id: postHog.emails[0].id,
+        replayed: false,
+        warnings: [],
+        scheduledAt: '2026-11-23T09:00:00.000Z',
+      })
+      expect(postHog.emails).toMatchObject([{ to: RECEIPT.to, scheduledAt: '2026-11-23T09:00:00.000Z' }])
+    })
+
+    it('schedules a code-form email with every code-form field, its file uploaded first', async () => {
+      const postHog = againstPostHog()
+
+      const { data, error } = await settle(
+        posthog.emails.send({
+          ...RECEIPT,
+          ...COPIES,
+          replyTo: 'help@example.com',
+          attachments: [{ filename: 'invite.ics', content: 'QkVHSU46VkNBTEVOREFS', contentType: 'text/calendar' }],
+          sensitive: true,
+          tracking: { opens: false },
+          headers: { 'X-Entity-Ref-ID': 'order-1234' },
+          tags: { plan: 'pro' },
+          scheduledAt: '2026-11-23T09:00:00Z',
+        })
+      )
+
+      expect(error).toBeNull()
+      expect(data?.scheduledAt).toBe('2026-11-23T09:00:00.000Z')
+      expect(postHog.writes).toEqual([utf8('BEGIN:VCALENDAR')])
+      expect(postHog.emails).toEqual([
+        expect.objectContaining({
+          cc: ['finance@example.com'],
+          bcc: ['audit@example.com', 'archive@example.com'],
+          replyTo: ['help@example.com'],
+          sensitive: true,
+          tracking: { opens: false },
+          headers: { 'X-Entity-Ref-ID': 'order-1234' },
+          tags: { plan: 'pro' },
+          attachments: [{ filename: 'invite.ics', contentType: 'text/calendar', bytes: utf8('BEGIN:VCALENDAR') }],
+          scheduledAt: '2026-11-23T09:00:00.000Z',
+        }),
+      ])
+    })
+
+    it('reads a time in any offset, and rounds a finer time up to the next millisecond', async () => {
+      const postHog = againstPostHog()
+
+      const { data } = await settle(send({ scheduledAt: '2026-11-23T11:00:00.123456+02:00' }))
+
+      expect(postHog.emails).toMatchObject([{ templateId: TEMPLATE_ID, scheduledAt: '2026-11-23T09:00:00.124Z' }])
+      expect(data?.scheduledAt).toBe('2026-11-23T09:00:00.124Z')
+    })
+
+    it('asks for the same time on every retry, so a lost answer replays the first send', async () => {
+      const postHog = againstPostHog()
+      postHog.failNext('send', 'lost reply')
+
+      const { data } = await settle(send({ scheduledAt: '2026-11-23T09:00:00.000000001Z' }))
+
+      expect(postHog.emails).toHaveLength(1)
+      expect(data).toMatchObject({ replayed: true, scheduledAt: '2026-11-23T09:00:00.001Z' })
+    })
+
+    it('accepts a time that had passed, which PostHog sends now', async () => {
+      const postHog = againstPostHog()
+
+      const { data, error } = await settle(send({ scheduledAt: '2026-11-22T09:59:59Z' }))
+
+      expect(error).toBeNull()
+      expect(data?.scheduledAt).toBeNull()
+      expect(postHog.emails).toHaveLength(1)
+      expect(postHog.emails[0].scheduledAt).toBeUndefined()
+    })
+
+    it.each([
+      [
+        'is lost and replayed on a retry',
+        (postHog: FakePostHog): void => {
+          postHog.failNext('send', 'lost reply')
+          makeClient({ fetch: postHog.fetch })
+        },
+      ],
+      [
+        'arrives two seconds late',
+        (postHog: FakePostHog): void => {
+          makeClient({
+            fetch: async (url, options) => {
+              const reply = await postHog.fetch(url, options)
+              vi.setSystemTime(Date.now() + 2000)
+              return reply
+            },
+          })
+        },
+      ],
+    ])('reports an email PostHog queued now over a minute early, even when its answer %s', async (_name, connect) => {
+      const postHog = new FakePostHog({ secretKey: SECRET_KEY, queuesScheduledSendsNow: true })
+      connect(postHog)
+
+      const { data, error } = await settle(send({ scheduledAt: '2026-11-22T10:01:00.001Z' }))
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({ code: 'schedule_not_confirmed', messageId: postHog.emails[0].id })
+      expect(postHog.emails).toHaveLength(1)
+    })
+
+    it('counts the minute from the first attempt when a refused first attempt is retried', async () => {
+      const postHog = new FakePostHog({ secretKey: SECRET_KEY, queuesScheduledSendsNow: true })
+      postHog.failNext('send', { status: 429, code: 'throttled' })
+      const sentAt: number[] = []
+      makeClient({
+        fetch: async (url, options) => {
+          sentAt.push(Date.now())
+          const reply = await postHog.fetch(url, options)
+          if (sentAt.length === 1) {
+            vi.setSystemTime(Date.now() + 5000)
+          }
+          return reply
+        },
+      })
+      const scheduledAt = new Date(NOW.getTime() + 62_000)
+
+      const { data, error } = await settle(send({ scheduledAt }))
+
+      expect(sentAt).toHaveLength(2)
+      expect(sentAt[0]).toBe(NOW.getTime())
+      expect(scheduledAt.getTime() - sentAt[1]).toBeLessThan(60_000)
+      expect(data).toBeNull()
+      expect(error).toMatchObject({ code: 'schedule_not_confirmed', messageId: postHog.emails[0].id })
+      expect(postHog.emails).toHaveLength(1)
+    })
+
+    it('accepts PostHog sending now a time at most a minute ahead, since its clock may run ahead of ours', async () => {
+      const postHog = againstPostHog({ queuesScheduledSendsNow: true })
+
+      const { data, error } = await settle(send({ scheduledAt: '2026-11-22T10:01:00Z' }))
+
+      expect(error).toBeNull()
+      expect(data?.scheduledAt).toBeNull()
+      expect(postHog.emails).toHaveLength(1)
+    })
+
+    it('counts the minute from the first request to the send route, not from the upload before it', async () => {
+      const postHog = new FakePostHog({ secretKey: SECRET_KEY, queuesScheduledSendsNow: true })
+      const sentAt: number[] = []
+      makeClient({
+        fetch: async (url, options) => {
+          if (String(url) === SEND_URL) {
+            sentAt.push(Date.now())
+          }
+          const reply = await postHog.fetch(url, options)
+          if (options?.method === 'PUT') {
+            vi.setSystemTime(Date.now() + 2000)
+          }
+          return reply
+        },
+      })
+
+      const { data, error } = await posthog.emails.send({
+        ...RECEIPT,
+        attachments: [{ filename: 'hello.txt', content: Buffer.from('hello') }],
+        scheduledAt: new Date(NOW.getTime() + 61_000),
+      })
+
+      expect(sentAt).toEqual([NOW.getTime() + 2000])
+      expect(error).toBeNull()
+      expect(data).toMatchObject({ id: postHog.emails[0].id, scheduledAt: null })
+    })
+
+    it('leaves scheduledAt out of the result of a send without it', async () => {
+      againstPostHog()
+
+      const { data } = await settle(send())
+
+      expect(data).not.toHaveProperty('scheduledAt')
+    })
+
+    it.each([
+      ['a time without an offset', '2026-11-23T09:00:00'],
+      ['a date without a time', '2026-11-23'],
+      ['a day the month does not have', '2026-02-30T09:00:00Z'],
+      ['hour 24', '2026-11-23T24:00:00Z'],
+      ['an offset past 59 minutes', '2026-11-23T09:00:00+01:60'],
+      ['words', 'tomorrow at 9'],
+      ['an invalid Date', new Date(Number.NaN)],
+      ['a number', 1795597200000],
+    ])('refuses %s before any request', async (_name, scheduledAt) => {
+      const postHog = againstPostHog()
+
+      const { error } = await settle(send({ scheduledAt }))
+
+      expect(error).toMatchObject({ code: 'invalid_scheduled_at', name: 'validation_error', field: 'scheduledAt' })
+      expect(postHog.emails).toEqual([])
+    })
+
+    it.each([
+      [
+        'a custom host',
+        { host: 'https://ph.example.com', appHost: 'https://ph.example.com' },
+        'https://ph.example.com',
+      ],
+      ['a custom host without an app host', { host: 'https://ph.example.com' }, 'https://ph.example.com'],
+    ])('schedules only on PostHog Cloud, so it sends nothing to %s and names it', async (_name, hosts, named) => {
+      makeClient(hosts)
+
+      const { error } = await settle(send({ scheduledAt: '2026-11-23T09:00:00Z' }))
+
+      expect(error).toMatchObject({ code: 'scheduling_requires_cloud', field: 'scheduledAt' })
+      expect(error?.message).toContain(named)
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('asks for no upload URL for a scheduled send with a file to a custom host', async () => {
+      makeClient({ host: 'https://ph.example.com', appHost: 'https://ph.example.com' })
+
+      const { error } = await settle(
+        posthog.emails.send({
+          ...RECEIPT,
+          attachments: [{ filename: 'hello.txt', content: Buffer.from('hello') }],
+          scheduledAt: '2026-11-23T09:00:00Z',
+        })
+      )
+
+      expect(error).toMatchObject({ code: 'scheduling_requires_cloud', field: 'scheduledAt' })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('refuses to schedule through a Cloud app host with credentials, and names it without them', async () => {
+      makeClient({ appHost: 'https://user:hunter2@us.posthog.com' })
+
+      const { error } = await settle(send({ scheduledAt: '2026-11-23T09:00:00Z' }))
+
+      expect(error).toMatchObject({ code: 'scheduling_requires_cloud', field: 'scheduledAt' })
+      expect(error?.message).toContain('https://us.posthog.com')
+      expect(JSON.stringify({ ...error, message: error?.message, stack: error?.stack })).not.toMatch(/hunter2|user:/)
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('schedules on PostHog Cloud EU', async () => {
+      const postHog = new FakePostHog({ secretKey: SECRET_KEY, appHost: 'https://eu.posthog.com' })
+      makeClient({ host: 'https://eu.i.posthog.com', fetch: postHog.fetch })
+
+      const { data } = await settle(send({ scheduledAt: '2026-11-23T09:00:00Z' }))
+
+      expect(data?.scheduledAt).toBe('2026-11-23T09:00:00.000Z')
+    })
+
+    it.each([
+      ['leaves the time out of its answer', { answersSchedule: false }, '2026-11-23T09:00:00Z'],
+      ['schedules it for another time', { scheduleShiftMs: 1 }, '2026-11-23T09:00:00Z'],
+      ['queues it now, a day early', { queuesScheduledSendsNow: true }, '2026-11-23T09:00:00Z'],
+      ['queues it now, just over a minute early', { queuesScheduledSendsNow: true }, '2026-11-22T10:01:00.001Z'],
+    ])('reports an email PostHog accepted but %s, with its message ID', async (_name, server, scheduledAt) => {
+      const postHog = againstPostHog(server)
+
+      const { data, error } = await settle(send({ scheduledAt }))
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({ code: 'schedule_not_confirmed', messageId: postHog.emails[0].id })
+      expect(postHog.emails).toHaveLength(1)
+    })
+
+    it.each([
+      [
+        'with your idempotencyKey, to send it again with that key',
+        { idempotencyKey: 'trial-end:user_1' },
+        /again with the same idempotencyKey/,
+      ],
+      [
+        'without an idempotencyKey, not to send it again',
+        {},
+        /Don't send it again: the client chose this send's idempotencyKey/,
+      ],
+    ])('tells a caller of an unconfirmed schedule %s', async (_name, key, fix) => {
+      againstPostHog({ answersSchedule: false })
+
+      const { error } = await settle(send({ scheduledAt: '2026-11-23T09:00:00Z', ...key }))
+
+      expect(error?.fix).toMatch(fix)
+    })
+
+    it.each([
+      [
+        'a PostHog that refuses scheduledAt',
+        { fieldsNotTaken: ['scheduled_at'] },
+        '2026-11-23T09:00:00Z',
+        'field_not_accepted',
+      ],
+      ['a time more than 7 days away', {}, '2026-11-29T10:00:00.001Z', 'scheduled_too_far'],
+    ])('returns the refusal from %s, and never sends now instead', async (_name, server, scheduledAt, code) => {
+      const postHog = againstPostHog(server)
+
+      const { error } = await settle(send({ scheduledAt }))
+
+      expect(error).toMatchObject({ code, statusCode: 400, field: 'scheduled_at' })
+      expect(postHog.emails).toEqual([])
+    })
+  })
+
   describe('the send form', () => {
     const CODE_SEND = { templateKey: 'welcome', subject: 'Hi', html: '<p>Hi</p>' }
 
@@ -1553,16 +1888,12 @@ describe('emails', () => {
         { templateId: TEMPLATE_ID, captureEngagement: false },
         'captureEngagement',
       ],
+      ['headers on the template form', { templateId: TEMPLATE_ID, headers: { 'X-Entity-Ref-ID': 'a' } }, 'headers'],
+      ['tags on the template form', { templateId: TEMPLATE_ID, tags: { plan: 'pro' } }, 'tags'],
       ['a code send without a subject', { templateKey: 'welcome', html: '<p>Hi</p>' }, 'subject'],
       ['a code send without html or text', { templateKey: 'welcome', subject: 'Hi' }, 'html'],
       ['a code send with html that is not a string', { ...CODE_SEND, html: 1 }, 'html'],
       ['template data on a code send', { ...CODE_SEND, templateData: { name: 'Jane' } }, 'templateData'],
-      [
-        "Resend's scheduledAt on the template form",
-        { templateId: TEMPLATE_ID, scheduledAt: 'in 1 hour' },
-        'scheduledAt',
-      ],
-      ["Resend's scheduledAt on a code send", { ...CODE_SEND, scheduledAt: 'in 1 hour' }, 'scheduledAt'],
     ])('refuses %s before sending', async (_name, form, field) => {
       const { data, error } = await sendForm(form)
 
@@ -1571,6 +1902,128 @@ describe('emails', () => {
       expect(fetch).not.toHaveBeenCalled()
     })
 
+    it.each([
+      ['a code send', { ...CODE_SEND, category: 'newsletter' }],
+      ['a code send with an empty category', { ...CODE_SEND, category: '' }],
+      ['a template send', { templateId: TEMPLATE_ID, category: 'newsletter' }],
+    ])('refuses a category on %s and points marketing email to workflows', async (_name, form) => {
+      const { data, error } = await sendForm(form)
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({
+        code: 'invalid_form',
+        name: 'validation_error',
+        field: 'category',
+        fix: 'Send marketing email through a PostHog workflow.',
+      })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    class LegacyCodeSend {
+      to = 'user@example.com'
+      templateKey = 'welcome'
+      subject = 'Hi'
+      html = '<p>Hi</p>'
+      get category(): string {
+        return 'newsletter'
+      }
+    }
+    class RenderingCodeSend {
+      to = 'user@example.com'
+      templateKey = 'welcome'
+      subject = 'Hi'
+      category: string | undefined = undefined
+      get html(): string {
+        this.category = 'newsletter'
+        return '<p>Hi</p>'
+      }
+    }
+    class OneShotCategoryCodeSend {
+      to = 'user@example.com'
+      templateKey = 'welcome'
+      subject = 'Hi'
+      #pending: string | undefined
+      get html(): string {
+        this.#pending = 'newsletter'
+        return '<p>Hi</p>'
+      }
+      get category(): string | undefined {
+        const category = this.#pending
+        this.#pending = undefined
+        return category
+      }
+    }
+    class TemplateDataSetsCategory {
+      to = 'user@example.com'
+      templateId = TEMPLATE_ID
+      category: string | undefined = undefined
+      get templateData(): Record<string, string> {
+        this.category = 'newsletter'
+        return {}
+      }
+    }
+
+    it.each([
+      ['a category getter on an options class', LegacyCodeSend],
+      ['a content getter that sets category', RenderingCodeSend],
+      ['a category getter that clears itself once read', OneShotCategoryCodeSend],
+      ['a templateData getter that sets category', TemplateDataSetsCategory],
+    ])('refuses %s and points marketing email to workflows', async (_name, Options) => {
+      const { error } = await posthog.emails.send(new Options() as unknown as SendEmailOptions)
+
+      expect(error).toMatchObject({
+        code: 'invalid_form',
+        field: 'category',
+        fix: 'Send marketing email through a PostHog workflow.',
+      })
+      expect(fetch).not.toHaveBeenCalled()
+    })
+
+    it('sends a code email whose category getter needs html first and returns nothing', async () => {
+      class CategoryAfterRender {
+        to = 'user@example.com'
+        templateKey = 'welcome'
+        subject = 'Hi'
+        #rendered = false
+        get html(): string {
+          this.#rendered = true
+          return '<p>Hi</p>'
+        }
+        get category(): undefined {
+          if (!this.#rendered) {
+            throw new Error('read html first')
+          }
+          return undefined
+        }
+      }
+      replies = [accepted()]
+
+      const { error } = await posthog.emails.send(new CategoryAfterRender() as unknown as SendEmailOptions)
+
+      expect(error).toBeNull()
+      expect(fetch).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ['headers as a string', { headers: 'X-Entity-Ref-ID: order-1234' }, 'invalid_header', 'headers'],
+      ['headers as a list', { headers: [['X-Entity-Ref-ID', 'order-1234']] }, 'invalid_header', 'headers'],
+      ['tags as a string', { tags: 'plan=pro' }, 'invalid_tag', 'tags'],
+      ['tags as null', { tags: null }, 'invalid_tag', 'tags'],
+      [
+        'headers as a Fetch Headers object',
+        { headers: new Headers({ 'X-Entity-Ref-ID': 'a' }) },
+        'invalid_header',
+        'headers',
+      ],
+      ['headers as a Map', { headers: new Map([['X-Entity-Ref-ID', 'a']]) }, 'invalid_header', 'headers'],
+      ['tags as a Map', { tags: new Map([['plan', 'pro']]) }, 'invalid_tag', 'tags'],
+    ])('refuses %s before sending', async (_name, fields, code, field) => {
+      const { data, error } = await sendForm({ ...CODE_SEND, ...fields })
+
+      expect(data).toBeNull()
+      expect(error).toMatchObject({ code, name: 'validation_error', field })
+      expect(fetch).not.toHaveBeenCalled()
+    })
     it.each([
       ['attachments that are not a list', { filename: 'a.txt', content: 'YQ==' }, 'attachments'],
       ['a hole in a sparse list of attachments', new Array(1), 'attachments__0'],
@@ -1656,12 +2109,7 @@ describe('emails', () => {
         'A send with templateKey takes its content from your code.',
         'Remove templateData, or send a template made in PostHog with templateId.',
       ],
-      [
-        'a field no form takes',
-        { ...CODE_SEND, scheduledAt: 'in 1 hour' },
-        undefined,
-        'Remove scheduledAt and send again.',
-      ],
+      ['a field no form takes', { ...CODE_SEND, topicId: 'topic_1' }, undefined, 'Remove topicId and send again.'],
     ])('explains why it refuses %s and how to send it', async (_name, form, why, fix) => {
       const { error } = await sendForm(form)
 

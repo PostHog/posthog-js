@@ -2,9 +2,9 @@ import type { Logger, PostHogEventProperties } from '@posthog/core'
 
 import { CaptureLane, type CaptureLaneConfig } from '@/capture-lane/lane'
 import { AI_MAX_PROPERTIES_BYTES } from '@/capture-lane/limits'
-import { CaptureError } from '@/capture-v1/errors'
-import type { V1SendOptions } from '@/capture-v1/sender'
-import { type SerializedV1Event, serializeV1Event } from '@/capture-v1/serialize'
+import { CaptureError } from '@posthog/core/capture-v1'
+import type { V1SendOptions } from '@posthog/core/capture-v1'
+import { type SerializedV1Event, serializeV1Event } from '@posthog/core/capture-v1'
 
 type SendBehavior = (events: SerializedV1Event[], options: V1SendOptions) => Promise<SerializedV1Event[]>
 
@@ -40,6 +40,7 @@ function makeLane(config: Partial<CaptureLaneConfig> = {}, behavior: SendBehavio
   // One entry per report: a report can carry several errors but has one summary line.
   const summaries: string[] = []
   const errors: unknown[] = []
+  const removals: [string, number, number, number][] = []
   const backgroundFlushes: Promise<void>[] = []
   let currentBehavior = behavior
   const send = vi.fn((events: SerializedV1Event[], options: V1SendOptions = {}) => {
@@ -56,6 +57,7 @@ function makeLane(config: Partial<CaptureLaneConfig> = {}, behavior: SendBehavio
       targetBatchBytes: 1024 * 1024,
       maxEventBytes: 1024 * 1024,
       maxEventBytesOf: 'event',
+      removeAiContentWhenTooLarge: false,
       ...config,
     },
     {
@@ -65,6 +67,7 @@ function makeLane(config: Partial<CaptureLaneConfig> = {}, behavior: SendBehavio
         summaries.push(summary)
       },
       onError: (error) => errors.push(error),
+      onAiContentRemoved: (event, before, after, limit) => removals.push([event, before, after, limit]),
       onFlush: (messages) => flushes.push(messages.map((message) => String(message.uuid))),
       onBackgroundFlush: (flush) => backgroundFlushes.push(flush),
       logger: makeLogger(),
@@ -73,7 +76,7 @@ function makeLane(config: Partial<CaptureLaneConfig> = {}, behavior: SendBehavio
   const setBehavior = (next: SendBehavior): void => {
     currentBehavior = next
   }
-  return { lane, send, batches, flushes, localDrops, summaries, errors, backgroundFlushes, setBehavior }
+  return { lane, send, batches, flushes, localDrops, summaries, errors, removals, backgroundFlushes, setBehavior }
 }
 
 /** A property value whose getter throws when the event is serialized. */
@@ -152,30 +155,119 @@ describe('CaptureLane', () => {
   })
 
   describe('per-event size limit', () => {
-    it('accepts AI properties of exactly the limit and drops one byte more, measuring properties only', async () => {
-      const { lane, batches, localDrops } = makeLane({
+    describe('on the AI lane', () => {
+      const aiConfig: Partial<CaptureLaneConfig> = {
         endpoint: '/i/v1/ai/events',
         maxEventBytes: AI_MAX_PROPERTIES_BYTES,
         maxEventBytesOf: 'properties',
         targetBatchBytes: 5 * 1024 * 1024,
+        removeAiContentWhenTooLarge: true,
+      }
+      const bigInput = (id: string, extra: PostHogEventProperties = {}): PostHogEventProperties => ({
+        ...msg(id, { $ai_input: 'x'.repeat(AI_MAX_PROPERTIES_BYTES), $ai_model: 'm', ...extra }),
+        event: '$ai_generation',
       })
-      const atLimit = msgWithPropertiesBytes('at-limit', AI_MAX_PROPERTIES_BYTES)
-      const overLimit = msgWithPropertiesBytes('over-limit', AI_MAX_PROPERTIES_BYTES + 1)
-      // The whole event is larger than the limit, which must not matter.
-      expect(serializeV1Event(atLimit).bytes).toBeGreaterThan(AI_MAX_PROPERTIES_BYTES)
+      const sentProperties = (send: ReturnType<typeof makeLane>['send']): Record<string, unknown>[] =>
+        send.mock.calls.flatMap(([events]) => events.map((event) => JSON.parse(event.json).properties))
 
-      lane.enqueue(atLimit)
-      lane.enqueue(overLimit)
+      it('accepts properties of exactly the limit, measuring properties only, and strips an event over the limit', async () => {
+        const { lane, send, batches, localDrops, removals } = makeLane(aiConfig)
+        const atLimit = msgWithPropertiesBytes('at-limit', AI_MAX_PROPERTIES_BYTES)
+        // The whole event is larger than the limit, which must not matter.
+        expect(serializeV1Event(atLimit).bytes).toBeGreaterThan(AI_MAX_PROPERTIES_BYTES)
+        lane.enqueue(atLimit)
+        await lane.flush()
+        expect(batches).toEqual([['uat-limit']])
+        expect(removals).toEqual([])
+
+        const overLimit = bigInput('over-limit')
+        const before = serializeV1Event(overLimit).propertiesBytes
+        expect(before).toBeGreaterThan(AI_MAX_PROPERTIES_BYTES)
+        lane.enqueue(overLimit)
+        await lane.flush()
+
+        expect(batches).toEqual([['uat-limit'], ['uover-limit']])
+        expect(localDrops).toEqual([])
+        expect(sentProperties(send)[1]).toEqual({
+          $ai_model: 'm',
+          $ai_content_removal_reason: 'event_too_large',
+          $ai_event_bytes_before_removal: before,
+        })
+        expect(removals).toEqual([['$ai_generation', before, expect.any(Number), AI_MAX_PROPERTIES_BYTES]])
+        expect(removals[0][2]).toBeLessThan(AI_MAX_PROPERTIES_BYTES)
+      })
+
+      it('removes only the heavy properties present and overwrites client markers', async () => {
+        const { lane, send } = makeLane(aiConfig)
+        lane.enqueue(
+          bigInput('markers', {
+            $ai_output_choices: [{ role: 'assistant' }],
+            $ai_tools: [{ name: 't' }],
+            $ai_content_removal_reason: 'client',
+            $ai_event_bytes_before_removal: 1,
+          })
+        )
+        await lane.flush()
+
+        const [properties] = sentProperties(send)
+        expect(Object.keys(properties).sort()).toEqual([
+          '$ai_content_removal_reason',
+          '$ai_event_bytes_before_removal',
+          '$ai_model',
+        ])
+        expect(properties.$ai_content_removal_reason).toBe('event_too_large')
+        expect(properties.$ai_event_bytes_before_removal).toBeGreaterThan(AI_MAX_PROPERTIES_BYTES)
+      })
+
+      it('sends an over-limit event immediately without its content', async () => {
+        const { lane, send, localDrops, removals } = makeLane(aiConfig)
+        await lane.sendImmediate(bigInput('now'))
+
+        expect(sentProperties(send)[0]).toMatchObject({ $ai_content_removal_reason: 'event_too_large' })
+        expect(sentProperties(send)[0]).not.toHaveProperty('$ai_input')
+        expect(localDrops).toEqual([])
+        expect(removals).toHaveLength(1)
+      })
+
+      it('drops an event that is still over the limit without its content', async () => {
+        const { lane, batches, localDrops, removals } = makeLane(aiConfig)
+        lane.enqueue(bigInput('still-big', { $ai_custom: 'y'.repeat(AI_MAX_PROPERTIES_BYTES) }))
+        await lane.flush()
+
+        expect(batches).toEqual([])
+        expect(removals).toEqual([])
+        expect(localDrops).toHaveLength(1)
+        expect(localDrops[0]).toBeInstanceOf(CaptureError)
+        expect(localDrops[0]).toMatchObject({
+          endpoint: '/i/v1/ai/events',
+          drops: [{ uuid: 'ustill-big', details: 'event too large' }],
+          message: `Dropped 1 event(s) for /i/v1/ai/events before sending: 1 with properties larger than ${AI_MAX_PROPERTIES_BYTES} bytes`,
+        })
+      })
+
+      it('drops an over-limit event with none of the heavy properties, adding no markers', async () => {
+        const { lane, batches, localDrops, removals } = makeLane(aiConfig)
+        lane.enqueue(msgWithPropertiesBytes('no-content', AI_MAX_PROPERTIES_BYTES + 1))
+        await lane.flush()
+
+        expect(batches).toEqual([])
+        expect(removals).toEqual([])
+        expect(localDrops[0]).toMatchObject({ drops: [{ uuid: 'uno-content', details: 'event too large' }] })
+      })
+    })
+
+    it('never strips on the analytics lane', async () => {
+      const { lane, batches, localDrops, removals } = makeLane({
+        maxEventBytes: 1000,
+        maxEventBytesOf: 'event',
+        removeAiContentWhenTooLarge: false,
+      })
+      lane.enqueue(msg('big', { $ai_input: 'x'.repeat(1000) }))
       await lane.flush()
 
-      expect(batches).toEqual([['uat-limit']])
+      expect(batches).toEqual([])
+      expect(removals).toEqual([])
       expect(localDrops).toHaveLength(1)
-      expect(localDrops[0]).toBeInstanceOf(CaptureError)
-      expect(localDrops[0]).toMatchObject({
-        endpoint: '/i/v1/ai/events',
-        drops: [{ uuid: 'uover-limit', details: 'event too large' }],
-        message: `Dropped 1 event(s) for /i/v1/ai/events before sending: 1 with properties larger than ${AI_MAX_PROPERTIES_BYTES} bytes`,
-      })
     })
 
     it('measures the whole serialized event when configured to', async () => {

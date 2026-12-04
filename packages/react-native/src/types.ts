@@ -1,15 +1,60 @@
+import type { JsonType, PostHogCaptureOptionsWithEventOptions } from '@posthog/core'
+
+/**
+ * Settings that tell PostHog how to process one event, sent with the event apart from its
+ * properties. Keys and values are sent as given, including keys this type doesn't list.
+ * An option wins over its legacy `$process_person_profile`, `$cookieless_mode`, `$ignore_sent_at`
+ * or `$product_tour_id` property.
+ */
+export type EventOptions = {
+  /** Whether PostHog creates or updates a person profile for this event. */
+  process_person_profile?: boolean
+  /** Whether PostHog processes this event in cookieless mode. */
+  cookieless_mode?: boolean
+  /** Whether PostHog skips correcting this event's timestamp for client clock skew. */
+  disable_skew_correction?: boolean
+  /** The product tour this event belongs to. */
+  product_tour_id?: string
+  [key: string]: JsonType | undefined
+}
+
+/** Options for a call that sends an event, such as `capture()`, `identify()` or `alias()`. */
+export type PostHogCaptureOptions = PostHogCaptureOptionsWithEventOptions & {
+  /** Settings that tell PostHog how to process the event. `before_send` can change them through the event's `options`. */
+  options?: EventOptions
+}
+
 export type PostHogAutocaptureNavigationTrackerOptions = {
   routeToName?: (name: string, params: any) => string
   routeToProperties?: (name: string, params: any) => Record<string, any>
 }
 
-/**
- * @deprecated
- */
-export type PostHogNavigationRef = {
-  getCurrentRoute(): any | undefined
-  isReady: () => boolean
-  current?: PostHogNavigationRef | any | undefined
+/** Per-call settings for reading a feature flag. */
+export type PostHogFeatureFlagOptions = {
+  /**
+   * Whether this read sends a `$feature_flag_called` event.
+   * Defaults to the `sendFeatureFlagEvent` client option.
+   */
+  sendFeatureFlagEvent?: boolean
+}
+
+/** Per-call settings for `isFeatureEnabled()`. */
+export type PostHogIsFeatureEnabledOptions = PostHogFeatureFlagOptions & {
+  /** Value to return when the flag has no value, e.g. flags have not loaded yet or no flag with that key exists. Defaults to `false`. */
+  defaultValue?: boolean
+}
+
+/** The feature flags passed to an `onFeatureFlags` callback. Disabled flags are left out. */
+export type PostHogFeatureFlagsLoaded = {
+  /** The keys of the enabled feature flags. */
+  flags: string[]
+  /** The values of the enabled feature flags: `true` for a boolean flag, or the variant for a multivariate flag. */
+  variants: Record<string, string | boolean>
+  /**
+   * `true` if the latest attempt to load feature flags failed. `flags` and `variants` then hold the last
+   * known values, which can be empty. A quota-limited response is not a failure.
+   */
+  errorsLoading: boolean
 }
 
 export type PostHogRageClickConfig = {
@@ -97,13 +142,13 @@ export type PostHogAutocaptureOptions = {
    * For @react-navigation/native v7 and above, because of a library change, you'll need to capture screens manually and disable this option.
    *  You can use the `onStateChange` callback from `NavigationContainer` to capture screens with [`PostHog.screen`](#posthogscreen).
    *  You can use the `usePostHog()` hook or your own `PostHog` instance to capture screens.
-   *  Since `captureScreens` is disabled, you don't need to pass `navigationRef`, and the navigation mutation object is ignored.
+   *  Since `captureScreens` is disabled, the navigation mutation object is ignored.
    *  See: https://reactnavigation.org/docs/screen-tracking/
    *
    * For expo-router, expo-router uses @react-navigation/native, but does not expose `NavigationContainer`, so capture screens manually and disable this option.
    *  expo-router always has access to a URL, so you can pass the URL to [`PostHog.screen`](#posthogscreen).
    *  You can use the `usePostHog()` hook or your own `PostHog` instance to capture screens.
-   *  Since `captureScreens` is disabled, you don't need to pass `navigationRef`, and the navigation mutation object is ignored.
+   *  Since `captureScreens` is disabled, the navigation mutation object is ignored.
    *  See: https://docs.expo.dev/router/reference/screen-tracking/
    *
    * @default true
@@ -116,13 +161,6 @@ export type PostHogAutocaptureOptions = {
    * @default Default to the route name and params
    */
   navigation?: PostHogAutocaptureNavigationTrackerOptions
-  /**
-   * If you create a navigation ref with createNavigationContainerRef, you need to pass the navigation ref
-   * Only used for expo-router and @react-navigation/native if captureScreens is true
-   *
-   * @deprecated this is deprecated since it didn't work as expected, check out the `captureScreens` comments for capturing screen views semi-automatically
-   */
-  navigationRef?: PostHogNavigationRef
 }
 
 export interface PostHogCustomAppProperties {
@@ -161,21 +199,26 @@ export type PostHogSessionReplayConfig = {
    * Capture touch coordinates in session replay. Set to false to keep screenshots
    * without recording taps that could reveal sensitive input on a known keypad layout.
    * Does not change masking or `PostHogProvider` touch autocapture.
-   * Android and iOS only. Requires `@posthog/react-native-plugin` 2.9.0 or later;
-   * older plugins and `posthog-react-native-session-replay` ignore this option.
+   * Android and iOS only. Requires `@posthog/react-native-plugin`.
    * Set before constructing PostHog. Changes after initialization do not update native state.
    *
    * @default true
    */
   captureTouches?: boolean
   /**
-   * Enable masking of all text and text input fields
+   * Enable masking of all text and text input fields.
+   * The project setting can also turn this on. It never turns it off.
+   * Older `@posthog/react-native-plugin` versions and `posthog-react-native-session-replay`
+   * ignore the project setting.
    *
    * @default true
    */
   maskAllTextInputs?: boolean
   /**
-   * Enable masking of all images to a placeholder
+   * Enable masking of all images to a placeholder.
+   * The project setting can also turn this on. It never turns it off.
+   * Older `@posthog/react-native-plugin` versions and `posthog-react-native-session-replay`
+   * ignore the project setting.
    *
    * @default true
    */
@@ -195,31 +238,9 @@ export type PostHogSessionReplayConfig = {
    */
   captureLog?: boolean
   /**
-   * Deboucer delay used to reduce the number of snapshots captured and reduce performance impact
-   * This is used for capturing the view as a screenshot
-   * The lower the number more snapshots will be captured but higher the performance impact
-   *
-   * @default 1000
-   * @deprecated please use throttleDelayMs instead
-   */
-  iOSdebouncerDelayMs?: number
-  /**
-   * Deboucer delay used to reduce the number of snapshots captured and reduce performance impact
-   * This is used for capturing the view as a screenshot
-   * The lower the number more snapshots will be captured but higher the performance impact
-   * Ps: it was 500ms (0.5s) by default until version 3.3.7
-   *
-   * @default 1000
-   * @deprecated please use throttleDelayMs instead
-   */
-  androidDebouncerDelayMs?: number
-  /**
    * Throttling delay used to reduce the number of snapshots captured and reduce performance impact
    * This is used for capturing the view as a wireframe or screenshot
    * The lower the number more snapshots will be captured but higher the performance impact
-   *
-   * This value has precedence over iOSdebouncerDelayMs and androidDebouncerDelayMs
-   * If this is not set, we will take the max number between iOSdebouncerDelayMs and androidDebouncerDelayMs for back compatibility
    *
    * @default 1000
    */
@@ -246,11 +267,11 @@ export type PostHogSessionReplayConfig = {
    * Experimental. Multiplier for the physical width and height of screenshots, clamped to 0.1–1.0.
    * For example, 0.5 captures half the width and height, or one quarter of the pixels.
    * The logical replay viewport is unchanged. Non-finite values use the native default.
-   * Android only. Requires `@posthog/react-native-plugin` 2.8.0 or later.
+   * Android only. Requires `@posthog/react-native-plugin`.
    * Does not enable session replay or change compression quality or color mode.
    *
    * @experimental
-   * @default undefined, which uses the native default: one pixel per dp with posthog-android 3.74.0 or later, native resolution with older versions.
+   * @default undefined, which uses the native default of one pixel per dp.
    */
   screenshotScale?: number
   /**
@@ -258,7 +279,7 @@ export type PostHogSessionReplayConfig = {
    * Higher values generally retain more detail and produce larger payloads.
    * Compression is lossy, except at quality 100 on Android 10, which uses lossless WebP.
    * Non-finite values use the native default. Does not change screenshot resolution.
-   * Android only. Requires `@posthog/react-native-plugin` 2.8.0 or later.
+   * Android only. Requires `@posthog/react-native-plugin`.
    *
    * @experimental
    * @default 30
@@ -268,24 +289,27 @@ export type PostHogSessionReplayConfig = {
    * Experimental. Screenshot bitmap pixel format. ARGB_8888 preserves transparency and color precision.
    * RGB_565 uses half the bitmap memory but reduces color precision and removes alpha,
    * making transparent window regions appear black. Unsupported devices fall back to ARGB_8888.
-   * Android only. Requires `@posthog/react-native-plugin` 2.8.0 or later.
+   * Android only. Requires `@posthog/react-native-plugin`.
    *
    * @experimental
    * @default 'ARGB_8888'
    */
   screenshotColorMode?: 'ARGB_8888' | 'RGB_565'
   /**
-   * Schedule screenshot image capture on a background queue.
-   * iOS only
-   * Experimental support
+   * How iOS captures each replay screenshot.
    *
-   * Warning: Enabling this option will trigger Main Thread Checker warnings and may
-   * briefly freeze the app the first time a screenshot is captured. Consider disabling
-   * Main Thread Checker in your scheme's run diagnostics when enabling this.
+   * - `'standard'`: draws the window on the main thread.
+   * - `'gpu'`: experimental. Copies the window's layers and renders the copy on the GPU, in short main-thread
+   *   steps. Content from another process, such as a web view's page, and Metal content are not captured.
+   *   A custom `CALayer` subclass that is animating, such as a playing Lottie animation, is left out of the frame.
+   *   Recording keeps roughly 25 to 30 MB more memory resident on average.
+   *   Falls back to `'standard'` when a capture can't be made this way.
    *
-   * @default false
+   * iOS only. Requires `@posthog/react-native-plugin`.
+   *
+   * @default 'standard'
    */
-  screenshotModeBackgroundCapture?: boolean
+  iOSCaptureMethod?: 'standard' | 'gpu'
   /**
    * Session replay sample rate between 0 and 1
    * Local config has precedence over remote config when both are set.
@@ -297,6 +321,11 @@ export type PostHogSessionReplayConfig = {
 export interface PostHogCustomStorage {
   getItem: (key: string) => string | null | Promise<string | null>
   setItem: (key: string, value: string) => void | Promise<void>
+  /**
+   * Deletes an entry. Used to delete the storage entries 4.x shared between project tokens once 5.0 no longer
+   * needs them. Without it, those entries are set to an empty value instead.
+   */
+  removeItem?: (key: string) => void | Promise<void>
 }
 
 /**

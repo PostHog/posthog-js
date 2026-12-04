@@ -1,5 +1,40 @@
 # @posthog/convex
 
+## 2.4.1
+
+### Patch Changes
+
+- [#5996](https://github.com/PostHog/posthog-js/pull/5996) [`04aa59f`](https://github.com/PostHog/posthog-js/commit/04aa59f5129532b7681b0d1548e20cec5e151bff) Thanks [@andehen](https://github.com/andehen)! - Local flag evaluation leaves regex filters with nested repetition, such as `(a+)+`, or with more repetition than the flags service compiles, such as `\w{210}`, to the flags service instead of matching them locally.
+  (2026-12-04)
+- Updated dependencies [[`04aa59f`](https://github.com/PostHog/posthog-js/commit/04aa59f5129532b7681b0d1548e20cec5e151bff), [`942eaa4`](https://github.com/PostHog/posthog-js/commit/942eaa4e5e7e194e39eccd3695e2cccfe6e1e451)]:
+  - @posthog/core@1.71.4
+  - posthog-node@6.5.2
+
+## 2.4.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e)]:
+  - posthog-node@6.5.0
+
+## 2.3.0
+
+### Minor Changes
+
+- [#5911](https://github.com/PostHog/posthog-js/pull/5911) [`76be0f2`](https://github.com/PostHog/posthog-js/commit/76be0f23410ced8882d7cba90a2c51fdb99d308d) Thanks [@posthog](https://github.com/apps/posthog)! - Add an event-only component, `@posthog/convex/events-only/convex.config`, that registers no flag-refresh cron.
+  (2026-12-03)
+
+### Patch Changes
+
+- Updated dependencies [[`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`dba0fad`](https://github.com/PostHog/posthog-js/commit/dba0fadd1cc53440d037b55ce0158b5d8b5f79a2), [`b194f6e`](https://github.com/PostHog/posthog-js/commit/b194f6ea78f24d3577e5631bc1049192f6379fe2)]:
+  - posthog-node@6.4.0
+  - @posthog/core@1.70.0
+
 ## 2.2.0
 
 ### Minor Changes

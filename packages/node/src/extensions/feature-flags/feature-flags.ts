@@ -34,6 +34,7 @@ import {
   configV2UnresolvedReason,
   evaluateConfigV2Definition,
   isConfigVersion1,
+  knownTimeZone,
   ParsedConfigV2Definition,
   parseConfigV2Definitions,
 } from './feature-flags-v2'
@@ -151,6 +152,8 @@ type FlagEvaluationSnapshot = {
   cohorts: Record<string, PropertyGroup>
   filteredOutFlagKeys: Set<string>
   propertyMatchingVersion?: number
+  // The project's timezone when the definitions name one this runtime knows.
+  timeZone?: string
   // The config version 2 definitions of `featureFlagsByKey`, parsed when they loaded.
   parsedConfigV2Definitions: ReadonlyMap<string, ParsedConfigV2Definition>
 }
@@ -160,6 +163,10 @@ export type FeatureFlagEvaluationContext = {
   groups: Record<string, string>
   personProperties: Record<string, any>
   groupProperties: Record<string, Record<string, any>>
+  /** Person property keys known to be absent, without person-metadata keys. */
+  personPropertyKeysKnownAbsent?: ReadonlySet<string>
+  /** Group property keys known to be absent, by group type name. */
+  groupPropertyKeysKnownAbsent?: Record<string, ReadonlySet<string>>
   evaluationCache: Record<string, FeatureFlagValue>
   definitions?: FlagEvaluationSnapshot
 }
@@ -189,6 +196,7 @@ class FeatureFlagsPoller {
   cohorts: Record<string, PropertyGroup>
   loadedSuccessfullyOnce: boolean
   propertyMatchingVersion?: number
+  timeZone?: string
   timeout?: number
   host: FeatureFlagsPollerOptions['host']
   poller?: NodeJS.Timeout
@@ -264,6 +272,7 @@ class FeatureFlagsPoller {
       cohorts: this.cohorts,
       filteredOutFlagKeys: this.filteredOutFlagKeys,
       propertyMatchingVersion: this.propertyMatchingVersion,
+      timeZone: this.timeZone,
       parsedConfigV2Definitions: this.parsedConfigV2Definitions,
     }
   }
@@ -429,7 +438,9 @@ class FeatureFlagsPoller {
       const record = await evaluateConfigV2Definition(flag, parsed, {
         distinctId: evaluationContext.distinctId,
         properties: evaluationContext.personProperties,
+        knownAbsentKeys: evaluationContext.personPropertyKeysKnownAbsent,
         propertyMatchingVersion: evaluationContext.definitions!.propertyMatchingVersion,
+        timeZone: evaluationContext.definitions!.timeZone,
       })
       if (matchValue !== undefined) {
         // The payload of `true`, without the record's attribution.
@@ -473,8 +484,12 @@ class FeatureFlagsPoller {
     const flagFilters = flag.filters || {}
 
     // Enrollment is a person property, so it is read from the person properties on
-    // group-aggregated flags too.
-    if (flagFilters.feature_enrollment === true) {
+    // group-aggregated flags too. A listed enrollment key means not enrolled, even over a
+    // supplied value, so evaluation continues through holdouts and release conditions.
+    if (
+      flagFilters.feature_enrollment === true &&
+      !evaluationContext.personPropertyKeysKnownAbsent?.has(featureEnrollmentKey(flag))
+    ) {
       return matchFeatureEnrollment(flag, personProperties)
     }
 
@@ -492,14 +507,12 @@ class FeatureFlagsPoller {
         throw new InconclusiveMatchError('Flag has unknown group type index')
       }
 
-      if (!(groupName in groups)) {
-        this.logMsgIfDebug(() =>
-          console.warn(`[FEATURE FLAGS] Can't compute group feature flag: ${flag.key} without group names passed in`)
-        )
-        return false
-      }
+      // Without a usable key, matchFeatureFlagProperties skips each group condition, and conditions
+      // with their own person aggregation still run.
+      const groupKey = usableGroupKey(groups, groupName)
 
       if (
+        groupKey !== undefined &&
         flag.bucketing_identifier === 'device_id' &&
         (personProperties?.$device_id === undefined ||
           personProperties?.$device_id === null ||
@@ -511,7 +524,13 @@ class FeatureFlagsPoller {
       }
 
       const focusedGroupProperties = groupProperties[groupName]
-      return await this.matchFeatureFlagProperties(flag, groups[groupName], focusedGroupProperties, evaluationContext)
+      return await this.matchFeatureFlagProperties(
+        flag,
+        groupKey ?? '',
+        focusedGroupProperties,
+        evaluationContext,
+        evaluationContext.groupPropertyKeysKnownAbsent?.[groupName]
+      )
     } else {
       const bucketingValue = this.getBucketingValueForFlag(flag, distinctId, personProperties)
       if (bucketingValue === undefined) {
@@ -524,10 +543,16 @@ class FeatureFlagsPoller {
         // also applies, and it outranks missing_context.
         throw new InconclusiveMatchError(
           `Can't compute feature flag: ${flag.key} without $device_id`,
-          getDefinitionUnresolvedReason(flag, evaluationContext.definitions!) ?? 'missing_context'
+          getDefinitionUnresolvedReason(flag, evaluationContext.definitions!, true) ?? 'missing_context'
         )
       }
-      return await this.matchFeatureFlagProperties(flag, bucketingValue, personProperties, evaluationContext)
+      return await this.matchFeatureFlagProperties(
+        flag,
+        bucketingValue,
+        personProperties,
+        evaluationContext,
+        evaluationContext.personPropertyKeysKnownAbsent
+      )
     }
   }
 
@@ -543,6 +568,14 @@ class FeatureFlagsPoller {
       return distinctId
     }
 
+    return this.getPersonBucketingValue(flag, distinctId, properties)
+  }
+
+  private getPersonBucketingValue(
+    flag: PostHogFeatureFlag,
+    distinctId: string,
+    properties: Record<string, any>
+  ): string | undefined {
     if (flag.bucketing_identifier === 'device_id') {
       const deviceId = properties?.$device_id
       if (deviceId === undefined || deviceId === null || deviceId === '') {
@@ -687,10 +720,32 @@ class FeatureFlagsPoller {
     flag: PostHogFeatureFlag,
     bucketingValue: string,
     properties: Record<string, any>,
-    evaluationContext: FeatureFlagEvaluationContext
+    evaluationContext: FeatureFlagEvaluationContext,
+    knownAbsentKeys?: ReadonlySet<string>
   ): Promise<FeatureFlagValue> {
     evaluationContext = this.withEvaluationSnapshot(evaluationContext)
     const flagFilters = flag.filters || {}
+    const flagAggregation = flagFilters.aggregation_group_type_index
+    const { distinctId, groups, groupProperties, personProperties } = evaluationContext
+
+    // The server hashes an empty identifier for the holdout of a group flag without a usable key,
+    // so only the server can tell whether that holdout excludes this flag.
+    if (flagAggregation != undefined && holdoutCanExclude(flagFilters.holdout)) {
+      const flagGroupName = evaluationContext.definitions!.groupTypeMapping[String(flagAggregation)]
+      if (!flagGroupName || usableGroupKey(groups, flagGroupName) === undefined) {
+        // The release conditions are never checked, so a cause in the definition also applies.
+        let definitionReason: UnresolvedFlagReason | undefined
+        try {
+          definitionReason = getDefinitionUnresolvedReason(flag, evaluationContext.definitions!, true)
+        } catch {
+          // A malformed definition must not turn the server fallback into an evaluation error.
+        }
+        throw new InconclusiveMatchError(
+          `Can't compute the holdout of group feature flag ${flag.key} without a group key`,
+          definitionReason ?? 'missing_context'
+        )
+      }
+    }
 
     // Holdouts are resolved before the release conditions, so a held-out value is excluded
     // from the flag's targeting rather than being bucketed into a variant.
@@ -700,47 +755,53 @@ class FeatureFlagsPoller {
     }
 
     const flagConditions = flagFilters.groups || []
-    const flagAggregation = flagFilters.aggregation_group_type_index
     const earlyExitEnabled = flagFilters.early_exit ?? false
-    const { groups, groupProperties } = evaluationContext
     let inconclusiveReason: UnresolvedFlagReason | undefined = undefined
     let regexError: InconclusiveMatchError | undefined
     const deferredRegexValues = new Set<FeatureFlagValue>()
     let result = undefined
 
     for (const condition of flagConditions) {
-      let effectiveBucketingValue = bucketingValue
+      let effectiveBucketingValue: string | undefined = bucketingValue
       try {
-        // Per-condition aggregation overrides only when the condition explicitly
-        // sets its own aggregation_group_type_index (mixed targeting).
-        // When absent, use the properties/bucketing already resolved by the caller.
-        const conditionAggregation =
-          condition.aggregation_group_type_index !== undefined
-            ? condition.aggregation_group_type_index
-            : flagAggregation
+        // A condition uses its own aggregation_group_type_index when it sets one (an explicit null
+        // is person aggregation), else the flag's. When it matches the flag's, use the
+        // properties/bucketing already resolved by the caller.
+        const conditionAggregation = conditionAggregationOf(condition, flagAggregation)
 
         let effectiveProperties = properties
+        let effectiveKnownAbsentKeys = knownAbsentKeys
+        let knownAbsentKeysGroupTypeIndex: number | null | undefined = flagAggregation
 
-        // Mixed-override path: condition-level aggregation differs from flag-level.
-        // This assumes flag-level aggregation is null/undefined for mixed flags.
-        if (conditionAggregation !== flagAggregation) {
-          if (conditionAggregation !== null && conditionAggregation !== undefined) {
-            const groupName = evaluationContext.definitions!.groupTypeMapping[String(conditionAggregation)]
-            if (!groupName || !(groupName in groups)) {
-              this.logMsgIfDebug(() =>
-                console.debug(
-                  `[FEATURE FLAGS] Skipping group condition for flag '${flag.key}': group type index ${conditionAggregation} not available`
-                )
+        if (conditionAggregation != undefined) {
+          // Each group condition needs a usable key for its own group type, else it is skipped.
+          const groupName = evaluationContext.definitions!.groupTypeMapping[String(conditionAggregation)]
+          const groupKey = groupName ? usableGroupKey(groups, groupName) : undefined
+          if (!groupName || groupKey === undefined) {
+            this.logMsgIfDebug(() =>
+              console.debug(
+                `[FEATURE FLAGS] Skipping group condition for flag '${flag.key}': group type index ${conditionAggregation} not available`
               )
-              continue
-            }
+            )
+            continue
+          }
+          if (conditionAggregation !== flagAggregation) {
             if (!(groupName in groupProperties)) {
               inconclusiveReason = pickUnresolvedReason(inconclusiveReason, 'missing_context')
               continue
             }
             effectiveProperties = groupProperties[groupName]
-            effectiveBucketingValue = groups[groupName]
+            effectiveKnownAbsentKeys = evaluationContext.groupPropertyKeysKnownAbsent?.[groupName]
+            knownAbsentKeysGroupTypeIndex = conditionAggregation
+            effectiveBucketingValue = groupKey
           }
+        } else if (flagAggregation != undefined) {
+          // A person condition in a group flag reads person properties and buckets as a person
+          // flag. Without a $device_id, isConditionMatch still checks its filters first.
+          effectiveProperties = personProperties
+          effectiveKnownAbsentKeys = evaluationContext.personPropertyKeysKnownAbsent
+          knownAbsentKeysGroupTypeIndex = null
+          effectiveBucketingValue = this.getPersonBucketingValue(flag, distinctId, personProperties)
         }
 
         const matchResult = await this.isConditionMatch(
@@ -748,7 +809,9 @@ class FeatureFlagsPoller {
           effectiveBucketingValue,
           condition,
           effectiveProperties,
-          evaluationContext
+          evaluationContext,
+          effectiveKnownAbsentKeys,
+          knownAbsentKeysGroupTypeIndex
         )
         if (matchResult === 'match') {
           const variantOverride = condition.variant
@@ -756,7 +819,7 @@ class FeatureFlagsPoller {
           if (variantOverride && flagVariants.some((variant) => variant.key === variantOverride)) {
             result = variantOverride
           } else {
-            result = (await this.getMatchingVariant(flag, effectiveBucketingValue)) || true
+            result = (await this.getMatchingVariant(flag, effectiveBucketingValue!)) || true
           }
           break
         } else if (earlyExitEnabled && matchResult === 'out_of_rollout_bound') {
@@ -774,7 +837,7 @@ class FeatureFlagsPoller {
           // The fallback skips later conditions, so a higher reason in them comes from the definition.
           let definitionReason: UnresolvedFlagReason | undefined
           try {
-            definitionReason = getDefinitionUnresolvedReason(flag, evaluationContext.definitions!)
+            definitionReason = getDefinitionUnresolvedReason(flag, evaluationContext.definitions!, true)
           } catch {
             // A malformed definition must not turn the server fallback into an evaluation error.
           }
@@ -787,7 +850,8 @@ class FeatureFlagsPoller {
           // Evaluation error (bad regex, invalid date, missing property, etc.)
           // Track that we had an inconclusive match, but try other conditions
           inconclusiveReason = pickUnresolvedReason(inconclusiveReason, e.reason)
-          if (Symbol.for('posthog.requiresServerRegexEvaluation') in e) {
+          // isConditionMatch drops the regex uncertainty when there is no bucketing value.
+          if (Symbol.for('posthog.requiresServerRegexEvaluation') in e && effectiveBucketingValue !== undefined) {
             regexError = e
             if (
               earlyExitEnabled &&
@@ -831,10 +895,14 @@ class FeatureFlagsPoller {
 
   async isConditionMatch(
     flag: PostHogFeatureFlag,
-    bucketingValue: string,
+    /** Undefined when the condition needs a $device_id that was not passed. */
+    bucketingValue: string | undefined,
     condition: FeatureFlagCondition,
     properties: Record<string, any>,
-    evaluationContext: FeatureFlagEvaluationContext
+    evaluationContext: FeatureFlagEvaluationContext,
+    knownAbsentKeys?: ReadonlySet<string>,
+    /** The group type index `knownAbsentKeys` belong to, or null/undefined for person keys. */
+    knownAbsentKeysGroupTypeIndex?: number | null
   ): Promise<ConditionMatchResult> {
     evaluationContext = this.withEvaluationSnapshot(evaluationContext)
     const definitions = evaluationContext.definitions!
@@ -848,23 +916,57 @@ class FeatureFlagsPoller {
       let inconclusiveReason: UnresolvedFlagReason | undefined = undefined
       let regexError: InconclusiveMatchError | undefined
       let serverEvaluationError: RequiresServerEvaluation | undefined = undefined
+      // In a group condition, person filters and person cohort leaves read the person properties
+      // and person listing, as the flags service does. Other filters keep reading the group.
+      const conditionAggregation = conditionAggregationOf(condition, flag.filters?.aggregation_group_type_index)
+      const personFilterScope: PersonFilterScope | undefined =
+        conditionAggregation != null
+          ? {
+              properties: evaluationContext.personProperties,
+              knownAbsentKeys: evaluationContext.personPropertyKeysKnownAbsent,
+            }
+          : undefined
       for (const prop of condition.properties) {
         const propertyType = prop.type
+        const readsPerson = personFilterScope !== undefined && propertyType === 'person'
+        let filterProperties = readsPerson ? personFilterScope.properties : properties
+        let filterKnownAbsentKeys = readsPerson
+          ? personFilterScope.knownAbsentKeys
+          : knownAbsentKeysForFilter(prop, knownAbsentKeys, knownAbsentKeysGroupTypeIndex)
         let matches = false
 
         try {
+          const groupSource =
+            propertyType === 'group' ? groupFilterSource(prop, conditionAggregation, evaluationContext) : undefined
+          if (groupSource === 'no_match') {
+            return 'no_match'
+          } else if (groupSource !== undefined) {
+            filterProperties = groupSource.properties
+            filterKnownAbsentKeys =
+              groupSource.missingIsAbsent && !Object.prototype.hasOwnProperty.call(filterProperties, prop.key)
+                ? new Set([prop.key])
+                : groupSource.knownAbsentKeys
+          }
+
           if (propertyType === 'cohort') {
+            // In a group condition, the cohort's other leaves read the group properties without a
+            // listing, since a cohort's scope is the person.
             matches = await matchCohort(
               prop,
               properties,
               definitions.cohorts,
               this.debugMode,
               (depProp) => this.evaluateFlagDependency(depProp, properties, evaluationContext),
-              definitions.propertyMatchingVersion
+              definitions.propertyMatchingVersion,
+              personFilterScope ? undefined : knownAbsentKeys,
+              personFilterScope
             )
           } else if (propertyType === 'flag') {
             matches = await this.evaluateFlagDependency(prop, properties, evaluationContext)
-          } else if (!Object.prototype.hasOwnProperty.call(properties, prop.key)) {
+          } else if (
+            !filterKnownAbsentKeys?.has(prop.key) &&
+            !Object.prototype.hasOwnProperty.call(filterProperties, prop.key)
+          ) {
             // Same result as matchProperty for an absent key, without the cost of throwing for
             // every missing filter now that the loop no longer stops at the first one.
             assertPropertyFilterTypeSupported(prop)
@@ -872,7 +974,13 @@ class FeatureFlagsPoller {
             inconclusiveReason = pickUnresolvedReason(inconclusiveReason, 'missing_context')
             continue
           } else {
-            matches = matchProperty(prop, properties, warnFunction, definitions.propertyMatchingVersion)
+            matches = matchProperty(
+              prop,
+              filterProperties,
+              warnFunction,
+              definitions.propertyMatchingVersion,
+              filterKnownAbsentKeys
+            )
           }
         } catch (e) {
           if (e instanceof RequiresServerEvaluation) {
@@ -909,15 +1017,23 @@ class FeatureFlagsPoller {
         throw serverEvaluationError
       }
       if (inconclusiveReason) {
-        throw preserveRegexUncertainty(
-          new InconclusiveMatchError(`Can't determine if a condition of flag ${flag.key} matches`, inconclusiveReason),
-          regexError
+        const error = new InconclusiveMatchError(
+          `Can't determine if a condition of flag ${flag.key} matches`,
+          bucketingValue === undefined
+            ? pickUnresolvedReason(inconclusiveReason, 'missing_context')
+            : inconclusiveReason
         )
+        throw bucketingValue === undefined ? error : preserveRegexUncertainty(error, regexError)
       }
+    }
 
-      if (rolloutPercentage == undefined) {
-        return 'match'
-      }
+    // Property filters (if any) matched, so only now does the missing bucketing value matter.
+    if (bucketingValue === undefined) {
+      throw new InconclusiveMatchError(`Can't compute feature flag: ${flag.key} without $device_id`, 'missing_context')
+    }
+
+    if ((condition.properties || []).length > 0 && rolloutPercentage == undefined) {
+      return 'match'
     }
 
     // Property filters (if any) matched; only the rollout check remains. A failure here means the
@@ -1000,6 +1116,7 @@ class FeatureFlagsPoller {
     this.groupTypeMapping = flagData.group_type_mapping ?? flagData.groupTypeMapping ?? {}
     this.cohorts = flagData.cohorts
     this.propertyMatchingVersion = flagData.property_matching_version ?? flagData.propertyMatchingVersion
+    this.timeZone = knownTimeZone(flagData.timezone)
     this.loadedSuccessfullyOnce = true
     // Absence of the field (older cached data, older servers) always means full events.
     this.onMinimalFlagCalledEvents?.((flagData.minimal_flag_called_events ?? flagData.minimalFlagCalledEvents) === true)
@@ -1273,6 +1390,7 @@ class FeatureFlagsPoller {
           this.groupTypeMapping = {}
           this.cohorts = {}
           this.propertyMatchingVersion = undefined
+          this.timeZone = undefined
           this.onMinimalFlagCalledEvents?.(false)
           return
 
@@ -1316,6 +1434,9 @@ class FeatureFlagsPoller {
             // Keep existing providers and older Node SDKs compatible with newly written entries.
             groupTypeMapping,
             minimalFlagCalledEvents,
+          }
+          if (typeof responseJson.timezone === 'string') {
+            flagData.timezone = responseJson.timezone
           }
           const configV2Flags = flags.filter((flag) => !isConfigVersion1(flag))
           if (configV2Flags.length > 0) {
@@ -1463,13 +1584,45 @@ class FeatureFlagsPoller {
   }
 }
 
+/** Whether a group key counts as a key: a non-empty string or a number, as on the server. */
+export function isUsableGroupKey(groupKey: unknown): groupKey is string | number {
+  return (
+    (typeof groupKey === 'string' && groupKey !== '') || (typeof groupKey === 'number' && Number.isFinite(groupKey))
+  )
+}
+
+/** The key of the group type, or undefined when it is omitted or unusable and so counts as no group key. */
+function usableGroupKey(groups: Record<string, unknown>, groupName: string): string | undefined {
+  const groupKey = groups[groupName]
+  return isUsableGroupKey(groupKey) ? String(groupKey) : undefined
+}
+
+/** The condition's own aggregation when it sets one (null is person aggregation), else the flag's. */
+function conditionAggregationOf(
+  condition: FeatureFlagCondition,
+  flagAggregation: number | null | undefined
+): number | null | undefined {
+  return condition.aggregation_group_type_index !== undefined ? condition.aggregation_group_type_index : flagAggregation
+}
+
+/** Whether getHoldoutVariant could return a holdout variant for some bucketing value. */
+function holdoutCanExclude(holdout: { id: number; exclusion_percentage: number } | null | undefined): boolean {
+  if (holdout == null || holdout.id == null || holdout.exclusion_percentage == null) {
+    return false
+  }
+  const percentage = Number(holdout.exclusion_percentage)
+  return Number.isFinite(percentage) && percentage > 0
+}
+
 /**
  * The unresolved reason that comes from the flag's definition alone, so it is known when
  * definitions load. Matches the reason local evaluation reports for the same cause.
  */
 function getDefinitionUnresolvedReason(
   flag: PostHogFeatureFlag,
-  definitions: FlagEvaluationSnapshot
+  definitions: FlagEvaluationSnapshot,
+  /** True when evaluation already continued past enrollment, for a known-absent enrollment key. */
+  ignoreFeatureEnrollment = false
 ): UnresolvedFlagReason | undefined {
   if (!isConfigVersion1(flag)) {
     return configV2UnresolvedReason(flag, definitions.parsedConfigV2Definitions)
@@ -1482,7 +1635,7 @@ function getDefinitionUnresolvedReason(
   }
   const flagFilters = flag.filters || {}
   // Enrollment decides the flag before the group aggregation and release conditions are read.
-  if (flagFilters.feature_enrollment === true) {
+  if (flagFilters.feature_enrollment === true && !ignoreFeatureEnrollment) {
     return undefined
   }
   const aggregation = flagFilters.aggregation_group_type_index
@@ -1490,16 +1643,24 @@ function getDefinitionUnresolvedReason(
     return 'unsupported_definition'
   }
   const usesUnsupportedProperty = (flagFilters.groups || []).some((condition) =>
-    (condition.properties || []).some((property) => isUnsupportedProperty(property, definitions, new Set()))
+    (condition.properties || []).some(
+      (property) =>
+        isUnsupportedProperty(property, definitions, new Set()) ||
+        isGroupFilterWithoutGroupType(property, conditionAggregationOf(condition, aggregation))
+    )
   )
   return usesUnsupportedProperty ? 'unsupported_definition' : undefined
+}
+
+function featureEnrollmentKey(flag: PostHogFeatureFlag): string {
+  return `$feature_enrollment/${flag.key}`
 }
 
 // An early-access feature flag returns the person's enrollment at once: `true` or `"true"` means
 // enrolled, and any other value that was passed, `null` included, means opted out. Without the
 // enrollment property the flag can't be resolved locally.
 function matchFeatureEnrollment(flag: PostHogFeatureFlag, personProperties: Record<string, any>): boolean {
-  const enrollmentKey = `$feature_enrollment/${flag.key}`
+  const enrollmentKey = featureEnrollmentKey(flag)
   const enrollment = personProperties[enrollmentKey]
   // `undefined` is omitted from JSON, so /flags would read the stored enrollment.
   if (enrollment === undefined) {
@@ -1564,6 +1725,97 @@ function isUnsupportedPropertyGroup(
   )
 }
 
+/** A group filter without `group_type_index` in a person condition has no group type to read. */
+function isGroupFilterWithoutGroupType(
+  property: FlagProperty & { group_type_index?: number | null },
+  conditionAggregation: number | null | undefined
+): boolean {
+  return property.type === 'group' && property.group_type_index == null && conditionAggregation == null
+}
+
+type GroupFilterSource = {
+  properties: Record<string, any>
+  knownAbsentKeys?: ReadonlySet<string>
+  /** The properties are complete, so a key missing from them is absent. */
+  missingIsAbsent: boolean
+}
+
+/**
+ * Where a group filter reads its properties when that differs from the condition's properties, as
+ * the flags service routes it: a filter of another group type reads that group type, and one
+ * without `group_type_index` in a person condition is unsupported. Undefined means the condition's
+ * properties apply.
+ */
+function groupFilterSource(
+  property: FlagProperty & { group_type_index?: number | null },
+  conditionAggregation: number | null | undefined,
+  evaluationContext: FeatureFlagEvaluationContext
+): GroupFilterSource | 'no_match' | undefined {
+  if (isGroupFilterWithoutGroupType(property, conditionAggregation)) {
+    throw new InconclusiveMatchError(
+      `Can't evaluate group filter '${property.key}' without a group_type_index in a person condition locally`,
+      'unsupported_definition'
+    )
+  }
+  const index = property.group_type_index
+  if (index == null || index === conditionAggregation) {
+    return undefined
+  }
+  const { groups, groupProperties, groupPropertyKeysKnownAbsent } = evaluationContext
+  const groupName = evaluationContext.definitions!.groupTypeMapping[String(index)]
+  if (!groupName) {
+    // The flags service can't tell which supplied group has this index, so with any group context
+    // the filter doesn't match. Without it, the filter reads no properties.
+    return hasGroupContext(groups, groupProperties) ? 'no_match' : { properties: {}, missingIsAbsent: true }
+  }
+  return {
+    properties:
+      (Object.prototype.hasOwnProperty.call(groupProperties, groupName) ? groupProperties[groupName] : undefined) ?? {},
+    knownAbsentKeys: groupPropertyKeysKnownAbsent?.[groupName],
+    // Without a usable key there is no group to load properties for, so the supplied ones are complete.
+    missingIsAbsent: usableGroupKey(groups, groupName) === undefined,
+  }
+}
+
+/** A usable group key, or a group property other than an unusable `$group_key`, as the flags service decides. */
+function hasGroupContext(
+  groups: Record<string, unknown>,
+  groupProperties: Record<string, Record<string, any>>
+): boolean {
+  return (
+    Object.values(groups).some(isUsableGroupKey) ||
+    Object.values(groupProperties).some((properties) =>
+      Object.entries(properties || {}).some(
+        // The /flags request is JSON, which leaves out these values, so they give no context there either.
+        ([key, value]) =>
+          value !== undefined &&
+          typeof value !== 'function' &&
+          typeof value !== 'symbol' &&
+          (key !== '$group_key' || isUsableGroupKey(value))
+      )
+    )
+  )
+}
+
+/**
+ * Person keys apply only to person filters and group keys only to group filters of their own group
+ * type. A group filter without `group_type_index` belongs to the condition's group type. Other filter
+ * types, such as `person_metadata`, never resolve from a listing.
+ */
+function knownAbsentKeysForFilter(
+  property: FlagProperty & { group_type_index?: number | null },
+  knownAbsentKeys: ReadonlySet<string> | undefined,
+  knownAbsentKeysGroupTypeIndex: number | null | undefined
+): ReadonlySet<string> | undefined {
+  if (knownAbsentKeysGroupTypeIndex == null) {
+    return property.type === 'person' ? knownAbsentKeys : undefined
+  }
+  return property.type === 'group' &&
+    (property.group_type_index ?? knownAbsentKeysGroupTypeIndex) === knownAbsentKeysGroupTypeIndex
+    ? knownAbsentKeys
+    : undefined
+}
+
 // Filter types matched against the person or group properties the caller passes. Cohort and
 // flag filters have their own matching. Any other type, such as `person_metadata` (a value the
 // server reads from the persons table, not from person properties), can't be evaluated locally:
@@ -1584,10 +1836,15 @@ function matchProperty(
   property: FeatureFlagCondition['properties'][number],
   propertyValues: Record<string, any>,
   warnFunction?: (msg: string) => void,
-  propertyMatchingVersion?: number
+  propertyMatchingVersion?: number,
+  knownAbsentKeys?: ReadonlySet<string>
 ): boolean {
   assertPropertyFilterTypeSupported(property)
-  return matchFeatureFlagProperty(property, propertyValues, { warnFunction, propertyMatchingVersion })
+  return matchFeatureFlagProperty(property, propertyValues, {
+    warnFunction,
+    propertyMatchingVersion,
+    knownAbsentKeys,
+  })
 }
 
 function parseSemver(value: string): [number, number, number] {
@@ -1604,13 +1861,21 @@ function checkCohortExists(cohortId: string, cohortProperties: FeatureFlagsPolle
 
 type FlagDependencyEvaluator = (prop: FlagProperty) => Promise<boolean>
 
+/** The person properties and person listing that person filters read in a group condition. */
+type PersonFilterScope = {
+  properties: Record<string, any>
+  knownAbsentKeys?: ReadonlySet<string>
+}
+
 async function matchCohort(
   property: FeatureFlagCondition['properties'][number],
   propertyValues: Record<string, any>,
   cohortProperties: FeatureFlagsPoller['cohorts'],
   debugMode: boolean = false,
   flagDependencyEvaluator?: FlagDependencyEvaluator,
-  propertyMatchingVersion?: number
+  propertyMatchingVersion?: number,
+  knownAbsentKeys?: ReadonlySet<string>,
+  personFilterScope?: PersonFilterScope
 ): Promise<boolean> {
   const cohortId = String(property.value)
   checkCohortExists(cohortId, cohortProperties)
@@ -1622,7 +1887,9 @@ async function matchCohort(
     cohortProperties,
     debugMode,
     flagDependencyEvaluator,
-    propertyMatchingVersion
+    propertyMatchingVersion,
+    knownAbsentKeys,
+    personFilterScope
   )
   return property.operator === 'not_in' ? !inCohort : inCohort
 }
@@ -1633,7 +1900,9 @@ async function matchPropertyGroup(
   cohortProperties: FeatureFlagsPoller['cohorts'],
   debugMode: boolean = false,
   flagDependencyEvaluator?: FlagDependencyEvaluator,
-  propertyMatchingVersion?: number
+  propertyMatchingVersion?: number,
+  knownAbsentKeys?: ReadonlySet<string>,
+  personFilterScope?: PersonFilterScope
 ): Promise<boolean> {
   // The backend's canonical empty PropertyGroup is {}.
   if (!propertyGroup || Object.keys(propertyGroup).length === 0) {
@@ -1663,7 +1932,9 @@ async function matchPropertyGroup(
           cohortProperties,
           debugMode,
           flagDependencyEvaluator,
-          propertyMatchingVersion
+          propertyMatchingVersion,
+          knownAbsentKeys,
+          personFilterScope
         )
         if (propertyGroupType === 'AND') {
           if (!matches) {
@@ -1710,7 +1981,9 @@ async function matchPropertyGroup(
             cohortProperties,
             debugMode,
             flagDependencyEvaluator,
-            propertyMatchingVersion
+            propertyMatchingVersion,
+            knownAbsentKeys,
+            personFilterScope
           )
         } else if (prop.type === 'flag') {
           if (!flagDependencyEvaluator) {
@@ -1719,8 +1992,23 @@ async function matchPropertyGroup(
             )
           }
           matches = await flagDependencyEvaluator(prop)
+        } else if (personFilterScope && prop.type === 'person') {
+          matches = matchProperty(
+            prop,
+            personFilterScope.properties,
+            undefined,
+            propertyMatchingVersion,
+            personFilterScope.knownAbsentKeys
+          )
         } else {
-          matches = matchProperty(prop, propertyValues, undefined, propertyMatchingVersion)
+          // Cohorts only receive person keys, so they apply only to person leaves.
+          matches = matchProperty(
+            prop,
+            propertyValues,
+            undefined,
+            propertyMatchingVersion,
+            knownAbsentKeysForFilter(prop, knownAbsentKeys, null)
+          )
         }
 
         const negation = prop.negation || false

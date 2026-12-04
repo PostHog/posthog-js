@@ -22,6 +22,7 @@ export interface EmailErrorParams {
   docsUrl?: string
   field?: string
   retryAfterMs?: number
+  messageId?: string
   cause?: unknown
 }
 
@@ -32,18 +33,27 @@ export interface EmailErrorParams {
  * failure. The message never contains the secret key or the request body.
  */
 export class EmailError extends Error {
+  /** A coarse category of the failure, such as `rate_limit_exceeded`. */
   override name: EmailErrorName
-  /** PostHog's error code, such as `quota_limited`, or an SDK code such as `network_error`. */
+  /**
+   * PostHog's error code, such as `quota_limited`, or an SDK code, such as `network_error`,
+   * `missing_secret_key`, `missing_app_host`, `client_disabled` or `client_closed`.
+   */
   readonly code: string
   /** The HTTP status, when PostHog or its file storage answered. */
   readonly statusCode?: number
+  /** Why PostHog or the client refused the call, when PostHog or the client said. */
   readonly why?: string
+  /** What to change before you call again, when PostHog or the client said. */
   readonly fix?: string
+  /** A docs page about the error, when PostHog sent one. */
   readonly docsUrl?: string
   /** The request field the error is about, when PostHog named one. */
   readonly field?: string
   /** How long PostHog asked the client to wait before it sends again, in milliseconds. */
   readonly retryAfterMs?: number
+  /** The message ID of an email PostHog accepted although the call failed, such as an unconfirmed scheduled send. */
+  readonly messageId?: string
 
   constructor(params: EmailErrorParams) {
     super(params.message, params.cause === undefined ? undefined : { cause: params.cause })
@@ -55,6 +65,7 @@ export class EmailError extends Error {
     this.docsUrl = params.docsUrl
     this.field = params.field
     this.retryAfterMs = params.retryAfterMs
+    this.messageId = params.messageId
   }
 }
 

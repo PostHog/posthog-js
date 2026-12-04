@@ -1,11 +1,14 @@
 {
     "name": "@posthog/rollup-plugin",
-    "version": "1.6.4",
+    "version": "1.8.0",
     "bugs": {
         "url": "https://github.com/PostHog/posthog-js/issues"
     },
     "description": "PostHog Rollup plugin",
     "license": "MIT",
+    "engines": {
+        "node": ">=22.22.0"
+    },
     "repository": {
         "type": "git",
         "url": "git+https://github.com/PostHog/posthog-js.git",
@@ -31,7 +34,7 @@
         "!src/**/*.spec.ts"
     ],
     "dependencies": {
-        "@posthog/cli": "catalog:",
+        "hog": "catalog:",
         "@posthog/plugin-utils": "workspace:^",
         "magic-string": "^0.30.17"
     },

@@ -1,6 +1,6 @@
 {
     "name": "posthog-js",
-    "version": "1.456.4",
+    "version": "1.457.10",
     "bugs": {
         "url": "https://github.com/PostHog/posthog-js/issues"
     },
@@ -63,6 +63,7 @@
     "files": [
         "lib/*",
         "dist/*",
+        "skills/**",
         "test-fixtures/*.json",
         "react/dist/**",
         "react/package.json",

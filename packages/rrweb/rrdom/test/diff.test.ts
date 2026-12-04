@@ -162,6 +162,39 @@ describe('diff algorithm for rrdom', () => {
       applyScrollFn.mockRestore();
     });
 
+    it.each([
+      { x: 0, y: 100 },
+      { x: 100, y: 0 },
+      { x: 100, y: 200 },
+    ])('should not reapply document scroll data after destroyTree (%j)', (offset) => {
+      document.close();
+      document.open();
+      const rrNode = new RRDocument();
+      rrNode.write('<!DOCTYPE html>');
+      const scrollData = {
+        source: IncrementalSource.Scroll as const,
+        id: 0,
+        ...offset,
+      };
+      rrNode.scrollData = scrollData;
+      const applyScrollFn = vi.spyOn(replayer, 'applyScroll');
+
+      diff(document, rrNode, replayer);
+      expect(applyScrollFn).toHaveBeenCalledTimes(1);
+      expect(applyScrollFn).toHaveBeenCalledWith(scrollData, true);
+
+      rrNode.destroyTree();
+      applyScrollFn.mockClear();
+      diff(document, rrNode, replayer);
+      expect(applyScrollFn).not.toHaveBeenCalled();
+
+      rrNode.scrollData = { ...scrollData, x: 0, y: 0 };
+      diff(document, rrNode, replayer);
+      expect(applyScrollFn).toHaveBeenCalledTimes(1);
+      expect(applyScrollFn).toHaveBeenCalledWith(rrNode.scrollData, true);
+      applyScrollFn.mockRestore();
+    });
+
     it('should apply scroll data on an element', () => {
       const element = document.createElement('div');
       const rrDocument = new RRDocument();

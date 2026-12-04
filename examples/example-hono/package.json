@@ -16,7 +16,7 @@
         "posthog-node": "*"
     },
     "devDependencies": {
-        "@types/node": "^20.11.17",
+        "@types/node": "^22",
         "tsx": "^4.7.1",
         "typescript": "^5.8.3"
     }
