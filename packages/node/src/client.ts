@@ -4204,7 +4204,16 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       return undefined
     }
 
-    const url = `${this.host}/api/projects/@current/feature_flags/${encodeURIComponent(flagKey)}/remote_config?token=${encodeURIComponent(this.apiKey)}`
+    let flagKeySegment: string
+    try {
+      flagKeySegment = encodeURIComponent(flagKey)
+    } catch (error) {
+      // A key with an unpaired UTF-16 surrogate cannot be encoded
+      this._events.emit('error', error)
+      return undefined
+    }
+
+    const url = `${this.host}/api/projects/@current/feature_flags/${flagKeySegment}/remote_config?token=${encodeURIComponent(this.apiKey)}`
 
     const options: PostHogFetchOptions = {
       method: 'GET',

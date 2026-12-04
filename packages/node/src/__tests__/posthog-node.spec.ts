@@ -3793,7 +3793,7 @@ describe('PostHog Node.js', () => {
       )
     })
 
-    it.each(['', '.', '..'])(
+    it.each(['', '.', '..', '\uD800'])(
       'should send no request, emit an error and resolve undefined for the flag key "%s"',
       async (flagKey) => {
         const client = createRemoteConfigClient()
