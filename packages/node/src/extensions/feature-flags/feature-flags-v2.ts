@@ -265,6 +265,8 @@ export type ConfigV2 = {
  * - `propertiesComplete`: whether `properties` holds every property of the person. A complete map
  *   shows that a property is absent. A partial map does not, so a filter on a key it lacks is
  *   inconclusive.
+ * - `knownAbsentKeys`: keys the person is known not to have. Each one is absent, even over a value
+ *   in `properties`.
  * - `explicitExactMatching`: the project's setting for the `exact` and `is_not` operators. When
  *   false, a filter value that looks like a boolean matches by truthiness.
  * - `timeZone`: the project's timezone, as an IANA name. Dates without a UTC offset and relative
@@ -276,6 +278,7 @@ export type ConfigV2Context = {
   readonly identifier: string
   readonly properties: Readonly<Record<string, unknown>> | null
   readonly propertiesComplete: boolean
+  readonly knownAbsentKeys?: ReadonlySet<string>
   readonly explicitExactMatching: boolean
   readonly timeZone?: string
   readonly now?: Date
@@ -890,11 +893,13 @@ class Draws {
 /** Whether a predicate holds for the person, after its negation. */
 function matches(predicate: Predicate, context: ConfigV2Context): boolean {
   const properties = context.properties
-  if (properties === null || properties === undefined) {
+  const knownAbsent = context.knownAbsentKeys?.has(predicate.key) === true
+  if ((properties === null || properties === undefined) && !knownAbsent) {
     throw unusableContext('No person properties were passed')
   }
-  const present = hasOwn(properties, predicate.key) && isKeptByJson(properties[predicate.key])
-  if (!present && !context.propertiesComplete) {
+  // A listed key is absent even over a supplied value.
+  const present = !knownAbsent && hasOwn(properties!, predicate.key) && isKeptByJson(properties![predicate.key])
+  if (!present && !knownAbsent && !context.propertiesComplete) {
     throw unusableContext(`The person property '${predicate.key}' was not passed`)
   }
   // An invalid pattern is an error even when the person lacks the property, and negation does
@@ -906,7 +911,7 @@ function matches(predicate: Predicate, context: ConfigV2Context): boolean {
       detail: `The pattern for '${predicate.key}' is not valid`,
     })
   }
-  const matched = matchOperator(predicate, present, present ? properties[predicate.key] : undefined, context)
+  const matched = matchOperator(predicate, present, present ? properties![predicate.key] : undefined, context)
   return matched !== predicate.negation
 }
 
@@ -2052,6 +2057,7 @@ export async function evaluateConfigV2Definition(
   context: {
     distinctId: string
     properties: Record<string, unknown>
+    knownAbsentKeys?: ReadonlySet<string>
     propertyMatchingVersion: number | undefined
     timeZone: string | undefined
   }
@@ -2069,6 +2075,7 @@ export async function evaluateConfigV2Definition(
       identifier: String(context.distinctId),
       properties: context.properties,
       propertiesComplete: false,
+      knownAbsentKeys: context.knownAbsentKeys,
       explicitExactMatching: context.propertyMatchingVersion === 2,
       timeZone: context.timeZone,
     },

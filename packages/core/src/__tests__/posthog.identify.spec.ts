@@ -49,6 +49,38 @@ describe('PostHog Core', () => {
       })
     })
 
+    it.each(['   ', '\n\t'])('ignores a whitespace-only distinct id %j', async (blankId) => {
+      const anonymousId = posthog.getDistinctId()
+
+      posthog.identify(blankId, { foo: 'bar' })
+      await waitForPromises()
+
+      expect(mocks.fetch).not.toHaveBeenCalled()
+      expect(posthog.getDistinctId()).toEqual(anonymousId)
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.PersonMode)).toBeUndefined()
+    })
+
+    it('does not throw for person properties that cannot be hashed', () => {
+      const unhashable = { n: BigInt(1) } as any
+
+      expect(() => posthog.identify('u1', unhashable)).not.toThrow()
+      expect(() => posthog.identify('u1', unhashable)).not.toThrow()
+      expect(() => posthog.setPersonProperties(unhashable)).not.toThrow()
+    })
+
+    it('keeps an empty distinct id sending $set for the current user', async () => {
+      const anonymousId = posthog.getDistinctId()
+
+      posthog.identify('', { foo: 'bar' })
+      await waitForPromises()
+
+      expect(posthog.getDistinctId()).toEqual(anonymousId)
+      const events = mocks.fetch.mock.calls
+        .filter(([url]) => String(url).includes('/batch/'))
+        .flatMap((call) => parseBody(call).batch)
+      expect(events).toMatchObject([{ event: '$set', properties: { $set: { foo: 'bar' } } }])
+    })
+
     it('should send an $identify with $set and $set_once event', async () => {
       posthog.identify('id-1', {
         $set: {

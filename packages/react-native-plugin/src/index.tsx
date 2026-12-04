@@ -1,5 +1,8 @@
-import { NativeEventEmitter, NativeModules, Platform } from 'react-native'
+import { NativeEventEmitter, Platform } from 'react-native'
 import type { EmitterSubscription } from 'react-native'
+
+import NativePosthogReactNativePlugin from './NativePosthogReactNativePlugin'
+import type { Spec } from './NativePosthogReactNativePlugin'
 
 const LINKING_ERROR =
   `The package '@posthog/react-native-plugin' doesn't seem to be linked. Make sure: \n\n` +
@@ -7,16 +10,16 @@ const LINKING_ERROR =
   '- You rebuilt the app after installing the package\n' +
   '- You are not using Expo Go\n'
 
-const PosthogReactNativePlugin = NativeModules.PosthogReactNativePlugin
-  ? NativeModules.PosthogReactNativePlugin
-  : new Proxy(
+const PosthogReactNativePlugin: Spec = NativePosthogReactNativePlugin
+  ? NativePosthogReactNativePlugin
+  : (new Proxy(
       {},
       {
         get() {
           throw new Error(LINKING_ERROR)
         },
       }
-    )
+    ) as Spec)
 
 export type PostHogReactNativePluginMap = { [key: string]: any }
 
@@ -73,16 +76,7 @@ export function setup(
   sdkOptions: PostHogReactNativePluginMap,
   pluginConfig: PostHogReactNativePluginConfig = {}
 ): Promise<void> {
-  return PosthogReactNativePlugin.setup(sessionId, sdkOptions, pluginConfig)
-}
-
-export function start(
-  sessionId: string,
-  sdkOptions: PostHogReactNativePluginMap,
-  sdkReplayConfig: PostHogReactNativePluginMap,
-  decideReplayConfig: PostHogReactNativePluginMap
-): Promise<void> {
-  return PosthogReactNativePlugin.start(sessionId, sdkOptions, sdkReplayConfig, decideReplayConfig)
+  return PosthogReactNativePlugin.setup(sessionId, sdkOptions, pluginConfig ?? {})
 }
 
 export function startSession(sessionId: string): Promise<void> {
@@ -95,6 +89,31 @@ export function endSession(): Promise<void> {
 
 export function isEnabled(): Promise<boolean> {
   return PosthogReactNativePlugin.isEnabled()
+}
+
+/**
+ * Sets how long a recording must last before the native recorder sends it, overriding the
+ * project's minimum duration. Pass `null` to go back to the project's minimum.
+ *
+ * Resolves `true` once the native method was called. That does not mean a recorder applied it:
+ * native resolves all the same when it has no replay integration to apply it to, when applying it
+ * failed (Android logs the error), and on macOS.
+ * Resolves `false` without calling native when the native build lacks the method (an OTA-updated
+ * JS bundle can run on a native build that predates it) or the plugin is not linked.
+ *
+ * @internal Used by `posthog-react-native`'s session replay trigger groups. Not part of the public API.
+ */
+export async function setSessionReplayMinimumDuration(minimumDurationMs: number | null): Promise<boolean> {
+  try {
+    if (!PosthogReactNativePlugin.setSessionReplayMinimumDuration) {
+      return false
+    }
+  } catch {
+    // An unlinked plugin throws on every property read.
+    return false
+  }
+  await PosthogReactNativePlugin.setSessionReplayMinimumDuration({ minimumDurationMs })
+  return true
 }
 
 export function identify(distinctId: string, anonymousId: string): Promise<void> {
@@ -176,8 +195,39 @@ export function getSessionReplayDebugProperties(): Promise<PostHogReactNativePlu
   return PosthogReactNativePlugin.getSessionReplayDebugProperties()
 }
 
+/**
+ * Sets the language the app displays, which the native SDK sends as `$app_language` on the
+ * events it captures itself, such as crashes and push opens. Pass `null` to clear it.
+ *
+ * The plugin turns off the native SDK's own detection, since React Native apps usually translate
+ * in JS, so native events carry no `$app_language` until this is called.
+ *
+ * @internal Used by `posthog-react-native`'s `setAppLanguage()`. Not part of the public API.
+ */
+export function setAppLanguage(language: string | null): Promise<void> {
+  // An OTA-updated JS bundle can run on a native build that predates this method.
+  if (typeof PosthogReactNativePlugin.setAppLanguage !== 'function') {
+    return Promise.resolve()
+  }
+  return PosthogReactNativePlugin.setAppLanguage(language ?? null)
+}
+
+/**
+ * Gzips `payload` (as UTF-8) off the JS thread and resolves to the result as base64.
+ * Resolves to `null` when compression fails or the native build predates this method.
+ *
+ * @internal Used by `posthog-react-native` to compress capture requests. Not part of the public API.
+ */
+export function gzip(payload: string): Promise<string | null> {
+  // An OTA-updated JS bundle can run on a native build that predates this method.
+  if (typeof PosthogReactNativePlugin.gzip !== 'function') {
+    return Promise.resolve(null)
+  }
+  return PosthogReactNativePlugin.gzip(payload).catch(() => null)
+}
+
 export function registerPushNotificationToken(deviceToken: string, appId: string | null): Promise<void> {
-  return PosthogReactNativePlugin.registerPushNotificationToken(deviceToken, appId)
+  return PosthogReactNativePlugin.registerPushNotificationToken(deviceToken, appId ?? null)
 }
 
 export function unregisterPushNotificationToken(): Promise<void> {
@@ -248,21 +298,13 @@ export interface PostHogReactNativePluginModule {
     pluginConfig?: PostHogReactNativePluginConfig
   ) => Promise<void>
 
-  /**
-   * Legacy session replay setup entrypoint. Prefer setup() for new native features.
-   */
-  start: (
-    sessionId: string,
-    sdkOptions: PostHogReactNativePluginMap,
-    sdkReplayConfig: PostHogReactNativePluginMap,
-    decideReplayConfig: PostHogReactNativePluginMap
-  ) => Promise<void>
-
   startSession: (sessionId: string) => Promise<void>
 
   endSession: () => Promise<void>
 
   isEnabled: () => Promise<boolean>
+
+  setSessionReplayMinimumDuration: (minimumDurationMs: number | null) => Promise<boolean>
 
   identify: (distinctId: string, anonymousId: string) => Promise<void>
 
@@ -284,6 +326,10 @@ export interface PostHogReactNativePluginModule {
 
   getSessionReplayDebugProperties: () => Promise<PostHogReactNativePluginMap>
 
+  setAppLanguage: (language: string | null) => Promise<void>
+
+  gzip: (payload: string) => Promise<string | null>
+
   registerPushNotificationToken: (deviceToken: string, appId: string | null) => Promise<void>
 
   unregisterPushNotificationToken: () => Promise<void>
@@ -297,10 +343,10 @@ export interface PostHogReactNativePluginModule {
 
 const PostHogReactNativePlugin: PostHogReactNativePluginModule = {
   setup,
-  start,
   startSession,
   endSession,
   isEnabled,
+  setSessionReplayMinimumDuration,
   identify,
   reset,
   startRecording,
@@ -309,6 +355,8 @@ const PostHogReactNativePlugin: PostHogReactNativePluginModule = {
   captureFatalException,
   markFatalExceptionHandled,
   getSessionReplayDebugProperties,
+  setAppLanguage,
+  gzip,
   registerPushNotificationToken,
   unregisterPushNotificationToken,
   setOptOut,

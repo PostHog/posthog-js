@@ -110,12 +110,12 @@ The first response embeds core and full analytics, including Capture V1 delivery
 
 Only these query options are supported; omitted options use the existing factory defaults:
 
-| Option                                                               | Values                                                                                      |
-| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `projectToken`                                                       | Required, nonempty project token                                                            |
-| `apiHost`                                                            | Absolute HTTP(S) API base, optionally with a proxy path; no credentials, query, or fragment |
-| `capturePageview`, `optOutByDefault`, `debug`, `disableBotDetection` | Literal `true` or `false`                                                                   |
-| `storage`, `flags`, `logs`, `surveys`, `autocapture`                 | Literal `false` to disable the corresponding default                                        |
+| Option                                                                                                                             | Values                                                                                      |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `projectToken`                                                                                                                     | Required, nonempty project token                                                            |
+| `apiHost`                                                                                                                          | Absolute HTTP(S) API base, optionally with a proxy path; no credentials, query, or fragment |
+| `capturePageview`, `optOutByDefault`, `debug`, `disableBotDetection`                                                               | Literal `true` or `false`                                                                   |
+| `storage`, `flags`, `logs`, `surveys`, `autocapture`, `webVitals`, `errorTracking`, `toolbar`, `conversations`, `sessionRecording` | Literal `false` to disable the corresponding default                                        |
 
 Unknown parameters are ignored. Invalid recognized values prevent installation and log a generic diagnostic without the URL or token. This query interface does not accept objects, callbacks, or extensions; use the npm factory for those configurations.
 
@@ -175,6 +175,32 @@ An explicit instance takes precedence over the top-level option. The manual core
 - `rageclick` accepts false, true, or an options object. Enabled by default, it ignores text-selection surfaces and navigation/stepper content (`next`, `previous`, `prev`, `>`, `<`, `+`, `-`, `−`, `–`). Options are `cssSelectorIgnorelist`, `contentIgnorelist`, `ignoreTextSelection`, `thresholdPx` (30), `clickCount` (3), and `timeoutMs` (1000). Explicit true uses these same defaults.
 
 Configuration arrays and regular expressions are snapshotted before asynchronous loading; callbacks remain callable. Disposal removes all DOM listeners. Survey selector metadata follows the same consent, masking, and exclusion checks as ordinary autocapture; it does not bypass them.
+
+## Web vitals
+
+With no explicit web vitals configuration, its implementation loads when saved state or remote configuration indicates that the project enables web vitals. `enabled: true` loads it during initialization and captures regardless of the project setting; `enabled: false` or `webVitals: false` omits it. Other options apply whichever way capture is enabled. The `web-vitals` library loads in its own chunk only once capture starts, and capture runs only on `http:` and `https:` pages.
+
+```ts
+const posthog = await createPostHog({
+    projectToken: '<project-token>',
+    webVitals: { allowedMetrics: ['LCP', 'INP'], attribution: ['INP'] },
+})
+```
+
+To include the implementation statically, use the explicit extension, which takes precedence over the top-level option:
+
+```ts
+import { webVitals } from '@posthog/browser/web-vitals'
+
+const posthog = await createPostHog({
+    projectToken: '<project-token>',
+    extensions: [webVitals({ enabled: true })],
+})
+```
+
+The options mirror posthog-js `capture_performance`: `allowedMetrics` (defaults to the project setting, else `LCP`, `CLS`, `FCP` and `INP`), `attribution` (`true`, `false` or a metric list; defaults to `INP` and `LCP`), `delayedFlushMs` (default `5000`) and `previewSoftNavigations` (default `false`). Captured URLs drop fragments (`disableCaptureUrlHashes`, default `true`) and mask person-identifying campaign parameters such as `gclid` (`maskPersonalDataProperties`, default `true`, extended by `customPersonalDataProperties`). Metrics are buffered per navigation and batched into a `$web_vitals` event once every allowed metric is reported, after `delayedFlushMs`, or when the page is hidden, so one page view can produce more than one event; `flush()` does not capture them early. Metrics reported while capture is not permitted are dropped, and `reset()` and `shutdown()` discard metrics already reported to the SDK that have not been captured yet. As in posthog-js, the web-vitals library can still report an interaction that happened before `reset()`. Disposal stops capture; the browser observers themselves cannot be removed.
+
+Attribution can include CSS selectors for page elements, such as the LCP element or the interaction target, and URL masking does not apply to them. Set `attribution: false` to omit attribution. `previewSoftNavigations` only has an effect in browsers that support soft navigation detection; other browsers keep measuring hard navigations only.
 
 ## Feature flags
 
@@ -309,6 +335,29 @@ Logs includes the current URL as `url.full`. Configure `logs: { urlCapture: { pa
 
 The logs extension's `flush()` awaits both log queues. `posthog.flush()` awaits the client's capture queue and all installed extensions' flush methods, including logs. Consent denial and reset discard queued logs; later opt-in does not revive them. Shutdown awaits normal log delivery within its timeout before cleanup. On pagehide, logs attempt best-effort Beacon delivery with keepalive Fetch fallback. Console hooks and page lifecycle listeners are removed on disposal. Logs use their own `/i/v1/logs` endpoint, JSON payload, and project-token query authentication, never the analytics queue. The existing SDK `logger` remains diagnostic output; application logs use the logs extension's `captureLog()`.
 
+## Error tracking
+
+Supplying an `errorTracking` options object loads error tracking during initialization. With no explicit configuration, it loads when the project's remote configuration enables exception autocapture, from the saved remote setting, or through `resolveExtension('errorTracking')`. Error tracking stays out of core, so `posthog.errorTracking` is undefined until it loads: to capture exceptions manually in a project without exception autocapture, pass `errorTracking: {}`, which loads it without turning on autocapture, or await `resolveExtension('errorTracking')` first. Use `errorTracking: false` to disable automatic inclusion.
+
+```ts
+const posthog = await createPostHog({
+    projectToken: '<ph_project_token>',
+    errorTracking: { captureExceptions: true },
+})
+
+posthog.errorTracking?.addExceptionStep('Checkout button clicked', { cartSize: 3 })
+
+try {
+    await checkout()
+} catch (error) {
+    posthog.errorTracking?.captureException(error, { area: 'checkout' })
+}
+```
+
+For static inclusion, pass `errorTracking()` from `@posthog/browser/error-tracking` as an extension. `captureException()` sends a handled `$exception` event with the same `$exception_list` shape as `posthog-js` and returns whether the event was admitted to the queue. Exception properties the SDK generates take precedence over caller properties with the same names, and caller or registered properties cannot set SDK- or processor-owned exception properties such as `$exception_source`. `addExceptionStep()` records a step that is attached as `$exception_steps` to every later exception; steps are recorded only while capture is permitted, and are kept across captures and `reset()`, bounded by `exceptionSteps.maxBytes` (32,768 bytes by default), and cleared on shutdown.
+
+`captureExceptions: true` captures unhandled errors and promise rejections; an object selects `captureUnhandledErrors`, `captureUnhandledRejections` and `captureConsoleErrors`; `false` disables automatic capture. When it is omitted, the remote `autocaptureExceptions` setting decides. `startExceptionAutocapture()` and `stopExceptionAutocapture()` override both at runtime. The global handlers load as a separate chunk only when a source is enabled. Automatically captured exceptions are rate limited per exception type (`exceptionRateLimiterBucketSize` and `exceptionRateLimiterRefillRate`) and carry `$exception_source`. Remote suppression rules, and exceptions thrown by browser extensions or injected browser scripts (unless `captureExtensionExceptions` is set), drop exceptions before capture.
+
 ## Surveys
 
 With no explicit surveys configuration, orchestration loads from cached definitions, remote survey enablement or `resolveExtension('surveys')`. Supplying a surveys options object loads orchestration during initialization. Its UI is a separate dynamic chunk: a successful remote configuration with surveys enabled loads it automatically; otherwise an explicit survey call can load it for manual use. Definitions come from a separate `/api/surveys/` request and are cached for five minutes. Client creation does not wait for the renderer or definitions.
@@ -347,6 +396,95 @@ Await client creation before using extension controls.
 The manual core entrypoint never loads surveys automatically. Extension lookup returns undefined when surveys is omitted or fails setup. Without a document, rendering is unavailable. Disposal removes renderer listeners, polling, pending displays, and rendered elements. Survey abandonment uses the client's pagehide keepalive handoff, which delivery attaches when the client is constructed.
 
 Definitions and event activation state use the client's shared `core` key-value store. Survey interaction state—seen markers, partial answers, and abandonment markers—uses dedicated browser localStorage, independently of configured SDK persistence, including `storage: false`. Partial answers fall back to memory when localStorage writes fail; abandonment is skipped when its marker cannot be read. Client reset clears persisted extension data, runtime state, and localStorage seen markers, partial answers, and the last-seen date. Abandonment markers are retained, matching legacy survey reset behavior. Event targeting works through admitted captures; DOM-action selector targeting uses the installed autocapture extension, including the default dynamic instance. Cached definitions hydrate their triggers without requiring a refresh. Selectors registered before autocapture setup are retained; later successful definition snapshots replace the selector set, while failed refreshes retain it. Both extension orders are supported. Matching retains the shared exact-target semantics, including SVG attribution to its enclosing control. URL-constrained actions use survey targeting context when the event has no URL; this local fallback does not add URL data to the captured event.
+
+## Toolbar
+
+The root loads the toolbar when the URL hash carries a toolbar authorization for this project, or when a previous toolbar session saved its parameters. Client creation does not wait for it. Otherwise, `resolveExtension('toolbar')` acquires the extension without loading the toolbar; call `loadToolbar(params?)` to load it explicitly. It returns `false` when the toolbar is already running or unavailable. Use `toolbar: false` to disable automatic inclusion.
+
+```ts
+const posthog = await createPostHog({
+    projectToken: '<project-token>',
+    apiHost: 'https://ingest.example.com',
+    uiHost: 'https://us.posthog.com',
+    toolbar: { disableMetrics: true },
+})
+const toolbar = await posthog.resolveExtension('toolbar')
+toolbar?.loadToolbar()
+```
+
+The options are `assetHost` (the origin that serves `/static/toolbar.js`, defaulting to the client's asset host), `disableMetrics` (turns off toolbar telemetry for a self-hosted or proxied `apiHost`), and `prepareScript` (for example, to apply a CSP nonce; return `null` to cancel loading). The client's `uiHost` sets the PostHog app origin the toolbar authenticates against. It defaults to the app origin for a PostHog Cloud `apiHost`, otherwise `apiHost`. For static inclusion, pass `toolbar()` from `@posthog/browser/toolbar` as an extension. The manual core entrypoint never loads the toolbar automatically.
+
+The toolbar saves its parameters in localStorage under `_postHogToolbarParams`, the key posthog-js and the toolbar application use, independently of configured SDK persistence, including `storage: false`. The toolbar clears the key when it closes. Loading does not depend on capture consent. On Turbolinks sites, the toolbar reloads after each body replacement until the client that loaded it is disposed. The toolbar runs without access to the client, so it does not preload this client's feature flags, and its flag overrides do not change them.
+
+## Conversations
+
+With no explicit conversations configuration, the extension loads when the project's remote configuration enables conversations, or through `resolveExtension('conversations')`. Supplying a conversations options object loads it during initialization. Either way, the widget and its API become available only once remote configuration enables conversations. The widget renderer is a separate dynamic chunk. Use `conversations: false` to omit automatic inclusion. For static inclusion, pass `conversations()` from `@posthog/browser/conversations` as an extension. The manual core entrypoint never loads conversations automatically.
+
+```ts
+const posthog = await createPostHog({
+    projectToken: '<project-token>',
+    conversations: { identity: { distinctId: user.id, hash: user.conversationsHash } },
+})
+const support = await posthog.resolveExtension('conversations')
+support?.open()
+```
+
+The options are `theme` (change it later with `setTheme()`), `identity`, and `prepareStylesheet`. `identity` is a server-verified identity, like posthog-js `identity_distinct_id`, `identity_hash` and `identity_claims`: `hash` is the HMAC-SHA256 of `distinctId`, signed on your server with the Identity verification secret from Support settings (not a project secret or personal API key). An anonymous visitor takes `identity.distinctId` as their distinct ID, unless `bootstrap` supplies one. `setIdentity(distinctId, hash)` switches to a verified identity later, and `clearIdentity()` returns to the anonymous widget session.
+
+Like posthog-js, conversations keeps widget state in localStorage under `ph_conv_<project-token>`, the same key posthog-js uses. It does this independently of configured SDK persistence, including `storage: false`, and while the visitor is opted out. When conversations loads, the record gets a widget session ID, which grants this browser access to its tickets. Later it also holds the current ticket, the widget's open or closed state, and the name and email that the visitor enters. `reset()` removes the record and starts a new widget session without the verified identity. Widget requests to `/api/conversations/` are also sent while the visitor is opted out, as in posthog-js. The `$conversations_*` events that the widget captures still pass through capture consent, so they are dropped while opted out. The widget sends the page URL without its fragment. A page shows one widget: when several clients load conversations, only the client that created the widget controls it, but as in posthog-js, `reset()` on any of them resets it.
+
+## Tracing headers
+
+Tracing headers link backend events and traces to the frontend user and session. List the backend hostnames to receive `X-POSTHOG-DISTINCT-ID`, `X-POSTHOG-SESSION-ID` and `X-POSTHOG-WINDOW-ID`, and the hosts to receive a W3C `traceparent` header:
+
+```ts
+const posthog = await createPostHog({
+    projectToken: '<project-token>',
+    tracingHeaders: {
+        hostnames: ['api.example.com'],
+        tracePropagationTargets: ['https://api.example.com'],
+    },
+})
+```
+
+The root entrypoint loads the implementation as a separate chunk during initialization when `tracingHeaders` lists a hostname or propagation target, and `createPostHog()` resolves after it is installed. For static inclusion, or with the manual core entrypoint, pass the extension instead:
+
+```ts
+import { tracingHeaders } from '@posthog/browser/tracing-headers'
+
+const posthog = await createPostHog({
+    projectToken: '<project-token>',
+    extensions: [tracingHeaders({ hostnames: ['api.example.com'] })],
+})
+```
+
+The extension wraps `fetch` and `XMLHttpRequest` during setup and restores them on disposal. Hostnames are trimmed and matched exactly against the request hostname, ignoring case; schemes, ports, paths and wildcards are not supported. A propagation target with a scheme matches that origin only; any other target matches that hostname on any scheme or port. Each matching request gets a new `traceparent`, and a `traceparent` already on the request is kept. Requests to other hosts are unchanged.
+
+Values are read for each request: `fetch` reads them when called, XHR when `open()` is called. Requests never start, extend, rotate or announce a session. They carry the active session saved by this or another tab, or a pending `bootstrap.sessionId` that the next capture will adopt. Before any capture has started a session, after `reset()`, or once the session is idle or has reached its maximum length, requests carry no session header until a capture starts the next session. `X-POSTHOG-WINDOW-ID` is sent only once a capture in this tab has assigned a window ID. Requests do not capture events. If the identity or session cannot be read, the request receives no PostHog headers. While capture is not permitted, for example after `optOut()`, requests receive no PostHog headers; `traceparent` carries no identity and is still added.
+
+Cross-origin backends must allow these headers in CORS preflight responses. Tracing headers are untrusted analytics context, not authentication.
+
+## Session recording
+
+With no explicit session recording configuration, the product loads when remote configuration enables replay for the project, or from the replay configuration saved by an earlier page. Supplying an options object loads it during initialization. Either way, the recorder and rrweb are a separate dynamic chunk that loads only when recording starts. Recording requires the project to enable replay, and follows its sampling, minimum duration, linked flag, event and URL triggers, and URL blocklist.
+
+```ts
+const posthog = await createPostHog({
+    projectToken: '<project-token>',
+    sessionRecording: { disableSessionRecording: true, maskTextSelector: '.pii' },
+})
+const replay = await posthog.resolveExtension('sessionRecording')
+replay?.startSessionRecording({ sampling: true })
+replay?.sessionRecordingStarted()
+replay?.getSessionReplayUrl({ withTimestamp: true })
+replay?.stopSessionRecording()
+```
+
+`startSessionRecording(true)` treats sampling, the linked flag and triggers as satisfied for the current session; pass `{ sampling, linkedFlag, urlTrigger, eventTrigger }` to choose. Overrides apply to the project's sample rate, linked flag and triggers. A project that uses trigger groups decides sampling, linked flags and triggers for each group, and neither overrides nor the local `sampleRate` option change those decisions. Capture consent still gates recording. The privacy options match posthog-js `session_recording`: input values are masked by default, `ph-no-capture` blocks an element, `ph-mask` and `maskTextSelector` mask text, and `maskCapturedNetworkRequestFn` can redact recorded network requests and page URLs. Local masking options take precedence over the project's privacy settings. `captureConsoleLogs`, `capturePerformance` and `sampleRate` override the project setting when set.
+
+A recording that starts without user interaction is held until the user interacts; a visible page that unloads still sends it. A new session that starts while the user is idle is held the same way and is dropped if nobody interacts. A recording still below the minimum duration when the page unloads continues from the next page in the same tab. Page URLs in replay metadata never include fragments; network capture records request URLs as the browser reports them, as posthog-js does, so use `maskCapturedNetworkRequestFn` to remove tokens from them. Snapshots use their own `/s/` lane in the format posthog-js sends, separate from analytics batches, with posthog-js's per-event compression and gzip request bodies when the project supports them. On pagehide, replay hands snapshots to the browser by beacon, or by keepalive request where beacons are unavailable, within 80% of the browser's keepalive quota, and sends the rest as regular requests. As in posthog-js, a keepalive request holds its bytes in a budget shared with analytics until it settles, and beacons hold none. The lane sends up to 10 snapshots per request and holds at most 100 snapshots or 25 MB; snapshots older than 10 minutes are dropped. Canvas recording follows the project setting, and `canvasCapture.maskRegionsFn` masks canvas regions as in posthog-js.
+
+Use `sessionRecording: false` to omit it. For static inclusion, import `sessionRecording` from `@posthog/browser/session-recording` and pass the instance in `extensions`.
 
 ## Capture and delivery
 

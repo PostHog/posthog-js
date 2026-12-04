@@ -333,6 +333,16 @@ export function _isBlockedElement(
   return false;
 }
 
+// The page embedding this recorder is not part of its recording, so the walk stops at the top document.
+function frameElementOf(root: Node): Element | null {
+  if (root.nodeType !== root.DOCUMENT_NODE || root === document) return null;
+  try {
+    return (root as Document).defaultView?.frameElement ?? null;
+  } catch {
+    return null;
+  }
+}
+
 // Includes ancestors, shadow hosts and parent frames, which closest() does
 // not cross.
 function isBlockedIncludingAncestors(
@@ -349,14 +359,7 @@ function isBlockedIncludingAncestors(
       return true;
     let parent: Node | null = dom.parentNode(node);
     if (parent && isShadowRoot(parent)) parent = dom.host(parent);
-    // The page embedding this recorder is not part of its recording.
-    if (!parent && node.nodeType === node.DOCUMENT_NODE && node !== document) {
-      try {
-        parent = (node as Document).defaultView?.frameElement ?? null;
-      } catch {
-        parent = null;
-      }
-    }
+    if (!parent) parent = frameElementOf(node);
     node = parent;
   }
   return false;
@@ -394,33 +397,42 @@ export function needMaskingText(
   let el: Element;
   if (isElement(node)) {
     el = node;
-    if (!dom.childNodes(el).length) {
+    // a shadow host or iframe with no light-DOM children still passes the result to its own content
+    if (
+      !dom.childNodes(el).length &&
+      !dom.shadowRoot(el) &&
+      el.tagName !== 'IFRAME'
+    ) {
       // optimisation: we can avoid any of the below checks on leaf elements
       // as masking is applied to child text nodes only
       return false;
     }
-  } else if (dom.parentElement(node) === null) {
-    // should warn? maybe a text node isn't attached to a parent node yet?
-    return false;
   } else {
-    el = dom.parentElement(node)!;
+    const parent = dom.parentNode(node);
+    // text directly under a shadow root takes its masking from the shadow host
+    const owner =
+      dom.parentElement(node) ??
+      (parent && isShadowRoot(parent) ? dom.host(parent) : null);
+    // should warn? maybe a text node isn't attached to a parent node yet?
+    if (!owner) return false;
+    el = owner;
   }
   try {
-    if (typeof maskTextClass === 'string') {
-      if (checkAncestors) {
-        if (el.closest(`.${maskTextClass}`)) return true;
-      } else {
+    if (!checkAncestors) {
+      if (typeof maskTextClass === 'string') {
         if (el.classList.contains(maskTextClass)) return true;
-      }
-    } else {
-      if (classMatchesRegex(el, maskTextClass, checkAncestors)) return true;
+      } else if (classMatchesRegex(el, maskTextClass, false)) return true;
+      return !!maskTextSelector && el.matches(maskTextSelector);
     }
-    if (maskTextSelector) {
-      if (checkAncestors) {
-        if (el.closest(maskTextSelector)) return true;
-      } else {
-        if (el.matches(maskTextSelector)) return true;
-      }
+    // closest() stops at a shadow root or an iframe document, so continue from each host up to the top document
+    let scope: Element | null = el;
+    while (scope) {
+      if (typeof maskTextClass === 'string') {
+        if (scope.closest(`.${maskTextClass}`)) return true;
+      } else if (classMatchesRegex(scope, maskTextClass, true)) return true;
+      if (maskTextSelector && scope.closest(maskTextSelector)) return true;
+      const root = dom.getRootNode(scope);
+      scope = isShadowRoot(root) ? dom.host(root) : frameElementOf(root);
     }
   } catch (e) {
     //
@@ -1789,7 +1801,10 @@ export function serializeNodeWithId(
             onStylesheetLoad,
             stylesheetLoadTimeout,
             keepIframeSrcFn,
-            depth: depth + 1,
+            // An iframe document is serialized from a new call stack and sent
+            // as its own event, so the depth of the iframe element in its
+            // parent page does not count against it.
+            depth: 0,
             maxDepth,
           });
 

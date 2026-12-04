@@ -6,7 +6,7 @@ type CacheablePostHogOptions = {
 }
 
 type PostHogConstructor<TClient, TOptions extends CacheablePostHogOptions> = new (
-    apiKey: string,
+    projectToken: string,
     options?: Partial<TOptions>
 ) => TClient
 
@@ -27,14 +27,18 @@ const autoDetectedWaitUntil: Promise<WaitUntil | undefined> = import(/* webpackI
  * and merges it into options. Explicit options.waitUntil takes priority.
  */
 export async function getOrCreatePostHogClient<TClient, TOptions extends CacheablePostHogOptions>(
-    cache: Map<string, TClient>,
+    cache: Map<string, Promise<TClient> | TClient>,
     PostHogClient: PostHogConstructor<TClient, TOptions>,
-    apiKey: string,
+    projectToken: string,
     options?: Partial<TOptions>
 ): Promise<TClient> {
-    const key = `${apiKey}:${options?.host ?? ''}`
-    let client = cache.get(key)
-    if (!client) {
+    const key = `${projectToken}:${options?.host ?? ''}`
+    const cached = cache.get(key)
+    if (cached) {
+        return await cached
+    }
+
+    const pending = (async () => {
         const waitUntil = options?.waitUntil ?? (await autoDetectedWaitUntil)
         // TOptions may declare `waitUntil` narrower than the cacheable base type, so the
         // compiler cannot prove the injected base-typed waitUntil assignable to Partial<TOptions>
@@ -43,8 +47,17 @@ export async function getOrCreatePostHogClient<TClient, TOptions extends Cacheab
             ...(waitUntil ? { waitUntil } : {}),
             ...options,
         } as Partial<TOptions>
-        client = new PostHogClient(apiKey, mergedOptions)
-        cache.set(key, client)
+        return new PostHogClient(projectToken, mergedOptions)
+    })()
+
+    cache.set(key, pending)
+
+    try {
+        return await pending
+    } catch (error) {
+        if (cache.get(key) === pending) {
+            cache.delete(key)
+        }
+        throw error
     }
-    return client
 }

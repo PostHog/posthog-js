@@ -28,6 +28,10 @@ const REDACTED_VALUE = '[redacted]'
 type MutableEvent = Partial<Event | McpEvent> & Record<string, unknown>
 type MutableRecord = Record<string, unknown>
 
+function isRecord(value: unknown): value is MutableRecord {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
 /**
  * Recursively normalizes a value, handling:
  * - String truncation (> MAX_STRING_LENGTH)
@@ -207,6 +211,8 @@ export function limitEntries(payload: unknown): unknown {
 
 // --- Field-level truncation helpers ---
 
+function truncateString(str: string, maxLength: number): string
+function truncateString(str: string | undefined, maxLength: number): string | undefined
 function truncateString(str: string | undefined, maxLength: number): string | undefined {
   if (str == null) {
     return str
@@ -215,6 +221,39 @@ function truncateString(str: string | undefined, maxLength: number): string | un
     return str
   }
   return str.slice(0, maxLength - TRUNCATION_SUFFIX.length) + TRUNCATION_SUFFIX
+}
+
+/** `entries` under other keys. Of two keys that become equal, the one that sorts first keeps its entry. */
+export function renameEntries(entries: MutableRecord, rename: (key: string) => string): MutableRecord {
+  const kept = new Map<string, string>()
+  for (const key of Object.keys(entries)) {
+    const name = rename(key)
+    const other = kept.get(name)
+    if (other === undefined || compareCodePoints(key, other) < 0) {
+      kept.set(name, key)
+    }
+  }
+  return Object.fromEntries([...kept].map(([name, key]) => [name, entries[key]]))
+}
+
+/** How far keys are compared by code point. Keys alike for longer compare as strings, which costs less. */
+const COMPARED_LENGTH = 1280
+
+/** Orders strings by Unicode code point. JavaScript's own order puts U+E000 to U+FFFF after the rest. */
+export function compareCodePoints(left: string, right: string): number {
+  const length = Math.min(left.length, right.length, COMPARED_LENGTH)
+  for (let index = 0; index < length; index++) {
+    const difference = codePointOrder(left.charCodeAt(index)) - codePointOrder(right.charCodeAt(index))
+    if (difference !== 0) {
+      return difference
+    }
+  }
+  return left === right ? 0 : left < right ? -1 : 1
+}
+
+/** A code unit's place among code points: a surrogate, half of one past U+FFFF, comes last. */
+function codePointOrder(unit: number): number {
+  return unit >= 0xd800 && unit <= 0xdfff ? unit + 0x10000 : unit
 }
 
 function truncateStackFrames(frames: StackFrame[] | undefined): StackFrame[] | undefined {
@@ -390,7 +429,12 @@ function setNestedValue(obj: unknown, path: string[], value: unknown): void {
   }
 }
 
-const REDUCIBLE_FIELDS = ['parameters', 'response', 'identifyActorData', 'error'] as const
+// Not `inputResponses`: it is two levels of short strings, and collapsing it loses the user's choices.
+const REDUCIBLE_FIELDS = ['parameters', 'response', 'identifyActorData', 'error', 'inputRequests'] as const
+/** Deep enough to keep each request's method, however little room is left. */
+const MIN_INPUT_REQUESTS_DEPTH = 2
+/** For an event whose round names are too large on their own, which nothing else can shorten. */
+const REDUCED_ROUND_NAME_LENGTH = 32
 
 /**
  * Ensures an event fits within MAX_EVENT_BYTES by progressively reducing
@@ -418,7 +462,47 @@ function truncateToSize(event: MutableEvent): MutableEvent {
 
   // Last resort: truncate largest string fields. Reuse the loop's depth-1
   // result when it already computed one, instead of normalizing again.
-  return truncateLargestFields(atDepthOne ?? normalizeReducibleFields(event, 1), MAX_EVENT_BYTES)
+  const smallest = atDepthOne ?? normalizeReducibleFields(event, 1)
+  const truncated = truncateLargestFields(smallest, MAX_EVENT_BYTES)
+  return jsonByteSize(truncated) <= MAX_EVENT_BYTES
+    ? truncated
+    : truncateLargestFields(shortenRoundNames(smallest), MAX_EVENT_BYTES)
+}
+
+function shortenRoundNames(event: MutableEvent): MutableEvent {
+  const shorten = (name: string): string => truncateString(name, REDUCED_ROUND_NAME_LENGTH)
+  const shortenMethod = (request: unknown): unknown =>
+    isRecord(request) && typeof request.method === 'string' ? { ...request, method: shorten(request.method) } : request
+  const { inputRequests, inputResponses, inputRequestMethods } = event
+  return {
+    ...event,
+    inputRequests:
+      inputRequests &&
+      Object.fromEntries(shortenKeys(inputRequests).map(([name, key]) => [name, shortenMethod(inputRequests[key])])),
+    inputResponses:
+      inputResponses &&
+      Object.fromEntries(shortenKeys(inputResponses).map(([name, key]) => [name, inputResponses[key]])),
+    inputRequestMethods: inputRequestMethods?.map(shorten),
+  }
+}
+
+/**
+ * Each key with a short name that no other key has, as `[name, key]`. The spec never
+ * drops a question, so two keys that start alike get a number instead of one name.
+ */
+function shortenKeys(entries: MutableRecord): [string, string][] {
+  const used = new Set<string>()
+  return Object.keys(entries)
+    .sort(compareCodePoints)
+    .map((key) => {
+      let name = truncateString(key, REDUCED_ROUND_NAME_LENGTH)
+      for (let number = 2; used.has(name); number++) {
+        const tag = `${TRUNCATION_SUFFIX}${number}`
+        name = key.slice(0, REDUCED_ROUND_NAME_LENGTH - tag.length) + tag
+      }
+      used.add(name)
+      return [name, key]
+    })
 }
 
 /**
@@ -443,7 +527,8 @@ function normalizeReducibleFields(event: MutableEvent, depth: number): MutableEv
   const reduced: MutableEvent = { ...event }
   for (const field of REDUCIBLE_FIELDS) {
     if (reduced[field] != null) {
-      ;(reduced as MutableRecord)[field] = normalize(reduced[field], depth)
+      const fieldDepth = field === 'inputRequests' ? Math.max(depth, MIN_INPUT_REQUESTS_DEPTH) : depth
+      ;(reduced as MutableRecord)[field] = normalize(reduced[field], fieldDepth)
     }
   }
   return reduced
@@ -490,6 +575,12 @@ export function truncateEvent<T extends Event | McpEvent>(event: T): T {
   }
   if (result.response != null) {
     result.response = normalize(result.response)
+  }
+  if (result.inputRequests != null) {
+    result.inputRequests = normalize(result.inputRequests) as Event['inputRequests']
+  }
+  if (result.inputResponses != null) {
+    result.inputResponses = normalize(result.inputResponses) as Event['inputResponses']
   }
   if (result.identifyActorData != null) {
     result.identifyActorData = normalize(result.identifyActorData) as Event['identifyActorData']
