@@ -14,6 +14,8 @@ const CLOSING = ")`',;.:!?"
 const HEX_ID = /^[0-9a-f-]+$/i
 /** A date and time, such as a JS `Date` as text: its digits can look random. */
 const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/
+/** A key in JSON text, such as `"file":`. */
+const JSON_KEY = /"\s*:/
 const PATH_WORD = /^[a-z][a-z.]*$/
 
 /**
@@ -21,21 +23,27 @@ const PATH_WORD = /^[a-z][a-z.]*$/
  * Only for values: it reads a name such as `Get_Organization_Memberships` as a key.
  */
 export function redactRandomSecrets(text: string): string {
+  // In JSON text every value is quoted, so a quoted word is judged only in prose.
+  const isProse = !JSON_KEY.test(text)
   // Split, not matched: a pattern over a word of megabytes overflows the stack.
   return text
     .split(/(\s)/)
-    .map((word) => (word.length >= MIN_LENGTH ? redactWord(word) : word))
+    .map((word) => (word.length >= MIN_LENGTH ? redactWord(word, isProse) : word))
     .join('')
 }
 
 /** Judges the word without the punctuation a sentence puts around it, and keeps that punctuation. */
-function redactWord(word: string): string {
+function redactWord(word: string, isProse: boolean): string {
   let start = 0
   let end = word.length
   while (start < end && OPENING.includes(word[start])) {
     start++
   }
   while (end > start && CLOSING.includes(word[end - 1])) {
+    end--
+  }
+  if (isProse && end - start >= 2 && word[start] === '"' && word[end - 1] === '"') {
+    start++
     end--
   }
   const judged = word.slice(start, Math.min(end, start + MAX_JUDGED)).replace(MARKERS, '')

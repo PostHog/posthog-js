@@ -474,15 +474,35 @@ function shortenRoundNames(event: MutableEvent): MutableEvent {
   const shortenMethod = (request: unknown): unknown =>
     isRecord(request) && typeof request.method === 'string' ? { ...request, method: shorten(request.method) } : request
   const { inputRequests, inputResponses, inputRequestMethods } = event
-  const shortened =
-    inputRequests &&
-    Object.fromEntries(Object.entries(inputRequests).map(([key, request]) => [key, shortenMethod(request)]))
   return {
     ...event,
-    inputRequests: shortened && renameEntries(shortened, shorten),
-    inputResponses: inputResponses && renameEntries(inputResponses, shorten),
+    inputRequests:
+      inputRequests &&
+      Object.fromEntries(shortenKeys(inputRequests).map(([name, key]) => [name, shortenMethod(inputRequests[key])])),
+    inputResponses:
+      inputResponses &&
+      Object.fromEntries(shortenKeys(inputResponses).map(([name, key]) => [name, inputResponses[key]])),
     inputRequestMethods: inputRequestMethods?.map(shorten),
   }
+}
+
+/**
+ * Each key with a short name that no other key has, as `[name, key]`. The spec never
+ * drops a question, so two keys that start alike get a number instead of one name.
+ */
+function shortenKeys(entries: MutableRecord): [string, string][] {
+  const used = new Set<string>()
+  return Object.keys(entries)
+    .sort(compareCodePoints)
+    .map((key) => {
+      let name = truncateString(key, REDUCED_ROUND_NAME_LENGTH)
+      for (let number = 2; used.has(name); number++) {
+        const tag = `${TRUNCATION_SUFFIX}${number}`
+        name = key.slice(0, REDUCED_ROUND_NAME_LENGTH - tag.length) + tag
+      }
+      used.add(name)
+      return [name, key]
+    })
 }
 
 /**
