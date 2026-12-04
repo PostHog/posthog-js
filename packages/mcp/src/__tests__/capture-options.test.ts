@@ -136,6 +136,21 @@ describe('payload capture options', () => {
         types: ['TypeError'],
       },
       {
+        name: 'throws an object wrapping an Error whose message reads like a stack frame',
+        behaviour: 'throws',
+        thrown: { error: new RangeError(`lookup failed\n    at ${SECRET_ERROR} (/srv/${SECRET_ERROR}.js:1:1)`) },
+        types: ['RangeError'],
+      },
+      {
+        name: 'throws an AggregateError',
+        behaviour: 'throws',
+        thrown: new AggregateError(
+          [new RangeError(`member\n    at ${SECRET_ERROR} (/srv/${SECRET_ERROR}.js:1:1)`)],
+          SECRET_ERROR
+        ),
+        types: ['AggregateError', 'RangeError'],
+      },
+      {
         name: 'throws a value that cannot be read',
         behaviour: 'throws',
         thrown: {
@@ -162,6 +177,11 @@ describe('payload capture options', () => {
         expect(call).toMatchObject({ [P.IsError]: true, [P.ErrorMessage]: placeholder, [P.ErrorType]: types[0] })
         expect(exception.$exception_list).toMatchObject(types.map((type) => ({ type, value: placeholder })))
         expect(exception.$exception_list).toHaveLength(types.length)
+        for (const entry of exception.$exception_list.filter(({ type }: { type: string }) =>
+          ['TypeError', 'RangeError', 'AggregateError'].includes(type)
+        )) {
+          expect(entry.stacktrace.frames.length).toBeGreaterThan(0)
+        }
         expect(JSON.stringify(sent)).not.toContain(SECRET_ERROR)
         if (behaviour === 'isError') {
           // An `isError` result's content is the response, which is never read for the error.

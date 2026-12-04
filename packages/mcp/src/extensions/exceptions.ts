@@ -66,34 +66,37 @@ export function captureException(error: unknown, fallback?: unknown): CoreErrorT
  * its content is the response, so it is not read at all.
  */
 export function setEventError(event: McpEvent, withholdText: boolean, error: unknown, fallback?: unknown): void {
-  event.error = captureException(withholdText ? withoutText(error) : error, fallback)
+  event.error = captureException(withholdText && isUnreadResult(error) ? '' : error, fallback)
+  if (withholdText) {
+    dropFramesReadFromMessages(event.error)
+  }
   event.withholdErrorText = withholdText
 }
 
-const MAX_CAUSES = 10
+function isUnreadResult(error: unknown): boolean {
+  try {
+    return isCallToolResult(error)
+  } catch {
+    // `captureException` recovers from a value that throws when read.
+    return false
+  }
+}
 
 /**
- * `error` without its text. An engine writes an `Error`'s message at the top of its stack, where
- * the stack parser can read a message line as a frame, so the message is cut from the stack too.
- * A value that throws when read is returned as it is, for `captureException` to recover from.
+ * An engine writes an error's message at the top of its stack, where the stack parser reads a
+ * message line that looks like a frame as one. Such a frame holds nothing but message text, so it
+ * goes with the message.
  */
-function withoutText(error: unknown, causes = MAX_CAUSES): unknown {
-  try {
-    if (isCallToolResult(error)) {
-      return ''
+function dropFramesReadFromMessages(error: CoreErrorTracking.ErrorProperties): void {
+  for (const exception of error.$exception_list ?? []) {
+    const { value, stacktrace } = exception
+    if (typeof value !== 'string' || !stacktrace?.frames) {
+      continue
     }
-    if (!(error instanceof Error)) {
-      return error
-    }
-    const bare = new Error('')
-    bare.name = error.name || error.constructor.name
-    bare.stack = error.message ? error.stack?.replace(error.message, '') : error.stack
-    if (error.cause !== undefined && causes > 0) {
-      bare.cause = withoutText(error.cause, causes - 1)
-    }
-    return bare
-  } catch {
-    return error
+    stacktrace.frames = stacktrace.frames.filter((frame) => {
+      const texts = [frame.filename, frame.function].filter((text): text is string => typeof text === 'string')
+      return texts.length === 0 || !texts.every((text) => value.includes(text))
+    })
   }
 }
 
