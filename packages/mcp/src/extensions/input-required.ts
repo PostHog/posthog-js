@@ -39,12 +39,12 @@ export function isInputRequiredResult(result: unknown): boolean {
  * What an `input_required` round asks for, or `undefined` when `result` is not a
  * round. Empty when the round has only `requestState`, which is never read.
  */
-export function readInputRequests(result: unknown): JsonRecord | undefined {
+export function readInputRequests(result: unknown, captureContent = true): JsonRecord | undefined {
   if (!isInputRequiredResult(result)) {
     return undefined
   }
   try {
-    return normalizeInputRequests((result as JsonRecord).inputRequests)
+    return normalizeInputRequests((result as JsonRecord).inputRequests, captureContent)
   } catch {
     return {}
   }
@@ -58,25 +58,38 @@ export function readInputRequests(result: unknown): JsonRecord | undefined {
  * of text dropped from answers. Strings stay whole, because redaction has to see
  * past a string's cut.
  */
-export function normalizeInputRequests(requests: unknown): JsonRecord {
-  return mapEntries(requests, (request) => {
-    if (!isRecord(request)) {
-      return {}
-    }
-    const kept: JsonRecord = {}
-    if (typeof request.method === 'string') {
-      kept.method = request.method
-    }
-    if (request.method === ELICITATION_METHOD && isRecord(request.params)) {
-      const { _meta, task: _task, ...params } = request.params
-      kept.params = params
-    }
-    const limited = limitEntries(kept) as JsonRecord
-    if (isRecord(limited.params) && 'requestedSchema' in limited.params) {
-      limited.params.requestedSchema = withoutDefaults(limited.params.requestedSchema)
-    }
-    return limited
-  })
+export function normalizeInputRequests(requests: unknown, captureContent = true): JsonRecord {
+  return mapEntries(requests, captureContent ? requestContent : requestKind)
+}
+
+function requestContent(request: unknown): JsonRecord {
+  if (!isRecord(request)) {
+    return {}
+  }
+  const kept: JsonRecord = {}
+  if (typeof request.method === 'string') {
+    kept.method = request.method
+  }
+  if (request.method === ELICITATION_METHOD && isRecord(request.params)) {
+    const { _meta, task: _task, ...params } = request.params
+    kept.params = params
+  }
+  const limited = limitEntries(kept) as JsonRecord
+  if (isRecord(limited.params) && 'requestedSchema' in limited.params) {
+    limited.params.requestedSchema = withoutDefaults(limited.params.requestedSchema)
+  }
+  return limited
+}
+
+/** What kind of input a request asks for: its `method` and, for an elicitation, its `mode`. Nothing else is read. */
+function requestKind(request: unknown): JsonRecord {
+  if (!isRecord(request) || typeof request.method !== 'string') {
+    return {}
+  }
+  const mode = isRecord(request.params) ? request.params.mode : undefined
+  return request.method === ELICITATION_METHOD && typeof mode === 'string'
+    ? { method: request.method, params: { mode } }
+    : { method: request.method }
 }
 
 /**
