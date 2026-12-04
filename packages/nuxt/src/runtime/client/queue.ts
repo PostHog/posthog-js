@@ -1,4 +1,3 @@
-import { toRaw } from 'vue'
 import type { PostHog } from 'posthog-js'
 
 // Only methods whose result callers don't need: a queued call can't return what the SDK would have returned.
@@ -64,21 +63,21 @@ function isPlainObject(value: object): boolean {
   return prototype === Object.prototype || prototype === null
 }
 
-// Copies plain objects, arrays, and Dates so later changes to them don't alter the queued call. Values are read
-// through the original object so Vue reactive objects give the values the SDK would see (refs unwrapped). Anything
-// else, such as class instances and Errors, is passed through as is.
+// Copies plain objects, arrays, and Dates so later changes to them don't alter the queued call. Vue reactive objects
+// are read through their proxy, so the copy holds the values the SDK would see (refs unwrapped). Anything else, such
+// as class instances and Errors, is passed through as is.
 function snapshot<T>(value: T, seen = new Map<object, unknown>()): T {
   if (!value || typeof value !== 'object') return value
   if (value instanceof Date) return new Date(value) as T
-  const source = value as Record<PropertyKey, unknown>
-  const raw = toRaw(value) as object
+  // Read through the value itself, not Vue's toRaw: toRaw also follows a plain object's own `__v_raw` key.
+  const raw = value as Record<PropertyKey, unknown>
   if (seen.has(raw)) return seen.get(raw) as T
   if (Array.isArray(raw)) {
     const copy: unknown[] = []
     copy.length = raw.length
     seen.set(raw, copy)
     for (let index = 0; index < raw.length; index++) {
-      if (index in raw) copy[index] = snapshot(source[index], seen)
+      if (index in raw) copy[index] = snapshot(raw[index], seen)
     }
     return copy as T
   }
@@ -88,7 +87,7 @@ function snapshot<T>(value: T, seen = new Map<object, unknown>()): T {
   for (const key of Object.keys(raw)) {
     // defineProperty keeps an own `__proto__` key as data instead of changing the copy's prototype.
     Object.defineProperty(copy, key, {
-      value: snapshot(source[key], seen),
+      value: snapshot(raw[key], seen),
       enumerable: true,
       writable: true,
       configurable: true,
