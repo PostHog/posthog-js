@@ -64,6 +64,8 @@ function definitionsFingerprint(flagData: FlagDefinitionCacheInput): string {
       cohorts: flagData.cohorts,
       property_matching_version: flagData.property_matching_version ?? flagData.propertyMatchingVersion,
       minimal_flag_called_events: (flagData.minimal_flag_called_events ?? flagData.minimalFlagCalledEvents) === true,
+      // Dates without an offset read in it.
+      timezone: flagData.timezone,
     },
     (_key, value: unknown) =>
       value !== null && typeof value === 'object' && !Array.isArray(value)

@@ -1510,11 +1510,36 @@ describe('the definitions request', () => {
     expect(cache.stored!.flags_v2).toEqual([BOOLEAN])
   })
 
+  it.each([
+    ['without a timezone, as an older release writes them', {}],
+    ['in another timezone', { timezone: 'UTC' }],
+  ])('drops the ETag when the cache holds the same definitions %s', async (_name, fields) => {
+    // Dates without an offset read differently in another timezone, so a 304 must not keep them.
+    const cache = new MemoryCache()
+    const { client, requests } = conditionalClient(
+      definitionsBody([v1Definition('legacy-shelf'), BOOLEAN], { timezone: OSLO }),
+      { flagDefinitionCacheProvider: cache as any }
+    )
+
+    await client.reloadFeatureFlags()
+    const definitions = Object.fromEntries(Object.entries(cache.stored!).filter(([key]) => key !== 'timezone'))
+    cache.stored = { ...definitions, ...fields }
+    cache.fetching = false
+    await client.reloadFeatureFlags()
+    cache.fetching = true
+    await client.reloadFeatureFlags()
+
+    expect(requests.map((request) => request.ifNoneMatch)).toEqual([undefined, undefined])
+    // The cache gets the feed's timezone back.
+    expect(cache.stored!.timezone).toBe(OSLO)
+  })
+
   it('keeps the ETag when the cache holds the definitions it fetched', async () => {
     const cache = new MemoryCache()
-    const { client, requests } = conditionalClient(definitionsBody([v1Definition('legacy-shelf'), BOOLEAN]), {
-      flagDefinitionCacheProvider: cache as any,
-    })
+    const { client, requests } = conditionalClient(
+      definitionsBody([v1Definition('legacy-shelf'), BOOLEAN], { timezone: OSLO }),
+      { flagDefinitionCacheProvider: cache as any }
+    )
 
     await client.reloadFeatureFlags()
     cache.fetching = false
