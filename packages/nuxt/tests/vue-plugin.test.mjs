@@ -221,6 +221,8 @@ async function testLazyPluginKeepsConsentAndIdentityCallsBeyondTheCap() {
   posthog.reset = () => consent.push('reset')
   posthog.opt_out_capturing = () => consent.push('opt_out')
   posthog.stopSessionRecording = () => consent.push('stop_recording')
+  posthog.group = (type, key) => consent.push(`group ${type} ${key}`)
+  posthog.resetGroups = () => consent.push('reset_groups')
   const warn = console.warn
   console.warn = () => {}
   try {
@@ -233,12 +235,14 @@ async function testLazyPluginKeepsConsentAndIdentityCallsBeyondTheCap() {
     queued.reset()
     queued.opt_out_capturing()
     queued.stopSessionRecording()
+    queued.group('org', 'b')
+    queued.resetGroups()
     await ready()
   } finally {
     console.warn = warn
   }
 
-  assert.deepEqual(consent, ['identify alice', 'reset', 'opt_out', 'stop_recording'])
+  assert.deepEqual(consent, ['identify alice', 'reset', 'opt_out', 'stop_recording', 'group org b', 'reset_groups'])
 }
 
 async function testLazyPluginReplaysCallsQueuedDuringReplay() {
@@ -544,6 +548,11 @@ async function testFeatureFlagComposablesFallBackToBootstrapUntilFlagsLoad() {
   posthog.payloads = { exp: { color: 'red' } }
   posthog.loadFlags({ beta: false, exp: 'test' })
   assert.deepEqual([enabled.value, variant.value, payload.value], [false, 'test', { color: 'red' }])
+
+  // A flag missing from the response stays unavailable instead of returning to its bootstrapped value.
+  posthog.payloads = {}
+  posthog.loadFlags({ beta: false })
+  assert.deepEqual([variant.value, payload.value], [undefined, undefined])
 
   scope.stop()
 }

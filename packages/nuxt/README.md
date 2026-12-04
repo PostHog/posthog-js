@@ -25,7 +25,8 @@ In lazy mode:
   such as `capture`, `identify`, `register`, and `group`. Calls made before
   `posthog-js` loads are queued and replayed in order once it initializes.
   After 100 queued calls, further calls are dropped, except consent, identity
-  (`identify`, `alias`, `reset`), and session recording start/stop calls.
+  (`identify`, `alias`, `reset`, `group`, `resetGroups`), and session recording
+  start/stop calls.
   If `posthog-js` fails to load, queued calls, including consent calls, are
   discarded, so persist consent choices in your app.
   Queued `capture` calls keep the time they were made, and the returned client

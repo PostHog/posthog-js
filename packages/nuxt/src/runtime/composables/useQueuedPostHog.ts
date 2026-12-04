@@ -8,7 +8,7 @@ import { noopPostHog, type QueuedPostHog } from '../client/queue'
  * @remarks
  * With `clientLoading: 'lazy'`, calls made before posthog-js loads are queued and replayed in order
  * once it initializes, so they aren't lost. While it loads, calls beyond the first 100 are dropped,
- * except consent, identity, and session recording calls. Once the queue has been replayed, and with
+ * except consent, identity, group, and session recording calls. Once the queue has been replayed, and with
  * the default eager loading, calls go straight to the PostHog client.
  *
  * Only methods that don't return a value are available. Use `usePostHog()` for everything else.

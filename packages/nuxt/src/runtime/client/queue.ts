@@ -37,6 +37,8 @@ const UNCAPPED_METHODS: readonly QueuedMethod[] = [
   'identify',
   'alias',
   'reset',
+  'group',
+  'resetGroups',
   'startSessionRecording',
   'stopSessionRecording',
 ]
