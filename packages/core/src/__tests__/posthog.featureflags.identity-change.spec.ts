@@ -275,6 +275,41 @@ describe('PostHog Feature Flags: identity change while a request is in flight', 
     await expect(reload).resolves.toEqual({ 'b-flag': true })
   })
 
+  // The identity change can land at any microtask relative to processing of the old response,
+  // including before the queued reload has been registered.
+  it.each(Array.from({ length: 20 }, (_, offset) => offset))(
+    'never resolves the caller with undefined when identify() lands %i microtasks after the old response',
+    async (offset) => {
+      const reload = posthog.reloadFeatureFlagsAsync()
+      await waitForPromises()
+      expect(flagsRequests).toHaveLength(1)
+
+      flagsRequests[0].respond({ 'pre-reset-flag': { enabled: true } })
+      for (let i = 0; i < offset; i++) {
+        await Promise.resolve()
+      }
+      posthog.identify('user-b')
+      await waitForPromises()
+      flagsRequests[1]?.respond({ 'b-flag': { enabled: true } })
+      await waitForPromises()
+
+      await expect(reload).resolves.toBeDefined()
+    }
+  )
+
+  it('keeps the in-flight response when identify() repeats the current distinct id', async () => {
+    posthog.identify('user-a')
+    await waitForPromises()
+    expect(flagsRequests).toHaveLength(1)
+
+    posthog.identify('user-a')
+    flagsRequests[0].respond({ 'staff-tools': { enabled: true } })
+    await waitForPromises()
+
+    expect(flagsRequests).toHaveLength(1)
+    expect(posthog.getFeatureFlags()).toEqual({ 'staff-tools': true })
+  })
+
   it('still stores the response when the identity has not changed', async () => {
     posthog.identify('user-a')
     await waitForPromises()

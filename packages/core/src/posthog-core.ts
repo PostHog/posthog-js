@@ -1171,6 +1171,7 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
     const sendAnonDistinctId = options?.sendAnonDistinctId ?? true
     const fetchConfig = options?.fetchConfig ?? false
     const triggerOnRemoteConfig = options?.triggerOnRemoteConfig ?? false
+    let discardedForPreviousIdentity = false
     let queuedReloadForNewIdentity: Promise<PostHogFeatureFlagsResponse | undefined> | undefined
     this._flagsResponsePromise = this._initPromise
       .then(async () => {
@@ -1210,13 +1211,7 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
             this.syncRemoteConfigSessionRecording(result.response)
             this.maybeNotifyRemoteConfig(triggerOnRemoteConfig, result.response)
           }
-          // Awaiting the queued reload here would deadlock: it only starts in the finally below.
-          const pending = this._pendingFlagsRequest
-          if (pending) {
-            queuedReloadForNewIdentity = new Promise((resolve, reject) => {
-              pending.waiters.push({ resolve, reject })
-            })
-          }
+          discardedForPreviousIdentity = true
           return undefined
         }
         if (!result.success) {
@@ -1306,6 +1301,13 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
         // Check if there's a pending reload request and execute it
         const pendingRequest = this._pendingFlagsRequest
         if (pendingRequest) {
+          // Registered here rather than when discarding: the reset()/identify() reload only queues
+          // itself after awaiting _initPromise, so it may not be pending yet at that point.
+          if (discardedForPreviousIdentity) {
+            queuedReloadForNewIdentity = new Promise((resolve, reject) => {
+              pendingRequest.waiters.push({ resolve, reject })
+            })
+          }
           this._pendingFlagsRequest = undefined
           this._logger.info('Executing pending feature flags reload.')
           // Execute the pending request and resolve its promise with the result
