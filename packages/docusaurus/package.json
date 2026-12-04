@@ -18,7 +18,7 @@
     },
     "license": "MIT",
     "engines": {
-        "node": ">=10.15.1"
+        "node": ">=22.22.0"
     },
     "scripts": {
         "check-types": "tsc --noEmit",

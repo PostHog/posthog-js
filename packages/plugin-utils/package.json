@@ -6,6 +6,9 @@
     },
     "description": "Shared CLI and sourcemap utilities for PostHog build plugins",
     "license": "MIT",
+    "engines": {
+        "node": ">=22.22.0"
+    },
     "repository": {
         "type": "git",
         "url": "git+https://github.com/PostHog/posthog-js.git",

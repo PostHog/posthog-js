@@ -3,6 +3,9 @@
     "version": "0.1.4",
     "description": "PostHog analytics and feature flags for Electron applications",
     "license": "MIT",
+    "engines": {
+        "node": ">=22.22.0"
+    },
     "repository": {
         "type": "git",
         "url": "git+https://github.com/PostHog/posthog-js.git",

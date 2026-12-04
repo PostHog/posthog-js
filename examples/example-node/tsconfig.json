@@ -6,7 +6,8 @@
         "forceConsistentCasingInFileNames": true,
         "strict": true,
         "allowJs": true,
-        "resolveJsonModule": true
+        "resolveJsonModule": true,
+        "skipLibCheck": true
     },
     "include": ["server.ts", "example.ts"],
     "exclude": ["diagnostics"]

@@ -18,7 +18,7 @@
     "type": "module",
     "license": "MIT",
     "engines": {
-        "node": "^20.20.0 || >=22.22.0"
+        "node": ">=22.22.0"
     },
     "keywords": [
         "posthog",

@@ -74,7 +74,7 @@
     "agents"
   ],
   "engines": {
-    "node": "^20.20.0 || >=22.22.0"
+    "node": ">=22.22.0"
   },
   "dependencies": {
     "@posthog/core": "workspace:^",

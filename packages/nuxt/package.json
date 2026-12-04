@@ -12,7 +12,7 @@
   },
   "license": "MIT",
   "engines": {
-    "node": "^20.20.0 || >=22.22.0"
+    "node": ">=22.22.0"
   },
   "type": "module",
   "exports": {
@@ -46,7 +46,7 @@
     "posthog-js": "workspace:^"
   },
   "devDependencies": {
-    "@types/node": "^20.0.0",
+    "@types/node": "^22.19.1",
     "nuxt": "^4.5.1",
     "@nuxt/devtools": "^3.3.1",
     "@nuxt/module-builder": "^1.0.2",
