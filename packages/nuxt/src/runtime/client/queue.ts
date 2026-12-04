@@ -64,11 +64,12 @@ function isPlainObject(value: object): boolean {
   return prototype === Object.prototype || prototype === null
 }
 
-// Copies plain objects and arrays so later changes to them don't alter the queued call. Values are read through the
-// original object so Vue reactive objects give the values the SDK would see (refs unwrapped). Anything else, such as
-// Dates, class instances, and Errors, is passed through as is.
+// Copies plain objects, arrays, and Dates so later changes to them don't alter the queued call. Values are read
+// through the original object so Vue reactive objects give the values the SDK would see (refs unwrapped). Anything
+// else, such as class instances and Errors, is passed through as is.
 function snapshot<T>(value: T, seen = new Map<object, unknown>()): T {
   if (!value || typeof value !== 'object') return value
+  if (value instanceof Date) return new Date(value) as T
   const source = value as Record<PropertyKey, unknown>
   const raw = toRaw(value) as object
   if (seen.has(raw)) return seen.get(raw) as T
@@ -125,15 +126,16 @@ export function createPostHogQueue() {
     } else if (closed) {
       return
     } else if (calls.length < MAX_QUEUED_CALLS || UNCAPPED_METHODS.includes(method)) {
-      let queuedArgs = args
+      // Take the slot before reading the arguments: their getters can run code that queues more calls.
+      const entry: [QueuedMethod, unknown[]] = [method, args]
+      calls.push(entry)
       try {
-        queuedArgs = stampCapture(method, args)
-        queuedArgs = queuedArgs.map((arg) => snapshot(arg))
+        entry[1] = stampCapture(method, args)
+        entry[1] = entry[1].map((arg) => snapshot(arg))
       } catch (error) {
         // Keep the call with its original arguments so order, and identity changes in particular, are preserved.
         console.warn(`[PostHog] Could not copy the arguments of a queued ${method} call`, error)
       }
-      calls.push([method, queuedArgs])
     } else if (!warned) {
       warned = true
       console.warn(`[PostHog] More than ${MAX_QUEUED_CALLS} calls before posthog-js loaded; dropping the rest.`)

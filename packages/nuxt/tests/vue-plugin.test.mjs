@@ -283,6 +283,7 @@ async function testLazyPluginSnapshotsQueuedCaptureProperties() {
   sparse[2] = 'sku'
   const jsonBag = JSON.parse('{"__proto__": {"injected": true}, "plain": 1}')
   const when = new Date('2020-01-01T00:00:00Z')
+  const changedLater = new Date('2020-01-01T00:00:00Z')
   class Money {
     constructor(cents) {
       this.cents = cents
@@ -292,8 +293,9 @@ async function testLazyPluginSnapshotsQueuedCaptureProperties() {
     }
   }
   const price = new Money(150)
-  provide.posthogQueued().capture('edge_cases', { withRef, sparse, jsonBag, when, price })
+  provide.posthogQueued().capture('edge_cases', { withRef, sparse, jsonBag, when, price, changedLater })
   withRef.quantity = 2
+  changedLater.setUTCFullYear(2021)
   cart.quantity = 2
   cart.items[0].sku = 'b'
   reactiveCart.items[0].sku = 'b'
@@ -305,7 +307,7 @@ async function testLazyPluginSnapshotsQueuedCaptureProperties() {
     { quantity: 1, items: [{ sku: 'a' }] },
     { items: [{ sku: 'a' }] },
     { cart: { items: [{ sku: 'a' }] } },
-    { withRef: { quantity: 1 }, sparse, jsonBag, when, price },
+    { withRef: { quantity: 1 }, sparse, jsonBag, when, price, changedLater: new Date('2020-01-01T00:00:00Z') },
   ])
   const edgeCases = captured[3]
   assert.equal(edgeCases.sparse.length, 3)
@@ -380,6 +382,26 @@ async function testLazyPluginKeepsCallsWhoseArgumentsCannotBeCopied() {
 
   assert.deepEqual(calls, ['identify bob', 'next', 'bad options'])
   assert.equal(warnings.length, 3)
+}
+
+async function testLazyPluginKeepsOrderWhenReadingArgumentsQueuesACall() {
+  const posthog = fakePostHog()
+  const calls = []
+  posthog.identify = (id) => calls.push(`identify ${id}`)
+  posthog.capture = (event) => calls.push(event)
+  const { provide, ready } = loadLazyPlugin(posthog)
+  const queued = provide.posthogQueued()
+  const profile = {
+    get plan() {
+      queued.capture('from getter')
+      return 'pro'
+    },
+  }
+  queued.identify('alice', profile)
+
+  await ready()
+
+  assert.deepEqual(calls, ['identify alice', 'from getter'])
 }
 
 async function testLazyPluginKeepsFlushingAfterAFailingCall() {
@@ -585,6 +607,7 @@ await testLazyPluginReplaysCallsQueuedDuringReplay()
 await testLazyPluginSnapshotsQueuedCaptureProperties()
 await testLazyPluginStopsQueueingWhenInitThrows()
 await testLazyPluginKeepsCallsWhoseArgumentsCannotBeCopied()
+await testLazyPluginKeepsOrderWhenReadingArgumentsQueuesACall()
 await testLazyPluginKeepsFlushingAfterAFailingCall()
 await testLazyPluginStopsQueueingWhenPostHogFailsToLoad()
 testUseQueuedPostHogFallsBack()
