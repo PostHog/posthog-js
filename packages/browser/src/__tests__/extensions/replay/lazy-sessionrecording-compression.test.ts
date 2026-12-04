@@ -145,6 +145,10 @@ async function setupLazyLoadedSessionRecording({ gzipSupported, gzipCompress, co
     assignableWindow.__PosthogExtensions__.rrweb.record.addCustomEvent = vi.fn()
 
     const lazyLoadedSessionRecording = new LazyLoadedSessionRecording(posthog)
+    posthog.sessionRecording = {
+        discardHeldDataOnStop: () => lazyLoadedSessionRecording.discardHeldDataOnStop(),
+        onRRwebEmit: () => {},
+    } as any
     lazyLoadedSessionRecording.start()
     // these tests exercise compression, not hold semantics — drop the fresh-start interaction hold
     lazyLoadedSessionRecording['_holdFlushUntilInteraction'] = false

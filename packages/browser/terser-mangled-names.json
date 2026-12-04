@@ -424,6 +424,7 @@
         "_heldBufferOverflowed",
         "_heldDataContext",
         "_heldDataContextAtStart",
+        "_heldDataContextAtStop",
         "_heldEpochShipsOnUnload",
         "_histogramBounds",
         "_holdFlagCall",

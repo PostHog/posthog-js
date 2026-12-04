@@ -366,6 +366,9 @@ describe('Lazy SessionRecording', () => {
                 return this.consent.isOptedOut()
             },
             register_for_session() {},
+            get sessionRecording() {
+                return sessionRecording
+            },
             _internalEventEmitter: simpleEventEmitter,
             on: vi.fn().mockImplementation((event, cb) => {
                 const unsubscribe = simpleEventEmitter.on(event, cb)

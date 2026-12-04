@@ -161,6 +161,7 @@ const MASKING_CONFIG_KEYS = [
     'maskNetworkRequestFn',
     'recordHeaders',
     'recordBody',
+    'captureCanvas',
 ] as const
 
 type HeldDataContext = { masking: unknown[]; identifiedDistinctId: string | undefined }
@@ -1231,8 +1232,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._windowId = windowId
         this._sessionStartTimestamp = sessionStartTimestamp
 
-        // a re-entrant start() on a live recorder keeps the context its buffered events were recorded under
-        if (this._buffer.data.length === 0) {
+        // a re-entrant start() on a live recorder keeps the context rrweb was started with
+        if (!this.isStarted) {
             this._heldDataContextAtStart = this._heldDataContext()
         }
         this._adoptHeldBufferCarriedAcrossStop()
@@ -1628,11 +1629,13 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // Rotations and opt-out still discard it: the next epoch belongs to another session, or the
     // visitor withdrew consent.
     private _clearOrCarryHeldBuffer() {
-        // opt-out is checked here too because a core older than this recorder never reports it
+        // a core older than this recorder never reports a later opt-out or user switch, so its
+        // held data is discarded as it was before held data could be saved
         const mustDiscard =
             this._isRestartingForSessionIdChange ||
             this._discardHeldBufferOnStop ||
-            this._instance.has_opted_out_capturing()
+            this._instance.has_opted_out_capturing() ||
+            !isFunction(this._instance.sessionRecording?.discardHeldDataOnStop)
         const pending = this._pendingHeldStop
         this._pendingHeldStop = undefined
         if (mustDiscard) {
@@ -1643,7 +1646,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 overflowed: this._heldBufferOverflowed,
                 reason: this._flushHoldReason ?? pending?.reason,
                 shipsOnUnload: pending ? pending.shipsOnUnload : this._heldEpochShipsOnUnload,
-                context: this._heldDataContextAtStart ?? this._heldDataContext(),
+                context: this._heldDataContextAtStop(),
             }
         }
         this._clearBuffer()
@@ -1687,6 +1690,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             masking: [
                 this._remoteConfig?.masking,
                 this._remoteConfig?.networkPayloadCapture,
+                this._remoteConfig?.canvasRecording,
+                config.canvasCapture?.maskRegionsFn,
+                this._instance.config.disable_capture_url_hashes,
+                this._instance.config.mask_personal_data_properties,
+                this._instance.config.custom_personal_data_properties,
                 ...MASKING_CONFIG_KEYS.map((key) => config[key]),
             ].map((value) =>
                 isFunction(value)
@@ -1697,6 +1705,16 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 this._instance.get_property(USER_STATE) === USER_STATE_IDENTIFIED
                     ? this._instance.get_distinct_id()
                     : undefined,
+        }
+    }
+
+    // the user who signed in after the epoch started owns its data too
+    private _heldDataContextAtStop(): HeldDataContext {
+        const current = this._heldDataContext()
+        const atStart = this._heldDataContextAtStart ?? current
+        return {
+            masking: atStart.masking,
+            identifiedDistinctId: atStart.identifiedDistinctId ?? current.identifiedDistinctId,
         }
     }
 

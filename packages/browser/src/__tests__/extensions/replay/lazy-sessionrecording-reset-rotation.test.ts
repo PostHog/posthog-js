@@ -705,6 +705,84 @@ describe('real-core reset rotation', () => {
             expect(shippedSnapshotText()).not.toContain('anonymous-then-switched')
         })
 
+        it.each([
+            [
+                'a canvas region masking function is added',
+                {
+                    session_recording: {
+                        compress_events: false,
+                        canvasCapture: { maskRegionsFn: () => [] },
+                    },
+                },
+            ],
+            [
+                'canvas recording is turned on',
+                { session_recording: { compress_events: false, captureCanvas: { recordCanvas: true } } },
+            ],
+            ['URL hashes stop being captured', { disable_capture_url_hashes: true }],
+            ['personal data in URLs gets masked', { mask_personal_data_properties: true }],
+            ['custom personal data URL params get masked', { custom_personal_data_properties: ['account'] }],
+        ])('discards the held data when %s while stopped', async (_label, change) => {
+            const posthog = await setup()
+            _emit(marker('recorded-before-privacy-change'))
+
+            posthog.stopSessionRecording()
+            posthog.set_config(change as any)
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('recorded-before-privacy-change')
+        })
+
+        it('discards the held data when the core cannot report an opt-out to the recorder', async () => {
+            const posthog = await setup()
+            _emit(marker('before-opt-out-on-old-core'))
+
+            // cores released before this recorder have no way to tell it about an opt-out
+            const wrapper = posthog.sessionRecording as any
+            wrapper.discardHeldDataOnStop = undefined
+            posthog.stopSessionRecording()
+            wrapper.discardHeldDataOnStop = () => {}
+            posthog.opt_out_capturing()
+            delete wrapper.discardHeldDataOnStop
+            posthog.opt_in_capturing({ captureEventName: false })
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('before-opt-out-on-old-core')
+        })
+
+        it('binds held data to the user who signed in after recording started', async () => {
+            const posthog = await setup()
+            const lazy = (posthog.sessionRecording as any)['_lazyLoadedSessionRecording']
+            posthog.identify('user-a')
+            _emit(marker('user-a-signed-in-mid-epoch'))
+
+            posthog.stopSessionRecording()
+            // a distinct_id change that skips the core's discard, e.g. from an older core
+            vi.spyOn(lazy, 'discardHeldDataOnStop').mockImplementation(() => {})
+            posthog.identify('user-b')
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('user-a-signed-in-mid-epoch')
+        })
+
+        it('keeps the masking rrweb started with when a running recorder is started again', async () => {
+            const posthog = await setup()
+            const lazy = (posthog.sessionRecording as any)['_lazyLoadedSessionRecording']
+            lazy['_clearBuffer']()
+
+            posthog.set_config({ session_recording: { compress_events: false, maskAllInputs: true } })
+            lazy.start()
+            _emit(marker('recorded-with-old-rrweb-masking'))
+            posthog.stopSessionRecording()
+            posthog.startSessionRecording()
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('recorded-with-old-rrweb-masking')
+        })
+
         it('keeps the held data when an anonymous visitor signs in while recording is stopped', async () => {
             const posthog = await setup()
             _emit(marker('anonymous-page'))
