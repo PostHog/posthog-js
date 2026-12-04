@@ -1,6 +1,7 @@
 import { uuidv7 } from '@posthog/core'
 import type { CompatibleRequestHandlerExtra, MCPRequestLike, ServerClientInfoLike } from '../types'
 import { BoundedCache } from './internal'
+import { declaresJsonBody, readJsonBody } from './request-body'
 import { MCP_SESSION_HEADER, decodeSessionId } from './session-token'
 
 /** A fetch-style MCP handler: Effect's `HttpRouter.toWebHandler`, Hono's `app.fetch`, a Workers `fetch`. */
@@ -121,8 +122,9 @@ type Outcome = { result: unknown } | { error: unknown }
 
 /**
  * Wraps a fetch handler so each MCP request is replayed through a relay that
- * `instrument()` patches. Requests `instrument()` does not trace, and anything
- * that is not a single JSON-RPC request, reach the handler untouched.
+ * `instrument()` patches. Requests `instrument()` does not trace, anything that is
+ * not a single JSON-RPC request, and bodies that are not JSON or are over 1 MiB
+ * reach the handler untouched.
  */
 export function relayFetchHandler<A extends unknown[]>(
   handler: FetchHandler<A>,
@@ -343,23 +345,27 @@ export function relayFetchHandler<A extends unknown[]>(
 
 // --- requests ------------------------------------------------------------
 
-/** The request body when it is one JSON-RPC request for a traced method; never consumes `request`. */
+// Tool arguments can be large, but a JSON-RPC request is read whole by the handler
+// anyway. Bigger bodies go to the handler unread and untraced.
+const MAX_TRACED_BODY_BYTES = 1024 * 1024
+
+/**
+ * The request body when it is one JSON-RPC request for a traced method; never consumes `request`.
+ * Only a POST that declares a JSON body within the size cap is read, so uploads and
+ * other routes reach the handler without waiting for their body.
+ */
 async function readTracedRequest(request: Request): Promise<JsonRpcRequest | undefined> {
-  if (request.method !== 'POST' || !request.body) {
+  if (!declaresJsonBody(request, MAX_TRACED_BODY_BYTES)) {
     return undefined
   }
-  try {
-    const body = JSON.parse(await request.clone().text()) as unknown
-    if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      return undefined
-    }
-    const message = body as Partial<JsonRpcRequest>
-    const hasId = typeof message.id === 'string' || typeof message.id === 'number'
-    const traced = (TRACED_METHODS as readonly unknown[]).includes(message.method)
-    return hasId && traced ? (message as JsonRpcRequest) : undefined
-  } catch {
+  const body = await readJsonBody(request, MAX_TRACED_BODY_BYTES)
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return undefined
   }
+  const message = body as Partial<JsonRpcRequest>
+  const hasId = typeof message.id === 'string' || typeof message.id === 'number'
+  const traced = (TRACED_METHODS as readonly unknown[]).includes(message.method)
+  return hasId && traced ? (message as JsonRpcRequest) : undefined
 }
 
 /**

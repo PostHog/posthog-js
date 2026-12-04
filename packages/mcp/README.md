@@ -246,8 +246,10 @@ export default { fetch: instrumentFetchHandler(handler, posthog) }
 ```
 
 - The wrapper reads the JSON-RPC request, so keep your auth check outside it, as with
-  `withMcpSessionHeader`. Requests it does not trace (notifications, `GET`, `DELETE`) reach the
-  handler untouched, and so does every request it does not change. When it strips the analytics
+  `withMcpSessionHeader`. It reads only a `POST` with a JSON `content-type` and a body of at most
+  1 MiB; other requests, such as uploads, reach the handler without the wrapper reading their body.
+  Requests it does not trace (notifications, `GET`, `DELETE`, larger bodies) reach the handler
+  untouched, and so does every request it does not change. When it strips the analytics
   arguments from a `tools/call`, the new `Request` keeps the original's own properties, such as
   `auth`, and `cf`.
 - Your callbacks get the request headers at `extra.requestInfo.headers`, and `getRequestHeaders`

@@ -462,5 +462,59 @@ describe('instrumentFetchHandler', () => {
       await settle()
       expect(capture.getCaptures()).toEqual([])
     })
+
+    it('hands a streamed POST that is not JSON to the handler before its body ends', async () => {
+      let called = false
+      const fetch = instrumentFetchHandler(async () => {
+        called = true
+        return new Response('ok')
+      }, fakePostHog())
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('chunk-1'))
+        },
+      })
+      const request = new Request('http://localhost/upload', { method: 'POST', body, duplex: 'half' } as RequestInit)
+
+      void fetch(request)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+
+      expect(called).toBe(true)
+    })
+
+    it('leaves a JSON body over the size cap unread and untraced', async () => {
+      const big = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'add', arguments: { a: 1, b: 2, note: 'x'.repeat(1024 * 1024) } },
+      })
+      const seen: Array<{ request: Request; length: number }> = []
+      const fetch = instrumentFetchHandler(async (request: Request) => {
+        seen.push({ request, length: (await request.text()).length })
+        return Response.json({ jsonrpc: '2.0', id: 1, result: { content: [] } })
+      }, fakePostHog())
+      const bytes = new TextEncoder().encode(big)
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let offset = 0; offset < bytes.length; offset += 64 * 1024) {
+            controller.enqueue(bytes.slice(offset, offset + 64 * 1024))
+          }
+          controller.close()
+        },
+      })
+      const request = new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+        body,
+        duplex: 'half',
+      } as RequestInit)
+
+      await fetch(request)
+
+      expect(seen).toEqual([{ request, length: big.length }])
+      await settle()
+      expect(capture.getCaptures()).toEqual([])
+    })
   })
 })
