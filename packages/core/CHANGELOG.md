@@ -1,5 +1,12 @@
 # @posthog/core
 
+## 1.71.5
+
+### Patch Changes
+
+- [#6051](https://github.com/PostHog/posthog-js/pull/6051) [`6895e24`](https://github.com/PostHog/posthog-js/commit/6895e2418716bce16100da9f3ad3443fe4d13648) Thanks [@marandaneto](https://github.com/marandaneto)! - Discard in-flight feature flag responses evaluated before `reset()` or `identify()` changed the active user.
+  (2026-12-04)
+
 ## 1.71.4
 
 ### Patch Changes
