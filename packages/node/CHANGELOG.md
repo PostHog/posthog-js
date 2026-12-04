@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.6.0
+
+### Minor Changes
+
+- [#5694](https://github.com/PostHog/posthog-js/pull/5694) [`508feb4`](https://github.com/PostHog/posthog-js/commit/508feb4b5a4df2349294fdf3d212a7f0e07a5f91) Thanks [@Silthus](https://github.com/Silthus)! - Schedule an email up to 7 days ahead on PostHog Cloud with `scheduledAt` on `posthog.emails.send()`.
+  (2026-12-04)
+
 ## 6.5.2
 
 ### Patch Changes

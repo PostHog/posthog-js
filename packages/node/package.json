@@ -1,6 +1,6 @@
 {
   "name": "posthog-node",
-  "version": "6.5.2",
+  "version": "6.6.0",
   "bugs": {
     "url": "https://github.com/PostHog/posthog-js/issues"
   },
