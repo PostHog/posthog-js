@@ -1,5 +1,12 @@
 # @posthog/core
 
+## 1.71.1
+
+### Patch Changes
+
+- [#6053](https://github.com/PostHog/posthog-js/pull/6053) [`acdf36a`](https://github.com/PostHog/posthog-js/commit/acdf36ab3e384d188c56905fd05260377a1d88dc) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Treat empty or unrecognized consent cookie values as pending in `isOptedOut`, deferring to `opt_out_capturing_by_default` to match the browser SDK's `ConsentManager`.
+  (2026-12-04)
+
 ## 1.71.0
 
 ### Minor Changes
