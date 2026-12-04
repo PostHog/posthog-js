@@ -51,7 +51,7 @@ export function addJsonLdContractTests(contractValue: unknown, sanitizeJsonLd: S
     const contract = contractValue as JsonLdContract
 
     it('uses the supported sanitization contract version', () => {
-        expect(contract.schemaVersion).toBe(1)
+        expect(contract.schemaVersion).toBe(2)
     })
 
     it.each(contract.cases)(

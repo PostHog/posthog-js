@@ -1,5 +1,5 @@
 import { sanitizeJsonLd, startJsonLdCapture } from '../../../extensions/replay/external/json-ld'
-import jsonLdContract from '../../../../test-fixtures/json-ld-sanitization-v1.json'
+import jsonLdContract from '../../../../test-fixtures/json-ld-sanitization-v2.json'
 import { addJsonLdContractTests } from '../../helpers/json-ld-contract'
 
 function jsonLdScript(value: unknown): HTMLScriptElement {
@@ -292,7 +292,7 @@ describe('JSON-LD replay capture', () => {
         const script = jsonLdScript({
             '@context': 'https://schema.org',
             '@graph': [
-                { '@type': 'ProfilePage', name: 'Jane Doe', headline: 'Jane Doe', dateModified: '2026-01-01' },
+                { '@type': 'Article', name: 'Jane Doe', headline: 'Jane Doe', dateModified: '2026-01-01' },
                 {
                     '@type': 'BreadcrumbList',
                     itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Jane Doe' }],
@@ -309,7 +309,7 @@ describe('JSON-LD replay capture', () => {
             expect(emit).toHaveBeenCalledWith({
                 '@context': 'https://schema.org',
                 '@graph': [
-                    { '@type': 'ProfilePage', dateModified: '2026-01-01' },
+                    { '@type': 'Article', dateModified: '2026-01-01' },
                     { '@type': 'BreadcrumbList', itemListElement: [{ '@type': 'ListItem', position: 1 }] },
                     { '@type': 'WebApplication', applicationCategory: 'BusinessApplication' },
                 ],

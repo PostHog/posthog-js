@@ -1,5 +1,5 @@
 {
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "limits": {
         "maxTypeLength": 100,
         "typePattern": "^[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*$",
@@ -1164,8 +1164,143 @@
                     },
                     {
                         "@type": "Question",
-                        "name": "Standalone question?",
                         "datePublished": "2026-01-01"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "user-authored CreativeWork subtypes drop name and headline even when free text is allowed",
+            "capturedDomIds": [],
+            "input": {
+                "@context": "https://schema.org",
+                "@graph": [
+                    {
+                        "@type": "Message",
+                        "name": "Direct message",
+                        "headline": "Re: overdue invoice",
+                        "dateCreated": "2026-01-01"
+                    },
+                    {
+                        "@type": "Comment",
+                        "name": "Comment title",
+                        "headline": "Private reply",
+                        "datePublished": "2026-01-02"
+                    },
+                    { "@type": "SocialMediaPosting", "name": "Post", "headline": "Personal update" },
+                    { "@type": "Review", "name": "Review title", "headline": "Customer note" },
+                    {
+                        "@type": "ProfilePage",
+                        "name": "Jane Doe",
+                        "headline": "Jane Doe",
+                        "dateModified": "2026-01-03"
+                    },
+                    { "@type": "QAPage", "name": "Support thread", "headline": "Account issue" }
+                ]
+            },
+            "expected": {
+                "@context": "https://schema.org",
+                "@graph": [
+                    { "@type": "Message", "dateCreated": "2026-01-01" },
+                    { "@type": "Comment", "datePublished": "2026-01-02" },
+                    { "@type": "SocialMediaPosting" },
+                    { "@type": "Review" },
+                    { "@type": "ProfilePage", "dateModified": "2026-01-03" },
+                    { "@type": "QAPage" }
+                ]
+            }
+        },
+        {
+            "name": "MonetaryAmount string values, unitText, and openingHours are gated on free text while numeric values stay",
+            "capturedDomIds": [],
+            "allowFreeText": false,
+            "input": {
+                "@context": "https://schema.org",
+                "@graph": [
+                    {
+                        "@type": "JobPosting",
+                        "baseSalary": [
+                            { "@type": "MonetaryAmount", "currency": "USD", "value": 95000 },
+                            { "@type": "MonetaryAmount", "currency": "USD", "value": "call Jane 555-0100" },
+                            {
+                                "@type": "MonetaryAmount",
+                                "currency": "USD",
+                                "value": { "@type": "QuantitativeValue", "value": 120000, "unitText": "call Jane" }
+                            },
+                            {
+                                "@type": "MonetaryAmount",
+                                "currency": "USD",
+                                "value": {
+                                    "@type": "QuantitativeValue",
+                                    "value": "call Jane 555-0100",
+                                    "minValue": 100000
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "@type": "LocalBusiness",
+                        "name": "Acme Cafe",
+                        "openingHours": "call Jane 555-0100"
+                    }
+                ]
+            },
+            "expected": {
+                "@context": "https://schema.org",
+                "@graph": [
+                    {
+                        "@type": "JobPosting",
+                        "baseSalary": [
+                            { "@type": "MonetaryAmount", "currency": "USD", "value": 95000 },
+                            { "@type": "MonetaryAmount", "currency": "USD" },
+                            {
+                                "@type": "MonetaryAmount",
+                                "currency": "USD",
+                                "value": { "@type": "QuantitativeValue", "value": 120000 }
+                            },
+                            {
+                                "@type": "MonetaryAmount",
+                                "currency": "USD",
+                                "value": { "@type": "QuantitativeValue", "minValue": 100000 }
+                            }
+                        ]
+                    },
+                    {
+                        "@type": "LocalBusiness",
+                        "name": "Acme Cafe"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "unknown alphanumeric enum values are dropped while known Schema.org enum values pass",
+            "capturedDomIds": [],
+            "input": {
+                "@context": "https://schema.org",
+                "@graph": [
+                    {
+                        "@type": "Offer",
+                        "availability": ["https://schema.org/InStock", "Jane", "https://schema.org/CustomPrivateWord"],
+                        "itemCondition": "Jane"
+                    },
+                    {
+                        "@type": "Organization",
+                        "name": "Charity",
+                        "nonprofitStatus": "https://schema.org/Nonprofit501c3"
+                    }
+                ]
+            },
+            "expected": {
+                "@context": "https://schema.org",
+                "@graph": [
+                    {
+                        "@type": "Offer",
+                        "availability": ["InStock"]
+                    },
+                    {
+                        "@type": "Organization",
+                        "name": "Charity",
+                        "nonprofitStatus": "Nonprofit501c3"
                     }
                 ]
             }

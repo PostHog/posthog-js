@@ -1,7 +1,7 @@
-import { hasOwnProperty, isArray, isNull, isObject, isUndefined, isUrl } from '@posthog/core'
+import { hasOwnProperty, isArray, isBoolean, isNull, isNumber, isObject, isUndefined, isUrl } from '@posthog/core'
 
 type JsonLdScalar = string | number | boolean | null
-type JsonLdPropertyRule = true | 0 | 1 | readonly string[] | readonly [readonly string[]]
+type JsonLdPropertyRule = true | 0 | 1 | 2 | readonly string[] | readonly [readonly string[]]
 type JsonLdEntityRules = Record<string, JsonLdPropertyRule>
 type JsonLdRuleGroup = readonly [readonly string[], JsonLdEntityRules]
 type IsCapturedDomId = (id: string) => boolean
@@ -11,11 +11,18 @@ const MAX_JSON_LD_LENGTH = 100_000
 const MAX_JSON_LD_OUTPUT_LENGTH = 20_000
 const MAX_JSON_LD_TYPE_LENGTH = 100
 const SCHEMA_TERM_PATTERN = /^[A-Za-z0-9]*[A-Za-z][A-Za-z0-9]*$/
+const KNOWN_SCHEMA_ENUMS = new Set(
+    'ActiveActionStatus CompletedActionStatus FailedActionStatus PotentialActionStatus BackOrder Discontinued InStock InStoreOnly LimitedAvailability MadeToOrder OnlineOnly OutOfStock PreOrder PreSale Reserved SoldOut MixedEventAttendanceMode OfflineEventAttendanceMode OnlineEventAttendanceMode EventCancelled EventMovedOnline EventPostponed EventRescheduled EventScheduled DamagedCondition NewCondition RefurbishedCondition UsedCondition ItemListOrderAscending ItemListOrderDescending ItemListUnordered Monday Tuesday Wednesday Thursday Friday Saturday Sunday PublicHolidays UKTrust UnincorporatedAssociation LimitedByGuaranteeCharity CharitableIncorporatedOrganization'.split(
+        ' '
+    )
+)
+const NONPROFIT_ENUM_PATTERN = /^Nonprofit(?:501(?:[adefknq]|c(?:[1-9]|1\d|2[0-8]))|527|ANBI|SBBI)$/
 const MAX_JSON_LD_TYPES = 20
 const MAX_JSON_LD_NODES = 2_048
 const SCHEMA_CONTEXT = 'https://schema.org'
 const ENUM_RULE = 0
 const FREE_TEXT_RULE = 1
+const SCALAR_OR_FREE_TEXT_RULE = 2
 const ANY_ENTITY_TYPES: readonly string[] = []
 const AGGREGATE_RATING_TYPES = ['AggregateRating']
 const OFFER_TYPES = ['AggregateOffer', 'Offer']
@@ -61,8 +68,6 @@ const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
         itemListElement: ['ListItem'],
     },
     CreativeWork: {
-        name: FREE_TEXT_RULE,
-        headline: FREE_TEXT_RULE,
         genre: true,
         dateCreated: true,
         dateModified: true,
@@ -112,7 +117,7 @@ const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
     },
     LocalBusiness: {
         priceRange: true,
-        openingHours: true,
+        openingHours: FREE_TEXT_RULE,
         openingHoursSpecification: ['OpeningHoursSpecification'],
     },
     MonetaryAmount: {
@@ -175,10 +180,10 @@ const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
         aggregateRating: AGGREGATE_RATING_TYPES,
     },
     QuantitativeValue: {
-        value: true,
+        value: SCALAR_OR_FREE_TEXT_RULE,
         minValue: true,
         maxValue: true,
-        unitText: true,
+        unitText: FREE_TEXT_RULE,
     },
     Question: {
         name: FREE_TEXT_RULE,
@@ -208,16 +213,22 @@ const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
     },
 }
 
+const PUBLIC_CREATIVE_WORK_TYPES = [
+    ...SOFTWARE_APPLICATION_TYPES,
+    ...'3DModel AboutPage Article AudioObject Blog BlogPosting Book Clip CollectionPage ContactPage Course CreativeWorkSeason CreativeWorkSeries DataCatalog DataDownload DataFeed Dataset DiscussionForumPosting Episode FAQPage Game HowTo HowToDirection HowToSection HowToStep HowToTip ImageObject LearningResource MediaObject Movie MusicPlaylist MusicRecording NewsArticle Photograph PodcastEpisode PodcastSeries Quiz Recipe ScholarlyArticle SearchResultsPage SiteNavigationElement TVEpisode TVSeries TechArticle VacationRental VideoObject WebPage WebPageElement WebSite'.split(
+        ' '
+    ),
+]
+const USER_CONTENT_CREATIVE_WORK_TYPES =
+    'Answer Comment Message ProfilePage QAPage Question Review SocialMediaPosting'.split(' ')
+const CREATIVE_WORK_FREE_TEXT_RULES: JsonLdEntityRules = {
+    name: FREE_TEXT_RULE,
+    headline: FREE_TEXT_RULE,
+}
+
 const INHERITED_RULE_GROUPS: readonly JsonLdRuleGroup[] = [
-    [
-        [
-            ...SOFTWARE_APPLICATION_TYPES,
-            ...'3DModel AboutPage Answer Article AudioObject Blog BlogPosting Book Clip CollectionPage Comment ContactPage Course CreativeWorkSeason CreativeWorkSeries DataCatalog DataDownload DataFeed Dataset DiscussionForumPosting Episode FAQPage Game HowTo HowToDirection HowToSection HowToStep HowToTip ImageObject LearningResource MediaObject Message Movie MusicPlaylist MusicRecording NewsArticle Photograph PodcastEpisode PodcastSeries ProfilePage QAPage Question Quiz Recipe Review ScholarlyArticle SearchResultsPage SiteNavigationElement SocialMediaPosting TVEpisode TVSeries TechArticle VacationRental VideoObject WebPage WebPageElement WebSite'.split(
-                ' '
-            ),
-        ],
-        ENTITY_RULES.CreativeWork,
-    ],
+    [[...PUBLIC_CREATIVE_WORK_TYPES, ...USER_CONTENT_CREATIVE_WORK_TYPES], ENTITY_RULES.CreativeWork],
+    [['CreativeWork', ...PUBLIC_CREATIVE_WORK_TYPES], CREATIVE_WORK_FREE_TEXT_RULES],
     [SOFTWARE_APPLICATION_TYPES, ENTITY_RULES.SoftwareApplication],
     [
         'BroadcastEvent BusinessEvent EducationEvent Festival MusicEvent SportsEvent TheaterEvent'.split(' '),
@@ -245,6 +256,15 @@ function maskScalarUrl(value: JsonLdScalar, maskUrl?: MaskJsonLdUrl): JsonLdScal
     return maskUrl && isUrl(value) ? maskUrl(value.trim()) || undefined : value
 }
 
+function sanitizeScalarOrFreeText(
+    value: unknown,
+    context: SanitizationContext
+): JsonLdScalar | JsonLdScalar[] | undefined {
+    return context.allowFreeText || isNumber(value) || isBoolean(value) || isNull(value)
+        ? sanitizeScalar(value, context.maskUrl)
+        : undefined
+}
+
 function sanitizeScalar(value: unknown, maskUrl?: MaskJsonLdUrl): JsonLdScalar | JsonLdScalar[] | undefined {
     if (isArray(value) && value.every(isScalar)) {
         return value.map((item) => maskScalarUrl(item, maskUrl)).filter((item) => !isUndefined(item))
@@ -260,12 +280,17 @@ function normalizeSchemaTerm(value: unknown): string | undefined {
     return term.length <= MAX_JSON_LD_TYPE_LENGTH && SCHEMA_TERM_PATTERN.test(term) ? term : undefined
 }
 
+function normalizeSchemaEnum(value: unknown): string | undefined {
+    const term = normalizeSchemaTerm(value)
+    return term && (KNOWN_SCHEMA_ENUMS.has(term) || NONPROFIT_ENUM_PATTERN.test(term)) ? term : undefined
+}
+
 function sanitizeEnum(value: unknown): string | string[] | undefined {
     if (isArray(value)) {
-        const items = value.map(normalizeSchemaTerm).filter((item): item is string => !isUndefined(item))
+        const items = value.map(normalizeSchemaEnum).filter((item): item is string => !isUndefined(item))
         return items.length ? items : undefined
     }
-    return normalizeSchemaTerm(value)
+    return normalizeSchemaEnum(value)
 }
 
 function sanitizeId(value: unknown, isCapturedDomId: IsCapturedDomId): string | undefined {
@@ -413,6 +438,8 @@ function sanitizeEntity(
                     sanitizedValue = sanitizeEnum(propertyValue)
                 } else if (rule === FREE_TEXT_RULE) {
                     sanitizedValue = context.allowFreeText ? sanitizeScalar(propertyValue, context.maskUrl) : undefined
+                } else if (rule === SCALAR_OR_FREE_TEXT_RULE) {
+                    sanitizedValue = sanitizeScalarOrFreeText(propertyValue, context)
                 } else if (isArray(rule[0])) {
                     sanitizedValue = context.allowFreeText
                         ? sanitizeEntityValue(propertyValue, isCapturedDomId, context, rule[0])
@@ -421,7 +448,7 @@ function sanitizeEntity(
                     const allowed = rule as readonly string[]
                     sanitizedValue =
                         allowed === QUANTITATIVE_VALUE_TYPES && isScalar(propertyValue)
-                            ? sanitizeScalar(propertyValue, context.maskUrl)
+                            ? sanitizeScalarOrFreeText(propertyValue, context)
                             : sanitizeEntityValue(propertyValue, isCapturedDomId, context, allowed)
                 }
                 if (!isUndefined(sanitizedValue)) {
