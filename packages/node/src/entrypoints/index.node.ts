@@ -2,6 +2,7 @@ export * from '../exports'
 
 import { createModulerModifier } from '../extensions/error-tracking/modifiers/module.node'
 import { addSourceContext } from '../extensions/error-tracking/modifiers/context-lines.node'
+import { createBunDebugIdModifier } from '../extensions/error-tracking/modifiers/bun-debug-ids.node'
 import { createRelativePathModifier } from '../extensions/error-tracking/modifiers/relative-path.node'
 
 import type { PostHogFetchBodyBytes } from '@posthog/core'
@@ -53,6 +54,8 @@ export class PostHog extends PostHogBackendClient {
       [
         createModulerModifier(),
         (frames) => addSourceContext(frames, undefined, this._logger),
+        // Reads bundle files by their absolute paths, so it runs before the relative path modifier.
+        ...(process.versions?.bun ? [createBunDebugIdModifier()] : []),
         createRelativePathModifier(),
       ]
     )
