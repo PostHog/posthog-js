@@ -95,7 +95,8 @@ function parseProperties(json: string | undefined): Record<string, unknown> | un
 
 /**
  * posthog-node lets event properties win over its own `$lib` and `$geoip_disable` values, so a
- * caller-supplied property could relabel the event or undo an explicit GeoIP opt-out.
+ * caller-supplied property could relabel the event or turn GeoIP back on. GeoIP stays off unless
+ * the call passes `disableGeoip: false`, as in posthog-node 5.
  */
 function eventProperties(json: string | undefined, disableGeoip?: boolean): Record<string, unknown> {
   const properties: Record<string, unknown> = {
@@ -103,7 +104,7 @@ function eventProperties(json: string | undefined, disableGeoip?: boolean): Reco
     $lib: 'posthog-convex',
     $lib_version: version,
   }
-  if (disableGeoip !== undefined) properties.$geoip_disable = disableGeoip
+  properties.$geoip_disable = disableGeoip ?? true
   return properties
 }
 

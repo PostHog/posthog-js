@@ -57,6 +57,28 @@ describe('component capture properties', () => {
     }
   )
 
+  test('capture disables GeoIP by default even when a property enables it', async () => {
+    const events = stubCapture()
+    const t = convexTest(schema, modules)
+    await t.action(api.lib.capture, {
+      distinctId: 'user-1',
+      event: 'signed_up',
+      properties: JSON.stringify({ $geoip_disable: false }),
+    })
+    expect(events[0].properties.$geoip_disable).toBe(true)
+  })
+
+  test('captureException disables GeoIP even when a property enables it', async () => {
+    const events = stubCapture()
+    const t = convexTest(schema, modules)
+    await t.action(api.lib.captureException, {
+      distinctId: 'user-1',
+      errorMessage: 'boom',
+      additionalProperties: JSON.stringify({ $geoip_disable: false }),
+    })
+    expect(events.find((event) => event.event === '$exception')?.properties.$geoip_disable).toBe(true)
+  })
+
   test('capture keeps the posthog-convex library label', async () => {
     const events = stubCapture()
     const t = convexTest(schema, modules)
