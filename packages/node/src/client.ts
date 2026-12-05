@@ -77,6 +77,7 @@ import {
   parsedFlagRecordOf,
   readFlagRecords,
 } from './flags-response'
+import { resolveAiTraceSampleRate, sampleAiTraceEvent } from './ai-trace-sampling'
 import {
   applyFlagEventCapture,
   buildConfigVersion2FlagEvents,
@@ -495,6 +496,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   // Created on first use, so a client that never calls captureAi has no AI lane.
   private readonly _captureLanes = new Map<CaptureEndpoint, CaptureLane>()
   private readonly _captureSettings: CaptureSettings
+  private readonly _aiTraceSampleRate: number | undefined
   private _emails?: EmailSender
   private _isShutdown = false
   /** Whether this client captures full AI content: see `enableFullAiCapture` in `PostHogOptions`. */
@@ -616,6 +618,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     // console.error, not this._logger: the logger only prints in debug mode, and a bad option changes delivery.
     this._captureSettings = resolveCaptureSettings(normalizedOptions, (message) =>
       console.error(`[PostHog] ${message}`)
+    )
+    this._aiTraceSampleRate = resolveAiTraceSampleRate(normalizedOptions.aiTraceSampleRate, (message) =>
+      console.warn(`[PostHog] ${message}`)
     )
     this.enableFullAiCapture = normalizedOptions.enableFullAiCapture === true
     this.privacyMode = normalizedOptions.privacyMode === true
@@ -4644,6 +4649,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     }
 
     fillProperties(eventProperties, [contextProperties, globalProperties], prepareOptions.callOnlyProperties)
+    if (!sampleAiTraceEvent(event, eventProperties, this._aiTraceSampleRate)) {
+      this._logger.info(`Event '${event}' was dropped by aiTraceSampleRate`)
+      return Promise.reject(null)
+    }
     fillProperties(eventProperties, [
       await this._sdkEventProperties(event, eventProperties, eventDistinctId, {
         groups,
