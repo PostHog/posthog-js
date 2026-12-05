@@ -26,7 +26,9 @@
         "analytics",
         "feature-flags"
     ],
-    "sideEffects": false,
+    "sideEffects": [
+        "./dist/index.js"
+    ],
     "exports": {
         ".": {
             "types": "./dist/index.d.ts",
@@ -46,6 +48,15 @@
             "react-server": "./dist/pages.js",
             "node": "./dist/pages.js",
             "default": "./dist/pages.client.js"
+        },
+        "./instrumentation": {
+            "types": "./dist/instrumentation.d.ts",
+            "edge-light": "./dist/instrumentation.edge.js",
+            "edge": "./dist/instrumentation.edge.js",
+            "worker": "./dist/instrumentation.edge.js",
+            "react-server": "./dist/instrumentation.js",
+            "node": "./dist/instrumentation.js",
+            "default": "./dist/instrumentation.js"
         },
         "./otel": {
             "types": "./dist/otel.d.ts",
@@ -67,10 +78,11 @@
     "scripts": {
         "check-types": "tsc --noEmit --project tsconfig.build.json",
         "clean": "rimraf dist",
-        "build": "tsc -p tsconfig.build.json && pnpm check:esm-specifiers && pnpm check:pages-router-ssr",
+        "build": "tsc -p tsconfig.build.json && pnpm check:esm-specifiers && pnpm check:pages-router-ssr && pnpm check:instrumentation-node",
         "dev": "tsc -p tsconfig.build.json --watch",
         "check:esm-specifiers": "node ./scripts/check-relative-esm-specifiers.mjs",
         "check:pages-router-ssr": "node ./scripts/check-pages-router-ssr.mjs",
+        "check:instrumentation-node": "node ./scripts/check-instrumentation-node.mjs",
         "test:unit": "vitest run",
         "test": "pnpm test:unit",
         "lint": "oxlint --report-unused-disable-directives-severity error src",
