@@ -27,10 +27,27 @@ function isDeclarationFile(file) {
 
 function collectDeclarationTargets(value, targets) {
     if (typeof value === 'string') {
-        if (isDeclarationFile(value) && !value.includes('*')) targets.add(value)
+        if (isDeclarationFile(value)) targets.add(value)
     } else if (value && typeof value === 'object') {
         for (const item of Object.values(value)) collectDeclarationTargets(item, targets)
     }
+}
+
+function listFiles(directory, files = []) {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        const fullPath = path.join(directory, entry.name)
+        if (entry.isDirectory() && entry.name !== 'node_modules') listFiles(fullPath, files)
+        else if (entry.isFile()) files.push(fullPath)
+    }
+    return files
+}
+
+// Matches a `*` subpath pattern the way Node and TypeScript do: `*` may span directories.
+function expandTarget(directory, target, files) {
+    const file = path.resolve(directory, target)
+    if (!target.includes('*')) return fs.existsSync(file) ? [file] : []
+    const [prefix, suffix] = file.split('*')
+    return files.filter((candidate) => candidate.startsWith(prefix) && candidate.endsWith(suffix))
 }
 
 function resolveRelativeDeclaration(fromFile, specifier) {
@@ -45,7 +62,7 @@ function resolveRelativeDeclaration(fromFile, specifier) {
     return candidates.find((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile())
 }
 
-function bareImportsReachableFrom(entrypoints) {
+function bareImportsReachableFrom(entrypoints, resolveSelfReference) {
     const imports = new Map()
     const visited = new Set()
     const queue = [...entrypoints]
@@ -54,10 +71,17 @@ function bareImportsReachableFrom(entrypoints) {
         if (visited.has(file)) continue
         visited.add(file)
         const info = ts.preProcessFile(fs.readFileSync(file, 'utf8'), true, true)
+        for (const { fileName } of info.referencedFiles) {
+            const resolved = resolveRelativeDeclaration(file, fileName)
+            if (resolved) queue.push(resolved)
+        }
         for (const { fileName: specifier } of [...info.importedFiles, ...info.typeReferenceDirectives]) {
+            const selfReference = resolveSelfReference(specifier)
             if (specifier.startsWith('.')) {
                 const resolved = resolveRelativeDeclaration(file, specifier)
                 if (resolved) queue.push(resolved)
+            } else if (selfReference) {
+                queue.push(...selfReference)
             } else if (!imports.has(specifier)) {
                 imports.set(specifier, file)
             }
@@ -77,11 +101,11 @@ function findManifests(directory, manifests = []) {
 }
 
 function declarationEntrypoints(packageRoot, packageJson) {
+    const files = listFiles(packageRoot)
     const root = new Set()
     const all = new Set()
     const add = (set, directory, target) => {
-        const file = path.resolve(directory, target)
-        if (fs.existsSync(file)) set.add(file)
+        for (const file of expandTarget(directory, target, files)) set.add(file)
     }
     for (const manifestPath of findManifests(packageRoot)) {
         const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
@@ -103,7 +127,32 @@ function declarationEntrypoints(packageRoot, packageJson) {
     const rootTargets = new Set()
     collectDeclarationTargets(rootExport, rootTargets)
     for (const target of rootTargets) add(root, packageRoot, target)
-    return { root, all }
+
+    const subpaths = new Map()
+    if (packageJson.exports && typeof packageJson.exports === 'object' && !Array.isArray(packageJson.exports)) {
+        for (const [key, value] of Object.entries(packageJson.exports)) {
+            if (!key.startsWith('.')) continue
+            const targets = new Set()
+            collectDeclarationTargets(value, targets)
+            subpaths.set(key, [...targets])
+        }
+    }
+    // Resolves `<package name>/<subpath>` through the package's own exports map, as TypeScript does for self-references.
+    const resolveSelfReference = (specifier) => {
+        if (specifier !== packageJson.name && !specifier.startsWith(`${packageJson.name}/`)) return undefined
+        const subpath = `.${specifier.slice(packageJson.name.length)}`
+        const exact = subpaths.get(subpath)
+        if (exact) return exact.flatMap((target) => expandTarget(packageRoot, target, files))
+        for (const [key, targets] of subpaths) {
+            if (!key.includes('*')) continue
+            const [prefix, suffix] = key.split('*')
+            if (!subpath.startsWith(prefix) || !subpath.endsWith(suffix)) continue
+            const match = subpath.slice(prefix.length, subpath.length - suffix.length)
+            return targets.flatMap((target) => expandTarget(packageRoot, target.replace('*', match), files))
+        }
+        return []
+    }
+    return { root, all, resolveSelfReference }
 }
 
 /**
@@ -127,14 +176,14 @@ function checkPackageDeclarations(packageRoot) {
     const isDeclared = (name) => declared.has(name) || declared.has(typesPackageOf(name))
     const isBuiltin = (specifier) => specifier.startsWith('node:') || builtins.has(packageNameOf(specifier))
 
-    const { root, all } = declarationEntrypoints(packageRoot, packageJson)
+    const { root, all, resolveSelfReference } = declarationEntrypoints(packageRoot, packageJson)
     const violations = new Map()
     const report = (message, file) => {
         const key = `${packageJson.name}: ${message}`
         if (!violations.has(key)) violations.set(key, path.relative(packageRoot, file).split(path.sep).join('/'))
     }
 
-    for (const [specifier, file] of bareImportsReachableFrom(all)) {
+    for (const [specifier, file] of bareImportsReachableFrom(all, resolveSelfReference)) {
         const name = packageNameOf(specifier)
         if (name === packageJson.name || isDeclared(name)) continue
         if (isBuiltin(specifier)) {
@@ -146,7 +195,7 @@ function checkPackageDeclarations(packageRoot) {
     }
 
     // Optional peers are fine behind a subpath that only their users import, but not in the root entry.
-    for (const [specifier, file] of bareImportsReachableFrom(root)) {
+    for (const [specifier, file] of bareImportsReachableFrom(root, resolveSelfReference)) {
         const name = packageNameOf(specifier)
         if (name !== packageJson.name && isDeclared(name) && !isRequired(name)) {
             report(`root types import optional peer ${name}`, file)

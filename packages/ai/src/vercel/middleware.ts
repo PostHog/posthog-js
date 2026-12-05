@@ -38,8 +38,8 @@ interface VercelLanguageModel {
   readonly specificationVersion: 'v2' | 'v3'
   readonly provider: string
   readonly modelId: string
-  doGenerate(options: never): PromiseLike<unknown>
-  doStream(options: never): PromiseLike<unknown>
+  doGenerate(options: never): PromiseLike<{ usage: object }>
+  doStream(options: never): PromiseLike<{ stream: ReadableStream<unknown> }>
 }
 type LanguageModelCallOptions = LanguageModelV2CallOptions | LanguageModelV3CallOptions
 type LanguageModelPrompt = LanguageModelV2Prompt | LanguageModelV3Prompt

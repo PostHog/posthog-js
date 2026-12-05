@@ -92,3 +92,37 @@ test('follows nested package.json types entrypoints and type references', () => 
     )
     assert.deepEqual(violations, ['sdk: types import undeclared package vite'])
 })
+
+test('expands wildcard declaration exports against the packed files', () => {
+    const violations = check(
+        { exports: { './utils/*': { types: './dist/utils/*.d.ts' } } },
+        { 'dist/utils/url.d.ts': "import type { A } from 'vite'\nexport type T = A\n" }
+    )
+    assert.deepEqual(violations, ['sdk: types import undeclared package vite'])
+})
+
+test('follows triple-slash path references', () => {
+    const violations = check(
+        { types: 'dist/index.d.ts' },
+        {
+            'dist/index.d.ts': '/// <reference path="./extra.d.ts" />\nexport {}\n',
+            'dist/extra.d.ts': "import type { A } from 'vite'\nexport type T = A\n",
+        }
+    )
+    assert.deepEqual(violations, ['sdk: types import undeclared package vite'])
+})
+
+test('follows package self-references when checking the root types for optional peers', () => {
+    const violations = check(
+        {
+            exports: { '.': { types: './dist/index.d.ts' }, './otel': { types: './dist/otel.d.ts' } },
+            peerDependencies: { '@opentelemetry/api': '^1' },
+            peerDependenciesMeta: { '@opentelemetry/api': { optional: true } },
+        },
+        {
+            'dist/index.d.ts': "export * from 'sdk/otel'\n",
+            'dist/otel.d.ts': "import type { Span } from '@opentelemetry/api'\nexport type S = Span\n",
+        }
+    )
+    assert.deepEqual(violations, ['sdk: root types import optional peer @opentelemetry/api'])
+})

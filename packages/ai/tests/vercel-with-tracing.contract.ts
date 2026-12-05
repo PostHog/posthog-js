@@ -13,5 +13,18 @@ const tracedV3: LanguageModelV3 = withTracing(v3, client, {})
 // @ts-expect-error A value that isn't a language model is rejected.
 withTracing({ modelId: 'gpt-4o' }, client, {})
 
+// A versioned adapter must return the result shape tracing reads.
+declare const noUsage: Omit<LanguageModelV3, 'doGenerate'> & {
+  doGenerate(options: never): PromiseLike<{ content: [] }>
+}
+// @ts-expect-error doGenerate must resolve with usage.
+withTracing(noUsage, client, {})
+
+declare const noStream: Omit<LanguageModelV3, 'doStream'> & {
+  doStream(options: never): PromiseLike<{ request: object }>
+}
+// @ts-expect-error doStream must resolve with a stream.
+withTracing(noStream, client, {})
+
 void tracedV2
 void tracedV3
