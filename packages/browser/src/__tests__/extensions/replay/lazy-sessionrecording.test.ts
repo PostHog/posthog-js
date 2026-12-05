@@ -4288,7 +4288,13 @@ describe('Lazy SessionRecording', () => {
                     '@context': 'https://schema.org',
                     '@type': 'Product',
                     category: 'https://example.com/category?gclid=secret&token=private#fragment',
-                    offers: [{ '@type': 'Offer', availability: '/unavailable' }],
+                    offers: [
+                        {
+                            '@type': 'Offer',
+                            availability: 'https://schema.org/InStock',
+                            priceValidUntil: '/unavailable',
+                        },
+                    ],
                 })
                 document.body.appendChild(script)
                 posthog.config.session_recording.captureJsonLd = true
@@ -4314,13 +4320,58 @@ describe('Lazy SessionRecording', () => {
                     await Promise.resolve()
 
                     expect(maskUrl).toHaveBeenCalledWith('https://example.com/category?gclid=<masked>&token=private')
+                    expect(maskUrl).toHaveBeenCalledWith('/unavailable')
                     expect(_addCustomEvent).toHaveBeenCalledWith('$json_ld', {
                         '@context': 'https://schema.org',
                         '@type': 'Product',
                         category: 'https://example.com/category?gclid=<masked>&token=redacted',
-                        offers: [{ '@type': 'Offer' }],
+                        offers: [{ '@type': 'Offer', availability: 'InStock' }],
                     })
                 } finally {
+                    script.remove()
+                }
+            }
+        )
+
+        it.each(['unmasked', 'maskTextFn', 'maskTextSelector', 'ph-mask', 'ph-no-capture'] as const)(
+            'gates free-text JSON-LD fields at recorder start when %s',
+            async (mode) => {
+                const heading = document.createElement('h1')
+                if (mode === 'ph-mask' || mode === 'ph-no-capture') {
+                    heading.className = mode
+                }
+                heading.textContent = 'Account'
+                document.body.appendChild(heading)
+                const script = document.createElement('script')
+                script.type = 'application/ld+json'
+                script.textContent = JSON.stringify({
+                    '@context': 'https://schema.org',
+                    '@type': 'BreadcrumbList',
+                    itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Account' }],
+                })
+                document.head.appendChild(script)
+                posthog.config.session_recording.captureJsonLd = true
+                if (mode === 'maskTextFn') {
+                    posthog.config.session_recording.maskTextFn = () => '***'
+                } else if (mode === 'maskTextSelector') {
+                    posthog.config.session_recording.maskTextSelector = '.pii'
+                }
+                try {
+                    sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+                    _emit(createMetaSnapshot())
+                    await Promise.resolve()
+
+                    expect(_addCustomEvent).toHaveBeenCalledWith('$json_ld', {
+                        '@context': 'https://schema.org',
+                        '@type': 'BreadcrumbList',
+                        itemListElement: [
+                            mode === 'unmasked'
+                                ? { '@type': 'ListItem', position: 1, name: 'Account' }
+                                : { '@type': 'ListItem', position: 1 },
+                        ],
+                    })
+                } finally {
+                    heading.remove()
                     script.remove()
                 }
             }
