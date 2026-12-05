@@ -33,14 +33,8 @@ interface SourcemapsConfig {
    * `HOG_PERSONAL_API_KEY`, or a `hog auth login` on the machine.
    */
   personalApiKey?: string
-  /** @deprecated Use projectId instead */
-  envId?: string
   projectId?: string
-  /** @deprecated Use releaseVersion instead */
-  version?: string
   releaseVersion?: string
-  /** @deprecated Use releaseName instead */
-  project?: string
   releaseName?: string
   build?: string | number
   logLevel?: LogLevel
@@ -123,6 +117,7 @@ export default defineNuxtModule<ModuleOptions>({
     }
 
     const sourcemapsConfig = options.sourcemaps
+    assertNoRemovedSourcemapOptions(sourcemapsConfig)
     const deleteAfterUpload = sourcemapsConfig.deleteAfterUpload ?? true
     let publicDir: string | undefined
     let serverDir: string | undefined
@@ -158,7 +153,7 @@ export default defineNuxtModule<ModuleOptions>({
       const cliBinaryPath = resolveCliBinaryPath(options.cliBinaryPath || undefined)
       const cliEnv = buildHogEnv({
         host: normalizedHost,
-        projectId: sourcemapsConfig.projectId ?? sourcemapsConfig.envId,
+        projectId: sourcemapsConfig.projectId,
         personalApiKey: normalizePersonalApiKey(sourcemapsConfig.personalApiKey),
         logLevel: sourcemapsConfig.logLevel,
       })
@@ -286,15 +281,27 @@ async function deleteSourcemaps(directory: string) {
   }
 }
 
+/** A JavaScript config can still pass options removed in 2.0.0, which would otherwise be ignored. */
+function assertNoRemovedSourcemapOptions(sourcemapsConfig: SourcemapsConfig) {
+  const replacements = { envId: 'projectId', version: 'releaseVersion', project: 'releaseName' }
+  for (const [removed, replacement] of Object.entries(replacements)) {
+    if (Object.hasOwn(sourcemapsConfig, removed)) {
+      throw new Error(
+        `[PostHog] sourcemaps.${removed} was removed in @posthog/nuxt 2.0.0. Rename it to sourcemaps.${replacement}.`
+      )
+    }
+  }
+}
+
 function getReleaseArgs(sourcemapsConfig: SourcemapsConfig) {
   const processOptions: string[] = []
 
-  const releaseName = sourcemapsConfig.releaseName ?? sourcemapsConfig.project
+  const releaseName = sourcemapsConfig.releaseName
   if (releaseName) {
     processOptions.push('--release-name', releaseName)
   }
 
-  const releaseVersion = sourcemapsConfig.releaseVersion ?? sourcemapsConfig.version
+  const releaseVersion = sourcemapsConfig.releaseVersion
   if (releaseVersion) {
     processOptions.push('--release-version', releaseVersion)
   }

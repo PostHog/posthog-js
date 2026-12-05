@@ -92,8 +92,8 @@ try {
       readdirSync(stage).find((filename) => filename.endsWith('.tgz'))
     )
   }
-  // On capture-v1, @posthog/nuxt stays on posthog-node 5 from npm. @posthog/plugin-utils is packed with it,
-  // because a change to the module can need a plugin-utils export that npm doesn't have yet.
+  // @posthog/plugin-utils is packed with the module because a change to the module can need a plugin-utils
+  // export that npm doesn't have yet.
   const pluginUtilsTarball = packBuiltPackage(join(packageRoot, '..', 'plugin-utils'), 'plugin-utils-package')
   const packageTarball = packBuiltPackage(packageRoot, 'nuxt-package', {
     '@posthog/plugin-utils': `file:${pluginUtilsTarball}`,
@@ -107,10 +107,10 @@ try {
     for await (const chunk of request) {
       chunks.push(chunk)
     }
-    if (request.url === '/batch/') {
+    if (request.url?.startsWith('/i/v1/analytics/events')) {
       resolveCapture(Buffer.concat(chunks).toString())
     }
-    response.end('{}')
+    response.end('{"results":{}}')
   })
   captureServer.listen(0, '127.0.0.1')
   await once(captureServer, 'listening')
