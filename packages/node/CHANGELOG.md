@@ -1,5 +1,39 @@
 # posthog-node
 
+## 6.7.0
+
+### Minor Changes
+
+- [#5847](https://github.com/PostHog/posthog-js/pull/5847) [`cf34d63`](https://github.com/PostHog/posthog-js/commit/cf34d639878571e1f3d0fc422cba7c6cd710b2e0) Thanks [@Silthus](https://github.com/Silthus)! - Send one email to each of up to 100 recipients with `posthog.emails.batch()`. It sends them in one request, retries a failed request with the same idempotency keys like `emails.send()`, and returns what happened to each recipient.
+
+  `emails.send()` now refuses an inherited or non-enumerable field its form does not take, such as `templateData` on a send with `templateKey`, as it does an own one. (2026-12-05)
+
+## 6.6.0
+
+### Minor Changes
+
+- [#5694](https://github.com/PostHog/posthog-js/pull/5694) [`508feb4`](https://github.com/PostHog/posthog-js/commit/508feb4b5a4df2349294fdf3d212a7f0e07a5f91) Thanks [@Silthus](https://github.com/Silthus)! - Schedule an email up to 7 days ahead on PostHog Cloud with `scheduledAt` on `posthog.emails.send()`.
+  (2026-12-04)
+
+## 6.5.2
+
+### Patch Changes
+
+- [#5996](https://github.com/PostHog/posthog-js/pull/5996) [`04aa59f`](https://github.com/PostHog/posthog-js/commit/04aa59f5129532b7681b0d1548e20cec5e151bff) Thanks [@andehen](https://github.com/andehen)! - Local flag evaluation leaves regex filters with nested repetition, such as `(a+)+`, or with more repetition than the flags service compiles, such as `\w{210}`, to the flags service instead of matching them locally.
+  (2026-12-04)
+
+- [#5992](https://github.com/PostHog/posthog-js/pull/5992) [`942eaa4`](https://github.com/PostHog/posthog-js/commit/942eaa4e5e7e194e39eccd3695e2cccfe6e1e451) Thanks [@andehen](https://github.com/andehen)! - Local evaluation of config version 2 flags reads dates without a UTC offset and relative dates in the project's timezone, which the flag definitions name in `timezone`. When the definitions name no timezone that the runtime knows, a rule with such a date falls back to the server.
+  (2026-12-04)
+- Updated dependencies [[`04aa59f`](https://github.com/PostHog/posthog-js/commit/04aa59f5129532b7681b0d1548e20cec5e151bff)]:
+  - @posthog/core@1.71.4
+
+## 6.5.1
+
+### Patch Changes
+
+- [#6068](https://github.com/PostHog/posthog-js/pull/6068) [`2e33030`](https://github.com/PostHog/posthog-js/commit/2e330308eac06e93b8b74c14d11415f7a6db39bd) Thanks [@marandaneto](https://github.com/marandaneto)! - Keep remote config flag keys within a single URL path segment.
+  (2026-12-04)
+
 ## 6.5.0
 
 ### Minor Changes
