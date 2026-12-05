@@ -8,7 +8,7 @@ import { version } from './version.js'
 
 const modules = import.meta.glob('./**/*.ts')
 
-type SentEvent = { event: string; properties: Record<string, unknown> }
+type SentEvent = { event: string; distinct_id: string; properties: Record<string, unknown> }
 
 const originalFetch = global.fetch
 
@@ -80,5 +80,48 @@ describe('component capture properties', () => {
       $lib: 'posthog-convex',
       $lib_version: version,
     })
+  })
+
+  test.each([
+    [
+      'plain properties become $set',
+      { plan: 'pro', $anon_distinct_id: 'anon-1' },
+      { $set: { plan: 'pro' }, $anon_distinct_id: 'anon-1' },
+    ],
+    [
+      '$set and $set_once pass through',
+      { $set: { plan: 'pro' }, $set_once: { first_seen: '2026-01-01' } },
+      { $set: { plan: 'pro' }, $set_once: { first_seen: '2026-01-01' } },
+    ],
+  ])('identify waits for the $identify request to finish (%s)', async (_label, properties, expected) => {
+    const events: SentEvent[] = []
+    let requestReceived!: () => void
+    const received = new Promise<void>((resolve) => (requestReceived = resolve))
+    let releaseResponse!: () => void
+    const released = new Promise<void>((resolve) => (releaseResponse = resolve))
+    global.fetch = vi.fn(async (url: string | URL, init?: RequestInit) => {
+      if (url.toString().includes('/i/v1/analytics/events')) {
+        events.push(...(JSON.parse(await readBody(init?.body)).batch as SentEvent[]))
+        requestReceived()
+        await released
+      }
+      return new Response('{"results":{}}', { status: 200 })
+    }) as unknown as typeof fetch
+
+    const t = convexTest(schema, modules)
+    let settled = false
+    const action = t
+      .action(api.lib.identify, { distinctId: 'user-1', properties: JSON.stringify(properties) })
+      .finally(() => (settled = true))
+    await received
+    // Let any continuation of a fire-and-forget send settle the action before checking it.
+    for (let turn = 0; turn < 20; turn++) await Promise.resolve()
+    expect(settled).toBe(false)
+
+    releaseResponse()
+    await action
+    const identify = events.find((event) => event.event === '$identify')
+    expect(identify?.distinct_id).toBe('user-1')
+    expect(identify?.properties).toMatchObject(expected)
   })
 })

@@ -145,24 +145,9 @@ export const identify = action({
     const { projectToken, host } = readConfig()
     if (!projectToken) return
     const client = getClient(projectToken, host)
-    // posthog-node's `identifyImmediate` is missing an `await` on `identifyStatelessImmediate`
-    // (packages/node/src/client.ts:674), so the returned promise resolves before the event hits
-    // the wire. We sidestep that by composing the `$identify` event the same way `identifyImmediate`
-    // does and routing it through `captureImmediate`, which awaits correctly.
-    const properties = parseProperties(args.properties) ?? {}
-    const { $set, $set_once, $anon_distinct_id, ...rest } = properties as {
-      $set?: Record<string, unknown>
-      $set_once?: Record<string, unknown>
-      $anon_distinct_id?: string
-    } & Record<string, unknown>
-    await client.captureImmediate({
+    await client.identifyImmediate({
       distinctId: args.distinctId,
-      event: '$identify',
-      properties: {
-        $set: $set ?? rest,
-        $set_once: $set_once ?? {},
-        $anon_distinct_id,
-      },
+      properties: parseProperties(args.properties) ?? {},
       disableGeoip: args.disableGeoip,
     })
   },

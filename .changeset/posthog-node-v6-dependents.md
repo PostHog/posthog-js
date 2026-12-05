@@ -1,9 +1,11 @@
 ---
-'@posthog/nuxt': minor
-'@posthog/convex': minor
+'@posthog/nuxt': major
+'@posthog/convex': major
 '@posthog/openfeature-node-provider': minor
 ---
 
-Use posthog-node 6. `@posthog/nuxt` and `@posthog/convex` now depend on the workspace posthog-node, and `@posthog/openfeature-node-provider` requires `posthog-node` `^6.0.0` as a peer dependency. See the posthog-node 6.0.0 migration guide for the `serverConfig` options and server client API that `@posthog/nuxt` exposes.
+`@posthog/nuxt` and `@posthog/convex` now depend on posthog-node 6, which sends events through PostHog's v1 capture API. If you set the host (Nuxt `host`, Convex `POSTHOG_HOST`) to your own reverse proxy, the proxy must forward `/i/v1/analytics/events` and pass the `Authorization` header through before you upgrade. A proxy that only forwards `/batch/` drops every event without an error. See the posthog-node 6.0.0 migration guide for the `serverConfig` options and server client API that `@posthog/nuxt` exposes.
 
-`@posthog/nuxt` exception autocapture reads `disableCaptureUrlHashes` (and still the deprecated `disable_capture_url_hashes`), and sends the `process_person_profile: false` event option so a registered option cannot turn on person processing. `@posthog/convex` always labels its events `posthog-convex` and applies its `disableGeoip` argument, even when the event properties set `$lib` or `$geoip_disable`.
+`@posthog/nuxt` exception autocapture reads `disableCaptureUrlHashes` (and still the deprecated `disable_capture_url_hashes`), and sends the `process_person_profile: false` event option so a registered option cannot turn on person processing. `@posthog/convex` always labels its events `posthog-convex` and applies its `disableGeoip` argument, even when the event properties set `$lib` or `$geoip_disable`. Its `identify` action now calls posthog-node's `identifyImmediate()`.
+
+`@posthog/openfeature-node-provider` accepts `posthog-node` `^5.21.2 || ^6.0.0` as a peer dependency, so it no longer allows a future posthog-node 7.
