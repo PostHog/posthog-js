@@ -1,3 +1,4 @@
+import { readJsonBody } from './request-body'
 import { isModernEraRequest, newSessionId } from './session'
 import { MCP_SESSION_HEADER, encodeSessionId } from './session-token'
 
@@ -18,7 +19,9 @@ interface InitializeRequest {
  */
 export function withMcpSessionHeader<A extends unknown[]>(handler: FetchHandler<A>): FetchHandler<A> {
   return async (request, ...args) => {
-    const body = mayBeInitialize(request) ? await readJson(request) : undefined
+    const body = mayBeInitialize(request)
+      ? ((await readJsonBody(request, MAX_INITIALIZE_BYTES)) as InitializeRequest | undefined)
+      : undefined
     // A 2026-era request must never be answered with a session id.
     if (body?.method !== 'initialize' || isModernEraRequest(body as Parameters<typeof isModernEraRequest>[0])) {
       return handler(request, ...args)
@@ -53,38 +56,6 @@ function mayBeInitialize(request: Request): boolean {
     !request.headers.has('mcp-method') &&
     Number(request.headers.get('content-length') ?? 0) <= MAX_INITIALIZE_BYTES
   )
-}
-
-async function readJson(request: Request): Promise<InitializeRequest | undefined> {
-  if (request.signal.aborted) {
-    return undefined
-  }
-  const reader = request.clone().body?.getReader()
-  if (!reader) {
-    return undefined
-  }
-  // A tee branch's cancel settles only once the handler's branch ends too.
-  const stop = () => void reader.cancel().catch(() => undefined)
-  request.signal.addEventListener('abort', stop, { once: true })
-  const chunks: Uint8Array[] = []
-  let size = 0
-  try {
-    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-      size += chunk.value.byteLength
-      if (size > MAX_INITIALIZE_BYTES) {
-        stop()
-        return undefined
-      }
-      chunks.push(chunk.value)
-    }
-    const bytes = new Uint8Array(size)
-    chunks.reduce((offset, part) => (bytes.set(part, offset), offset + part.byteLength), 0)
-    return JSON.parse(new TextDecoder().decode(bytes)) as InitializeRequest
-  } catch {
-    return undefined
-  } finally {
-    request.signal.removeEventListener('abort', stop)
-  }
 }
 
 // Edits the request in place so whatever an auth wrapper attached to it
