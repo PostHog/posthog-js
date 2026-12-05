@@ -14,11 +14,11 @@ import { notifyContextListeners } from './context/listeners'
 // Structural subsets of Express's Request and Response, so the published types need neither @types/express nor @types/node.
 type Request = {
   headers: Record<string, string | string[] | undefined>
-  method?: string
-  originalUrl?: string
-  path?: string
-  socket?: { remoteAddress?: string }
-  url?: string
+  method?: string | undefined
+  originalUrl?: string | undefined
+  path?: string | undefined
+  socket?: { remoteAddress?: string | undefined } | undefined
+  url?: string | undefined
 }
 
 type Response = {
