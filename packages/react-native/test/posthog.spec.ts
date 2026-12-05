@@ -2947,3 +2947,96 @@ describe('Feature flag error tracking', () => {
     expect(captureCall).toBeUndefined()
   })
 })
+
+describe('Minimal $feature_flag_called events', () => {
+  let posthog: PostHog
+
+  beforeEach(() => {
+    ;(globalThis as any).window.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/flags/')) {
+        return Promise.resolve({
+          status: 200,
+          json: () =>
+            Promise.resolve({
+              flags: {
+                'plain-flag': {
+                  key: 'plain-flag',
+                  enabled: true,
+                  variant: undefined,
+                  reason: undefined,
+                  metadata: { id: 1, version: 1, payload: undefined, description: undefined, has_experiment: false },
+                },
+              },
+              errorsWhileComputingFlags: false,
+              requestId: 'test-request-id',
+              evaluatedAt: Date.now(),
+              minimalFlagCalledEvents: true,
+            }),
+        })
+      }
+      return Promise.resolve({ status: 200, json: () => Promise.resolve({ status: 'ok' }) })
+    })
+    posthog = new PostHog('test-api-key', {
+      flushAt: 100,
+      host: 'https://app.posthog.com',
+      fetchRetryCount: 0,
+      preloadFeatureFlags: false,
+      sendFeatureFlagEvent: true,
+      captureAppLifecycleEvents: false,
+      disableSurveys: true,
+      disableCompression: true,
+    })
+  })
+
+  afterEach(async () => {
+    ;(globalThis as any).window.fetch = undefined
+    posthog.setPersistedProperty(PostHogPersistedProperty.FeatureFlagDetails, null)
+    posthog.setPersistedProperty(PostHogPersistedProperty.FlagsEndpointWasHit, null)
+    await posthog.shutdown()
+  })
+
+  // Ingestion copies $os_name into the event's $os, which the sessions table reads.
+  it('keeps the device properties the sessions table reads from the first event of a session', async () => {
+    await posthog.reloadFeatureFlagsAsync()
+    posthog.capture('full event')
+    expect(posthog.getFeatureFlag('plain-flag')).toBe(true)
+    await posthog.flush()
+
+    const batches = ((globalThis as any).window.fetch as vi.Mock).mock.calls
+      .filter((call: any[]) => call[0].includes('/i/v1/analytics/events'))
+      .flatMap((call: any[]) => JSON.parse(call[1].body).batch)
+    const fullEvent = batches.find((e: any) => e.event === 'full event')
+    const flagCalled = batches.find((e: any) => e.event === '$feature_flag_called')
+    expect(flagCalled.properties).not.toHaveProperty('$screen_width')
+
+    for (const key of ['$os_name', '$os_version', '$device_type']) {
+      expect(fullEvent.properties[key]).toBeTruthy()
+      expect(flagCalled.properties[key]).toEqual(fullEvent.properties[key])
+    }
+  })
+  it('keeps the ingestion inputs, including the cookieless marker', async () => {
+    const ingestionInputs = {
+      $ip: '203.0.113.7',
+      $cookieless_mode: true,
+      $raw_user_agent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)',
+      $host: 'app.example.com',
+      $cookieless_extra: 'tenant-42',
+    }
+    await posthog.register(ingestionInputs)
+    await posthog.reloadFeatureFlagsAsync()
+    expect(posthog.getFeatureFlag('plain-flag')).toBe(true)
+    await posthog.flush()
+
+    const flagCalled = ((globalThis as any).window.fetch as vi.Mock).mock.calls
+      .filter((call: any[]) => call[0].includes('/i/v1/analytics/events'))
+      .flatMap((call: any[]) => JSON.parse(call[1].body).batch)
+      .find((e: any) => e.event === '$feature_flag_called')
+    expect(flagCalled.properties.$feature_flag_has_experiment).toBe(false)
+    // Capture v1 sends the `$cookieless_mode` property as the event's `cookieless_mode` option.
+    const { $cookieless_mode, ...propertyInputs } = ingestionInputs
+    expect(flagCalled.properties).toMatchObject(propertyInputs)
+    expect(flagCalled.options).toMatchObject({ cookieless_mode: $cookieless_mode })
+    // React Native sets $timezone itself, so the test checks the SDK's own value survives.
+    expect(flagCalled.properties.$timezone).toEqual(expect.any(String))
+  })
+})

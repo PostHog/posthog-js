@@ -1036,6 +1036,16 @@ describe('minimal $feature_flag_called events', () => {
 
     const findFlagCalledEvent = (events: any[]) => events.find((e) => e.event === '$feature_flag_called')
 
+    const sessionDeviceProperties = [
+        '$browser',
+        '$browser_version',
+        '$os',
+        '$os_version',
+        '$device_type',
+        '$viewport_width',
+        '$viewport_height',
+    ]
+
     it('sends exactly the allowlisted properties when gated and the flag has no experiment', async () => {
         const { posthog, events } = await createInstanceWithCapturedEvents({}, 'minimal-flag-snapshot-token')
         // Super properties must be structurally excluded from the minimal event
@@ -1065,16 +1075,22 @@ describe('minimal $feature_flag_called events', () => {
                 '$feature_flag_evaluated_at',
                 '$groups',
                 '$current_url',
-                '$pathname',
                 // session-level attribution props survive minimization so a flag-called
                 // event firing first doesn't null out the session's UTM/channel
                 '$referring_domain',
+                // session-level device context survives minimization. A flag-called event
+                // that starts a session must not blank the session's initial browser, OS and device.
+                ...sessionDeviceProperties,
                 '$session_id',
                 '$window_id',
                 '$lib',
                 '$lib_version',
                 '$device_id',
                 '$process_person_profile',
+                // inputs cookieless ingestion hashes, kept whether or not cookieless mode is on
+                '$raw_user_agent',
+                '$host',
+                '$timezone',
             ].sort()
         )
         expect(event.properties).toMatchObject({
@@ -1089,7 +1105,15 @@ describe('minimal $feature_flag_called events', () => {
         })
         expect(event.$set_once).toBeUndefined()
         expect(
-            normalizeCaptureResult(event, ['distinct_id', '$device_id', '$session_id', '$window_id', '$lib_version'])
+            normalizeCaptureResult(event, [
+                'distinct_id',
+                '$device_id',
+                '$session_id',
+                '$window_id',
+                '$lib_version',
+                '$raw_user_agent',
+                '$timezone',
+            ])
         ).toMatchSnapshot()
     })
 
@@ -1123,6 +1147,23 @@ describe('minimal $feature_flag_called events', () => {
         expect(event.properties).not.toHaveProperty('unrelated_superproperty')
     })
 
+    it('keeps the device and browser properties the sessions table reads from the first event of a session', async () => {
+        const { posthog, events } = await createInstanceWithCapturedEvents()
+        posthog.featureFlags.receivedFeatureFlags(
+            gatedFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false })
+        )
+
+        posthog.capture('full event')
+        expect(posthog.getFeatureFlag('test-flag')).toBe(true)
+
+        const fullEvent = events.find((e) => e.event === 'full event')
+        const flagCalled = findFlagCalledEvent(events)
+        for (const key of sessionDeviceProperties) {
+            expect(fullEvent.properties[key]).toBeTruthy()
+            expect(flagCalled.properties[key]).toEqual(fullEvent.properties[key])
+        }
+    })
+
     it('strips the timestamp-override props when captured with an explicit timestamp', async () => {
         const { posthog, events } = await createInstanceWithCapturedEvents()
         posthog.featureFlags.receivedFeatureFlags(
@@ -1149,18 +1190,97 @@ describe('minimal $feature_flag_called events', () => {
                 '$feature_flag_has_experiment',
                 '$feature_flag_request_id',
                 '$current_url',
-                '$pathname',
                 '$referring_domain',
+                ...sessionDeviceProperties,
                 '$session_id',
                 '$window_id',
                 '$lib',
                 '$lib_version',
                 '$device_id',
                 '$process_person_profile',
+                '$raw_user_agent',
+                '$host',
+                '$timezone',
             ].sort()
         )
         // The transport-level timestamp itself is untouched by minimization
         expect(event.timestamp).toEqual(overrideTimestamp)
+    })
+
+    it.each([
+        ['always', { cookieless_mode: 'always' }, () => {}],
+        [
+            'on_reject after opt-out',
+            { cookieless_mode: 'on_reject' },
+            (posthog: PostHog) => posthog.opt_out_capturing(),
+        ],
+    ])(
+        'keeps the properties cookieless ingestion hashes in cookieless mode %s',
+        async (_, config, enterCookielessMode) => {
+            const { posthog, events } = await createInstanceWithCapturedEvents(config)
+            enterCookielessMode(posthog)
+            posthog.register({ $cookieless_extra: 'extra-hash-input', super_prop: 'super_value' })
+            posthog.featureFlags.receivedFeatureFlags(
+                gatedFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false })
+            )
+
+            expect(posthog.getFeatureFlag('test-flag')).toBe(true)
+
+            const event = findFlagCalledEvent(events)
+            expect(event).toBeDefined()
+            expect(Object.keys(event.properties).sort()).toEqual(
+                [
+                    'token',
+                    'distinct_id',
+                    '$cookieless_mode',
+                    '$raw_user_agent',
+                    '$host',
+                    '$timezone',
+                    '$cookieless_extra',
+                    '$feature_flag',
+                    '$feature_flag_response',
+                    '$feature_flag_has_experiment',
+                    '$feature_flag_id',
+                    '$feature_flag_version',
+                    '$feature_flag_request_id',
+                    '$feature_flag_evaluated_at',
+                    '$current_url',
+                    '$referring_domain',
+                    ...sessionDeviceProperties,
+                    '$lib',
+                    '$lib_version',
+                    '$device_id',
+                    '$process_person_profile',
+                ].sort()
+            )
+            expect(event.properties).toMatchObject({
+                $cookieless_mode: true,
+                $raw_user_agent: expect.stringMatching(/\S/),
+                $host: expect.stringMatching(/\S/),
+                $timezone: expect.stringMatching(/\S/),
+                $cookieless_extra: 'extra-hash-input',
+            })
+        }
+    )
+
+    it('keeps the cookieless hash properties outside cookieless mode', async () => {
+        const { posthog, events } = await createInstanceWithCapturedEvents()
+        posthog.register({ $cookieless_extra: 'extra-hash-input' })
+        posthog.featureFlags.receivedFeatureFlags(
+            gatedFlagsResponse({ minimalFlagCalledEvents: true, hasExperiment: false })
+        )
+
+        expect(posthog.getFeatureFlag('test-flag')).toBe(true)
+
+        const event = findFlagCalledEvent(events)
+        expect(event).toBeDefined()
+        expect(event.properties).not.toHaveProperty('$cookieless_mode')
+        expect(event.properties).toMatchObject({
+            $raw_user_agent: expect.stringMatching(/\S/),
+            $host: expect.stringMatching(/\S/),
+            $timezone: expect.stringMatching(/\S/),
+            $cookieless_extra: 'extra-hash-input',
+        })
     })
 
     it('sends the full event when gated but the flag has an experiment', async () => {
@@ -1247,6 +1367,7 @@ describe('minimal $feature_flag_called events', () => {
         expect(event.properties).not.toHaveProperty('$feature/test-flag')
         expect(event.properties).not.toHaveProperty('$active_feature_flags')
         expect(event.properties).not.toHaveProperty('$used_bootstrap_value')
-        expect(event.properties).not.toHaveProperty('$browser')
+        expect(event.properties).not.toHaveProperty('$browser_language')
+        expect(event.properties).not.toHaveProperty('$pathname')
     })
 })
