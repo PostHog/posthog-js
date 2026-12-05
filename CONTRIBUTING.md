@@ -171,7 +171,7 @@ The Library checks unit job runs `pnpm check-types` for every package. `pnpm tes
 
 ### Published declaration imports
 
-Workspace hoisting lets a package's emitted `.d.ts` files import a package that's only in its `devDependencies`, such as `@types/express` in #6078. `check:package-tarballs` reads each packed tarball and fails when its published types import a package that its `dependencies` or `peerDependencies` don't declare (directly or through `@types/*`). It also fails when a package without `engines.node` imports a Node.js built-in, or when the root types entry imports an optional peer, which every consumer would then need. Import optional peers only from a subpath that their users opt into, or use local structural types like `extensions/nestjs.ts` in posthog-node. `scripts/check-package-declarations.js` lists violations that predate the check; remove an entry once you fix it.
+Workspace hoisting lets a package's emitted `.d.ts` files import a package that's only in its `devDependencies`, such as `@types/express` in #6078. `check:package-tarballs` reads each packed tarball and fails when its published types import a package that its `dependencies` or `peerDependencies` don't declare (directly or through `@types/*`). It also fails when a package without `engines.node` imports a Node.js built-in, or when the root types entry imports an optional peer, which every consumer would then need. Import optional peers only from a subpath that their users opt into, or use local structural types like `extensions/nestjs.ts` in posthog-node. `scripts/check-package-declarations.js` lists the few accepted exceptions with their reasons; the check fails when an entry no longer applies.
 
 ### rrweb declaration builds
 

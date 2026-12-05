@@ -3348,7 +3348,10 @@ export class PostHog extends PostHogCoreBase {
     return !this._isNativePluginInitialized() && this._isSameProjectAs(owner)
   }
 
-  _resetSessionId(reactNativeSessionReplay: typeof OptionalReactNativePlugin | undefined, sessionId: string): void {
+  _resetSessionId(
+    reactNativeSessionReplay: { endSession(): unknown; startSession(sessionId: string): unknown } | undefined,
+    sessionId: string
+  ): void {
     // _resetSessionId is only called if reactNativeSessionReplay not undefined, but the linter wasn't happy
     if (reactNativeSessionReplay && this._isNativeSessionOwner()) {
       reactNativeSessionReplay.endSession()

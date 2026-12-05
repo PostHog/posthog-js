@@ -4,16 +4,12 @@ const path = require('path')
 const { builtinModules } = require('module')
 const ts = require('typescript')
 
-// Known violations that predate this check. Remove an entry once its package is fixed; stale entries fail the check.
+// Accepted violations. Stale entries fail the check, so remove an entry once its package no longer reports it.
 const BASELINE = new Set([
-    '@posthog/ai: root types import optional peer @ai-sdk/provider',
-    '@posthog/ai: root types import optional peer @anthropic-ai/sdk',
-    '@posthog/ai: root types import optional peer openai',
+    // Nuxt's generated .nuxt/tsconfig.json maps @nuxt/schema in every Nuxt app, which the module types augment.
     '@posthog/nuxt: types import undeclared package @nuxt/schema',
-    'posthog-react-native: root types import optional peer @posthog/react-native-plugin',
-    'posthog-react-native: types import undeclared package metro',
-    'posthog-react-native: types import undeclared package react',
-    'posthog-react-native: types import undeclared package react-native',
+    // Remove after https://github.com/PostHog/posthog-js/pull/6079 merges.
+    'posthog-node: types import undeclared package express',
 ])
 
 const builtins = new Set(builtinModules)
