@@ -1,5 +1,13 @@
 # posthog-node
 
+## 6.7.0
+
+### Minor Changes
+
+- [#5847](https://github.com/PostHog/posthog-js/pull/5847) [`cf34d63`](https://github.com/PostHog/posthog-js/commit/cf34d639878571e1f3d0fc422cba7c6cd710b2e0) Thanks [@Silthus](https://github.com/Silthus)! - Send one email to each of up to 100 recipients with `posthog.emails.batch()`. It sends them in one request, retries a failed request with the same idempotency keys like `emails.send()`, and returns what happened to each recipient.
+
+  `emails.send()` now refuses an inherited or non-enumerable field its form does not take, such as `templateData` on a send with `templateKey`, as it does an own one. (2026-12-05)
+
 ## 6.6.0
 
 ### Minor Changes
