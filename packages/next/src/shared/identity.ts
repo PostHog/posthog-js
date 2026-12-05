@@ -34,13 +34,19 @@ export type PostHogDistinctIdResolver = (
  * `unstable_rethrow` because that API doesn't exist across the supported
  * `next >= 13` peer range.
  */
-function isNextControlFlowError(error: unknown): boolean {
-    const digest = (error as { digest?: unknown } | null | undefined)?.digest
+export function isNextControlFlowError(error: unknown): boolean {
+    let digest: unknown
+    try {
+        digest = (error as { digest?: unknown } | null | undefined)?.digest
+    } catch {
+        return false
+    }
     return (
         typeof digest === 'string' &&
-        (digest.startsWith('NEXT_REDIRECT') ||
-            digest === 'NEXT_NOT_FOUND' ||
-            digest.startsWith('NEXT_HTTP_ERROR_FALLBACK') ||
+        (digest === 'NEXT_NOT_FOUND' ||
+            digest === 'NEXT_REDIRECT' ||
+            digest.startsWith('NEXT_REDIRECT;') ||
+            digest.startsWith('NEXT_HTTP_ERROR_FALLBACK;') ||
             digest === 'DYNAMIC_SERVER_USAGE' ||
             digest === 'BAILOUT_TO_CLIENT_SIDE_RENDERING')
     )
