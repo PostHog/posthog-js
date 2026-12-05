@@ -32,6 +32,7 @@ import {
   configV2HasPayloads,
   ConfigV2LocalResult,
   configV2UnresolvedReason,
+  dateInTimeZone,
   evaluateConfigV2Definition,
   isConfigVersion1,
   knownTimeZone,
@@ -959,7 +960,8 @@ class FeatureFlagsPoller {
               (depProp) => this.evaluateFlagDependency(depProp, properties, evaluationContext),
               definitions.propertyMatchingVersion,
               personFilterScope ? undefined : knownAbsentKeys,
-              personFilterScope
+              personFilterScope,
+              definitions.timeZone
             )
           } else if (propertyType === 'flag') {
             matches = await this.evaluateFlagDependency(prop, properties, evaluationContext)
@@ -971,6 +973,9 @@ class FeatureFlagsPoller {
             // every missing filter now that the loop no longer stops at the first one.
             assertPropertyFilterTypeSupported(prop)
             assertFeatureFlagFilterSupported(prop)
+            if (definitions.timeZone !== undefined) {
+              readDatesInTimeZone(prop, filterProperties, definitions.timeZone)
+            }
             inconclusiveReason = pickUnresolvedReason(inconclusiveReason, 'missing_context')
             continue
           } else {
@@ -979,7 +984,8 @@ class FeatureFlagsPoller {
               filterProperties,
               warnFunction,
               definitions.propertyMatchingVersion,
-              filterKnownAbsentKeys
+              filterKnownAbsentKeys,
+              definitions.timeZone
             )
           }
         } catch (e) {
@@ -1832,19 +1838,55 @@ function assertPropertyFilterTypeSupported(property: FlagProperty): void {
   }
 }
 
+// `timeZone` is the project's timezone when the definitions name one this runtime knows.
 function matchProperty(
   property: FeatureFlagCondition['properties'][number],
   propertyValues: Record<string, any>,
   warnFunction?: (msg: string) => void,
   propertyMatchingVersion?: number,
-  knownAbsentKeys?: ReadonlySet<string>
+  knownAbsentKeys?: ReadonlySet<string>,
+  timeZone?: string
 ): boolean {
   assertPropertyFilterTypeSupported(property)
+  // The shared matcher resolves a known-absent key without reading the filter's date.
+  if (timeZone !== undefined && !knownAbsentKeys?.has(property.key)) {
+    ;[property, propertyValues] = readDatesInTimeZone(property, propertyValues, timeZone)
+  }
   return matchFeatureFlagProperty(property, propertyValues, {
     warnFunction,
     propertyMatchingVersion,
     knownAbsentKeys,
   })
+}
+
+/**
+ * Replaces each date of a date filter that `dateInTimeZone` reads with its `Date`, which the shared
+ * matcher compares as given. A date with no instant in the timezone leaves the filter undecided, in
+ * the shared matcher's order: a `null` property does not match, as for any filter; a filter value
+ * it cannot read outranks an absent property, which is missing context; then the property value.
+ */
+function readDatesInTimeZone(
+  property: FlagProperty,
+  propertyValues: Record<string, any>,
+  timeZone: string
+): [FlagProperty, Record<string, any>] {
+  if (property.operator !== 'is_date_after' && property.operator !== 'is_date_before') {
+    return [property, propertyValues]
+  }
+  const present = Object.prototype.hasOwnProperty.call(propertyValues, property.key)
+  const value = present ? propertyValues[property.key] : undefined
+  const filterDate = typeof property.value === 'string' ? dateInTimeZone(property.value, timeZone, true) : undefined
+  if (filterDate === null && !(present && value === null)) {
+    throw new InconclusiveMatchError(`The date ${property.value} can't be read in ${timeZone} locally`)
+  }
+  const filter = filterDate ? { ...property, value: filterDate as unknown as FlagPropertyValue } : property
+  const subjectDate = typeof value === 'string' ? dateInTimeZone(value, timeZone, false) : undefined
+  if (subjectDate === null) {
+    assertFeatureFlagFilterSupported(filter)
+    throw new InconclusiveMatchError(`The date ${value} can't be read in ${timeZone} locally`, 'missing_context')
+  }
+  // The shared matcher reads only the filter's key.
+  return [filter, subjectDate ? { [property.key]: subjectDate } : propertyValues]
 }
 
 function parseSemver(value: string): [number, number, number] {
@@ -1875,7 +1917,8 @@ async function matchCohort(
   flagDependencyEvaluator?: FlagDependencyEvaluator,
   propertyMatchingVersion?: number,
   knownAbsentKeys?: ReadonlySet<string>,
-  personFilterScope?: PersonFilterScope
+  personFilterScope?: PersonFilterScope,
+  timeZone?: string
 ): Promise<boolean> {
   const cohortId = String(property.value)
   checkCohortExists(cohortId, cohortProperties)
@@ -1889,7 +1932,8 @@ async function matchCohort(
     flagDependencyEvaluator,
     propertyMatchingVersion,
     knownAbsentKeys,
-    personFilterScope
+    personFilterScope,
+    timeZone
   )
   return property.operator === 'not_in' ? !inCohort : inCohort
 }
@@ -1902,7 +1946,8 @@ async function matchPropertyGroup(
   flagDependencyEvaluator?: FlagDependencyEvaluator,
   propertyMatchingVersion?: number,
   knownAbsentKeys?: ReadonlySet<string>,
-  personFilterScope?: PersonFilterScope
+  personFilterScope?: PersonFilterScope,
+  timeZone?: string
 ): Promise<boolean> {
   // The backend's canonical empty PropertyGroup is {}.
   if (!propertyGroup || Object.keys(propertyGroup).length === 0) {
@@ -1934,7 +1979,8 @@ async function matchPropertyGroup(
           flagDependencyEvaluator,
           propertyMatchingVersion,
           knownAbsentKeys,
-          personFilterScope
+          personFilterScope,
+          timeZone
         )
         if (propertyGroupType === 'AND') {
           if (!matches) {
@@ -1983,7 +2029,8 @@ async function matchPropertyGroup(
             flagDependencyEvaluator,
             propertyMatchingVersion,
             knownAbsentKeys,
-            personFilterScope
+            personFilterScope,
+            timeZone
           )
         } else if (prop.type === 'flag') {
           if (!flagDependencyEvaluator) {
@@ -1998,7 +2045,8 @@ async function matchPropertyGroup(
             personFilterScope.properties,
             undefined,
             propertyMatchingVersion,
-            personFilterScope.knownAbsentKeys
+            personFilterScope.knownAbsentKeys,
+            timeZone
           )
         } else {
           // Cohorts only receive person keys, so they apply only to person leaves.
@@ -2007,7 +2055,8 @@ async function matchPropertyGroup(
             propertyValues,
             undefined,
             propertyMatchingVersion,
-            knownAbsentKeysForFilter(prop, knownAbsentKeys, null)
+            knownAbsentKeysForFilter(prop, knownAbsentKeys, null),
+            timeZone
           )
         }
 
