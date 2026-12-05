@@ -38,6 +38,7 @@ import { stampTransportIdentity } from './transport-identity'
 import { addInstructionsToOutputSchemas, mirrorInstructionsIntoStructuredContent } from './output-instructions'
 import { captureEvent } from './capture'
 import { MCPAnalyticsEventType } from './event-types'
+import { captureHostProperties } from './host-properties'
 import { captureException, clientErrorType, httpStatus } from './exceptions'
 import {
   INPUT_REQUIRED_ERROR_TYPE,
@@ -410,14 +411,9 @@ function applyResultProperties(
       data.logger('resultProperties returned a promise; it must return synchronously, so its value is ignored')
       return
     }
-    if (properties) {
-      const customProperties: JsonRecord = Object.create(null)
-      for (const key of Object.keys(properties)) {
-        if (!key.startsWith('$mcp_')) {
-          customProperties[key] = properties[key]
-        }
-      }
-      event.properties = { ...event.properties, ...customProperties }
+    const hostProperties = captureHostProperties('resultProperties', properties, data.logger)
+    if (hostProperties) {
+      event.properties = { ...event.properties, ...hostProperties }
     }
   } catch (e) {
     data.logger(`resultProperties callback error: ${e}`)

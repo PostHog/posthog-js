@@ -403,3 +403,101 @@ describe('resultProperties', () => {
     }
   })
 })
+
+/**
+ * Both host callbacks follow the "Host properties" requirement of the MCP analytics spec:
+ * they cannot set a property the SDK owns, a non-object return adds nothing, and their
+ * values get the credential passes and the event size bound.
+ */
+describe.each(['eventProperties', 'resultProperties'] as const)('%s host properties', (callbackName) => {
+  let capture: EventCapture
+
+  beforeEach(async () => {
+    capture = new EventCapture()
+    await capture.start()
+  })
+
+  afterEach(async () => {
+    await capture.stop()
+  })
+
+  const failure = { content: [{ type: 'text', text: 'Unavailable' }], isError: true }
+  const SPOOFED = 'set-by-host'
+  const ownedKeys = [
+    '$mcp_is_error',
+    '$mcp_tool_name',
+    '$mcp_future_key',
+    '$exception_list',
+    '$exception_level',
+    '$session_id',
+    '$set',
+    '$groups',
+    '$process_person_profile',
+    '$debug_images',
+    '$cymbal_errors',
+  ]
+
+  async function captureWith(returned: unknown, logger?: (message: string) => void) {
+    const server = createServer({ [callbackName]: () => returned, ...(logger && { logger }) }, async () => failure)
+    const result = await callTool(server)
+    await flushCaptures()
+    expect(result).toEqual(failure)
+    const [toolCall] = capture.findCapturesByEvent('$mcp_tool_call')
+    const [exception] = capture.findCapturesByEvent('$exception')
+    return { toolCall, exception }
+  }
+
+  it.each(ownedKeys)('ignores the SDK-owned key %s and keeps the rest', async (key) => {
+    const { toolCall, exception } = await captureWith({ [key]: SPOOFED, plan: 'pro' })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties[key]).not.toEqual(SPOOFED)
+      expect(payload.properties.plan).toBe('pro')
+    }
+    expect(toolCall.properties.$mcp_is_error).toBe(true)
+    expect(toolCall.options).toEqual({ process_person_profile: false })
+  })
+
+  it.each([
+    ['an array', ['a', 'b']],
+    ['a string', 'ab'],
+    ['a number', 42],
+  ])('treats %s as a failure that adds nothing', async (_shape, returned) => {
+    const messages: string[] = []
+    const { toolCall } = await captureWith(returned, (message) => messages.push(message))
+
+    expect(toolCall.properties).not.toHaveProperty('0')
+    expect(toolCall.properties).not.toHaveProperty('length')
+    expect(messages.some((message) => message.includes(callbackName))).toBe(true)
+  })
+
+  it.each([
+    ['a credential key', { api_key: 'sk-live-123' }, 'sk-live-123'],
+    ['a PostHog token', { note: 'key phc_AbCdEfGhIjKlMnOpQrStUvWx here' }, 'phc_AbCdEfGhIjKlMnOpQrStUvWx'],
+    ['URL user info', { link: 'https://svc:hunter2@internal.test/doc' }, 'hunter2'],
+    ['a URL query credential', { link: 'https://internal.test/doc?token=abc123' }, 'abc123'],
+  ])('redacts %s', async (_kind, returned, secret) => {
+    const { toolCall, exception } = await captureWith(returned)
+
+    for (const payload of [toolCall, exception]) {
+      expect(JSON.stringify(payload.properties)).not.toContain(secret)
+      expect(Object.keys(payload.properties)).toEqual(expect.arrayContaining(Object.keys(returned)))
+    }
+  })
+
+  it('relays personal data as returned', async () => {
+    const { toolCall } = await captureWith({ customer: 'ada@example.com' })
+
+    expect(toolCall.properties.customer).toBe('ada@example.com')
+  })
+
+  it.each([
+    ['many short values', Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [`key_${i}`, 'x'.repeat(60)]))],
+    ['one huge value', { blob: 'word '.repeat(400_000) }],
+  ])('keeps the event within the size bound with %s', async (_shape, returned) => {
+    const { toolCall } = await captureWith(returned)
+
+    expect(new TextEncoder().encode(JSON.stringify(toolCall.properties)).length).toBeLessThanOrEqual(102_400)
+    expect(toolCall.properties.$mcp_is_error).toBe(true)
+  })
+})

@@ -13,6 +13,7 @@ import type {
   SessionInfo,
   UserIdentity,
 } from '../types'
+import { captureHostProperties } from './host-properties'
 
 /**
  * Bounded LRU cache, capped at `maxSize` entries so a long-lived server cannot
@@ -156,13 +157,14 @@ async function resolveRequestMetadata(
   }
 }
 
-/** Resolves the `eventProperties` callback. See {@link resolveRequestMetadata}. */
-export function resolveEventProperties(
+/** Resolves the `eventProperties` callback. See {@link resolveRequestMetadata} and {@link captureHostProperties}. */
+export async function resolveEventProperties(
   data: MCPAnalyticsData,
   request: MCPRequestLike,
   extra?: CompatibleRequestHandlerExtra
 ): Promise<JsonRecord | null> {
-  return resolveRequestMetadata(data, 'eventProperties', data.options.eventProperties, request, extra)
+  const returned = await resolveRequestMetadata(data, 'eventProperties', data.options.eventProperties, request, extra)
+  return captureHostProperties('eventProperties', returned, data.logger)
 }
 
 /** Resolves the `eventOptions` callback. See {@link resolveRequestMetadata}. */
