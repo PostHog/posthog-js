@@ -124,7 +124,7 @@ describe('Express extension', () => {
       expect(event).toBeDefined()
       expect(event.distinct_id).toBe('user-456')
       expect(event.properties.$session_id).toBe('session-123')
-      expect(event.properties.$current_url).toBe('/api/test?query=1')
+      expect(event.properties.$current_url).toBe('/api/test')
       expect(event.properties.$request_method).toBe('POST')
       expect(event.properties.$request_path).toBe('/api/test')
       expect(event.properties.$user_agent).toBe('TestAgent/1.0')
@@ -155,15 +155,15 @@ describe('Express extension', () => {
 
     it.each([
       {
-        name: 'strips request path search and preserves URL hash by default',
+        name: 'strips request URL search and preserves URL hash by default',
         options: {},
-        expectedCurrentUrl: '/api/test?token=secret#details',
+        expectedCurrentUrl: '/api/test#details',
         expectedRequestPath: '/api/test#details',
       },
       {
         name: 'strips request URL hashes when disableCaptureUrlHashes is enabled',
         options: { disableCaptureUrlHashes: true },
-        expectedCurrentUrl: '/api/test?token=secret',
+        expectedCurrentUrl: '/api/test',
         expectedRequestPath: '/api/test',
       },
     ])('should $name', async ({ options, expectedCurrentUrl, expectedRequestPath }) => {

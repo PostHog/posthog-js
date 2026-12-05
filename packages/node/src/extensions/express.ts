@@ -7,7 +7,7 @@ import {
   getPostHogCookieReadOptions,
   readPostHogTracingHeaders,
 } from './tracing-headers'
-import { normalizeRequestCurrentUrl, normalizeRequestPath } from './url-utils'
+import { normalizeRequestPath } from './url-utils'
 import type { Request, Response } from 'express'
 import type { ContextData } from './context/types'
 import { notifyContextListeners } from './context/listeners'
@@ -47,11 +47,8 @@ function buildRequestContextData(posthog: PostHogBackendClient, req: Request): P
   const properties: Record<string, any> = {}
   const disableCaptureUrlHashes = posthog.options.disableCaptureUrlHashes === true
 
-  addProperty(
-    properties,
-    '$current_url',
-    normalizeRequestCurrentUrl(req.originalUrl || req.url, disableCaptureUrlHashes)
-  )
+  // Query strings can carry secrets, so `$current_url` leaves them out like `$request_path` does.
+  addProperty(properties, '$current_url', normalizeRequestPath(req.originalUrl || req.url, disableCaptureUrlHashes))
   addProperty(properties, '$request_method', req.method)
   addProperty(properties, '$request_path', normalizeRequestPath(req.path, disableCaptureUrlHashes))
   addProperty(properties, '$user_agent', getFirstHeaderValue(req.headers['user-agent']))
@@ -67,7 +64,7 @@ function buildRequestContextData(posthog: PostHogBackendClient, req: Request): P
 /**
  * Register Express middleware that binds per-request PostHog context before your routes run.
  *
- * Reads `x-posthog-session-id` and `x-posthog-distinct-id` headers (or the `posthog-js` cookie when `readPostHogCookie` is enabled) and attaches `$current_url`, `$request_method`, `$request_path`, `$user_agent`, and `$ip` (first `x-forwarded-for` entry or `req.socket.remoteAddress`) to events in that request.
+ * Reads `x-posthog-session-id` and `x-posthog-distinct-id` headers (or the `posthog-js` cookie when `readPostHogCookie` is enabled) and attaches `$current_url` (without the query string), `$request_method`, `$request_path`, `$user_agent`, and `$ip` (first `x-forwarded-for` entry or `req.socket.remoteAddress`) to events in that request.
  *
  * Tracing headers are untrusted client data, never authentication, so pass an authenticated `distinctId` explicitly for authorization or sensitive decisions. Client IP geolocation from `$ip` also requires `disableGeoip: false`.
  *

@@ -173,15 +173,15 @@ describe('PostHogInterceptor', () => {
 
     it.each([
       {
-        name: 'strips request path search and preserves URL hash by default',
+        name: 'strips request URL search and preserves URL hash by default',
         options: {},
-        expectedCurrentUrl: '/api/test?token=secret#details',
+        expectedCurrentUrl: '/api/test#details',
         expectedRequestPath: '/api/test#details',
       },
       {
         name: 'strips request URL hashes when disableCaptureUrlHashes is enabled',
         options: { disableCaptureUrlHashes: true },
-        expectedCurrentUrl: '/api/test?token=secret',
+        expectedCurrentUrl: '/api/test',
         expectedRequestPath: '/api/test',
       },
     ])('should $name', async ({ options, expectedCurrentUrl, expectedRequestPath }) => {
