@@ -131,10 +131,13 @@ describe('payload capture options', () => {
     )
   })
 
-  it('keeps the tools/list envelope when captureResponses is false', async () => {
-    const { named } = await run({ captureResponses: false }, 'returns', undefined, { nextCursor: 'page-2' })
+  it.each<{ name: string; envelope: Record<string, unknown>; response: unknown }>([
+    { name: 'keeps the envelope', envelope: { nextCursor: 'page-2' }, response: { nextCursor: 'page-2' } },
+    { name: 'omits an envelope with no values', envelope: { nextCursor: undefined }, response: undefined },
+  ])('$name of a tools/list when captureResponses is false', async ({ envelope, response }) => {
+    const { named } = await run({ captureResponses: false }, 'returns', undefined, envelope)
 
-    expect(named(PostHogMCPAnalyticsEvent.ToolsList)[0][P.Response]).toEqual({ nextCursor: 'page-2' })
+    expect(named(PostHogMCPAnalyticsEvent.ToolsList)[0][P.Response]).toEqual(response)
   })
 
   describe('captureErrorMessages: false', () => {

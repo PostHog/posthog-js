@@ -1247,7 +1247,8 @@ function collectListedToolNames(tools: CompatibleToolsListLike['tools'] | undefi
 // `listedToolNames` already names the tools. A copy of the full descriptors would be
 // sanitized and truncated on the request path, and a large catalogue loses most of it.
 function toolsListEnvelope(response: CompatibleToolsListLike): Record<string, unknown> | undefined {
-  const { tools: _tools, ...envelope } = response
+  const { tools: _tools, ...rest } = response
+  const envelope = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined))
   return Object.keys(envelope).length > 0 ? envelope : undefined
 }
 
