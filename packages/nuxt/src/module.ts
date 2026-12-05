@@ -33,14 +33,8 @@ interface SourcemapsConfig {
    * `HOG_PERSONAL_API_KEY`, or a `hog auth login` on the machine.
    */
   personalApiKey?: string
-  /** @deprecated Use projectId instead */
-  envId?: string
   projectId?: string
-  /** @deprecated Use releaseVersion instead */
-  version?: string
   releaseVersion?: string
-  /** @deprecated Use releaseName instead */
-  project?: string
   releaseName?: string
   build?: string | number
   logLevel?: LogLevel
@@ -158,7 +152,7 @@ export default defineNuxtModule<ModuleOptions>({
       const cliBinaryPath = resolveCliBinaryPath(options.cliBinaryPath || undefined)
       const cliEnv = buildHogEnv({
         host: normalizedHost,
-        projectId: sourcemapsConfig.projectId ?? sourcemapsConfig.envId,
+        projectId: sourcemapsConfig.projectId,
         personalApiKey: normalizePersonalApiKey(sourcemapsConfig.personalApiKey),
         logLevel: sourcemapsConfig.logLevel,
       })
@@ -289,12 +283,12 @@ async function deleteSourcemaps(directory: string) {
 function getReleaseArgs(sourcemapsConfig: SourcemapsConfig) {
   const processOptions: string[] = []
 
-  const releaseName = sourcemapsConfig.releaseName ?? sourcemapsConfig.project
+  const releaseName = sourcemapsConfig.releaseName
   if (releaseName) {
     processOptions.push('--release-name', releaseName)
   }
 
-  const releaseVersion = sourcemapsConfig.releaseVersion ?? sourcemapsConfig.version
+  const releaseVersion = sourcemapsConfig.releaseVersion
   if (releaseVersion) {
     processOptions.push('--release-version', releaseVersion)
   }

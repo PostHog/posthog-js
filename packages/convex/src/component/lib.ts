@@ -94,17 +94,22 @@ function parseProperties(json: string | undefined): Record<string, unknown> | un
 }
 
 /**
- * posthog-node lets event properties win over its own `$lib` and `$geoip_disable` values, so a
- * caller-supplied property could relabel the event or turn GeoIP back on. GeoIP stays off unless
- * the call passes `disableGeoip: false`, as in posthog-node 5.
+ * posthog-node 6 lets event properties win over its own `$lib`, `$geoip_disable` and `$groups`
+ * values. Restore posthog-node 5's rules: the component label wins, GeoIP is forced off unless the
+ * call passes `disableGeoip: false`, and explicit groups replace a `$groups` property.
  */
-function eventProperties(json: string | undefined, disableGeoip?: boolean): Record<string, unknown> {
+function eventProperties(
+  json: string | undefined,
+  disableGeoip?: boolean,
+  groups?: Record<string, unknown>
+): Record<string, unknown> {
   const properties: Record<string, unknown> = {
     ...parseProperties(json),
     $lib: 'posthog-convex',
     $lib_version: version,
   }
-  properties.$geoip_disable = disableGeoip ?? true
+  if (disableGeoip ?? true) properties.$geoip_disable = true
+  if (groups && Object.keys(groups).length > 0) delete properties.$groups
   return properties
 }
 
@@ -123,11 +128,12 @@ export const capture = action({
     const { projectToken, host } = readConfig()
     if (!projectToken) return
     const client = getClient(projectToken, host)
+    const groups = parseProperties(args.groups) as Record<string, string | number> | undefined
     await client.captureImmediate({
       distinctId: args.distinctId,
       event: args.event,
-      properties: eventProperties(args.properties, args.disableGeoip),
-      groups: parseProperties(args.groups) as Record<string, string | number> | undefined,
+      properties: eventProperties(args.properties, args.disableGeoip, groups),
+      groups,
       sendFeatureFlags: args.sendFeatureFlags,
       timestamp: args.timestamp ? new Date(args.timestamp) : undefined,
       uuid: args.uuid,

@@ -41,21 +41,60 @@ afterEach(() => {
 })
 
 describe('component capture properties', () => {
-  test.each([true, false])(
-    'the disableGeoip argument (%s) wins over a $geoip_disable property',
-    async (disableGeoip) => {
-      const events = stubCapture()
-      const t = convexTest(schema, modules)
-      await t.action(api.lib.capture, {
-        distinctId: 'user-1',
-        event: 'signed_up',
-        properties: JSON.stringify({ $geoip_disable: !disableGeoip }),
-        disableGeoip,
-      })
-      expect(events).toHaveLength(1)
-      expect(events[0].properties.$geoip_disable).toBe(disableGeoip)
-    }
-  )
+  test('disableGeoip: true wins over a $geoip_disable: false property', async () => {
+    const events = stubCapture()
+    const t = convexTest(schema, modules)
+    await t.action(api.lib.capture, {
+      distinctId: 'user-1',
+      event: 'signed_up',
+      properties: JSON.stringify({ $geoip_disable: false }),
+      disableGeoip: true,
+    })
+    expect(events).toHaveLength(1)
+    expect(events[0].properties.$geoip_disable).toBe(true)
+  })
+
+  test('a $geoip_disable: true property keeps GeoIP off when disableGeoip is false', async () => {
+    const events = stubCapture()
+    const t = convexTest(schema, modules)
+    await t.action(api.lib.capture, {
+      distinctId: 'user-1',
+      event: 'signed_up',
+      properties: JSON.stringify({ $geoip_disable: true }),
+      disableGeoip: false,
+    })
+    expect(events[0].properties.$geoip_disable).toBe(true)
+  })
+
+  test('disableGeoip: false sends GeoIP on when no property sets it', async () => {
+    const events = stubCapture()
+    const t = convexTest(schema, modules)
+    await t.action(api.lib.capture, { distinctId: 'user-1', event: 'signed_up', disableGeoip: false })
+    expect(events[0].properties.$geoip_disable).not.toBe(true)
+  })
+
+  test('explicit groups replace a $groups property', async () => {
+    const events = stubCapture()
+    const t = convexTest(schema, modules)
+    await t.action(api.lib.capture, {
+      distinctId: 'user-1',
+      event: 'signed_up',
+      properties: JSON.stringify({ $groups: { team: 'injected' } }),
+      groups: JSON.stringify({ company: 'acme' }),
+    })
+    expect(events[0].properties.$groups).toEqual({ company: 'acme' })
+  })
+
+  test('a $groups property is kept when no groups are passed', async () => {
+    const events = stubCapture()
+    const t = convexTest(schema, modules)
+    await t.action(api.lib.capture, {
+      distinctId: 'user-1',
+      event: 'signed_up',
+      properties: JSON.stringify({ $groups: { team: 'own' } }),
+    })
+    expect(events[0].properties.$groups).toEqual({ team: 'own' })
+  })
 
   test('capture disables GeoIP by default even when a property enables it', async () => {
     const events = stubCapture()
