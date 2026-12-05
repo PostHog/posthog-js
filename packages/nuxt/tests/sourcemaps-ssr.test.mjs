@@ -71,8 +71,8 @@ function loadModule({
   existingDirs = [],
   publicDir = '/build/.output/public',
   serverDir = '/build/.output/server',
+  spawnCalls = [],
 } = {}) {
-  const spawnCalls = []
   const deletedFiles = []
   let publicUploadAttempts = 0
   const pluginCalls = []
@@ -162,9 +162,15 @@ async function runLifecycle({
   serverDir = '/build/.output/server',
   sourcemaps = {},
   files,
+  spawnCalls,
 }) {
-  const { mod, spawnCalls, deletedFiles } = loadModule({
+  const {
+    mod,
+    spawnCalls: calls,
+    deletedFiles,
+  } = loadModule({
     files,
+    spawnCalls,
     failPublicUpload,
     failServerUpload,
     failDelete,
@@ -240,7 +246,7 @@ async function runLifecycle({
     closeError ??= error
   }
 
-  return Object.assign(spawnCalls, { deletedFiles, closeError, laterCloseHookRan })
+  return Object.assign(calls, { deletedFiles, closeError, laterCloseHookRan })
 }
 
 function findCall(calls, op, directory) {
@@ -310,6 +316,28 @@ for (const call of releaseCalls) {
     ['my-app', '1.2.3', '42'],
     `expected the configured release on every CLI call. Got: ${dump}`
   )
+}
+
+// The removed sourcemap options must stop the build before any upload. Ignoring `envId` would
+// upload to whatever project HOG_PROJECT_ID points at.
+for (const [option, replacement] of [
+  ['envId', 'projectId'],
+  ['version', 'releaseVersion'],
+  ['project', 'releaseName'],
+]) {
+  const spawnCalls = []
+  let setupError
+  try {
+    await runLifecycle({ ssr: true, sourcemaps: { [option]: 'old-value' }, spawnCalls })
+  } catch (error) {
+    setupError = error
+  }
+  assert.match(
+    String(setupError?.message),
+    new RegExp(`sourcemaps\\.${option}.*sourcemaps\\.${replacement}`),
+    `${option}: expected setup to fail and name the replacement`
+  )
+  assert.deepEqual(spawnCalls, [], `${option}: expected no hog runs`)
 }
 
 // hog fails inject and upload on a directory with no sourcemaps, such as an API-only app's

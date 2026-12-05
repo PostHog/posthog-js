@@ -117,6 +117,7 @@ export default defineNuxtModule<ModuleOptions>({
     }
 
     const sourcemapsConfig = options.sourcemaps
+    assertNoRemovedSourcemapOptions(sourcemapsConfig)
     const deleteAfterUpload = sourcemapsConfig.deleteAfterUpload ?? true
     let publicDir: string | undefined
     let serverDir: string | undefined
@@ -277,6 +278,18 @@ async function deleteSourcemaps(directory: string) {
     )
   } catch (error) {
     console.error(`Failed to delete sourcemaps (${directory}):`, error)
+  }
+}
+
+/** A JavaScript config can still pass options removed in 2.0.0, which would otherwise be ignored. */
+function assertNoRemovedSourcemapOptions(sourcemapsConfig: SourcemapsConfig) {
+  const replacements = { envId: 'projectId', version: 'releaseVersion', project: 'releaseName' }
+  for (const [removed, replacement] of Object.entries(replacements)) {
+    if (Object.hasOwn(sourcemapsConfig, removed)) {
+      throw new Error(
+        `[PostHog] sourcemaps.${removed} was removed in @posthog/nuxt 2.0.0. Rename it to sourcemaps.${replacement}.`
+      )
+    }
   }
 }
 
