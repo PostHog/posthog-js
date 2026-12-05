@@ -58,6 +58,13 @@ export interface ModuleOptions {
   publicKey: string
   debug?: boolean
   cliBinaryPath?: string
+  /**
+   * When the browser SDK loads. `'eager'` (default) bundles posthog-js into the entry chunk and initializes it before
+   * hydration. `'lazy'` loads posthog-js in a separate chunk once the app is ready, so `usePostHog()` returns
+   * `undefined` until then and autocapture and session recording start when it loads. Calls made through
+   * `useQueuedPostHog()` before then are queued and sent once it loads.
+   */
+  clientLoading?: 'eager' | 'lazy'
   clientConfig?: PostHogClientConfig
   serverConfig?: PostHogServerConfig
   sourcemaps: SourcemapsConfig | undefined
@@ -100,7 +107,9 @@ export default defineNuxtModule<ModuleOptions>({
     const resolver = createResolver(import.meta.url)
     const normalizedPublicKey = normalizeApiKey(options.publicKey)
     const normalizedHost = normalizeHost(options.host)
-    addPlugin({ src: resolver.resolve('./runtime/vue-plugin'), mode: 'client' })
+    // Pick the plugin at build time: a runtime branch would keep the static posthog-js import in the entry chunk.
+    const clientPlugin = options.clientLoading === 'lazy' ? './runtime/vue-plugin-lazy' : './runtime/vue-plugin'
+    addPlugin({ src: resolver.resolve(clientPlugin), mode: 'client' })
     const nitroPlugin = Number.parseInt(getNuxtVersion(nuxt), 10) >= 5 ? 'nitro-plugin-v3' : 'nitro-plugin-v2'
     addServerPlugin(resolver.resolve(`./runtime/${nitroPlugin}`))
     addImportsDir(resolver.resolve('./runtime/composables'))
