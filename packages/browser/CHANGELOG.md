@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.457.11
+
+### Patch Changes
+
+- [#6055](https://github.com/PostHog/posthog-js/pull/6055) [`a733c00`](https://github.com/PostHog/posthog-js/commit/a733c008b4ad3580788d0d26d7fd21e82442ed87) Thanks [@AkashBR](https://github.com/AkashBR)! - Capture `console.error` calls with a non-Error value when posthog-js is served from the PostHog CDN. The console wrapper builds their stack itself, so it ends in SDK frames, and the filter for exceptions thrown by the SDK dropped them. Other exceptions whose stack ends in the SDK are still dropped.
+  (2026-12-05)
+
 ## 1.457.10
 
 ### Patch Changes
