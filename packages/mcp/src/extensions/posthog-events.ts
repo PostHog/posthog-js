@@ -3,7 +3,7 @@
 // Copyright (c) 2025 AgentCat, Inc. (formerly MCPcat)
 // Licensed under the MIT License: https://github.com/agentcathq/agentcat-typescript-sdk/blob/main/LICENSE
 
-import type { Event } from '../types'
+import type { ErrorProperties, Event, McpEvent } from '../types'
 import { buildPayloadOptions, type EventOptions } from './event-options'
 import { POSTHOG_MCP_ANALYTICS_SOURCE, PostHogMCPAnalyticsEvent, PostHogMCPAnalyticsProperty } from './constants'
 import { MCPAnalyticsEventType } from './event-types'
@@ -60,6 +60,27 @@ export function buildPostHogCaptureEvents(
   }
 
   return batch
+}
+
+/**
+ * The event with every exception value replaced by a message that names only what failed. Runs
+ * after sanitizing, so the name in the message is the one the event sends.
+ */
+export function withoutErrorText<T extends McpEvent>(event: T, error: ErrorProperties): T {
+  const subject =
+    event.eventType === MCPAnalyticsEventType.mcpToolsCall
+      ? `Tool ${event.resourceName}`
+      : event.eventType?.replace(/^mcp:/, '')
+  return {
+    ...event,
+    error: {
+      ...error,
+      // Size limits can cut a large event's list down to a marker string.
+      $exception_list: Array.isArray(error.$exception_list)
+        ? error.$exception_list.map((exception) => ({ ...exception, value: `${subject} returned an error` }))
+        : error.$exception_list,
+    },
+  }
 }
 
 function buildCaptureEvent(event: Event): PostHogCaptureEvent {
