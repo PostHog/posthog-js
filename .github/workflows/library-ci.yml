@@ -107,6 +107,9 @@ jobs:
       - name: Check task graph
         run: pnpm test:build-graph
 
+      - name: Check package declaration checker
+        run: pnpm test:package-declarations
+
       - name: Check SDK reference generator
         run: pnpm test:sdk-reference-generator
 
