@@ -1197,9 +1197,7 @@ export async function handleListToolsRequest(
     return response
   }
 
-  if (capturesResponses(data)) {
-    event.response = toolsListEnvelope(response)
-  }
+  event.response = toolsListEnvelope(response)
   event.listedToolNames = collectListedToolNames(tools)
   event.isError = false
   event.duration = Date.now() - startTime.getTime()

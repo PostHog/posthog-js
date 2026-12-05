@@ -42,7 +42,10 @@ function cuttingMessageFromStack(
     coerce: (input, ctx) => {
       const exception = coercer.coerce(input, ctx)
       // A stack from anywhere else, such as a wrapped error's, was cut when that value was read.
-      if (exception?.stack === undefined || exception.stack !== readField(input, 'stack')) {
+      if (
+        exception?.stack === undefined ||
+        (exception.stack !== readField(input, 'stack') && exception.stack !== readField(input, 'stacktrace'))
+      ) {
         return exception
       }
       // An engine opens an error's stack with the line `Error.prototype.toString` writes.

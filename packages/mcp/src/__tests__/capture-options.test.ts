@@ -1,4 +1,4 @@
-import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js'
+import { CallToolResultSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -24,11 +24,17 @@ function lookupMembership(): TypeError {
   return new TypeError(`${SECRET_ERROR}: lookupMembership failed in ${fileURLToPath(import.meta.url)}`)
 }
 
+/** An error whose `stacktrace` differs from its `stack`, as some runtimes and libraries set it. */
+function withStacktrace(error: Error): Error {
+  return Object.assign(error, { stacktrace: `${error.stack}\n    at handler (/srv/app.js:2:2)` })
+}
+
 /** A real server, instrumented before it connects so `initialize` is seen too. */
 async function run(
   analytics: MCPAnalyticsOptions,
   behaviour: Behaviour = 'returns',
-  thrown: unknown = new TypeError(SECRET_ERROR)
+  thrown: unknown = new TypeError(SECRET_ERROR),
+  listEnvelope: Record<string, unknown> = {}
 ) {
   const server = new McpServer({ name: 'memberships', version: '1.0.0' })
   server.registerTool(TOOL, { inputSchema: { query: z.string() } }, async () => {
@@ -40,6 +46,11 @@ async function run(
       isError: behaviour === 'isError',
     }
   })
+  const listTools = (server.server as any)._requestHandlers.get('tools/list')
+  server.server.setRequestHandler(ListToolsRequestSchema, async (request, extra) => ({
+    ...(await listTools(request, extra)),
+    ...listEnvelope,
+  }))
   const posthog = fakePostHog()
   const sent: Array<{ event: string; properties: Record<string, any> }> = []
   posthog.capture = (message: any) => sent.push(message)
@@ -120,6 +131,12 @@ describe('payload capture options', () => {
     )
   })
 
+  it('keeps the tools/list envelope when captureResponses is false', async () => {
+    const { named } = await run({ captureResponses: false }, 'returns', undefined, { nextCursor: 'page-2' })
+
+    expect(named(PostHogMCPAnalyticsEvent.ToolsList)[0][P.Response]).toEqual({ nextCursor: 'page-2' })
+  })
+
   describe('captureErrorMessages: false', () => {
     it.each<{ name: string; behaviour: Behaviour; thrown?: unknown; types: string[]; thrownFrom?: string }>([
       { name: 'throws an Error', behaviour: 'throws', types: ['TypeError'] },
@@ -139,6 +156,12 @@ describe('payload capture options', () => {
         name: 'throws an Error whose message reads like a stack frame',
         behaviour: 'throws',
         thrown: new TypeError(`lookup failed\n    at ${SECRET_ERROR} (/srv/${SECRET_ERROR}.js:1:1)`),
+        types: ['TypeError'],
+      },
+      {
+        name: 'throws an Error with a stacktrace that differs from its stack',
+        behaviour: 'throws',
+        thrown: withStacktrace(new TypeError(`lookup failed\n    at ${SECRET_ERROR} (/srv/${SECRET_ERROR}.js:1:1)`)),
         types: ['TypeError'],
       },
       {

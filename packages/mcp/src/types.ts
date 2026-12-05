@@ -319,8 +319,8 @@ export interface MCPAnalyticsOptions {
   captureParameters?: boolean
   /**
    * Capture results as `$mcp_response`, and what an `input_required` round asks for as
-   * `$mcp_input_requests`. On by default; `false` sends `$mcp_response` on no event and never
-   * builds it. A round keeps only the `method` of each request and, for an elicitation, its
+   * `$mcp_input_requests`. On by default; `false` sends `$mcp_response` on no event but a
+   * `tools/list`, which keeps only its result envelope, and never builds the rest. A round keeps only the `method` of each request and, for an elicitation, its
    * `mode`.
    */
   captureResponses?: boolean
