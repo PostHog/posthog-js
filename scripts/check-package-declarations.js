@@ -8,8 +8,6 @@ const ts = require('typescript')
 const BASELINE = new Set([
     // Nuxt's generated .nuxt/tsconfig.json maps @nuxt/schema in every Nuxt app, which the module types augment.
     '@posthog/nuxt: types import undeclared package @nuxt/schema',
-    // Remove after https://github.com/PostHog/posthog-js/pull/6079 merges.
-    'posthog-node: types import undeclared package express',
 ])
 
 const builtins = new Set(builtinModules)
