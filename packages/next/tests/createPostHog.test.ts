@@ -51,8 +51,11 @@ vi.mock('../src/server/clientCache.node', () => ({
     getOrCreateNodeClient: (...args: unknown[]) => mockGetOrCreateNodeClient(...args),
 }))
 
+import http from 'node:http'
+import { Socket } from 'node:net'
+import type { GetServerSidePropsContext, NextApiRequest, NextApiResponse } from 'next'
 import { createPostHog } from '../src/server/createPostHog'
-import { createPostHog as createPagesPostHog } from '../src/pages/createPostHog'
+import { createPostHog as createPagesPostHog, type PagesPostHogContext } from '../src/pages/createPostHog'
 import { cookies, headers } from 'next/headers.js'
 
 describe('createPostHog', () => {
@@ -413,19 +416,35 @@ describe('createPostHog', () => {
     })
 
     describe('createPostHog (Pages Router)', () => {
-        function createMockPagesContext(pagesCookies: Record<string, string> = {}) {
+        function createMockPagesRequest(
+            pagesCookies: Record<string, string> = {},
+            extraHeaders: Record<string, string> = {}
+        ) {
             return {
-                req: {
-                    headers: {
-                        cookie: Object.entries(pagesCookies)
-                            .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
-                            .join('; '),
-                    },
+                headers: {
+                    cookie: Object.entries(pagesCookies)
+                        .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+                        .join('; '),
+                    ...extraHeaders,
                 },
-                res: {},
-                query: {},
+                cookies: pagesCookies,
+            } as unknown as NextApiRequest
+        }
+
+        function createMockPagesResponse() {
+            return {} as unknown as NextApiResponse
+        }
+
+        function createMockPagesContext(
+            pagesCookies: Record<string, string> = {},
+            extraHeaders: Record<string, string> = {}
+        ): GetServerSidePropsContext {
+            return {
+                req: createMockPagesRequest(pagesCookies, extraHeaders),
+                res: createMockPagesResponse(),
+                query: { slug: 'hello' },
                 resolvedUrl: '/test',
-            } as never
+            } as unknown as GetServerSidePropsContext
         }
 
         it.each([
@@ -446,7 +465,9 @@ describe('createPostHog', () => {
             const { getPostHog } = createPagesPostHog({
                 projectToken: 'phc_test123',
                 getDistinctId: (resolverContext) => {
+                    expect(resolverContext).toBe(ctx)
                     expect(resolverContext.req).toBe(ctx.req)
+                    expect(resolverContext.res).toBe(ctx.res)
                     return 'server-user'
                 },
             })
@@ -512,6 +533,270 @@ describe('createPostHog', () => {
             await getPostHog(ctx)
 
             expect(mockEnterContext).not.toHaveBeenCalled()
+        })
+
+        describe.each([
+            [
+                'object form ({ req, res })',
+                (
+                    getPostHog: ReturnType<typeof createPagesPostHog>['getPostHog'],
+                    req: NextApiRequest,
+                    res: NextApiResponse
+                ) => getPostHog({ req, res }),
+            ],
+            [
+                'positional form (req, res)',
+                (
+                    getPostHog: ReturnType<typeof createPagesPostHog>['getPostHog'],
+                    req: NextApiRequest,
+                    res: NextApiResponse
+                ) => getPostHog(req, res),
+            ],
+        ])('Pages API route support — %s', (_form, callGetPostHog) => {
+            it('reads identity and session context from cookies', async () => {
+                const req = createMockPagesRequest({
+                    ph_phc_test123_posthog: JSON.stringify({
+                        distinct_id: 'cookie-user',
+                        $device_id: 'device_xyz',
+                        $sesid: [1708700000000, 'cookie-session', 1708700000000],
+                    }),
+                })
+                const res = createMockPagesResponse()
+
+                const { getPostHog } = createPagesPostHog({ projectToken: 'phc_test123' })
+                const client = await callGetPostHog(getPostHog, req, res)
+                client.capture({ event: 'api_event' })
+
+                expect(mockEnterContext).not.toHaveBeenCalled()
+                expect(mockWithContext).toHaveBeenCalledWith(
+                    {
+                        distinctId: 'cookie-user',
+                        sessionId: 'cookie-session',
+                        properties: { $session_id: 'cookie-session', $device_id: 'device_xyz' },
+                    },
+                    expect.any(Function)
+                )
+            })
+
+            it('reads tracing headers from the API request', async () => {
+                const req = createMockPagesRequest(
+                    {},
+                    {
+                        'x-posthog-distinct-id': 'header-user',
+                        'x-posthog-session-id': 'header-session',
+                        'x-posthog-window-id': 'header-window',
+                    }
+                )
+                const res = createMockPagesResponse()
+
+                const { getPostHog } = createPagesPostHog({ projectToken: 'phc_test123' })
+                const client = await callGetPostHog(getPostHog, req, res)
+                client.capture({ event: 'api_event' })
+
+                expect(mockWithContext).toHaveBeenCalledWith(
+                    {
+                        distinctId: 'header-user',
+                        sessionId: 'header-session',
+                        properties: {
+                            $session_id: 'header-session',
+                            $window_id: 'header-window',
+                        },
+                    },
+                    expect.any(Function)
+                )
+            })
+
+            it('passes { req, res } to getDistinctId and overrides cookie identity', async () => {
+                const req = createMockPagesRequest({
+                    ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'cookie-user' }),
+                })
+                const res = createMockPagesResponse()
+                const getDistinctId = vi.fn((resolverContext: PagesPostHogContext) => {
+                    expect(resolverContext.req).toBe(req)
+                    expect(resolverContext.res).toBe(res)
+                    return 'server-user'
+                })
+
+                const { getPostHog } = createPagesPostHog({
+                    projectToken: 'phc_test123',
+                    getDistinctId,
+                })
+                const client = await callGetPostHog(getPostHog, req, res)
+                client.capture({ event: 'api_event' })
+
+                expect(getDistinctId).toHaveBeenCalledTimes(1)
+                expect(mockWithContext).toHaveBeenCalledWith(
+                    expect.objectContaining({ distinctId: 'server-user' }),
+                    expect.any(Function)
+                )
+            })
+
+            it('falls back to cookie identity when getDistinctId returns null', async () => {
+                const req = createMockPagesRequest({
+                    ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'cookie-user' }),
+                })
+                const res = createMockPagesResponse()
+
+                const { getPostHog } = createPagesPostHog({
+                    projectToken: 'phc_test123',
+                    getDistinctId: () => null,
+                })
+                const client = await callGetPostHog(getPostHog, req, res)
+                client.capture({ event: 'api_event' })
+
+                expect(mockWithContext).toHaveBeenCalledWith(
+                    expect.objectContaining({ distinctId: 'cookie-user' }),
+                    expect.any(Function)
+                )
+            })
+
+            it('respects opt-out cookie and skips getDistinctId', async () => {
+                const getDistinctId = vi.fn(() => 'server-user')
+                const req = createMockPagesRequest({
+                    ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'cookie-user' }),
+                    __ph_opt_in_out_phc_test123: '0',
+                })
+                const res = createMockPagesResponse()
+
+                const { getPostHog } = createPagesPostHog({
+                    projectToken: 'phc_test123',
+                    getDistinctId,
+                })
+                const client = await callGetPostHog(getPostHog, req, res)
+                client.capture({ event: 'should_not_send' })
+
+                expect(await client.getAllFlags()).toEqual({})
+                expect(getDistinctId).not.toHaveBeenCalled()
+                expect(mockCapture).not.toHaveBeenCalled()
+                expect(mockWithContext).not.toHaveBeenCalled()
+            })
+
+            it('respects opt_out_capturing_by_default consent config', async () => {
+                const getDistinctId = vi.fn(() => 'server-user')
+                const req = createMockPagesRequest()
+                const res = createMockPagesResponse()
+
+                const { getPostHog } = createPagesPostHog({
+                    projectToken: 'phc_test123',
+                    getDistinctId,
+                    consent: { opt_out_capturing_by_default: true },
+                })
+                const client = await callGetPostHog(getPostHog, req, res)
+                client.capture({ event: 'should_not_send' })
+
+                expect(await client.getAllFlags()).toEqual({})
+                expect(getDistinctId).not.toHaveBeenCalled()
+                expect(mockCapture).not.toHaveBeenCalled()
+                expect(mockWithContext).not.toHaveBeenCalled()
+            })
+        })
+
+        it('resolves distinct id from a getServerSession-style (req, res) helper across GSSP and API routes', async () => {
+            const mockGetServerSession = vi.fn(
+                (
+                    req: GetServerSidePropsContext['req'],
+                    res: GetServerSidePropsContext['res']
+                ): Promise<{ user?: { id?: string } } | null> => {
+                    void req
+                    void res
+                    return Promise.resolve({ user: { id: 'session-user' } })
+                }
+            )
+
+            const { getPostHog } = createPagesPostHog({
+                projectToken: 'phc_test123',
+                getDistinctId: async (ctx) => (await mockGetServerSession(ctx.req, ctx.res))?.user?.id,
+            })
+
+            const gsspCtx = createMockPagesContext()
+            const apiReq = createMockPagesRequest()
+            const apiRes = createMockPagesResponse()
+
+            const clientFromGssp = await getPostHog(gsspCtx)
+            const clientFromObj = await getPostHog({ req: apiReq, res: apiRes })
+            const clientFromPositional = await getPostHog(apiReq, apiRes)
+
+            clientFromGssp.capture({ event: 'from_gssp' })
+            clientFromObj.capture({ event: 'from_obj' })
+            clientFromPositional.capture({ event: 'from_positional' })
+
+            expect(mockGetServerSession).toHaveBeenNthCalledWith(1, gsspCtx.req, gsspCtx.res)
+            expect(mockGetServerSession).toHaveBeenNthCalledWith(2, apiReq, apiRes)
+            expect(mockGetServerSession).toHaveBeenNthCalledWith(3, apiReq, apiRes)
+            expect(mockWithContext).toHaveBeenCalledTimes(3)
+            for (const call of mockWithContext.mock.calls) {
+                expect(call[0]).toEqual(expect.objectContaining({ distinctId: 'session-user' }))
+            }
+        })
+
+        it('throws a descriptive TypeError in plain JS when called without res or with an invalid context', async () => {
+            const { getPostHog } = createPagesPostHog({ projectToken: 'phc_test123' })
+            const apiReq = createMockPagesRequest()
+            const untypedGetPostHog = getPostHog as unknown as (...args: unknown[]) => Promise<unknown>
+            const expectedError = new TypeError(
+                '[PostHog Next.js] getPostHog() requires a Pages Router context ({ req, res }) or (req, res).'
+            )
+
+            await expect(untypedGetPostHog(apiReq)).rejects.toThrow(expectedError)
+            await expect(untypedGetPostHog(undefined)).rejects.toThrow(expectedError)
+            await expect(untypedGetPostHog({ req: apiReq })).rejects.toThrow(expectedError)
+            await expect(untypedGetPostHog({ req: apiReq, res: undefined })).rejects.toThrow(expectedError)
+            await expect(untypedGetPostHog(apiReq, 0)).rejects.toThrow(expectedError)
+
+            const socket = new Socket()
+            try {
+                const incomingMessage = new http.IncomingMessage(socket)
+                const serverResponse = new http.ServerResponse(incomingMessage)
+                await expect(untypedGetPostHog(serverResponse)).rejects.toThrow(expectedError)
+            } finally {
+                socket.destroy()
+            }
+        })
+
+        it('rejects callable res values before invoking getDistinctId in both object and positional forms', async () => {
+            const getDistinctId = vi.fn(() => 'server-user')
+            const { getPostHog } = createPagesPostHog({ projectToken: 'phc_test123', getDistinctId })
+            const apiReq = createMockPagesRequest({
+                ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'cookie-user' }),
+            })
+            const apiRes = createMockPagesResponse()
+            const nextCallback = vi.fn()
+            const untypedGetPostHog = getPostHog as unknown as (...args: unknown[]) => Promise<unknown>
+            const expectedError = new TypeError(
+                '[PostHog Next.js] getPostHog() requires a Pages Router context ({ req, res }) or (req, res).'
+            )
+
+            await expect(untypedGetPostHog(apiReq, nextCallback)).rejects.toThrow(expectedError)
+            await expect(untypedGetPostHog({ req: apiReq, res: nextCallback })).rejects.toThrow(expectedError)
+            await expect(untypedGetPostHog(nextCallback, apiRes)).rejects.toThrow(expectedError)
+            await expect(untypedGetPostHog({ req: nextCallback, res: apiRes })).rejects.toThrow(expectedError)
+            await expect(untypedGetPostHog(nextCallback)).rejects.toThrow(expectedError)
+
+            expect(getDistinctId).not.toHaveBeenCalled()
+            expect(nextCallback).not.toHaveBeenCalled()
+            expect(mockWithContext).not.toHaveBeenCalled()
+        })
+
+        it('preserves a context object when an unexpected second argument is passed', async () => {
+            const ctx = createMockPagesContext({
+                ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'cookie-user' }),
+            })
+            const getDistinctId = vi.fn((resolverContext: PagesPostHogContext) => {
+                expect(resolverContext).toBe(ctx)
+                return 'server-user'
+            })
+
+            const { getPostHog } = createPagesPostHog({ projectToken: 'phc_test123', getDistinctId })
+            const untypedGetPostHog = getPostHog as unknown as (...args: unknown[]) => ReturnType<typeof getPostHog>
+
+            const client = await untypedGetPostHog(ctx, 0)
+            client.capture({ event: 'mapped_event' })
+
+            expect(getDistinctId).toHaveBeenCalledWith(ctx)
+            expect(mockWithContext).toHaveBeenCalledWith(
+                expect.objectContaining({ distinctId: 'server-user' }),
+                expect.any(Function)
+            )
         })
     })
 })
