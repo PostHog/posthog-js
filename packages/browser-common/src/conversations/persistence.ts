@@ -6,6 +6,8 @@ const logger = createLogger('[ConversationsPersistence]')
 
 export interface ConversationsStorageData {
     widgetSessionId?: string
+    widgetSessionRestored?: boolean
+    widgetSessionOwner?: string
     ticketId?: string | null
     widgetState?: 'open' | 'closed'
     userTraits?: UserProvidedTraits | null
@@ -32,6 +34,9 @@ export function getConversationsStorageKey(token: string | undefined): string | 
  */
 export class ConversationsPersistence {
     private _cachedWidgetSessionId: string | null = null
+    // Cached with the session ID this tab uses, so a failed write or another tab's rotation
+    // cannot clear the mark while this tab still holds the restored ID.
+    private _cachedWidgetSessionRestored: boolean = false
     private _createdWidgetSessionId: boolean = false
 
     constructor(
@@ -52,7 +57,9 @@ export class ConversationsPersistence {
             return this._cachedWidgetSessionId
         }
 
-        let sessionId = this._read()?.widgetSessionId
+        const stored = this._read()
+        let sessionId = stored?.widgetSessionId
+        this._cachedWidgetSessionRestored = !!sessionId && stored?.widgetSessionRestored === true
 
         if (!sessionId) {
             sessionId = uuidv7()
@@ -80,6 +87,51 @@ export class ConversationsPersistence {
         this._createdWidgetSessionId = false
         const data = this._read() || {}
         this._write({ ...data, widgetSessionId: id })
+        this.markWidgetSessionRestored()
+    }
+
+    /**
+     * Mark the current session as holding tickets that a restore link brought in.
+     */
+    markWidgetSessionRestored(): void {
+        this._cachedWidgetSessionRestored = true
+        const data = this._read() || {}
+        this._write({ ...data, widgetSessionRestored: true })
+    }
+
+    /**
+     * Whether the current session ID came from a restore link rather than from this browser.
+     * Anyone can send a restore link, so such a session must not be handed to a verified user.
+     */
+    isRestoredWidgetSession(): boolean {
+        if (!this._cachedWidgetSessionRestored) {
+            // Another tab may have restored into the session this tab holds. Latch the mark so a
+            // later rotation in another tab cannot clear it while this tab still holds the ID.
+            const stored = this._read()
+            this._cachedWidgetSessionRestored =
+                !!this._cachedWidgetSessionId &&
+                stored?.widgetSessionId === this._cachedWidgetSessionId &&
+                stored?.widgetSessionRestored === true
+        }
+        return this._cachedWidgetSessionRestored
+    }
+
+    /**
+     * Replace the widget session ID with a new one, keeping the rest of the stored state.
+     */
+    rotateWidgetSessionId(): string {
+        const sessionId = uuidv7()
+        const data = this._read() || {}
+        delete data.widgetSessionRestored
+        delete data.widgetSessionOwner
+        if (!this._write({ ...data, widgetSessionId: sessionId })) {
+            // The old ID must not come back on the next load, so drop the stored state instead.
+            this._remove()
+        }
+        this._cachedWidgetSessionId = sessionId
+        this._cachedWidgetSessionRestored = false
+        this._createdWidgetSessionId = true
+        return sessionId
     }
 
     /**
@@ -88,9 +140,12 @@ export class ConversationsPersistence {
      */
     clearWidgetSessionId(): void {
         this._cachedWidgetSessionId = null
+        this._cachedWidgetSessionRestored = false
         const data = this._read()
         if (data) {
             delete data.widgetSessionId
+            delete data.widgetSessionRestored
+            delete data.widgetSessionOwner
             this._write(data)
         }
     }
@@ -140,8 +195,25 @@ export class ConversationsPersistence {
         }
     }
 
+    /**
+     * The verified distinct ID the current session was last handed to, if any.
+     */
+    getWidgetSessionOwner(): string | null {
+        return this._read()?.widgetSessionOwner ?? null
+    }
+
+    setWidgetSessionOwner(distinctId: string): void {
+        const data = this._read() || {}
+        this._write({ ...data, widgetSessionOwner: distinctId })
+    }
+
     clearAll(): void {
         this._cachedWidgetSessionId = null
+        this._cachedWidgetSessionRestored = false
+        this._remove()
+    }
+
+    private _remove(): void {
         if (this._storageKey) {
             try {
                 this._storage()?.removeItem(this._storageKey)
@@ -163,14 +235,16 @@ export class ConversationsPersistence {
         }
     }
 
-    protected _write(data: ConversationsStorageData): void {
+    protected _write(data: ConversationsStorageData): boolean {
         if (!this._storageKey) {
-            return
+            return false
         }
         try {
             this._storage()?.setItem(this._storageKey, JSON.stringify(data))
+            return true
         } catch (error) {
             logger.error('Failed to write to localStorage', error)
+            return false
         }
     }
 }
