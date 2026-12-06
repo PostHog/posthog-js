@@ -997,6 +997,9 @@ importers:
       rxjs:
         specifier: ^7.8.0
         version: 7.8.2
+      terser:
+        specifier: 'catalog:'
+        version: 5.51.3
       typescript:
         specifier: catalog:native
         version: 7.0.2

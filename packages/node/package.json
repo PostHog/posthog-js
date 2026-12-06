@@ -65,6 +65,7 @@
     "react-dom": "catalog:",
     "react-router": "7.18.5",
     "rxjs": "^7.8.0",
+    "terser": "catalog:",
     "typescript": "catalog:native",
     "vitest": "catalog:"
   },
