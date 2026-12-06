@@ -84,11 +84,7 @@ function scriptEntrypoints(packageRoot, packageJson) {
     addLegacy(packageJson.module, true)
     addLegacy(packageJson['react-native'])
     addLegacy(packageJson.main ?? 'index.js')
-    // A browser field is either the browser root or a map of replacement files, which browser bundlers load instead.
     if (typeof packageJson.browser === 'string') addLegacy(packageJson.browser)
-    else if (packageJson.browser && typeof packageJson.browser === 'object') {
-        for (const replacement of Object.values(packageJson.browser)) addLegacy(replacement)
-    }
     return entrypoints
 }
 
@@ -160,8 +156,8 @@ async function checkPackageImports(packageRoot) {
                 {
                     name: 'external-packages',
                     setup(pluginBuild) {
-                        pluginBuild.onResolve({ filter: /^[^./]/ }, ({ path: specifier }) =>
-                            packageNameOf(specifier) === packageJson.name
+                        pluginBuild.onResolve({ filter: /^[^./]/ }, ({ path: specifier, kind }) =>
+                            kind === 'entry-point' || packageNameOf(specifier) === packageJson.name
                                 ? undefined
                                 : { path: specifier, external: true }
                         )
