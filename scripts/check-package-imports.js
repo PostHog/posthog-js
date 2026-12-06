@@ -48,6 +48,26 @@ function listFiles(root, directory = root, files = []) {
 
 const isScript = (file) => /\.[cm]?js$/.test(file)
 
+// Node substitutes the same matched text for every `*` in an exports target.
+function matchesPattern(pattern, file) {
+    const [first, ...rest] = pattern.split('*')
+    if (!file.startsWith(first)) return false
+    for (let end = first.length + 1; end <= file.length; end++) {
+        const match = file.slice(first.length, end)
+        if (rest.reduce((expected, part) => expected + match + part, first) === file) return true
+    }
+    return false
+}
+
+// The `type` of the nearest package.json that encloses `file`, which decides how Node loads a .js file.
+function packageTypeOf(packageRoot, file) {
+    for (let directory = path.dirname(file); directory.startsWith(packageRoot); directory = path.dirname(directory)) {
+        const manifest = path.join(directory, 'package.json')
+        if (fs.existsSync(manifest)) return JSON.parse(fs.readFileSync(manifest, 'utf8')).type
+    }
+    return undefined
+}
+
 // Maps each JavaScript entry file to whether it is reachable from the package root (`.`) and whether it is ESM.
 function scriptEntrypoints(packageRoot, packageJson) {
     const files = listFiles(packageRoot)
@@ -60,10 +80,7 @@ function scriptEntrypoints(packageRoot, packageJson) {
     const addExport = (target, isRoot) => {
         if (typeof target !== 'string') return
         const pattern = path.posix.normalize(target)
-        const [prefix, suffix] = pattern.split('*')
-        const matches = pattern.includes('*')
-            ? files.filter((file) => file.startsWith(prefix) && file.endsWith(suffix))
-            : [pattern]
+        const matches = pattern.includes('*') ? files.filter((file) => matchesPattern(pattern, file)) : [pattern]
         for (const file of matches.filter(isScript)) record(file, isRoot, false)
     }
     // Legacy fields may leave out the extension or point at a directory, as Node's CommonJS resolver allows.
@@ -128,7 +145,12 @@ async function checkPackageImports(packageRoot) {
         ...Object.keys(packageJson.dependencies ?? {}),
         ...Object.keys(packageJson.peerDependencies ?? {}).filter((name) => !optionalPeers.has(name)),
     ])
-    const declared = new Set([packageJson.name, ...required, ...optionalPeers])
+    const declared = new Set([
+        packageJson.name,
+        ...required,
+        ...optionalPeers,
+        ...Object.keys(packageJson.optionalDependencies ?? {}),
+    ])
     const violations = new Map()
     const report = (message, file) => {
         const key = `${packageJson.name}: ${message}`
@@ -140,7 +162,8 @@ async function checkPackageImports(packageRoot) {
         if (!fs.existsSync(entrypoint)) continue
         // Keep CommonJS as CommonJS: converting it to ESM hides require() calls behind an esbuild helper.
         const format =
-            !isModule && (file.endsWith('.cjs') || (file.endsWith('.js') && packageJson.type !== 'module'))
+            !isModule &&
+            (file.endsWith('.cjs') || (file.endsWith('.js') && packageTypeOf(packageRoot, entrypoint) !== 'module'))
                 ? 'cjs'
                 : 'esm'
         // Inline the package's own modules and keep every other package external.

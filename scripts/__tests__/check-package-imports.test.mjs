@@ -164,3 +164,22 @@ test('checks extensionless wildcard exports and an extensionless main', async ()
         'sdk: root entry point imports optional peer extra',
     ])
 })
+
+test('handles optionalDependencies, repeated wildcards and nested ESM package scopes', async () => {
+    const violations = await check(
+        {
+            exports: {
+                '.': { import: './esm/index.js', require: './index.cjs' },
+                './plugins/*': './dist/*/index-*.js',
+            },
+            optionalDependencies: { native: '1' },
+        },
+        {
+            'index.cjs': "try {\n  module.exports = require('native')\n} catch {}\n",
+            'esm/package.json': JSON.stringify({ type: 'module' }),
+            'esm/index.js': 'await Promise.resolve()\nexport {}\n',
+            'dist/foo/index-foo.js': "module.exports = require('missing')\n",
+        }
+    )
+    assert.deepEqual(violations, ['sdk: imports undeclared package missing'])
+})
