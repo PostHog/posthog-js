@@ -110,3 +110,65 @@ describe('_send_request onDispatch', () => {
         expect(request).not.toHaveBeenCalled()
     })
 })
+
+describe('_send_request on_request_error', () => {
+    let posthog: PostHog
+    let onRequestError: ReturnType<typeof vi.fn>
+
+    const respondWith = (response: { statusCode: number; text?: string; error?: unknown }) =>
+        vi.mocked(request).mockImplementation(((_options: any, callback: any) => callback(response)) as any)
+
+    beforeEach(async () => {
+        posthog = await createPosthogInstance(uuidv7(), { capture_pageview: false })
+        onRequestError = vi.fn()
+        posthog.config.on_request_error = onRequestError
+        vi.mocked(request).mockReset()
+    })
+
+    it('is called when the request gets no HTTP response, such as an ad blocker or network failure', () => {
+        const error = new TypeError('Failed to fetch')
+        respondWith({ statusCode: 0, error })
+        const callback = vi.fn()
+
+        posthog._send_request({ url: 'https://example.com/flags/', callback })
+
+        expect(onRequestError).toHaveBeenCalledTimes(1)
+        expect(onRequestError).toHaveBeenCalledWith({ statusCode: 0, error })
+        expect(callback).toHaveBeenCalledWith({ statusCode: 0, error })
+    })
+
+    it('is called once for each failed attempt', () => {
+        respondWith({ statusCode: 0, error: new TypeError('Failed to fetch') })
+
+        posthog._send_request({ url: 'https://example.com/flags/' })
+        posthog._send_request({ url: 'https://example.com/flags/' })
+
+        expect(onRequestError).toHaveBeenCalledTimes(2)
+    })
+
+    it('is still called for HTTP errors', () => {
+        respondWith({ statusCode: 500, text: 'oops' })
+
+        posthog._send_request({ url: 'https://example.com/flags/' })
+
+        expect(onRequestError).toHaveBeenCalledWith({ statusCode: 500, text: 'oops' })
+    })
+
+    it('is not called for a successful request', () => {
+        respondWith({ statusCode: 200, text: '{}' })
+
+        posthog._send_request({ url: 'https://example.com/flags/' })
+
+        expect(onRequestError).not.toHaveBeenCalled()
+    })
+
+    it('is not called when a request is dropped before it is sent', () => {
+        ;(posthog as any).__loaded = false
+        const callback = vi.fn()
+
+        posthog._send_request({ url: 'https://example.com/flags/', fireCallbackOnDrop: true, callback })
+
+        expect(callback).toHaveBeenCalledWith({ statusCode: 0 })
+        expect(onRequestError).not.toHaveBeenCalled()
+    })
+})
