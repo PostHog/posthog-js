@@ -1,7 +1,7 @@
 /* eslint-disable typescript/no-require-imports, posthog-js/no-direct-array-check -- A CommonJS CI check. */
 const fs = require('fs')
 const path = require('path')
-const { builtinModules } = require('module')
+const { isBuiltin } = require('module')
 const { build } = require('esbuild')
 const { minify } = require('terser')
 
@@ -29,7 +29,8 @@ const BASELINE = new Set([
     'posthog-react-native: root entry point imports optional peer react-native-svg',
 ])
 
-const builtins = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]))
+// Built-ins and URL imports such as `https:` or `data:` are not npm packages.
+const isPackageSpecifier = (specifier) => !isBuiltin(specifier) && !/^[a-z][a-z\d+.-]*:/i.test(specifier)
 
 function packageNameOf(specifier) {
     const parts = specifier.split('/')
@@ -45,11 +46,11 @@ function listFiles(root, directory = root, files = []) {
     return files
 }
 
-// Maps each JavaScript entry file to whether it is reachable from the package root (`.`).
+// Maps each JavaScript entry file to whether it is reachable from the package root (`.`) and whether it is ESM.
 function scriptEntrypoints(packageRoot, packageJson) {
     const files = listFiles(packageRoot)
     const entrypoints = new Map()
-    const add = (target, isRoot) => {
+    const add = (target, isRoot, isModule = false) => {
         if (typeof target !== 'string' || !/\.[cm]?js$/.test(target)) return
         const pattern = path.posix.normalize(target)
         // A `*` subpath pattern matches any packed file, across directories, as in Node.
@@ -57,7 +58,10 @@ function scriptEntrypoints(packageRoot, packageJson) {
         const matches = pattern.includes('*')
             ? files.filter((file) => file.startsWith(prefix) && file.endsWith(suffix))
             : [pattern]
-        for (const file of matches) entrypoints.set(file, entrypoints.get(file) || isRoot)
+        for (const file of matches) {
+            const previous = entrypoints.get(file)
+            entrypoints.set(file, { isRoot: previous?.isRoot || isRoot, isModule: previous?.isModule || isModule })
+        }
     }
     const walk = (value, isRoot) => {
         if (typeof value === 'string') add(value, isRoot)
@@ -67,7 +71,8 @@ function scriptEntrypoints(packageRoot, packageJson) {
         }
     }
     walk(packageJson.exports, true)
-    for (const field of ['main', 'module', 'react-native']) add(packageJson[field], true)
+    add(packageJson.module, true, true)
+    for (const field of ['main', 'react-native']) add(packageJson[field], true)
     if (typeof packageJson.browser === 'string') add(packageJson.browser, true)
     // Without exports or main, Node and bundlers load index.js.
     if (!packageJson.exports && !packageJson.main && files.includes('index.js')) add('index.js', true)
@@ -89,7 +94,7 @@ async function bundlerVisibleImports(code, resolveDir, format) {
                 name: 'record-bare-imports',
                 setup(pluginBuild) {
                     pluginBuild.onResolve({ filter: /^[^./]/ }, ({ path: specifier }) => {
-                        if (!builtins.has(specifier)) found.add(specifier)
+                        if (isPackageSpecifier(specifier)) found.add(specifier)
                         return { path: specifier, external: true }
                     })
                 },
@@ -121,11 +126,14 @@ async function checkPackageImports(packageRoot) {
         if (!violations.has(key)) violations.set(key, file)
     }
 
-    for (const [file, isRoot] of scriptEntrypoints(packageRoot, packageJson)) {
+    for (const [file, { isRoot, isModule }] of scriptEntrypoints(packageRoot, packageJson)) {
         const entrypoint = path.join(packageRoot, file)
         if (!fs.existsSync(entrypoint)) continue
         // Keep CommonJS as CommonJS: converting it to ESM hides require() calls behind an esbuild helper.
-        const format = file.endsWith('.cjs') || (file.endsWith('.js') && packageJson.type !== 'module') ? 'cjs' : 'esm'
+        const format =
+            !isModule && (file.endsWith('.cjs') || (file.endsWith('.js') && packageJson.type !== 'module'))
+                ? 'cjs'
+                : 'esm'
         // Inline the package's own modules and keep every other package external.
         const flattened = await build({
             entryPoints: [entrypoint],
@@ -134,8 +142,19 @@ async function checkPackageImports(packageRoot) {
             logLevel: 'silent',
             platform: 'neutral',
             format,
-            packages: 'external',
             mainFields: ['module', 'main'],
+            plugins: [
+                {
+                    name: 'external-packages',
+                    setup(pluginBuild) {
+                        pluginBuild.onResolve({ filter: /^[^./]/ }, ({ path: specifier }) =>
+                            packageNameOf(specifier) === packageJson.name
+                                ? undefined
+                                : { path: specifier, external: true }
+                        )
+                    },
+                },
+            ],
         })
         const code = flattened.outputFiles[0].text
         // Terser folds constants into import() calls the way Bun's minifier does, and Bun then resolves them.

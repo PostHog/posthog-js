@@ -121,3 +121,27 @@ test('checks the implicit index.js root when the manifest has no entry fields', 
     )
     assert.deepEqual(violations, ['sdk: root entry point imports optional peer extra'])
 })
+
+test('ignores prefix-only built-ins and URL imports, and bundles module entries as ESM', async () => {
+    const violations = await check(
+        { main: './index.cjs', module: './index.esm.js' },
+        {
+            'index.cjs': 'module.exports = {}\n',
+            'index.esm.js': [
+                "import test from 'node:test'",
+                "export const remote = () => import('https://cdn.example.com/module.js')",
+                'await Promise.resolve()',
+                'export { test }',
+            ].join('\n'),
+        }
+    )
+    assert.deepEqual(violations, [])
+})
+
+test('follows self-references from the root entry point', async () => {
+    const violations = await check(withOptionalPeer, {
+        'dist/index.mjs': "export * from 'sdk/extra'\n",
+        'dist/extra.mjs': "export * from 'extra'\n",
+    })
+    assert.deepEqual(violations, ['sdk: root entry point imports optional peer extra'])
+})
