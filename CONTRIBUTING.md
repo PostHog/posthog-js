@@ -175,7 +175,7 @@ Workspace hoisting lets a package's emitted `.d.ts` files import a package that'
 
 ### Published JavaScript imports
 
-Bundlers follow every static import in a package, so an optional peer imported from the root entry point is bundled when installed and breaks the build when missing, as in #5872. Hiding the specifier in a variable keeps webpack and Vite out, but minifiers such as Bun's copy a constant back into the `import()` call, and Bun then tries to resolve it (#6081). `check:package-tarballs` bundles each published entry point with esbuild, before and after minifying with terser, and fails when minifying reveals an import that isn't a required dependency, or when the root entry point imports an optional peer. Pass a hidden specifier as a default parameter value, which minifiers don't inline. `scripts/check-package-imports.js` lists the accepted exceptions with their reasons.
+Bundlers follow every static import in a package, so an optional peer imported from the root entry point is bundled when installed and breaks the build when missing, as in #5872. Hiding the specifier in a variable keeps webpack and Vite out, but minifiers such as Bun's copy a constant back into the `import()` call, and Bun then tries to resolve it (#6081). `check:package-tarballs` bundles each published entry point with esbuild, before and after minifying with terser, and fails when a bundler would resolve a package the manifest doesn't declare, when minifying reveals an import that isn't a required dependency, or when the root entry point imports an optional peer. Pass a hidden specifier as a default parameter value, which minifiers don't inline. `scripts/check-package-imports.js` lists the accepted exceptions with their reasons.
 
 ### rrweb declaration builds
 

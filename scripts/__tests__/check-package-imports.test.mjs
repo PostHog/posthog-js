@@ -91,3 +91,33 @@ test('ignores Node.js built-ins and required dependencies', async () => {
     )
     assert.deepEqual(violations, [])
 })
+
+test('reports undeclared packages, even when the import is already visible', async () => {
+    const violations = await check(
+        { exports: './dist/index.mjs', devDependencies: { missing: '1' } },
+        { 'dist/index.mjs': "export * from 'missing'\n" }
+    )
+    assert.deepEqual(violations, ['sdk: imports undeclared package missing'])
+})
+
+test('checks every packed file a wildcard export matches', async () => {
+    const violations = await check(
+        { exports: { '.': './dist/index.mjs', './plugins/*': './dist/plugins/*.mjs' } },
+        {
+            'dist/index.mjs': 'export {}\n',
+            'dist/plugins/nested/a.mjs': "const HIDDEN = 'missing'\nexport const load = () => import(HIDDEN)\n",
+        }
+    )
+    assert.deepEqual(violations, [
+        'sdk: minifying reveals hidden import missing',
+        'sdk: imports undeclared package missing',
+    ])
+})
+
+test('checks the implicit index.js root when the manifest has no entry fields', async () => {
+    const violations = await check(
+        { peerDependencies: { extra: '*' }, peerDependenciesMeta: { extra: { optional: true } } },
+        { 'index.js': "module.exports = require('extra')\n" }
+    )
+    assert.deepEqual(violations, ['sdk: root entry point imports optional peer extra'])
+})

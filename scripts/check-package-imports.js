@@ -9,6 +9,10 @@ const { minify } = require('terser')
 const BASELINE = new Set([
     // The import catches the failure, and Next.js apps deployed to Vercel have the package.
     '@posthog/next: root entry point imports optional peer @vercel/functions',
+    // The ./expo and ./metro subpaths run in an Expo project's own config, where these packages are always installed.
+    'posthog-react-native: imports undeclared package @expo/config',
+    'posthog-react-native: imports undeclared package @expo/config-plugins',
+    'posthog-react-native: imports undeclared package expo',
     // Metro only bundles literal require() calls, so optional native modules have to stay visible. Each one is guarded.
     'posthog-react-native: root entry point imports optional peer @posthog/react-native-plugin',
     'posthog-react-native: root entry point imports optional peer @react-native-async-storage/async-storage',
@@ -32,17 +36,28 @@ function packageNameOf(specifier) {
     return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
 }
 
-function isScript(target) {
-    return typeof target === 'string' && !target.includes('*') && /\.[cm]?js$/.test(target)
+function listFiles(root, directory = root, files = []) {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        const fullPath = path.join(directory, entry.name)
+        if (entry.isDirectory() && entry.name !== 'node_modules') listFiles(root, fullPath, files)
+        else if (entry.isFile()) files.push(path.relative(root, fullPath).split(path.sep).join('/'))
+    }
+    return files
 }
 
 // Maps each JavaScript entry file to whether it is reachable from the package root (`.`).
-function scriptEntrypoints(packageJson) {
+function scriptEntrypoints(packageRoot, packageJson) {
+    const files = listFiles(packageRoot)
     const entrypoints = new Map()
     const add = (target, isRoot) => {
-        if (!isScript(target)) return
-        const file = path.posix.normalize(target)
-        entrypoints.set(file, entrypoints.get(file) || isRoot)
+        if (typeof target !== 'string' || !/\.[cm]?js$/.test(target)) return
+        const pattern = path.posix.normalize(target)
+        // A `*` subpath pattern matches any packed file, across directories, as in Node.
+        const [prefix, suffix] = pattern.split('*')
+        const matches = pattern.includes('*')
+            ? files.filter((file) => file.startsWith(prefix) && file.endsWith(suffix))
+            : [pattern]
+        for (const file of matches) entrypoints.set(file, entrypoints.get(file) || isRoot)
     }
     const walk = (value, isRoot) => {
         if (typeof value === 'string') add(value, isRoot)
@@ -54,6 +69,8 @@ function scriptEntrypoints(packageJson) {
     walk(packageJson.exports, true)
     for (const field of ['main', 'module', 'react-native']) add(packageJson[field], true)
     if (typeof packageJson.browser === 'string') add(packageJson.browser, true)
+    // Without exports or main, Node and bundlers load index.js.
+    if (!packageJson.exports && !packageJson.main && files.includes('index.js')) add('index.js', true)
     return entrypoints
 }
 
@@ -97,13 +114,14 @@ async function checkPackageImports(packageRoot) {
         ...Object.keys(packageJson.dependencies ?? {}),
         ...Object.keys(packageJson.peerDependencies ?? {}).filter((name) => !optionalPeers.has(name)),
     ])
+    const declared = new Set([packageJson.name, ...required, ...optionalPeers])
     const violations = new Map()
     const report = (message, file) => {
         const key = `${packageJson.name}: ${message}`
         if (!violations.has(key)) violations.set(key, file)
     }
 
-    for (const [file, isRoot] of scriptEntrypoints(packageJson)) {
+    for (const [file, isRoot] of scriptEntrypoints(packageRoot, packageJson)) {
         const entrypoint = path.join(packageRoot, file)
         if (!fs.existsSync(entrypoint)) continue
         // Keep CommonJS as CommonJS: converting it to ESM hides require() calls behind an esbuild helper.
@@ -131,14 +149,12 @@ async function checkPackageImports(packageRoot) {
                 report(`minifying reveals hidden import ${specifier}`, file)
             }
         }
-        // Bundlers include an installed optional peer and fail on a missing one, even if the app never uses it.
-        if (isRoot) {
-            for (const specifier of new Set([...before, ...after])) {
-                const name = packageNameOf(specifier)
-                if (name !== packageJson.name && optionalPeers.has(name)) {
-                    report(`root entry point imports optional peer ${name}`, file)
-                }
-            }
+        for (const specifier of new Set([...before, ...after])) {
+            const name = packageNameOf(specifier)
+            // Workspace hoisting resolves undeclared packages locally, but consumers don't have them.
+            if (!declared.has(name)) report(`imports undeclared package ${name}`, file)
+            // Bundlers include an installed optional peer and fail on a missing one, even if the app never uses it.
+            else if (isRoot && optionalPeers.has(name)) report(`root entry point imports optional peer ${name}`, file)
         }
     }
     return violations
