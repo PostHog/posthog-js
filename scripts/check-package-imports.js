@@ -46,36 +46,49 @@ function listFiles(root, directory = root, files = []) {
     return files
 }
 
+const isScript = (file) => /\.[cm]?js$/.test(file)
+
 // Maps each JavaScript entry file to whether it is reachable from the package root (`.`) and whether it is ESM.
 function scriptEntrypoints(packageRoot, packageJson) {
     const files = listFiles(packageRoot)
     const entrypoints = new Map()
-    const add = (target, isRoot, isModule = false) => {
-        if (typeof target !== 'string' || !/\.[cm]?js$/.test(target)) return
+    const record = (file, isRoot, isModule) => {
+        const previous = entrypoints.get(file)
+        entrypoints.set(file, { isRoot: previous?.isRoot || isRoot, isModule: previous?.isModule || isModule })
+    }
+    // An exports target is exact, or a `*` pattern that matches any packed file, across directories, as in Node.
+    const addExport = (target, isRoot) => {
+        if (typeof target !== 'string') return
         const pattern = path.posix.normalize(target)
-        // A `*` subpath pattern matches any packed file, across directories, as in Node.
         const [prefix, suffix] = pattern.split('*')
         const matches = pattern.includes('*')
             ? files.filter((file) => file.startsWith(prefix) && file.endsWith(suffix))
             : [pattern]
-        for (const file of matches) {
-            const previous = entrypoints.get(file)
-            entrypoints.set(file, { isRoot: previous?.isRoot || isRoot, isModule: previous?.isModule || isModule })
-        }
+        for (const file of matches.filter(isScript)) record(file, isRoot, false)
+    }
+    // Legacy fields may leave out the extension or point at a directory, as Node's CommonJS resolver allows.
+    const addLegacy = (target, isModule = false) => {
+        if (typeof target !== 'string') return
+        const base = path.posix.normalize(target).replace(/\/$/, '')
+        const file = [base, `${base}.js`, `${base}/index.js`].find((candidate) => files.includes(candidate))
+        if (file && isScript(file)) record(file, true, isModule)
     }
     const walk = (value, isRoot) => {
-        if (typeof value === 'string') add(value, isRoot)
+        if (typeof value === 'string') addExport(value, isRoot)
         else if (Array.isArray(value)) for (const item of value) walk(item, isRoot)
         else if (value && typeof value === 'object') {
             for (const [key, item] of Object.entries(value)) walk(item, key.startsWith('.') ? key === '.' : isRoot)
         }
     }
     walk(packageJson.exports, true)
-    add(packageJson.module, true, true)
-    for (const field of ['main', 'react-native']) add(packageJson[field], true)
-    if (typeof packageJson.browser === 'string') add(packageJson.browser, true)
-    // Without exports or main, Node and bundlers load index.js.
-    if (!packageJson.exports && !packageJson.main && files.includes('index.js')) add('index.js', true)
+    addLegacy(packageJson.module, true)
+    addLegacy(packageJson['react-native'])
+    addLegacy(packageJson.main ?? 'index.js')
+    // A browser field is either the browser root or a map of replacement files, which browser bundlers load instead.
+    if (typeof packageJson.browser === 'string') addLegacy(packageJson.browser)
+    else if (packageJson.browser && typeof packageJson.browser === 'object') {
+        for (const replacement of Object.values(packageJson.browser)) addLegacy(replacement)
+    }
     return entrypoints
 }
 

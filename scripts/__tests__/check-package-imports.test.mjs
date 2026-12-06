@@ -145,3 +145,24 @@ test('follows self-references from the root entry point', async () => {
     })
     assert.deepEqual(violations, ['sdk: root entry point imports optional peer extra'])
 })
+
+test('checks extensionless wildcard exports, extensionless main and browser replacement maps', async () => {
+    const violations = await check(
+        {
+            main: 'dist/index',
+            exports: { '.': './dist/index.js', './plugins/*': './dist/plugins/*' },
+            browser: { './dist/index.js': './dist/browser.js' },
+            peerDependencies: { extra: '*' },
+            peerDependenciesMeta: { extra: { optional: true } },
+        },
+        {
+            'dist/index.js': 'module.exports = {}\n',
+            'dist/browser.js': "module.exports = require('extra')\n",
+            'dist/plugins/a.js': "module.exports = require('missing')\n",
+        }
+    )
+    assert.deepEqual(violations.sort(), [
+        'sdk: imports undeclared package missing',
+        'sdk: root entry point imports optional peer extra',
+    ])
+})
