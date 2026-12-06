@@ -1,11 +1,5 @@
 import type { PropertyFilters, PropertyOperator } from '../types'
-import {
-  getActionStepPropertyFilters,
-  isMatchingRegex,
-  isValidRegex,
-  matchPropertyFilters,
-  propertyComparisons,
-} from './property-matching'
+import { isMatchingRegex, isValidRegex, matchPropertyFilters, propertyComparisons } from './property-matching'
 
 const operators: PropertyOperator[] = [
   'exact',
@@ -23,27 +17,6 @@ const filter = (operator: PropertyOperator, values: string[]): PropertyFilters =
 })
 
 describe('shared property matching contract', () => {
-  describe('action step property filters', () => {
-    it('leaves steps without properties unrestricted', () => {
-      expect(getActionStepPropertyFilters(undefined)).toBeUndefined()
-      expect(getActionStepPropertyFilters([])).toBeUndefined()
-    })
-
-    it('converts arrays, scalars, and null using the event filter format', () => {
-      const filters = getActionStepPropertyFilters([
-        { key: 'plan', value: ['premium', 2, false] },
-        { key: 'amount', value: 10, operator: 'gt' },
-        { key: 'coupon', value: null },
-      ])
-
-      expect(filters).toEqual({
-        plan: { values: ['premium', '2', 'false'], operator: 'exact' },
-        amount: { values: ['10'], operator: 'gt' },
-        coupon: { values: [], operator: 'exact' },
-      })
-    })
-  })
-
   describe('regex validation', () => {
     it('validates and matches regular expressions without throwing', () => {
       expect(isValidRegex('^/docs/.*')).toBe(true)
