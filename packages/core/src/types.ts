@@ -954,6 +954,13 @@ export type ActionStepType = {
   url?: string
   /** @default StringMatching.Contains */
   url_matching?: ActionStepStringMatching
+  /** Property filters for action step matching. */
+  properties?: {
+    key: string
+    value?: string | number | boolean | (string | number | boolean)[] | null
+    operator?: PropertyOperator
+    type?: string
+  }[]
 }
 
 export type Logger = {

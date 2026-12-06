@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import type { ActionStepType, PropertyFilters, PropertyOperator, Survey } from '@posthog/core'
-import { matchPropertyFilters } from '@posthog/core/surveys'
+import type { PropertyFilters, Survey } from '@posthog/core'
+import { getActionStepPropertyFilters, matchPropertyFilters } from '@posthog/core/surveys'
 import type { PostHog } from '../posthog-rn'
 
 const SURVEY_SHOWN_EVENT_NAME = 'survey shown'
@@ -9,25 +9,6 @@ const SURVEY_SHOWN_EVENT_NAME = 'survey shown'
 interface EventSurveyConfig {
   surveyId: string
   propertyFilters?: PropertyFilters
-}
-
-type SurveyActionStep = ActionStepType & {
-  properties?: {
-    key: string
-    value?: string | number | boolean | (string | number | boolean)[] | null
-    operator?: PropertyOperator
-  }[]
-}
-
-function actionPropertyFilters(step: SurveyActionStep): PropertyFilters | undefined {
-  return step.properties?.length
-    ? Object.fromEntries(
-        step.properties.map(({ key, value, operator = 'exact' }) => [
-          key,
-          { values: Array.isArray(value) ? value.map(String) : value == null ? [] : [String(value)], operator },
-        ])
-      )
-    : undefined
 }
 
 export function useActivatedSurveys(posthog: PostHog, surveys: Survey[]): ReadonlySet<string> {
@@ -58,7 +39,10 @@ export function useActivatedSurveys(posthog: PostHog, surveys: Survey[]): Readon
         for (const step of action.steps ?? []) {
           // Native events cannot satisfy an action step that depends on a DOM element or page URL.
           if (step?.event && !step.selector && !step.text && !step.href && !step.url) {
-            register(step.event, { surveyId: survey.id, propertyFilters: actionPropertyFilters(step) })
+            register(step.event, {
+              surveyId: survey.id,
+              propertyFilters: getActionStepPropertyFilters(step.properties),
+            })
           }
         }
       }

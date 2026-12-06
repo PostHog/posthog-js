@@ -1,9 +1,8 @@
 import type { SurveyActionHost, SurveyCapturedEvent as CaptureResult } from './survey-event-host'
-import type { ActionStepType, PropertyFilters, SurveyActionType, SurveyElement } from './types/surveys'
+import type { ActionStepType, SurveyActionType, SurveyElement } from './types/surveys'
 import { SimpleEventEmitter } from './utils/simple-event-emitter'
-import type { PropertyMatchType } from '@posthog/core'
-import { isArray, isUndefined } from '@posthog/core'
-import { matchPropertyFilters } from '@posthog/core/surveys'
+import { isUndefined } from '@posthog/core'
+import { getActionStepPropertyFilters, matchPropertyFilters } from '@posthog/core/surveys'
 import { extractTexts, extractHref, matchString, matchTexts } from './utils/elements-chain-utils'
 
 export class ActionMatcher {
@@ -211,25 +210,6 @@ export class ActionMatcher {
     }
 
     private _checkStepProperties(event?: CaptureResult, step?: ActionStepType): boolean {
-        if (!step?.properties || step.properties.length === 0) {
-            return true
-        }
-
-        // transform to match same property format as normal events
-        const propertyFilters: PropertyFilters = step.properties.reduce<PropertyFilters>((acc, filter) => {
-            const values = isArray(filter.value)
-                ? filter.value.map(String)
-                : filter.value != null
-                  ? [String(filter.value)]
-                  : []
-
-            acc[filter.key] = {
-                values,
-                operator: (filter.operator || 'exact') as PropertyMatchType,
-            }
-            return acc
-        }, {})
-
-        return matchPropertyFilters(propertyFilters, event?.properties)
+        return matchPropertyFilters(getActionStepPropertyFilters(step?.properties), event?.properties)
     }
 }
