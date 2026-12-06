@@ -4,7 +4,8 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { execFileSync } = require('child_process')
-const { BASELINE, checkPackageDeclarations } = require('./check-package-declarations')
+const { BASELINE: DECLARATION_BASELINE, checkPackageDeclarations } = require('./check-package-declarations')
+const { BASELINE: IMPORT_BASELINE, checkPackageImports } = require('./check-package-imports')
 
 const repoRoot = process.cwd()
 const tarballDir = process.argv[2] ? path.resolve(process.argv[2]) : path.join(repoRoot, 'target')
@@ -215,7 +216,11 @@ async function main() {
 
             checkedPackages.add(packageJson.name)
             for (const [violation, file] of checkPackageDeclarations(packageRoot)) {
-                if (BASELINE.has(violation)) baselineHits.add(violation)
+                if (DECLARATION_BASELINE.has(violation)) baselineHits.add(violation)
+                else errors.add(`${tarball}: ${violation} (${file})`)
+            }
+            for (const [violation, file] of await checkPackageImports(packageRoot)) {
+                if (IMPORT_BASELINE.has(violation)) baselineHits.add(violation)
                 else errors.add(`${tarball}: ${violation} (${file})`)
             }
         } finally {
@@ -223,9 +228,9 @@ async function main() {
         }
     }
 
-    for (const violation of BASELINE) {
+    for (const violation of [...DECLARATION_BASELINE, ...IMPORT_BASELINE]) {
         if (checkedPackages.has(violation.slice(0, violation.indexOf(': '))) && !baselineHits.has(violation)) {
-            errors.add(`Fixed declaration violation is still in the baseline, remove it: ${violation}`)
+            errors.add(`Fixed violation is still in the baseline, remove it: ${violation}`)
         }
     }
 

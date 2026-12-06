@@ -143,7 +143,7 @@ pnpm lint:fix
 # Create tarballs for all packages
 pnpm package
 
-# Smoke test the tarballs, including that consumers can resolve every bare import in the published types
+# Smoke test the tarballs, including that consumers can resolve every bare import in the published types and JavaScript
 pnpm check:package-tarballs
 
 # Watch mode - auto-regenerate tarballs on changes
@@ -172,6 +172,10 @@ The Library checks unit job runs `pnpm check-types` for every package. `pnpm tes
 ### Published declaration imports
 
 Workspace hoisting lets a package's emitted `.d.ts` files import a package that's only in its `devDependencies`, such as `@types/express` in #6078. `check:package-tarballs` reads each packed tarball and fails when its published types import a package that its `dependencies` or `peerDependencies` don't declare (directly or through `@types/*`). It also fails when a package without `engines.node` imports a Node.js built-in, or when the root types entry imports an optional peer, which every consumer would then need. Import optional peers only from a subpath that their users opt into, or use local structural types like `extensions/nestjs.ts` in posthog-node. `scripts/check-package-declarations.js` lists the few accepted exceptions with their reasons; the check fails when an entry no longer applies.
+
+### Published JavaScript imports
+
+Bundlers follow every static import in a package, so an optional peer imported from the root entry point is bundled when installed and breaks the build when missing, as in #5872. Hiding the specifier in a variable keeps webpack and Vite out, but minifiers such as Bun's copy a constant back into the `import()` call, and Bun then tries to resolve it (#6081). `check:package-tarballs` bundles each published entry point with esbuild, before and after minifying with terser, and fails when minifying reveals an import that isn't a required dependency, or when the root entry point imports an optional peer. Pass a hidden specifier as a default parameter value, which minifiers don't inline. `scripts/check-package-imports.js` lists the accepted exceptions with their reasons.
 
 ### rrweb declaration builds
 

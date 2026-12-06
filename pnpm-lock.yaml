@@ -182,6 +182,9 @@ importers:
       rollup-plugin-visualizer:
         specifier: ^7.1.1
         version: 7.1.1(rolldown@1.2.4)(rollup@4.53.3)
+      terser:
+        specifier: 'catalog:'
+        version: 5.51.3
       ts-node:
         specifier: ^10.9.2
         version: 10.9.2(@types/node@22.19.1)(typescript@5.8.2)

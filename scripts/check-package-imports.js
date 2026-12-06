@@ -1,0 +1,147 @@
+/* eslint-disable typescript/no-require-imports, posthog-js/no-direct-array-check -- A CommonJS CI check. */
+const fs = require('fs')
+const path = require('path')
+const { builtinModules } = require('module')
+const { build } = require('esbuild')
+const { minify } = require('terser')
+
+// Accepted violations. Stale entries fail the check, so remove an entry once its package no longer reports it.
+const BASELINE = new Set([
+    // The import catches the failure, and Next.js apps deployed to Vercel have the package.
+    '@posthog/next: root entry point imports optional peer @vercel/functions',
+    // Metro only bundles literal require() calls, so optional native modules have to stay visible. Each one is guarded.
+    'posthog-react-native: root entry point imports optional peer @posthog/react-native-plugin',
+    'posthog-react-native: root entry point imports optional peer @react-native-async-storage/async-storage',
+    'posthog-react-native: root entry point imports optional peer @react-navigation/native',
+    'posthog-react-native: root entry point imports optional peer expo-application',
+    'posthog-react-native: root entry point imports optional peer expo-device',
+    'posthog-react-native: root entry point imports optional peer expo-file-system',
+    'posthog-react-native: root entry point imports optional peer expo-localization',
+    'posthog-react-native: root entry point imports optional peer expo-updates',
+    'posthog-react-native: root entry point imports optional peer react-native-device-info',
+    'posthog-react-native: root entry point imports optional peer react-native-localize',
+    'posthog-react-native: root entry point imports optional peer react-native-navigation',
+    'posthog-react-native: root entry point imports optional peer react-native-safe-area-context',
+    'posthog-react-native: root entry point imports optional peer react-native-svg',
+])
+
+const builtins = new Set(builtinModules.flatMap((name) => [name, `node:${name}`]))
+
+function packageNameOf(specifier) {
+    const parts = specifier.split('/')
+    return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
+}
+
+function isScript(target) {
+    return typeof target === 'string' && !target.includes('*') && /\.[cm]?js$/.test(target)
+}
+
+// Maps each JavaScript entry file to whether it is reachable from the package root (`.`).
+function scriptEntrypoints(packageJson) {
+    const entrypoints = new Map()
+    const add = (target, isRoot) => {
+        if (!isScript(target)) return
+        const file = path.posix.normalize(target)
+        entrypoints.set(file, entrypoints.get(file) || isRoot)
+    }
+    const walk = (value, isRoot) => {
+        if (typeof value === 'string') add(value, isRoot)
+        else if (Array.isArray(value)) for (const item of value) walk(item, isRoot)
+        else if (value && typeof value === 'object') {
+            for (const [key, item] of Object.entries(value)) walk(item, key.startsWith('.') ? key === '.' : isRoot)
+        }
+    }
+    walk(packageJson.exports, true)
+    for (const field of ['main', 'module', 'react-native']) add(packageJson[field], true)
+    if (typeof packageJson.browser === 'string') add(packageJson.browser, true)
+    return entrypoints
+}
+
+// Every bare specifier a bundler tries to resolve in `code`.
+async function bundlerVisibleImports(code, resolveDir, format) {
+    const found = new Set()
+    await build({
+        stdin: { contents: code, resolveDir, loader: 'js' },
+        bundle: true,
+        write: false,
+        logLevel: 'silent',
+        platform: 'neutral',
+        format,
+        plugins: [
+            {
+                name: 'record-bare-imports',
+                setup(pluginBuild) {
+                    pluginBuild.onResolve({ filter: /^[^./]/ }, ({ path: specifier }) => {
+                        if (!builtins.has(specifier)) found.add(specifier)
+                        return { path: specifier, external: true }
+                    })
+                },
+            },
+        ],
+    })
+    return found
+}
+
+/**
+ * Checks which packages a bundler tries to resolve when it bundles each published entry point,
+ * before and after minifying. Reads the packed files, like the declaration check.
+ */
+async function checkPackageImports(packageRoot) {
+    const packageJson = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'))
+    const optionalPeers = new Set(
+        Object.entries(packageJson.peerDependenciesMeta ?? {})
+            .filter(([, meta]) => meta?.optional)
+            .map(([name]) => name)
+    )
+    const required = new Set([
+        ...Object.keys(packageJson.dependencies ?? {}),
+        ...Object.keys(packageJson.peerDependencies ?? {}).filter((name) => !optionalPeers.has(name)),
+    ])
+    const violations = new Map()
+    const report = (message, file) => {
+        const key = `${packageJson.name}: ${message}`
+        if (!violations.has(key)) violations.set(key, file)
+    }
+
+    for (const [file, isRoot] of scriptEntrypoints(packageJson)) {
+        const entrypoint = path.join(packageRoot, file)
+        if (!fs.existsSync(entrypoint)) continue
+        // Keep CommonJS as CommonJS: converting it to ESM hides require() calls behind an esbuild helper.
+        const format = file.endsWith('.cjs') || (file.endsWith('.js') && packageJson.type !== 'module') ? 'cjs' : 'esm'
+        // Inline the package's own modules and keep every other package external.
+        const flattened = await build({
+            entryPoints: [entrypoint],
+            bundle: true,
+            write: false,
+            logLevel: 'silent',
+            platform: 'neutral',
+            format,
+            packages: 'external',
+            mainFields: ['module', 'main'],
+        })
+        const code = flattened.outputFiles[0].text
+        // Terser folds constants into import() calls the way Bun's minifier does, and Bun then resolves them.
+        const minified = (await minify(code, { module: format === 'esm', compress: { passes: 3, unsafe: true } })).code
+        const before = await bundlerVisibleImports(code, packageRoot, format)
+        const after = await bundlerVisibleImports(minified, packageRoot, format)
+
+        // Revealing a required dependency is harmless; anything else may be missing when the bundler resolves it.
+        for (const specifier of after) {
+            if (!before.has(specifier) && !required.has(packageNameOf(specifier))) {
+                report(`minifying reveals hidden import ${specifier}`, file)
+            }
+        }
+        // Bundlers include an installed optional peer and fail on a missing one, even if the app never uses it.
+        if (isRoot) {
+            for (const specifier of new Set([...before, ...after])) {
+                const name = packageNameOf(specifier)
+                if (name !== packageJson.name && optionalPeers.has(name)) {
+                    report(`root entry point imports optional peer ${name}`, file)
+                }
+            }
+        }
+    }
+    return violations
+}
+
+module.exports = { BASELINE, checkPackageImports }
