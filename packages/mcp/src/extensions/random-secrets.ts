@@ -21,14 +21,14 @@ const PATH_WORD = /^[a-z][a-z.]*$/
 const LOWER_SEGMENT = '(?:[a-z]+|[a-z][0-9]+|[0-9]+[a-z]{0,2})'
 const UPPER_SEGMENT = '(?:[A-Z]+|[A-Z][0-9]+|[0-9]+[A-Z]{0,2})'
 /**
- * A name such as `orders_within_30_days`, whose separators are not symbols.
+ * A name such as `orders_within_30_days`, whose separators would otherwise count as symbols.
  * A random `k3x9_q7m2`, a capitalized passphrase such as `Trout-Cobalt-Ample-Pivot` and a passphrase with digits
  * on its words such as `vortex17-jigsaw4` are not names.
  */
 const NAME = new RegExp(
   `^[_.-]*(?:${LOWER_SEGMENT}(?:[_.-]+${LOWER_SEGMENT})*|${UPPER_SEGMENT}(?:[_.-]+${UPPER_SEGMENT})*)[_.-]*$`
 )
-/** posthog-python's limit, where matching a longer name costs memory. A longer word counts its separators. */
+/** posthog-python's limit, where matching a longer name costs memory. */
 const NAME_MAX_LENGTH = 256
 
 /**
@@ -73,9 +73,11 @@ function isRandom(word: string): boolean {
   ) {
     return false
   }
-  const counted = word.length <= NAME_MAX_LENGTH && NAME.test(word) ? word.replace(/[_.-]/g, '') : word
-  const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z0-9]/].filter((characters) => characters.test(counted)).length
-  return classes >= MIN_CHARACTER_CLASSES && entropyBits(word) >= MIN_ENTROPY_BITS
+  const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z0-9]/].filter((characters) => characters.test(word)).length
+  if (classes < MIN_CHARACTER_CLASSES || (word.length <= NAME_MAX_LENGTH && NAME.test(word))) {
+    return false
+  }
+  return entropyBits(word) >= MIN_ENTROPY_BITS
 }
 
 function isPathOrUrl(word: string): boolean {
