@@ -961,13 +961,16 @@ function record<T = eventWithTime>(
             lastAnsweredAt + FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS - Date.now(),
           ),
         );
-        pendingSnapshotRequest = setTimeout(() => {
-          pendingSnapshotRequest = undefined;
-          lastAnsweredAt = Date.now();
-          // Not a checkout: this snapshot arrives after the top frame's own
-          // checkout and must stay in its segment.
-          if (recording) callSafely(() => takeFullSnapshot(false));
-        }, delay);
+        pendingSnapshotRequest = setTimeout(
+          callbackWrapper(() => {
+            pendingSnapshotRequest = undefined;
+            lastAnsweredAt = Date.now();
+            // Not a checkout: this snapshot arrives after the top frame's own
+            // checkout and must stay in its segment.
+            if (recording) callSafely(() => takeFullSnapshot(false));
+          }),
+          delay,
+        );
       };
       handlers.push(
         on(

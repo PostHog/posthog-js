@@ -926,6 +926,48 @@ describe('cross origin iframes', function (this: ISuite) {
       expect(attaches).toContain(true);
     });
 
+    it('reports an error thrown while answering a request to the error handler', async () => {
+      await childRecorded();
+      await childFrame().evaluate(() => {
+        const w = window as unknown as IWindow & {
+          handledErrors: string[];
+          failSnapshots: boolean;
+        };
+        w.stopRecording?.();
+        w.handledErrors = [];
+        w.failSnapshots = false;
+        w.stopRecording = w.rrweb.record({
+          recordCrossOriginIframes: true,
+          errorHandler: (error) => {
+            w.handledErrors.push(String(error));
+            return true;
+          },
+          plugins: [
+            {
+              name: 'throwing-processor',
+              options: {},
+              eventProcessor: (event) => {
+                if (w.failSnapshots) throw new Error('snapshot processor failed');
+                return event;
+              },
+            },
+          ],
+        });
+        w.failSnapshots = true;
+      });
+
+      await postRequestToChild();
+
+      await waitForCondition(async () =>
+        (
+          await childFrame().evaluate(
+            () =>
+              (window as unknown as { handledErrors: string[] }).handledErrors,
+          )
+        ).some((e) => e.includes('snapshot processor failed')),
+      );
+    });
+
     it('falls back to the stored copy when the child ignores the request', async () => {
       await childRecorded();
       const attachesBefore = await countIframeAttaches(ctx.page);
