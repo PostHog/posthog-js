@@ -16,6 +16,7 @@ async function deliverMutations(): Promise<void> {
 
 describe('JSON-LD replay capture', () => {
     afterEach(() => {
+        document.head.replaceChildren()
         document.body.replaceChildren()
     })
 
@@ -868,6 +869,53 @@ describe('JSON-LD replay capture', () => {
 
         await new Promise((resolve) => setTimeout(resolve, 0))
         expect(emit).toHaveBeenCalledTimes(6)
+        capture.stop()
+    })
+
+    it('baselines blocked-page scripts even when idle reservations exhaust the budget', async () => {
+        const emit = vi.fn(() => true)
+        let captureState: boolean | null = true
+        const largeGenre = 'g'.repeat(4_000)
+        const largeHeadline = 'x'.repeat(12_000)
+        const initialScripts: HTMLScriptElement[] = []
+        for (let i = 0; i < 8; i++) {
+            const script = jsonLdScript({
+                '@context': 'https://schema.org',
+                '@type': 'Article',
+                genre: largeGenre,
+                headline: `${i}-${largeHeadline}`,
+            })
+            initialScripts.push(script)
+            document.head.appendChild(script)
+        }
+
+        const capture = startJsonLdCapture(document, MutationObserver, {
+            emit,
+            maskTextClass: 'ph-mask',
+            getCaptureState: () => captureState,
+        })
+        capture.scan()
+        expect(emit).not.toHaveBeenCalled()
+
+        // Navigate to a blocked URL (suppressed state) before idle flush and replace scripts
+        captureState = null
+        initialScripts.forEach((script) => script.remove())
+        const blockedScript = jsonLdScript({
+            '@context': 'https://schema.org',
+            '@type': 'Product',
+            name: 'Private Checkout Item',
+        })
+        document.head.appendChild(blockedScript)
+        await deliverMutations()
+
+        // Wait for idle flush while still suppressed, then resume capture and rescan
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(emit).not.toHaveBeenCalled()
+
+        captureState = true
+        capture.scan()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(emit).not.toHaveBeenCalled()
         capture.stop()
     })
 })

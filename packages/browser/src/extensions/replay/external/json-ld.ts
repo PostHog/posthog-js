@@ -772,11 +772,14 @@ export function startJsonLdCapture(
                 releasePendingIdle(script)
                 return
             }
+            const isSuppressed = isNull(captureState)
             const reservedLength = pendingIdleScripts.get(script) ?? 0
-            if (idleBudgetExhausted && !pendingIdleScripts.has(script)) {
+            if (!isSuppressed && idleBudgetExhausted && !pendingIdleScripts.has(script)) {
                 return
             }
-            const effectiveRemaining = Math.max(0, remainingLength - pendingIdleLength + reservedLength)
+            const effectiveRemaining = isSuppressed
+                ? remainingLength
+                : Math.max(0, remainingLength - pendingIdleLength + reservedLength)
             if (!effectiveRemaining) {
                 return
             }
@@ -796,7 +799,7 @@ export function startJsonLdCapture(
                 return
             }
             const [jsonLd, json, usedFreeText] = sanitized
-            if (isNull(captureState)) {
+            if (isSuppressed) {
                 lastJsonByScript.set(script, json)
                 releasePendingIdle(script)
                 return
