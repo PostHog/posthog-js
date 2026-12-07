@@ -999,6 +999,7 @@
         "_stopBuffering",
         "_stopCapturing",
         "_stopConsoleRecorder",
+        "_stopGeneration",
         "_stopNetworkMetrics",
         "_stopPolling",
         "_stopReattachWatcher",
