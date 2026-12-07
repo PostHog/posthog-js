@@ -163,6 +163,55 @@ describe('autocapture utils', () => {
             expect(shouldCaptureValue('/pay?d=%E0%A4%A&c=4111%201111%201111%201111')).toBe(false)
         })
 
+        describe('a link nested in another link', () => {
+            const inner = 'https://y.example/p?card=4111%201111%201111%201111'
+            const encodeTimes = (value: string, times: number): string =>
+                times ? encodeTimes(encodeURIComponent(value), times - 1) : value
+
+            it.each([1, 2, 3])(
+                'does not capture a nested parameter whose card number is encoded %i extra time(s)',
+                (times) => {
+                    expect(shouldCaptureValue('https://x.example/?next=' + encodeTimes(inner, times))).toBe(false)
+                }
+            )
+
+            it('does not capture a dash-grouped card number encoded twice in a nested parameter', () => {
+                expect(shouldCaptureValue('https://x/?n=' + encodeTimes('c=4111-1111-1111-1111', 2))).toBe(false)
+            })
+
+            it('captures a nested link encoded twice that holds no card number', () => {
+                expect(shouldCaptureValue('https://x.example/?next=' + encodeTimes('https://y/p?id=12%2034', 2))).toBe(
+                    true
+                )
+            })
+
+            it('does not capture a value that is still encoded after the decoding stops', () => {
+                expect(shouldCaptureValue('https://x/?n=' + encodeTimes('a%20b', 5))).toBe(false)
+            })
+
+            it('does not capture a long value that is encoded more than once', () => {
+                const value = 'https://x/?pad=' + 'a'.repeat(5000) + '&n=' + encodeTimes('a%20b', 2)
+                expect(shouldCaptureValue(value)).toBe(false)
+            })
+
+            it('captures a long value that is encoded once', () => {
+                expect(shouldCaptureValue('https://x/?pad=' + 'a'.repeat(5000) + '&q=red%20shoes')).toBe(true)
+            })
+
+            it('captures a long value that is encoded once and holds an encoded plus sign', () => {
+                const value = 'https://x/?pad=' + 'a'.repeat(5000) + '&t=2024-01-01T00%3A00%3A00%2B00%3A00'
+                expect(shouldCaptureValue(value)).toBe(true)
+            })
+
+            it('captures a long value that is encoded once and holds a plus sign', () => {
+                expect(shouldCaptureValue('https://x/?pad=' + 'a'.repeat(5000) + '&q=red+shoes%20sale')).toBe(true)
+            })
+
+            it('does not capture a card number with plus separators encoded twice', () => {
+                expect(shouldCaptureValue('https://x/?n=' + encodeTimes('c=4111+1111+1111+1111', 2))).toBe(false)
+            })
+        })
+
         it('captures regular text values', () => {
             expect(shouldCaptureValue('save changes')).toBe(true)
         })

@@ -654,6 +654,8 @@ const minCCLength = 13
 const maxCCGroups = 5
 const maxSplitCCCheckLength = 100000
 const maxSplitCCCheckNodes = 10000
+const maxUrlDecodeRounds = 4
+const maxRepeatedlyDecodedLength = 4096
 
 // Define the core pattern for matching SSNs with optional dashes
 const coreSSNPattern = `\\d{3}-?\\d{2}-?\\d{4}`
@@ -777,7 +779,7 @@ const newSplitCCCheckBudget = (): SplitCCCheckBudget => ({
 
 // The text nodes of an element and its descendants in document order.
 // Returns undefined when the element is too large to check or the budget runs out.
-function getDescendantTexts(el: Element, budget: SplitCCCheckBudget): string[] | undefined {
+function getDescendantTexts(el: Element, budget: SplitCCCheckBudget, slots: SlotReading): string[] | undefined {
     const texts: string[] = []
     const nodes: Node[] = [el]
     let length = 0
@@ -795,13 +797,38 @@ function getDescendantTexts(el: Element, budget: SplitCCCheckBudget): string[] |
             if (length > maxSplitCCCheckLength || budget.length < 0) {
                 return undefined
             }
-        } else if (node.childNodes) {
-            for (let i = node.childNodes.length - 1; i >= 0; i--) {
-                nodes.push(node.childNodes[i]!)
+        } else {
+            const children = composedChildNodes(node, slots)
+            for (let i = children.length - 1; i >= 0; i--) {
+                nodes.push(children[i]!)
             }
         }
     }
     return texts
+}
+
+// A slot with assigned nodes is read twice, once with its assigned nodes and once with its fallback,
+// because either can complete a card number with the text around the slot.
+interface SlotReading {
+    fallback: boolean
+    hasAssignedSlot: boolean
+}
+
+// the element chain walks from a shadow tree to its host and from a slotted node to its slot,
+// so the scan reads the open shadow root and the slots in it
+function composedChildNodes(node: Node, slots: SlotReading): ArrayLike<Node> {
+    const shadowRoot = (node as Element).shadowRoot
+    if (shadowRoot) {
+        return shadowRoot.childNodes
+    }
+    const assigned = isTag(node as Element, 'slot') ? (node as HTMLSlotElement).assignedNodes?.() : undefined
+    if (assigned && assigned.length) {
+        slots.hasAssignedSlot = true
+        if (!slots.fallback) {
+            return assigned
+        }
+    }
+    return node.childNodes || []
 }
 
 const containsGroupedCreditCardNumber = (text: string): boolean => removeCreditCardNumbers(text) !== text
@@ -830,15 +857,23 @@ function removeSplitCreditCardNumbers(el: Element, text: string, budget: SplitCC
     if (!/[0-9]/.test(safeText)) {
         return safeText
     }
-    // a text node boundary can be between two digit groups or inside one, so both readings are checked
-    const texts = getDescendantTexts(el, budget)
-    return !texts ||
-        containsGroupedCreditCardNumber(texts.join(' ')) ||
-        containsGroupedCreditCardNumber(texts.join('')) ||
-        containsSingleDigitCreditCardNumber(texts)
-        ? ''
-        : safeText
+    const slots: SlotReading = { fallback: false, hasAssignedSlot: false }
+    if (holdsSplitCreditCardNumber(getDescendantTexts(el, budget, slots))) {
+        return ''
+    }
+    if (!slots.hasAssignedSlot) {
+        return safeText
+    }
+    slots.fallback = true
+    return holdsSplitCreditCardNumber(getDescendantTexts(el, budget, slots)) ? '' : safeText
 }
+
+// a text node boundary can be between two digit groups or inside one, so both readings are checked
+const holdsSplitCreditCardNumber = (texts: string[] | undefined): boolean =>
+    !texts ||
+    containsGroupedCreditCardNumber(texts.join(' ')) ||
+    containsGroupedCreditCardNumber(texts.join('')) ||
+    containsSingleDigitCreditCardNumber(texts)
 
 function decodeEscapeOrKeep(escape: string): string {
     try {
@@ -852,14 +887,42 @@ function decodeUrlComponent(value: string): string {
     if (!/[%+]/.test(value)) {
         return value
     }
+    return decodeUrlEscapes(value.replace(/\+/g, ' '))
+}
+
+function decodeUrlEscapes(value: string): string {
     // each run of escapes is decoded on its own, so one malformed escape does not stop the others
-    return value.replace(/\+/g, ' ').replace(/(%[0-9a-f]{2})+/gi, (escapes) => {
+    return value.replace(/(%[0-9a-f]{2})+/gi, (escapes) => {
         try {
             return decodeURIComponent(escapes)
         } catch {
             return escapes.replace(/%[0-9a-f]{2}/gi, decodeEscapeOrKeep)
         }
     })
+}
+
+const containsAnyCreditCardNumber = (value: string): boolean =>
+    anchoredCCRegex.test(value.replace(/[- ]/g, '')) || containsGroupedCreditCardNumber(value)
+
+// a value can be encoded more than once, such as a link inside another link's query. A value that is
+// still encoded when the decoding stops could hide a card number, so it counts as one.
+function containsEncodedCreditCardNumber(value: string): boolean {
+    let current = value
+    for (let round = 0; ; round++) {
+        const decoded = decodeUrlComponent(current)
+        if (decoded === current) {
+            return false
+        }
+        // a '+' alone is not a second layer: once-encoded text keeps a '+' that an escape such as %2B decodes to
+        const decodedEscapes = round > 0 && decodeUrlEscapes(current) !== current
+        if (decodedEscapes && (round >= maxUrlDecodeRounds || value.length > maxRepeatedlyDecodedLength)) {
+            return true
+        }
+        if (containsAnyCreditCardNumber(decoded)) {
+            return true
+        }
+        current = decoded
+    }
 }
 
 function containsSSN(value: string): boolean {
@@ -905,11 +968,7 @@ export function shouldCaptureValue(value: string, anchorRegexes = true): boolean
         // see: https://www.safaribooksonline.com/library/view/regular-expressions-cookbook/9781449327453/ch04s20.html
         let containsCreditCard: boolean
         if (anchorRegexes) {
-            const decodedValue = decodeUrlComponent(value)
-            containsCreditCard =
-                anchoredCCRegex.test((value || '').replace(/[- ]/g, '')) ||
-                containsGroupedCreditCardNumber(value) ||
-                (decodedValue !== value && containsGroupedCreditCardNumber(decodedValue))
+            containsCreditCard = containsAnyCreditCardNumber(value) || containsEncodedCreditCardNumber(value)
         } else {
             containsCreditCard = containsCreditCardNumber(value)
         }
