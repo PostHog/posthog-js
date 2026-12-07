@@ -229,13 +229,20 @@ describe(`Autocapture utility functions`, () => {
             expect(() => shouldCaptureDomEvent(el, makeMouseEvent({}))).not.toThrow()
         })
 
-        it.each([`true`, ``, `plaintext-only`, `TRUE`])(
-            `should capture "click" events on elements where contenteditable="%s"`,
+        it(`should capture "click" events on elements where contenteditable="true"`, () => {
+            const editable = document!.createElement(`div`)
+            editable.setAttribute(`contenteditable`, `true`)
+
+            expect(shouldCaptureDomEvent(editable, makeMouseEvent({}))).toBe(true)
+        })
+
+        it.each([``, `plaintext-only`, `TRUE`])(
+            `should NOT capture "click" events on elements where contenteditable="%s"`,
             (value) => {
                 const editable = document!.createElement(`div`)
                 editable.setAttribute(`contenteditable`, value)
 
-                expect(shouldCaptureDomEvent(editable, makeMouseEvent({}))).toBe(true)
+                expect(shouldCaptureDomEvent(editable, makeMouseEvent({}))).toBe(false)
             }
         )
 
@@ -423,14 +430,14 @@ describe(`Autocapture utility functions`, () => {
             expect(isSensitiveElement(editable.querySelector(`span`)!)).toBe(true)
         })
 
-        it(`should include elements inside a contenteditable="false" part of an editable element`, () => {
+        it(`should not include elements inside a contenteditable="false" part of an editable element`, () => {
             const editable = document!.createElement(`div`)
             editable.setAttribute(`contenteditable`, `true`)
             editable.innerHTML = `<p>draft <span contenteditable="false"><b>chip</b></span></p>`
 
             expect(isSensitiveElement(editable.querySelector(`p`)!)).toBe(true)
-            expect(isSensitiveElement(editable.querySelector(`span`)!)).toBe(false)
-            expect(isSensitiveElement(editable.querySelector(`b`)!)).toBe(false)
+            expect(isSensitiveElement(editable.querySelector(`span`)!)).toBe(true)
+            expect(isSensitiveElement(editable.querySelector(`b`)!)).toBe(true)
         })
 
         it(`should not include shadow DOM and slotted elements inside an editable element`, () => {

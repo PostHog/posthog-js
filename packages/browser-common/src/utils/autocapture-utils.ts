@@ -73,22 +73,22 @@ export function makeSafeText(s: string | null | undefined): string | null {
  * @returns {string} the element's direct text content
  */
 export function getSafeText(el: Element): string {
+    return safeTextExcluding(el, isSensitiveElement)
+}
+
+function safeTextExcluding(el: Element, isExcluded: (el: Element) => boolean): string {
     let elText = ''
 
-    if (shouldCaptureElement(el) && !isSensitiveElement(el) && el.childNodes && el.childNodes.length) {
+    if (shouldCaptureElement(el) && !isExcluded(el) && el.childNodes && el.childNodes.length) {
         each(el.childNodes, function (child) {
-            if (isTextNode(child) && child.textContent && !isSlottedIntoSensitiveElement(child)) {
+            const slot = child.assignedSlot
+            if (isTextNode(child) && child.textContent && !(slot && isExcluded(slot))) {
                 elText += makeSafeText(child.textContent) ?? ''
             }
         })
     }
 
     return trim(elText)
-}
-
-function isSlottedIntoSensitiveElement(node: Element): boolean {
-    const slot = node.assignedSlot
-    return !!slot && isSensitiveElement(slot)
 }
 
 export function getEventTarget(e: Event): Element | null {
@@ -278,14 +278,19 @@ function clickedControlText(el: Element, targetElementList: Element[]): ElementW
     return controlLabelText(el)
 }
 
+// a control inside an editor is still a labelled control; only form fields and editing hosts are unreadable
+function isLabelExcluded(node: Element): boolean {
+    return isSensitiveFormField(node) || contentEditableState(node) === true
+}
+
 // the label is read from the control's whole subtree, so it never depends on which descendant was clicked.
 // a control's own aria-label wins; an icon's aria-label inside it is used only when the control has no text
 function controlLabelText(control: Element): ElementWithText {
     let text = ''
     let firstAriaLabel = ''
     const collect = (node: Element) => {
-        if (isElementNode(node) && shouldCaptureElement(node) && !isSensitiveElement(node)) {
-            text += ` ${getSafeText(node)}`
+        if (isElementNode(node) && shouldCaptureElement(node) && !isLabelExcluded(node)) {
+            text += ` ${safeTextExcluding(node, isLabelExcluded)}`
             firstAriaLabel = firstAriaLabel || node.getAttribute('aria-label') || ''
             each(node.childNodes, collect)
         }
@@ -333,7 +338,7 @@ function contentEditableState(el: Element): boolean | undefined {
     return contentEditable === 'false' ? false : undefined
 }
 
-function isContentEditableTarget(el: Element): boolean {
+function isContentEditableTarget(el: Element, falseEndsInheritance = false): boolean {
     if ((el as Partial<HTMLElement>).isContentEditable) {
         return true
     }
@@ -346,7 +351,7 @@ function isContentEditableTarget(el: Element): boolean {
         }
         seen.add(curEl)
         const editable = contentEditableState(curEl)
-        if (!isUndefined(editable)) {
+        if (editable || (editable === false && falseEndsInheritance)) {
             return editable
         }
         const parent: ParentNode | null = curEl.assignedSlot || curEl.parentNode
@@ -368,7 +373,7 @@ export function isTextSelectionTarget(el: Element | null): boolean {
     }
     // the ancestor walk fails closed for privacy; here the browser's own answer wins when it has one
     const nativeEditable = (el as Partial<HTMLElement>).isContentEditable
-    return isBoolean(nativeEditable) ? nativeEditable : isContentEditableTarget(el)
+    return isBoolean(nativeEditable) ? nativeEditable : isContentEditableTarget(el, true)
 }
 
 export function shouldCaptureRageclick(el: Element | null, _config: PostHogConfig['rageclick']) {
@@ -557,9 +562,10 @@ export function shouldCaptureDomEvent(
             return (allowedEventTypes || ['change', 'click']).indexOf(event.type) >= 0
         default:
             if (parentIsUsefulElement) return (allowedEventTypes || ['click']).indexOf(event.type) >= 0
+            // exact "true" on purpose: click admission stays as it was, contentEditableState is the wider privacy check
             return (
                 (allowedEventTypes || ['click']).indexOf(event.type) >= 0 &&
-                (autocaptureCompatibleElements.indexOf(tag) > -1 || !!contentEditableState(el))
+                (autocaptureCompatibleElements.indexOf(tag) > -1 || el.getAttribute('contenteditable') === 'true')
             )
     }
 }
@@ -630,23 +636,23 @@ export function shouldCaptureElement(el: Element): boolean {
 
 /*
  * Check whether a DOM element is 'sensitive' and we should only capture limited data.
- * An element inside an editable element is sensitive, unless a nearer ancestor sets contenteditable="false".
+ * An element inside an editable element is sensitive, including parts of it marked contenteditable="false".
  * @param {Element} el - element to check
  * @returns {boolean} whether the element should be captured
  */
 export function isSensitiveElement(el: Element): boolean {
+    return isSensitiveFormField(el) || isContentEditableTarget(el)
+}
+
+function isSensitiveFormField(el: Element): boolean {
     // don't send data from inputs or similar elements since there will always be
     // a risk of clientside javascript placing sensitive data in attributes
     const allowedInputTypes = ['button', 'checkbox', 'submit', 'reset']
-    if (
+    return (
         (isTag(el, 'input') && !allowedInputTypes.includes((el as HTMLInputElement).type)) ||
         isTag(el, 'select') ||
-        isTag(el, 'textarea') ||
-        isContentEditableTarget(el)
-    ) {
-        return true
-    }
-    return false
+        isTag(el, 'textarea')
+    )
 }
 
 // Define the core pattern for matching credit card numbers

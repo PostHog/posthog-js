@@ -666,6 +666,42 @@ describe('Autocapture behavior', () => {
                         expect(rageClickThreeTimes(buttonWithText(text))).toContain('$rageclick')
                     }
                 )
+
+                const buttonInEditor = (label: string, wrapper: string): [Element, Element] => {
+                    const root = document.createElement('div')
+                    root.innerHTML = wrapper.replace('%label%', label)
+                    return [root.querySelector('#t') as Element, root]
+                }
+
+                it.each([
+                    [
+                        'a button inside a contenteditable element',
+                        '<div contenteditable="true"><button id="t">%label%</button></div>',
+                    ],
+                    [
+                        'a button inside a contenteditable="false" island in an editor',
+                        '<div contenteditable="true"><div contenteditable="false"><button id="t">%label%</button></div></div>',
+                    ],
+                ])('rapid clicks on %s whose label is "next" do not capture $rageclick', (_name, wrapper) => {
+                    const [target, root] = buttonInEditor('next', wrapper)
+                    expect(rageClickThreeTimes(target, root)).not.toContain('$rageclick')
+                })
+
+                it('rapid clicks on a "Save" button inside a contenteditable element still capture $rageclick', () => {
+                    const [target, root] = buttonInEditor(
+                        'Save',
+                        '<div contenteditable="true"><button id="t">%label%</button></div>'
+                    )
+                    expect(rageClickThreeTimes(target, root)).toContain('$rageclick')
+                })
+
+                it('rapid clicks on a contenteditable host whose text is "next" still capture $rageclick', () => {
+                    const host = document.createElement('div')
+                    host.setAttribute('contenteditable', 'true')
+                    host.style.cursor = 'pointer'
+                    host.textContent = 'next'
+                    expect(rageClickThreeTimes(host)).toContain('$rageclick')
+                })
             })
 
             describe.each([
@@ -2182,13 +2218,71 @@ describe('Autocapture behavior', () => {
             expect(props).not.toHaveProperty('$external_click_url')
         })
 
-        it('captures the href of a link in a contenteditable="false" element inside an editable element', () => {
+        it('does not capture the href of a link in a contenteditable="false" element inside an editable element', () => {
             document.body.innerHTML =
                 '<div contenteditable="true"><span contenteditable="false"><a href="https://docs.example.org/help">Help</a></span></div>'
 
             const { props } = captureClick(document.querySelector('a')!)
 
-            expect(props.$external_click_url).toEqual('https://docs.example.org/help')
+            expect(JSON.stringify(props)).not.toContain('docs.example.org')
+            expect(props).not.toHaveProperty('$external_click_url')
+        })
+
+        it.each([
+            [
+                'link',
+                '<a href="https://example.org/x" id="t">label <span contenteditable="false">secret chip</span></a>',
+            ],
+            ['button', '<button id="t">label <span contenteditable="false">secret chip</span></button>'],
+            [
+                'link with a nested span',
+                '<a href="https://example.org/x" id="t">label <span>inner <span contenteditable="false">secret chip</span></span></a>',
+            ],
+        ])('does not capture a contenteditable="false" span inside a %s in an editable element', (_name, html) => {
+            document.body.innerHTML = `<div contenteditable="true">${html}</div>`
+
+            const { props } = captureClick(document.querySelector('#t')!)
+
+            expect(JSON.stringify(props)).not.toContain('secret chip')
+        })
+
+        it('captures the span text of a link outside an editable element', () => {
+            document.body.innerHTML = '<a href="https://example.org/x" id="t">label <span>visible</span></a>'
+
+            const { props } = captureClick(document.querySelector('#t')!)
+
+            expect(props.$el_text).toContain('visible')
+        })
+
+        it('does not capture the text or attributes of a mention inside an editable element', () => {
+            document.body.innerHTML =
+                '<form><div contenteditable="true"><p>secret draft <span data-id="usr_42" data-label="Jane Doe" contenteditable="false">@Jane Doe</span></p></div></form>'
+
+            const { props } = captureClick(document.querySelector('span')!)
+
+            expect(props).not.toHaveProperty('$el_text')
+            expect(JSON.stringify(props)).not.toContain('@Jane Doe')
+            expect(JSON.stringify(props)).not.toContain('usr_42')
+        })
+
+        it('does not capture the src or alt of an image inside an editable element', () => {
+            document.body.innerHTML =
+                '<form><div contenteditable="true"><p><img src="https://uploads.example/u/42/scan.png?sig=abc" alt="passport scan" contenteditable="false"></p></div></form>'
+
+            const { props } = captureClick(document.querySelector('img')!)
+
+            expect(JSON.stringify(props)).not.toContain('uploads.example')
+            expect(JSON.stringify(props)).not.toContain('passport scan')
+        })
+
+        it('captures data-ph-capture-attribute values of a contenteditable="false" control inside an editable element', () => {
+            document.body.innerHTML =
+                '<form><div contenteditable="true"><button contenteditable="false" data-ph-capture-attribute-tool="bold">Bold</button></div></form>'
+
+            const { props } = captureClick(document.querySelector('button')!)
+
+            expect(props.tool).toEqual('bold')
+            expect(props).not.toHaveProperty('$el_text')
         })
 
         it('does not capture nested span text of a button inside an editable element', () => {
@@ -2207,14 +2301,15 @@ describe('Autocapture behavior', () => {
             expect(JSON.stringify(props)).not.toContain('secret draft')
         })
 
-        it('captures text of a contenteditable="false" element inside an editable element', () => {
+        it('does not capture text of a contenteditable="false" element inside an editable element', () => {
             document.body.innerHTML =
                 '<form><div contenteditable="true">secret draft <span contenteditable="false">Mention</span></div></form>'
 
             const { admitted, props } = captureClick(document.querySelector('span')!)
 
             expect(admitted).toBe(true)
-            expect(props.$el_text).toEqual('Mention')
+            expect(props).not.toHaveProperty('$el_text')
+            expect(JSON.stringify(props)).not.toContain('Mention')
             expect(JSON.stringify(props)).not.toContain('secret draft')
         })
 
