@@ -1,6 +1,6 @@
 {
   "name": "@posthog/ai",
-  "version": "8.23.2",
+  "version": "8.24.1",
   "description": "PostHog Node.js AI integrations",
   "repository": {
     "type": "git",
@@ -35,7 +35,7 @@
     "@anthropic-ai/sdk": ">=0.112.3 <2.0.0",
     "@anthropic-ai/claude-agent-sdk": "^0.3.251",
     "@google/adk": "^2.0.0",
-    "@google/genai": "2.18.0",
+    "@google/genai": "2.32.0",
     "genkit": "^1.42.0",
     "esbuild": "^0.25.0",
     "miniflare": "4.20260730.0",
@@ -74,7 +74,7 @@
     "agents"
   ],
   "engines": {
-    "node": "^20.20.0 || >=22.22.0"
+    "node": ">=22.22.0"
   },
   "dependencies": {
     "@posthog/core": "workspace:^",

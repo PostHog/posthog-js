@@ -548,10 +548,10 @@ export interface ErrorTrackingOptions extends ExceptionRateLimiterConfig {
     /**
      * Release identity for manual and automatically captured exceptions only.
      * Supply either a PostHog release id, or the name and version of a release that already
-     * exists in the project, as given to `posthog-cli` through `--release-name`,
+     * exists in the project, as given to `hog error-tracking` through `--release-name`,
      * `--release-version`, and optional `--build`. A Git commit SHA can be used as the version.
      * This option does not create releases. Create the release first, for example with
-     * `posthog-cli release resolve`.
+     * `hog error-tracking release`.
      *
      * Explicit event, session, or super-property release identity takes precedence over this
      * option, which takes precedence over a build-injected release id. Name/version configuration
@@ -1445,7 +1445,7 @@ export interface CapturePageviewOptions {
 
 /**
  * Configuration options for the PostHog JavaScript SDK.
- * @see https://posthog.com/docs/libraries/js#config
+ * @see https://posthog.com/docs/libraries/js/config
  */
 export interface PostHogConfig {
     /** URL of your PostHog instance.
@@ -1559,7 +1559,7 @@ export interface PostHogConfig {
     cross_subdomain_cookie: boolean
 
     /**
-     * Determines how PostHog stores information about the user. See [persistence](https://posthog.com/docs/libraries/js#persistence) for details.
+     * Determines how PostHog stores information about the user. See [persistence](https://posthog.com/docs/libraries/js/persistence) for details.
      *
      * PostHog stores the distinct ID, session ID, device ID, feature flags, super properties, and some config in the browser.
      *
@@ -1647,17 +1647,16 @@ export interface PostHogConfig {
     store_google?: boolean
 
     /**
-     * Used to extend the list of campaign parameters that are saved by default.
+     * Used to extend the list of campaign parameters that are saved by default (such as `utm_source` and `utm_medium`).
      *
-     * @see {CAMPAIGN_PARAMS} from './utils/event-utils' - Default campaign parameters like utm_source, utm_medium, etc.
      * @default []
      */
     custom_campaign_params: string[]
 
     /**
-     * Used to extend the list of user agents that are blocked by default.
+     * Extends the list of user-agent substrings that PostHog blocks from capturing (case-insensitive).
+     * `posthog-js` already blocks `Chrome-Lighthouse`, but third-party SEO crawlers built on Lighthouse (such as Ahrefs or Semrush) often send an ordinary browser user agent. Add a substring unique to that tool rather than a full browser user-agent string so real visitors aren't blocked.
      *
-     * @see {DEFAULT_BLOCKED_UA_STRS} from './utils/blocked-uas' - Default list of blocked user agents.
      * @default []
      */
     custom_blocked_useragents: string[]
@@ -2556,6 +2555,8 @@ export interface PostHogConfig {
     /**
      * Determines whether to capture heatmaps.
      * When set, this overrides the project setting. When unset, the project setting applies.
+     * When the project limits heatmap capture to a list of URLs, heatmap data is only sent for matching URLs,
+     * even when this is set to `true`. Heatmap data is held until the project's setting is known.
      *
      * @see {HeatmapConfig}
      * @default undefined

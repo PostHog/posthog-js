@@ -1,4 +1,4 @@
-import { isArray, isNoLike } from './utils'
+import { isArray, isNoLike, isYesLike } from './utils'
 import { uuidv7 } from './vendor/uuidv7'
 
 const COOKIE_PREFIX = 'ph_'
@@ -171,14 +171,28 @@ export interface ConsentConfig extends ConsentCookieConfig {
   opt_out_capturing_by_default?: boolean
 }
 
+/**
+ * Determines whether capturing is opted out based on the consent cookie and config.
+ *
+ * Evaluates the consent cookie as a tri-state:
+ * - Yes-like values (`'1'`, `'true'`, `'yes'`) return `false` (opted in).
+ * - No-like values (`'0'`, `'false'`, `'no'`) return `true` (opted out).
+ * - Missing, empty, or unrecognized values are treated as pending and fall back to
+ *   `config?.opt_out_capturing_by_default ?? false`.
+ */
 export function isOptedOut(cookies: CookieStore, apiKey: string, config?: ConsentConfig): boolean {
   const cookieName = getConsentCookieName(apiKey, config)
   const cookie = cookies.get(cookieName)
 
   if (cookie) {
-    return isNoLike(cookie.value)
+    if (isYesLike(cookie.value)) {
+      return false
+    }
+    if (isNoLike(cookie.value)) {
+      return true
+    }
   }
 
-  // No consent cookie means pending — defer to config
+  // Missing, empty, or unrecognized consent cookie means pending — defer to config
   return config?.opt_out_capturing_by_default ?? false
 }

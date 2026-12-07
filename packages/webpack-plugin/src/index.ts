@@ -13,6 +13,8 @@ import webpack from 'webpack'
 import path from 'path'
 import fs from 'fs/promises'
 
+class SourceMapCleanupError extends Error {}
+
 export * from './config'
 
 // webpack validates SourceMapDevToolPlugin options against its schema, so passing `debugIds` to a
@@ -238,6 +240,9 @@ export class PosthogWebpackPlugin {
             } catch (error) {
                 const errorMessage = error instanceof Error ? error.message : error
                 this.logger.error('Error running PostHog webpack plugin:', errorMessage)
+                // Maps that were neither uploaded nor deleted would ship, so this fails even with
+                // failOnError: false. Watch builds are local and must keep rebuilding.
+                if (error instanceof SourceMapCleanupError && !compiler.watchMode) return callback(error)
                 if (failOnError) {
                     return callback(
                         new Error(
@@ -294,7 +299,15 @@ export class PosthogWebpackPlugin {
             try {
                 await runSourcemapCli(config, { filePaths: [...filePaths, ...mapDirectories], command: 'upload' })
             } catch (error) {
-                await this.deleteSourceMapsWithoutUpload(compilation, config)
+                try {
+                    await this.deleteSourceMapsWithoutUpload(compilation, config)
+                } catch (cleanupError) {
+                    this.logger.error(
+                        'PostHog sourcemap upload failed:',
+                        error instanceof Error ? error.message : error
+                    )
+                    throw cleanupError
+                }
                 throw error
             }
         }
@@ -337,8 +350,10 @@ export class PosthogWebpackPlugin {
 
         this.logger.warn('PostHog sourcemaps were not uploaded; deleting them because deleteAfterUpload is enabled.')
         const results = await Promise.allSettled(sourceMaps.map((file) => fs.rm(file, { force: true })))
+        const undeleted: string[] = []
         results.forEach((result, index) => {
             if (result.status === 'rejected') {
+                undeleted.push(sourceMaps[index])
                 this.logger.error(
                     'PostHog sourcemaps were not uploaded, and failed to delete source map:',
                     sourceMaps[index],
@@ -346,6 +361,11 @@ export class PosthogWebpackPlugin {
                 )
             }
         })
+        if (undeleted.length > 0) {
+            throw new SourceMapCleanupError(
+                `PostHog sourcemaps were not uploaded and could not be deleted, so the build was stopped to avoid publishing them: ${undeleted.join(', ')}`
+            )
+        }
     }
 
     private async deleteCssSourceMaps(compilation: webpack.Compilation, outputDirectory: string): Promise<void> {

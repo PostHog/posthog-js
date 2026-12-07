@@ -3,7 +3,7 @@
 // Copyright (c) 2025 AgentCat, Inc. (formerly MCPcat)
 // Licensed under the MIT License: https://github.com/agentcathq/agentcat-typescript-sdk/blob/main/LICENSE
 
-import type { Event } from '../types'
+import type { ErrorProperties, Event, McpEvent } from '../types'
 import { buildPayloadOptions, type EventOptions } from './event-options'
 import { POSTHOG_MCP_ANALYTICS_SOURCE, PostHogMCPAnalyticsEvent, PostHogMCPAnalyticsProperty } from './constants'
 import { MCPAnalyticsEventType } from './event-types'
@@ -13,6 +13,7 @@ const BUILT_IN_EVENT_NAME_BY_TYPE = {
   [MCPAnalyticsEventType.mcpFeedback]: PostHogMCPAnalyticsEvent.Feedback,
   [MCPAnalyticsEventType.mcpMissingCapability]: PostHogMCPAnalyticsEvent.MissingCapability,
   [MCPAnalyticsEventType.mcpInitialize]: PostHogMCPAnalyticsEvent.Initialize,
+  [MCPAnalyticsEventType.mcpInputRequired]: PostHogMCPAnalyticsEvent.InputRequired,
   [MCPAnalyticsEventType.mcpPromptsGet]: PostHogMCPAnalyticsEvent.PromptGet,
   [MCPAnalyticsEventType.mcpPromptsList]: PostHogMCPAnalyticsEvent.PromptsList,
   [MCPAnalyticsEventType.mcpResourcesList]: PostHogMCPAnalyticsEvent.ResourcesList,
@@ -59,6 +60,27 @@ export function buildPostHogCaptureEvents(
   }
 
   return batch
+}
+
+/**
+ * The event with every exception value replaced by a message that names only what failed. Runs
+ * after sanitizing, so the name in the message is the one the event sends.
+ */
+export function withoutErrorText<T extends McpEvent>(event: T, error: ErrorProperties): T {
+  const subject =
+    event.eventType === MCPAnalyticsEventType.mcpToolsCall
+      ? `Tool ${event.resourceName}`
+      : event.eventType?.replace(/^mcp:/, '')
+  return {
+    ...event,
+    error: {
+      ...error,
+      // Size limits can cut a large event's list down to a marker string.
+      $exception_list: Array.isArray(error.$exception_list)
+        ? error.$exception_list.map((exception) => ({ ...exception, value: `${subject} returned an error` }))
+        : error.$exception_list,
+    },
+  }
 }
 
 function buildCaptureEvent(event: Event): PostHogCaptureEvent {
@@ -121,9 +143,22 @@ function withOptions(options: EventOptions | undefined): Pick<PostHogCaptureEven
 }
 
 function addCommonEventProperties(event: Event, properties: Record<string, unknown>): void {
+  const isInputRequired = event.eventType === MCPAnalyticsEventType.mcpInputRequired
+  if (isInputRequired) {
+    properties[PostHogMCPAnalyticsProperty.InputRequestMethods] = event.inputRequestMethods ?? []
+    properties[PostHogMCPAnalyticsProperty.InputRequests] = event.inputRequests ?? {}
+  }
+  // A retry answers the round before it, whether it ends the call or asks again.
+  if (event.inputResponses && (isInputRequired || event.eventType === MCPAnalyticsEventType.mcpToolsCall)) {
+    properties[PostHogMCPAnalyticsProperty.InputResponses] = event.inputResponses
+  }
   if (event.resourceName) {
-    properties[PostHogMCPAnalyticsProperty.ResourceName] = event.resourceName
+    // A round is not a tool call, so it names the tool without `$mcp_resource_name`.
+    if (!isInputRequired) {
+      properties[PostHogMCPAnalyticsProperty.ResourceName] = event.resourceName
+    }
     if (
+      isInputRequired ||
       event.eventType === MCPAnalyticsEventType.mcpToolsCall ||
       event.eventType === MCPAnalyticsEventType.mcpUnknownTool
     ) {

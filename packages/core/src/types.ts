@@ -336,6 +336,16 @@ export type PostHogCaptureOptions = {
   _originatedFromCaptureException?: boolean
 }
 
+/**
+ * Capture options with the event's `options`, as the React Native client accepts them on every
+ * event call. Core reads `options` from this type to decide whether an update processes the person.
+ * @internal
+ */
+export type PostHogCaptureOptionsWithEventOptions = PostHogCaptureOptions & {
+  /** Settings that tell PostHog how to process the event, sent apart from its properties. */
+  options?: { [key: string]: JsonType | undefined }
+}
+
 export type PostHogFetchResponse = {
   status: number
   text: () => Promise<string>
@@ -445,8 +455,14 @@ export type FeatureFlagResult = {
 }
 
 export type FeatureFlagResultOptions = {
-  /** Whether to send a $feature_flag_called event. Defaults to true. */
+  /**
+   * Whether to send a $feature_flag_called event. Defaults to true.
+   *
+   * @deprecated Use `sendFeatureFlagEvent` instead.
+   */
   sendEvent?: boolean
+  /** Whether to send a $feature_flag_called event. Takes precedence over `sendEvent`. */
+  sendFeatureFlagEvent?: boolean
 }
 
 export type IsFeatureEnabledOptions = FeatureFlagResultOptions & {
@@ -543,6 +559,8 @@ export type PostHogFlagsStorageFormat = Pick<PostHogFeatureFlagDetails, 'flags'>
     errorsWhileComputingFlags?: boolean
     quotaLimited?: string[]
     requestError?: FeatureFlagRequestError
+    /** Set by a failed or quota-limited load when no load had succeeded and no flags were bootstrapped before it. */
+    noFlagsCached?: boolean
   }
 
 /**
@@ -596,6 +614,16 @@ export type FeatureFlagErrorType =
 export type FeatureFlagRequestError = {
   type: 'timeout' | 'connection_error' | 'api_error' | 'unknown_error'
   statusCode?: number
+}
+
+/**
+ * Property keys the caller knows are absent, sent to `/flags` as `person_property_keys_known_absent`
+ * and `group_property_keys_known_absent`. Empty lists are not sent.
+ */
+export type PostHogFlagsKnownAbsentPropertyKeys = {
+  personPropertyKeysKnownAbsent?: readonly string[]
+  /** Keyed by group type name. */
+  groupPropertyKeysKnownAbsent?: Readonly<Record<string, readonly string[]>>
 }
 
 /**
@@ -1021,6 +1049,8 @@ export type CaptureEvent = {
   $set_once?: PostHogEventProperties
   /** Timestamp for the event */
   timestamp?: Date
+  /** Settings that tell PostHog how to process the event, sent apart from its properties. */
+  options?: { [key: string]: JsonType | undefined }
 }
 
 /**

@@ -5,6 +5,7 @@ import { gunzipSync } from 'node:zlib'
 type SetupOptions = {
     gzipSupported: boolean
     gzipCompress?: VitestMock
+    compressEvents?: boolean
 }
 
 const createFullSnapshot = (data: Record<string, unknown> = {}) => ({
@@ -19,6 +20,17 @@ const createIncrementalSnapshot = (timestamp: number) => ({
     timestamp,
 })
 
+const createNestedNode = (depth: number, id = 1): Record<string, unknown> => ({
+    type: 2,
+    tagName: 'div',
+    attributes: {},
+    id,
+    childNodes: depth > 1 ? [createNestedNode(depth - 1, id + 1)] : [],
+})
+
+const nodeDepth = (node: { childNodes?: any[] }): number =>
+    1 + Math.max(0, ...(node.childNodes ?? []).map((child) => nodeDepth(child)))
+
 const createCustomSnapshot = () => ({
     type: 5,
     data: {
@@ -28,7 +40,7 @@ const createCustomSnapshot = () => ({
     timestamp: 124,
 })
 
-async function setupLazyLoadedSessionRecording({ gzipSupported, gzipCompress }: SetupOptions) {
+async function setupLazyLoadedSessionRecording({ gzipSupported, gzipCompress, compressEvents = true }: SetupOptions) {
     vi.resetModules()
 
     const gzipCompressMock =
@@ -76,7 +88,7 @@ async function setupLazyLoadedSessionRecording({ gzipSupported, gzipCompress }: 
         capture_pageview: false,
         session_recording: {
             maskAllInputs: false,
-            compress_events: true,
+            compress_events: compressEvents,
         },
         persistence: 'memory',
     })
@@ -110,6 +122,7 @@ async function setupLazyLoadedSessionRecording({ gzipSupported, gzipCompress }: 
     const { ConsentManager } = await import('../../../consent')
     posthog.consent = new ConsentManager(posthog)
     vi.spyOn(posthog.consent, 'isOptedOut').mockReturnValue(false)
+    posthog.has_opted_out_capturing = () => posthog.consent.isOptedOut()
 
     let emit: (event: any) => void = () => {}
     const stopRrweb = vi.fn()
@@ -132,6 +145,10 @@ async function setupLazyLoadedSessionRecording({ gzipSupported, gzipCompress }: 
     assignableWindow.__PosthogExtensions__.rrweb.record.addCustomEvent = vi.fn()
 
     const lazyLoadedSessionRecording = new LazyLoadedSessionRecording(posthog)
+    posthog.sessionRecording = {
+        discardHeldDataOnStop: () => lazyLoadedSessionRecording.discardHeldDataOnStop(),
+        onRRwebEmit: () => {},
+    } as any
     lazyLoadedSessionRecording.start()
     // these tests exercise compression, not hold semantics — drop the fresh-start interaction hold
     lazyLoadedSessionRecording['_holdFlushUntilInteraction'] = false
@@ -232,6 +249,61 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         )
     })
 
+    it.each([
+        { compressEvents: true, maxDepth: 100 },
+        { compressEvents: false, maxDepth: undefined },
+    ])(
+        'records with maxDepth $maxDepth when compress_events is $compressEvents',
+        async ({ compressEvents, maxDepth }) => {
+            const { assignableWindow } = await setupLazyLoadedSessionRecording({ gzipSupported: true, compressEvents })
+
+            expect(assignableWindow.__PosthogExtensions__.rrweb.record.mock.calls[0][0].maxDepth).toBe(maxDepth)
+        }
+    )
+
+    it.each([
+        {
+            name: 'full snapshot',
+            event: {
+                type: 2,
+                data: { node: createNestedNode(80), initialOffset: { top: 0, left: 0 } },
+                timestamp: 123,
+            },
+            sentNode: (sent: any) => sent.data.node,
+        },
+        {
+            name: 'mutation',
+            event: {
+                type: 3,
+                data: {
+                    source: 0,
+                    adds: [{ parentId: 1, nextId: null, node: createNestedNode(80, 100) }],
+                    attributes: [],
+                    removes: [],
+                    texts: [],
+                },
+                timestamp: 123,
+            },
+            sentNode: (sent: any) => sent.data.adds[0].node,
+        },
+    ])('cuts a $name sent uncompressed to the depth capture can parse', async ({ event, sentNode }) => {
+        const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: false,
+            compressEvents: false,
+        })
+
+        emit(event)
+        lazyLoadedSessionRecording['_flushBuffer']()
+
+        const sent = posthog.capture.mock.calls
+            .filter(([name]: any[]) => name === '$snapshot')
+            .flatMap(([, properties]: any[]) => properties.$snapshot_data)
+            .find((e: any) => e.type === event.type)
+        expect(sent.cv).toBeUndefined()
+        expect(nodeDepth(sentNode(sent))).toBe(50)
+        expect(nodeDepth(sentNode(event))).toBe(80)
+    })
+
     it('flushes in-flight async compression before stop teardown', async () => {
         let releaseCompression: () => void = () => {}
         const compressionGate = new Promise<void>((resolve) => {
@@ -264,6 +336,230 @@ describe('LazyLoadedSessionRecording compression paths', () => {
             }),
             expect.any(Object)
         )
+    })
+
+    it('keeps held events still awaiting compression when a restart overtakes the deferred stop', async () => {
+        const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
+        const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
+
+        emit(createFullSnapshot({ content: 'held before restart' }))
+        lazyLoadedSessionRecording.stop()
+        expect(lazyLoadedSessionRecording['_isStoppingAfterCompression']).toBe(true)
+
+        lazyLoadedSessionRecording.start()
+        expect(posthog.capture).not.toHaveBeenCalled()
+
+        lazyLoadedSessionRecording['_releaseHoldAndFlush']()
+        lazyLoadedSessionRecording['_flushBuffer']()
+
+        const shipped = posthog.capture.mock.calls
+            .filter(([event]: any[]) => event === '$snapshot')
+            .flatMap(([, properties]: any[]) => properties.$snapshot_data)
+            .filter((event: any) => event.type === 2)
+            .map((event: any) => JSON.parse(gunzipSync(new Uint8Array(Buffer.from(event.data, 'binary'))).toString()))
+        expect(shipped).toEqual([{ content: 'held before restart' }])
+    })
+
+    it('keeps held events when an override releases the hold before a restart overtakes the deferred stop', async () => {
+        const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
+        const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
+
+        emit(createFullSnapshot({ content: 'held before override restart' }))
+        lazyLoadedSessionRecording.stop()
+        expect(lazyLoadedSessionRecording['_isStoppingAfterCompression']).toBe(true)
+
+        lazyLoadedSessionRecording.overrideSampling()
+        lazyLoadedSessionRecording.start()
+        lazyLoadedSessionRecording['_flushBuffer']()
+
+        const shipped = posthog.capture.mock.calls
+            .filter(([event]: any[]) => event === '$snapshot')
+            .flatMap(([, properties]: any[]) => properties.$snapshot_data)
+            .filter((event: any) => event.type === 2)
+            .map((event: any) => JSON.parse(gunzipSync(new Uint8Array(Buffer.from(event.data, 'binary'))).toString()))
+        expect(shipped).toEqual([{ content: 'held before override restart' }])
+    })
+
+    it.each([
+        ['after compression drains', true],
+        ['when a restart overtakes the deferred stop', false],
+    ])('keeps a rotation hold reason across a deferred stop (%s)', async (_label, waitForDrain) => {
+        let releaseCompression: () => void = () => {}
+        const compressionGate = new Promise<void>((resolve) => {
+            releaseCompression = resolve
+        })
+        const gzipCompress = vi.fn(async (input: string) => {
+            await compressionGate
+            return new Blob([gzipSync(strToU8(input))])
+        })
+        const { emit, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_session_rotated')
+        lazyLoadedSessionRecording['_heldEpochShipsOnUnload'] = false
+
+        emit(createFullSnapshot({ content: 'rotation held' }))
+        lazyLoadedSessionRecording.stop()
+        if (waitForDrain) {
+            releaseCompression()
+            await lazyLoadedSessionRecording['_compressionQueue']
+            await Promise.resolve()
+        }
+
+        lazyLoadedSessionRecording.start()
+        expect(lazyLoadedSessionRecording.sdkDebugProperties.$sdk_debug_replay_flush_hold_reason).toEqual(
+            'no_interaction_since_session_rotated'
+        )
+        expect(lazyLoadedSessionRecording['_heldEpochShipsOnUnload']).toBe(false)
+    })
+
+    it.each([
+        [
+            'held data must be discarded',
+            (recorder: any) => {
+                recorder.discardHeldDataOnStop()
+            },
+        ],
+        [
+            'the held buffer already overflowed',
+            (recorder: any) => {
+                recorder['_heldBufferOverflowed'] = true
+            },
+        ],
+    ])(
+        'does not compress queued events on the main thread when a restart overtakes a stop and %s',
+        async (_label, prepare) => {
+            const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
+            const { emit, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+                gzipSupported: true,
+                gzipCompress,
+            })
+            lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
+            emit(createFullSnapshot({ content: 'not worth compressing' }))
+            lazyLoadedSessionRecording.stop()
+            prepare(lazyLoadedSessionRecording)
+
+            const drain = vi.spyOn(lazyLoadedSessionRecording as any, '_drainCompressionQueueSync')
+            lazyLoadedSessionRecording.start()
+
+            expect(drain).not.toHaveBeenCalled()
+        }
+    )
+
+    it('does not compress queued events once a held buffer overflowed', async () => {
+        const gzipCompress = vi.fn(() => new Promise<Blob>(() => {}))
+        const { emit, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
+        lazyLoadedSessionRecording['_heldEpochShipsOnUnload'] = false
+        lazyLoadedSessionRecording['_heldBufferOverflowed'] = true
+        emit(createFullSnapshot({ content: 'dropped at the cap' }))
+
+        let attempts = 0
+        const originalStringify = JSON.stringify
+        const stringifySpy = vi.spyOn(JSON, 'stringify').mockImplementation((value: any, ...rest: any[]) => {
+            const serialized = originalStringify(value, ...rest)
+            if (serialized && serialized.indexOf('dropped at the cap') !== -1) {
+                attempts += 1
+            }
+            return serialized
+        })
+        try {
+            lazyLoadedSessionRecording['_drainCompressionQueueSync']()
+        } finally {
+            stringifySpy.mockRestore()
+        }
+
+        expect(attempts).toBe(0)
+        expect(lazyLoadedSessionRecording['_pendingCompressionEvents']).toEqual([])
+    })
+
+    it('discards a held epoch stopped by an opt-out even when consent returns before compression finishes', async () => {
+        let releaseCompression: () => void = () => {}
+        const compressionGate = new Promise<void>((resolve) => {
+            releaseCompression = resolve
+        })
+        const gzipCompress = vi.fn(async (input: string) => {
+            await compressionGate
+            return new Blob([gzipSync(strToU8(input))])
+        })
+        const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
+        emit(createFullSnapshot({ content: 'opted out' }))
+
+        const optedOut = vi.spyOn(posthog.consent, 'isOptedOut').mockReturnValue(true)
+        lazyLoadedSessionRecording.stop()
+        optedOut.mockReturnValue(false)
+        releaseCompression()
+        await lazyLoadedSessionRecording['_compressionQueue']
+        await Promise.resolve()
+
+        expect(lazyLoadedSessionRecording['_heldBufferCarriedAcrossStop']).toBeUndefined()
+    })
+
+    it('discards a held epoch when an opt-out stop arrives while an earlier stop is still compressing', async () => {
+        let releaseCompression: () => void = () => {}
+        const compressionGate = new Promise<void>((resolve) => {
+            releaseCompression = resolve
+        })
+        const gzipCompress = vi.fn(async (input: string) => {
+            await compressionGate
+            return new Blob([gzipSync(strToU8(input))])
+        })
+        const { emit, posthog, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
+        emit(createFullSnapshot({ content: 'stopped twice' }))
+
+        lazyLoadedSessionRecording.stop()
+        vi.spyOn(posthog.consent, 'isOptedOut').mockReturnValue(true)
+        lazyLoadedSessionRecording.stop()
+        releaseCompression()
+        await lazyLoadedSessionRecording['_compressionQueue']
+        await Promise.resolve()
+
+        expect(lazyLoadedSessionRecording['_heldBufferCarriedAcrossStop']).toBeUndefined()
+    })
+
+    it('discards a held epoch when the visitor opts out while a stop is still compressing', async () => {
+        let releaseCompression: () => void = () => {}
+        const compressionGate = new Promise<void>((resolve) => {
+            releaseCompression = resolve
+        })
+        const gzipCompress = vi.fn(async (input: string) => {
+            await compressionGate
+            return new Blob([gzipSync(strToU8(input))])
+        })
+        const { emit, lazyLoadedSessionRecording } = await setupLazyLoadedSessionRecording({
+            gzipSupported: true,
+            gzipCompress,
+        })
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
+        emit(createFullSnapshot({ content: 'opted out mid stop' }))
+
+        lazyLoadedSessionRecording.stop()
+        lazyLoadedSessionRecording.discardHeldDataOnStop()
+        releaseCompression()
+        await lazyLoadedSessionRecording['_compressionQueue']
+        await Promise.resolve()
+
+        expect(lazyLoadedSessionRecording['_heldBufferCarriedAcrossStop']).toBeUndefined()
     })
 
     it('discards in-flight async compression without a deferred flush', async () => {

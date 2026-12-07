@@ -1,5 +1,26 @@
 # @posthog/webpack-plugin
 
+## 1.10.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e)]:
+  - @posthog/plugin-utils@2.2.0
+
+## 1.9.2
+
+### Patch Changes
+
+- [#6027](https://github.com/PostHog/posthog-js/pull/6027) [`e4e2b71`](https://github.com/PostHog/posthog-js/commit/e4e2b71c912612d03aa0bcbff87915a7035e41e1) Thanks [@marandaneto](https://github.com/marandaneto)! - Fail the build when sourcemaps that could not be uploaded also cannot be deleted, even with `sourcemaps.failOnError: false`, so they are not published. Watch builds still only log the error.
+  (2026-12-03)
+- Updated dependencies [[`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252)]:
+  - @posthog/core@1.70.0
+
 ## 1.9.1
 
 ### Patch Changes

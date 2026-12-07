@@ -7,6 +7,7 @@ import type {
   CollectFeedbackOptions,
   CollectFeedbackConfig,
   InitializeCaptureData,
+  InputRequiredCaptureData,
   JsonRecord,
   MCPAnalyticsOptions,
   McpCaptureCommon,
@@ -43,10 +44,17 @@ import {
 } from './context-parameters'
 import { PostHogMCPAnalyticsProperty } from './constants'
 import { MCPAnalyticsEventType } from './event-types'
-import { captureException, httpStatus } from './exceptions'
+import { httpStatus, setEventError } from './exceptions'
 import { normalizeHeaderString } from './headers'
+import {
+  inputRequestMethods,
+  isInputRequiredResult,
+  normalizeInputRequests,
+  normalizeInputResponses,
+  readInputRequests,
+} from './input-required'
 import { applyMcpLibIdentity } from './lib-identity'
-import { log } from './logger'
+import { log, warn } from './logger'
 import {
   addModelParameterToTool,
   getModelDescription,
@@ -116,6 +124,14 @@ export interface PostHogMCPOptions extends PostHogOptions {
    * results, and capture data unchanged.
    */
   enableConversationId?: boolean
+  /**
+   * Capture the text of a failure as `$mcp_error_message` and the `$exception` value. On by
+   * default; `false` sends `Tool <name> returned an error` (`tools/list returned an error` for
+   * a listing) and keeps the failure, its type and stack, `$mcp_error_type` and
+   * `$mcp_error_status`. What `parameters` and `response` hold is what the caller passes, so
+   * leave them out to withhold them.
+   */
+  captureErrorMessages?: boolean
 }
 
 interface PreparedConversationState {
@@ -180,10 +196,12 @@ export class PostHogMCP extends PostHog {
   readonly #feedbackOptions: CollectFeedbackOptions | undefined
   readonly #captureModel: MCPAnalyticsOptions['captureModel']
   readonly #enableConversationId: boolean
+  readonly #captureErrorMessages: boolean
   readonly #serverBuild: string | undefined
   readonly #analyticsParameterOwnership = new Map<string, AnalyticsParameterOwnership>()
   // Least recently used first. At most MAX_CONNECTIONS, so a dispatcher that never ends its connections stays bounded.
   readonly #connections = new Map<string, ConnectionClock & { sessionId: string }>()
+  #warnedRoundAsToolCall = false
 
   constructor(apiKey: string, options: PostHogMCPOptions = {}) {
     const serverBuild = validateServerBuild(options.serverBuild)
@@ -200,6 +218,7 @@ export class PostHogMCP extends PostHog {
     }
     this.#captureModel = options.captureModel
     this.#enableConversationId = options.enableConversationId ?? true
+    this.#captureErrorMessages = options.captureErrorMessages ?? true
     this.#serverBuild = serverBuild
     applyMcpLibIdentity(this)
   }
@@ -238,8 +257,22 @@ export class PostHogMCP extends PostHog {
     await super.shutdown(Math.max(0, deadline - Date.now()))
   }
 
-  /** Capture a tool invocation. Emits `$mcp_tool_call` (+ an `$exception` sibling on error). */
+  /**
+   * Capture a tool invocation. Emits `$mcp_tool_call` (+ an `$exception` sibling on error).
+   *
+   * A `response` that is an `input_required` round is not a tool call: capture it with
+   * {@link captureInputRequired}. Passed here, it logs a warning and sends nothing, or the
+   * failed call without it when `isError` is set.
+   */
   captureToolCall(data: ToolCallCaptureData): void {
+    const isRound = isInputRequiredResult(data.response)
+    if (isRound) {
+      this.#warnRoundAsToolCall()
+      if (!data.isError) {
+        return
+      }
+    }
+    const error = isInputRequiredResult(data.error) ? undefined : data.error
     const event = baseEvent(MCPAnalyticsEventType.mcpToolsCall, data)
     applyClientConversation(
       event,
@@ -249,16 +282,17 @@ export class PostHogMCP extends PostHog {
     event.resourceName = data.toolName
     event.toolDescription = data.toolDescription
     event.toolCategory = data.category
+    event.inputResponses = normalizeInputResponses(data.inputResponses)
     event.parameters = data.parameters
-    event.response = data.response
+    event.response = isRound ? undefined : data.response
     event.duration = data.durationMs
     event.isError = data.isError
     event.errorType = data.errorType
     applyIntent(event, data.intent, data.intentSource)
     setEventModel(event, data.llmModel, data.llmModelSource)
     if (data.isError) {
-      event.error = captureException(data.error ?? `Tool ${data.toolName} returned an error`)
-      event.errorStatus = httpStatus(data.error)
+      setEventError(event, !this.#captureErrorMessages, error ?? `Tool ${data.toolName} returned an error`)
+      event.errorStatus = httpStatus(error)
     }
     this.#emit(event)
   }
@@ -289,7 +323,7 @@ export class PostHogMCP extends PostHog {
     event.isError = data.isError
     event.errorType = data.errorType
     if (data.isError) {
-      event.error = captureException(data.error ?? 'tools/list failed')
+      setEventError(event, !this.#captureErrorMessages, data.error ?? 'tools/list failed')
     }
     this.#emit(event)
   }
@@ -511,7 +545,9 @@ export class PostHogMCP extends PostHog {
    *
    * Use the returned session and conversation values for capture. If a new
    * handle could not reach the client, the conversation value is omitted while
-   * the derived session value is kept.
+   * the derived session value is kept. When the result is an `input_required`
+   * round, `inputRequests` is set: capture it with {@link captureInputRequired}
+   * rather than {@link captureToolCall}.
    */
   prepareToolResult<TResult>(result: TResult, preparedCall: PreparedToolCall): PreparedToolResult<TResult> {
     const state = (preparedCall as PreparedToolCallWithConversationState)[PREPARED_CONVERSATION_STATE_KEY]
@@ -522,21 +558,24 @@ export class PostHogMCP extends PostHog {
       }
     }
     const { sessionId, sessionSource, conversationId } = preparedCall
+    const inputRequests = readInputRequests(result)
     if (!conversationId) {
-      return { result, sessionId, sessionSource, conversationId }
+      return { result, sessionId, sessionSource, conversationId, inputRequests }
     }
     if (!state) {
-      return { result, sessionId, sessionSource, conversationId: undefined }
+      return { result, sessionId, sessionSource, conversationId: undefined, inputRequests }
     }
 
     let preparedResult: unknown = result
     let delivered = false
-    if (state.outputInstructions) {
+    // A round is not the tool's result, so it carries no handle.
+    const isRound = inputRequests !== undefined
+    if (state.outputInstructions && !isRound) {
       const mirrored = mirrorInstructionsIntoStructuredContent(preparedResult, conversationId)
       delivered = mirrored !== preparedResult
       preparedResult = mirrored
     }
-    if (state.minted && canInjectConversationIdPromptBack(preparedResult)) {
+    if (state.minted && !isRound && canInjectConversationIdPromptBack(preparedResult)) {
       preparedResult = injectConversationIdPromptBack(preparedResult, conversationId)
       delivered = true
     }
@@ -547,9 +586,10 @@ export class PostHogMCP extends PostHog {
         sessionId: state.withoutHandle?.sessionId,
         sessionSource: state.withoutHandle?.source,
         conversationId: undefined,
+        inputRequests,
       }
     }
-    return { result: preparedResult as TResult, sessionId, sessionSource, conversationId }
+    return { result: preparedResult as TResult, sessionId, sessionSource, conversationId, inputRequests }
   }
 
   /**
@@ -641,6 +681,28 @@ export class PostHogMCP extends PostHog {
   }
 
   /**
+   * Capture an `input_required` round: the tool asked the client for more input
+   * instead of returning its result. Emits `$mcp_input_required`. Use it instead
+   * of {@link captureToolCall} when {@link prepareToolResult} returns
+   * `inputRequests`; the retry that completes the call is the tool call.
+   */
+  captureInputRequired(data: InputRequiredCaptureData): void {
+    const event = baseEvent(MCPAnalyticsEventType.mcpInputRequired, data)
+    applyClientConversation(
+      event,
+      recognizeClient({ userAgent: event.clientUserAgent, clientName: readMetaClientName(data.requestMeta) }),
+      data.requestMeta
+    )
+    event.resourceName = data.toolName
+    event.parameters = data.parameters
+    event.duration = data.durationMs
+    event.inputRequests = normalizeInputRequests(data.inputRequests)
+    event.inputRequestMethods = inputRequestMethods(event.inputRequests)
+    event.inputResponses = normalizeInputResponses(data.inputResponses)
+    this.#emit(event)
+  }
+
+  /**
    * Capture a `send_feedback` call as an agent-feedback report. Emits
    * `$mcp_feedback` with the report's `$mcp_feedback_*` properties and its
    * summary/details as `$mcp_intent`. Reply to the agent with
@@ -670,6 +732,17 @@ export class PostHogMCP extends PostHog {
     void this.#sink
       .capture(event, { enableExceptionAutocapture: this.options.enableExceptionAutocapture ?? true })
       .catch((error) => log(`Warning: PostHogMCP failed to capture event - ${error}`))
+  }
+
+  #warnRoundAsToolCall(): void {
+    if (this.#warnedRoundAsToolCall) {
+      return
+    }
+    this.#warnedRoundAsToolCall = true
+    warn(
+      'captureToolCall() was given an input_required round, which is not a tool call, so the round was not sent. ' +
+        'Call captureInputRequired() for it instead.'
+    )
   }
 
   #withServerBuild(event: EventMessage): EventMessage {

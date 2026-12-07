@@ -1,5 +1,46 @@
 # @posthog/mcp
 
+## 1.14.0
+
+### Minor Changes
+
+- [#6075](https://github.com/PostHog/posthog-js/pull/6075) [`e65eeb5`](https://github.com/PostHog/posthog-js/commit/e65eeb57eb1f86e5311563ea543760a95b6459a8) Thanks [@lucasheriques](https://github.com/lucasheriques)! - Add `captureParameters`, `captureResponses` and `captureErrorMessages` options to turn off payload capture without building the payloads.
+  (2026-12-07)
+
+## 1.13.0
+
+### Minor Changes
+
+- [#5886](https://github.com/PostHog/posthog-js/pull/5886) [`3b6bd14`](https://github.com/PostHog/posthog-js/commit/3b6bd1492ffc7dc92f94ce34a5df9a68ed4ccf1e) Thanks [@gesh](https://github.com/gesh)! - Record a tool that asks the user for input as `$mcp_input_required`, with the question and the user's choice, instead of a second `$mcp_tool_call`
+  (2026-12-04)
+
+- [#5886](https://github.com/PostHog/posthog-js/pull/5886) [`3b6bd14`](https://github.com/PostHog/posthog-js/commit/3b6bd1492ffc7dc92f94ce34a5df9a68ed4ccf1e) Thanks [@gesh](https://github.com/gesh)! - Mask vendor keys, random keys, secrets in JSON text and secrets in object keys. A value that looks random, such as `Q3-Report_Final2026.pdf`, can be hidden too, and `beforeSend` cannot bring it back.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3b6bd14`](https://github.com/PostHog/posthog-js/commit/3b6bd1492ffc7dc92f94ce34a5df9a68ed4ccf1e)]:
+  - @posthog/core@1.71.3
+
+## 1.12.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e)]:
+  - posthog-node@6.5.0
+
+## 1.11.0
+
+### Minor Changes
+
+- [#6024](https://github.com/PostHog/posthog-js/pull/6024) [`cbfa2fb`](https://github.com/PostHog/posthog-js/commit/cbfa2fbe4a05e30de64bf882c35eb0d18c0ec440) Thanks [@marandaneto](https://github.com/marandaneto)! - feat: mirror `conversation_id` into `structuredContent` on per-request high-level `McpServer` instances, and declare `_mcp_instructions` on MCP SDK v2 output schemas. While you roll this out, a client that listed tools against a server on the previous version may reject results that now carry `_mcp_instructions` until it lists tools again.
+  (2026-12-03)
+
 ## 1.10.0
 
 ### Minor Changes

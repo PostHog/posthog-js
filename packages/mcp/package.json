@@ -1,6 +1,6 @@
 {
   "name": "@posthog/mcp",
-  "version": "1.10.0",
+  "version": "1.14.0",
   "bugs": {
     "url": "https://github.com/PostHog/posthog-js/issues"
   },
@@ -32,7 +32,7 @@
     "package": "pnpm pack --out $PACKAGE_DEST/%s.tgz"
   },
   "engines": {
-    "node": "^20.20.0 || >=22.22.0"
+    "node": ">=22.22.0"
   },
   "files": [
     "src",
@@ -64,7 +64,7 @@
     "@nestjs/platform-express": "^11.1.27",
     "@posthog-tooling/tsconfig-base": "workspace:*",
     "@rslib/core": "catalog:",
-    "@types/node": "^20.0.0",
+    "@types/node": "^22.19.1",
     "@vitest/coverage-v8": "catalog:",
     "fastmcp": "4.25.0",
     "mcp-handler": "2.3.1",
