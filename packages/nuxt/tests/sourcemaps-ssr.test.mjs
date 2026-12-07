@@ -39,6 +39,7 @@ const executableSource = source
   .replace(/\(sourcemapsConfig: SourcemapsConfig\)/g, '(sourcemapsConfig)')
   .replace(/\(args: string\[\]\)/g, '(args)')
   .replace(/\(directory: string\)/g, '(directory)')
+  .replace('(value: unknown, path: string): string[]', '(value, path)')
   .replace(/(let \w*[sS]ourcemapsError): unknown/g, '$1')
   .replace('(event: { name: string })', '(event)')
   .replace(/\): string \{/g, ') {')
@@ -149,6 +150,48 @@ for (const { nuxtVersion, compatibilityVersion, expectedServerPlugin } of [
   assert.deepEqual(pluginCalls, [{ src: './runtime/vue-plugin', mode: 'client' }])
   assert.deepEqual(serverPluginCalls, [expectedServerPlugin])
 }
+
+function setupWithConfig({ clientConfig = {}, serverConfig = {}, prepare = false }) {
+  const { mod } = loadModule()
+  const nuxt = {
+    options: { dev: true, _prepare: prepare, runtimeConfig: { public: {} } },
+    hook() {},
+  }
+  mod.setup({ host: 'https://us.i.posthog.com', publicKey: 'phc_test', clientConfig, serverConfig }, nuxt)
+  return nuxt.options.runtimeConfig
+}
+
+for (const { config, expectedPath } of [
+  { config: { serverConfig: { before_send: () => null } }, expectedPath: 'posthogConfig.serverConfig.before_send' },
+  { config: { serverConfig: { beforeSend: [() => null] } }, expectedPath: 'posthogConfig.serverConfig.beforeSend.0' },
+  { config: { clientConfig: { before_send: () => null } }, expectedPath: 'posthogConfig.clientConfig.before_send' },
+  {
+    config: { clientConfig: { session_recording: { maskTextFn: (text) => text } } },
+    expectedPath: 'posthogConfig.clientConfig.session_recording.maskTextFn',
+  },
+]) {
+  assert.throws(
+    () => setupWithConfig(config),
+    (error) => error.message.includes(expectedPath),
+    `a function at ${expectedPath} fails the module setup`
+  )
+}
+assert.throws(
+  () => setupWithConfig({ clientConfig: { loaded: () => {} }, serverConfig: { before_send: () => null } }),
+  /posthogConfig\.clientConfig\.loaded, posthogConfig\.serverConfig\.before_send/
+)
+// `nuxt prepare` runs on install, where a config error must not fail the install.
+assert.doesNotThrow(() => setupWithConfig({ serverConfig: { before_send: () => null }, prepare: true }))
+assert.deepEqual(
+  setupWithConfig({ clientConfig: { capture_pageview: false }, serverConfig: { flushAt: 1, requestContext: true } }),
+  {
+    public: {
+      posthog: { publicKey: 'phc_test', host: 'https://us.i.posthog.com', debug: undefined },
+      posthogClientConfig: { capture_pageview: false },
+    },
+    posthogServerConfig: { flushAt: 1, requestContext: true },
+  }
+)
 
 async function runLifecycle({
   ssr,

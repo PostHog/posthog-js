@@ -8,6 +8,13 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 - [Nuxt library docs](https://posthog.com/docs/libraries/nuxt-js)
 
+## Function options
+
+`posthogConfig.clientConfig` and `posthogConfig.serverConfig` accept only
+JSON-serializable values. Nuxt serializes module options into its runtime
+config, which drops functions such as `before_send`. `nuxt dev` and
+`nuxt build` fail when one of these options contains a function.
+
 ## Server request context
 
 Set `posthogConfig.serverConfig.requestContext` to `true` to add incoming

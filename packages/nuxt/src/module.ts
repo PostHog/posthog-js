@@ -100,6 +100,15 @@ export default defineNuxtModule<ModuleOptions>({
     const resolver = createResolver(import.meta.url)
     const normalizedPublicKey = normalizeApiKey(options.publicKey)
     const normalizedHost = normalizeHost(options.host)
+    // `nuxt prepare` runs on install, where a config error must not fail the install.
+    const functionOptions = nuxt.options._prepare
+      ? []
+      : findFunctionPaths({ clientConfig: options.clientConfig, serverConfig: options.serverConfig }, 'posthogConfig')
+    if (functionOptions.length > 0) {
+      throw new Error(
+        `[PostHog] ${functionOptions.join(', ')} cannot be a function. Nuxt serializes module options to JSON, so a function set in nuxt.config is dropped and never runs. Remove it from posthogConfig.`
+      )
+    }
     addPlugin({ src: resolver.resolve('./runtime/vue-plugin'), mode: 'client' })
     const nitroPlugin = Number.parseInt(getNuxtVersion(nuxt), 10) >= 5 ? 'nitro-plugin-v3' : 'nitro-plugin-v2'
     addServerPlugin(resolver.resolve(`./runtime/${nitroPlugin}`))
@@ -250,6 +259,12 @@ export default defineNuxtModule<ModuleOptions>({
     }
   },
 })
+
+function findFunctionPaths(value: unknown, path: string): string[] {
+  if (typeof value === 'function') return [path]
+  if (value === null || typeof value !== 'object') return []
+  return Object.entries(value).flatMap(([key, child]) => findFunctionPaths(child, `${path}.${key}`))
+}
 
 // Maps named after a sibling file, outside node_modules, as hog's `--delete-after` finds them.
 async function findSourcemaps(directory: string) {
