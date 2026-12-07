@@ -151,10 +151,9 @@ const setup = function (
   return ctx;
 };
 
-
 const FULL_SNAPSHOT_REQUEST = { type: 'rrweb-full-snapshot-request' };
 
-// For each iframe attach after the parent's last full snapshot: has the marker.
+// For each iframe attach since the parent's last full snapshot, whether it holds the marker.
 function attachesSinceLastCheckout(page: puppeteer.Page, marker: string) {
   return page.evaluate(
     ({ marker, fullSnapshot, incrementalSnapshot }) => {

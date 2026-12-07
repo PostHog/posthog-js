@@ -930,8 +930,8 @@ function record<T = eventWithTime>(
     }
 
     if (passEmitsToParent) {
-      // Any ancestor, not only the parent: a top frame tracks a cross-origin
-      // frame nested in a same-origin one itself, and asks it directly.
+      // Any ancestor, not just the parent: a top frame asks nested
+      // cross-origin frames directly.
       const isAncestorWindow = (source: MessageEventSource | null) => {
         let w: Window = window;
         while (w !== w.parent) {
@@ -951,9 +951,9 @@ function record<T = eventWithTime>(
           return;
         pendingSnapshotRequest = setTimeout(() => {
           pendingSnapshotRequest = undefined;
-          // Not a checkout: this snapshot reaches the top frame's emit after
-          // the top's own checkout, and must stay in the same segment.
-          if (!stopped && recording) takeFullSnapshot(false);
+          // Not a checkout: this snapshot arrives after the top frame's own
+          // checkout and must stay in its segment.
+          if (recording) takeFullSnapshot(false);
         }, 0);
       };
       handlers.push(

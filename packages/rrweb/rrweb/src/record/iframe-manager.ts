@@ -771,9 +771,8 @@ export class IframeManager {
     });
   }
 
-  // A child keeps its first full snapshot for its whole life unless asked, so
-  // reattachIframes() alone replays stale content; it stays as the fallback
-  // for children on older versions, which ignore this message.
+  // A child only re-sends its full snapshot when asked; older children ignore
+  // this message, so reattachIframes() remains the fallback.
   public requestCrossOriginFullSnapshots(): void {
     this.relayingIframes.forEach((iframeEl) => {
       callSafely(() => {
