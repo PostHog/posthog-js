@@ -87,6 +87,18 @@ describe('deserializeArg', () => {
       new Float32Array([NaN, 1]),
       new Float32Array([0, 1]),
     ],
+    // Object.values also records enumerable properties a page added.
+    [
+      'Float32Array with an added property',
+      Object.assign(new Float32Array([4, 2]), { unit: '3' }),
+      new Float32Array([4, 2, 3]),
+    ],
+    // The recorder writes the subclass name of the browser Buffer polyfill.
+    [
+      'Buffer polyfill',
+      new (class Buffer extends Uint8Array {})([1, 2]),
+      new Uint8Array([1, 2]),
+    ],
   ])(
     'round-trips a recorded %s through JSON',
     async (_name, value, expected: unknown = value) => {
@@ -129,15 +141,34 @@ describe('deserializeArg', () => {
     (window as unknown as Record<string, unknown>).UnexpectedGlobal =
       unexpectedGlobal;
     try {
-      const result = await deserializeArg(
-        new Map(),
-        context,
-      )({ rr_type: 'UnexpectedGlobal', args: ['value'] });
+      await expect(
+        deserializeArg(
+          new Map(),
+          context,
+        )({ rr_type: 'UnexpectedGlobal', args: ['value'] }),
+      ).rejects.toThrow('Unsupported canvas argument');
       expect(unexpectedGlobal).not.toHaveBeenCalled();
-      expect(result).toBeNull();
     } finally {
       delete (window as unknown as Record<string, unknown>).UnexpectedGlobal;
     }
+  });
+
+  it('does not pass recorded options to createImageBitmap', async () => {
+    const createImageBitmapMock = vi.fn();
+    (global as any).createImageBitmap = createImageBitmapMock;
+    await expect(
+      deserializeArg(
+        new Map(),
+        context,
+      )({
+        rr_type: 'ImageBitmap',
+        args: [
+          { rr_type: 'Blob', data: [], type: 'image/webp' },
+          { resizeWidth: 16384, resizeHeight: 16384 },
+        ],
+      } as CanvasArg),
+    ).rejects.toThrow('Unsupported canvas argument');
+    expect(createImageBitmapMock).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -154,18 +185,17 @@ describe('deserializeArg', () => {
       'a variable reference with a non-numeric index',
       { rr_type: 'WebGLShader', index: 'length' },
     ],
-  ])('decodes %s to null', async (_name, arg) => {
-    expect(
-      await deserializeArg(new Map(), context)(arg as CanvasArg),
-    ).toBeNull();
-  });
-
-  it('stops decoding descriptors nested beyond the depth limit', async () => {
-    let arg: CanvasArg = { rr_type: 'Float32Array', args: [[1]] };
-    for (let i = 0; i < 40; i++) arg = [arg];
-    let result = await deserializeArg(new Map(), context)(arg);
-    for (let i = 0; i < 40 && Array.isArray(result); i++) result = result[0];
-    expect(result).toBeNull();
+    [
+      'descriptors nested beyond the depth limit',
+      Array.from({ length: 40 }).reduce<CanvasArg>((arg) => [arg], {
+        rr_type: 'Float32Array',
+        args: [[1]],
+      }),
+    ],
+  ])('rejects %s', async (_name, arg) => {
+    await expect(
+      deserializeArg(new Map(), context)(arg as CanvasArg),
+    ).rejects.toThrow('Unsupported canvas argument');
   });
 
   it('should leave arrays intact', async () => {

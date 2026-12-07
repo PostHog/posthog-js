@@ -29,12 +29,18 @@ export function variableListFor(
 type DecodeNested = (arg: CanvasArg) => Promise<unknown>;
 type ArgsDecoder = (args: unknown[], decodeNested: DecodeNested) => unknown;
 
-// The recorder serializes a typed array as its values. JSON turns NaN and
-// Infinity into null, and the typed array constructor reads null back as 0.
+// The recorder serializes a typed array with Object.values, which also picks
+// up enumerable properties that a page added to the array. JSON turns NaN and
+// Infinity into null. The typed array constructor converts each primitive to
+// a number as it did before, so any primitive is accepted and objects are not.
 function isRecordedNumberList(values: unknown): values is number[] {
   return (
     Array.isArray(values) &&
-    values.every((value) => typeof value === 'number' || value === null)
+    values.every(
+      (value) =>
+        value === null ||
+        ['number', 'string', 'boolean'].includes(typeof value),
+    )
   );
 }
 
@@ -42,11 +48,20 @@ function isNonNegativeInteger(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) >= 0;
 }
 
+// Throwing, rather than returning a placeholder, keeps the failure visible.
+// Some WebGL calls accept null without an error, so a placeholder argument
+// could clear a texture silently instead of reaching the error handler.
+function unsupportedArg(): Error {
+  return new Error('Unsupported canvas argument');
+}
+
 function typedArrayDecoder(
   TypedArray: new (values: ArrayLike<number>) => unknown,
 ): ArgsDecoder {
-  return ([values]) =>
-    isRecordedNumberList(values) ? new TypedArray(values) : null;
+  return ([values]) => {
+    if (!isRecordedNumberList(values)) throw unsupportedArg();
+    return new TypedArray(values);
+  };
 }
 
 // One decoder for each type that the recorder's serializeArg emits in the
@@ -68,6 +83,9 @@ const ARGS_DECODERS: ReadonlyMap<string, ArgsDecoder> = new Map<
   ['Uint8ClampedArray', typedArrayDecoder(Uint8ClampedArray)],
   ['Uint16Array', typedArrayDecoder(Uint16Array)],
   ['Uint32Array', typedArrayDecoder(Uint32Array)],
+  // The recorder writes the constructor name, and the browser polyfill of
+  // Node's Buffer is a Uint8Array subclass that pages pass to WebGL.
+  ['Buffer', typedArrayDecoder(Uint8Array)],
   [
     'DataView',
     async ([buffer, byteOffset, byteLength], decodeNested) => {
@@ -77,7 +95,7 @@ const ARGS_DECODERS: ReadonlyMap<string, ArgsDecoder> = new Map<
         !isNonNegativeInteger(byteOffset) ||
         !isNonNegativeInteger(byteLength)
       ) {
-        return null;
+        throw unsupportedArg();
       }
       return new DataView(decoded, byteOffset, byteLength);
     },
@@ -91,7 +109,7 @@ const ARGS_DECODERS: ReadonlyMap<string, ArgsDecoder> = new Map<
         !isNonNegativeInteger(width) ||
         !isNonNegativeInteger(height)
       ) {
-        return null;
+        throw unsupportedArg();
       }
       return new ImageData(
         decoded as Uint8ClampedArray<ArrayBuffer>,
@@ -156,8 +174,9 @@ export function deserializeArg(
   return deserializeArgAtDepth(imageMap, ctx, preload, 0);
 }
 
-// A malformed or unsupported argument decodes to null. Only the mutation that
-// uses it fails or draws nothing, and playback continues.
+// A malformed or unsupported argument rejects. The dispatchers report it
+// through their error handler and skip the mutation (for 2D, the commands of
+// that event), and playback continues.
 function deserializeArgAtDepth(
   imageMap: Replayer['imageMap'],
   ctx: CanvasContextOrNull,
@@ -165,7 +184,7 @@ function deserializeArgAtDepth(
   depth: number,
 ): (arg: CanvasArg) => Promise<any> {
   return async (arg: CanvasArg): Promise<any> => {
-    if (depth > MAX_ARG_DEPTH) return null;
+    if (depth > MAX_ARG_DEPTH) throw unsupportedArg();
     const decodeNested = deserializeArgAtDepth(
       imageMap,
       ctx,
@@ -175,29 +194,33 @@ function deserializeArgAtDepth(
     if (arg && typeof arg === 'object' && 'rr_type' in arg) {
       if (preload) preload.isUnchanged = false;
       if (arg.rr_type === 'ImageBitmap' && 'args' in arg) {
-        if (!Array.isArray(arg.args)) return null;
-        const args = await decodeNested(arg.args);
+        if (!Array.isArray(arg.args)) throw unsupportedArg();
+        const args = (await decodeNested(arg.args)) as unknown[];
+        // The recorder builds an ImageBitmap from a Blob only. Refusing any
+        // other argument keeps recorded resize options from sizing the bitmap.
+        if (!args.every((value) => value instanceof Blob)) {
+          throw unsupportedArg();
+        }
         // oxlint-disable-next-line prefer-spread
-        return await createImageBitmap.apply(null, args);
+        return await createImageBitmap.apply(
+          null,
+          args as unknown as Parameters<typeof createImageBitmap>,
+        );
       } else if ('index' in arg) {
         if (preload || ctx === null) return arg; // we are preloading, ctx is unknown
         const { rr_type: name, index } = arg;
-        if (!isNonNegativeInteger(index)) return null;
+        if (!isNonNegativeInteger(index)) throw unsupportedArg();
         return variableListFor(ctx, name)[index];
       } else if ('args' in arg) {
         const { rr_type: name, args } = arg;
         const decodeArgs = ARGS_DECODERS.get(name);
-        if (!decodeArgs || !Array.isArray(args)) return null;
-        try {
-          return await decodeArgs(args, decodeNested);
-        } catch {
-          return null;
-        }
+        if (!decodeArgs || !Array.isArray(args)) throw unsupportedArg();
+        return await decodeArgs(args, decodeNested);
       } else if ('base64' in arg) {
-        if (typeof arg.base64 !== 'string') return null;
+        if (typeof arg.base64 !== 'string') throw unsupportedArg();
         return decode(arg.base64);
       } else if ('src' in arg) {
-        if (typeof arg.src !== 'string') return null;
+        if (typeof arg.src !== 'string') throw unsupportedArg();
         const image = imageMap.get(arg.src);
         if (image) {
           return image;
@@ -208,7 +231,7 @@ function deserializeArgAtDepth(
           return image;
         }
       } else if ('data' in arg && arg.rr_type === 'Blob') {
-        if (!Array.isArray(arg.data)) return null;
+        if (!Array.isArray(arg.data)) throw unsupportedArg();
         const blobContents = await Promise.all(arg.data.map(decodeNested));
         const blob = new Blob(blobContents, {
           type: typeof arg.type === 'string' ? arg.type : undefined,

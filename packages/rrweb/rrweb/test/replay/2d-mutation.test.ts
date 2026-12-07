@@ -85,6 +85,7 @@ describe('canvas2DMutation', () => {
   // the exported dispatcher in canvasEventMap.
   it('decodes a precomputed event from canvasEventMap with the same closed decoder', async () => {
     const unexpectedGlobal = vi.fn();
+    const errorHandler = vi.fn();
     (window as unknown as Record<string, unknown>).UnexpectedGlobal =
       unexpectedGlobal;
     const context = {
@@ -113,10 +114,11 @@ describe('canvas2DMutation', () => {
             },
           ],
         ]) as unknown as Replayer['canvasEventMap'],
-        errorHandler: () => {},
+        errorHandler,
       });
       expect(unexpectedGlobal).not.toHaveBeenCalled();
-      expect(context.putImageData).toHaveBeenCalledWith(null, 0, 0);
+      expect(context.putImageData).not.toHaveBeenCalled();
+      expect(errorHandler).toHaveBeenCalledTimes(1);
     } finally {
       delete (window as unknown as Record<string, unknown>).UnexpectedGlobal;
     }
