@@ -35,6 +35,10 @@ describe('autocapture utils', () => {
             ['Card:4111 1111 1111 1111', 'Card:'],
             ['Qty 2 4111 1111 1111 1111 now', 'Qty 2 now'],
             ['Ref 400000004 4111 1111 1111 1111 now', 'Ref now'],
+            ['Card 4111 1111 1111 1111 12-month plan', 'Card 12-month plan'],
+            ['INV-2024 4111 1111 1111 1111 paid', 'INV-2024 paid'],
+            ['Card 4111 1111 1111 1111-USD', 'Card -USD'],
+            ['Visa-4111 1111 1111 1111', 'Visa-'],
         ])('removes only the card number from %s', (text, expected) => {
             expect(makeSafeText(text)).toBe(expected)
         })
@@ -46,6 +50,7 @@ describe('autocapture utils', () => {
             '10 20 30 40 50 60 70 80 90 100',
             '2024-01-15 - 2024-02-20',
             '12 45 3 78 41 9 33 100 250 7 18 64 5 2',
+            'order-4111-1111-1111-1111',
         ])('keeps grouped numbers that are not card numbers: %s', (text) => {
             expect(makeSafeText(text)).toBe(text)
         })

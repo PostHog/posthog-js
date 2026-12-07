@@ -105,10 +105,13 @@ describe(`Autocapture utility functions`, () => {
             expect(getSafeText(el)).toBe(`Next step`)
         })
 
-        it(`drops text with digits when the element text is too long to check`, () => {
+        it(`drops text with digits when the element is too large to check`, () => {
             const el = document!.createElement(`div`)
 
             el.innerHTML = `Step 2<span>${'word '.repeat(30000)}</span>`
+            expect(getSafeText(el)).toBe(``)
+
+            el.innerHTML = `Step 2${'<i></i>'.repeat(10001)}`
             expect(getSafeText(el)).toBe(``)
         })
 

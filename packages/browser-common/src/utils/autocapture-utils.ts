@@ -641,6 +641,7 @@ const maxCCLength = 16
 // a card number is written in at most 5 groups; more groups means a list of numbers
 const maxCCGroups = 5
 const maxSplitCCCheckLength = 100000
+const maxSplitCCCheckNodes = 10000
 
 // Define the core pattern for matching SSNs with optional dashes
 const coreSSNPattern = `\\d{3}-?\\d{2}-?\\d{4}`
@@ -705,13 +706,8 @@ const isIdentifierCharacter = (character: string | undefined): boolean =>
 function removeCreditCardNumbers(text: string): string {
     return text.replace(groupedDigitsRegex, (run: string, offset: number) => {
         const end = offset + run.length
-        // a run joined to an identifier by a dash is part of that identifier, such as a UUID
-        if (
-            (text[offset - 1] === '-' && isIdentifierCharacter(text[offset - 2])) ||
-            (text[end] === '-' && isIdentifierCharacter(text[end + 1]))
-        ) {
-            return run
-        }
+        const joinedAtStart = text[offset - 1] === '-' && isIdentifierCharacter(text[offset - 2])
+        const joinedAtEnd = text[end] === '-' && isIdentifierCharacter(text[end + 1])
 
         // digit groups are at the even indexes, their separators at the odd ones
         const parts = run.split(digitGroupSeparatorRegex)
@@ -725,7 +721,13 @@ function removeCreditCardNumbers(text: string): string {
                 for (let j = i; j < lastGroup && digits.length < maxCCLength; j += 2) {
                     digits += parts[j]
                     if (anchoredCCRegex.test(digits) && passesLuhnCheck(digits)) {
-                        removeUpTo = Math.max(removeUpTo, j)
+                        // dash-only groups joined to an identifier by a dash are part of it, such as a UUID
+                        const isIdentifierPart =
+                            ((i === 0 && joinedAtStart) || (j === parts.length - 1 && joinedAtEnd)) &&
+                            !/\s/.test(parts.slice(i, j + 1).join(''))
+                        if (!isIdentifierPart) {
+                            removeUpTo = Math.max(removeUpTo, j)
+                        }
                     }
                 }
             }
@@ -738,12 +740,16 @@ function removeCreditCardNumbers(text: string): string {
 }
 
 // The text of an element and its descendants in document order, with a space between text nodes.
-// Returns undefined when the text is too long to check.
+// Returns undefined when the element is too large to check.
 function getDescendantText(el: Element): string | undefined {
     const texts: string[] = []
     const nodes: Node[] = [el]
     let length = 0
+    let visited = 0
     while (nodes.length) {
+        if (++visited > maxSplitCCCheckNodes) {
+            return undefined
+        }
         const node = nodes.pop() as Node
         if (isTextNode(node as Element)) {
             texts.push(node.textContent || '')
