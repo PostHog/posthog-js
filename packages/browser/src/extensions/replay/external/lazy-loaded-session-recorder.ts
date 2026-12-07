@@ -2143,19 +2143,29 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
 
         // The core stops the recorder on an opt-out, but cores released before it did not, and an
-        // opt-out in another tab reaches this one only through the shared consent store. Nothing seen
-        // while opted out is kept, and nothing still unsent from before goes out after an opt-in.
+        // opt-out in another tab reaches this one only through the shared consent store. An event seen
+        // while opted out is dropped, along with what is buffered or still compressing at that moment.
         if (this._instance.has_opted_out_capturing()) {
             this._optedOutWhileRecording = true
             this._clearBuffer()
+            this._pendingCompressionEvents.forEach((queuedEvent) => (queuedEvent.processed = true))
             return
         }
         if (this._optedOutWhileRecording) {
-            this._optedOutWhileRecording = false
-            // the player never saw the DOM changes made while opted out, so resume from a full snapshot
-            if (this.isStarted && rawEvent?.type !== EventType.Meta && rawEvent?.type !== EventType.FullSnapshot) {
-                this._tryTakeFullSnapshot()
-                return
+            const isSnapshotStart = rawEvent?.type === EventType.Meta || rawEvent?.type === EventType.FullSnapshot
+            if (!this.isStarted || isSnapshotStart) {
+                this._optedOutWhileRecording = false
+            } else {
+                // the player never saw the DOM changes made while opted out, so resume from a full snapshot;
+                // events stay dropped until one is taken
+                if (!this._tryTakeFullSnapshot()) {
+                    return
+                }
+                this._optedOutWhileRecording = false
+                // an interaction still counts as one, so a recording held for it is released
+                if (!this._isInteractiveEvent(rawEvent, nonInteractive)) {
+                    return
+                }
             }
         }
 

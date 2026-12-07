@@ -593,6 +593,59 @@ describe('real-core reset rotation', () => {
             expect(shipped.filter((e: any) => e.timestamp < reenrolledAt)).toEqual([])
         })
 
+        describe('when another tab opts out and back in', () => {
+            const shippedEvents = (): any[] =>
+                captured.filter((c) => c.event === '$snapshot').flatMap((c) => c.properties.$snapshot_data)
+
+            it('drops events that were still compressing when the opt-out was seen', async () => {
+                const posthog = await setup({ session_recording: { compress_events: true } })
+                _emit(mouse())
+                _emit(mutation())
+                expect(compressionControl.pending.size).toBeGreaterThan(0)
+
+                posthog.consent.optInOut(false)
+                _emit(mutation())
+                const reenabledAt = Date.now() + 1000
+                vi.spyOn(Date, 'now').mockReturnValue(reenabledAt)
+                posthog.consent.optInOut(true)
+                await interactAndFlush(posthog)
+
+                expect(shippedEvents().length).toBeGreaterThan(0)
+                expect(shippedEvents().filter((e: any) => e.timestamp < reenabledAt)).toEqual([])
+            })
+
+            it('releases a recording held for interaction on the first interaction after it', async () => {
+                const posthog = await setup()
+
+                posthog.consent.optInOut(false)
+                _emit(marker('while-opted-out-elsewhere'))
+                posthog.consent.optInOut(true)
+                await interactAndFlush(posthog)
+
+                expect(shippedEvents().map((e: any) => e.type)).toContain(FULL_SNAPSHOT_EVENT_TYPE)
+            })
+
+            it('keeps dropping events until the resume snapshot is taken', async () => {
+                const posthog = await setup()
+                _emit(mouse())
+
+                posthog.consent.optInOut(false)
+                _emit(marker('while-opted-out-elsewhere'))
+                posthog.consent.optInOut(true)
+                const record = assignableWindow.__PosthogExtensions__!.rrweb!.record as any
+                const notRecording = () => {
+                    throw new Error('please take full snapshot after start recording')
+                }
+                record.takeFullSnapshot.mockImplementationOnce(notRecording).mockImplementationOnce(notRecording)
+                _emit(marker('before-the-resume-snapshot'))
+                _emit(marker('still-before-the-resume-snapshot'))
+                await interactAndFlush(posthog)
+
+                expect(JSON.stringify(shippedEvents())).not.toContain('before-the-resume-snapshot')
+                expect(shippedEvents()[0]?.type).toBe(FULL_SNAPSHOT_EVENT_TYPE)
+            })
+        })
+
         it('drops what is recorded while another tab has opted out and resumes from a full snapshot', async () => {
             const posthog = await setup()
             _emit(mouse())
