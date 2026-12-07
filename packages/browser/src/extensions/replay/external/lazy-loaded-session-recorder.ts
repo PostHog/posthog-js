@@ -460,6 +460,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _lastRrwebMethodError: string | undefined = undefined
     private _rrwebRecordingAtLastFailure: boolean | undefined = undefined
     private _rrwebLiveRecorders = 0
+    private _optedOutWhileRecording = false
     // set while rrweb's record() runs, because it emits Meta and FullSnapshot before it returns its stop handle
     private _rrwebStartInProgress: { stopRequested: boolean; startRequested: boolean } | undefined = undefined
     private _lastRrwebRestartAt: number | undefined = undefined
@@ -1935,7 +1936,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             $window_id: targetWindowId,
         }
 
-        if (this.status === DISABLED) {
+        // an opt-out can land while an event is still being compressed
+        if (this.status === DISABLED || this._instance.has_opted_out_capturing()) {
             this._clearBuffer()
             return
         }
@@ -2138,6 +2140,23 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // late event after sessionManager teardown (e.g. cookieless opt-out) — _sessionManager would throw
         if (!this._instance.sessionManager) {
             return
+        }
+
+        // The core stops the recorder on an opt-out, but cores released before it did not, and an
+        // opt-out in another tab reaches this one only through the shared consent store. Nothing seen
+        // while opted out is kept, and nothing still unsent from before goes out after an opt-in.
+        if (this._instance.has_opted_out_capturing()) {
+            this._optedOutWhileRecording = true
+            this._clearBuffer()
+            return
+        }
+        if (this._optedOutWhileRecording) {
+            this._optedOutWhileRecording = false
+            // the player never saw the DOM changes made while opted out, so resume from a full snapshot
+            if (this.isStarted && rawEvent?.type !== EventType.Meta && rawEvent?.type !== EventType.FullSnapshot) {
+                this._tryTakeFullSnapshot()
+                return
+            }
         }
 
         this._processQueuedEvents()

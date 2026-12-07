@@ -5216,6 +5216,7 @@ export class PostHog implements PostHogInterface {
      * @remarks
      * Disables event tracking and data persistence (cookies/localStorage) for this PostHog instance.
      * If `opt_out_persistence_by_default` is true, SDK persistence will also be disabled.
+     * Session recording stops, and recording data that has not been sent yet is discarded.
      *
      * @example
      * ```js
@@ -5237,6 +5238,9 @@ export class PostHog implements PostHogInterface {
 
         if (this.config.cookieless_mode === COOKIELESS_ON_REJECT) {
             this._enterCookielessMode()
+        } else {
+            // stops the recorder and drops what it has not sent; opt_in_capturing() starts a new recording
+            this.sessionRecording?.startIfEnabledOrStop()
         }
     }
 

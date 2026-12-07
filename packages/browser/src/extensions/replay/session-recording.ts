@@ -199,7 +199,13 @@ export class SessionRecording implements Extension {
             logger.info('starting')
         } else {
             this._recordingStatus = DISABLED
-            this.stopRecording()
+            if (this._instance.consent.isOptedOut()) {
+                // what was recorded before the opt-out and not yet sent must not go out after a later opt-in
+                sessionStore._remove(getReplayPendingBufferKey(this._config))
+                this._discardRecording(true)
+            } else {
+                this.stopRecording()
+            }
         }
     }
 

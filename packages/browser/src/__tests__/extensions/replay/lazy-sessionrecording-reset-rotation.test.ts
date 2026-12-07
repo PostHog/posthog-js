@@ -554,6 +554,40 @@ describe('real-core reset rotation', () => {
             expect(shippedSnapshotText()).not.toContain('before-opt-out')
         })
 
+        it('discards unsent data on an opt-out while recording and starts a new recording on opt-in', async () => {
+            const posthog = await setup()
+            _emit(mouse())
+            _emit(marker('before-opt-out'))
+
+            posthog.opt_out_capturing()
+            _emit(marker('while-opted-out'))
+            posthog.opt_in_capturing({ captureEventName: false })
+            await interactAndFlush(posthog)
+
+            const shipped = shippedSnapshotText()
+            expect(shipped).not.toContain('before-opt-out')
+            expect(shipped).not.toContain('while-opted-out')
+            expect(recordCalls).toBe(2)
+            expect(shipped).toContain('https://x.com/gen-2')
+        })
+
+        it('drops what is recorded while another tab has opted out and resumes from a full snapshot', async () => {
+            const posthog = await setup()
+            _emit(mouse())
+            _emit(marker('before-opt-out'))
+
+            // another tab's opt-out reaches this one only through the shared consent store
+            posthog.consent.optInOut(false)
+            _emit(marker('while-opted-out-elsewhere'))
+            posthog.consent.optInOut(true)
+            await interactAndFlush(posthog)
+
+            const shipped = captured.filter((c) => c.event === '$snapshot').flatMap((c) => c.properties.$snapshot_data)
+            expect(JSON.stringify(shipped)).not.toContain('before-opt-out')
+            expect(JSON.stringify(shipped)).not.toContain('while-opted-out-elsewhere')
+            expect(shipped[0]?.type).toBe(FULL_SNAPSHOT_EVENT_TYPE)
+        })
+
         it('discards the held data when masking gets stricter while recording is stopped', async () => {
             const posthog = await setup()
             _emit(marker('recorded-unmasked'))
