@@ -807,4 +807,67 @@ describe('JSON-LD replay capture', () => {
         expect(emit).toHaveBeenCalledTimes(3)
         capture.stop()
     })
+
+    it('skips a deferred script whose MIME type changes before idle flush', async () => {
+        const emit = vi.fn(() => true)
+        const script = jsonLdScript({
+            '@context': 'https://schema.org',
+            '@type': 'Article',
+            headline: 'Initial title',
+        })
+        document.head.appendChild(script)
+
+        const capture = startJsonLdCapture(document, MutationObserver, {
+            emit,
+            maskTextClass: 'ph-mask',
+        })
+        capture.scan()
+        expect(emit).not.toHaveBeenCalled()
+
+        script.type = 'application/json'
+        script.textContent = JSON.stringify({
+            '@context': 'https://schema.org',
+            '@type': 'Article',
+            headline: 'Private app state',
+        })
+
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(emit).not.toHaveBeenCalled()
+        capture.stop()
+    })
+
+    it('bounds deferred free-text script reads against the recorder budget', async () => {
+        const emit = vi.fn(() => true)
+        let textReads = 0
+        const largeGenre = 'g'.repeat(4_000)
+        const largeHeadline = 'x'.repeat(12_000)
+        for (let i = 0; i < 40; i++) {
+            const script = jsonLdScript({
+                '@context': 'https://schema.org',
+                '@type': 'Article',
+                genre: largeGenre,
+                headline: `${i}-${largeHeadline}`,
+            })
+            const raw = script.text
+            Object.defineProperty(script, 'text', {
+                get: () => {
+                    textReads += 1
+                    return raw
+                },
+            })
+            document.head.appendChild(script)
+        }
+
+        const capture = startJsonLdCapture(document, MutationObserver, {
+            emit,
+            maskTextClass: 'ph-mask',
+        })
+        capture.scan()
+        expect(emit).not.toHaveBeenCalled()
+        expect(textReads).toBeLessThan(15)
+
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(emit).toHaveBeenCalledTimes(6)
+        capture.stop()
+    })
 })

@@ -693,13 +693,28 @@ export function startJsonLdCapture(
     const hasStringPrivacyClass =
         (typeof options.maskTextClass === 'string' && options.maskTextClass.length > 0) ||
         (typeof options.blockClass === 'string' && options.blockClass.length > 0)
-    const pendingIdleScripts = new Set<HTMLScriptElement>()
+    const pendingIdleScripts = new Map<HTMLScriptElement, number>()
+    let pendingIdleLength = 0
+    let idleBudgetExhausted = false
     let cancelIdle: (() => void) | undefined
     let verifiedFreeTextHref: string | null = null
     let scheduledHref: string | null = null
     let stopped = false
 
     const currentHref = (): string => doc.location?.href || ''
+    const clearPendingIdle = (): void => {
+        pendingIdleScripts.clear()
+        pendingIdleLength = 0
+        idleBudgetExhausted = false
+    }
+    const releasePendingIdle = (script: HTMLScriptElement): void => {
+        const reserved = pendingIdleScripts.get(script)
+        if (!isUndefined(reserved)) {
+            pendingIdleLength = Math.max(0, pendingIdleLength - reserved)
+            pendingIdleScripts.delete(script)
+            idleBudgetExhausted = false
+        }
+    }
 
     const scheduleIdleFlush = (href: string): void => {
         if (cancelIdle && scheduledHref === href) {
@@ -717,15 +732,15 @@ export function startJsonLdCapture(
             cancelIdle = undefined
             scheduledHref = null
             if (stopped || !remainingLength || getCaptureState() === false) {
-                pendingIdleScripts.clear()
+                clearPendingIdle()
                 return
             }
             const nowHref = currentHref()
             if (nowHref === href) {
                 verifiedFreeTextHref = nowHref
             }
-            const scripts = Array.from(pendingIdleScripts)
-            pendingIdleScripts.clear()
+            const scripts = Array.from(pendingIdleScripts.keys())
+            clearPendingIdle()
             const allowFreeText = createBatchFreeTextCheck()
             for (const script of scripts) {
                 captureScript(script, allowFreeText)
@@ -751,42 +766,69 @@ export function startJsonLdCapture(
                 captureState === false ||
                 !script.isConnected ||
                 script.ownerDocument !== doc ||
+                !isJsonLdScript(script) ||
                 isWithinPrivacyBoundary(script, options)
             ) {
+                releasePendingIdle(script)
+                return
+            }
+            const reservedLength = pendingIdleScripts.get(script) ?? 0
+            if (idleBudgetExhausted && !pendingIdleScripts.has(script)) {
+                return
+            }
+            const effectiveRemaining = Math.max(0, remainingLength - pendingIdleLength + reservedLength)
+            if (!effectiveRemaining) {
                 return
             }
             const previousJson = lastJsonByScript.get(script)
             const allowFree = allowFreeText()
             let sanitized = sanitizeJsonLdDetailed(script.text, hasCapturedDomId, options.maskUrl, allowFree)
             if (sanitized && previousJson === sanitized[1]) {
+                releasePendingIdle(script)
                 return
             }
-            if (sanitized && sanitized[1].length > remainingLength && allowFree) {
+            if (sanitized && sanitized[1].length > effectiveRemaining && allowFree) {
                 sanitized = sanitizeJsonLdDetailed(script.text, hasCapturedDomId, options.maskUrl, false)
             }
             if (!sanitized) {
                 lastJsonByScript.delete(script)
+                releasePendingIdle(script)
                 return
             }
             const [jsonLd, json, usedFreeText] = sanitized
             if (isNull(captureState)) {
                 lastJsonByScript.set(script, json)
+                releasePendingIdle(script)
                 return
             }
             if (usedFreeText && hasStringPrivacyClass && verifiedFreeTextHref !== currentHref()) {
-                pendingIdleScripts.add(script)
+                if (json.length > effectiveRemaining) {
+                    releasePendingIdle(script)
+                    idleBudgetExhausted = true
+                    return
+                }
+                pendingIdleLength = pendingIdleLength - reservedLength + json.length
+                pendingIdleScripts.set(script, json.length)
                 scheduleIdleFlush(currentHref())
                 return
             }
             if (previousJson !== json) {
-                if (json.length > remainingLength) {
-                    remainingLength = 0
+                if (json.length > effectiveRemaining) {
+                    releasePendingIdle(script)
+                    if (pendingIdleScripts.size > 0) {
+                        idleBudgetExhausted = true
+                    } else {
+                        remainingLength = 0
+                    }
                     return
                 }
                 if (options.emit(jsonLd)) {
+                    releasePendingIdle(script)
                     lastJsonByScript.set(script, json)
                     remainingLength -= json.length
                 }
+            } else {
+                releasePendingIdle(script)
             }
         } catch {
             return
@@ -853,7 +895,7 @@ export function startJsonLdCapture(
                 cancelIdle?.()
                 cancelIdle = undefined
                 scheduledHref = null
-                pendingIdleScripts.clear()
+                clearPendingIdle()
                 observer.disconnect()
             },
         }
