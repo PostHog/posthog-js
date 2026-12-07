@@ -249,7 +249,8 @@ function getRRWebRecord(): rrwebRecordType | undefined {
 // module state, so every PostHog instance on the page drives the same recorder. A second concurrent
 // record() would take over the first recorder's observers, which apply the first instance's masking,
 // so only one instance may record at a time. The owner is kept on the shared rrweb object, not in this
-// module, because that object is what the instances share even when this bundle is loaded more than once.
+// module, because that object is what the instances look up; the recorder entrypoints carry the owner
+// over when a second load of the bundle replaces the object.
 function rrwebOwnedByOther(recorder: object): boolean {
     const owner = getRRWeb()?.recorderOwner
     return !isNullish(owner) && owner !== recorder
@@ -3068,6 +3069,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                   }
                 : {}),
             ...(this._rrwebRestarts > 0 ? { $sdk_debug_replay_rrweb_restarts: this._rrwebRestarts } : {}),
+            // replay is on but another instance on the page records it
+            ...(rrwebOwnedByOther(this) ? { $sdk_debug_replay_rrweb_owned_by_other_instance: true } : {}),
         }
     }
 

@@ -833,6 +833,9 @@ describe('real-core reset rotation', () => {
 
             _emit(mouse())
             _emit(marker('typed-into-the-page'))
+            expect(second.sessionRecording?.sdkDebugProperties.$sdk_debug_replay_rrweb_owned_by_other_instance).toBe(
+                true
+            )
             second.stopSessionRecording()
             _emit(marker('after-the-other-instance-stopped'))
             await flush(first)
@@ -843,6 +846,15 @@ describe('real-core reset rotation', () => {
             expect(snapshotsBy.second).toEqual([])
             expect(JSON.stringify(snapshotsBy.first)).toContain('typed-into-the-page')
             expect(JSON.stringify(snapshotsBy.first)).toContain('after-the-other-instance-stopped')
+        })
+
+        it('keeps the recording instance when the recorder bundle is evaluated again', async () => {
+            const owner = {}
+            assignableWindow.__PosthogExtensions__ = { rrweb: { recorderOwner: owner } as any }
+            vi.resetModules()
+            await import('../../../entrypoints/posthog-recorder')
+
+            expect(assignableWindow.__PosthogExtensions__.rrweb?.recorderOwner).toBe(owner)
         })
 
         it('does not buffer events that reach it after another recorder claimed rrweb', async () => {

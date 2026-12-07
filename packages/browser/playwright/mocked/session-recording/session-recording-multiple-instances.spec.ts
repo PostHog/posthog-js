@@ -19,6 +19,11 @@ test.describe('Session recording - two named instances on one page', () => {
         await page.locator('[data-cy-input]').type('hello')
         await pollUntilEventCaptured(page, '$snapshot')
 
+        // the second instance warns once it has its config and declines to record
+        const secondDeclined = page.waitForEvent('console', {
+            predicate: (message) =>
+                message.text().includes('another PostHog instance on this page is already recording'),
+        })
         await page.evaluate(() => {
             const win = window as WindowWithSecondInstance
             win.secondInstanceEvents = []
@@ -38,10 +43,7 @@ test.describe('Session recording - two named instances on one page', () => {
                 'second'
             )
         })
-        await page.waitForFunction(() => {
-            const status = (window as any).posthog?.second?.sessionRecording?.status
-            return !!status && status !== 'lazy_loading'
-        })
+        await secondDeclined
 
         await page.mouse.move(40, 40)
         await page.locator('[data-cy-input]').fill('')
