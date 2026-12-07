@@ -220,6 +220,13 @@ interface SessionIdlePayload {
 
 export type { SnapshotBuffer }
 
+// rrweb emits these in batches of earlier samples, each with its own time offset
+const BATCHED_POSITION_SOURCES: IncrementalSource[] = [
+    IncrementalSource.MouseMove,
+    IncrementalSource.TouchMove,
+    IncrementalSource.Drag,
+]
+
 const ACTIVE_SOURCES: IncrementalSource[] = [
     IncrementalSource.MouseMove,
     IncrementalSource.MouseInteraction,
@@ -2165,13 +2172,19 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 this._optedOutWhileRecording = false
             } else if (rawEvent?.type !== EventType.Meta) {
                 // the player never saw the DOM changes made while opted out, so resume from a full snapshot;
-                // events stay dropped until one is taken
+                // events stay dropped until one is taken. Earlier failed attempts are queued for retry,
+                // and once this one succeeds they would only take more snapshots
+                this._queuedRRWebEvents = []
                 if (!this._tryTakeFullSnapshot()) {
                     return
                 }
                 this._optedOutWhileRecording = false
-                // an interaction still counts as one, so a recording held for it is released
-                if (!this._isInteractiveEvent(rawEvent, nonInteractive)) {
+                // an interaction still counts as one, so a recording held for it is released. Pointer
+                // and touch moves are batched and can hold positions from while opted out, so they don't
+                if (
+                    !this._isInteractiveEvent(rawEvent, nonInteractive) ||
+                    BATCHED_POSITION_SOURCES.indexOf((rawEvent.data as any)?.source) !== -1
+                ) {
                     return
                 }
             }

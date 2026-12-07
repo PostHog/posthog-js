@@ -650,6 +650,23 @@ describe('real-core reset rotation', () => {
                 expect(shippedEvents().map((e: any) => e.type)).toContain(FULL_SNAPSHOT_EVENT_TYPE)
             })
 
+            it('does not ship a batch of pointer positions that resumes the recording', async () => {
+                const posthog = await setup()
+                _emit(mouse())
+
+                posthog.consent.optInOut(false)
+                _emit(marker('while-opted-out-elsewhere'))
+                posthog.consent.optInOut(true)
+                _emit({
+                    type: EventType.IncrementalSnapshot,
+                    data: { source: IncrementalSource.MouseMove, positions: [{ x: 1, y: 1, id: 1, timeOffset: -400 }] },
+                    timestamp: Date.now(),
+                })
+                await interactAndFlush(posthog)
+
+                expect(shippedEvents().filter((e: any) => e.data?.source === IncrementalSource.MouseMove)).toEqual([])
+            })
+
             it('keeps dropping events when the resume snapshot fails after its Meta event', async () => {
                 const posthog = await setup()
                 _emit(mouse())
@@ -687,6 +704,7 @@ describe('real-core reset rotation', () => {
 
                 expect(JSON.stringify(shippedEvents())).not.toContain('before-the-resume-snapshot')
                 expect(shippedEvents()[0]?.type).toBe(FULL_SNAPSHOT_EVENT_TYPE)
+                expect(shippedEvents().filter((e: any) => e.type === FULL_SNAPSHOT_EVENT_TYPE)).toHaveLength(1)
             })
         })
 
