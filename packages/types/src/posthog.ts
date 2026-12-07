@@ -538,7 +538,7 @@ export interface PostHog {
 
     /**
      * Tell PostHog the user is active when they interact without using the page, for example by voice.
-     * It keeps the session from timing out, and wakes an idle session recording on a visible page.
+     * On a visible page it keeps the session from timing out and wakes an idle session recording. Calls on a hidden page are ignored.
      *
      * @param reason - Optional short label shown on the recording timeline. Replay masking does not apply to it.
      */

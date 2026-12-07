@@ -1735,20 +1735,11 @@ describe('posthog core', () => {
             expect(addCustomEvent.mock.calls.map(([, payload]) => payload.reason)).toEqual(['first', 'third'])
         })
 
-        it('extends the session on a hidden page without waking replay', () => {
-            ;(mockedGlobals as any).document.visibilityState = 'hidden'
-            const sessionId = posthog.get_session_id()
-
-            vi.advanceTimersByTime(SESSION_TIMEOUT_MS - 1000)
-            posthog.markUserActivity('voice_turn')
-            vi.advanceTimersByTime(SESSION_TIMEOUT_MS - 1000)
-
-            expect(addCustomEvent).not.toHaveBeenCalled()
-            expect(sessionIdAtNextEvent()).toEqual(sessionId)
-        })
-
-        it('does nothing while capturing is off', () => {
-            posthog.opt_out_capturing()
+        it.each([
+            ['on a hidden page', () => ((mockedGlobals as any).document.visibilityState = 'hidden')],
+            ['while capturing is off', () => posthog.opt_out_capturing()],
+        ])('does nothing %s', (_, arrange) => {
+            arrange()
             const sessionId = posthog.get_session_id()
 
             vi.advanceTimersByTime(SESSION_TIMEOUT_MS - 1000)
