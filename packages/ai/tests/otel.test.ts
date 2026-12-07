@@ -401,4 +401,23 @@ describe('PostHogTraceExporter request size limit', () => {
     expect(chunkSizes()).toEqual([100, 100, 50])
     expect(method === 'shutdown' ? getSuperShutdown() : getSuperForceFlush()).toHaveBeenCalledTimes(1)
   })
+
+  it('reports a failed export when sending a later chunk throws', async () => {
+    const error = new Error('send failed')
+    const pending: Array<(result: { code: number }) => void> = []
+    getSuperExport()
+      .mockImplementationOnce((_spans, callback) => pending.push(callback))
+      .mockImplementationOnce(() => {
+        throw error
+      })
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    const callback = vi.fn()
+
+    exporter.export(makeSpans(250), callback)
+    pending[0]({ code: 0 })
+
+    expect(callback).toHaveBeenCalledTimes(1)
+    expect(callback).toHaveBeenCalledWith({ code: 1, error })
+    await exporter.shutdown()
+  })
 })

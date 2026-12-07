@@ -11,6 +11,7 @@ const DEFAULT_OTEL_HOST = 'https://us.i.posthog.com'
 // OpenTelemetry's ExportResultCode.SUCCESS is 0. Keep this local so loading the
 // published subpath does not require the exporter package's transitive dependencies.
 const EXPORT_SUCCESS = 0
+const EXPORT_FAILED = 1
 
 type ExportResultCallback = (result: { code: number; error?: Error }) => void
 
@@ -154,7 +155,17 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
         super.export(chunk, finish)
         return
       }
-      super.export(chunk, (result) => (result.code === EXPORT_SUCCESS ? sendChunk(end) : finish(result)))
+      super.export(chunk, (result) => {
+        if (result.code !== EXPORT_SUCCESS) {
+          finish(result)
+          return
+        }
+        try {
+          sendChunk(end)
+        } catch (error) {
+          finish({ code: EXPORT_FAILED, error: error as Error })
+        }
+      })
     }
 
     try {
