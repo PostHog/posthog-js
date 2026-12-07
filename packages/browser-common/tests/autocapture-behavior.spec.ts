@@ -1125,6 +1125,14 @@ describe('Autocapture behavior', () => {
                 expect(captured.length).toBe(0)
             })
 
+            it('removes a space-grouped card number from the copied selection', () => {
+                setWindowTextSelection('Card 4111 1111 1111 1111 expires soon')
+
+                autocapture['_captureEvent'](makeCopyEvent({ target: elTarget }), '$copy_autocapture')
+
+                expect(client.capturedEvents[0].properties).toHaveProperty('$selected_content', 'Card expires soon')
+            })
+
             it('runs selection through the safe text before capture', () => {
                 const fakeEvent = makeCopyEvent({
                     target: elTarget,
@@ -1466,6 +1474,18 @@ describe('Autocapture behavior', () => {
                 })
             )
             expect(client.capturedEvents[0].properties['$elements'][0]).not.toHaveProperty('attr__href')
+        })
+
+        it.each(['button', 'div'])('does not capture a space-grouped card number in the text of a %s', (tag) => {
+            const elTarget = document.createElement(tag)
+            elTarget.textContent = 'Pay with 4111 1111 1111 1111'
+            elTarget.style.cursor = 'pointer'
+            document.body.appendChild(elTarget)
+            autocapture['_captureEvent'](makeMouseEvent({ target: elTarget }))
+
+            const props = client.capturedEvents[0].properties
+            expect(props.$el_text).toBe('Pay with')
+            expect(JSON.stringify(props)).not.toContain('1111')
         })
 
         it('does not capture href attribute values that look like social-security numbers', () => {

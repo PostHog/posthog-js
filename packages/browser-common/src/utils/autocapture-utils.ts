@@ -50,11 +50,13 @@ export function makeSafeText(s: string | null | undefined): string | null {
     }
 
     return (
-        trim(s)
-            // scrub potentially sensitive values
-            .split(/(\s+)/)
-            .filter((s) => shouldCaptureValue(s))
-            .join('')
+        removeCreditCardNumbers(
+            trim(s)
+                // scrub potentially sensitive values
+                .split(/(\s+)/)
+                .filter((s) => shouldCaptureValue(s))
+                .join('')
+        )
             // normalize whitespace
             .replace(/[\r\n]/g, ' ')
             .replace(/[ ]+/g, ' ')
@@ -83,7 +85,8 @@ export function getSafeText(el: Element): string {
         })
     }
 
-    return trim(elText)
+    // a card number can be split across text nodes
+    return trim(removeCreditCardNumbers(elText).replace(/[ ]+/g, ' '))
 }
 
 export function getEventTarget(e: Event): Element | null {
@@ -626,6 +629,8 @@ const anchoredCCRegex = new RegExp(`^(?:${coreCCPattern})$`)
 // Network bodies are free-form strings, so only inspect complete, delimited number-like runs.
 const networkCCCandidateRegex = /(^|[^0-9A-Za-z_])([0-9][0-9 -]*[0-9])(?=$|[^0-9A-Za-z_])/g
 const networkCCLengths = [16, 15, 14, 13]
+// Visible text can group a card number with any whitespace, such as a non-breaking space.
+const textCCCandidateRegex = /(^|[^0-9A-Za-z_])([0-9][0-9\s-]*[0-9])(?=$|[^0-9A-Za-z_])/g
 
 // Define the core pattern for matching SSNs with optional dashes
 const coreSSNPattern = `\\d{3}-?\\d{2}-?\\d{4}`
@@ -665,22 +670,34 @@ function containsCreditCardNumber(value: string): boolean {
             continue
         }
 
-        const candidate = matchedCandidate.replace(/[- ]/g, '')
+        if (digitsContainCreditCardNumber(matchedCandidate.replace(/[- ]/g, ''))) {
+            return true
+        }
+    }
 
-        for (let start = 0; start < candidate.length; start++) {
-            for (const length of networkCCLengths) {
-                const end = start + length
-                if (end <= candidate.length) {
-                    const possibleCardNumber = candidate.slice(start, end)
-                    if (anchoredCCRegex.test(possibleCardNumber) && passesLuhnCheck(possibleCardNumber)) {
-                        return true
-                    }
+    return false
+}
+
+function digitsContainCreditCardNumber(digits: string): boolean {
+    for (let start = 0; start < digits.length; start++) {
+        for (const length of networkCCLengths) {
+            const end = start + length
+            if (end <= digits.length) {
+                const possibleCardNumber = digits.slice(start, end)
+                if (anchoredCCRegex.test(possibleCardNumber) && passesLuhnCheck(possibleCardNumber)) {
+                    return true
                 }
             }
         }
     }
 
     return false
+}
+
+function removeCreditCardNumbers(text: string): string {
+    return text.replace(textCCCandidateRegex, (match: string, before: string, candidate: string) =>
+        digitsContainCreditCardNumber(candidate.replace(/[\s-]/g, '')) ? before : match
+    )
 }
 
 function containsSSN(value: string): boolean {
@@ -764,7 +781,9 @@ export function isAngularStyleAttr(attributeName: string): boolean {
  */
 export function getDirectAndNestedSpanText(target: Element): string {
     let text = getSafeText(target)
-    text = `${text} ${getNestedSpanText(target)}`.trim()
+    text = removeCreditCardNumbers(`${text} ${getNestedSpanText(target)}`)
+        .replace(/[ ]+/g, ' ')
+        .trim()
     return shouldCaptureValue(text) ? text : ''
 }
 

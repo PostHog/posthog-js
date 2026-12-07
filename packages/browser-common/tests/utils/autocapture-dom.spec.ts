@@ -72,6 +72,16 @@ describe(`Autocapture utility functions`, () => {
             expect(safeText).toBe(`Whyhellothere`)
         })
 
+        it(`removes a card number that is split across text nodes`, () => {
+            const el = document!.createElement(`div`)
+
+            el.innerHTML = `4111 1111<br>1111 1111`
+            expect(getSafeText(el)).toBe(``)
+
+            el.innerHTML = `Card 4111 1111<br>1111 1111 on file`
+            expect(getSafeText(el)).toBe(`Card on file`)
+        })
+
         it(`shouldn't collect text from potentially sensitive elements`, () => {
             let el
 
@@ -589,6 +599,16 @@ describe(`Autocapture utility functions`, () => {
             child.innerHTML = `test 1`
             parent.appendChild(child)
             expect(getDirectAndNestedSpanText(parent)).toBe('test test 1')
+        })
+
+        it.each([
+            ['in the direct text', `Pay with 4111 1111 1111 1111`],
+            ['in a child span', `Pay with <span>4111 1111 1111 1111</span>`],
+            ['split across child spans', `Pay with <span>4111 1111</span><span>1111 1111</span>`],
+        ])(`should remove a space-grouped card number %s`, (_where, html) => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = html
+            expect(getDirectAndNestedSpanText(button)).toBe(`Pay with`)
         })
 
         it(`should properly handle quotation marks in link text`, () => {

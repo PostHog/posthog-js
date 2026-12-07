@@ -20,6 +20,22 @@ describe('autocapture utils', () => {
             expect(makeSafeText('card 4111111111111111 ok')).toBe('card ok')
         })
 
+        it.each([
+            ['spaces', 'Pay with 4111 1111 1111 1111 now'],
+            ['dashes', 'Pay with 4111-1111-1111-1111 now'],
+            ['mixed whitespace', 'Pay with 4111\n1111\t1111\xa01111 now'],
+            ['uneven groups', 'Pay with 3782 822463 10005 now'],
+        ])('removes a card number grouped by %s', (_grouping, text) => {
+            expect(makeSafeText(text)).toBe('Pay with now')
+        })
+
+        it.each(['Order 4242 4242 4242 4241 shipped', 'Call 020 7946 0958 today', 'Seasons 2023 2024 2025 2026'])(
+            'keeps grouped numbers that are not card numbers: %s',
+            (text) => {
+                expect(makeSafeText(text)).toBe(text)
+            }
+        )
+
         it('returns null for nullish input', () => {
             expect(makeSafeText(null)).toBeNull()
             expect(makeSafeText(undefined)).toBeNull()
