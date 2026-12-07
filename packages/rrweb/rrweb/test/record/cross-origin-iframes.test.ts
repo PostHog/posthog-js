@@ -3,6 +3,7 @@ import * as path from 'path';
 import type * as puppeteer from 'puppeteer';
 import { vi } from 'vitest';
 import type { recordOptions } from '../../src/types';
+import { FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE } from '../../src/record/iframe-manager';
 import type {
   listenerHandler,
   eventWithTime,
@@ -40,7 +41,9 @@ interface IWindow extends Window {
   emit: (e: eventWithTime) => undefined;
   snapshots: eventWithTime[];
   nonInteractive: boolean[];
+  checkouts: (boolean | undefined)[];
   stopRecording?: listenerHandler;
+  startRecording?: () => void;
 }
 type ExtraOptions = {
   usePackFn?: boolean;
@@ -77,12 +80,14 @@ async function injectRecordScript(
   await frame.evaluate((options) => {
     (window as unknown as IWindow).snapshots = [];
     (window as unknown as IWindow).nonInteractive = [];
+    (window as unknown as IWindow).checkouts = [];
     const { record } = (window as unknown as IWindow).rrweb;
     const config: recordOptions<eventWithTime> = {
       recordCrossOriginIframes: true,
       recordCanvas: true,
-      emit(event, _isCheckout, nonInteractive) {
+      emit(event, isCheckout, nonInteractive) {
         (window as unknown as IWindow).snapshots.push(event);
+        (window as unknown as IWindow).checkouts.push(isCheckout);
         (window as unknown as IWindow).nonInteractive.push(
           nonInteractive === true,
         );
@@ -90,7 +95,11 @@ async function injectRecordScript(
       },
     };
     if (options.selectMasking) config.selectMaskingFn = () => 'masked';
-    (window as unknown as IWindow).stopRecording = record(config);
+    const start = () => {
+      (window as unknown as IWindow).stopRecording = record(config);
+    };
+    (window as unknown as IWindow).startRecording = start;
+    start();
   }, options);
 
   for (const child of frame.childFrames()) {
@@ -151,7 +160,7 @@ const setup = function (
   return ctx;
 };
 
-const FULL_SNAPSHOT_REQUEST = { type: 'rrweb-full-snapshot-request' };
+const FULL_SNAPSHOT_REQUEST = { type: FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE };
 
 // For each iframe attach since the parent's last full snapshot, whether it holds the marker.
 function attachesSinceLastCheckout(page: puppeteer.Page, marker: string) {
@@ -191,6 +200,19 @@ function countIframeAttaches(page: puppeteer.Page) {
   );
 }
 
+function countMarkerAttaches(page: puppeteer.Page, marker: string) {
+  return page.evaluate(
+    ({ marker, incrementalSnapshot }) =>
+      (window as unknown as IWindow).snapshots.filter(
+        (e) =>
+          e.type === incrementalSnapshot &&
+          (e.data as mutationData).isAttachIframe &&
+          JSON.stringify(e).includes(marker),
+      ).length,
+    { marker, incrementalSnapshot: EventType.IncrementalSnapshot },
+  );
+}
+
 async function appendMarker(frame: puppeteer.Frame, marker: string) {
   await frame.evaluate((marker) => {
     const p = document.createElement('p');
@@ -206,11 +228,14 @@ async function waitForFreshAttach(page: puppeteer.Page, marker: string) {
   });
 }
 
-function takeParentFullSnapshot(page: puppeteer.Page) {
-  return page.evaluate(() => {
+function takeParentFullSnapshot(page: puppeteer.Page, times = 1) {
+  return page.evaluate((times) => {
     const { record } = (window as unknown as IWindow).rrweb;
-    (record as unknown as { takeFullSnapshot: () => void }).takeFullSnapshot();
-  });
+    for (let i = 0; i < times; i++)
+      (
+        record as unknown as { takeFullSnapshot: () => void }
+      ).takeFullSnapshot();
+  }, times);
 }
 
 describe('cross origin iframes', function (this: ISuite) {
@@ -723,7 +748,6 @@ describe('cross origin iframes', function (this: ISuite) {
     });
   });
 
-
   describe('fresh snapshot on parent checkout', function (this: ISuite) {
     const ctx: ISuite = setup.call(
       this,
@@ -763,15 +787,69 @@ describe('cross origin iframes', function (this: ISuite) {
       expect(attaches).toContain(true);
     });
 
-    it('answers a request from the parent, once for a burst of requests', async () => {
+    it('relays the fresh snapshot as a non-checkout so the parent keeps its segment', async () => {
       await childRecorded();
-      const before = await countIframeAttaches(ctx.page);
-      await postRequestToChild(3);
-      await waitForCondition(
-        async () => (await countIframeAttaches(ctx.page)) > before,
+      const marker = 'fresh-not-a-checkout';
+      await appendMarker(childFrame(), marker);
+
+      await takeParentFullSnapshot(ctx.page);
+      await waitForFreshAttach(ctx.page, marker);
+
+      const checkoutFlags = await ctx.page.evaluate(
+        ({ marker, incrementalSnapshot }) => {
+          const { snapshots, checkouts } = window as unknown as IWindow;
+          return snapshots
+            .map((e, i) => ({ e, i }))
+            .filter(
+              ({ e }) =>
+                e.type === incrementalSnapshot &&
+                (e.data as mutationData).isAttachIframe &&
+                JSON.stringify(e).includes(marker),
+            )
+            .map(({ i }) => checkouts[i]);
+        },
+        { marker, incrementalSnapshot: EventType.IncrementalSnapshot },
       );
-      await ctx.page.waitForTimeout(300);
-      expect(await countIframeAttaches(ctx.page)).toBe(before + 1);
+      expect(checkoutFlags.length).toBeGreaterThan(0);
+      expect(checkoutFlags.every((flag) => !flag)).toBe(true);
+    });
+
+    it('answers once for parent checkouts that happen back to back', async () => {
+      await childRecorded();
+      const marker = 'fresh-back-to-back';
+      await appendMarker(childFrame(), marker);
+
+      await takeParentFullSnapshot(ctx.page, 2);
+
+      await waitForCondition(
+        async () => (await countMarkerAttaches(ctx.page, marker)) > 0,
+      );
+      await ctx.page.waitForTimeout(1300);
+      expect(await countMarkerAttaches(ctx.page, marker)).toBe(1);
+    });
+
+    it('answers a flood of requests at most about once a second, ending with a trailing snapshot', async () => {
+      await childRecorded();
+      const marker = 'fresh-flood';
+      await appendMarker(childFrame(), marker);
+
+      await ctx.page.evaluate(async (request) => {
+        const iframe = document.querySelector('iframe')!;
+        for (let i = 0; i < 20; i++) {
+          iframe.contentWindow!.postMessage(request, '*');
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+      }, FULL_SNAPSHOT_REQUEST);
+      const duringBurst = await countMarkerAttaches(ctx.page, marker);
+      expect(duringBurst).toBeLessThanOrEqual(2);
+
+      await waitForCondition(
+        async () => (await countMarkerAttaches(ctx.page, marker)) > duringBurst,
+      );
+      await ctx.page.waitForTimeout(1300);
+      expect(await countMarkerAttaches(ctx.page, marker)).toBeLessThanOrEqual(
+        2,
+      );
     });
 
     it('ignores a request that does not come from an ancestor frame', async () => {
@@ -793,6 +871,71 @@ describe('cross origin iframes', function (this: ISuite) {
       await postRequestToChild();
       await ctx.page.waitForTimeout(300);
       expect(await countIframeAttaches(ctx.page)).toBe(before);
+    });
+
+    it('drops a pending answer when the child recorder is stopped and restarted', async () => {
+      await childRecorded();
+      const marker = 'fresh-restart';
+      await appendMarker(childFrame(), marker);
+      const before = await countMarkerAttaches(ctx.page, marker);
+
+      await childFrame().evaluate((request) => {
+        const w = window as unknown as IWindow;
+        window.dispatchEvent(
+          new MessageEvent('message', { data: request, source: window.parent }),
+        );
+        w.stopRecording?.();
+        w.startRecording?.();
+      }, FULL_SNAPSHOT_REQUEST);
+
+      await ctx.page.waitForTimeout(500);
+      // only the restarted recorder's own initial snapshot
+      expect(await countMarkerAttaches(ctx.page, marker)).toBe(before + 1);
+    });
+
+    it('re-attaches an already recording child after the parent recorder restarts', async () => {
+      await childRecorded();
+      const marker = 'fresh-after-parent-restart';
+      await appendMarker(childFrame(), marker);
+
+      await ctx.page.evaluate(() => {
+        const w = window as unknown as IWindow;
+        w.stopRecording?.();
+        w.startRecording?.();
+      });
+
+      const attaches = await waitForFreshAttach(ctx.page, marker);
+      expect(attaches).toContain(true);
+    });
+
+    it('falls back to the stored copy when the child ignores the request', async () => {
+      await childRecorded();
+      const attachesBefore = await countIframeAttaches(ctx.page);
+      // Registered before the recorder's own listener, which is also a capture listener.
+      await childFrame().evaluate((type) => {
+        const w = window as unknown as IWindow;
+        w.stopRecording?.();
+        window.addEventListener(
+          'message',
+          (event) => {
+            if (event.data?.type === type) event.stopImmediatePropagation();
+          },
+          true,
+        );
+        w.startRecording?.();
+      }, FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE);
+      await waitForCondition(
+        async () => (await countIframeAttaches(ctx.page)) > attachesBefore,
+      );
+      const marker = 'fresh-never-sent';
+      await appendMarker(childFrame(), marker);
+
+      await takeParentFullSnapshot(ctx.page);
+      await ctx.page.waitForTimeout(500);
+
+      const attaches = await attachesSinceLastCheckout(ctx.page, marker);
+      expect(attaches.length).toBeGreaterThan(0);
+      expect(attaches).not.toContain(true);
     });
   });
 
@@ -944,6 +1087,46 @@ describe('cross origin iframes', function (this: ISuite) {
     });
   });
 
+  describe('cross-origin chain', function (this: ISuite) {
+    const ctx = setup.call(
+      this,
+      `
+        <!DOCTYPE html>
+        <html>
+          <body>
+            <iframe src="{SERVER_URL}/html/blank.html"></iframe>
+          </body>
+        </html>
+      `,
+    ) as ISuite & { serverBURL: string };
+
+    it('refreshes a cross-origin iframe nested in a cross-origin iframe on checkout', async () => {
+      const frameB = ctx.page.mainFrame().childFrames()[0];
+      const frameCURL = `${ctx.serverBURL}/html/blank.html`;
+      await frameB.evaluate((url) => {
+        const iframe = document.createElement('iframe');
+        iframe.src = url;
+        document.body.appendChild(iframe);
+        return new Promise((resolve) => {
+          iframe.onload = resolve;
+        });
+      }, frameCURL);
+      const frameC = frameB.childFrames()[0];
+      await appendMarker(frameC, 'chain-initial');
+      await injectRecordScript(frameC);
+      await waitForCondition(
+        async () => (await countMarkerAttaches(ctx.page, 'chain-initial')) > 0,
+      );
+      const marker = 'fresh-chain-after-parent-checkout';
+      await appendMarker(frameC, marker);
+
+      await takeParentFullSnapshot(ctx.page);
+
+      const attaches = await waitForFreshAttach(ctx.page, marker);
+      expect(attaches).toContain(true);
+    });
+  });
+
   describe('select masking policy', function (this: ISuite) {
     const ctx: ISuite = setup.call(
       this,
@@ -1055,7 +1238,6 @@ describe('same origin iframes', function (this: ISuite) {
     )) as eventWithTime[];
     await assertSnapshot(snapshots);
   });
-
 
   it('refreshes a cross-origin iframe nested in a same-origin iframe on checkout', async () => {
     const sameOriginIframe = ctx.page.mainFrame().childFrames()[0];

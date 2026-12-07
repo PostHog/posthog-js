@@ -121,6 +121,9 @@ const nonUserInitiatedSources = new Set<IncrementalSource>([
 // everything abandoned or still queued at the cap is counted.
 const DEFERRED_STYLESHEET_SYNC_FLUSH_MAX_SLICES = 50;
 
+// A parent can ask for a fresh snapshot on every checkout; a child answers at most once per interval so a flood of requests cannot freeze the host page.
+const FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS = 1000;
+
 /** Controls one full snapshot's queue of budget-deferred stylesheets. */
 type DeferredStylesheetInlining = {
   /** Drop everything still queued; nothing further is emitted. */
@@ -941,6 +944,7 @@ function record<T = eventWithTime>(
         return false;
       };
       let pendingSnapshotRequest: ReturnType<typeof setTimeout> | undefined;
+      let lastAnsweredAt = -Infinity;
       const onFullSnapshotRequest = (event: MessageEvent) => {
         if (
           (event.data as { type?: unknown } | null)?.type !==
@@ -949,12 +953,17 @@ function record<T = eventWithTime>(
           !isAncestorWindow(event.source)
         )
           return;
+        const delay = Math.max(
+          0,
+          lastAnsweredAt + FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS - Date.now(),
+        );
         pendingSnapshotRequest = setTimeout(() => {
           pendingSnapshotRequest = undefined;
+          lastAnsweredAt = Date.now();
           // Not a checkout: this snapshot arrives after the top frame's own
           // checkout and must stay in its segment.
-          if (recording) takeFullSnapshot(false);
-        }, 0);
+          if (recording) callSafely(() => takeFullSnapshot(false));
+        }, delay);
       };
       handlers.push(
         on(
