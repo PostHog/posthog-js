@@ -37,7 +37,27 @@ describe('Bun debug id modifier', () => {
 
   afterEach(async () => {
     delete (process.versions as Record<string, string | undefined>).bun
+    delete (globalThis as { Bun?: unknown }).Bun
     await rm(directory, { recursive: true, force: true })
+  })
+
+  it('reads only the end of a compiled entry, however large it is', async () => {
+    const size = 512 * 1024 * 1024
+    const slices: number[] = []
+    ;(globalThis as { Bun?: unknown }).Bun = {
+      file: () => ({
+        size,
+        slice: (start: number) => {
+          slices.push(start)
+          return { text: async () => `//# debugId=${BUN_DEBUG_ID}\n` }
+        },
+      }),
+    }
+
+    const frames = await createBunDebugIdModifier('/$bunfs/root/app')(parseStack(COMPILED_STACK))
+
+    expect(slices).toEqual([size - 4096])
+    expect(frames.find(({ filename }) => filename === 'src/lib/helper.ts')?.mapped_chunk_id).toBe(BUN_DEBUG_ID)
   })
 
   async function writeBundle(trailer: string, path = 'index.js'): Promise<string> {
@@ -93,14 +113,14 @@ describe('Bun debug id modifier', () => {
     { mainModule: 'B:\\~BUN\\root\\app.exe', id: BUN_DEBUG_ID },
     { mainModule: '/$bunfs/root/unreadable', id: undefined },
   ])('marks the source-mapped frames of the executable compiled to $mainModule', async ({ mainModule, id }) => {
-    const readMainModule = async (path: string): Promise<Buffer> => {
+    const readMainModuleTail = async (path: string): Promise<string> => {
       if (path !== mainModule || id === undefined) {
         throw new Error(`ENOENT: no such file or directory, open '${path}'`)
       }
-      return Buffer.from(`${BUNDLE_CODE}//# debugId=${id}\n`)
+      return `${BUNDLE_CODE}//# debugId=${id}\n`
     }
 
-    const frames = await createBunDebugIdModifier(mainModule, readMainModule)(parseStack(COMPILED_STACK))
+    const frames = await createBunDebugIdModifier(mainModule, readMainModuleTail)(parseStack(COMPILED_STACK))
 
     expect(
       Object.fromEntries(

@@ -1,6 +1,6 @@
 import { ErrorTracking as CoreErrorTracking } from '@posthog/core'
 import { constants } from 'node:fs'
-import { open, readFile, type FileHandle } from 'node:fs/promises'
+import { open, type FileHandle } from 'node:fs/promises'
 import { isAbsolute } from 'node:path'
 
 // The id comment is one of the last lines of a bundle, so the end of the file is enough to find it.
@@ -15,7 +15,8 @@ const BUN_VIRTUAL_PATH = /^(?:\/\$bunfs\/|B:[\\/]~BUN[\\/])/
 // Bun gives these names to frames in its own runtime code, which no uploaded source map covers.
 const BUN_RUNTIME_FILENAME = /^(?:native|unknown|\[native code\]|:.*|(?:bun|node):.*)?$/
 
-type ReadFile = (path: string) => Promise<Buffer>
+type ReadTail = (path: string, bytes: number) => Promise<string>
+type BunFile = { size: number; slice: (start: number) => { text: () => Promise<string> } }
 
 /** Whether a path is inside the virtual filesystem that Bun embeds in a compiled executable. */
 export function isBunVirtualPath(path: string): boolean {
@@ -30,7 +31,7 @@ export function isBunVirtualPath(path: string): boolean {
  */
 export function createBunDebugIdModifier(
   mainModule: string | undefined = process.argv[1],
-  readMainModule: ReadFile = readFile
+  readMainModuleTail: ReadTail = readVirtualFileTail
 ): CoreErrorTracking.StackFrameModifierFn {
   const bundleIds = new CoreErrorTracking.ReduceableCache<string, Promise<string | undefined>>(MAX_CACHED_BUNDLES)
   const compiledEntry = mainModule !== undefined && isBunVirtualPath(mainModule) ? mainModule : undefined
@@ -55,7 +56,7 @@ export function createBunDebugIdModifier(
           }
         }
       } else if (compiledEntry !== undefined && !BUN_RUNTIME_FILENAME.test(filename)) {
-        compiledId ??= readMainModuleId(compiledEntry, readMainModule)
+        compiledId ??= readMainModuleId(compiledEntry, readMainModuleTail)
         const id = await compiledId
         if (id !== undefined) {
           frame.mapped_chunk_id = id
@@ -89,11 +90,16 @@ async function readBundleId(path: string): Promise<string | undefined> {
   }
 }
 
-// Bun cannot open or stream a file inside its virtual filesystem, but it can read the whole file.
-async function readMainModuleId(path: string, read: ReadFile): Promise<string | undefined> {
+// Bun cannot open a file inside its virtual filesystem, but `Bun.file` reads a slice of one without the rest, so a
+// large compiled entry costs no more than its end.
+async function readVirtualFileTail(path: string, bytes: number): Promise<string> {
+  const file = (globalThis as { Bun?: { file?: (path: string) => BunFile } }).Bun?.file?.(path)
+  return file ? file.slice(Math.max(0, file.size - bytes)).text() : ''
+}
+
+async function readMainModuleId(path: string, readTail: ReadTail): Promise<string | undefined> {
   try {
-    const contents = await read(path)
-    return parseTrailerId(contents.toString('utf8', Math.max(0, contents.length - TRAILER_BYTES)))
+    return parseTrailerId(await readTail(path, TRAILER_BYTES))
   } catch {
     return undefined
   }
