@@ -1936,9 +1936,13 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             $window_id: targetWindowId,
         }
 
-        // an opt-out can land while an event is still being compressed
-        if (this.status === DISABLED || this._instance.has_opted_out_capturing()) {
+        if (this.status === DISABLED) {
             this._clearBuffer()
+            return
+        }
+        // an opt-out can land while an event is still being compressed
+        if (this._instance.has_opted_out_capturing()) {
+            this._dropForOptOut()
             return
         }
 
@@ -2136,6 +2140,13 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             : processEvent()
     }
 
+    // drops what the recorder holds when it sees an opt-out, including events still compressing
+    private _dropForOptOut(): void {
+        this._optedOutWhileRecording = true
+        this._clearBuffer()
+        this._pendingCompressionEvents.forEach((queuedEvent) => (queuedEvent.processed = true))
+    }
+
     onRRwebEmit(rawEvent: eventWithTime, nonInteractive?: boolean) {
         // late event after sessionManager teardown (e.g. cookieless opt-out) — _sessionManager would throw
         if (!this._instance.sessionManager) {
@@ -2146,16 +2157,13 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // opt-out in another tab reaches this one only through the shared consent store. An event seen
         // while opted out is dropped, along with what is buffered or still compressing at that moment.
         if (this._instance.has_opted_out_capturing()) {
-            this._optedOutWhileRecording = true
-            this._clearBuffer()
-            this._pendingCompressionEvents.forEach((queuedEvent) => (queuedEvent.processed = true))
+            this._dropForOptOut()
             return
         }
         if (this._optedOutWhileRecording) {
-            const isSnapshotStart = rawEvent?.type === EventType.Meta || rawEvent?.type === EventType.FullSnapshot
-            if (!this.isStarted || isSnapshotStart) {
+            if (!this.isStarted || rawEvent?.type === EventType.FullSnapshot) {
                 this._optedOutWhileRecording = false
-            } else {
+            } else if (rawEvent?.type !== EventType.Meta) {
                 // the player never saw the DOM changes made while opted out, so resume from a full snapshot;
                 // events stay dropped until one is taken
                 if (!this._tryTakeFullSnapshot()) {

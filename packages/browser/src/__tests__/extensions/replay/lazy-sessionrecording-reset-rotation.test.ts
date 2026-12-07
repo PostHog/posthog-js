@@ -614,6 +614,31 @@ describe('real-core reset rotation', () => {
                 expect(shippedEvents().filter((e: any) => e.timestamp < reenabledAt)).toEqual([])
             })
 
+            it('drops the rest of the compression queue when consent returns between two compressed events', async () => {
+                const posthog = await setup({ session_recording: { compress_events: true } })
+                const lazy = (posthog.sessionRecording as any)['_lazyLoadedSessionRecording']
+                _emit(mouse())
+                _emit(mutation())
+                _emit(mutation())
+
+                posthog.consent.optInOut(false)
+                // consent comes back as soon as the first compressed event has seen the opt-out
+                const clearBuffer = lazy['_clearBuffer'].bind(lazy)
+                vi.spyOn(lazy, '_clearBuffer').mockImplementation(() => {
+                    if (posthog.has_opted_out_capturing()) {
+                        posthog.consent.optInOut(true)
+                    }
+                    return clearBuffer()
+                })
+                const reenabledAt = Date.now() + 1000
+                await drain()
+                vi.spyOn(Date, 'now').mockReturnValue(reenabledAt)
+                await interactAndFlush(posthog)
+
+                expect(shippedEvents().length).toBeGreaterThan(0)
+                expect(shippedEvents().filter((e: any) => e.timestamp < reenabledAt)).toEqual([])
+            })
+
             it('releases a recording held for interaction on the first interaction after it', async () => {
                 const posthog = await setup()
 
@@ -623,6 +648,25 @@ describe('real-core reset rotation', () => {
                 await interactAndFlush(posthog)
 
                 expect(shippedEvents().map((e: any) => e.type)).toContain(FULL_SNAPSHOT_EVENT_TYPE)
+            })
+
+            it('keeps dropping events when the resume snapshot fails after its Meta event', async () => {
+                const posthog = await setup()
+                _emit(mouse())
+
+                posthog.consent.optInOut(false)
+                _emit(marker('while-opted-out-elsewhere'))
+                posthog.consent.optInOut(true)
+                const record = assignableWindow.__PosthogExtensions__!.rrweb!.record as any
+                record.takeFullSnapshot.mockImplementationOnce(() => {
+                    _emit({ type: EventType.Meta, data: { href: 'https://x.com/resume' }, timestamp: Date.now() })
+                    throw new Error('snapshot failed')
+                })
+                _emit(marker('before-the-resume-snapshot'))
+                _emit(marker('still-before-the-resume-snapshot'))
+                await interactAndFlush(posthog)
+
+                expect(JSON.stringify(shippedEvents())).not.toContain('before-the-resume-snapshot')
             })
 
             it('keeps dropping events until the resume snapshot is taken', async () => {
