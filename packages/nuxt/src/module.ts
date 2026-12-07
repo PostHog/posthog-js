@@ -119,7 +119,7 @@ export default defineNuxtModule<ModuleOptions>({
       if (nonPlainOptions.length > 0) {
         const paths = nonPlainOptions.map((option) => `${option.path} (${option.kind})`).join(', ')
         problems.push(
-          `[PostHog] ${paths} cannot be a class instance or other non-plain object. Nuxt serializes module options to JSON, which keeps only plain data, so a class instance loses its methods and a RegExp becomes an empty object. Pass plain objects. In autocapture.url_allowlist and autocapture.url_ignorelist, write the pattern as a string. For other options a string is an exact value, so a RegExp cannot be set in posthogConfig.`
+          `[PostHog] ${paths} cannot be a class instance or other non-plain object. Nuxt serializes module options to JSON, which keeps only plain data, so a class instance loses its methods and a RegExp becomes an empty object. Pass plain objects. In autocapture.url_allowlist and autocapture.url_ignorelist, write the pattern as a string. Flags such as i are not kept, so put both cases of each letter in the pattern. For other options a string is an exact value, so a RegExp cannot be set in posthogConfig.`
         )
       }
       throw new Error(problems.join(' '))

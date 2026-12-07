@@ -234,8 +234,9 @@ assert.throws(
   (error) =>
     error.message.includes('posthogConfig.clientConfig.session_recording.blockClass (RegExp)') &&
     error.message.includes('autocapture.url_allowlist') &&
-    error.message.includes('url_ignorelist'),
-  'the non-plain message names where a string pattern works'
+    error.message.includes('url_ignorelist') &&
+    error.message.includes('Flags such as i are not kept'),
+  'the non-plain message names where a string pattern works and that flags are lost'
 )
 assert.throws(
   () => setupWithConfig({ clientConfig: { nested: { child: Object.create({ x: 1 }) } } }),
