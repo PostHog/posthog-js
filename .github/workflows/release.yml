@@ -416,7 +416,7 @@ jobs:
             - name: Send failure event to PostHog
               if: ${{ failure() }}
               continue-on-error: true
-              uses: PostHog/posthog-github-action@9a6a19d360820ab4d95ecc4a5a7564062c895f84 # v1.3.0
+              uses: PostHog/posthog-github-action@e2b4660315e1cdf938f7917358f25e47f566535e # v2.0.0
               with:
                   posthog-token: '${{ secrets.POSTHOG_PROJECT_API_KEY }}'
                   event: 'posthog-sdk-github-release-workflow-failure'
@@ -733,7 +733,7 @@ jobs:
             - name: Send failure event to PostHog
               if: ${{ failure() && needs.recover-posthog-js-s3.result != 'success' }}
               continue-on-error: true
-              uses: PostHog/posthog-github-action@9a6a19d360820ab4d95ecc4a5a7564062c895f84 # v1.3.0
+              uses: PostHog/posthog-github-action@e2b4660315e1cdf938f7917358f25e47f566535e # v2.0.0
               with:
                   posthog-token: '${{ secrets.POSTHOG_PROJECT_API_KEY }}'
                   event: 'posthog-sdk-github-release-workflow-failure'
@@ -832,7 +832,7 @@ jobs:
             - name: Send failure event to PostHog
               if: ${{ failure() }}
               continue-on-error: true
-              uses: PostHog/posthog-github-action@9a6a19d360820ab4d95ecc4a5a7564062c895f84 # v1.3.0
+              uses: PostHog/posthog-github-action@e2b4660315e1cdf938f7917358f25e47f566535e # v2.0.0
               with:
                   posthog-token: '${{ secrets.POSTHOG_PROJECT_API_KEY }}'
                   event: 'posthog-sdk-github-release-workflow-failure'
@@ -1004,7 +1004,7 @@ jobs:
                   steps.dispatch-posthog-upgrade.outcome == 'failure' &&
                   needs.recover-posthog-js-s3.result != 'success'
               continue-on-error: true
-              uses: PostHog/posthog-github-action@9a6a19d360820ab4d95ecc4a5a7564062c895f84 # v1.3.0
+              uses: PostHog/posthog-github-action@e2b4660315e1cdf938f7917358f25e47f566535e # v2.0.0
               with:
                   posthog-token: '${{ secrets.POSTHOG_PROJECT_API_KEY }}'
                   event: 'posthog-sdk-github-release-workflow-failure'
@@ -1153,14 +1153,14 @@ jobs:
 
             - name: Configure AWS credentials (US)
               if: matrix.region.name == 'us'
-              uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_US }}
                   aws-region: ${{ matrix.region.aws_region }}
 
             - name: Configure AWS credentials (EU)
               if: matrix.region.name == 'eu'
-              uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_EU }}
                   aws-region: ${{ matrix.region.aws_region }}
@@ -1232,14 +1232,14 @@ jobs:
 
             - name: Configure AWS credentials (US)
               if: matrix.region.name == 'us'
-              uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_US }}
                   aws-region: ${{ matrix.region.aws_region }}
 
             - name: Configure AWS credentials (EU)
               if: matrix.region.name == 'eu'
-              uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_EU }}
                   aws-region: ${{ matrix.region.aws_region }}
@@ -1347,7 +1347,7 @@ jobs:
             - name: Send failure event to PostHog
               if: ${{ failure() }}
               continue-on-error: true
-              uses: PostHog/posthog-github-action@9a6a19d360820ab4d95ecc4a5a7564062c895f84 # v1.3.0
+              uses: PostHog/posthog-github-action@e2b4660315e1cdf938f7917358f25e47f566535e # v2.0.0
               with:
                   posthog-token: '${{ secrets.POSTHOG_PROJECT_API_KEY }}'
                   event: 'posthog-sdk-github-release-workflow-failure'
@@ -1591,7 +1591,7 @@ jobs:
             - name: Send failure event to PostHog
               if: ${{ failure() }}
               continue-on-error: true
-              uses: PostHog/posthog-github-action@9a6a19d360820ab4d95ecc4a5a7564062c895f84 # v1.3.0
+              uses: PostHog/posthog-github-action@e2b4660315e1cdf938f7917358f25e47f566535e # v2.0.0
               with:
                   posthog-token: '${{ secrets.POSTHOG_PROJECT_API_KEY }}'
                   event: 'posthog-sdk-github-release-workflow-failure'
@@ -1688,14 +1688,14 @@ jobs:
             # back to the EU role if the US variable were empty.
             - name: Configure AWS credentials (US)
               if: matrix.region.name == 'us'
-              uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_US }}
                   aws-region: ${{ matrix.region.aws_region }}
 
             - name: Configure AWS credentials (EU)
               if: matrix.region.name == 'eu'
-              uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_EU }}
                   aws-region: ${{ matrix.region.aws_region }}
@@ -1729,7 +1729,7 @@ jobs:
             - name: Send failure event to PostHog
               if: ${{ failure() }}
               continue-on-error: true
-              uses: PostHog/posthog-github-action@9a6a19d360820ab4d95ecc4a5a7564062c895f84 # v1.3.0
+              uses: PostHog/posthog-github-action@e2b4660315e1cdf938f7917358f25e47f566535e # v2.0.0
               with:
                   posthog-token: '${{ secrets.POSTHOG_PROJECT_API_KEY }}'
                   event: 'posthog-sdk-github-release-workflow-failure'
@@ -1836,14 +1836,14 @@ jobs:
             # back to the EU role if the US variable were empty.
             - name: Configure AWS credentials (US)
               if: matrix.region.name == 'us'
-              uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_US }}
                   aws-region: ${{ matrix.region.aws_region }}
 
             - name: Configure AWS credentials (EU)
               if: matrix.region.name == 'eu'
-              uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_EU }}
                   aws-region: ${{ matrix.region.aws_region }}
@@ -1877,7 +1877,7 @@ jobs:
             - name: Send failure event to PostHog
               if: ${{ failure() }}
               continue-on-error: true
-              uses: PostHog/posthog-github-action@9a6a19d360820ab4d95ecc4a5a7564062c895f84 # v1.3.0
+              uses: PostHog/posthog-github-action@e2b4660315e1cdf938f7917358f25e47f566535e # v2.0.0
               with:
                   posthog-token: '${{ secrets.POSTHOG_PROJECT_API_KEY }}'
                   event: 'posthog-sdk-github-release-workflow-failure'
@@ -1983,7 +1983,7 @@ jobs:
             - name: Send recovery failure event to PostHog
               if: steps.result.outputs.status == 'failure'
               continue-on-error: true
-              uses: PostHog/posthog-github-action@9a6a19d360820ab4d95ecc4a5a7564062c895f84 # v1.3.0
+              uses: PostHog/posthog-github-action@e2b4660315e1cdf938f7917358f25e47f566535e # v2.0.0
               with:
                   posthog-token: '${{ secrets.POSTHOG_PROJECT_API_KEY }}'
                   event: 'posthog-sdk-github-release-workflow-failure'
