@@ -363,10 +363,11 @@ type PrepareEventOptions = {
   /** Properties that only the call sets: no layer fills them. */
   callOnlyProperties?: readonly string[]
   /**
-   * No layer fills any property, not even the active trace, so the event carries only the properties its caller built
-   * and the SDK's own, such as `$lib`.
+   * The event is about a visitor who opted out, so no context or registered property or option fills it, and it takes
+   * no active trace: any of those can identify the visitor. Its own properties and options, and the SDK's metadata such
+   * as `$lib`, stay.
    */
-  ownPropertiesOnly?: boolean
+  forOptedOutVisitor?: boolean
   /** Set the `distinct_id` property to the resolved distinct id. */
   distinctIdProperty?: boolean
   /** How a config version 2 flag event fixes its properties; see `flag-events.ts`. */
@@ -1849,7 +1850,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   /**
    * Queues an exception event a framework integration built. It skips an error that exception autocapture already sent
    * to this project in this turn, and logs a failure instead of rejecting, so `shutdown()` still flushes the queue.
-   * With `ownPropertiesOnly`, no context, registered property or active trace fills the event. `buildEvent` asks `admit`
+   * With `forOptedOutVisitor`, no context or registered property or option, and no active trace, fills the event. `buildEvent` asks `admit`
    * once it has parsed the error and before it enriches the frames: an `automatic` capture goes through the exception
    * rate limiter for request errors there, so an exception the limiter drops costs no enrichment. Resolves once the
    * event is queued.
@@ -1858,7 +1859,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   _captureIntegrationException(
     error: unknown,
     buildEvent: (admit: (exception: EventMessage['properties']) => boolean) => Promise<EventMessage | undefined>,
-    { ownPropertiesOnly = false, automatic = false }: { ownPropertiesOnly?: boolean; automatic?: boolean } = {}
+    { forOptedOutVisitor = false, automatic = false }: { forOptedOutVisitor?: boolean; automatic?: boolean } = {}
   ): Promise<void> {
     const claimed = automatic
       ? this.errorTracking.claimAutocapture(error)
@@ -1870,7 +1871,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       !automatic || !this.errorTracking.isRateLimited({ properties: exception }, true)
     return this.addPendingPromise(
       buildEvent(admit)
-        .then((msg) => msg && this._sendPreparedEvent('capture', msg, false, { ownPropertiesOnly }))
+        .then((msg) => msg && this._sendPreparedEvent('capture', msg, false, { forOptedOutVisitor }))
         .catch((captureError) => {
           this._logger.error('Failed to capture an exception:', captureError)
         })
@@ -4661,7 +4662,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       eventProperties.distinct_id = eventDistinctId
     }
     if (
-      !prepareOptions.ownPropertiesOnly &&
+      !prepareOptions.forOptedOutVisitor &&
       (prepareOptions.contextSession ?? true) &&
       contextData?.sessionId &&
       isUnsetProperty(eventProperties, '$session_id')
@@ -4676,7 +4677,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       fillProperties(eventProperties, [{ $geoip_disable: disableGeoip }])
     }
 
-    if (!prepareOptions.ownPropertiesOnly) {
+    if (!prepareOptions.forOptedOutVisitor) {
       fillProperties(eventProperties, [contextProperties, globalProperties], prepareOptions.callOnlyProperties)
     }
     fillProperties(eventProperties, [
@@ -4685,7 +4686,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         eventProperties,
         eventDistinctId,
         { groups, flags, sendFeatureFlags, disableGeoip },
-        !prepareOptions.ownPropertiesOnly
+        !prepareOptions.forOptedOutVisitor
       ),
     ])
     fillLibraryProperties(eventProperties, libraryId, libraryVersion)
@@ -4693,8 +4694,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     const filledOptions: Record<string, JsonType> = { ...callOptions }
     fillIdentifyStylePersonProfile(event, filledOptions, callerPersonProfile, resolvedDistinctId !== undefined)
     fillOptions(filledOptions, [
-      contextOptions,
-      globalOptions,
+      ...(prepareOptions.forOptedOutVisitor ? [] : [contextOptions, globalOptions]),
       resolvedDistinctId !== undefined ? undefined : { process_person_profile: false },
     ])
     dropIdentifyStyleLegacyPersonProfile(event, filledOptions, eventProperties)

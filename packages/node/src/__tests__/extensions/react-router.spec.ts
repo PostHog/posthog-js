@@ -330,7 +330,7 @@ describe('createReactRouterErrorHandler identity', () => {
       $raw_user_agent: 'Registered/1.0',
       $ip: '203.0.113.10',
     })
-    posthog.registerOptions({ process_person_profile: true })
+    posthog.registerOptions({ process_person_profile: true, correlation_id: 'registered-correlation' })
     const cookieHeader = cookie()
     const request = new Request('https://shop.example/checkout', {
       headers: {
@@ -364,6 +364,7 @@ describe('createReactRouterErrorHandler identity', () => {
       for (const key of [
         'email',
         '$anon_distinct_id',
+        'correlation_id',
         '$session_id',
         '$window_id',
         '$device_id',

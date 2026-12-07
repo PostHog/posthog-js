@@ -1387,6 +1387,35 @@ describe('exception autocapture', () => {
     }
   })
 
+  // The debug log skips `beforeSend`, and a request error's type can come from the request.
+  it('logs the type of a dropped process error, but not of a dropped request error', async () => {
+    // Before the client, which binds `console.log` when it creates its logger.
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const ph = new PostHog('TEST_API_KEY', { host: 'http://example.com', exceptionRateLimiterBucketSize: 1 })
+    ph.debug(true)
+    const message = (type: string) => ({
+      event: '$exception',
+      distinctId: 'distinct-id',
+      properties: { $exception_list: [{ type }] },
+    })
+
+    try {
+      // A bucket of 1 lets nothing through.
+      ph['errorTracking'].isRateLimited(message('QueueTimeoutError'))
+      ph['errorTracking'].isRateLimited(message('Token sk_test_4242 is invalid'), true)
+
+      const output = log.mock.calls
+        .flat()
+        .map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg)))
+        .join('\n')
+      expect(output).toContain('QueueTimeoutError')
+      expect(output).not.toContain('sk_test_4242')
+    } finally {
+      log.mockRestore()
+      await ph.shutdown()
+    }
+  })
+
   it('keeps the buckets of process errors apart from those of request errors', async () => {
     const ph = new PostHog('TEST_API_KEY', { host: 'http://example.com', exceptionRateLimiterBucketSize: 3 })
     const message = {

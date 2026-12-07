@@ -132,7 +132,7 @@ export function captureRequestException(
               ...(personless ? { options: { ...msg.options, process_person_profile: false } } : {}),
             }
         ),
-      { ownPropertiesOnly: optedOut, automatic: options.autocapture === true }
+      { forOptedOutVisitor: optedOut, automatic: options.autocapture === true }
     )
     const waitUntil = posthog.options.waitUntil
     if (waitUntil) {

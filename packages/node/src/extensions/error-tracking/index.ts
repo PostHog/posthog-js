@@ -299,7 +299,8 @@ export default class ErrorTracking {
     )
     if (isRateLimited) {
       this._logger.info('Skipping exception capture because of client rate limiting.', {
-        exception: exceptionType,
+        // This log skips `beforeSend`, and a request error's type can come from the request.
+        exception: forRequest ? 'request exception' : exceptionType,
       })
     }
     return isRateLimited
