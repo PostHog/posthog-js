@@ -10,6 +10,8 @@ import {
 } from '../extensions/mcp-payloads'
 import { redactRandomSecrets } from '../extensions/random-secrets'
 
+const NAMES = 'checkout_latency_seconds_p95.orders_shipped_within_30_days.http_server_duration_p99.'
+
 describe('buildCapturedMcpParameters', () => {
   it('captures useful tool-call inputs without transport internals or duplicated intent', () => {
     const parameters = buildCapturedMcpParameters({
@@ -106,6 +108,8 @@ describe('buildCapturedMcpParameters', () => {
     ['a snake_case name with a percentile', 'checkout_latency_seconds_p95', undefined],
     ['a Title_Snake_Case tool name', 'Get_Organization_Memberships', undefined],
     ['a dotted metric name', 'http.server.duration_p99', undefined],
+    ['names joined up to 256 characters', NAMES.repeat(3), undefined],
+    ['names joined past 256 characters', NAMES.repeat(4), '[redacted].'],
     ['a random key split by underscores', 'k3x9_q7m2_z8w4_p1v6_r5t0', '[redacted]'],
     ['a random key with digits between letters', 'a1b2c3d4e5_f6g7h8i9j0k1', '[redacted]'],
     ['a mixed-case key split by dashes', 'Xkmp-qrvt-wzab-cdef-7', '[redacted]'],

@@ -21,6 +21,8 @@ const PATH_WORD = /^[a-z][a-z.]*$/
 const SEGMENT = '(?:(?:[A-Z]?[a-z]+|[A-Z]+)[0-9]*|[0-9]+[a-z]*)'
 /** A name such as `orders_within_30_days`, whose separators are not symbols. A random `k3x9_q7m2` is not one. */
 const NAME = new RegExp(`^[_.-]*${SEGMENT}(?:[_.-]+${SEGMENT})*[_.-]*$`)
+/** posthog-python's limit, where matching a longer name costs memory. A longer word counts its separators. */
+const NAME_MAX_LENGTH = 256
 
 /**
  * Replaces words that look like a random key, with posthog-python's thresholds.
@@ -64,7 +66,7 @@ function isRandom(word: string): boolean {
   ) {
     return false
   }
-  const counted = NAME.test(word) ? word.replace(/[_.-]/g, '') : word
+  const counted = word.length <= NAME_MAX_LENGTH && NAME.test(word) ? word.replace(/[_.-]/g, '') : word
   const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z0-9]/].filter((characters) => characters.test(counted)).length
   return classes >= MIN_CHARACTER_CLASSES && entropyBits(word) >= MIN_ENTROPY_BITS
 }
