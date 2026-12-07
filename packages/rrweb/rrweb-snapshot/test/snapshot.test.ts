@@ -119,6 +119,17 @@ describe('absolute url to stylesheet', () => {
     },
   );
 
+  it.each([
+    ['https://example.com/app/sign-in?layout=/wide/light', 'a.jpg'],
+    ['https://example.com/app/sign-in?layout=/wide/light', './a.jpg'],
+    ['https://example.com/app/x/sign-in?layout=/wide/light', '../a.jpg'],
+    ['https://example.com/app/sign-in?layout=/wide#/tab/one', 'a.jpg'],
+  ])('ignores slashes in the base query (%s, %s)', (base, path) => {
+    expect(absolutifyURLs(`url(${path})`, base)).toBe(
+      `url(https://example.com/app/a.jpg)`,
+    );
+  });
+
   it('keeps the host of an inline style URL that climbs above the site root', () => {
     const dom = new JSDOM('', { url: 'https://example.com/sign-in' });
     try {

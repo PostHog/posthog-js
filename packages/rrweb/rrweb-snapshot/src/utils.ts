@@ -1129,7 +1129,9 @@ export function absolutifyURLs(cssText: string | null, href: string): string {
       }
       const filePathNoHash = filePath.split('#')[0];
       const maybeHash = filePath.substring(filePathNoHash.length);
-      const stack = href.split('#')[0].split('/');
+      // The base's query and fragment are not part of its path, and either can
+      // contain `/`.
+      const stack = href.split('#')[0].split('?')[0].split('/');
       const parts = filePathNoHash.split('/');
       // For `scheme://host/...` the first three entries of the stack are the
       // origin (`https:`, ``, `host`). A browser stops `..` at the site root, so
