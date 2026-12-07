@@ -1,5 +1,17 @@
 # posthog-node
 
+## 6.8.0
+
+### Minor Changes
+
+- [#5916](https://github.com/PostHog/posthog-js/pull/5916) [`4656275`](https://github.com/PostHog/posthog-js/commit/4656275c8c15cfe22ce44890255eb0a0f2a996c6) Thanks [@andehen](https://github.com/andehen)! - Local evaluation requests flag definitions with `v=2` and evaluates flags in the newer configuration format locally; a flag it cannot evaluate falls back to a remote request, or has no value with `onlyEvaluateLocally`.
+  (2026-12-07)
+
+### Patch Changes
+
+- [#5916](https://github.com/PostHog/posthog-js/pull/5916) [`4656275`](https://github.com/PostHog/posthog-js/commit/4656275c8c15cfe22ce44890255eb0a0f2a996c6) Thanks [@andehen](https://github.com/andehen)! - With a flag definition cache provider, a client that loads definitions from the cache that differ from the ones it fetched, such as those an older release wrote, drops its ETag, so its next request gets the whole definitions instead of `304`.
+  (2026-12-07)
+
 ## 6.7.0
 
 ### Minor Changes
