@@ -136,7 +136,7 @@ describe('PostHogTraceExporter AI span filtering', () => {
 
     expect(getSuperExport()).toHaveBeenCalledWith(
       [expect.objectContaining({ name: 'gen_ai.chat' }), expect.objectContaining({ name: 'llm.completion' })],
-      callback
+      expect.any(Function)
     )
   })
 
@@ -156,7 +156,10 @@ describe('PostHogTraceExporter AI span filtering', () => {
 
     exporter.export([makeSpan('some.operation', { 'gen_ai.model': 'gpt-4' }), makeSpan('other.operation')], callback)
 
-    expect(getSuperExport()).toHaveBeenCalledWith([expect.objectContaining({ name: 'some.operation' })], callback)
+    expect(getSuperExport()).toHaveBeenCalledWith(
+      [expect.objectContaining({ name: 'some.operation' })],
+      expect.any(Function)
+    )
   })
 
   it('redacts multimodal content before exporting', () => {
@@ -378,5 +381,24 @@ describe('PostHogTraceExporter request size limit', () => {
 
     pending[1]({ code: 0 })
     expect(callback).toHaveBeenCalledWith({ code: 0 })
+  })
+
+  it.each(['shutdown', 'forceFlush'] as const)('%s waits for every chunk of an in-flight export', async (method) => {
+    const pending: Array<(result: { code: number }) => void> = []
+    getSuperExport().mockImplementation((_spans, callback) => pending.push(callback))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    let settled = false
+    exporter.export(makeSpans(250), vi.fn())
+
+    const done = exporter[method]().then(() => (settled = true))
+    for (let i = 0; i < 3; i++) {
+      await Promise.resolve()
+      expect(settled).toBe(false)
+      pending[i]({ code: 0 })
+    }
+    await done
+
+    expect(chunkSizes()).toEqual([100, 100, 50])
+    expect(method === 'shutdown' ? getSuperShutdown() : getSuperForceFlush()).toHaveBeenCalledTimes(1)
   })
 })

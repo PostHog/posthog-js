@@ -82,6 +82,7 @@ export type PostHogTraceExporterOptions = {
 export class PostHogTraceExporter extends OTLPTraceExporter {
   private readonly disabled: boolean
   private readonly privacyMode: boolean
+  private readonly pendingExports = new Set<Promise<void>>()
 
   constructor(options: PostHogTraceExporterOptions) {
     const token = normalizeToken(options.projectToken)
@@ -123,17 +124,45 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
     this.exportInChunks(shareable.map(redactSpan), resultCallback)
   }
 
+  // The base exporter only awaits requests already in flight, so shutdown and forceFlush
+  // first wait for chunks that are not sent yet.
+  override async shutdown(): Promise<void> {
+    await Promise.all(this.pendingExports)
+    await super.shutdown()
+  }
+
+  override async forceFlush(): Promise<void> {
+    await Promise.all(this.pendingExports)
+    await super.forceFlush()
+  }
+
   // Sends chunks one after another and stops at the first failure, so the callback runs once.
   private exportInChunks(spans: ReadableSpan[], resultCallback: ExportResultCallback): void {
+    let markDone!: () => void
+    const pending = new Promise<void>((resolve) => (markDone = resolve))
+    this.pendingExports.add(pending)
+    const finish: ExportResultCallback = (result) => {
+      this.pendingExports.delete(pending)
+      markDone()
+      resultCallback(result)
+    }
+
     const sendChunk = (start: number): void => {
       const end = start + MAX_SPANS_PER_REQUEST
       const chunk = spans.slice(start, end)
       if (end >= spans.length) {
-        super.export(chunk, resultCallback)
+        super.export(chunk, finish)
         return
       }
-      super.export(chunk, (result) => (result.code === EXPORT_SUCCESS ? sendChunk(end) : resultCallback(result)))
+      super.export(chunk, (result) => (result.code === EXPORT_SUCCESS ? sendChunk(end) : finish(result)))
     }
-    sendChunk(0)
+
+    try {
+      sendChunk(0)
+    } catch (error) {
+      this.pendingExports.delete(pending)
+      markDone()
+      throw error
+    }
   }
 }
