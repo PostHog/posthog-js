@@ -92,6 +92,49 @@ describe('absolute url to stylesheet', () => {
     );
   });
 
+  it.each([
+    ['https://example.com/sign-in', '../images/a.jpg'],
+    ['https://example.com/sign-in', '../../images/a.jpg'],
+    ['https://example.com/', '../images/a.jpg'],
+    ['https://example.com', '../images/a.jpg'],
+    ['https://example.com', 'images/a.jpg'],
+    ['https://example.com/app/sign-in', '../../../images/a.jpg'],
+  ])(
+    'keeps the host when the path climbs above the site root (%s, %s)',
+    (base, path) => {
+      expect(absolutifyURLs(`url("${path}")`, base)).toBe(
+        `url("https://example.com/images/a.jpg")`,
+      );
+    },
+  );
+
+  it.each([
+    ['about:blank', 'a.jpg', 'a.jpg'],
+    ['about:blank', '../a.jpg', 'a.jpg'],
+    ['css/style.css', '../../a.jpg', 'a.jpg'],
+  ])(
+    'resolves against a base without a host as before (%s, %s)',
+    (base, path, expected) => {
+      expect(absolutifyURLs(`url(${path})`, base)).toBe(`url(${expected})`);
+    },
+  );
+
+  it('keeps the host of an inline style URL that climbs above the site root', () => {
+    const dom = new JSDOM('', { url: 'https://example.com/sign-in' });
+    try {
+      expect(
+        transformAttribute(
+          dom.window.document,
+          'div',
+          'style',
+          'background-image: url("../images/login/a.jpg")',
+        ),
+      ).toBe('background-image: url("https://example.com/images/login/a.jpg")');
+    } finally {
+      dom.window.close();
+    }
+  });
+
   it.each(['', "'", '"'])(
     'preserves fragment path segments and ignores the base fragment (quote: %s)',
     (quote) => {
