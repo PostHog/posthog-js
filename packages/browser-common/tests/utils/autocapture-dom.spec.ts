@@ -83,12 +83,32 @@ describe(`Autocapture utility functions`, () => {
 
             el.innerHTML = `Visa ending<br>4111 1111<br>1111 1111`
             expect(getSafeText(el)).toBe(`Visa ending`)
+
+            el.innerHTML = `Ref 12<br>4111 1111<br>1111 1111<br>123`
+            expect(getSafeText(el)).toBe(``)
         })
 
         it(`drops text that holds part of a card number split across child elements`, () => {
             const el = document!.createElement(`div`)
 
             el.innerHTML = `<b>4111 1111</b> 1111 1111`
+            expect(getSafeText(el)).toBe(``)
+        })
+
+        it(`drops text with digits when a child element holds a card number`, () => {
+            const el = document!.createElement(`div`)
+
+            el.innerHTML = `Step 2<span>4111 1111 1111 1111</span>`
+            expect(getSafeText(el)).toBe(``)
+
+            el.innerHTML = `Next step<span>4111 1111 1111 1111</span>`
+            expect(getSafeText(el)).toBe(`Next step`)
+        })
+
+        it(`drops text with digits when the element text is too long to check`, () => {
+            const el = document!.createElement(`div`)
+
+            el.innerHTML = `Step 2<span>${'word '.repeat(30000)}</span>`
             expect(getSafeText(el)).toBe(``)
         })
 

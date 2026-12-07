@@ -34,6 +34,7 @@ describe('autocapture utils', () => {
             ['Visa4111 1111 1111 1111', 'Visa'],
             ['Card:4111 1111 1111 1111', 'Card:'],
             ['Qty 2 4111 1111 1111 1111 now', 'Qty 2 now'],
+            ['Ref 400000004 4111 1111 1111 1111 now', 'Ref now'],
         ])('removes only the card number from %s', (text, expected) => {
             expect(makeSafeText(text)).toBe(expected)
         })
@@ -102,6 +103,7 @@ describe('autocapture utils', () => {
         it('does not capture a value that contains a grouped card number', () => {
             expect(shouldCaptureValue('Card 4111 1111 1111 1111')).toBe(false)
             expect(shouldCaptureValue('10 20 30 40 50 60 70 80 90 100')).toBe(true)
+            expect(shouldCaptureValue('/projects/586aea1f-b65f-4074-9103-53342f97dde7/settings')).toBe(true)
         })
 
         it('captures regular text values', () => {

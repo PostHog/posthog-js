@@ -75,15 +75,21 @@ export function makeSafeText(s: string | null | undefined): string | null {
  * @returns {string} the element's direct text content
  */
 export function getSafeText(el: Element): string {
-    let elText = ''
+    const texts: string[] = []
 
     if (shouldCaptureElement(el) && !isSensitiveElement(el) && el.childNodes && el.childNodes.length) {
         each(el.childNodes, function (child) {
             if (isTextNode(child) && child.textContent) {
-                elText += makeSafeText(child.textContent) ?? ''
+                texts.push(makeSafeText(child.textContent) ?? '')
             }
         })
     }
+
+    // the text nodes are different digit groups, so a card number split across them is looked for
+    // with a space between them
+    const spacedText = texts.join(' ')
+    const spacedSafeText = removeCreditCardNumbers(spacedText)
+    const elText = spacedSafeText === spacedText ? texts.join('') : spacedSafeText
 
     return trim(removeSplitCreditCardNumbers(el, elText))
 }
@@ -632,8 +638,9 @@ const networkCCLengths = [16, 15, 14, 13]
 const groupedDigitsRegex = /[0-9][0-9\s-]*[0-9]/g
 const digitGroupSeparatorRegex = /([\s-]+)/
 const maxCCLength = 16
-// 4-4-4-4, 4-6-5 and 4-4-4-4-3 are the longest layouts; more groups means a list of numbers
+// a card number is written in at most 5 groups; more groups means a list of numbers
 const maxCCGroups = 5
+const maxSplitCCCheckLength = 100000
 
 // Define the core pattern for matching SSNs with optional dashes
 const coreSSNPattern = `\\d{3}-?\\d{2}-?\\d{4}`
@@ -691,40 +698,77 @@ function containsCreditCardNumber(value: string): boolean {
     return false
 }
 
+const isIdentifierCharacter = (character: string | undefined): boolean =>
+    !!character && identifierCharacterRegex.test(character)
+
 // Only whole digit groups can form a card number, so a list of unrelated numbers is kept.
 function removeCreditCardNumbers(text: string): string {
-    return text.replace(groupedDigitsRegex, (run) => {
+    return text.replace(groupedDigitsRegex, (run: string, offset: number) => {
+        const end = offset + run.length
+        // a run joined to an identifier by a dash is part of that identifier, such as a UUID
+        if (
+            (text[offset - 1] === '-' && isIdentifierCharacter(text[offset - 2])) ||
+            (text[end] === '-' && isIdentifierCharacter(text[end + 1]))
+        ) {
+            return run
+        }
+
         // digit groups are at the even indexes, their separators at the odd ones
         const parts = run.split(digitGroupSeparatorRegex)
+        // every group that a match covers is removed, so an overlapping match leaves no card digits
+        let removeUpTo = -1
         let kept = ''
         for (let i = 0; i < parts.length; i++) {
             if (i % 2 === 0) {
                 let digits = ''
-                let cardEnd = -1
                 const lastGroup = Math.min(parts.length, i + 2 * maxCCGroups)
                 for (let j = i; j < lastGroup && digits.length < maxCCLength; j += 2) {
                     digits += parts[j]
                     if (anchoredCCRegex.test(digits) && passesLuhnCheck(digits)) {
-                        cardEnd = j
+                        removeUpTo = Math.max(removeUpTo, j)
                     }
                 }
-                if (cardEnd >= 0) {
-                    i = cardEnd
-                    continue
-                }
             }
-            kept += parts[i]
+            if (i > removeUpTo) {
+                kept += parts[i]
+            }
         }
         return kept
     })
 }
 
-// A card number can be split across text nodes or child elements, so the element text in
-// document order is checked when the text to capture still holds digits.
+// The text of an element and its descendants in document order, with a space between text nodes.
+// Returns undefined when the text is too long to check.
+function getDescendantText(el: Element): string | undefined {
+    const texts: string[] = []
+    const nodes: Node[] = [el]
+    let length = 0
+    while (nodes.length) {
+        const node = nodes.pop() as Node
+        if (isTextNode(node as Element)) {
+            texts.push(node.textContent || '')
+            length += texts[texts.length - 1]!.length
+            if (length > maxSplitCCCheckLength) {
+                return undefined
+            }
+        } else if (node.childNodes) {
+            for (let i = node.childNodes.length - 1; i >= 0; i--) {
+                nodes.push(node.childNodes[i]!)
+            }
+        }
+    }
+    return texts.join(' ')
+}
+
+// A card number can be split across text nodes or child elements, so text that still holds
+// digits is dropped when the element holds a card number in document order.
 function removeSplitCreditCardNumbers(el: Element, text: string): string {
     const safeText = removeCreditCardNumbers(text).replace(/[ ]+/g, ' ')
-    const fullText = el.textContent || ''
-    return /[0-9]/.test(safeText) && removeCreditCardNumbers(fullText) !== fullText ? '' : safeText
+    if (!/[0-9]/.test(safeText)) {
+        return safeText
+    }
+    const descendantText = getDescendantText(el)
+    return isUndefined(descendantText) || removeCreditCardNumbers(descendantText) !== descendantText ? '' : safeText
 }
 
 function containsSSN(value: string): boolean {
