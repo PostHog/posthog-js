@@ -208,12 +208,28 @@ describe('Bun.serve', () => {
     }
   }
 
+  const hostnames = new WeakMap<object, string>()
+  class KeyedOptions {
+    fetch(): Response {
+      return new Response('ok')
+    }
+    get hostname(): string | undefined {
+      return hostnames.get(this)
+    }
+  }
+  const keyedOptions = (): KeyedOptions => {
+    const options = new KeyedOptions()
+    hostnames.set(options, '127.0.0.1')
+    return options
+  }
+
   it.each([
     [
       'a non-enumerable option',
       () => Object.defineProperty({ fetch: () => new Response('ok') }, 'hostname', { value: '127.0.0.1' }),
     ],
     ['a getter on a class', () => new LoopbackOptions()],
+    ['a getter whose this keys a WeakMap', keyedOptions],
   ])('keeps %s that a copy of the options would drop', (_case, options) => {
     installBun()
     track(createPostHog())
@@ -221,18 +237,44 @@ describe('Bun.serve', () => {
     expect(serve(options()).options.hostname).toBe('127.0.0.1')
   })
 
-  it('keeps a method handler that is not enumerable, and captures what it throws', async () => {
+  const methodHandlers = new WeakMap<object, unknown>()
+  const keyedMethods = (handler: () => never): Record<string, unknown> => {
+    const methods = {
+      get GET(): unknown {
+        return methodHandlers.get(this)
+      },
+    }
+    methodHandlers.set(methods, handler)
+    return methods
+  }
+
+  it.each([
+    [
+      'not enumerable',
+      (handler: () => never) => Object.defineProperty({}, 'GET', { value: handler, enumerable: false }),
+    ],
+    ['a getter whose this keys a WeakMap', keyedMethods],
+  ])('keeps a method handler that is %s, and captures what it throws', async (_case, methods) => {
     installBun()
     const posthog = track(createPostHog())
     const error = new Error('Admin session missing')
-    const server = serve({
-      routes: { '/admin': Object.defineProperty({}, 'GET', { value: throwing(error), enumerable: false }) },
-    })
-    const methods = server.options.routes['/admin']
+    const server = serve({ routes: { '/admin': methods(throwing(error) as () => never) } })
 
-    expect(Object.getOwnPropertyDescriptor(methods, 'GET')?.enumerable).toBe(false)
-    expect(call(server, methods.GET, new Request('https://shop.example/admin'))).toBe(error)
+    expect(call(server, server.options.routes['/admin'].GET, new Request('https://shop.example/admin'))).toBe(error)
     expect(await sentEvents(posthog)).toHaveLength(1)
+  })
+
+  it('reloads the server that reload is called on', async () => {
+    installBun()
+    track(createPostHog())
+    const server = serve({ fetch: () => new Response('public') })
+    const internal = { options: {} as ServeOptions }
+
+    server.reload.call(internal, { fetch: () => new Response('internal') })
+    const request = new Request('https://shop.example/')
+
+    expect(await server.options.fetch(request).text()).toBe('public')
+    expect(await internal.options.fetch(request).text()).toBe('internal')
   })
 
   it('captures for the clients of a second copy of the SDK, through the wrapper the first copy installed', async () => {

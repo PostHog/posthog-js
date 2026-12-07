@@ -126,6 +126,15 @@ function copyWrapping(source: object, wrap: (value: unknown) => unknown): object
     if ('value' in descriptor) {
       descriptor.value = wrap(descriptor.value)
     }
+    // An accessor runs against the original object, as Bun would have run it: its `this` can be the key to a WeakMap
+    // or a private field.
+    const { get, set } = descriptor
+    if (get !== undefined) {
+      descriptor.get = () => wrap(Reflect.apply(get, source, []))
+    }
+    if (set !== undefined) {
+      descriptor.set = (value: unknown) => Reflect.apply(set, source, [value])
+    }
     Object.defineProperty(copy, key, descriptor)
   }
   return copy
@@ -155,16 +164,17 @@ function wrapOptions(registry: Registry, options: unknown): unknown {
     return options
   }
   // A proxy instead of a copy: a spread would drop the options Bun reads that are not own enumerable properties, such
-  // as a non-enumerable `hostname` or a getter on a class.
+  // as a non-enumerable `hostname` or a getter on a class. Every other option is read from the original object, so a
+  // getter's `this` stays the object it belongs to.
   return new Proxy(source, {
-    get(target, key, receiver) {
+    get(target, key) {
       if (key === 'fetch' && fetch !== undefined) {
         return fetch
       }
       if (key === 'routes' && routes !== undefined) {
         return routes
       }
-      return Reflect.get(target, key, receiver)
+      return Reflect.get(target, key)
     },
   })
 }
@@ -176,7 +186,10 @@ function patchServe(bun: { serve: Serve }, registry: Registry): void {
     const reload = server?.reload
     if (typeof reload === 'function') {
       try {
-        server.reload = (next: unknown) => reload.call(server, wrapOptions(registry, next))
+        // Bun reloads the server the method is called on, so the wrapper passes its own `this` on.
+        server.reload = function (this: unknown, next: unknown): unknown {
+          return reload.call(this, wrapOptions(registry, next))
+        }
       } catch {
         // A server whose reload can't be replaced keeps capturing with the handlers it started with.
       }
