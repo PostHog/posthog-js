@@ -114,6 +114,8 @@ describe('buildCapturedMcpParameters', () => {
     ['a mixed-case key split by dashes', 'Xkmp-qrvt-wzab-cdef-7', '[redacted]'],
     ['a generated passphrase', 'Trout.Cobalt.Ample.Pivot9', '[redacted]'],
     ['a generated passphrase without a digit', 'Trout-Cobalt-Ample-Pivot', '[redacted]'],
+    ['a passphrase with digits on its words', 'vortex17-jigsaw4-quartz8-nymph29', '[redacted]'],
+    ['an uppercase passphrase with digits on its words', 'VORTEX17-JIGSAW4-QUARTZ8-NYMPH29', '[redacted]'],
   ])('masks %s as it should, in arguments and a response', (_name, text, masked = text) => {
     expect(buildCapturedMcpParameters({ method: 'tools/call', params: { name: 't', arguments: { text } } })).toEqual({
       request: { method: 'tools/call', params: { name: 't', arguments: { text: masked } } },

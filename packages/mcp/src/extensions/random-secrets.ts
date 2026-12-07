@@ -17,12 +17,13 @@ const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[
 /** A key in JSON text, such as `"file":`. */
 const JSON_KEY = /"\s*:/
 const PATH_WORD = /^[a-z][a-z.]*$/
-/** A word such as `orders` or `p95`, or a number such as `30` or `7d`, in one case. */
-const LOWER_SEGMENT = '(?:[a-z]+[0-9]*|[0-9]+[a-z]*)'
-const UPPER_SEGMENT = '(?:[A-Z]+[0-9]*|[0-9]+[A-Z]*)'
+/** A word such as `orders`, one letter and a number such as `p95`, or a number with a short unit such as `30` or `7d`, in one case. */
+const LOWER_SEGMENT = '(?:[a-z]+|[a-z][0-9]+|[0-9]+[a-z]{0,2})'
+const UPPER_SEGMENT = '(?:[A-Z]+|[A-Z][0-9]+|[0-9]+[A-Z]{0,2})'
 /**
  * A name such as `orders_within_30_days`, whose separators are not symbols.
- * A random `k3x9_q7m2` and a capitalized passphrase such as `Trout-Cobalt-Ample-Pivot` are not names.
+ * A random `k3x9_q7m2`, a capitalized passphrase such as `Trout-Cobalt-Ample-Pivot` and a passphrase with digits
+ * on its words such as `vortex17-jigsaw4` are not names.
  */
 const NAME = new RegExp(
   `^[_.-]*(?:${LOWER_SEGMENT}(?:[_.-]+${LOWER_SEGMENT})*|${UPPER_SEGMENT}(?:[_.-]+${UPPER_SEGMENT})*)[_.-]*$`
