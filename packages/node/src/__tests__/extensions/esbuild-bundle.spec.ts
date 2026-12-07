@@ -596,7 +596,7 @@ describe('esbuild bundle of the built package', () => {
     const bun = process.env.BUN_INSTALL ? path.join(process.env.BUN_INSTALL, 'bin', 'bun') : 'bun'
     const hasBun = (() => {
       try {
-        execFileSync(bun, ['--version'])
+        execFileSync(bun, ['--version'], { timeout: 5_000 })
         return true
       } catch {
         return false
@@ -615,7 +615,7 @@ describe('esbuild bundle of the built package', () => {
             path.join(tmpDir, 'build.ts'),
             `const notInstalled = { name: 'not-installed', setup(b) { b.onResolve({ filter: /^@react-email\\/render$/ }, () => ({ path: '/not-installed/@react-email/render' })) } }\nconst result = await Bun.build({ entrypoints: ['./index.ts'], ${compile ? "compile: { outfile: './app' }" : "outdir: './out'"}, plugins: [notInstalled], external: ['@opentelemetry/api'], format: 'esm', minify: true, target: 'bun', throw: false })\nconsole.log(JSON.stringify({ success: result.success, logs: result.logs.map((l) => l.message) }))\n`
           )
-          const { stdout } = await execFileAsync(bun, ['build.ts'], { cwd: tmpDir })
+          const { stdout } = await execFileAsync(bun, ['build.ts'], { cwd: tmpDir, timeout: 50_000 })
           expect(JSON.parse(stdout.trim())).toEqual({ success: true, logs: [] })
         } finally {
           rmSync(tmpDir, { recursive: true, force: true })
