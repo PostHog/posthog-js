@@ -2190,6 +2190,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
+        // events reaching a recorder that does not own rrweb came from observers it did not start,
+        // which apply another instance's masking
+        if (rrwebOwnedByOther(this)) {
+            return
+        }
+
         this._processQueuedEvents()
 
         if (!rawEvent || !isObject(rawEvent)) {

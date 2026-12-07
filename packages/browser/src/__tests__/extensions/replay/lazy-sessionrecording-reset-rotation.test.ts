@@ -844,5 +844,39 @@ describe('real-core reset rotation', () => {
             expect(JSON.stringify(snapshotsBy.first)).toContain('typed-into-the-page')
             expect(JSON.stringify(snapshotsBy.first)).toContain('after-the-other-instance-stopped')
         })
+
+        it('does not buffer events that reach it after another recorder claimed rrweb', async () => {
+            installFakeRRweb()
+            const shipped: any[] = []
+            const posthog = await createPosthogInstance(
+                uuidv7(),
+                {
+                    disable_session_recording: false,
+                    advanced_disable_flags: true,
+                    session_recording: { compress_events: false },
+                    before_send: (cr: any) => {
+                        if (cr?.event === '$snapshot') {
+                            shipped.push(...cr.properties.$snapshot_data)
+                        }
+                        return null
+                    },
+                },
+                { sessionRecording: { endpoint: '/s/' } } as any
+            )
+            await waitFor(() => expect(_emit).toBeDefined())
+            _emit(mouse())
+
+            // another recorder takes rrweb while this one is still receiving its observers' events
+            assignableWindow.__PosthogExtensions__!.rrweb!.recorderOwner = {}
+            _emit({
+                type: EventType.IncrementalSnapshot,
+                data: { source: IncrementalSource.Input, text: 'unowned-input', isChecked: false, id: 1 },
+                timestamp: Date.now(),
+            })
+            ;(posthog.sessionRecording as any)['_lazyLoadedSessionRecording']['_flushBuffer']()
+            await drain()
+
+            expect(JSON.stringify(shipped)).not.toContain('unowned-input')
+        })
     })
 })
