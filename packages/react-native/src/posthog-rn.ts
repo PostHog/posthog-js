@@ -5232,7 +5232,6 @@ export class PostHog extends PostHogCoreBase {
       this._sessionReplayTriggerGroups = null
       this._unregisterTriggerGroupsDebugProperties()
       recordingActive = this._isSessionReplayLinkedFlagActive(cachedSessionReplayConfig)
-      this._reportLinkedFlagCalled(cachedSessionReplayConfig['linkedFlag'])
 
       // Event triggers: replay records only once the client captures an event whose name matches a
       // configured trigger, and stays active for the rest of that session. Cache the armed triggers in
@@ -5240,6 +5239,8 @@ export class PostHog extends PostHogCoreBase {
       // an unfired trigger blocks recording exactly like an unsatisfied linked flag (restrictive AND).
       const eventTriggers = this._parseEventTriggers(cachedSessionReplayConfig['eventTriggers'])
       this._sessionReplayEventTriggers = eventTriggers
+      // After the triggers are armed, so this report can open a $feature_flag_called trigger.
+      this._reportLinkedFlagCalled(cachedSessionReplayConfig['linkedFlag'])
 
       if (eventTriggers.length > 0) {
         const activated = this._areV1EventTriggersOpen(cachedSessionReplayConfig)

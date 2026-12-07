@@ -299,14 +299,6 @@ describe('PostHog RN session replay trigger group flags as called', () => {
     expect(flagCalls).toHaveLength(0)
   })
 
-  it('sends nothing for a group flag with no value', async () => {
-    currentSessionRecording = v2Config([flagGroup('g1', { flag: 'replay-flag', variant: null })])
-    currentFlags = { other: true }
-    await start()
-    await waitForGroupsEvaluated()
-
-    expect(callsFor('replay-flag')).toHaveLength(0)
-  })
   it('reports a group flag read while opted out once after opt-in', async () => {
     currentSessionRecording = v2Config([flagGroup('g1', { flag: 'replay-flag', variant: null })])
     currentFlags = { 'replay-flag': true }

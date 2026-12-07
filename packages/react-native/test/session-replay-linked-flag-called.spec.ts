@@ -149,6 +149,15 @@ describe('PostHog RN session replay v1 linked flag as called', () => {
     expect(callsFor('replay-flag')[1].$feature_flag_response).toBe(true)
   })
 
+  it('lets its own report open a $feature_flag_called event trigger', async () => {
+    currentSessionRecording = { ...linked('replay-flag'), eventTriggers: ['$feature_flag_called'] }
+    currentFlags = { 'replay-flag': true }
+    await start()
+
+    await waitForExpect(2000, () => expect(callsFor('replay-flag')).toHaveLength(1))
+    await waitForExpect(2000, () => expect(recordingEnabled()).toBe(true))
+  })
+
   it('sends nothing while replay is off locally', async () => {
     currentSessionRecording = linked('replay-flag')
     currentFlags = { 'replay-flag': true }
