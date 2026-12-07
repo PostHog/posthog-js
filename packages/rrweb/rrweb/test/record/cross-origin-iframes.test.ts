@@ -40,6 +40,7 @@ interface IWindow extends Window {
   emit: (e: eventWithTime) => undefined;
   snapshots: eventWithTime[];
   nonInteractive: boolean[];
+  stopRecording?: listenerHandler;
 }
 type ExtraOptions = {
   usePackFn?: boolean;
@@ -89,7 +90,7 @@ async function injectRecordScript(
       },
     };
     if (options.selectMasking) config.selectMaskingFn = () => 'masked';
-    record(config);
+    (window as unknown as IWindow).stopRecording = record(config);
   }, options);
 
   for (const child of frame.childFrames()) {
@@ -149,6 +150,69 @@ const setup = function (
 
   return ctx;
 };
+
+
+const FULL_SNAPSHOT_REQUEST = { type: 'rrweb-full-snapshot-request' };
+
+// For each iframe attach after the parent's last full snapshot: has the marker.
+function attachesSinceLastCheckout(page: puppeteer.Page, marker: string) {
+  return page.evaluate(
+    ({ marker, fullSnapshot, incrementalSnapshot }) => {
+      const { snapshots } = window as unknown as IWindow;
+      let last = -1;
+      snapshots.forEach((e, i) => {
+        if (e.type === fullSnapshot) last = i;
+      });
+      return snapshots
+        .slice(last + 1)
+        .filter(
+          (e) =>
+            e.type === incrementalSnapshot &&
+            (e.data as mutationData).isAttachIframe,
+        )
+        .map((e) => JSON.stringify(e).includes(marker));
+    },
+    {
+      marker,
+      fullSnapshot: EventType.FullSnapshot,
+      incrementalSnapshot: EventType.IncrementalSnapshot,
+    },
+  );
+}
+
+function countIframeAttaches(page: puppeteer.Page) {
+  return page.evaluate(
+    (incrementalSnapshot) =>
+      (window as unknown as IWindow).snapshots.filter(
+        (e) =>
+          e.type === incrementalSnapshot &&
+          (e.data as mutationData).isAttachIframe,
+      ).length,
+    EventType.IncrementalSnapshot,
+  );
+}
+
+async function appendMarker(frame: puppeteer.Frame, marker: string) {
+  await frame.evaluate((marker) => {
+    const p = document.createElement('p');
+    p.textContent = marker;
+    document.body.appendChild(p);
+  }, marker);
+}
+
+async function waitForFreshAttach(page: puppeteer.Page, marker: string) {
+  return waitForCondition(async () => {
+    const attaches = await attachesSinceLastCheckout(page, marker);
+    return attaches.includes(true) ? attaches : null;
+  });
+}
+
+function takeParentFullSnapshot(page: puppeteer.Page) {
+  return page.evaluate(() => {
+    const { record } = (window as unknown as IWindow).rrweb;
+    (record as unknown as { takeFullSnapshot: () => void }).takeFullSnapshot();
+  });
+}
 
 describe('cross origin iframes', function (this: ISuite) {
   vi.setConfig({ testTimeout: 100_000 });
@@ -660,6 +724,79 @@ describe('cross origin iframes', function (this: ISuite) {
     });
   });
 
+
+  describe('fresh snapshot on parent checkout', function (this: ISuite) {
+    const ctx: ISuite = setup.call(
+      this,
+      `
+        <!DOCTYPE html>
+        <html>
+          <body>
+            <iframe src="{SERVER_URL}/html/move-node.html"></iframe>
+          </body>
+        </html>
+      `,
+    );
+
+    const childFrame = () => ctx.page.mainFrame().childFrames()[0];
+    const postRequestToChild = (times = 1) =>
+      ctx.page.evaluate(
+        ({ request, times }) => {
+          const iframe = document.querySelector('iframe')!;
+          for (let i = 0; i < times; i++)
+            iframe.contentWindow!.postMessage(request, '*');
+        },
+        { request: FULL_SNAPSHOT_REQUEST, times },
+      );
+
+    const childRecorded = () =>
+      waitForCondition(async () => (await countIframeAttaches(ctx.page)) > 0);
+
+    it('re-attaches the child content as it is now, after the stored copy', async () => {
+      await childRecorded();
+      const marker = 'fresh-after-parent-checkout';
+      await appendMarker(childFrame(), marker);
+
+      await takeParentFullSnapshot(ctx.page);
+
+      const attaches = await waitForFreshAttach(ctx.page, marker);
+      expect(attaches[0]).toBe(false);
+      expect(attaches).toContain(true);
+    });
+
+    it('answers a request from the parent, once for a burst of requests', async () => {
+      await childRecorded();
+      const before = await countIframeAttaches(ctx.page);
+      await postRequestToChild(3);
+      await waitForCondition(
+        async () => (await countIframeAttaches(ctx.page)) > before,
+      );
+      await ctx.page.waitForTimeout(300);
+      expect(await countIframeAttaches(ctx.page)).toBe(before + 1);
+    });
+
+    it('ignores a request that does not come from an ancestor frame', async () => {
+      await childRecorded();
+      const before = await countIframeAttaches(ctx.page);
+      await childFrame().evaluate((request) => {
+        window.postMessage(request, '*');
+      }, FULL_SNAPSHOT_REQUEST);
+      await ctx.page.waitForTimeout(300);
+      expect(await countIframeAttaches(ctx.page)).toBe(before);
+    });
+
+    it('stops answering once the child recorder is stopped', async () => {
+      await childRecorded();
+      await childFrame().evaluate(() => {
+        (window as unknown as IWindow).stopRecording?.();
+      });
+      const before = await countIframeAttaches(ctx.page);
+      await postRequestToChild();
+      await ctx.page.waitForTimeout(300);
+      expect(await countIframeAttaches(ctx.page)).toBe(before);
+    });
+  });
+
   describe('audio.html', function (this: ISuite) {
     vi.setConfig({ testTimeout: 100_000 });
 
@@ -918,6 +1055,31 @@ describe('same origin iframes', function (this: ISuite) {
       'window.snapshots',
     )) as eventWithTime[];
     await assertSnapshot(snapshots);
+  });
+
+
+  it('refreshes a cross-origin iframe nested in a same-origin iframe on checkout', async () => {
+    const sameOriginIframe = ctx.page.mainFrame().childFrames()[0];
+    await sameOriginIframe.evaluate((serverUrl) => {
+      const crossOriginIframe = document.createElement('iframe');
+      document.body.appendChild(crossOriginIframe);
+      crossOriginIframe.src = `${serverUrl}/html/blank.html`;
+      return new Promise((resolve) => {
+        crossOriginIframe.onload = resolve;
+      });
+    }, ctx.serverURL);
+    const crossOriginIframe = sameOriginIframe.childFrames()[0];
+    await injectRecordScript(crossOriginIframe);
+    const marker = 'fresh-nested-after-parent-checkout';
+    await waitForCondition(async () =>
+      (await attachesSinceLastCheckout(ctx.page, marker)).length > 0,
+    );
+    await appendMarker(crossOriginIframe, marker);
+
+    await takeParentFullSnapshot(ctx.page);
+
+    const attaches = await waitForFreshAttach(ctx.page, marker);
+    expect(attaches).toContain(true);
   });
 
   it('should clean up iframe from attachedIframes Map when removed from DOM', async () => {

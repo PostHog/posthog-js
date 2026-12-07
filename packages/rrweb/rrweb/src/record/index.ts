@@ -53,7 +53,10 @@ import {
   type adoptedStyleSheetParam,
 } from '@posthog/rrweb-types';
 import type { CrossOriginIframeMessageEventContent } from '../types';
-import { IframeManager } from './iframe-manager';
+import {
+  FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE,
+  IframeManager,
+} from './iframe-manager';
 import {
   StyleRuleSourceSession,
   registerStyleRuleSourceSession,
@@ -880,6 +883,7 @@ function record<T = eventWithTime>(
 
       if (recordCrossOriginIframes) {
         iframeManager.reattachIframes();
+        iframeManager.requestCrossOriginFullSnapshots();
       }
 
       // Some old browsers don't support adoptedStyleSheets.
@@ -923,6 +927,43 @@ function record<T = eventWithTime>(
     // suspension boundaries; see snapshot-cost.ts for the discard rules.
     for (const suspensionEvent of ['visibilitychange', 'freeze', 'resume']) {
       handlers.push(on(suspensionEvent, noteVisibilityChange, document));
+    }
+
+    if (passEmitsToParent) {
+      // Any ancestor, not only the parent: a top frame tracks a cross-origin
+      // frame nested in a same-origin one itself, and asks it directly.
+      const isAncestorWindow = (source: MessageEventSource | null) => {
+        let w: Window = window;
+        while (w !== w.parent) {
+          w = w.parent;
+          if (w === source) return true;
+        }
+        return false;
+      };
+      let pendingSnapshotRequest: ReturnType<typeof setTimeout> | undefined;
+      const onFullSnapshotRequest = (event: MessageEvent) => {
+        if (
+          (event.data as { type?: unknown } | null)?.type !==
+            FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE ||
+          pendingSnapshotRequest !== undefined ||
+          !isAncestorWindow(event.source)
+        )
+          return;
+        pendingSnapshotRequest = setTimeout(() => {
+          pendingSnapshotRequest = undefined;
+          // Not a checkout: this snapshot reaches the top frame's emit after
+          // the top's own checkout, and must stay in the same segment.
+          if (!stopped && recording) takeFullSnapshot(false);
+        }, 0);
+      };
+      handlers.push(
+        on(
+          'message',
+          onFullSnapshotRequest as EventListener,
+          window as IWindow,
+        ),
+        () => clearTimeout(pendingSnapshotRequest),
+      );
     }
 
     // Disposes per-iframe observer cleanups and unlinks them from `handlers`.

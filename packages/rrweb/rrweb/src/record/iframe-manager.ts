@@ -20,6 +20,8 @@ import type {
 } from '@posthog/rrweb-types';
 import type { StylesheetManager } from './stylesheet-manager';
 
+export const FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE = 'rrweb-full-snapshot-request';
+
 export class IframeManager {
   private iframes: WeakMap<HTMLIFrameElement, true> = new WeakMap();
   private crossOriginIframeMap: WeakMap<MessageEventSource, HTMLIFrameElement> =
@@ -765,6 +767,20 @@ export class IframeManager {
         texts: [],
         attributes: [],
         isAttachIframe: true,
+      });
+    });
+  }
+
+  // A child keeps its first full snapshot for its whole life unless asked, so
+  // reattachIframes() alone replays stale content; it stays as the fallback
+  // for children on older versions, which ignore this message.
+  public requestCrossOriginFullSnapshots(): void {
+    this.relayingIframes.forEach((iframeEl) => {
+      callSafely(() => {
+        iframeEl.contentWindow?.postMessage(
+          { type: FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE },
+          '*',
+        );
       });
     });
   }
