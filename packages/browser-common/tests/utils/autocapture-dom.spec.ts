@@ -229,6 +229,23 @@ describe(`Autocapture utility functions`, () => {
             expect(() => shouldCaptureDomEvent(el, makeMouseEvent({}))).not.toThrow()
         })
 
+        it(`should capture "click" events on elements where contenteditable="true"`, () => {
+            const editable = document!.createElement(`div`)
+            editable.setAttribute(`contenteditable`, `true`)
+
+            expect(shouldCaptureDomEvent(editable, makeMouseEvent({}))).toBe(true)
+        })
+
+        it.each([``, `plaintext-only`, `TRUE`])(
+            `should NOT capture "click" events on elements where contenteditable="%s"`,
+            (value) => {
+                const editable = document!.createElement(`div`)
+                editable.setAttribute(`contenteditable`, value)
+
+                expect(shouldCaptureDomEvent(editable, makeMouseEvent({}))).toBe(false)
+            }
+        )
+
         it(`should NOT capture "click" events on <form> elements`, () => {
             expect(shouldCaptureDomEvent(document!.createElement(`form`), makeMouseEvent({}))).toBe(false)
         })
@@ -395,6 +412,79 @@ describe(`Autocapture utility functions`, () => {
 
             expect(isSensitiveElement(editable)).toBe(true)
             expect(isSensitiveElement(noneditable)).toBe(false)
+        })
+
+        it.each([``, `plaintext-only`, `TRUE`])(`should not include elements where contenteditable="%s"`, (value) => {
+            const editable = document!.createElement(`div`)
+            editable.setAttribute(`contenteditable`, value)
+
+            expect(isSensitiveElement(editable)).toBe(true)
+        })
+
+        it(`should not include elements inside an editable element`, () => {
+            const editable = document!.createElement(`div`)
+            editable.setAttribute(`contenteditable`, `true`)
+            editable.innerHTML = `<p><span>draft</span></p>`
+
+            expect(isSensitiveElement(editable.querySelector(`p`)!)).toBe(true)
+            expect(isSensitiveElement(editable.querySelector(`span`)!)).toBe(true)
+        })
+
+        it(`should not include elements inside a contenteditable="false" part of an editable element`, () => {
+            const editable = document!.createElement(`div`)
+            editable.setAttribute(`contenteditable`, `true`)
+            editable.innerHTML = `<p>draft <span contenteditable="false"><b>chip</b></span></p>`
+
+            expect(isSensitiveElement(editable.querySelector(`p`)!)).toBe(true)
+            expect(isSensitiveElement(editable.querySelector(`span`)!)).toBe(true)
+            expect(isSensitiveElement(editable.querySelector(`b`)!)).toBe(true)
+        })
+
+        it(`should not include shadow DOM and slotted elements inside an editable element`, () => {
+            const editable = document!.createElement(`div`)
+            editable.setAttribute(`contenteditable`, `true`)
+            const host = document!.createElement(`div`)
+            const slotted = document!.createElement(`span`)
+            host.appendChild(slotted)
+            editable.appendChild(host)
+            const shadowRoot = host.attachShadow({ mode: `open` })
+            shadowRoot.innerHTML = `<p><slot></slot></p>`
+
+            expect(isSensitiveElement(shadowRoot.querySelector(`p`)!)).toBe(true)
+            expect(isSensitiveElement(slotted)).toBe(true)
+        })
+
+        it(`should not include content slotted into an editable element of a shadow root`, () => {
+            const host = document!.createElement(`div`)
+            const slotted = document!.createElement(`span`)
+            host.append(`draft text`, slotted)
+            document!.body.appendChild(host)
+            host.attachShadow({ mode: `open` }).innerHTML = `<div contenteditable="true"><slot></slot></div>`
+
+            expect(isSensitiveElement(slotted)).toBe(true)
+            expect(isSensitiveElement(host)).toBe(false)
+            expect(getSafeText(host)).toBe(``)
+        })
+
+        it(`should fail closed on a cyclic ancestor chain`, () => {
+            // a parentNode cycle is only possible when the page patches parentNode
+            const a = document!.createElement('div')
+            const b = document!.createElement('div')
+            Object.defineProperty(a, 'parentNode', { value: b, configurable: true })
+            Object.defineProperty(b, 'parentNode', { value: a, configurable: true })
+
+            expect(isSensitiveElement(a)).toBe(true)
+        })
+
+        it(`should fail closed when an ancestor chain exceeds the depth cap`, () => {
+            let cur: HTMLElement = document!.createElement('div')
+            for (let i = 0; i < 1100; i++) {
+                const child = document!.createElement('div')
+                cur.appendChild(child)
+                cur = child
+            }
+
+            expect(isSensitiveElement(cur)).toBe(true)
         })
     })
 
