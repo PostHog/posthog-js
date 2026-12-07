@@ -5,7 +5,7 @@ import {
   startExceptionAutocapture,
 } from './autocapture'
 import type { AutocaptureClient } from './autocapture'
-import { PostHogBackendClient } from '@/client'
+import { PostHogBackendClient, type RuntimeExceptionCapture } from '@/client'
 import type { ContextData } from '../context/types'
 import { snapshotEventContext } from '../context/event-context'
 import { isObject, safeJsonStringify } from '@posthog/core'
@@ -102,7 +102,7 @@ export default class ErrorTracking {
   private _logger: Logger
   private _autocaptureClient?: AutocaptureClient
   private _stopAutocapture?: () => void
-  private _stopRuntimeCapture?: () => void
+  private _runtimeCapture?: RuntimeExceptionCapture
 
   constructor(client: PostHogBackendClient, options: PostHogOptions, _logger: Logger) {
     this.client = client
@@ -192,7 +192,7 @@ export default class ErrorTracking {
         shutdown: () => this.client.shutdown(SHUTDOWN_TIMEOUT),
       }
       this._stopAutocapture = startExceptionAutocapture(this._autocaptureClient)
-      this._stopRuntimeCapture = this.client._startRuntimeExceptionCapture()
+      this._runtimeCapture = this.client._startRuntimeExceptionCapture()
     }
   }
 
@@ -225,6 +225,24 @@ export default class ErrorTracking {
         void this.client.addPendingPromise(owner.flush().catch(() => undefined))
       }
     }
+    for (const flush of this._runtimeCapture?.capturePending() ?? []) {
+      void this.client.addPendingPromise(flush().catch(() => undefined))
+    }
+  }
+
+  /**
+   * Whether the exception rate limiter drops this exception event. It is keyed by exception type, and it counts the
+   * event when it lets it through.
+   */
+  isRateLimited(eventMessage: EventMessage): boolean {
+    const exceptionType = eventMessage.properties?.$exception_list?.[0]?.type ?? 'Exception'
+    const isRateLimited = this._rateLimiter.consumeRateLimit(exceptionType)
+    if (isRateLimited) {
+      this._logger.info('Skipping exception capture because of client rate limiting.', {
+        exception: exceptionType,
+      })
+    }
+    return isRateLimited
   }
 
   private onException(exception: unknown, hint: CoreErrorTracking.EventHint): void {
@@ -240,13 +258,7 @@ export default class ErrorTracking {
             undefined,
             this.client.getContext()
           )
-          const exceptionProperties = eventMessage.properties
-          const exceptionType = exceptionProperties?.$exception_list[0]?.type ?? 'Exception'
-          const isRateLimited = this._rateLimiter.consumeRateLimit(exceptionType)
-          if (isRateLimited) {
-            this._logger.info('Skipping exception capture because of client rate limiting.', {
-              exception: exceptionType,
-            })
+          if (this.isRateLimited(eventMessage)) {
             return
           }
           return this.client._capturePreparedEvent(eventMessage, false)
@@ -268,7 +280,7 @@ export default class ErrorTracking {
     this.capturePendingExceptions()
     this._stopAutocapture?.()
     this._stopAutocapture = undefined
-    this._stopRuntimeCapture?.()
-    this._stopRuntimeCapture = undefined
+    this._runtimeCapture?.stop()
+    this._runtimeCapture = undefined
   }
 }

@@ -25,8 +25,8 @@ const installBun = (): { serve: (options: ServeOptions) => FakeServer } => {
 
 const serve = (options: ServeOptions): FakeServer => (globalThis as any).Bun.serve(options)
 
-const createPostHog = (options: Record<string, any> = {}): PostHog =>
-  new PostHog('TEST_API_KEY', {
+const createPostHog = (options: Record<string, any> = {}, apiKey = 'TEST_API_KEY'): PostHog =>
+  new PostHog(apiKey, {
     host: 'http://example.com',
     fetchRetryCount: 0,
     disableCompression: true,
@@ -36,12 +36,22 @@ const createPostHog = (options: Record<string, any> = {}): PostHog =>
     ...options,
   })
 
-const sentEvents = async (posthog: PostHog): Promise<any[]> => {
-  await posthog.shutdown()
-  return sentEventsFrom(mockedFetch as any)
+const sentEvents = async (...clients: PostHog[]): Promise<any[]> => {
+  await Promise.all(clients.map((client) => client.shutdown()))
+  return sentEventsFrom(mockedFetch as any).filter((event) => event.event === '$exception')
 }
 
-let posthog: PostHog
+// Calls a wrapped handler as Bun does, and returns what it threw.
+const call = (server: FakeServer, handler: (...args: any[]) => unknown, request: Request): unknown => {
+  try {
+    handler.call(server, request, server)
+  } catch (thrown) {
+    return thrown
+  }
+  throw new Error('The handler did not throw')
+}
+
+let clients: PostHog[] = []
 
 beforeEach(() => {
   mockedFetch.mockClear()
@@ -49,10 +59,17 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
-  await posthog?.shutdown()
+  await Promise.all(clients.map((client) => client.shutdown()))
+  clients = []
   resetExceptionAutocapture()
   delete (globalThis as any).Bun
+  delete (globalThis as any)[Symbol.for('posthog-node.bun-serve.v1')]
 })
+
+const track = (client: PostHog): PostHog => {
+  clients.push(client)
+  return client
+}
 
 describe('Bun.serve', () => {
   const throwing = (error: Error) => () => {
@@ -86,7 +103,7 @@ describe('Bun.serve', () => {
     ],
   ])('captures what a %s handler throws, with its request, and throws it on to Bun', async (_case, start, handler) => {
     installBun()
-    posthog = createPostHog()
+    const posthog = track(createPostHog())
     const error = new Error('Quantity must be a whole number')
     const server = start(error)
     const request = new Request('https://shop.example/orders?token=secret', { method: 'POST' })
@@ -94,7 +111,6 @@ describe('Bun.serve', () => {
     await expect(async () => handler(server).call(server, request, server)).rejects.toBe(error)
     const [event] = await sentEvents(posthog)
 
-    expect(event.event).toBe('$exception')
     expect(event.properties).toMatchObject({
       $request_method: 'POST',
       $request_path: '/orders',
@@ -103,31 +119,130 @@ describe('Bun.serve', () => {
     expect(event.properties.$exception_list[0].mechanism).toMatchObject({ type: 'middleware', handled: false })
   })
 
-  it("skips the app's own captureException of the error in its error handler", async () => {
+  it("lets the app's own captureException in its error handler win, with the identity and properties it passes", async () => {
     installBun()
-    posthog = createPostHog()
-    const error = new Error('Stock ledger out of balance')
+    const posthog = track(createPostHog())
     const server = serve({
-      fetch: throwing(error),
+      fetch: throwing(new Error('Stock ledger out of balance')),
       error: (thrown: unknown) => {
-        posthog.captureException(thrown)
+        posthog.captureException(thrown, { distinctId: 'user-42', properties: { checkout_step: 'payment' } })
         return new Response('failed', { status: 500 })
       },
     })
 
-    try {
-      server.options.fetch.call(server, new Request('https://shop.example/orders'), server)
-    } catch (thrown) {
-      server.options.error(thrown)
+    server.options.error(call(server, server.options.fetch, new Request('https://shop.example/orders')))
+    const events = await sentEvents(posthog)
+
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ distinct_id: 'user-42', properties: { checkout_step: 'payment' } })
+    expect(events[0].properties.$exception_source).toBeUndefined()
+  })
+
+  it('captures each request that throws the same error object', async () => {
+    installBun()
+    const posthog = track(createPostHog())
+    const server = serve({ fetch: throwing(new Error('Session expired')) })
+
+    for (const path of ['/orders/1', '/orders/2']) {
+      call(server, server.options.fetch, new Request(`https://shop.example${path}`))
     }
 
-    expect(await sentEvents(posthog)).toHaveLength(1)
+    expect((await sentEvents(posthog)).map((event) => event.properties.$request_path)).toEqual([
+      '/orders/1',
+      '/orders/2',
+    ])
+  })
+
+  it('captures through the client whose request context is active, among the clients of one project', async () => {
+    installBun()
+    const first = track(createPostHog())
+    const contextual = track(createPostHog())
+    const server = serve({ fetch: throwing(new Error('Card declined')) })
+
+    contextual.withContext({ distinctId: 'shopper-7' }, () =>
+      call(server, server.options.fetch, new Request('https://shop.example/checkout'))
+    )
+    await vi.runOnlyPendingTimersAsync()
+
+    expect(await sentEvents(first, contextual)).toMatchObject([{ distinct_id: 'shopper-7' }])
+  })
+
+  it('captures nothing, and warns once, while clients of two projects capture exceptions', async () => {
+    installBun()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const shop = track(createPostHog())
+    const billing = track(createPostHog({}, 'OTHER_API_KEY'))
+    const server = serve({ fetch: throwing(new Error('Order 7412 belongs to another customer')) })
+
+    for (const path of ['/orders/7412', '/orders/7413']) {
+      call(server, server.options.fetch, new Request(`https://shop.example${path}`))
+    }
+
+    try {
+      expect(await sentEvents(shop, billing)).toEqual([])
+      expect(warn.mock.calls.filter(([message]) => String(message).includes('more than one project'))).toHaveLength(1)
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('applies the exception rate limiter, as process exception autocapture does', async () => {
+    installBun()
+    const posthog = track(createPostHog({ exceptionRateLimiterBucketSize: 3 }))
+    const server = serve({ fetch: () => Promise.reject(new SyntaxError('Unexpected end of JSON input')) })
+
+    for (let request = 0; request < 6; request++) {
+      await server.options.fetch.call(server, new Request('https://shop.example/orders'), server).catch(() => undefined)
+    }
+
+    // A bucket of 3 lets 2 through before the limiter drops the rest, as for process exception autocapture.
+    expect(await sentEvents(posthog)).toHaveLength(2)
+  })
+
+  class LoopbackOptions {
+    fetch(): Response {
+      return new Response('ok')
+    }
+    get hostname(): string {
+      return '127.0.0.1'
+    }
+  }
+
+  it.each([
+    [
+      'a non-enumerable option',
+      () => Object.defineProperty({ fetch: () => new Response('ok') }, 'hostname', { value: '127.0.0.1' }),
+    ],
+    ['a getter on a class', () => new LoopbackOptions()],
+  ])('keeps %s that a copy of the options would drop', (_case, options) => {
+    installBun()
+    track(createPostHog())
+
+    expect(serve(options()).options.hostname).toBe('127.0.0.1')
+  })
+
+  it('captures for the clients of a second copy of the SDK, through the wrapper the first copy installed', async () => {
+    installBun()
+    vi.resetModules()
+    const firstCopy = await import('@/extensions/bun-serve')
+    vi.resetModules()
+    const secondCopy = await import('@/extensions/bun-serve')
+    const first = track(createPostHog({ enableExceptionAutocapture: false }))
+    const second = track(createPostHog({ enableExceptionAutocapture: false }))
+    firstCopy.instrumentBunServe(first).stop()
+    secondCopy.instrumentBunServe(second)
+    const server = serve({ fetch: throwing(new Error('Inventory sync failed')) })
+
+    call(server, server.options.fetch, new Request('https://shop.example/inventory'))
+    await vi.runOnlyPendingTimersAsync()
+
+    expect(await sentEvents(second)).toHaveLength(1)
   })
 
   it('leaves Bun.serve alone when exception autocapture is off', () => {
     const bun = installBun()
     const original = bun.serve
-    posthog = createPostHog({ enableExceptionAutocapture: false })
+    track(createPostHog({ enableExceptionAutocapture: false }))
 
     expect(bun.serve).toBe(original)
   })

@@ -419,6 +419,16 @@ function buildFlagEventProperties(flagValues: Record<string, FeatureFlagValue> |
   return additionalProperties
 }
 
+/**
+ * @internal The exception capture that only one runtime can do, such as for the errors of `Bun.serve` handlers. It starts
+ * with exception autocapture.
+ */
+export type RuntimeExceptionCapture = {
+  stop: () => void
+  /** Captures the errors waiting for the end of the turn, and returns the flushes of the other clients that got one. */
+  capturePending: () => Array<() => Promise<void>>
+}
+
 // The actual exported Nodejs API.
 export abstract class PostHogBackendClient extends PostHogCoreStateless implements IPostHog {
   private _memoryStorage = new PostHogMemoryStorage()
@@ -1763,16 +1773,17 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
 
   /**
    * @internal Starts the exception capture that only this runtime can do, such as the errors of `Bun.serve` handlers,
-   * when exception autocapture starts. Returns a function that stops it.
+   * when exception autocapture starts.
    */
-  _startRuntimeExceptionCapture(): () => void {
-    return () => undefined
+  _startRuntimeExceptionCapture(): RuntimeExceptionCapture {
+    return { stop: () => undefined, capturePending: () => [] }
   }
 
   /**
    * Queues an exception event a framework integration built. It skips an error that exception autocapture already sent
    * to this project in this turn, and logs a failure instead of rejecting, so `shutdown()` still flushes the queue.
-   * No context or registered property fills a key in `callOnlyProperties`. Resolves once the event is queued.
+   * No context or registered property fills a key in `callOnlyProperties`. An `automatic` capture also goes through the
+   * exception rate limiter, as process exception autocapture does. Resolves once the event is queued.
    * @internal
    */
   _captureIntegrationException(
@@ -1789,7 +1800,12 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     }
     return this.addPendingPromise(
       buildEvent()
-        .then((msg) => this._sendPreparedEvent('capture', msg, false, { callOnlyProperties }))
+        .then((msg) => {
+          if (automatic && this.errorTracking.isRateLimited(msg)) {
+            return
+          }
+          return this._sendPreparedEvent('capture', msg, false, { callOnlyProperties })
+        })
         .catch((captureError) => {
           this._logger.error('Failed to capture an exception:', captureError)
         })

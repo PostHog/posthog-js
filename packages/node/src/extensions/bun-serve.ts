@@ -1,25 +1,93 @@
-import type { PostHogBackendClient } from '@/client'
+import type { PostHogBackendClient, RuntimeExceptionCapture } from '@/client'
+import { nextTurn, snapshotAsyncContext, type ContextRunner } from './error-tracking/autocapture'
 import { captureRequestException } from './request-exception'
 
 type Handler = (this: unknown, request: Request, ...rest: unknown[]) => unknown
-type ServeOptions = Record<string, unknown>
-type Server = { reload?: (options: ServeOptions) => unknown }
-type Serve = ((this: unknown, options: ServeOptions) => Server) & { [PATCHED]?: true }
+type ServeOptions = Record<PropertyKey, unknown>
+type Server = { reload?: (options: unknown) => unknown }
+type Serve = ((this: unknown, options: unknown) => Server) & { [PATCHED]?: true }
+
+type ServeCapture = {
+  // Clients with the same project token and host send to the same project.
+  key: string
+  getContext: () => unknown
+  capture: (error: unknown, request: Request) => void
+  flush: () => Promise<void>
+}
+
+type PendingCapture = {
+  error: unknown
+  request: Request
+  runInContext: ContextRunner
+}
+
+type Registry = {
+  captures: Set<ServeCapture>
+  pending: Set<PendingCapture>
+  warnedAboutProjects: boolean
+}
 
 const SOURCE = 'bun.serve'
-const PATCHED = Symbol.for('posthog.bun_serve')
-const clients = new Set<PostHogBackendClient>()
+const PATCHED = Symbol.for('posthog-node.bun-serve.patched')
+// Shared through globalThis, like exception autocapture's state: a bundler can load posthog-node more than once, and
+// the copy that patched Bun.serve must capture for the clients of every copy. Bump the version in this key whenever the
+// shape of what it holds changes.
+const REGISTRY_KEY = Symbol.for('posthog-node.bun-serve.v1')
+const NO_CAPTURE: RuntimeExceptionCapture = { stop: () => undefined, capturePending: () => [] }
 
-function capture(error: unknown, request: unknown): void {
+function getRegistry(): Registry {
+  const global = globalThis as typeof globalThis & { [REGISTRY_KEY]?: Registry }
+  global[REGISTRY_KEY] ??= { captures: new Set(), pending: new Set(), warnedAboutProjects: false }
+  return global[REGISTRY_KEY]
+}
+
+// No request names its project, so when clients of more than one project capture exceptions, none of them captures a
+// request's error: it could reach a project that doesn't own the server. Among the clients of one project, the one whose
+// request context is active wins, as in process exception autocapture.
+function captureTarget(registry: Registry): ServeCapture | undefined {
+  let target: ServeCapture | undefined
+  for (const capture of registry.captures) {
+    if (target && capture.key !== target.key) {
+      if (!registry.warnedAboutProjects) {
+        registry.warnedAboutProjects = true
+        // console.warn, not the client's logger: the logger only prints in debug mode, and errors go uncaptured.
+        console.warn(
+          '[PostHog] Errors in Bun.serve handlers are not captured automatically, because clients for more than one project have exception autocapture on. Capture them with captureException in the error handler of each server.'
+        )
+      }
+      return undefined
+    }
+    if (!target || (target.getContext() === undefined && capture.getContext() !== undefined)) {
+      target = capture
+    }
+  }
+  return target
+}
+
+// Returns the client that captured it.
+function capturePendingError(registry: Registry, pending: PendingCapture): ServeCapture | undefined {
+  if (!registry.pending.delete(pending)) {
+    return undefined
+  }
+  return pending.runInContext(() => {
+    const target = captureTarget(registry)
+    target?.capture(pending.error, pending.request)
+    return target
+  })
+}
+
+// Bun calls the app's error handler before the next turn, so a captureException call there wins, with the identity,
+// properties and redaction the app gives it, and this capture is skipped.
+function report(registry: Registry, error: unknown, request: unknown): void {
   if (!(request instanceof Request)) {
     return
   }
-  for (const client of clients) {
-    void captureRequestException(client, error, request, { source: SOURCE, autocapture: true })
-  }
+  const pending: PendingCapture = { error, request, runInContext: snapshotAsyncContext() }
+  registry.pending.add(pending)
+  nextTurn(() => capturePendingError(registry, pending))
 }
 
-function wrapHandler(handler: unknown): unknown {
+function wrapHandler(registry: Registry, handler: unknown): unknown {
   if (typeof handler !== 'function') {
     return handler
   }
@@ -28,12 +96,12 @@ function wrapHandler(handler: unknown): unknown {
     try {
       result = (handler as Handler).call(this, request, ...rest)
     } catch (error) {
-      capture(error, request)
+      report(registry, error, request)
       throw error
     }
     if (result instanceof Promise) {
       return result.catch((error: unknown) => {
-        capture(error, request)
+        report(registry, error, request)
         throw error
       })
     }
@@ -46,60 +114,99 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 // A route is a handler, an object of handlers by HTTP method, or a static value such as a Response or an HTML import.
-function wrapRoute(route: unknown): unknown {
+function wrapRoute(registry: Registry, route: unknown): unknown {
   if (typeof route === 'function') {
-    return wrapHandler(route)
+    return wrapHandler(registry, route)
   }
   if (isPlainObject(route)) {
-    return Object.fromEntries(Object.entries(route).map(([method, handler]) => [method, wrapHandler(handler)]))
+    return Object.fromEntries(
+      Object.entries(route).map(([method, handler]) => [method, wrapHandler(registry, handler)])
+    )
   }
   return route
 }
 
-function wrapOptions(options: ServeOptions): ServeOptions {
-  if (!isPlainObject(options)) {
+function wrapOptions(registry: Registry, options: unknown): unknown {
+  if (typeof options !== 'object' || options === null) {
     return options
   }
-  const wrapped = { ...options }
-  if (typeof options.fetch === 'function') {
-    wrapped.fetch = wrapHandler(options.fetch)
+  const source = options as ServeOptions
+  const fetch = typeof source.fetch === 'function' ? wrapHandler(registry, source.fetch) : undefined
+  const routes = isPlainObject(source.routes)
+    ? Object.fromEntries(Object.entries(source.routes).map(([path, route]) => [path, wrapRoute(registry, route)]))
+    : undefined
+  if (fetch === undefined && routes === undefined) {
+    return options
   }
-  if (isPlainObject(options.routes)) {
-    wrapped.routes = Object.fromEntries(Object.entries(options.routes).map(([path, route]) => [path, wrapRoute(route)]))
+  // A proxy instead of a copy: a spread would drop the options Bun reads that are not own enumerable properties, such
+  // as a non-enumerable `hostname` or a getter on a class.
+  return new Proxy(source, {
+    get(target, key, receiver) {
+      if (key === 'fetch' && fetch !== undefined) {
+        return fetch
+      }
+      if (key === 'routes' && routes !== undefined) {
+        return routes
+      }
+      return Reflect.get(target, key, receiver)
+    },
+  })
+}
+
+function patchServe(bun: { serve: Serve }, registry: Registry): void {
+  const original = bun.serve
+  const serve: Serve = function (this: unknown, options: unknown): Server {
+    const server = original.call(this, wrapOptions(registry, options))
+    const reload = server?.reload
+    if (typeof reload === 'function') {
+      try {
+        server.reload = (next: unknown) => reload.call(server, wrapOptions(registry, next))
+      } catch {
+        // A server whose reload can't be replaced keeps capturing with the handlers it started with.
+      }
+    }
+    return server
   }
-  return wrapped
+  serve[PATCHED] = true
+  bun.serve = serve
 }
 
 /**
- * Captures the errors that `Bun.serve` handlers throw. Bun answers them with the app's `error` handler or a 500, so
- * they never reach the process listeners that exception autocapture adds. Each error is thrown on, so Bun answers as
- * it did before, and a `captureException` call for it in the same turn, from the app's `error` handler, is skipped.
- * Returns a function that stops capturing for this client.
+ * Captures the errors that `Bun.serve` handlers throw. Bun answers them with the app's `error` handler or a 500, so they
+ * never reach the process listeners that exception autocapture adds. Each error is thrown on, so Bun answers as it did
+ * before, and it is captured at the end of the turn, unless the app captured it itself by then.
  */
-export function instrumentBunServe(client: PostHogBackendClient): () => void {
+export function instrumentBunServe(client: PostHogBackendClient): RuntimeExceptionCapture {
   const bun = (globalThis as { Bun?: { serve?: Serve } }).Bun
   if (typeof bun?.serve !== 'function') {
-    return () => undefined
+    return NO_CAPTURE
   }
-  clients.add(client)
+  const registry = getRegistry()
+  const own: ServeCapture = {
+    key: `${client.apiKey}@${client.host}`,
+    getContext: () => client.getContext(),
+    capture: (error, request) => {
+      void captureRequestException(client, error, request, { source: SOURCE, autocapture: true })
+    },
+    flush: () => client.flush(),
+  }
+  registry.captures.add(own)
   if (!bun.serve[PATCHED]) {
-    const original = bun.serve
-    const serve: Serve = function (this: unknown, options: ServeOptions): Server {
-      const server = original.call(this, wrapOptions(options))
-      const reload = server?.reload
-      if (typeof reload === 'function') {
-        try {
-          server.reload = (next: ServeOptions) => reload.call(server, wrapOptions(next))
-        } catch {
-          // A server whose reload can't be replaced keeps capturing with the handlers it started with.
+    patchServe(bun as { serve: Serve }, registry)
+  }
+  return {
+    stop: () => {
+      registry.captures.delete(own)
+    },
+    capturePending: () => {
+      const owners = new Set<ServeCapture>()
+      for (const pending of [...registry.pending]) {
+        const owner = capturePendingError(registry, pending)
+        if (owner && owner !== own) {
+          owners.add(owner)
         }
       }
-      return server
-    }
-    serve[PATCHED] = true
-    bun.serve = serve
-  }
-  return () => {
-    clients.delete(client)
+      return [...owners].map((owner) => owner.flush)
+    },
   }
 }

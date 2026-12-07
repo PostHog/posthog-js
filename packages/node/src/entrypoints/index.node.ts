@@ -7,7 +7,7 @@ import { createRelativePathModifier } from '../extensions/error-tracking/modifie
 import { instrumentBunServe } from '../extensions/bun-serve'
 
 import type { PostHogFetchBodyBytes } from '@posthog/core'
-import { PostHogBackendClient } from '../client'
+import { PostHogBackendClient, type RuntimeExceptionCapture } from '../client'
 import { ErrorTracking as CoreErrorTracking } from '@posthog/core'
 import type { SpanContextManager } from '@posthog/core'
 import { PostHogContext } from '../extensions/context/context'
@@ -42,7 +42,7 @@ export class PostHog extends PostHogBackendClient {
     return hostOsResourceAttributes()
   }
 
-  override _startRuntimeExceptionCapture(): () => void {
+  override _startRuntimeExceptionCapture(): RuntimeExceptionCapture {
     return instrumentBunServe(this)
   }
 
