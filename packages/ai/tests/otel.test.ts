@@ -318,3 +318,65 @@ describe('PostHogTraceExporter AI span filtering', () => {
     )
   })
 })
+
+describe('PostHogTraceExporter request size limit', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  function makeSpans(count: number): ReadableSpan[] {
+    return Array.from({ length: count }, (_, i) => makeSpan(`gen_ai.chat.${i}`))
+  }
+
+  function chunkSizes(): number[] {
+    return getSuperExport().mock.calls.map((call) => call[0].length)
+  }
+
+  it('sends at most 100 spans per request, in order, and reports success once', () => {
+    getSuperExport().mockImplementation((_spans, callback) => callback({ code: 0 }))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    const callback = vi.fn()
+
+    exporter.export(makeSpans(250), callback)
+
+    expect(chunkSizes()).toEqual([100, 100, 50])
+    const sentNames = getSuperExport()
+      .mock.calls.flatMap((call) => call[0])
+      .map((span: ReadableSpan) => span.name)
+    expect(sentNames).toEqual(makeSpans(250).map((span) => span.name))
+    expect(callback).toHaveBeenCalledTimes(1)
+    expect(callback).toHaveBeenCalledWith({ code: 0 })
+  })
+
+  it('stops at the first failed chunk and reports that failure once', () => {
+    const failure = { code: 1, error: new Error('rejected') }
+    getSuperExport()
+      .mockImplementationOnce((_spans, callback) => callback({ code: 0 }))
+      .mockImplementationOnce((_spans, callback) => callback(failure))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    const callback = vi.fn()
+
+    exporter.export(makeSpans(250), callback)
+
+    expect(chunkSizes()).toEqual([100, 100])
+    expect(callback).toHaveBeenCalledTimes(1)
+    expect(callback).toHaveBeenCalledWith(failure)
+  })
+
+  it('waits for each chunk to finish before sending the next', () => {
+    const pending: Array<(result: { code: number }) => void> = []
+    getSuperExport().mockImplementation((_spans, callback) => pending.push(callback))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    const callback = vi.fn()
+
+    exporter.export(makeSpans(150), callback)
+    expect(chunkSizes()).toEqual([100])
+
+    pending[0]({ code: 0 })
+    expect(chunkSizes()).toEqual([100, 50])
+    expect(callback).not.toHaveBeenCalled()
+
+    pending[1]({ code: 0 })
+    expect(callback).toHaveBeenCalledWith({ code: 0 })
+  })
+})

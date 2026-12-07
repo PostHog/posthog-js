@@ -5,6 +5,7 @@ import { redactSpan } from './redact'
 import { stripContent } from './privacy'
 import { isAISpan } from './spans'
 import { warnIfPostHogAiGatewayOtelAttributes } from '../gatewayWarning'
+import { MAX_SPANS_PER_REQUEST } from './constants'
 
 const DEFAULT_OTEL_HOST = 'https://us.i.posthog.com'
 // OpenTelemetry's ExportResultCode.SUCCESS is 0. Keep this local so loading the
@@ -117,6 +118,23 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
       warnIfPostHogAiGatewayOtelAttributes(span.attributes)
     }
     const shareable = this.privacyMode ? aiSpans.map(stripContent) : aiSpans
-    super.export(shareable.map(redactSpan), resultCallback)
+    this.exportInChunks(shareable.map(redactSpan), resultCallback)
+  }
+
+  // Sends chunks one after another and stops at the first failure, so the callback runs once.
+  private exportInChunks(
+    spans: ReadableSpan[],
+    resultCallback: (result: { code: number; error?: Error }) => void
+  ): void {
+    const sendChunk = (start: number): void => {
+      const end = start + MAX_SPANS_PER_REQUEST
+      const chunk = spans.slice(start, end)
+      if (end >= spans.length) {
+        super.export(chunk, resultCallback)
+        return
+      }
+      super.export(chunk, (result) => (result.code === EXPORT_SUCCESS ? sendChunk(end) : resultCallback(result)))
+    }
+    sendChunk(0)
   }
 }

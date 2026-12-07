@@ -9,6 +9,7 @@ import { isPrivacyModeEnabled, type PrivacyModeGate } from '../privacyMode'
 import { captureContext, withRequestContext, type CapturedContext, type PostHogContextSource } from './requestContext'
 import { isAISpan } from './spans'
 import { warnIfPostHogAiGatewayOtelAttributes } from '../gatewayWarning'
+import { MAX_SPANS_PER_REQUEST } from './constants'
 
 const DEFAULT_OTEL_HOST = 'https://us.i.posthog.com'
 
@@ -135,7 +136,7 @@ export class PostHogSpanProcessor implements SpanProcessor {
           Authorization: `Bearer ${token}`,
         },
       })
-      this.inner = new BatchSpanProcessor(exporter)
+      this.inner = new BatchSpanProcessor(exporter, { maxExportBatchSize: MAX_SPANS_PER_REQUEST })
     }
   }
 

@@ -172,12 +172,26 @@ describe('PostHogSpanProcessor batching', () => {
     const exporter = mockExporter()
     const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
 
-    for (let i = 0; i < 512; i++) {
+    for (let i = 0; i < 100; i++) {
       processor.onEnd(makeSpan('gen_ai.chat'))
     }
 
     expect(exporter.export).toHaveBeenCalledTimes(1)
-    expect(exporter.export.mock.calls[0][0]).toHaveLength(512)
+    expect(exporter.export.mock.calls[0][0]).toHaveLength(100)
+  })
+
+  it('keeps each export within the 100-span endpoint limit', async () => {
+    const exporter = mockExporter()
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 150; i++) {
+      processor.onEnd(makeSpan(`gen_ai.chat.${i}`))
+    }
+    await processor.forceFlush()
+
+    const batches: ReadableSpan[][] = exporter.export.mock.calls.map((call) => call[0])
+    expect(batches.map((batch) => batch.length)).toEqual([100, 50])
+    expect(batches.flat().map((span) => span.name)).toEqual(Array.from({ length: 150 }, (_, i) => `gen_ai.chat.${i}`))
   })
 
   it('rejects forceFlush when the export fails', async () => {
