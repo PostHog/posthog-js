@@ -67,15 +67,12 @@ describe('preloadAllImages', () => {
   it('should preload nested image', async () => {
     replayer.service.state.context.events = [
       canvasMutationEventWithArgs([
-        {
-          rr_type: 'Array',
-          args: [
-            {
-              rr_type: 'HTMLImageElement',
-              src: 'http://example.com',
-            },
-          ],
-        },
+        [
+          {
+            rr_type: 'HTMLImageElement',
+            src: 'http://example.com',
+          },
+        ],
       ]),
     ];
 

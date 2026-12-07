@@ -1,6 +1,6 @@
 import type { Replayer } from '../';
 import type { canvasMutationCommand } from '@posthog/rrweb-types';
-import { deserializeArg } from './deserialize-args';
+import { deserializeArg, isCanvasContextMember } from './deserialize-args';
 
 export default async function canvasMutation({
   event,
@@ -34,10 +34,14 @@ export default async function canvasMutation({
     const mutation = mutations[index];
     try {
       if (mutation.setter) {
+        if (!isCanvasContextMember(ctx, mutation.property, 'setter')) return;
         // skip some read-only type checks
         (ctx as unknown as Record<string, unknown>)[mutation.property] =
           mutation.args[0];
         return;
+      }
+      if (!isCanvasContextMember(ctx, mutation.property, 'method')) {
+        throw new Error(`Unknown canvas method: ${String(mutation.property)}`);
       }
       const original = ctx[
         mutation.property as Exclude<keyof typeof ctx, 'canvas'>

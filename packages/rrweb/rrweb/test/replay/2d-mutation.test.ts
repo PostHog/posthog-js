@@ -6,7 +6,9 @@ import { polyfillWebGLGlobals } from '../utils';
 polyfillWebGLGlobals();
 
 import canvas2DMutation from '../../src/replay/canvas/2d';
+import canvasMutation from '../../src/replay/canvas';
 import type { Replayer } from '../../src/replay';
+import { CanvasContext, type eventWithTime } from '@posthog/rrweb-types';
 
 let canvas: HTMLCanvasElement;
 describe('canvas2DMutation', () => {
@@ -77,6 +79,47 @@ describe('canvas2DMutation', () => {
 
     expect(context.clearRect).toHaveBeenCalledWith(0, 0, 1000, 1000);
     expect(context.drawImage).toHaveBeenCalled();
+  });
+
+  // PostHog's canvas plugin preloads events itself and passes the result to
+  // the exported dispatcher in canvasEventMap.
+  it('decodes a precomputed event from canvasEventMap with the same closed decoder', async () => {
+    const unexpectedGlobal = vi.fn();
+    (window as unknown as Record<string, unknown>).UnexpectedGlobal =
+      unexpectedGlobal;
+    const context = {
+      putImageData: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    vi.spyOn(canvas, 'getContext').mockImplementation(() => context);
+    const event = {} as eventWithTime;
+    const command = {
+      property: 'putImageData',
+      args: [{ rr_type: 'UnexpectedGlobal', args: ['value'] }, 0, 0],
+    };
+    try {
+      await canvasMutation({
+        event,
+        mutation: { source: 9, id: 1, type: CanvasContext['2D'], ...command },
+        target: canvas,
+        imageMap: new Map(),
+        canvasEventMap: new Map([
+          [
+            event,
+            {
+              source: 9,
+              id: 1,
+              type: CanvasContext['2D'],
+              commands: [command],
+            },
+          ],
+        ]) as unknown as Replayer['canvasEventMap'],
+        errorHandler: () => {},
+      });
+      expect(unexpectedGlobal).not.toHaveBeenCalled();
+      expect(context.putImageData).toHaveBeenCalledWith(null, 0, 0);
+    } finally {
+      delete (window as unknown as Record<string, unknown>).UnexpectedGlobal;
+    }
   });
 
   // A downscaled capture records a small source frame but the canvas's true display

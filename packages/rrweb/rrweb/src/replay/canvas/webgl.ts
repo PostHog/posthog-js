@@ -3,7 +3,11 @@ import {
   CanvasContext,
   type canvasMutationCommand,
 } from '@posthog/rrweb-types';
-import { deserializeArg, variableListFor } from './deserialize-args';
+import {
+  deserializeArg,
+  isCanvasContextMember,
+  variableListFor,
+} from './deserialize-args';
 
 function getContext(
   target: HTMLCanvasElement,
@@ -72,9 +76,13 @@ export default async function webglMutation({
     // if (mutation.newFrame) ctx.flush();
 
     if (mutation.setter) {
+      if (!isCanvasContextMember(ctx, mutation.property, 'setter')) return;
       // skip some read-only type checks
       (ctx as any)[mutation.property] = mutation.args[0];
       return;
+    }
+    if (!isCanvasContextMember(ctx, mutation.property, 'method')) {
+      throw new Error(`Unknown WebGL method: ${String(mutation.property)}`);
     }
     const original = ctx[
       mutation.property as Exclude<keyof typeof ctx, 'canvas'>
