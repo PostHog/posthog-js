@@ -667,6 +667,48 @@ describe('real-core reset rotation', () => {
                 expect(shippedEvents().filter((e: any) => e.data?.source === IncrementalSource.MouseMove)).toEqual([])
             })
 
+            it('drops a pointer batch flushed after the resume that holds samples from before it', async () => {
+                const posthog = await setup()
+                _emit(mouse())
+
+                posthog.consent.optInOut(false)
+                _emit(marker('while-opted-out-elsewhere'))
+                posthog.consent.optInOut(true)
+                _emit(mouse())
+                _emit({
+                    type: EventType.IncrementalSnapshot,
+                    data: {
+                        source: IncrementalSource.MouseMove,
+                        positions: [
+                            { x: 1, y: 1, id: 1, timeOffset: -400 },
+                            { x: 2, y: 2, id: 1, timeOffset: 0 },
+                        ],
+                    },
+                    timestamp: Date.now(),
+                })
+                await interactAndFlush(posthog)
+
+                expect(shippedEvents().filter((e: any) => e.data?.source === IncrementalSource.MouseMove)).toEqual([])
+            })
+
+            it('keeps dropping events when the resume snapshot returns without a full snapshot', async () => {
+                const posthog = await setup()
+                _emit(mouse())
+
+                posthog.consent.optInOut(false)
+                _emit(marker('while-opted-out-elsewhere'))
+                posthog.consent.optInOut(true)
+                const record = assignableWindow.__PosthogExtensions__!.rrweb!.record as any
+                record.takeFullSnapshot.mockImplementationOnce(() => {
+                    _emit({ type: EventType.Meta, data: { href: 'https://x.com/resume' }, timestamp: Date.now() })
+                })
+                _emit(marker('before-the-resume-snapshot'))
+                _emit(marker('still-before-the-resume-snapshot'))
+                await interactAndFlush(posthog)
+
+                expect(JSON.stringify(shippedEvents())).not.toContain('before-the-resume-snapshot')
+            })
+
             it('keeps dropping events when the resume snapshot fails after its Meta event', async () => {
                 const posthog = await setup()
                 _emit(mouse())

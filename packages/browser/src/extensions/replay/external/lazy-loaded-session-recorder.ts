@@ -468,6 +468,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _rrwebRecordingAtLastFailure: boolean | undefined = undefined
     private _rrwebLiveRecorders = 0
     private _optedOutWhileRecording = false
+    private _resumedAfterOptOutAt: number | undefined = undefined
     // set while rrweb's record() runs, because it emits Meta and FullSnapshot before it returns its stop handle
     private _rrwebStartInProgress: { stopRequested: boolean; startRequested: boolean } | undefined = undefined
     private _lastRrwebRestartAt: number | undefined = undefined
@@ -2147,6 +2148,18 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             : processEvent()
     }
 
+    // whether a batched pointer event carries a sample taken before the given time
+    private _hasPositionsFrom(rawEvent: eventWithTime, before: number): boolean {
+        if (
+            rawEvent?.type !== EventType.IncrementalSnapshot ||
+            BATCHED_POSITION_SOURCES.indexOf((rawEvent.data as any)?.source) === -1
+        ) {
+            return false
+        }
+        const positions: { timeOffset?: number }[] = (rawEvent.data as any)?.positions ?? []
+        return positions.some((position) => rawEvent.timestamp + (position?.timeOffset ?? 0) < before)
+    }
+
     // drops what the recorder holds when it sees an opt-out, including events still compressing
     private _dropForOptOut(): void {
         this._optedOutWhileRecording = true
@@ -2175,10 +2188,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 // events stay dropped until one is taken. Earlier failed attempts are queued for retry,
                 // and once this one succeeds they would only take more snapshots
                 this._queuedRRWebEvents = []
-                if (!this._tryTakeFullSnapshot()) {
+                this._tryTakeFullSnapshot()
+                // the snapshot's own FullSnapshot event clears the flag; rrweb can return without one
+                if (this._optedOutWhileRecording) {
                     return
                 }
-                this._optedOutWhileRecording = false
+                this._resumedAfterOptOutAt = rawEvent.timestamp
                 // an interaction still counts as one, so a recording held for it is released. Pointer
                 // and touch moves are batched and can hold positions from while opted out, so they don't
                 if (
@@ -2188,6 +2203,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                     return
                 }
             }
+        } else if (
+            !isUndefined(this._resumedAfterOptOutAt) &&
+            this._hasPositionsFrom(rawEvent, this._resumedAfterOptOutAt)
+        ) {
+            // a pointer batch flushed after the resume can still hold samples from while opted out
+            return
         }
 
         this._processQueuedEvents()
