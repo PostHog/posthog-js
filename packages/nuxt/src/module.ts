@@ -101,13 +101,28 @@ export default defineNuxtModule<ModuleOptions>({
     const normalizedPublicKey = normalizeApiKey(options.publicKey)
     const normalizedHost = normalizeHost(options.host)
     // `nuxt prepare` runs on install, where a config error must not fail the install.
-    const functionOptions = nuxt.options._prepare
+    const unsupported = nuxt.options._prepare
       ? []
-      : findFunctionPaths({ clientConfig: options.clientConfig, serverConfig: options.serverConfig }, 'posthogConfig')
-    if (functionOptions.length > 0) {
-      throw new Error(
-        `[PostHog] ${functionOptions.join(', ')} cannot be a function. Nuxt serializes module options to JSON, so a function set in nuxt.config is dropped and never runs. Remove it from posthogConfig.`
-      )
+      : findUnsupportedOptions(
+          { clientConfig: options.clientConfig, serverConfig: options.serverConfig },
+          'posthogConfig'
+        )
+    const functionOptions = unsupported.filter((option) => option.kind === 'function').map((option) => option.path)
+    const nonPlainOptions = unsupported.filter((option) => option.kind !== 'function')
+    if (functionOptions.length > 0 || nonPlainOptions.length > 0) {
+      const problems: string[] = []
+      if (functionOptions.length > 0) {
+        problems.push(
+          `[PostHog] ${functionOptions.join(', ')} cannot be a function. Nuxt serializes module options to JSON, so a function set in nuxt.config is dropped and never runs. Remove it from posthogConfig.`
+        )
+      }
+      if (nonPlainOptions.length > 0) {
+        const paths = nonPlainOptions.map((option) => `${option.path} (${option.kind})`).join(', ')
+        problems.push(
+          `[PostHog] ${paths} cannot be a class instance or other non-plain object. Nuxt serializes module options to JSON, which keeps only plain data, so a class instance loses its methods and a RegExp becomes an empty object. Pass plain objects. In autocapture.url_allowlist and autocapture.url_ignorelist, write the pattern as a string. For other options a string is an exact value, so a RegExp cannot be set in posthogConfig.`
+        )
+      }
+      throw new Error(problems.join(' '))
     }
     addPlugin({ src: resolver.resolve('./runtime/vue-plugin'), mode: 'client' })
     const nitroPlugin = Number.parseInt(getNuxtVersion(nuxt), 10) >= 5 ? 'nitro-plugin-v3' : 'nitro-plugin-v2'
@@ -260,10 +275,18 @@ export default defineNuxtModule<ModuleOptions>({
   },
 })
 
-function findFunctionPaths(value: unknown, path: string): string[] {
-  if (typeof value === 'function') return [path]
+type UnsupportedOption = { path: string; kind: string }
+
+function findUnsupportedOptions(value: unknown, path: string): UnsupportedOption[] {
+  if (typeof value === 'function') return [{ path, kind: 'function' }]
   if (value === null || typeof value !== 'object') return []
-  return Object.entries(value).flatMap(([key, child]) => findFunctionPaths(child, `${path}.${key}`))
+  if (!Array.isArray(value)) {
+    const prototype = Object.getPrototypeOf(value)
+    if (prototype !== null && Object.getPrototypeOf(prototype) !== null) {
+      return [{ path, kind: value.constructor?.name || 'object' }]
+    }
+  }
+  return Object.entries(value).flatMap(([key, child]) => findUnsupportedOptions(child, `${path}.${key}`))
 }
 
 // Maps named after a sibling file, outside node_modules, as hog's `--delete-after` finds them.

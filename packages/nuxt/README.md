@@ -8,12 +8,16 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 - [Nuxt library docs](https://posthog.com/docs/libraries/nuxt-js)
 
-## Function options
+## Unsupported option values
 
-`posthogConfig.clientConfig` and `posthogConfig.serverConfig` do not support
-functions such as `before_send`. Nuxt serializes module options into its
-runtime config as JSON, which drops them. `nuxt dev` and `nuxt build` fail
-when one of these options contains a function.
+`posthogConfig.clientConfig` and `posthogConfig.serverConfig` accept plain
+data only. Nuxt serializes module options into its runtime config as JSON, which
+drops functions such as `before_send`, strips the methods from class instances,
+and turns a `RegExp` into an empty object. `nuxt dev` and `nuxt build` fail
+when one of these options contains such a value. In `autocapture.url_allowlist`
+and `autocapture.url_ignorelist`, write the pattern as a string. For other
+options a string is an exact value, so a `RegExp` cannot be set in
+`posthogConfig`.
 
 ## Server request context
 

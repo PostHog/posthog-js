@@ -14,6 +14,7 @@
 // same approach used by vue-plugin.test.mjs.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
 import { buildHogEnv } from '@posthog/plugin-utils'
 
 // Normalize CRLF → LF so the single-line and end-of-line regexes below work
@@ -39,7 +40,8 @@ const executableSource = source
   .replace(/\(sourcemapsConfig: SourcemapsConfig\)/g, '(sourcemapsConfig)')
   .replace(/\(args: string\[\]\)/g, '(args)')
   .replace(/\(directory: string\)/g, '(directory)')
-  .replace('(value: unknown, path: string): string[]', '(value, path)')
+  .replace('(value: unknown, path: string): UnsupportedOption[]', '(value, path)')
+  .replace('const problems: string[] = []', 'const problems = []')
   .replace(/(let \w*[sS]ourcemapsError): unknown/g, '$1')
   .replace('(event: { name: string })', '(event)')
   .replace(/\): string \{/g, ') {')
@@ -182,6 +184,82 @@ assert.throws(
 )
 // `nuxt prepare` runs on install, where a config error must not fail the install.
 assert.doesNotThrow(() => setupWithConfig({ serverConfig: { before_send: () => null }, prepare: true }))
+
+class ServerPolicy {
+  flushAt = 1
+  before_send() {
+    return null
+  }
+}
+assert.throws(
+  () => setupWithConfig({ serverConfig: new ServerPolicy() }),
+  (error) => error.message.includes('posthogConfig.serverConfig') && error.message.includes('ServerPolicy'),
+  'a class instance in serverConfig fails the module setup'
+)
+assert.throws(
+  () => setupWithConfig({ clientConfig: { autocapture: { url_allowlist: [/x/] } } }),
+  (error) =>
+    error.message.includes('posthogConfig.clientConfig.autocapture.url_allowlist.0') &&
+    error.message.includes('RegExp'),
+  'a RegExp in clientConfig fails the module setup'
+)
+assert.throws(
+  () => setupWithConfig({ clientConfig: { session_recording: { nested: { seen: new Map() } } } }),
+  (error) => error.message.includes('posthogConfig.clientConfig.session_recording.nested.seen (Map)'),
+  'a nested Map in clientConfig fails the module setup'
+)
+assert.throws(
+  () => setupWithConfig({ serverConfig: { since: new Date(0) } }),
+  (error) => error.message.includes('posthogConfig.serverConfig.since (Date)'),
+  'a Date in serverConfig fails the module setup'
+)
+assert.throws(
+  () =>
+    setupWithConfig({
+      serverConfig: {
+        custom: new (class {
+          x = 1
+        })(),
+      },
+    }),
+  (error) => error.message.includes('posthogConfig.serverConfig.custom (object)') && !error.message.includes('()'),
+  'an anonymous class instance is labelled object'
+)
+assert.doesNotThrow(
+  () => setupWithConfig({ clientConfig: vm.runInNewContext('({ capture_pageview: false })') }),
+  'a plain object from another realm is accepted'
+)
+assert.throws(
+  () => setupWithConfig({ clientConfig: { session_recording: { blockClass: /x/ } } }),
+  (error) =>
+    error.message.includes('posthogConfig.clientConfig.session_recording.blockClass (RegExp)') &&
+    error.message.includes('autocapture.url_allowlist') &&
+    error.message.includes('url_ignorelist'),
+  'the non-plain message names where a string pattern works'
+)
+assert.throws(
+  () => setupWithConfig({ clientConfig: { nested: { child: Object.create({ x: 1 }) } } }),
+  (error) => error.message.includes('posthogConfig.clientConfig.nested.child (Object)'),
+  'an object inheriting from a plain object is rejected'
+)
+assert.throws(
+  () =>
+    setupWithConfig({
+      clientConfig: { autocapture: { url_allowlist: [/x/] } },
+      serverConfig: { before_send: () => null },
+    }),
+  (error) =>
+    error.message.includes('posthogConfig.serverConfig.before_send cannot be a function') &&
+    error.message.includes('posthogConfig.clientConfig.autocapture.url_allowlist.0 (RegExp)'),
+  'a function and a RegExp are both reported'
+)
+assert.doesNotThrow(() => setupWithConfig({ clientConfig: { url_allowlist: [/x/] }, prepare: true }))
+assert.doesNotThrow(() =>
+  setupWithConfig({
+    clientConfig: { a: { b: [1, 'two', null, { c: true }] }, bare: Object.assign(Object.create(null), { d: 1 }) },
+    serverConfig: { list: [[1], []], empty: {} },
+  })
+)
 assert.deepEqual(
   setupWithConfig({
     clientConfig: { capture_pageview: false, ui_host: null },
