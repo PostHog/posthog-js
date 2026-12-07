@@ -3710,8 +3710,9 @@ export class PostHog extends PostHogCoreBase {
     }
   }
 
+  // Opted out, nothing is reported or queued: the replay evaluation that optIn() runs reports what still applies.
   private _reportReplayFlagsCalled(keys: Iterable<string>): void {
-    if (this._isReplayExplicitlyStopped()) {
+    if (this._isReplayExplicitlyStopped() || this.optedOut) {
       return
     }
     for (const key of keys) {
@@ -3723,7 +3724,7 @@ export class PostHog extends PostHogCoreBase {
     }
   }
 
-  // A key with no value is not reported. getFeatureFlag applies the switch, dedupe and opt-out queue.
+  // A key with no value is not reported. getFeatureFlag applies the switch and the dedupe.
   private _reportFlagCalled(key: string): void {
     const value = this.getFeatureFlagValues()?.[key]
     if (typeof value !== 'boolean' && typeof value !== 'string') {

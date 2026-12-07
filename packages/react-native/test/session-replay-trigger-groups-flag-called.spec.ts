@@ -313,6 +313,37 @@ describe('PostHog RN session replay trigger group flags as called', () => {
     expect(callsFor('replay-flag')).toHaveLength(1)
   })
 
+  it('resolves optIn() and evaluates replay again with a group flag named like an object property', async () => {
+    currentSessionRecording = v2Config([flagGroup('g1', { flag: 'constructor', variant: null })])
+    currentFlags = { constructor: true }
+    await start()
+    await posthog.optOut()
+    await posthog.reloadFeatureFlagsAsync()
+    await waitForGroupsEvaluated()
+    const evaluate = vi.spyOn(posthog as any, '_evaluateAndStartSessionReplay')
+
+    await expect(posthog.optIn()).resolves.toBeUndefined()
+
+    await waitForExpect(2000, () => expect(evaluate).toHaveBeenCalled())
+  })
+
+  it('does not send at opt-in a group flag that the config dropped while opted out', async () => {
+    currentSessionRecording = v2Config([flagGroup('g1', { flag: 'replay-flag', variant: null })])
+    currentFlags = { 'replay-flag': true }
+    await start({ defaultOptIn: false })
+    await waitForGroupsEvaluated()
+    currentSessionRecording = v2Config([flagGroup('g2', { flag: 'other-flag', variant: null })])
+    currentFlags = { 'replay-flag': true, 'other-flag': true }
+    await posthog.reloadFeatureFlagsAsync()
+    await wait(100)
+
+    await posthog.optIn()
+
+    await waitForExpect(2000, () => expect(callsFor('other-flag')).toHaveLength(1))
+    await wait(200)
+    expect(callsFor('replay-flag')).toHaveLength(0)
+  })
+
   it('reports a changed group flag on a flags load while the app records with replay off', async () => {
     currentSessionRecording = v2Config([flagGroup('g1', { flag: 'replay-flag', variant: null })])
     currentFlags = { 'replay-flag': 'control' }
