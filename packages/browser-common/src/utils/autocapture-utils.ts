@@ -85,8 +85,7 @@ export function getSafeText(el: Element): string {
         })
     }
 
-    // a card number can be split across text nodes
-    return trim(removeCreditCardNumbers(elText).replace(/[ ]+/g, ' '))
+    return trim(removeSplitCreditCardNumbers(el, elText))
 }
 
 export function getEventTarget(e: Event): Element | null {
@@ -630,7 +629,11 @@ const anchoredCCRegex = new RegExp(`^(?:${coreCCPattern})$`)
 const networkCCCandidateRegex = /(^|[^0-9A-Za-z_])([0-9][0-9 -]*[0-9])(?=$|[^0-9A-Za-z_])/g
 const networkCCLengths = [16, 15, 14, 13]
 // Visible text can group a card number with any whitespace, such as a non-breaking space.
-const textCCCandidateRegex = /(^|[^0-9A-Za-z_])([0-9][0-9\s-]*[0-9])(?=$|[^0-9A-Za-z_])/g
+const groupedDigitsRegex = /[0-9][0-9\s-]*[0-9]/g
+const digitGroupSeparatorRegex = /([\s-]+)/
+const maxCCLength = 16
+// 4-4-4-4, 4-6-5 and 4-4-4-4-3 are the longest layouts; more groups means a list of numbers
+const maxCCGroups = 5
 
 // Define the core pattern for matching SSNs with optional dashes
 const coreSSNPattern = `\\d{3}-?\\d{2}-?\\d{4}`
@@ -670,22 +673,16 @@ function containsCreditCardNumber(value: string): boolean {
             continue
         }
 
-        if (digitsContainCreditCardNumber(matchedCandidate.replace(/[- ]/g, ''))) {
-            return true
-        }
-    }
+        const candidate = matchedCandidate.replace(/[- ]/g, '')
 
-    return false
-}
-
-function digitsContainCreditCardNumber(digits: string): boolean {
-    for (let start = 0; start < digits.length; start++) {
-        for (const length of networkCCLengths) {
-            const end = start + length
-            if (end <= digits.length) {
-                const possibleCardNumber = digits.slice(start, end)
-                if (anchoredCCRegex.test(possibleCardNumber) && passesLuhnCheck(possibleCardNumber)) {
-                    return true
+        for (let start = 0; start < candidate.length; start++) {
+            for (const length of networkCCLengths) {
+                const end = start + length
+                if (end <= candidate.length) {
+                    const possibleCardNumber = candidate.slice(start, end)
+                    if (anchoredCCRegex.test(possibleCardNumber) && passesLuhnCheck(possibleCardNumber)) {
+                        return true
+                    }
                 }
             }
         }
@@ -694,10 +691,40 @@ function digitsContainCreditCardNumber(digits: string): boolean {
     return false
 }
 
+// Only whole digit groups can form a card number, so a list of unrelated numbers is kept.
 function removeCreditCardNumbers(text: string): string {
-    return text.replace(textCCCandidateRegex, (match: string, before: string, candidate: string) =>
-        digitsContainCreditCardNumber(candidate.replace(/[\s-]/g, '')) ? before : match
-    )
+    return text.replace(groupedDigitsRegex, (run) => {
+        // digit groups are at the even indexes, their separators at the odd ones
+        const parts = run.split(digitGroupSeparatorRegex)
+        let kept = ''
+        for (let i = 0; i < parts.length; i++) {
+            if (i % 2 === 0) {
+                let digits = ''
+                let cardEnd = -1
+                const lastGroup = Math.min(parts.length, i + 2 * maxCCGroups)
+                for (let j = i; j < lastGroup && digits.length < maxCCLength; j += 2) {
+                    digits += parts[j]
+                    if (anchoredCCRegex.test(digits) && passesLuhnCheck(digits)) {
+                        cardEnd = j
+                    }
+                }
+                if (cardEnd >= 0) {
+                    i = cardEnd
+                    continue
+                }
+            }
+            kept += parts[i]
+        }
+        return kept
+    })
+}
+
+// A card number can be split across text nodes or child elements, so the element text in
+// document order is checked when the text to capture still holds digits.
+function removeSplitCreditCardNumbers(el: Element, text: string): string {
+    const safeText = removeCreditCardNumbers(text).replace(/[ ]+/g, ' ')
+    const fullText = el.textContent || ''
+    return /[0-9]/.test(safeText) && removeCreditCardNumbers(fullText) !== fullText ? '' : safeText
 }
 
 function containsSSN(value: string): boolean {
@@ -742,7 +769,7 @@ export function shouldCaptureValue(value: string, anchorRegexes = true): boolean
         // check to see if input value looks like a credit card number
         // see: https://www.safaribooksonline.com/library/view/regular-expressions-cookbook/9781449327453/ch04s20.html
         const containsCreditCard = anchorRegexes
-            ? anchoredCCRegex.test((value || '').replace(/[- ]/g, ''))
+            ? anchoredCCRegex.test((value || '').replace(/[- ]/g, '')) || removeCreditCardNumbers(value) !== value
             : containsCreditCardNumber(value)
         if (containsCreditCard) {
             return false
@@ -781,9 +808,7 @@ export function isAngularStyleAttr(attributeName: string): boolean {
  */
 export function getDirectAndNestedSpanText(target: Element): string {
     let text = getSafeText(target)
-    text = removeCreditCardNumbers(`${text} ${getNestedSpanText(target)}`)
-        .replace(/[ ]+/g, ' ')
-        .trim()
+    text = removeSplitCreditCardNumbers(target, `${text} ${getNestedSpanText(target)}`).trim()
     return shouldCaptureValue(text) ? text : ''
 }
 

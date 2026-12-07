@@ -80,6 +80,16 @@ describe(`Autocapture utility functions`, () => {
 
             el.innerHTML = `Card 4111 1111<br>1111 1111 on file`
             expect(getSafeText(el)).toBe(`Card on file`)
+
+            el.innerHTML = `Visa ending<br>4111 1111<br>1111 1111`
+            expect(getSafeText(el)).toBe(`Visa ending`)
+        })
+
+        it(`drops text that holds part of a card number split across child elements`, () => {
+            const el = document!.createElement(`div`)
+
+            el.innerHTML = `<b>4111 1111</b> 1111 1111`
+            expect(getSafeText(el)).toBe(``)
         })
 
         it(`shouldn't collect text from potentially sensitive elements`, () => {
@@ -609,6 +619,12 @@ describe(`Autocapture utility functions`, () => {
             const button = document!.createElement(`button`)
             button.innerHTML = html
             expect(getDirectAndNestedSpanText(button)).toBe(`Pay with`)
+        })
+
+        it(`should drop the text when a card number starts in a child span and ends in the direct text`, () => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = `<span>4111 1111</span> 1111 1111`
+            expect(getDirectAndNestedSpanText(button)).toBe(``)
         })
 
         it(`should properly handle quotation marks in link text`, () => {

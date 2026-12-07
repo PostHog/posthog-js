@@ -4,4 +4,4 @@
 '@posthog/browser': patch
 ---
 
-Remove card numbers grouped by spaces from autocapture element text and copied text
+Stop autocapture from capturing card numbers grouped by spaces in element text, attribute values and copied text

@@ -29,12 +29,25 @@ describe('autocapture utils', () => {
             expect(makeSafeText(text)).toBe('Pay with now')
         })
 
-        it.each(['Order 4242 4242 4242 4241 shipped', 'Call 020 7946 0958 today', 'Seasons 2023 2024 2025 2026'])(
-            'keeps grouped numbers that are not card numbers: %s',
-            (text) => {
-                expect(makeSafeText(text)).toBe(text)
-            }
-        )
+        it.each([
+            ['Card 4111 1111 1111 1111USD', 'Card USD'],
+            ['Visa4111 1111 1111 1111', 'Visa'],
+            ['Card:4111 1111 1111 1111', 'Card:'],
+            ['Qty 2 4111 1111 1111 1111 now', 'Qty 2 now'],
+        ])('removes only the card number from %s', (text, expected) => {
+            expect(makeSafeText(text)).toBe(expected)
+        })
+
+        it.each([
+            'Order 4242 4242 4242 4241 shipped',
+            'Call 020 7946 0958 today',
+            'Seasons 2023 2024 2025 2026',
+            '10 20 30 40 50 60 70 80 90 100',
+            '2024-01-15 - 2024-02-20',
+            '12 45 3 78 41 9 33 100 250 7 18 64 5 2',
+        ])('keeps grouped numbers that are not card numbers: %s', (text) => {
+            expect(makeSafeText(text)).toBe(text)
+        })
 
         it('returns null for nullish input', () => {
             expect(makeSafeText(null)).toBeNull()
@@ -84,6 +97,11 @@ describe('autocapture utils', () => {
             expect(shouldCaptureValue('{"ssn":"666-12-3456"}', false)).toBe(true)
             expect(shouldCaptureValue('{"ssn":"123-00-4567"}', false)).toBe(true)
             expect(shouldCaptureValue('{"ssn":"123-45-0000"}', false)).toBe(true)
+        })
+
+        it('does not capture a value that contains a grouped card number', () => {
+            expect(shouldCaptureValue('Card 4111 1111 1111 1111')).toBe(false)
+            expect(shouldCaptureValue('10 20 30 40 50 60 70 80 90 100')).toBe(true)
         })
 
         it('captures regular text values', () => {

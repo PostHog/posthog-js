@@ -1476,9 +1476,10 @@ describe('Autocapture behavior', () => {
             expect(client.capturedEvents[0].properties['$elements'][0]).not.toHaveProperty('attr__href')
         })
 
-        it.each(['button', 'div'])('does not capture a space-grouped card number in the text of a %s', (tag) => {
+        it.each(['button', 'div'])('does not capture a space-grouped card number from a %s', (tag) => {
             const elTarget = document.createElement(tag)
             elTarget.textContent = 'Pay with 4111 1111 1111 1111'
+            elTarget.setAttribute('title', 'Card 4111 1111 1111 1111')
             elTarget.style.cursor = 'pointer'
             document.body.appendChild(elTarget)
             autocapture['_captureEvent'](makeMouseEvent({ target: elTarget }))
