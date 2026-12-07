@@ -1386,4 +1386,21 @@ describe('exception autocapture', () => {
       await ph.shutdown()
     }
   })
+
+  it('keeps the buckets of process errors apart from those of request errors', async () => {
+    const ph = new PostHog('TEST_API_KEY', { host: 'http://example.com', exceptionRateLimiterBucketSize: 3 })
+    const message = {
+      event: '$exception',
+      distinctId: 'distinct-id',
+      properties: { $exception_list: [{ type: 'SyntaxError' }] },
+    }
+
+    try {
+      // A bucket of 3 lets 2 through, so the request errors use theirs up.
+      expect([1, 2, 3].map(() => ph['errorTracking'].isRateLimited(message, true))).toEqual([false, false, true])
+      expect(ph['errorTracking'].isRateLimited(message)).toBe(false)
+    } finally {
+      await ph.shutdown()
+    }
+  })
 })

@@ -362,6 +362,8 @@ type PrepareEventOptions = {
   contextSession?: boolean
   /** Properties that only the call sets: no layer fills them. */
   callOnlyProperties?: readonly string[]
+  /** No layer fills any property, so the event carries only the properties its caller built. */
+  ownPropertiesOnly?: boolean
   /** Set the `distinct_id` property to the resolved distinct id. */
   distinctIdProperty?: boolean
   /** How a config version 2 flag event fixes its properties; see `flag-events.ts`. */
@@ -1843,15 +1845,14 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   /**
    * Queues an exception event a framework integration built. It skips an error that exception autocapture already sent
    * to this project in this turn, and logs a failure instead of rejecting, so `shutdown()` still flushes the queue.
-   * No context or registered property fills a key in `callOnlyProperties`. An `automatic` capture also goes through the
-   * exception rate limiter, as process exception autocapture does. Resolves once the event is queued.
+   * With `ownPropertiesOnly`, no context or registered property fills the event. An `automatic` capture also goes
+   * through the exception rate limiter for request errors. Resolves once the event is queued.
    * @internal
    */
   _captureIntegrationException(
     error: unknown,
     buildEvent: () => Promise<EventMessage>,
-    callOnlyProperties?: readonly string[],
-    automatic = false
+    { ownPropertiesOnly = false, automatic = false }: { ownPropertiesOnly?: boolean; automatic?: boolean } = {}
   ): Promise<void> {
     const claimed = automatic
       ? this.errorTracking.claimAutocapture(error)
@@ -1862,10 +1863,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     return this.addPendingPromise(
       buildEvent()
         .then((msg) => {
-          if (automatic && this.errorTracking.isRateLimited(msg)) {
+          if (automatic && this.errorTracking.isRateLimited(msg, true)) {
             return
           }
-          return this._sendPreparedEvent('capture', msg, false, { callOnlyProperties })
+          return this._sendPreparedEvent('capture', msg, false, { ownPropertiesOnly })
         })
         .catch((captureError) => {
           this._logger.error('Failed to capture an exception:', captureError)
@@ -4657,6 +4658,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       eventProperties.distinct_id = eventDistinctId
     }
     if (
+      !prepareOptions.ownPropertiesOnly &&
       (prepareOptions.contextSession ?? true) &&
       contextData?.sessionId &&
       isUnsetProperty(eventProperties, '$session_id')
@@ -4671,7 +4673,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       fillProperties(eventProperties, [{ $geoip_disable: disableGeoip }])
     }
 
-    fillProperties(eventProperties, [contextProperties, globalProperties], prepareOptions.callOnlyProperties)
+    if (!prepareOptions.ownPropertiesOnly) {
+      fillProperties(eventProperties, [contextProperties, globalProperties], prepareOptions.callOnlyProperties)
+    }
     fillProperties(eventProperties, [
       await this._sdkEventProperties(event, eventProperties, eventDistinctId, {
         groups,

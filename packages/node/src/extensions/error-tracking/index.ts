@@ -104,6 +104,9 @@ export default class ErrorTracking {
   private client: PostHogBackendClient
   private _exceptionAutocaptureEnabled: boolean
   private _rateLimiter: BucketedRateLimiter<string>
+  // For errors caught while handling a request. Their names can come from the request, so they get buckets of their
+  // own, and request traffic never uses up the buckets that process errors need.
+  private _requestRateLimiter: BucketedRateLimiter<string>
   private _logger: Logger
   private _autocaptureClient?: AutocaptureClient
   private _stopAutocapture?: () => void
@@ -124,13 +127,16 @@ export default class ErrorTracking {
     // refills at a rate of one token / 10 second period (e.g. captures 1 rate-limited exception of
     // that type every 10 seconds until the burst ends). The bucket size and refill rate can be
     // tuned via the `exceptionRateLimiterBucketSize` and `exceptionRateLimiterRefillRate`
-    // options.
-    this._rateLimiter = new BucketedRateLimiter({
-      ...resolveExceptionRateLimiterConfig(options),
-      refillInterval: 10000, // ten seconds in milliseconds
-      maxBuckets: MAX_RATE_LIMITED_TYPES,
-      _logger: this._logger,
-    })
+    // options. Errors caught for a request have the same limits in buckets of their own.
+    const createRateLimiter = (): BucketedRateLimiter<string> =>
+      new BucketedRateLimiter({
+        ...resolveExceptionRateLimiterConfig(options),
+        refillInterval: 10000, // ten seconds in milliseconds
+        maxBuckets: MAX_RATE_LIMITED_TYPES,
+        _logger: this._logger,
+      })
+    this._rateLimiter = createRateLimiter()
+    this._requestRateLimiter = createRateLimiter()
 
     this.startAutocaptureIfEnabled()
   }
@@ -239,11 +245,12 @@ export default class ErrorTracking {
 
   /**
    * Whether the exception rate limiter drops this exception event. It is keyed by exception type, and it counts the
-   * event when it lets it through.
+   * event when it lets it through. An error caught for a request goes through a limiter of its own.
    */
-  isRateLimited(eventMessage: EventMessage): boolean {
+  isRateLimited(eventMessage: EventMessage, forRequest = false): boolean {
     const exceptionType = eventMessage.properties?.$exception_list?.[0]?.type ?? 'Exception'
-    const isRateLimited = this._rateLimiter.consumeRateLimit(
+    const rateLimiter = forRequest ? this._requestRateLimiter : this._rateLimiter
+    const isRateLimited = rateLimiter.consumeRateLimit(
       exceptionType.length > MAX_RATE_LIMITED_TYPE_LENGTH ? LONG_TYPE_KEY : exceptionType
     )
     if (isRateLimited) {
@@ -286,6 +293,7 @@ export default class ErrorTracking {
 
   shutdown(): void {
     this._rateLimiter.stop()
+    this._requestRateLimiter.stop()
     this.capturePendingExceptions()
     this._stopAutocapture?.()
     this._stopAutocapture = undefined

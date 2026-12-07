@@ -1,7 +1,6 @@
 import ErrorTracking from './error-tracking'
 import type { PostHogBackendClient } from '../client'
 import type { ErrorTracking as CoreErrorTracking } from '@posthog/core'
-import type { ContextData } from './context/types'
 import {
   addProperty,
   getPostHogCookieReadOptions,
@@ -48,18 +47,6 @@ function claimRequestCapture(posthog: PostHogBackendClient, error: unknown, requ
   return true
 }
 
-// Properties that describe the visitor. When the visitor opted out, no context or registered value fills them.
-const VISITOR_PROPERTIES = ['$session_id', '$window_id', '$device_id', '$user_agent', '$raw_user_agent', '$ip']
-
-/** The active context without the visitor's distinct ID and session ID. */
-function withoutVisitor(context: ContextData | undefined): ContextData | undefined {
-  if (!context) {
-    return undefined
-  }
-  const { distinctId: _distinctId, sessionId: _sessionId, ...rest } = context
-  return rest
-}
-
 function parseUrl(value: string): URL | undefined {
   try {
     return new URL(value)
@@ -74,8 +61,8 @@ function parseUrl(value: string): URL | undefined {
  *
  * Identity, first match wins per field: the active context, the `x-posthog-*` tracing headers, then the posthog-js
  * cookie (with the client's `readPostHogCookie`), where an anonymous visitor's id keeps the event personless. When the
- * visitor's consent cookie opts out, the event is personless and keeps no session, device, user agent or IP, even from
- * the active context or registered properties.
+ * visitor's consent cookie opts out, the event is personless, and neither the active context nor a registered property
+ * fills it, since any of them can name the visitor.
  *
  * An error object is captured once per request and project, however many hooks pass it here. When the client has a
  * `waitUntil` option, the capture is handed to it, so a serverless runtime stays alive until it is queued and flushed.
@@ -97,7 +84,7 @@ export function captureRequestException(
     const optedOut =
       isOptedOut(request.headers.get('cookie') ?? undefined) ||
       (options.receivedCookie !== undefined && isOptedOut(options.receivedCookie))
-    const context = optedOut ? withoutVisitor(posthog.getContext()) : posthog.getContext()
+    const context = optedOut ? undefined : posthog.getContext()
 
     const properties: Record<string, any> = {}
     let distinctId: string | undefined
@@ -142,8 +129,7 @@ export function captureRequestException(
           // An event option wins over the context's and registered options.
           ...(personless ? { options: { ...msg.options, process_person_profile: false } } : {}),
         })),
-      optedOut ? VISITOR_PROPERTIES : undefined,
-      options.autocapture === true
+      { ownPropertiesOnly: optedOut, automatic: options.autocapture === true }
     )
     const waitUntil = posthog.options.waitUntil
     if (waitUntil) {

@@ -318,9 +318,11 @@ describe('createReactRouterErrorHandler identity', () => {
       { readPostHogCookie: { optOutCapturingByDefault: true } },
       () => undefined,
     ],
-  ])('keeps no person, session, device, user agent or IP when %s', async (_, options, cookie) => {
+  ])('keeps no person, and no context or registered property, when %s', async (_, options, cookie) => {
     posthog = createPostHog(options)
     posthog.register({
+      email: 'registered@example.com',
+      $anon_distinct_id: 'registered-anonymous-id',
       $session_id: 'registered-s',
       $window_id: 'registered-w',
       $device_id: 'registered-device',
@@ -345,6 +347,7 @@ describe('createReactRouterErrorHandler identity', () => {
         distinctId: 'context-user',
         sessionId: 'context-s',
         properties: {
+          email: 'context@example.com',
           $window_id: 'context-w',
           $device_id: 'context-device',
           $user_agent: 'Ctx/1.0',
@@ -358,7 +361,16 @@ describe('createReactRouterErrorHandler identity', () => {
 
     for (const optedOut of [event, inContext]) {
       expect(['header-user', 'user-4', 'context-user']).not.toContain(optedOut.distinct_id)
-      for (const key of ['$session_id', '$window_id', '$device_id', '$user_agent', '$raw_user_agent', '$ip']) {
+      for (const key of [
+        'email',
+        '$anon_distinct_id',
+        '$session_id',
+        '$window_id',
+        '$device_id',
+        '$user_agent',
+        '$raw_user_agent',
+        '$ip',
+      ]) {
         expect(optedOut.properties).not.toHaveProperty(key)
       }
       expect(optedOut.properties.$process_person_profile).toBe(false)
