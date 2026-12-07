@@ -221,6 +221,20 @@ describe('Bun.serve', () => {
     expect(serve(options()).options.hostname).toBe('127.0.0.1')
   })
 
+  it('keeps a method handler that is not enumerable, and captures what it throws', async () => {
+    installBun()
+    const posthog = track(createPostHog())
+    const error = new Error('Admin session missing')
+    const server = serve({
+      routes: { '/admin': Object.defineProperty({}, 'GET', { value: throwing(error), enumerable: false }) },
+    })
+    const methods = server.options.routes['/admin']
+
+    expect(Object.getOwnPropertyDescriptor(methods, 'GET')?.enumerable).toBe(false)
+    expect(call(server, methods.GET, new Request('https://shop.example/admin'))).toBe(error)
+    expect(await sentEvents(posthog)).toHaveLength(1)
+  })
+
   it('captures for the clients of a second copy of the SDK, through the wrapper the first copy installed', async () => {
     installBun()
     vi.resetModules()

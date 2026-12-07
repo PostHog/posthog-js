@@ -113,15 +113,31 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype
 }
 
+// Bun reads a method handler that is not enumerable, and an `Object.entries` copy would drop it, so the copy keeps every
+// own property with its descriptor and wraps only the values. A proxy would not do here: Bun reads a method map behind
+// a proxy without its `get` trap, and so calls the handlers unwrapped.
+function copyWrapping(source: object, wrap: (value: unknown) => unknown): object {
+  const copy = Object.create(Object.getPrototypeOf(source))
+  for (const key of Reflect.ownKeys(source)) {
+    const descriptor = Object.getOwnPropertyDescriptor(source, key)
+    if (descriptor === undefined) {
+      continue
+    }
+    if ('value' in descriptor) {
+      descriptor.value = wrap(descriptor.value)
+    }
+    Object.defineProperty(copy, key, descriptor)
+  }
+  return copy
+}
+
 // A route is a handler, an object of handlers by HTTP method, or a static value such as a Response or an HTML import.
 function wrapRoute(registry: Registry, route: unknown): unknown {
   if (typeof route === 'function') {
     return wrapHandler(registry, route)
   }
   if (isPlainObject(route)) {
-    return Object.fromEntries(
-      Object.entries(route).map(([method, handler]) => [method, wrapHandler(registry, handler)])
-    )
+    return copyWrapping(route, (handler) => wrapHandler(registry, handler))
   }
   return route
 }
@@ -133,7 +149,7 @@ function wrapOptions(registry: Registry, options: unknown): unknown {
   const source = options as ServeOptions
   const fetch = typeof source.fetch === 'function' ? wrapHandler(registry, source.fetch) : undefined
   const routes = isPlainObject(source.routes)
-    ? Object.fromEntries(Object.entries(source.routes).map(([path, route]) => [path, wrapRoute(registry, route)]))
+    ? copyWrapping(source.routes, (route) => wrapRoute(registry, route))
     : undefined
   if (fetch === undefined && routes === undefined) {
     return options
