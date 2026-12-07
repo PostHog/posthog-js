@@ -149,7 +149,9 @@ export class MutationThrottler {
             return
         }
 
-        if (this._byteBudgetDisabled) {
+        // The player rebuilds a cross-origin iframe from its attach event alone, so dropping it
+        // leaves the iframe blank until the next resync.
+        if (this._byteBudgetDisabled || data.isAttachIframe) {
             return event
         }
 
