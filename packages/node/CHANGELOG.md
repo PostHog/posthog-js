@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.8.1
+
+### Patch Changes
+
+- [#6083](https://github.com/PostHog/posthog-js/pull/6083) [`9acf4e3`](https://github.com/PostHog/posthog-js/commit/9acf4e365f27ef0cbf7f36ae53a6fac6fbd916c8) Thanks [@marandaneto](https://github.com/marandaneto)! - Fix minified Bun builds failing to resolve `@react-email/render` when it isn't installed.
+  (2026-12-07)
+
 ## 6.8.0
 
 ### Minor Changes
