@@ -852,6 +852,24 @@ describe('cross origin iframes', function (this: ISuite) {
       );
     });
 
+    it('answers within the floor after the wall clock steps back', async () => {
+      await childRecorded();
+      const marker = 'fresh-clock-back';
+      await appendMarker(childFrame(), marker);
+      await postRequestToChild();
+      await waitForCondition(
+        async () => (await countMarkerAttaches(ctx.page, marker)) > 0,
+      );
+
+      await childFrame().evaluate(() => {
+        const realNow = Date.now.bind(Date);
+        Date.now = () => realNow() - 60 * 60 * 1000;
+      });
+      await postRequestToChild();
+      await ctx.page.waitForTimeout(1300);
+      expect(await countMarkerAttaches(ctx.page, marker)).toBe(2);
+    });
+
     it('ignores a request that does not come from an ancestor frame', async () => {
       await childRecorded();
       const before = await countIframeAttaches(ctx.page);

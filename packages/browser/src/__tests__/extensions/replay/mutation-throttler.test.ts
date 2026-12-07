@@ -224,6 +224,18 @@ describe('MutationThrottler', () => {
             expect(onDroppedOversizedMutation).not.toHaveBeenCalled()
         })
 
+        test('keeps an iframe attach event when the budget is exhausted, without using the budget', () => {
+            expect(throttler.throttleMutations(eventOfRoughSize(300))).toBeDefined()
+            expect(throttler.throttleMutations(eventOfRoughSize(300))).toBeDefined()
+            const tokensBefore = throttler['_byteTokens']
+            const attach = eventOfRoughSize(300)
+            ;(attach.data as Partial<mutationData> & { isAttachIframe?: true }).isAttachIframe = true
+
+            expect(throttler.throttleMutations(attach)).toBe(attach)
+            expect(throttler['_byteTokens']).toBe(tokensBefore)
+            expect(onDroppedOversizedMutation).not.toHaveBeenCalled()
+        })
+
         test('drops once the sustained budget is exhausted and recovers after refill', () => {
             expect(throttler.throttleMutations(eventOfRoughSize(300))).toBeDefined()
             expect(throttler.throttleMutations(eventOfRoughSize(300))).toBeDefined()

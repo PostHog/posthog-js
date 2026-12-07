@@ -1031,6 +1031,7 @@ export interface SessionRecordingOptions {
     /**
      * ADVANCED: the sustained mutation byte budget, in bytes per second.
      * Mutation events beyond the budget are dropped and the recording resyncs with a full snapshot.
+     * Iframe attach events are never dropped and do not use the budget.
      * Only takes effect when `__mutationBytesBucketSize` is set.
      * Normally only altered alongside posthog support guidance.
      *
@@ -1040,7 +1041,7 @@ export interface SessionRecordingOptions {
 
     /**
      * ADVANCED: enables the mutation byte budget by setting its burst allowance, in bytes.
-     * Also the largest single mutation event that will be recorded.
+     * Also the largest single mutation event that will be recorded, except iframe attach events.
      * Unset (the default), the byte budget is off. 1048576 (1MB) is a sensible starting point.
      * Normally only altered alongside posthog support guidance.
      *

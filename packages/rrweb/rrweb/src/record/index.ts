@@ -953,9 +953,13 @@ function record<T = eventWithTime>(
           !isAncestorWindow(event.source)
         )
           return;
-        const delay = Math.max(
-          0,
-          lastAnsweredAt + FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS - Date.now(),
+        // Clamped so a wall clock that steps back cannot postpone the answer past the floor.
+        const delay = Math.min(
+          FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS,
+          Math.max(
+            0,
+            lastAnsweredAt + FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS - Date.now(),
+          ),
         );
         pendingSnapshotRequest = setTimeout(() => {
           pendingSnapshotRequest = undefined;
