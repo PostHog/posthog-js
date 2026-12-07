@@ -50,9 +50,18 @@ describe('autocapture utils', () => {
             '10 20 30 40 50 60 70 80 90 100',
             '2024-01-15 - 2024-02-20',
             '12 45 3 78 41 9 33 100 250 7 18 64 5 2',
-            'order-4111-1111-1111-1111',
         ])('keeps grouped numbers that are not card numbers: %s', (text) => {
             expect(makeSafeText(text)).toBe(text)
+        })
+
+        it.each([
+            'order-4111-1111-1111-1111',
+            'ref-4111-1111-1111-1111',
+            '4111-1111-1111-1111-ref',
+            'a-4111-1111-1111-1111-b',
+        ])('removes a card number joined to a word by a dash: %s', (text) => {
+            expect(makeSafeText(`Paid ${text} today`)).toBe('Paid today')
+            expect(shouldCaptureValue(text)).toBe(false)
         })
 
         it('returns null for nullish input', () => {
@@ -122,6 +131,24 @@ describe('autocapture utils', () => {
             'id_4111-1111-1111-1111_v2',
         ])('does not capture a card number that touches a word: %s', (value) => {
             expect(shouldCaptureValue(value)).toBe(false)
+        })
+
+        it.each([
+            'https://other.example/pay?c=4242%204242%204242%204242',
+            'https://other.example/pay?c=4242%2D4242%2D4242%2D4242',
+            'https://other.example/pay?c=4242+4242+4242+4242',
+        ])('does not capture a URL-encoded grouped card number: %s', (value) => {
+            expect(shouldCaptureValue(value)).toBe(false)
+        })
+
+        it('captures a value with a malformed or harmless URL encoding', () => {
+            expect(shouldCaptureValue('https://other.example/pay?c=%E0%A4%A')).toBe(true)
+            expect(shouldCaptureValue('https://other.example/search?q=red%20shoes%20size%2042')).toBe(true)
+        })
+
+        it('does not capture a URL-encoded grouped card number next to a malformed escape', () => {
+            expect(shouldCaptureValue('/pay?c=4111%201111%201111%201111&d=100%')).toBe(false)
+            expect(shouldCaptureValue('/pay?d=%E0%A4%A&c=4111%201111%201111%201111')).toBe(false)
         })
 
         it('captures regular text values', () => {

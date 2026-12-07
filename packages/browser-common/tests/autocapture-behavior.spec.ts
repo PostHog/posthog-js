@@ -7,7 +7,11 @@ import {
     getPropertiesFromElement,
     previousElementSibling,
 } from '../src/autocapture'
-import { DEFAULT_CONTENT_IGNORELIST_WITH_STEPPERS, shouldCaptureDomEvent } from '../src/utils/autocapture-utils'
+import {
+    DEFAULT_CONTENT_IGNORELIST_WITH_STEPPERS,
+    isAutocapturePrivacyBlocked,
+    shouldCaptureDomEvent,
+} from '../src/utils/autocapture-utils'
 import type { AutocaptureConfig as DomAutocaptureConfig, RageclickConfig } from '@posthog/types'
 import type { AutocaptureConfig, AutocaptureConfigSource } from '../src/autocapture-config'
 import { createTestClient, type TestClient } from './helpers/test-client'
@@ -108,6 +112,33 @@ describe('Autocapture behavior', () => {
             const props = getPropertiesFromElement(div, false, false, undefined)
 
             expect(props['classes']).toEqual(['class1', 'class2', 'class3'])
+        })
+
+        it('omits classes and attr__class together when the class value is not capturable', () => {
+            div.className = 'order 4242 4242 4242 4242'
+            const props = getPropertiesFromElement(div, false, false, undefined)
+
+            expect(props['classes']).toBeUndefined()
+            expect(props['attr__class']).toBeUndefined()
+        })
+
+        it('emits both classes and attr__class for an ordinary class value', () => {
+            const props = getPropertiesFromElement(div, false, false, undefined)
+
+            expect(props['classes']).toEqual(['class1', 'class2', 'class3'])
+            expect(props['attr__class']).toBe('class1 class2 class3')
+        })
+
+        it('still omits classes when class is in the ignorelist or attributes are masked', () => {
+            expect(getPropertiesFromElement(div, false, false, ['class'])['classes']).toBeUndefined()
+            expect(getPropertiesFromElement(div, true, false, undefined)['classes']).toBeUndefined()
+        })
+
+        it('keeps detecting ph-no-capture on an element whose classes are withheld', () => {
+            div.className = 'ph-no-capture 4242 4242 4242 4242'
+
+            expect(isAutocapturePrivacyBlocked(div)).toBe(true)
+            expect(getPropertiesFromElement(div, false, false, undefined)['classes']).toBeUndefined()
         })
 
         it('should not collect input value', () => {
