@@ -918,4 +918,51 @@ describe('JSON-LD replay capture', () => {
         expect(emit).not.toHaveBeenCalled()
         capture.stop()
     })
+
+    it('does not emit an unchanged blocked-page headline after resume and mask removal', async () => {
+        const emit = vi.fn(() => true)
+        let captureState: boolean | null = null
+        const mask = document.createElement('div')
+        mask.className = 'ph-mask'
+        document.body.appendChild(mask)
+        const script = jsonLdScript({
+            '@context': 'https://schema.org',
+            '@type': 'Article',
+            genre: 'Account',
+            headline: 'Private Blocked-Page Headline',
+        })
+        document.head.appendChild(script)
+
+        const capture = startJsonLdCapture(document, MutationObserver, {
+            emit,
+            maskTextClass: 'ph-mask',
+            getCaptureState: () => captureState,
+        })
+        capture.scan()
+        expect(emit).not.toHaveBeenCalled()
+
+        captureState = true
+        mask.remove()
+        capture.scan()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(emit).not.toHaveBeenCalled()
+
+        // Mutating the script to new content on the resumed page still emits normally.
+        script.textContent = JSON.stringify({
+            '@context': 'https://schema.org',
+            '@type': 'Article',
+            genre: 'Public',
+            headline: 'Public Page Headline',
+        })
+        await deliverMutations()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        expect(emit).toHaveBeenCalledTimes(1)
+        expect(emit).toHaveBeenCalledWith({
+            '@context': 'https://schema.org',
+            '@type': 'Article',
+            genre: 'Public',
+            headline: 'Public Page Headline',
+        })
+        capture.stop()
+    })
 })

@@ -676,6 +676,7 @@ export function startJsonLdCapture(
     }
 ): { scan: (force?: boolean) => void; stop: () => void } {
     const lastJsonByScript = new WeakMap<HTMLScriptElement, string>()
+    const suppressedTextByScript = new WeakMap<HTMLScriptElement, string>()
     const getCaptureState = options.getCaptureState || (() => true)
     let remainingLength = MAX_JSON_LD_LENGTH
     const hasCapturedDomId = createCapturedDomIdMatcher(doc, options)
@@ -772,26 +773,34 @@ export function startJsonLdCapture(
                 releasePendingIdle(script)
                 return
             }
-            const isSuppressed = isNull(captureState)
-            const reservedLength = pendingIdleScripts.get(script) ?? 0
-            if (!isSuppressed && idleBudgetExhausted && !pendingIdleScripts.has(script)) {
+            if (isNull(captureState)) {
+                suppressedTextByScript.set(script, script.text)
+                releasePendingIdle(script)
                 return
             }
-            const effectiveRemaining = isSuppressed
-                ? remainingLength
-                : Math.max(0, remainingLength - pendingIdleLength + reservedLength)
+            const reservedLength = pendingIdleScripts.get(script) ?? 0
+            if (idleBudgetExhausted && !pendingIdleScripts.has(script)) {
+                return
+            }
+            const effectiveRemaining = Math.max(0, remainingLength - pendingIdleLength + reservedLength)
             if (!effectiveRemaining) {
                 return
             }
+            const rawText = script.text
+            if (suppressedTextByScript.get(script) === rawText) {
+                releasePendingIdle(script)
+                return
+            }
+            suppressedTextByScript.delete(script)
             const previousJson = lastJsonByScript.get(script)
             const allowFree = allowFreeText()
-            let sanitized = sanitizeJsonLdDetailed(script.text, hasCapturedDomId, options.maskUrl, allowFree)
+            let sanitized = sanitizeJsonLdDetailed(rawText, hasCapturedDomId, options.maskUrl, allowFree)
             if (sanitized && previousJson === sanitized[1]) {
                 releasePendingIdle(script)
                 return
             }
             if (sanitized && sanitized[1].length > effectiveRemaining && allowFree) {
-                sanitized = sanitizeJsonLdDetailed(script.text, hasCapturedDomId, options.maskUrl, false)
+                sanitized = sanitizeJsonLdDetailed(rawText, hasCapturedDomId, options.maskUrl, false)
             }
             if (!sanitized) {
                 lastJsonByScript.delete(script)
@@ -799,11 +808,6 @@ export function startJsonLdCapture(
                 return
             }
             const [jsonLd, json, usedFreeText] = sanitized
-            if (isSuppressed) {
-                lastJsonByScript.set(script, json)
-                releasePendingIdle(script)
-                return
-            }
             if (usedFreeText && hasStringPrivacyClass && verifiedFreeTextHref !== currentHref()) {
                 if (json.length > effectiveRemaining) {
                     releasePendingIdle(script)
