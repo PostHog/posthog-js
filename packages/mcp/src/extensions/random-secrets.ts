@@ -17,10 +17,14 @@ const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[
 /** A key in JSON text, such as `"file":`. */
 const JSON_KEY = /"\s*:/
 const PATH_WORD = /^[a-z][a-z.]*$/
+/** A word such as `Trout` or `p95`, or a number such as `30` or `7d`. */
+const SEGMENT = '(?:(?:[A-Z]?[a-z]+|[A-Z]+)[0-9]*|[0-9]+[a-z]*)'
+/** A name such as `orders_within_30_days`, whose separators are not symbols. A random `k3x9_q7m2` is not one. */
+const NAME = new RegExp(`^[_.-]*${SEGMENT}(?:[_.-]+${SEGMENT})*[_.-]*$`)
 
 /**
  * Replaces words that look like a random key, with posthog-python's thresholds.
- * Only for values: it reads a name such as `Get_Organization_Memberships` as a key.
+ * Only for values: it reads a name such as `Get_Organization_Memberships_2` as a key.
  */
 export function redactRandomSecrets(text: string): string {
   // In JSON text every value is quoted, so a quoted word is judged only in prose.
@@ -60,7 +64,8 @@ function isRandom(word: string): boolean {
   ) {
     return false
   }
-  const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z0-9]/].filter((characters) => characters.test(word)).length
+  const counted = NAME.test(word) ? word.replace(/[_.-]/g, '') : word
+  const classes = [/[a-z]/, /[A-Z]/, /\d/, /[^a-zA-Z0-9]/].filter((characters) => characters.test(counted)).length
   return classes >= MIN_CHARACTER_CLASSES && entropyBits(word) >= MIN_ENTROPY_BITS
 }
 
