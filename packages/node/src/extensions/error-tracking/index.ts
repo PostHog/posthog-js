@@ -1,4 +1,9 @@
-import { capturePendingExceptions, claimExplicitCapture, startExceptionAutocapture } from './autocapture'
+import {
+  capturePendingExceptions,
+  claimExplicitCapture,
+  claimIntegrationAutocapture,
+  startExceptionAutocapture,
+} from './autocapture'
 import type { AutocaptureClient } from './autocapture'
 import { PostHogBackendClient } from '@/client'
 import type { ContextData } from '../context/types'
@@ -97,6 +102,7 @@ export default class ErrorTracking {
   private _logger: Logger
   private _autocaptureClient?: AutocaptureClient
   private _stopAutocapture?: () => void
+  private _stopRuntimeCapture?: () => void
 
   constructor(client: PostHogBackendClient, options: PostHogOptions, _logger: Logger) {
     this.client = client
@@ -186,6 +192,7 @@ export default class ErrorTracking {
         shutdown: () => this.client.shutdown(SHUTDOWN_TIMEOUT),
       }
       this._stopAutocapture = startExceptionAutocapture(this._autocaptureClient)
+      this._stopRuntimeCapture = this.client._startRuntimeExceptionCapture()
     }
   }
 
@@ -196,6 +203,14 @@ export default class ErrorTracking {
    */
   claimExplicitCapture(error: unknown): boolean {
     return claimExplicitCapture(error, this.destinationKey)
+  }
+
+  /**
+   * Whether an integration's automatic capture should send this error: false when this project already captured it in
+   * this turn of the event loop. A later captureException call for it in the same turn is then skipped.
+   */
+  claimAutocapture(error: unknown): boolean {
+    return claimIntegrationAutocapture(error, this.destinationKey)
   }
 
   /**
@@ -253,5 +268,7 @@ export default class ErrorTracking {
     this.capturePendingExceptions()
     this._stopAutocapture?.()
     this._stopAutocapture = undefined
+    this._stopRuntimeCapture?.()
+    this._stopRuntimeCapture = undefined
   }
 }

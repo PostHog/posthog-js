@@ -15,6 +15,8 @@ export interface CaptureRequestExceptionOptions {
   source: string
   /** The page URL to report instead of `request.url`, for an internal request (a data endpoint, for example). */
   url?: string
+  /** The SDK captured the error on its own, so a captureException call for it in the same turn is skipped. */
+  autocapture?: boolean
 }
 
 // The errors captured per request and project. Hooks that see one error for one request capture it once; a later
@@ -135,7 +137,8 @@ export function captureRequestException(
           // An event option wins over the context's and registered options.
           ...(personless ? { options: { ...msg.options, process_person_profile: false } } : {}),
         })),
-      optedOut ? VISITOR_PROPERTIES : undefined
+      optedOut ? VISITOR_PROPERTIES : undefined,
+      options.autocapture === true
     )
     const waitUntil = posthog.options.waitUntil
     if (waitUntil) {

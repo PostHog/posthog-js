@@ -1762,6 +1762,14 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
+   * @internal Starts the exception capture that only this runtime can do, such as the errors of `Bun.serve` handlers,
+   * when exception autocapture starts. Returns a function that stops it.
+   */
+  _startRuntimeExceptionCapture(): () => void {
+    return () => undefined
+  }
+
+  /**
    * Queues an exception event a framework integration built. It skips an error that exception autocapture already sent
    * to this project in this turn, and logs a failure instead of rejecting, so `shutdown()` still flushes the queue.
    * No context or registered property fills a key in `callOnlyProperties`. Resolves once the event is queued.
@@ -1770,9 +1778,13 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   _captureIntegrationException(
     error: unknown,
     buildEvent: () => Promise<EventMessage>,
-    callOnlyProperties?: readonly string[]
+    callOnlyProperties?: readonly string[],
+    automatic = false
   ): Promise<void> {
-    if (!this.errorTracking.claimExplicitCapture(error)) {
+    const claimed = automatic
+      ? this.errorTracking.claimAutocapture(error)
+      : this.errorTracking.claimExplicitCapture(error)
+    if (!claimed) {
       return Promise.resolve()
     }
     return this.addPendingPromise(
