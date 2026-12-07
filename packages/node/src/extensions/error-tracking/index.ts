@@ -165,13 +165,57 @@ export default class ErrorTracking {
     context?: ContextData
   ): Promise<EventMessage> {
     const applyContextSnapshot = snapshotEventContext(context)
+    return ErrorTracking.completeEventMessage(
+      builder,
+      builder.buildFromUnknown(error, hint),
+      applyContextSnapshot,
+      distinctId,
+      additionalProperties,
+      level
+    )
+  }
+
+  /**
+   * Builds the event as `buildEventMessage` does, but once the error is parsed, `admit` decides from the exception
+   * properties whether to build it at all, before the frames are enriched. Resolves to undefined when `admit` says no.
+   */
+  static async buildAdmittedEventMessage(
+    admit: (exception: CoreErrorTracking.ErrorProperties) => boolean,
+    builder: CoreErrorTracking.ErrorPropertiesBuilder,
+    error: unknown,
+    hint: CoreErrorTracking.EventHint,
+    distinctId?: string,
+    additionalProperties?: Record<string | number, any>,
+    context?: ContextData
+  ): Promise<EventMessage | undefined> {
+    const applyContextSnapshot = snapshotEventContext(context)
+    const exceptionProperties = builder.buildFromUnknown(error, hint)
+    if (!admit(exceptionProperties)) {
+      return undefined
+    }
+    return ErrorTracking.completeEventMessage(
+      builder,
+      exceptionProperties,
+      applyContextSnapshot,
+      distinctId,
+      additionalProperties
+    )
+  }
+
+  private static async completeEventMessage(
+    builder: CoreErrorTracking.ErrorPropertiesBuilder,
+    exceptionProperties: CoreErrorTracking.ErrorProperties,
+    applyContextSnapshot: (event: EventMessage) => EventMessage,
+    distinctId?: string,
+    additionalProperties?: Record<string | number, any>,
+    level?: CoreErrorTracking.SeverityLevel
+  ): Promise<EventMessage> {
     const properties: NonNullable<EventMessage['properties']> = Object.fromEntries(
       Object.keys(additionalProperties ?? {})
         .filter((key) => !isReservedExceptionProperty(key))
         .map((key) => [key, additionalProperties![key]])
     )
 
-    const exceptionProperties = builder.buildFromUnknown(error, hint)
     exceptionProperties.$exception_list = await builder.modifyFrames(exceptionProperties.$exception_list)
     const exceptionLevel = typeof level === 'string' ? EXCEPTION_LEVELS.get(level.toLowerCase()) : undefined
     if (exceptionLevel !== undefined) {
@@ -247,7 +291,7 @@ export default class ErrorTracking {
    * Whether the exception rate limiter drops this exception event. It is keyed by exception type, and it counts the
    * event when it lets it through. An error caught for a request goes through a limiter of its own.
    */
-  isRateLimited(eventMessage: EventMessage, forRequest = false): boolean {
+  isRateLimited(eventMessage: Pick<EventMessage, 'properties'>, forRequest = false): boolean {
     const exceptionType = eventMessage.properties?.$exception_list?.[0]?.type ?? 'Exception'
     const rateLimiter = forRequest ? this._requestRateLimiter : this._rateLimiter
     const isRateLimited = rateLimiter.consumeRateLimit(

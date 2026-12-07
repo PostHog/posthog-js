@@ -211,10 +211,11 @@ describe('Bun.serve', () => {
     }
   })
 
-  it('applies the exception rate limiter, as process exception autocapture does', async () => {
+  it('applies the exception rate limiter, and enriches only the exceptions it lets through', async () => {
     installBun()
     const posthog = track(createPostHog({ exceptionRateLimiterBucketSize: 3 }))
     const server = serve({ fetch: () => Promise.reject(new SyntaxError('Unexpected end of JSON input')) })
+    const enrichFrames = vi.spyOn(posthog.getErrorPropertiesBuilder(), 'modifyFrames')
 
     for (let request = 0; request < 6; request++) {
       await server.options.fetch.call(server, new Request('https://shop.example/orders'), server).catch(() => undefined)
@@ -222,6 +223,8 @@ describe('Bun.serve', () => {
 
     // A bucket of 3 lets 2 through before the limiter drops the rest, as for process exception autocapture.
     expect(await sentEvents(posthog)).toHaveLength(2)
+    // The limiter turns the rest down before their frames are enriched, which reads source files.
+    expect(enrichFrames).toHaveBeenCalledTimes(2)
   })
 
   class LoopbackOptions {

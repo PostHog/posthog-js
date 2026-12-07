@@ -113,22 +113,25 @@ export function captureRequestException(
     }
     const queued = posthog._captureIntegrationException(
       error,
-      () =>
-        ErrorTracking.buildEventMessage(
+      (admit) =>
+        ErrorTracking.buildAdmittedEventMessage(
+          admit,
           posthog.getErrorPropertiesBuilder(),
           error,
           hint,
           distinctId,
           properties,
-          undefined,
           context
-        ).then((msg) => ({
-          ...msg,
-          // Added after the build, which drops `$exception_*` properties.
-          properties: { ...msg.properties, $exception_source: options.source },
-          // An event option wins over the context's and registered options.
-          ...(personless ? { options: { ...msg.options, process_person_profile: false } } : {}),
-        })),
+        ).then(
+          (msg) =>
+            msg && {
+              ...msg,
+              // Added after the build, which drops `$exception_*` properties.
+              properties: { ...msg.properties, $exception_source: options.source },
+              // An event option wins over the context's and registered options.
+              ...(personless ? { options: { ...msg.options, process_person_profile: false } } : {}),
+            }
+        ),
       { ownPropertiesOnly: optedOut, automatic: options.autocapture === true }
     )
     const waitUntil = posthog.options.waitUntil

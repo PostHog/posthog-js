@@ -362,7 +362,10 @@ type PrepareEventOptions = {
   contextSession?: boolean
   /** Properties that only the call sets: no layer fills them. */
   callOnlyProperties?: readonly string[]
-  /** No layer fills any property, so the event carries only the properties its caller built. */
+  /**
+   * No layer fills any property, not even the active trace, so the event carries only the properties its caller built
+   * and the SDK's own, such as `$lib`.
+   */
   ownPropertiesOnly?: boolean
   /** Set the `distinct_id` property to the resolved distinct id. */
   distinctIdProperty?: boolean
@@ -1529,7 +1532,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     event: string,
     properties: PostHogEventProperties,
     distinctId: string,
-    flagInputs: Pick<EventMessage, 'groups' | 'flags' | 'sendFeatureFlags' | 'disableGeoip'>
+    flagInputs: Pick<EventMessage, 'groups' | 'flags' | 'sendFeatureFlags' | 'disableGeoip'>,
+    withActiveTrace = true
   ): Promise<PostHogEventProperties> {
     const sdkProperties: PostHogEventProperties = {
       ...this._serviceNameProperties(),
@@ -1544,7 +1548,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if (this._releaseId) {
       sdkProperties.$release_id = this._releaseId
     }
-    if (event === '$exception') {
+    if (event === '$exception' && withActiveTrace) {
       // Both ids or neither, so a trace id is never paired with another trace's span id.
       if (isUnsetProperty(properties, '$trace_id') && isUnsetProperty(properties, '$span_id')) {
         Object.assign(sdkProperties, await getActiveTraceProperties())
@@ -1845,13 +1849,15 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   /**
    * Queues an exception event a framework integration built. It skips an error that exception autocapture already sent
    * to this project in this turn, and logs a failure instead of rejecting, so `shutdown()` still flushes the queue.
-   * With `ownPropertiesOnly`, no context or registered property fills the event. An `automatic` capture also goes
-   * through the exception rate limiter for request errors. Resolves once the event is queued.
+   * With `ownPropertiesOnly`, no context, registered property or active trace fills the event. `buildEvent` asks `admit`
+   * once it has parsed the error and before it enriches the frames: an `automatic` capture goes through the exception
+   * rate limiter for request errors there, so an exception the limiter drops costs no enrichment. Resolves once the
+   * event is queued.
    * @internal
    */
   _captureIntegrationException(
     error: unknown,
-    buildEvent: () => Promise<EventMessage>,
+    buildEvent: (admit: (exception: EventMessage['properties']) => boolean) => Promise<EventMessage | undefined>,
     { ownPropertiesOnly = false, automatic = false }: { ownPropertiesOnly?: boolean; automatic?: boolean } = {}
   ): Promise<void> {
     const claimed = automatic
@@ -1860,14 +1866,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if (!claimed) {
       return Promise.resolve()
     }
+    const admit = (exception: EventMessage['properties']): boolean =>
+      !automatic || !this.errorTracking.isRateLimited({ properties: exception }, true)
     return this.addPendingPromise(
-      buildEvent()
-        .then((msg) => {
-          if (automatic && this.errorTracking.isRateLimited(msg, true)) {
-            return
-          }
-          return this._sendPreparedEvent('capture', msg, false, { ownPropertiesOnly })
-        })
+      buildEvent(admit)
+        .then((msg) => msg && this._sendPreparedEvent('capture', msg, false, { ownPropertiesOnly }))
         .catch((captureError) => {
           this._logger.error('Failed to capture an exception:', captureError)
         })
@@ -4677,12 +4680,13 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       fillProperties(eventProperties, [contextProperties, globalProperties], prepareOptions.callOnlyProperties)
     }
     fillProperties(eventProperties, [
-      await this._sdkEventProperties(event, eventProperties, eventDistinctId, {
-        groups,
-        flags,
-        sendFeatureFlags,
-        disableGeoip,
-      }),
+      await this._sdkEventProperties(
+        event,
+        eventProperties,
+        eventDistinctId,
+        { groups, flags, sendFeatureFlags, disableGeoip },
+        !prepareOptions.ownPropertiesOnly
+      ),
     ])
     fillLibraryProperties(eventProperties, libraryId, libraryVersion)
 
