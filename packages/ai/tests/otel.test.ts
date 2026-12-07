@@ -323,6 +323,10 @@ describe('PostHogTraceExporter AI span filtering', () => {
 })
 
 describe('PostHogTraceExporter request size limit', () => {
+  afterEach(() => {
+    getSuperExport().mockReset()
+  })
+
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -419,5 +423,21 @@ describe('PostHogTraceExporter request size limit', () => {
     expect(callback).toHaveBeenCalledTimes(1)
     expect(callback).toHaveBeenCalledWith({ code: 1, error })
     await exporter.shutdown()
+  })
+
+  it.each([
+    [100, [100]],
+    [101, [100, 1]],
+    [200, [100, 100]],
+  ])('splits %i spans into requests of %j', (count, expected) => {
+    getSuperExport().mockImplementation((_spans, callback) => callback({ code: 0 }))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    const callback = vi.fn()
+
+    exporter.export(makeSpans(count), callback)
+
+    expect(chunkSizes()).toEqual(expected)
+    expect(callback).toHaveBeenCalledTimes(1)
+    expect(callback).toHaveBeenCalledWith({ code: 0 })
   })
 })
