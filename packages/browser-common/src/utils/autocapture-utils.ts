@@ -45,10 +45,11 @@ export function getClassNames(el: Element): string[] {
 }
 
 export function makeSafeText(s: string | null | undefined): string | null {
-    if (isNullish(s)) {
-        return null
-    }
+    return isNullish(s) ? null : makeEdgeSpacedSafeText(s).trim()
+}
 
+// keeps the edge spaces, so text nodes joined without a separator do not merge their words
+function makeEdgeSpacedSafeText(s: string): string {
     return (
         removeCreditCardNumbers(
             trim(s)
@@ -79,12 +80,16 @@ export function getSafeText(el: Element): string {
 }
 
 function getBudgetedSafeText(el: Element, budget: SplitCCCheckBudget): string {
+    return trim(removeSplitCreditCardNumbers(el, getDirectSafeText(el), budget))
+}
+
+function getDirectSafeText(el: Element): string {
     const texts: string[] = []
 
     if (shouldCaptureElement(el) && !isSensitiveElement(el) && el.childNodes && el.childNodes.length) {
         each(el.childNodes, function (child) {
             if (isTextNode(child) && child.textContent) {
-                texts.push(makeSafeText(child.textContent) ?? '')
+                texts.push(makeEdgeSpacedSafeText(child.textContent))
             }
         })
     }
@@ -93,9 +98,7 @@ function getBudgetedSafeText(el: Element, budget: SplitCCCheckBudget): string {
     // with a space between them
     const spacedText = texts.join(' ')
     const spacedSafeText = removeCreditCardNumbers(spacedText)
-    const elText = spacedSafeText === spacedText ? texts.join('') : spacedSafeText
-
-    return trim(removeSplitCreditCardNumbers(el, elText, budget))
+    return spacedSafeText === spacedText ? texts.join('') : spacedSafeText
 }
 
 export function getEventTarget(e: Event): Element | null {
@@ -290,17 +293,20 @@ function clickedControlText(el: Element, targetElementList: Element[]): ElementW
 function controlLabelText(control: Element): ElementWithText {
     let text = ''
     let firstAriaLabel = ''
-    const budget = newSplitCCCheckBudget()
     const collect = (node: Element) => {
         if (isElementNode(node) && shouldCaptureElement(node) && !isSensitiveElement(node)) {
-            text += ` ${getBudgetedSafeText(node, budget)}`
+            text += ` ${getDirectSafeText(node)}`
             firstAriaLabel = firstAriaLabel || node.getAttribute('aria-label') || ''
             each(node.childNodes, collect)
         }
     }
     collect(control)
 
-    text = trim(removeSplitCreditCardNumbers(control, text.replace(/\s+/g, ' '), budget))
+    text = text.replace(/\s+/g, ' ')
+    // when a split card number blanks the label, its words still match the content ignore list, without any digits
+    text =
+        trim(removeSplitCreditCardNumbers(control, text, newSplitCCCheckBudget())) ||
+        trim(text.replace(/[0-9][0-9\s-]*/g, ' ').replace(/\s+/g, ' '))
     const safeText = (shouldCaptureValue(text) ? text : '').toLowerCase()
     const ariaLabel = control.getAttribute('aria-label') || (safeText ? '' : firstAriaLabel)
 
@@ -834,6 +840,14 @@ function removeSplitCreditCardNumbers(el: Element, text: string, budget: SplitCC
         : safeText
 }
 
+function decodeEscapeOrKeep(escape: string): string {
+    try {
+        return decodeURIComponent(escape)
+    } catch {
+        return escape
+    }
+}
+
 function decodeUrlComponent(value: string): string {
     if (!/[%+]/.test(value)) {
         return value
@@ -843,7 +857,7 @@ function decodeUrlComponent(value: string): string {
         try {
             return decodeURIComponent(escapes)
         } catch {
-            return escapes
+            return escapes.replace(/%[0-9a-f]{2}/gi, decodeEscapeOrKeep)
         }
     })
 }

@@ -64,6 +64,13 @@ describe('autocapture utils', () => {
             expect(shouldCaptureValue(text)).toBe(false)
         })
 
+        it.each([
+            ['Tracking 4012 8888 8888 1881', 'Tracking'],
+            ['4012 8888 8888 1881 tracking', 'tracking'],
+        ])('leaves no edge space after removing a card number from %s', (text, expected) => {
+            expect(makeSafeText(text)).toBe(expected)
+        })
+
         it('returns null for nullish input', () => {
             expect(makeSafeText(null)).toBeNull()
             expect(makeSafeText(undefined)).toBeNull()
@@ -71,6 +78,11 @@ describe('autocapture utils', () => {
     })
 
     describe('shouldCaptureValue', () => {
+        it('decodes the valid escapes next to a malformed one', () => {
+            expect(shouldCaptureValue('https://ex.com/?card=%FF%204111%201111%201111%201111')).toBe(false)
+            expect(shouldCaptureValue('https://ex.com/?q=%FF%20hello')).toBe(true)
+        })
+
         it('does not capture likely credit card numbers or SSNs', () => {
             expect(shouldCaptureValue('4111111111111111')).toBe(false)
             expect(shouldCaptureValue('123-45-6789')).toBe(false)

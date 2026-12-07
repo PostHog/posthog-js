@@ -864,6 +864,29 @@ describe(`Autocapture utility functions`, () => {
             expect(getDirectAndNestedSpanText(withoutDigits)).toBe(`Plan A Plan B`)
         })
 
+        it(`should match the content ignore list on the words around a card number`, () => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = `Delete saved card 2: 4111 1111 1111 1111`
+            document!.body.appendChild(button)
+            expect(shouldCaptureRageclick(button, { content_ignorelist: ['delete saved card'] })).toBe(false)
+            expect(shouldCaptureRageclick(button, { content_ignorelist: ['1111'] })).toBe(true)
+            button.remove()
+        })
+
+        it(`should use the icon aria-label when a split card number is the only text`, () => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = `<i aria-label="Remove card"></i><span>4111-1111</span><span>-1111-1111</span>`
+            document!.body.appendChild(button)
+            expect(shouldCaptureRageclick(button, { content_ignorelist: ['remove card'] })).toBe(false)
+            button.remove()
+        })
+
+        it(`should keep the space between words around a removed card number`, () => {
+            const div = document!.createElement(`div`)
+            div.innerHTML = `Pay 4111 1111 1111 1111<b></b>now`
+            expect(getSafeText(div)).toBe(`Pay now`)
+        })
+
         it(`should keep text with digits on an element with thousands of children and no card number`, () => {
             const children = `<i></i>`.repeat(5100)
             const link = document!.createElement(`a`)
