@@ -10,10 +10,10 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 ## Function options
 
-`posthogConfig.clientConfig` and `posthogConfig.serverConfig` accept only
-JSON-serializable values. Nuxt serializes module options into its runtime
-config, which drops functions such as `before_send`. `nuxt dev` and
-`nuxt build` fail when one of these options contains a function.
+`posthogConfig.clientConfig` and `posthogConfig.serverConfig` do not support
+functions such as `before_send`. Nuxt serializes module options into its
+runtime config as JSON, which drops them. `nuxt dev` and `nuxt build` fail
+when one of these options contains a function.
 
 ## Server request context
 
