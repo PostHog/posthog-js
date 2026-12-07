@@ -4,7 +4,10 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-pnpmfileChecksum: sha256-51V53DYAleXHgPrntlBZSmeS8lOCPoT1zhKZkbvcJZs=
+overrides:
+  fastq: 1.20.1
+
+pnpmfileChecksum: sha256-i7EKLp5zj2xJBEChc/HtmdvSVb+slIr41MBR+2aLysA=
 
 importers:
 
@@ -21,8 +24,8 @@ importers:
         version: file:../../target/posthog-node.tgz
     devDependencies:
       '@types/node':
-        specifier: ^20.11.17
-        version: 20.19.20
+        specifier: ^22
+        version: 22.20.7
       tsx:
         specifier: ^4.7.1
         version: 4.20.6
@@ -195,11 +198,15 @@ packages:
       hono: ^4
 
   '@posthog/core@file:../../target/posthog-core.tgz':
-    resolution: {integrity: sha512-YAAtDRGxYpLe/xDjAKzVM7Fq8exrLKBrCZIyhsnoZFbTYhL2BH5lBlgRKDGtqb06DQrHWxJ1EP1JPk/HPRKvOQ==, tarball: file:../../target/posthog-core.tgz}
-    version: 1.2.4
+    resolution: {integrity: sha512-WN2sTe4EN5Vf5Hf3ieEBsxAFZav3cYNVG+EzEIQrI1Uk6UwE2NyZ4g0fGvgmpBHU8oUECGXAKoYsy8KZBhqVVA==, tarball: file:../../target/posthog-core.tgz}
+    version: 1.70.0
 
-  '@types/node@20.19.20':
-    resolution: {integrity: sha512-2Q7WS25j4pS1cS8yw3d6buNCVJukOTeQ39bAnwR6sOJbaxvyCGebzTMypDFN82CxBLnl+lSWVdCCWbRY6y9yZQ==}
+  '@posthog/types@file:../../target/posthog-types.tgz':
+    resolution: {integrity: sha512-FIVo7EWyz9Jd/k7XszUnOr2gTWY7pu3DNldvHiBv88KcTs3sSMWIALyI8ufYZozjqDnm6CJmD3KokPN0LYvqcQ==, tarball: file:../../target/posthog-types.tgz}
+    version: 1.428.1
+
+  '@types/node@22.20.7':
+    resolution: {integrity: sha512-F/Mcc4pD3YwXQCG50hb8BjB5RmrOere6hge7n2XHf0V8tpkZOVEjwYv9Ql7n0MpMn8Bv7+q12P9w6UHsBm0Sfw==}
 
   esbuild@0.25.10:
     resolution: {integrity: sha512-9RiGKvCwaqxO2owP61uQ4BgNborAQskMR6QusfWzQqv7AZOg5oGehdY2pRJMTKuwxd1IDBP4rSbI5lHzU7SMsQ==}
@@ -219,9 +226,20 @@ packages:
     engines: {node: '>=16.9.0'}
 
   posthog-node@file:../../target/posthog-node.tgz:
-    resolution: {integrity: sha512-cyl0/imH49aHWmVF5hYhP0TFOp73Oi2KWRa0IglxTLUxAOFmsw/6gvkrE/mEOIa1LiR2fX6uB+ZwQ8XfnW3jzA==, tarball: file:../../target/posthog-node.tgz}
-    version: 5.9.2
-    engines: {node: '>=20'}
+    resolution: {integrity: sha512-L0OnM/qz5v9QRuJY5Az9Ew7v3Zc/8B3nn2hOlXb6qEl12bSc4FOLEiNQ8YlaA9364knhHbGdaYJdVeYC2TDCkQ==, tarball: file:../../target/posthog-node.tgz}
+    version: 6.4.0
+    engines: {node: '>=22.22.0'}
+    peerDependencies:
+      '@opentelemetry/api': ^1.2.0
+      '@react-email/render': ^2.1.0
+      rxjs: ^7.0.0
+    peerDependenciesMeta:
+      '@opentelemetry/api':
+        optional: true
+      '@react-email/render':
+        optional: true
+      rxjs:
+        optional: true
 
   resolve-pkg-maps@1.0.0:
     resolution: {integrity: sha512-seS2Tj26TBVOC2NIc2rOe2y2ZO7efxITtLZcGSOnHHNOQ7CkiUBfw0Iw2ck6xkIhPwLhKNLS8BO+hEpngQlqzw==}
@@ -323,9 +341,13 @@ snapshots:
     dependencies:
       hono: 4.9.10
 
-  '@posthog/core@file:../../target/posthog-core.tgz': {}
+  '@posthog/core@file:../../target/posthog-core.tgz':
+    dependencies:
+      '@posthog/types': file:../../target/posthog-types.tgz
 
-  '@types/node@20.19.20':
+  '@posthog/types@file:../../target/posthog-types.tgz': {}
+
+  '@types/node@22.20.7':
     dependencies:
       undici-types: 6.21.0
 

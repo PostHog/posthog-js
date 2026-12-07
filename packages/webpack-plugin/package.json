@@ -1,11 +1,14 @@
 {
     "name": "@posthog/webpack-plugin",
-    "version": "1.8.1",
+    "version": "1.10.0",
     "bugs": {
         "url": "https://github.com/PostHog/posthog-js/issues"
     },
     "description": "Webpack plugin for Posthog 🦔",
     "license": "MIT",
+    "engines": {
+        "node": ">=22.22.0"
+    },
     "repository": {
         "type": "git",
         "url": "https://github.com/PostHog/posthog-js.git",
@@ -20,7 +23,7 @@
     "module": "./dist/index.mjs",
     "types": "./dist/index.d.ts",
     "dependencies": {
-        "@posthog/cli": "catalog:",
+        "hog": "catalog:",
         "@posthog/core": "workspace:^",
         "@posthog/plugin-utils": "workspace:^"
     },

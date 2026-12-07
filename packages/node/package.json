@@ -1,6 +1,6 @@
 {
   "name": "posthog-node",
-  "version": "6.2.1",
+  "version": "6.8.0",
   "bugs": {
     "url": "https://github.com/PostHog/posthog-js/issues"
   },
@@ -18,14 +18,15 @@
     "test:unit": "vitest run",
     "test:benchmarks": "node --expose-gc --test --test-isolation=none benchmarks/controls.mjs",
     "test:edge-compat": "vitest run --config vitest.edge.config.ts",
+    "test:bundlers": "vitest run --config vitest.bundlers.config.ts",
     "prebuild": "node ../../tooling/write-version.mjs",
     "build": "rslib build",
     "dev": "rslib build -w",
-    "prepublishOnly": "pnpm lint && pnpm build && pnpm test:unit",
+    "prepublishOnly": "pnpm lint && pnpm build && pnpm test:unit && pnpm test:bundlers",
     "package": "pnpm pack --out $PACKAGE_DEST/%s.tgz"
   },
   "engines": {
-    "node": "^20.20.0 || >=22.22.0"
+    "node": ">=22.22.0"
   },
   "files": [
     "MIGRATION.md",
@@ -56,7 +57,7 @@
     "@react-email/render": "^2.1.1",
     "@rslib/core": "catalog:",
     "@types/express": "^5.0.6",
-    "@types/node": "^20.0.0",
+    "@types/node": "^22.19.1",
     "@types/react": "catalog:",
     "esbuild": "^0.25.0",
     "@vitest/coverage-v8": "catalog:",

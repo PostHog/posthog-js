@@ -90,12 +90,15 @@ function makeClient(
   flags = { eligible: true },
   cachedSurveys: Survey[] | null = surveys
 ) {
-  const storage = createEventsStorage({
-    getItem: async (key) => disk.get(key) ?? null,
-    setItem: async (key, value) => {
-      disk.set(key, value)
+  const storage = createEventsStorage(
+    {
+      getItem: async (key) => disk.get(key) ?? null,
+      setItem: async (key, value) => {
+        disk.set(key, value)
+      },
     },
-  })
+    'project'
+  )
   const listeners = new Map<string, Set<(value: any) => void>>()
   const emit = (event: string, payload?: unknown) => listeners.get(event)?.forEach((listener) => listener(payload))
   const sdk = {
@@ -109,7 +112,7 @@ function makeClient(
     },
     _onSurveysReady: async () => {},
     getSurveys: async () => surveys,
-    getFeatureFlags: () => flags,
+    getFeatureFlagDetails: () => ({ featureFlags: flags }),
     onFeatureFlags: () => () => {},
     getPersistedProperty: (key: PostHogPersistedProperty) => storage.getItem(key),
     setPersistedProperty: (key: PostHogPersistedProperty, value: unknown) => storage.setItem(key, value),

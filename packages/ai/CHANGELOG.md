@@ -1,5 +1,24 @@
 # posthog-ai
 
+## 8.24.1
+
+### Patch Changes
+
+- [#5954](https://github.com/PostHog/posthog-js/pull/5954) [`2c9b118`](https://github.com/PostHog/posthog-js/commit/2c9b1186e804160fa24f49de1d10cca4b5245392) Thanks [@dependabot](https://github.com/apps/dependabot)! - Support @google/genai 2.32 Gemini Interactions: close the HTTP connection when a stream is cancelled and sum token usage across automatic continuation hops. On 2.32+, retries of one continuation hop share that hop's `httpOptions.timeout`.
+  (2026-12-04)
+
+## 8.24.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e)]:
+  - posthog-node@6.5.0
+
 ## 8.23.2
 
 ### Patch Changes

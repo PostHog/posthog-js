@@ -11,9 +11,6 @@ importers:
 
   .:
     dependencies:
-      '@posthog/cli':
-        specifier: 0.19.1
-        version: 0.19.1
       core-js:
         specifier: 3.49.0
         version: 3.49.0
@@ -21,11 +18,14 @@ importers:
         specifier: 7.0.6
         version: 7.0.6
       dompurify:
-        specifier: 3.4.18
-        version: 3.4.18
+        specifier: 3.5.0
+        version: 3.5.0
       fflate:
         specifier: 0.4.9
         version: 0.4.9
+      hog:
+        specifier: 1.0.0
+        version: 1.0.0
       posthog-js-minimum:
         specifier: npm:posthog-js@1.438.5
         version: posthog-js@1.438.5(react@19.2.8)
@@ -380,13 +380,52 @@ packages:
   '@posthog/browser-common@0.9.4':
     resolution: {integrity: sha512-QlG0WZFG9iTp9cmXTypB4cgnxBAD3GImrj9AwmA84uh8uy5vIVgVLjoTTdOAW29XL+kh/eLn/5ZtBQt2JQfR+w==}
 
-  '@posthog/cli@0.19.1':
-    resolution: {integrity: sha512-n3AdK/Y1jZlXJoH3O/I1sKr+9ga4+OP1QL+kDGxHDPpegpsfJOyf2kTeBTwKY9HUo3TyY+mgqrVLs9jkN9x96g==}
-    engines: {node: '>=14.14', npm: '>=6'}
-    hasBin: true
-
   '@posthog/core@1.59.0':
     resolution: {integrity: sha512-KRq26v5fXYnwV5wqTAXzPyQLCrBzzhK78QRl7UyEaPFZ4RPmVo1pBObRDbK350ah+8hTfQPanu5mM8c4CaSn5g==}
+
+  '@posthog/hog-darwin-arm64@1.0.0':
+    resolution: {integrity: sha512-2m5EskPXAtl8GJ630WWUMAIp+giewyJNqkL1YOM64279KsGGBBflFzi3NR9OTlTTa7bduwnUEmnlObRa3TUGzA==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@posthog/hog-darwin-x64@1.0.0':
+    resolution: {integrity: sha512-wqWB3u0uLnbwyeNWiTvdWJ+kDTXvQnKpcV1wybtHc0Fym6Blgg7PB61MwX8+eEwNzx/IZbn8wDR0PAOVCRoMgQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@posthog/hog-linux-arm64-musl@1.0.0':
+    resolution: {integrity: sha512-nTeiFWVyJ8OkzHzUZhmQNnRJ+LkQh12icDN2YTJRHLdV+gWB2pNPtj/wReHwG2sI8+ojyDkfIirMnjsBFm6OWQ==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@posthog/hog-linux-arm64@1.0.0':
+    resolution: {integrity: sha512-hDrBa2/kMe/WOEqIFSSa9L7vRmkJA14o/Bh9OltpuZdPg48mrp9Rb0QcCYR4zrq2l2dJTAHp8ZCWojZnKz83Aw==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@posthog/hog-linux-x64-musl@1.0.0':
+    resolution: {integrity: sha512-UCckNj/cc4mC/jPICbF4b1uxmmscMIVJkiTnsKbREgWHjo/syK8jcil1Kfq8HSE0+pE7SbDbskebzRYeffHz4w==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@posthog/hog-linux-x64@1.0.0':
+    resolution: {integrity: sha512-Yg5oueRTgGchuoeYI8qpvBgud2MVw/yyTl2WegkMfOE5kdP5utLsuVSGQKJY5yZZcIN789Sh3iLBnIypN2C9QQ==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@posthog/hog-windows-arm64@1.0.0':
+    resolution: {integrity: sha512-saI1y9JzptFrW7OEceangoHI78u1dnQHbsq0HmGWFKHHKYPACl2yeL6bZHwIntwsWEcYWBFiOhF781ZRm8RkUA==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@posthog/hog-windows-x64@1.0.0':
+    resolution: {integrity: sha512-FezCxUX8PFhou/vNZji1BvIUgBBSNrawyLs8emLBtLLlPRzZe7t52g7Esx/od7GgudVlQqIOFAUwFMCViT5yTA==}
+    cpu: [x64]
+    os: [win32]
 
   '@posthog/types@1.416.0':
     resolution: {integrity: sha512-0/9+02s/0uDyrH4G/qUg1yyl6gXUg8Uuxw/PlDad3KLzo9FFS9zS/kAQaEshx/saVGupj1aAy/4EUBxWisBogw==}
@@ -527,6 +566,9 @@ packages:
   dompurify@3.4.18:
     resolution: {integrity: sha512-ofe3wI/uNm68HInABYFJYqQxRw1EaKAjNdrFVKqjUY+UZurvNd2L/HuQe097s/4RivWiZyP6tT7aoT8atjfhwg==}
 
+  dompurify@3.5.0:
+    resolution: {integrity: sha512-LYC0ZkE8P1V42JsRYTwMdme/2ET8SpOc5AA2eOFjP/IadvRd2fwiT4TVz5vkfy0XUx12aS2UaRkTnfVPNOv9vw==}
+
   electron-to-chromium@1.5.456:
     resolution: {integrity: sha512-8hboqI6xesozteFb8aa7OGknvxUtTeRJLz0FoePysUEh/oWbddykIGdgpEJRbPRg/nIMfBf2DFos+H2MtvJl2A==}
 
@@ -576,6 +618,11 @@ packages:
   has-flag@4.0.0:
     resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
     engines: {node: '>=8'}
+
+  hog@1.0.0:
+    resolution: {integrity: sha512-db5JIVXXWniE9LZwRaHHyPBlFFASWrLabWnf6/DRO7b65HSQkzVKwlQU84+DvQF7UtwPehBxQIhjaqZIL88FiA==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
@@ -1065,13 +1112,33 @@ snapshots:
       '@posthog/core': 1.59.0
       '@posthog/types': 1.416.0
 
-  '@posthog/cli@0.19.1':
-    dependencies:
-      detect-libc: 2.1.2
-
   '@posthog/core@1.59.0':
     dependencies:
       '@posthog/types': 1.416.0
+
+  '@posthog/hog-darwin-arm64@1.0.0':
+    optional: true
+
+  '@posthog/hog-darwin-x64@1.0.0':
+    optional: true
+
+  '@posthog/hog-linux-arm64-musl@1.0.0':
+    optional: true
+
+  '@posthog/hog-linux-arm64@1.0.0':
+    optional: true
+
+  '@posthog/hog-linux-x64-musl@1.0.0':
+    optional: true
+
+  '@posthog/hog-linux-x64@1.0.0':
+    optional: true
+
+  '@posthog/hog-windows-arm64@1.0.0':
+    optional: true
+
+  '@posthog/hog-windows-x64@1.0.0':
+    optional: true
 
   '@posthog/types@1.416.0': {}
 
@@ -1224,9 +1291,14 @@ snapshots:
       shebang-command: 2.0.0
       which: 2.0.2
 
-  detect-libc@2.1.2: {}
+  detect-libc@2.1.2:
+    optional: true
 
   dompurify@3.4.18:
+    optionalDependencies:
+      '@types/trusted-types': 2.0.7
+
+  dompurify@3.5.0:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 
@@ -1265,6 +1337,17 @@ snapshots:
   graceful-fs@4.2.11: {}
 
   has-flag@4.0.0: {}
+
+  hog@1.0.0:
+    optionalDependencies:
+      '@posthog/hog-darwin-arm64': 1.0.0
+      '@posthog/hog-darwin-x64': 1.0.0
+      '@posthog/hog-linux-arm64': 1.0.0
+      '@posthog/hog-linux-arm64-musl': 1.0.0
+      '@posthog/hog-linux-x64': 1.0.0
+      '@posthog/hog-linux-x64-musl': 1.0.0
+      '@posthog/hog-windows-arm64': 1.0.0
+      '@posthog/hog-windows-x64': 1.0.0
 
   isexe@2.0.0: {}
 

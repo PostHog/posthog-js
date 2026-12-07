@@ -14,6 +14,7 @@ import snapshot, {
   resetStylesheetLoadTracking,
   serializeNodeWithId,
   onceLinkStylesheetUpToDate,
+  needMaskingText,
 } from '../src/snapshot';
 import { elementNode, serializedNodeWithId, NodeType } from '../src/types';
 import { Mirror, absolutifyURLs } from '../src/utils';
@@ -199,6 +200,42 @@ describe('absolute url to stylesheet', () => {
   });
   it('can handle empty path', () => {
     expect(absolutifyURLs(`url('')`, href)).toEqual(`url('')`);
+  });
+
+  it.each(
+    [
+      { kind: 'a fragment-only reference', url: '#filter' },
+      {
+        kind: 'a blob url',
+        url: 'blob:http://localhost/0d2e6c0c-5b1f-4a39-9d3f-2b5a1b8b7c11',
+      },
+      {
+        kind: 'an uppercase blob url',
+        url: 'BLOB:http://localhost/0d2e6c0c-5b1f-4a39-9d3f-2b5a1b8b7c11',
+      },
+    ].flatMap((urlCase) =>
+      ['', "'", '"'].flatMap((quote) =>
+        ['', ' '].map((padding) => ({ ...urlCase, quote, padding })),
+      ),
+    ),
+  )(
+    'does not resolve $kind against the stylesheet (quote: "$quote", padding: "$padding")',
+    ({ url, quote, padding }) => {
+      const cssText = `fill: url(${quote}${padding}${url}${padding}${quote});`;
+      expect(absolutifyURLs(cssText, href)).toEqual(
+        `fill: url(${quote}${url}${quote});`,
+      );
+    },
+  );
+
+  it.each([
+    { kind: 'a relative path', url: './a.jpg' },
+    { kind: 'an absolute path', url: '/css/a.jpg' },
+    { kind: 'an external url', url: 'http://localhost/css/a.jpg' },
+  ])('ignores whitespace around $kind', ({ url }) => {
+    expect(absolutifyURLs(`url( ${url} )`, href)).toEqual(
+      'url(http://localhost/css/a.jpg)',
+    );
   });
 });
 
@@ -1100,6 +1137,64 @@ describe('canvas rr_dataURL with a configured canvas mask provider', () => {
     expect(sn.attributes.rr_dataURL).toBeUndefined();
     expect(toDataURL).not.toHaveBeenCalled();
     expect(prototypeToDataURL).not.toHaveBeenCalled();
+  });
+});
+
+describe('text masking in shadow DOM', () => {
+  it('masks shadow text under a masked host that has no light-DOM children', () => {
+    const host = document.createElement('div');
+    host.className = 'maskmask';
+    host.attachShadow({ mode: 'open' }).innerHTML = '<span>secret</span>';
+    document.body.appendChild(host);
+
+    const serialized = JSON.stringify(serializeNode(host));
+    document.body.removeChild(host);
+
+    expect(serialized).not.toContain('secret');
+    expect(serialized).toContain('******');
+  });
+});
+
+describe('text masking in a same-origin iframe', () => {
+  const maskedFrame = () => {
+    const iframe = document.createElement('iframe');
+    iframe.className = 'maskmask';
+    document.body.appendChild(iframe);
+    iframe.contentDocument!.body.innerHTML = '<p>secret</p>';
+    return iframe;
+  };
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('masks the document of a masked iframe in a full snapshot', async () => {
+    const iframe = maskedFrame();
+    const loaded: serializedNodeWithId[] = [];
+    serializeNodeWithId(iframe, {
+      doc: document,
+      mirror: new Mirror(),
+      blockClass: 'blockblock',
+      blockSelector: null,
+      maskTextClass: 'maskmask',
+      maskTextSelector: null,
+      skipChild: false,
+      inlineStylesheet: true,
+      slimDOMOptions: {},
+      onIframeLoad: (_iframe, node) => loaded.push(node),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(loaded).toHaveLength(1);
+    expect(JSON.stringify(loaded)).not.toContain('secret');
+    expect(JSON.stringify(loaded)).toContain('******');
+  });
+
+  it('masks text added later inside a masked iframe', () => {
+    const iframe = maskedFrame();
+    const text = iframe.contentDocument!.querySelector('p')!.firstChild!;
+
+    expect(needMaskingText(text, 'maskmask', null, true)).toBe(true);
   });
 });
 

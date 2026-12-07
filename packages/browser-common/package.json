@@ -1,6 +1,6 @@
 {
     "name": "@posthog/browser-common",
-    "version": "0.14.2",
+    "version": "0.15.6",
     "description": "Internal shared browser utilities and extension primitives for PostHog Browser SDKs",
     "license": "MIT",
     "repository": {
@@ -35,6 +35,9 @@
             ],
             "pubsub": [
                 "dist/pubsub.d.ts"
+            ],
+            "replay/*": [
+                "dist/replay/*.d.ts"
             ],
             "utils/*": [
                 "dist/utils/*.d.ts"
@@ -84,6 +87,12 @@
             "surveys-renderer": [
                 "dist/surveys-renderer.d.ts"
             ],
+            "toolbar": [
+                "dist/toolbar.d.ts"
+            ],
+            "conversations-renderer": [
+                "dist/conversations-renderer.d.ts"
+            ],
             "surveys/surveys-extension-utils": [
                 "dist/surveys/surveys-extension-utils.d.ts"
             ],
@@ -101,6 +110,15 @@
             ],
             "rageclick": [
                 "dist/rageclick.d.ts"
+            ],
+            "web-vitals": [
+                "dist/web-vitals.d.ts"
+            ],
+            "error-tracking": [
+                "dist/error-tracking.d.ts"
+            ],
+            "exception-autocapture": [
+                "dist/exception-autocapture.d.ts"
             ]
         }
     },
@@ -134,6 +152,11 @@
             "types": "./dist/pubsub.d.ts",
             "require": "./dist/pubsub.js",
             "import": "./dist/pubsub.mjs"
+        },
+        "./replay/*": {
+            "types": "./dist/replay/*.d.ts",
+            "require": "./dist/replay/*.js",
+            "import": "./dist/replay/*.mjs"
         },
         "./utils/*": {
             "types": "./dist/utils/*.d.ts",
@@ -215,6 +238,16 @@
             "require": "./dist/surveys-renderer.js",
             "import": "./dist/surveys-renderer.mjs"
         },
+        "./toolbar": {
+            "types": "./dist/toolbar.d.ts",
+            "require": "./dist/toolbar.js",
+            "import": "./dist/toolbar.mjs"
+        },
+        "./conversations-renderer": {
+            "types": "./dist/conversations-renderer.d.ts",
+            "require": "./dist/conversations-renderer.js",
+            "import": "./dist/conversations-renderer.mjs"
+        },
         "./surveys/surveys-extension-utils": {
             "types": "./dist/surveys/surveys-extension-utils.d.ts",
             "require": "./dist/surveys/surveys-extension-utils.js",
@@ -244,6 +277,21 @@
             "types": "./dist/rageclick.d.ts",
             "require": "./dist/rageclick.js",
             "import": "./dist/rageclick.mjs"
+        },
+        "./web-vitals": {
+            "types": "./dist/web-vitals.d.ts",
+            "require": "./dist/web-vitals.js",
+            "import": "./dist/web-vitals.mjs"
+        },
+        "./error-tracking": {
+            "types": "./dist/error-tracking.d.ts",
+            "require": "./dist/error-tracking.js",
+            "import": "./dist/error-tracking.mjs"
+        },
+        "./exception-autocapture": {
+            "types": "./dist/exception-autocapture.d.ts",
+            "require": "./dist/exception-autocapture.js",
+            "import": "./dist/exception-autocapture.mjs"
         }
     },
     "scripts": {
@@ -259,7 +307,8 @@
     "dependencies": {
         "@posthog/core": "workspace:^",
         "@posthog/types": "workspace:^",
-        "dompurify": "^3.4.18",
+        "dompurify": "^3.5.0",
+        "fflate": "^0.4.8",
         "preact": "^10.29.3"
     },
     "devDependencies": {
