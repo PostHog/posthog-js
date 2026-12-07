@@ -795,4 +795,54 @@ describe('real-core reset rotation', () => {
             expect(shippedSnapshotText()).toContain('anonymous-page')
         })
     })
+
+    describe('several instances on one page', () => {
+        it('records the page only into the instance that started recording first', async () => {
+            installFakeRRweb()
+            const snapshotsBy = { first: [] as any[], second: [] as any[] }
+            const create = (into: any[]): Promise<PostHog> =>
+                createPosthogInstance(
+                    uuidv7(),
+                    {
+                        disable_session_recording: false,
+                        advanced_disable_flags: true,
+                        session_recording: { compress_events: false },
+                        before_send: (cr: any) => {
+                            if (cr?.event === '$snapshot') {
+                                into.push(...cr.properties.$snapshot_data)
+                            }
+                            return null
+                        },
+                    },
+                    { sessionRecording: { endpoint: '/s/' } } as any
+                )
+            const marker = (text: string) => ({
+                type: EventType.IncrementalSnapshot,
+                data: { source: IncrementalSource.Mutation, texts: [text], attributes: [], removes: [], adds: [] },
+                timestamp: Date.now(),
+            })
+            const flush = async (posthog: PostHog): Promise<void> => {
+                ;(posthog.sessionRecording as any)['_lazyLoadedSessionRecording']['_flushBuffer']()
+                await drain()
+            }
+
+            const first = await create(snapshotsBy.first)
+            await waitFor(() => expect(_emit).toBeDefined())
+            const second = await create(snapshotsBy.second)
+            await waitFor(() => expect((second.sessionRecording as any)['_lazyLoadedSessionRecording']).toBeDefined())
+
+            _emit(mouse())
+            _emit(marker('typed-into-the-page'))
+            second.stopSessionRecording()
+            _emit(marker('after-the-other-instance-stopped'))
+            await flush(first)
+            await flush(second)
+
+            expect(recordCalls).toBe(1)
+            expect(second.sessionRecordingStarted()).toBe(false)
+            expect(snapshotsBy.second).toEqual([])
+            expect(JSON.stringify(snapshotsBy.first)).toContain('typed-into-the-page')
+            expect(JSON.stringify(snapshotsBy.first)).toContain('after-the-other-instance-stopped')
+        })
+    })
 })
