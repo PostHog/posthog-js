@@ -77,13 +77,18 @@ export function getSafeText(el: Element): string {
 
     if (shouldCaptureElement(el) && !isSensitiveElement(el) && el.childNodes && el.childNodes.length) {
         each(el.childNodes, function (child) {
-            if (isTextNode(child) && child.textContent) {
+            if (isTextNode(child) && child.textContent && !isSlottedIntoSensitiveElement(child)) {
                 elText += makeSafeText(child.textContent) ?? ''
             }
         })
     }
 
     return trim(elText)
+}
+
+function isSlottedIntoSensitiveElement(node: Element): boolean {
+    const slot = node.assignedSlot
+    return !!slot && isSensitiveElement(slot)
 }
 
 export function getEventTarget(e: Event): Element | null {
@@ -320,12 +325,34 @@ const DEFAULT_RAGE_CLICK_IGNORE_LIST = ['.ph-no-rageclick', '.ph-no-capture']
 
 const TEXT_SELECTION_INPUT_TYPES = ['', 'text', 'search', 'email', 'password', 'url', 'tel', 'number']
 
+function contentEditableState(el: Element): boolean | undefined {
+    const contentEditable = el.getAttribute?.('contenteditable')?.toLowerCase()
+    if (contentEditable === 'true' || contentEditable === '' || contentEditable === 'plaintext-only') {
+        return true
+    }
+    return contentEditable === 'false' ? false : undefined
+}
+
 function isContentEditableTarget(el: Element): boolean {
     if ((el as Partial<HTMLElement>).isContentEditable) {
         return true
     }
-    const contentEditable = el.getAttribute?.('contenteditable')
-    return contentEditable === 'true' || contentEditable === ''
+    // not every DOM implements isContentEditable (jsdom does not)
+    const seen = new Set<Element>()
+    let curEl: Element | null = el
+    while (curEl) {
+        if (seen.size >= MAX_DOM_ANCESTOR_DEPTH || seen.has(curEl)) {
+            return true
+        }
+        seen.add(curEl)
+        const editable = contentEditableState(curEl)
+        if (!isUndefined(editable)) {
+            return editable
+        }
+        const parent: ParentNode | null = curEl.assignedSlot || curEl.parentNode
+        curEl = isShadowRoot(parent) ? parent.host : parent && isElementNode(parent) ? parent : null
+    }
+    return false
 }
 
 // repeated fast clicks on a text-editing surface are double/triple-click text selection, not rage
@@ -530,7 +557,7 @@ export function shouldCaptureDomEvent(
             if (parentIsUsefulElement) return (allowedEventTypes || ['click']).indexOf(event.type) >= 0
             return (
                 (allowedEventTypes || ['click']).indexOf(event.type) >= 0 &&
-                (autocaptureCompatibleElements.indexOf(tag) > -1 || el.getAttribute('contenteditable') === 'true')
+                (autocaptureCompatibleElements.indexOf(tag) > -1 || !!contentEditableState(el))
             )
     }
 }
@@ -600,7 +627,8 @@ export function shouldCaptureElement(el: Element): boolean {
 }
 
 /*
- * Check whether a DOM element is 'sensitive' and we should only capture limited data
+ * Check whether a DOM element is 'sensitive' and we should only capture limited data.
+ * An element inside an editable element is sensitive, unless a nearer ancestor sets contenteditable="false".
  * @param {Element} el - element to check
  * @returns {boolean} whether the element should be captured
  */
@@ -612,7 +640,7 @@ export function isSensitiveElement(el: Element): boolean {
         (isTag(el, 'input') && !allowedInputTypes.includes((el as HTMLInputElement).type)) ||
         isTag(el, 'select') ||
         isTag(el, 'textarea') ||
-        el.getAttribute('contenteditable') === 'true'
+        isContentEditableTarget(el)
     ) {
         return true
     }
