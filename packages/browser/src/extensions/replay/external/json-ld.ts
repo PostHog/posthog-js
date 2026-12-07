@@ -122,8 +122,8 @@ const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
     },
     MonetaryAmount: {
         currency: true,
-        minValue: true,
-        maxValue: true,
+        minValue: SCALAR_OR_FREE_TEXT_RULE,
+        maxValue: SCALAR_OR_FREE_TEXT_RULE,
         value: QUANTITATIVE_VALUE_TYPES,
     },
     Offer: {
@@ -181,8 +181,8 @@ const ENTITY_RULES: Record<string, JsonLdEntityRules> = {
     },
     QuantitativeValue: {
         value: SCALAR_OR_FREE_TEXT_RULE,
-        minValue: true,
-        maxValue: true,
+        minValue: SCALAR_OR_FREE_TEXT_RULE,
+        maxValue: SCALAR_OR_FREE_TEXT_RULE,
         unitText: FREE_TEXT_RULE,
     },
     Question: {
@@ -220,14 +220,17 @@ const PUBLIC_CREATIVE_WORK_TYPES = [
     ),
 ]
 const USER_CONTENT_CREATIVE_WORK_TYPES =
-    'Answer Comment DiscussionForumPosting Message ProfilePage QAPage Question Review SocialMediaPosting'.split(' ')
+    'Comment DiscussionForumPosting Message ProfilePage QAPage Review SocialMediaPosting'.split(' ')
 const CREATIVE_WORK_FREE_TEXT_RULES: JsonLdEntityRules = {
     name: FREE_TEXT_RULE,
     headline: FREE_TEXT_RULE,
 }
 
 const INHERITED_RULE_GROUPS: readonly JsonLdRuleGroup[] = [
-    [[...PUBLIC_CREATIVE_WORK_TYPES, ...USER_CONTENT_CREATIVE_WORK_TYPES], ENTITY_RULES.CreativeWork],
+    [
+        [...PUBLIC_CREATIVE_WORK_TYPES, ...USER_CONTENT_CREATIVE_WORK_TYPES, ...SCOPED_FAQ_ENTITY_TYPES],
+        ENTITY_RULES.CreativeWork,
+    ],
     [['CreativeWork', ...PUBLIC_CREATIVE_WORK_TYPES], CREATIVE_WORK_FREE_TEXT_RULES],
     [SOFTWARE_APPLICATION_TYPES, ENTITY_RULES.SoftwareApplication],
     [
@@ -258,11 +261,20 @@ function maskScalarUrl(value: JsonLdScalar, maskUrl?: MaskJsonLdUrl): JsonLdScal
 
 function sanitizeScalarOrFreeText(
     value: unknown,
-    context: SanitizationContext
+    context: SanitizationContext,
+    allowFreeText: boolean
 ): JsonLdScalar | JsonLdScalar[] | undefined {
-    return context.allowFreeText || isNumber(value) || isBoolean(value) || isNull(value)
-        ? sanitizeScalar(value, context.maskUrl)
-        : undefined
+    if (isNumber(value) || isBoolean(value) || isNull(value)) {
+        return sanitizeScalar(value, context.maskUrl)
+    }
+    if (!allowFreeText) {
+        return undefined
+    }
+    const sanitized = sanitizeScalar(value, context.maskUrl)
+    if (!isUndefined(sanitized)) {
+        context.usedFreeText = true
+    }
+    return sanitized
 }
 
 function sanitizeScalar(value: unknown, maskUrl?: MaskJsonLdUrl): JsonLdScalar | JsonLdScalar[] | undefined {
@@ -312,14 +324,10 @@ function sanitizeId(value: unknown, isCapturedDomId: IsCapturedDomId): string | 
     }
 }
 
-function getEntityRules(
-    type: string,
-    allowedTypes?: readonly string[],
-    skipCreativeWorkFreeText = false
-): JsonLdEntityRules[] {
+function getEntityRules(type: string, allowedTypes?: readonly string[]): JsonLdEntityRules[] {
     const rules: JsonLdEntityRules[] = []
     for (const [types, groupRules] of INHERITED_RULE_GROUPS) {
-        if (types.includes(type) && (!skipCreativeWorkFreeText || groupRules !== CREATIVE_WORK_FREE_TEXT_RULES)) {
+        if (types.includes(type)) {
             rules.push(groupRules)
         }
     }
@@ -354,6 +362,7 @@ function getEntityTypes(value: unknown): string[] {
 type SanitizationContext = {
     maskUrl?: MaskJsonLdUrl
     allowFreeText: boolean
+    usedFreeText: boolean
     remainingNodes: number
     exceeded: boolean
 }
@@ -403,10 +412,16 @@ function sanitizeEntity(
     }
     const typeValue = getOwnProperty(value, '@type')
     const types = getEntityTypes(typeValue)
-    const skipCreativeWorkFreeText = types.some((type) => USER_CONTENT_CREATIVE_WORK_TYPES.includes(type))
+    const allowEntityFreeText =
+        context.allowFreeText &&
+        !types.some(
+            (type) =>
+                USER_CONTENT_CREATIVE_WORK_TYPES.includes(type) ||
+                (SCOPED_FAQ_ENTITY_TYPES.includes(type) && !allowedTypes?.includes(type))
+        )
     const typesWithAllowedFields = types.filter(
         (type) =>
-            getEntityRules(type, allowedTypes, skipCreativeWorkFreeText).length > 0 &&
+            getEntityRules(type, allowedTypes).length > 0 &&
             (!allowedTypes || !allowedTypes.length || allowedTypes.includes(type))
     )
     const result: Record<string, unknown> = {}
@@ -432,7 +447,7 @@ function sanitizeEntity(
     }
 
     for (const type of typesWithAllowedFields) {
-        for (const rules of getEntityRules(type, allowedTypes, skipCreativeWorkFreeText)) {
+        for (const rules of getEntityRules(type, allowedTypes)) {
             for (const property of Object.keys(rules)) {
                 const propertyValue = getOwnProperty(value, property)
                 const rule = rules[property]
@@ -442,18 +457,24 @@ function sanitizeEntity(
                 } else if (rule === ENUM_RULE) {
                     sanitizedValue = sanitizeEnum(propertyValue)
                 } else if (rule === FREE_TEXT_RULE) {
-                    sanitizedValue = context.allowFreeText ? sanitizeScalar(propertyValue, context.maskUrl) : undefined
+                    sanitizedValue = allowEntityFreeText ? sanitizeScalar(propertyValue, context.maskUrl) : undefined
+                    if (!isUndefined(sanitizedValue)) {
+                        context.usedFreeText = true
+                    }
                 } else if (rule === SCALAR_OR_FREE_TEXT_RULE) {
-                    sanitizedValue = sanitizeScalarOrFreeText(propertyValue, context)
+                    sanitizedValue = sanitizeScalarOrFreeText(propertyValue, context, allowEntityFreeText)
                 } else if (isArray(rule[0])) {
-                    sanitizedValue = context.allowFreeText
+                    sanitizedValue = allowEntityFreeText
                         ? sanitizeEntityValue(propertyValue, isCapturedDomId, context, rule[0])
                         : undefined
+                    if (!isUndefined(sanitizedValue)) {
+                        context.usedFreeText = true
+                    }
                 } else {
                     const allowed = rule as readonly string[]
                     sanitizedValue =
                         allowed === QUANTITATIVE_VALUE_TYPES && isScalar(propertyValue)
-                            ? sanitizeScalarOrFreeText(propertyValue, context)
+                            ? sanitizeScalarOrFreeText(propertyValue, context, allowEntityFreeText)
                             : sanitizeEntityValue(propertyValue, isCapturedDomId, context, allowed)
                 }
                 if (!isUndefined(sanitizedValue)) {
@@ -493,10 +514,11 @@ function sanitizeParsedJsonLd(
     isCapturedDomId: IsCapturedDomId,
     maskUrl: MaskJsonLdUrl | undefined,
     allowFreeText: boolean
-): [unknown, string] | null {
+): [unknown, string, boolean] | null {
     const context: SanitizationContext = {
         maskUrl,
         allowFreeText,
+        usedFreeText: false,
         remainingNodes: MAX_JSON_LD_NODES,
         exceeded: false,
     }
@@ -512,15 +534,15 @@ function sanitizeParsedJsonLd(
     }
 
     const output = JSON.stringify(sanitized)
-    return output.length <= MAX_JSON_LD_OUTPUT_LENGTH ? [sanitized, output] : null
+    return output.length <= MAX_JSON_LD_OUTPUT_LENGTH ? [sanitized, output, context.usedFreeText] : null
 }
 
-export function sanitizeJsonLd(
+function sanitizeJsonLdDetailed(
     text: string,
     isCapturedDomId: IsCapturedDomId = NO_CAPTURED_DOM_IDS,
     maskUrl?: MaskJsonLdUrl,
     allowFreeText = true
-): [unknown, string] | null {
+): [unknown, string, boolean] | null {
     if (!text || text.length > MAX_JSON_LD_LENGTH) {
         return null
     }
@@ -534,6 +556,16 @@ export function sanitizeJsonLd(
     } catch {
         return null
     }
+}
+
+export function sanitizeJsonLd(
+    text: string,
+    isCapturedDomId: IsCapturedDomId = NO_CAPTURED_DOM_IDS,
+    maskUrl?: MaskJsonLdUrl,
+    allowFreeText = true
+): [unknown, string] | null {
+    const sanitized = sanitizeJsonLdDetailed(text, isCapturedDomId, maskUrl, allowFreeText)
+    return sanitized ? [sanitized[0], sanitized[1]] : null
 }
 
 function isJsonLdScript(node: Node): node is HTMLScriptElement {
@@ -658,6 +690,59 @@ export function startJsonLdCapture(
                 !hasPrivacyClassInDocument(doc, [options.maskTextClass, options.blockClass]))
     }
 
+    const hasStringPrivacyClass =
+        (typeof options.maskTextClass === 'string' && options.maskTextClass.length > 0) ||
+        (typeof options.blockClass === 'string' && options.blockClass.length > 0)
+    const pendingIdleScripts = new Set<HTMLScriptElement>()
+    let cancelIdle: (() => void) | undefined
+    let verifiedFreeTextHref: string | null = null
+    let scheduledHref: string | null = null
+    let stopped = false
+
+    const currentHref = (): string => doc.location?.href || ''
+
+    const scheduleIdleFlush = (href: string): void => {
+        if (cancelIdle && scheduledHref === href) {
+            return
+        }
+        cancelIdle?.()
+        scheduledHref = href
+        const win = doc.defaultView as
+            | (Window & {
+                  requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+                  cancelIdleCallback?: (id: number) => void
+              })
+            | null
+        const flush = (): void => {
+            cancelIdle = undefined
+            scheduledHref = null
+            if (stopped || !remainingLength || getCaptureState() === false) {
+                pendingIdleScripts.clear()
+                return
+            }
+            const nowHref = currentHref()
+            if (nowHref === href) {
+                verifiedFreeTextHref = nowHref
+            }
+            const scripts = Array.from(pendingIdleScripts)
+            pendingIdleScripts.clear()
+            const allowFreeText = createBatchFreeTextCheck()
+            for (const script of scripts) {
+                captureScript(script, allowFreeText)
+            }
+        }
+        if (win?.requestIdleCallback) {
+            const id = win.requestIdleCallback(flush, { timeout: 1000 })
+            cancelIdle = () => win.cancelIdleCallback?.(id)
+        } else if (win?.setTimeout) {
+            const id = win.setTimeout(flush, 0)
+            cancelIdle = () => win.clearTimeout(id)
+        } else {
+            const id = setTimeout(flush, 0)
+            cancelIdle = () => clearTimeout(id)
+        }
+    }
+
     const captureScript = (script: HTMLScriptElement, allowFreeText: () => boolean): void => {
         try {
             const captureState = getCaptureState()
@@ -672,20 +757,25 @@ export function startJsonLdCapture(
             }
             const previousJson = lastJsonByScript.get(script)
             const allowFree = allowFreeText()
-            let sanitized = sanitizeJsonLd(script.text, hasCapturedDomId, options.maskUrl, allowFree)
+            let sanitized = sanitizeJsonLdDetailed(script.text, hasCapturedDomId, options.maskUrl, allowFree)
             if (sanitized && previousJson === sanitized[1]) {
                 return
             }
             if (sanitized && sanitized[1].length > remainingLength && allowFree) {
-                sanitized = sanitizeJsonLd(script.text, hasCapturedDomId, options.maskUrl, false)
+                sanitized = sanitizeJsonLdDetailed(script.text, hasCapturedDomId, options.maskUrl, false)
             }
             if (!sanitized) {
                 lastJsonByScript.delete(script)
                 return
             }
-            const [jsonLd, json] = sanitized
+            const [jsonLd, json, usedFreeText] = sanitized
             if (isNull(captureState)) {
                 lastJsonByScript.set(script, json)
+                return
+            }
+            if (usedFreeText && hasStringPrivacyClass && verifiedFreeTextHref !== currentHref()) {
+                pendingIdleScripts.add(script)
+                scheduleIdleFlush(currentHref())
                 return
             }
             if (previousJson !== json) {
@@ -756,7 +846,17 @@ export function startJsonLdCapture(
             })
         }
 
-        return { scan, stop: () => observer.disconnect() }
+        return {
+            scan,
+            stop: () => {
+                stopped = true
+                cancelIdle?.()
+                cancelIdle = undefined
+                scheduledHref = null
+                pendingIdleScripts.clear()
+                observer.disconnect()
+            },
+        }
     } catch {
         return { scan: () => {}, stop: () => {} }
     }

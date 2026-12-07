@@ -322,7 +322,7 @@ describe('JSON-LD replay capture', () => {
         }
     })
 
-    it('keeps free-text fields when default maskTextClass has no matching elements in DOM', () => {
+    it('keeps free-text fields after idle when default maskTextClass has no matching elements in DOM', async () => {
         const script = jsonLdScript({
             '@context': 'https://schema.org',
             '@type': 'BreadcrumbList',
@@ -337,6 +337,8 @@ describe('JSON-LD replay capture', () => {
 
         try {
             capture.scan()
+            expect(emit).not.toHaveBeenCalled()
+            await new Promise((resolve) => setTimeout(resolve, 0))
             expect(emit).toHaveBeenCalledWith({
                 '@context': 'https://schema.org',
                 '@type': 'BreadcrumbList',
@@ -348,7 +350,50 @@ describe('JSON-LD replay capture', () => {
         }
     })
 
-    it('shares the light-DOM privacy class check across multiple scripts without wildcard DOM scans', () => {
+    it('re-checks privacy classes at idle when a masked element mounts after head JSON-LD', async () => {
+        const script = jsonLdScript({
+            '@context': 'https://schema.org',
+            '@graph': [
+                {
+                    '@type': 'BreadcrumbList',
+                    itemListElement: [{ '@type': 'ListItem', position: 1, name: 'Jane Account' }],
+                },
+                { '@type': 'WebPage', name: 'Jane Settings', dateModified: '2026-01-01' },
+            ],
+        })
+        document.head.append(script)
+        const emit = vi.fn(() => true)
+        const capture = startJsonLdCapture(document, MutationObserver, {
+            maskTextClass: 'ph-mask',
+            emit,
+        })
+
+        try {
+            capture.scan()
+            expect(emit).not.toHaveBeenCalled()
+
+            const masked = document.createElement('div')
+            masked.className = 'ph-mask'
+            masked.textContent = 'Jane'
+            document.body.append(masked)
+
+            await new Promise((resolve) => setTimeout(resolve, 0))
+            expect(emit).toHaveBeenCalledTimes(1)
+            expect(emit).toHaveBeenCalledWith({
+                '@context': 'https://schema.org',
+                '@graph': [
+                    { '@type': 'BreadcrumbList', itemListElement: [{ '@type': 'ListItem', position: 1 }] },
+                    { '@type': 'WebPage', dateModified: '2026-01-01' },
+                ],
+            })
+            expect(JSON.stringify(emit.mock.calls)).not.toContain('Jane')
+        } finally {
+            capture.stop()
+            script.remove()
+        }
+    })
+
+    it('shares the light-DOM privacy class check across multiple scripts without wildcard DOM scans', async () => {
         const getElementsByClassNameSpy = vi.spyOn(document, 'getElementsByClassName')
         const documentQuerySelectorAllSpy = vi.spyOn(document, 'querySelectorAll')
         const elementQuerySelectorAllSpy = vi.spyOn(Element.prototype, 'querySelectorAll')
@@ -366,11 +411,16 @@ describe('JSON-LD replay capture', () => {
 
         try {
             capture.scan()
-            expect(emit).toHaveBeenCalledTimes(3)
+            // Structured-only Product emits immediately; free-text Event and JobPosting defer to idle
+            expect(emit).toHaveBeenCalledTimes(1)
             expect(getElementsByClassNameSpy).toHaveBeenCalledTimes(2)
             expect(documentQuerySelectorAllSpy).not.toHaveBeenCalled()
             expect(elementQuerySelectorAllSpy).toHaveBeenCalledTimes(1)
             expect(elementQuerySelectorAllSpy).toHaveBeenCalledWith('script')
+
+            await new Promise((resolve) => setTimeout(resolve, 0))
+            expect(emit).toHaveBeenCalledTimes(3)
+            expect(getElementsByClassNameSpy).toHaveBeenCalledTimes(4)
         } finally {
             capture.stop()
             document.head.replaceChildren()

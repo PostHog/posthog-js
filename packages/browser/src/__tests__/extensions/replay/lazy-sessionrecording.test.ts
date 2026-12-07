@@ -4144,7 +4144,7 @@ describe('Lazy SessionRecording', () => {
                 try {
                     sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
                     _emit(createMetaSnapshot())
-                    await Promise.resolve()
+                    await new Promise((resolve) => setTimeout(resolve, 0))
 
                     expect(maskUrl).toHaveBeenCalledWith('https://example.com/category?gclid=<masked>&token=private')
                     expect(maskUrl).toHaveBeenCalledWith('/unavailable')
@@ -4187,6 +4187,7 @@ describe('Lazy SessionRecording', () => {
                     sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
                     _emit(createMetaSnapshot())
                     await Promise.resolve()
+                    await new Promise((resolve) => setTimeout(resolve, 0))
 
                     expect(_addCustomEvent).toHaveBeenCalledWith('$json_ld', {
                         '@context': 'https://schema.org',

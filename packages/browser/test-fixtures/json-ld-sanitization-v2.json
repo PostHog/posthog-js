@@ -1211,6 +1211,11 @@
                         "@type": ["Message", "CreativeWork"],
                         "name": "Direct message",
                         "headline": "Re: overdue invoice"
+                    },
+                    {
+                        "@type": ["ProfilePage", "ListItem"],
+                        "position": 1,
+                        "name": "Jane Doe"
                     }
                 ]
             },
@@ -1225,7 +1230,8 @@
                     { "@type": "QAPage" },
                     { "@type": "DiscussionForumPosting" },
                     { "@type": ["ProfilePage", "WebPage"], "dateModified": "2026-01-04" },
-                    { "@type": ["Message", "CreativeWork"] }
+                    { "@type": ["Message", "CreativeWork"] },
+                    { "@type": ["ProfilePage", "ListItem"], "position": 1 }
                 ]
             }
         },
@@ -1239,8 +1245,20 @@
                     {
                         "@type": "JobPosting",
                         "baseSalary": [
-                            { "@type": "MonetaryAmount", "currency": "USD", "value": 95000 },
-                            { "@type": "MonetaryAmount", "currency": "USD", "value": "call Jane 555-0100" },
+                            {
+                                "@type": "MonetaryAmount",
+                                "currency": "USD",
+                                "value": 95000,
+                                "minValue": 80000,
+                                "maxValue": 110000
+                            },
+                            {
+                                "@type": "MonetaryAmount",
+                                "currency": "USD",
+                                "value": "call Jane 555-0100",
+                                "minValue": "call Jane",
+                                "maxValue": "555-0100"
+                            },
                             {
                                 "@type": "MonetaryAmount",
                                 "currency": "USD",
@@ -1252,7 +1270,8 @@
                                 "value": {
                                     "@type": "QuantitativeValue",
                                     "value": "call Jane 555-0100",
-                                    "minValue": 100000
+                                    "minValue": 100000,
+                                    "maxValue": "call Jane"
                                 }
                             }
                         ]
@@ -1270,7 +1289,13 @@
                     {
                         "@type": "JobPosting",
                         "baseSalary": [
-                            { "@type": "MonetaryAmount", "currency": "USD", "value": 95000 },
+                            {
+                                "@type": "MonetaryAmount",
+                                "currency": "USD",
+                                "value": 95000,
+                                "minValue": 80000,
+                                "maxValue": 110000
+                            },
                             { "@type": "MonetaryAmount", "currency": "USD" },
                             {
                                 "@type": "MonetaryAmount",
