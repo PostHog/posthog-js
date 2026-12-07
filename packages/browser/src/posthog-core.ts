@@ -35,6 +35,7 @@ import {
     USER_ID,
     USER_STATE,
     COOKIELESS_ALWAYS,
+    USER_ACTIVITY_EVENT_TAG,
 } from './constants'
 import { DEFAULT_CONTENT_IGNORELIST_WITH_STEPPERS } from '@posthog/browser-common/utils/autocapture-utils'
 import { getCookieValue } from '@posthog/browser-common/utils/cookie-utils'
@@ -221,6 +222,7 @@ const REQUIRED_REPLAY_PROPERTIES = [
 ]
 const EVENTS_WITHOUT_REPLAY_DEBUG_PROPERTIES = ['$feature_flag_called', '$$heatmap', '$snapshot']
 const REPLAY_DEBUG_PROPERTIES_INTERVAL_MS = 30_000
+const USER_ACTIVITY_THROTTLE_MS = 1000
 const isReplayDebugEvent = (eventName: string): boolean =>
     eventName.charAt(0) === '$' && !includes(EVENTS_WITHOUT_REPLAY_DEBUG_PROPERTIES, eventName)
 
@@ -576,6 +578,7 @@ export class PostHog implements PostHogInterface {
     private _extensionInitTimeout: ReturnType<typeof setTimeout> | undefined
     private _featureFlagsReloadingUnsubscribe: (() => void) | undefined
     private _replayDebugPropertiesPaused = false
+    private _lastMarkedUserActivity = 0
     private _hasStableInitialDistinctId = false
     private _hasWarnedAboutVolatileIdentity = false
     private _hasWarnedAboutMissingHistoryAutocapture = false
@@ -4710,6 +4713,51 @@ export class PostHog implements PostHogInterface {
      */
     sessionRecordingStarted(): boolean {
         return !!this.sessionRecording?.started
+    }
+
+    /**
+     * Tells PostHog the user is active when they interact without using the page, for example by voice.
+     *
+     * {@label Session replay}
+     *
+     * @remarks
+     * Sessions and session replay only count clicks, key presses, scrolls, and touches as activity.
+     * Call this when your app knows the user is engaged without that input, such as when it receives a spoken turn.
+     * It keeps the session from timing out. While session replay records a visible page, it also wakes an idle
+     * recording and counts toward the recording's active time. Calls less than a second apart are ignored.
+     * Call it for what the user does, not for every data update, or a page left open keeps recording.
+     *
+     * @public
+     *
+     * @example
+     * ```js
+     * // the user finished a spoken turn
+     * posthog.markUserActivity('voice_turn')
+     * ```
+     *
+     * @param reason - optional short label shown on the recording timeline, up to 100 characters. Replay masking
+     * does not apply to it, so pass a fixed label such as `voice_turn`, never what the user said.
+     */
+    markUserActivity(reason?: string): void {
+        if (!this.__loaded || !this.sessionManager || !this.is_capturing()) {
+            return
+        }
+        const now = Date.now()
+        if (now - this._lastMarkedUserActivity < USER_ACTIVITY_THROTTLE_MS) {
+            return
+        }
+        this._lastMarkedUserActivity = now
+
+        // runs before the marker, because after a long silence this check is what restarts a replay
+        // the idle reset stopped, and the marker must reach that new recording to release its hold
+        this.sessionManager.checkAndGetSessionAndWindowId(false)
+        // a hidden page shows nothing worth recording, and waking replay there would ship a
+        // recording for every background tab whose app keeps reporting activity
+        if (this.sessionRecording?.started && document?.visibilityState !== 'hidden') {
+            this.sessionRecording.tryAddCustomEvent(USER_ACTIVITY_EVENT_TAG, {
+                reason: isString(reason) ? reason.slice(0, 100) : undefined,
+            })
+        }
     }
 
     /**

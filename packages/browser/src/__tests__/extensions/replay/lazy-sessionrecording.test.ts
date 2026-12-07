@@ -1306,6 +1306,21 @@ describe('Lazy SessionRecording', () => {
                 })
             })
 
+            it('a $user_activity marker returns from idle, and other custom events do not', () => {
+                const lazy = sessionRecording['_lazyLoadedSessionRecording']
+                lazy['_isIdle'] = true
+
+                sessionRecording.onRRwebEmit(createCustomSnapshot({}, {}, 'some-other-tag') as eventWithTime)
+                expect(lazy['_isIdle']).toEqual(true)
+
+                const marker = createCustomSnapshot({}, { reason: 'voice_turn' }, '$user_activity')
+                sessionRecording.onRRwebEmit(marker as eventWithTime)
+
+                expect(lazy['_isIdle']).toEqual(false)
+                expect(_addCustomEvent).toHaveBeenCalledWith('sessionNoLongerIdle', expect.anything())
+                expect(lazy['_buffer'].data).toEqual([marker])
+            })
+
             it('drops idle custom events rather than appending to a nearly full buffer', () => {
                 const lazy = sessionRecording['_lazyLoadedSessionRecording']
                 lazy['_holdFlushUntilInteraction'] = false
@@ -2019,6 +2034,31 @@ describe('Lazy SessionRecording', () => {
                         expect.objectContaining({
                             $session_id: rotatedSessionId,
                             $snapshot_data: [meta, fullSnapshot, interaction],
+                        }),
+                        expect.any(Object)
+                    )
+                })
+
+                it('releases the hold on a $user_activity marker, as it does on an interaction', () => {
+                    const rotationTimestamp = rotateExternallyWhileUnknown()
+                    const meta = createMetaSnapshot({ timestamp: rotationTimestamp + 10 })
+                    const fullSnapshot = createFullSnapshot({ timestamp: rotationTimestamp + 20 })
+                    _emit(meta)
+                    _emit(fullSnapshot)
+
+                    const marker = createCustomSnapshot(
+                        { timestamp: rotationTimestamp + 1000 },
+                        { reason: 'voice_turn' },
+                        '$user_activity'
+                    )
+                    _emit(marker)
+                    vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                    expect(posthog.capture).toHaveBeenCalledWith(
+                        '$snapshot',
+                        expect.objectContaining({
+                            $session_id: rotatedSessionId,
+                            $snapshot_data: [meta, fullSnapshot, marker],
                         }),
                         expect.any(Object)
                     )

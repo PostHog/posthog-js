@@ -47,6 +47,8 @@ export const SESSION_RECORDING_SCRIPT_CONFIG = '$replay_script_config'
 export const SESSION_ID = '$sesid'
 export const SESSION_RECORDING_FIRST_FULL_SNAPSHOT_TIMESTAMP = '$debug_first_full_snapshot_timestamp'
 export const SESSION_RECORDING_FLUSHED_SIZE = '$sess_rec_flush_size'
+// replay custom event tag for activity the host app reports via markUserActivity; ingestion counts it as active time
+export const USER_ACTIVITY_EVENT_TAG = '$user_activity'
 export const GROUPS = '$groups'
 export const PRODUCT_TOURS = 'ph_product_tours'
 export const PRODUCT_TOURS_ACTIVATED = '$product_tours_activated'

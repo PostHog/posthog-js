@@ -7,6 +7,9 @@ Session replay in the browser SDK: decides when to record, runs the rrweb record
 - rrweb recorder events: the rrweb recorder hands replay the visitor's page changes, inputs and network requests
   handler: LazyLoadedSessionRecording in external/lazy-loaded-session-recorder.ts
   trust: visitor
+- host app activity marks: the host app calls posthog.markUserActivity to say the visitor is engaged without DOM input, such as by voice
+  handler: PostHog in packages/browser/src/posthog-core.ts
+  trust: host-app
 
 ## invariants
 

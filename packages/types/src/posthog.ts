@@ -537,6 +537,14 @@ export interface PostHog {
     sessionRecordingStarted(): boolean
 
     /**
+     * Tell PostHog the user is active when they interact without using the page, for example by voice.
+     * It keeps the session from timing out, and wakes an idle session recording on a visible page.
+     *
+     * @param reason - Optional short label shown on the recording timeline. Replay masking does not apply to it.
+     */
+    markUserActivity(reason?: string): void
+
+    /**
      * The session recording instance. May be undefined if session recording is not initialized.
      */
     sessionRecording?: {
