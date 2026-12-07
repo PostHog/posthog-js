@@ -17,6 +17,11 @@ export interface CaptureRequestExceptionOptions {
   url?: string
   /** The SDK captured the error on its own, so a captureException call for it in the same turn is skipped. */
   autocapture?: boolean
+  /**
+   * The Cookie header the request arrived with, read before the app could change the request's headers. A visitor
+   * that it opts out stays opted out, even when the app removed their cookies before it threw.
+   */
+  receivedCookie?: string
 }
 
 // The errors captured per request and project. Hooks that see one error for one request capture it once; a later
@@ -87,11 +92,11 @@ export function captureRequestException(
       return Promise.resolve()
     }
     const cookieOptions = getPostHogCookieReadOptions(posthog)
-    const optedOut = isPostHogCookieOptedOut(
-      request.headers.get('cookie') ?? undefined,
-      posthog.apiKey,
-      cookieOptions?.optOutCapturingByDefault === true
-    )
+    const isOptedOut = (cookie: string | undefined): boolean =>
+      isPostHogCookieOptedOut(cookie, posthog.apiKey, cookieOptions?.optOutCapturingByDefault === true)
+    const optedOut =
+      isOptedOut(request.headers.get('cookie') ?? undefined) ||
+      (options.receivedCookie !== undefined && isOptedOut(options.receivedCookie))
     const context = optedOut ? withoutVisitor(posthog.getContext()) : posthog.getContext()
 
     const properties: Record<string, any> = {}

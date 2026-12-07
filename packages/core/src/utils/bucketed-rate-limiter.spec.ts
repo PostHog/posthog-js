@@ -207,6 +207,69 @@ describe('BucketedRateLimiter', () => {
     })
   })
 
+  describe('maxBuckets', () => {
+    const limiterWith = (maxBuckets?: number): BucketedRateLimiter<string> =>
+      new BucketedRateLimiter({
+        bucketSize: 3,
+        refillRate: 1,
+        refillInterval: 1000,
+        maxBuckets,
+        _logger: {} as unknown as Logger,
+      })
+    const trackedKeys = (limiter: BucketedRateLimiter<string>): string[] => [...limiter['_buckets'].keys()]
+
+    test('keys past the limit share one bucket, and the keys before it keep their own', () => {
+      const limiter = limiterWith(2)
+      limiter.consumeRateLimit('TypeError')
+      limiter.consumeRateLimit('RangeError')
+
+      // A bucket of 3 lets 2 through, across all three keys.
+      expect(['OrderError1', 'OrderError2', 'OrderError3'].map((key) => limiter.consumeRateLimit(key))).toEqual([
+        false,
+        false,
+        true,
+      ])
+      expect(limiter.consumeRateLimit('TypeError')).toBe(false)
+      expect(trackedKeys(limiter)).toEqual(['TypeError', 'RangeError'])
+    })
+
+    test('a bucket that has refilled completely makes room for a new key', () => {
+      const limiter = limiterWith(1)
+      limiter.consumeRateLimit('TypeError')
+      vi.advanceTimersByTime(1000)
+
+      limiter.consumeRateLimit('RangeError')
+
+      expect(trackedKeys(limiter)).toEqual(['RangeError'])
+    })
+
+    test('looks for refilled buckets at most once per refill interval', () => {
+      const limiter = limiterWith(1)
+      limiter.consumeRateLimit('TypeError')
+      vi.advanceTimersByTime(500)
+      limiter.consumeRateLimit('RangeError')
+
+      // TypeError has refilled by now, but the last look was 700ms ago.
+      vi.advanceTimersByTime(700)
+      limiter.consumeRateLimit('SyntaxError')
+      expect(trackedKeys(limiter)).toEqual(['TypeError'])
+
+      vi.advanceTimersByTime(300)
+      limiter.consumeRateLimit('URIError')
+      expect(trackedKeys(limiter)).toEqual(['URIError'])
+    })
+
+    // Session replay's mutation throttler keeps a bucket per DOM node.
+    test('gives every key a bucket of its own by default', () => {
+      const limiter = limiterWith()
+      for (let node = 0; node < 5000; node++) {
+        limiter.consumeRateLimit(String(node))
+      }
+
+      expect(limiter['_buckets'].size).toBe(5000)
+    })
+  })
+
   describe('callback behavior', () => {
     test('invokes callback when bucket reaches zero', () => {
       const callback = vi.fn()

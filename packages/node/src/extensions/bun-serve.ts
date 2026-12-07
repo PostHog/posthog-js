@@ -11,13 +11,15 @@ type ServeCapture = {
   // Clients with the same project token and host send to the same project.
   key: string
   getContext: () => unknown
-  capture: (error: unknown, request: Request) => void
+  capture: (error: unknown, request: Request, cookie: string | undefined) => void
   flush: () => Promise<void>
 }
 
 type PendingCapture = {
   error: unknown
   request: Request
+  // The Cookie header the request arrived with.
+  cookie: string | undefined
   runInContext: ContextRunner
 }
 
@@ -71,20 +73,31 @@ function capturePendingError(registry: Registry, pending: PendingCapture): Serve
   }
   return pending.runInContext(() => {
     const target = captureTarget(registry)
-    target?.capture(pending.error, pending.request)
+    target?.capture(pending.error, pending.request, pending.cookie)
     return target
   })
 }
 
 // Bun calls the app's error handler before the next turn, so a captureException call there wins, with the identity,
 // properties and redaction the app gives it, and this capture is skipped.
-function report(registry: Registry, error: unknown, request: unknown): void {
+function report(registry: Registry, error: unknown, request: unknown, cookie: string | undefined): void {
   if (!(request instanceof Request)) {
     return
   }
-  const pending: PendingCapture = { error, request, runInContext: snapshotAsyncContext() }
+  const pending: PendingCapture = { error, request, cookie, runInContext: snapshotAsyncContext() }
   registry.pending.add(pending)
   nextTurn(() => capturePendingError(registry, pending))
+}
+
+// Read before the handler runs: a handler can change the request's headers, such as removing the visitor's cookies
+// before it forwards the request, and that must not turn their opt-out into consent.
+function receivedCookie(request: unknown): string | undefined {
+  try {
+    return request instanceof Request ? (request.headers.get('cookie') ?? '') : undefined
+  } catch {
+    // Reading it must not keep the handler from running.
+    return undefined
+  }
 }
 
 function wrapHandler(registry: Registry, handler: unknown): unknown {
@@ -92,16 +105,17 @@ function wrapHandler(registry: Registry, handler: unknown): unknown {
     return handler
   }
   return function (this: unknown, request: Request, ...rest: unknown[]): unknown {
+    const cookie = receivedCookie(request)
     let result: unknown
     try {
       result = (handler as Handler).call(this, request, ...rest)
     } catch (error) {
-      report(registry, error, request)
+      report(registry, error, request, cookie)
       throw error
     }
     if (result instanceof Promise) {
       return result.catch((error: unknown) => {
-        report(registry, error, request)
+        report(registry, error, request, cookie)
         throw error
       })
     }
@@ -214,8 +228,12 @@ export function instrumentBunServe(client: PostHogBackendClient): RuntimeExcepti
   const own: ServeCapture = {
     key: `${client.apiKey}@${client.host}`,
     getContext: () => client.getContext(),
-    capture: (error, request) => {
-      void captureRequestException(client, error, request, { source: SOURCE, autocapture: true })
+    capture: (error, request, cookie) => {
+      void captureRequestException(client, error, request, {
+        source: SOURCE,
+        autocapture: true,
+        receivedCookie: cookie,
+      })
     },
     flush: () => client.flush(),
   }

@@ -147,10 +147,9 @@ describe('Bun.serve', () => {
       call(server, server.options.fetch, new Request(`https://shop.example${path}`))
     }
 
-    expect((await sentEvents(posthog)).map((event) => event.properties.$request_path)).toEqual([
-      '/orders/1',
-      '/orders/2',
-    ])
+    // The two events are built concurrently, so either can be sent first.
+    const paths = (await sentEvents(posthog)).map((event) => event.properties.$request_path)
+    expect(paths.sort()).toEqual(['/orders/1', '/orders/2'])
   })
 
   it('captures through the client whose request context is active, among the clients of one project', async () => {
@@ -165,6 +164,32 @@ describe('Bun.serve', () => {
     await vi.runOnlyPendingTimersAsync()
 
     expect(await sentEvents(first, contextual)).toMatchObject([{ distinct_id: 'shopper-7' }])
+  })
+
+  it("keeps a visitor's opt-out when the handler removes their cookies before it throws", async () => {
+    installBun()
+    const posthog = track(createPostHog({ readPostHogCookie: true }))
+    const server = serve({
+      fetch: (request: Request) => {
+        // As a handler might before it forwards the request upstream.
+        request.headers.delete('cookie')
+        throw new Error('Upstream refused the order')
+      },
+    })
+    const request = new Request('https://shop.example/orders', {
+      headers: {
+        cookie: '__ph_opt_in_out_TEST_API_KEY=0',
+        'x-posthog-distinct-id': 'shopper-7',
+        'user-agent': 'TestAgent/1.0',
+      },
+    })
+
+    call(server, server.options.fetch, request)
+    const [event] = await sentEvents(posthog)
+
+    expect(event.distinct_id).not.toBe('shopper-7')
+    expect(event.properties).not.toHaveProperty('$user_agent')
+    expect(event.properties.$process_person_profile).toBe(false)
   })
 
   it('captures nothing, and warns once, while clients of two projects capture exceptions', async () => {

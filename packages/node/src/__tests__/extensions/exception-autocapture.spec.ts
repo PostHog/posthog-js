@@ -1361,4 +1361,29 @@ describe('exception autocapture', () => {
       await ph.shutdown()
     }
   })
+
+  // A server's exceptions can take their names from requests, and the limiter keeps what it tracks until shutdown.
+  it.each([
+    ['past the first 1000 types', 1000, (name: string) => `${name}Error`],
+    ['longer than 200 characters', 0, (name: string) => name.repeat(201)],
+  ])('rate limits exception types %s together', async (_case, earlierTypes, typeFrom) => {
+    const ph = new PostHog('TEST_API_KEY', { host: 'http://example.com', exceptionRateLimiterBucketSize: 3 })
+    const isRateLimited = (type: string): boolean =>
+      ph['errorTracking'].isRateLimited({
+        event: '$exception',
+        distinctId: 'distinct-id',
+        properties: { $exception_list: [{ type }] },
+      })
+
+    try {
+      for (let type = 0; type < earlierTypes; type++) {
+        isRateLimited(`OrderError${type}`)
+      }
+
+      // A bucket of 3 lets 2 through, across all three types.
+      expect(['Inventory', 'Payment', 'Shipping'].map(typeFrom).map(isRateLimited)).toEqual([false, false, true])
+    } finally {
+      await ph.shutdown()
+    }
+  })
 })

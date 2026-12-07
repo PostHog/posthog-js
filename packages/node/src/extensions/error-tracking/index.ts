@@ -15,6 +15,11 @@ import { BucketedRateLimiter, resolveExceptionRateLimiterConfig } from '@posthog
 import { ErrorTracking as CoreErrorTracking } from '@posthog/core'
 
 const SHUTDOWN_TIMEOUT = 2000
+// The rate limiter keeps a bucket for each exception type until shutdown, and a server's exceptions can take their
+// names from requests. So it keeps at most this many types, and types longer than this share one bucket.
+const MAX_RATE_LIMITED_TYPES = 1000
+const MAX_RATE_LIMITED_TYPE_LENGTH = 200
+const LONG_TYPE_KEY = '$long_exception_type'
 
 // Copy custom JSON containers only: null array entries and native values keep their meaning.
 function withoutNullObjectProperties(value: any): any {
@@ -110,9 +115,10 @@ export default class ErrorTracking {
     this._logger = _logger
 
     // Burst protection is scoped PER EXCEPTION TYPE: the rate limiter is keyed by exception type
-    // (see `consumeRateLimit(exceptionType)` below), so each distinct type gets its own fresh
-    // token bucket. There is no aggregate cap across all types — a burst made up of many distinct
-    // types is not throttled in total, only per individual type.
+    // (see `consumeRateLimit` below), so each distinct type gets its own fresh token bucket, up to
+    // MAX_RATE_LIMITED_TYPES of them. Types past those, and very long types, share one bucket;
+    // otherwise there is no aggregate cap across types — a burst made up of many distinct types is
+    // not throttled in total, only per individual type.
     //
     // By default each exception type captures ten exceptions before being rate limited, then
     // refills at a rate of one token / 10 second period (e.g. captures 1 rate-limited exception of
@@ -122,6 +128,7 @@ export default class ErrorTracking {
     this._rateLimiter = new BucketedRateLimiter({
       ...resolveExceptionRateLimiterConfig(options),
       refillInterval: 10000, // ten seconds in milliseconds
+      maxBuckets: MAX_RATE_LIMITED_TYPES,
       _logger: this._logger,
     })
 
@@ -236,7 +243,9 @@ export default class ErrorTracking {
    */
   isRateLimited(eventMessage: EventMessage): boolean {
     const exceptionType = eventMessage.properties?.$exception_list?.[0]?.type ?? 'Exception'
-    const isRateLimited = this._rateLimiter.consumeRateLimit(exceptionType)
+    const isRateLimited = this._rateLimiter.consumeRateLimit(
+      exceptionType.length > MAX_RATE_LIMITED_TYPE_LENGTH ? LONG_TYPE_KEY : exceptionType
+    )
     if (isRateLimited) {
       this._logger.info('Skipping exception capture because of client rate limiting.', {
         exception: exceptionType,
