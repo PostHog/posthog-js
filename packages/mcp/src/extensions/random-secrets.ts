@@ -17,12 +17,15 @@ const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[
 /** A key in JSON text, such as `"file":`. */
 const JSON_KEY = /"\s*:/
 const PATH_WORD = /^[a-z][a-z.]*$/
-/** A word of up to 16 letters such as `orders`, one letter and a number such as `p95`, or a number with a short unit such as `30` or `7d`. */
-const SEGMENT = '(?:[a-z]{1,16}|[a-z][0-9]+|[0-9]+[a-z]{0,2})'
+/**
+ * A word of up to 16 letters such as `orders`, one letter and a number such as `p95`, a number such as `30` or
+ * `20250514`, or a number of up to four digits with a short unit such as `7d`.
+ */
+const SEGMENT = '(?:[a-z]{1,16}|[a-z][0-9]+|[0-9]+|[0-9]{1,4}[a-z]{1,2})'
 /**
  * A lowercase name such as `orders_within_30_days`, whose separators would otherwise count as symbols.
- * A random `k3x9_q7m2`, a passphrase with digits on its words such as `vortex17-jigsaw4` and `v2_<random letters>`
- * are not names.
+ * A random `k3x9_q7m2`, a passphrase with digits on its words such as `vortex17-jigsaw4`, `v2_` before more than 16
+ * random letters and a recovery code such as `948307qx-260581vm` are not names.
  */
 const NAME = new RegExp(`^[_.-]*${SEGMENT}(?:[_.-]+${SEGMENT})*[_.-]*$`)
 /** posthog-python's limit, where matching a longer name costs memory. */

@@ -107,6 +107,7 @@ describe('buildCapturedMcpParameters', () => {
     ['a snake_case name with a number', 'orders_shipped_within_30_days', undefined],
     ['a snake_case name with a percentile', 'checkout_latency_seconds_p95', undefined],
     ['a dotted metric name', 'http.server.duration_p99', undefined],
+    ['a dated model id', 'claude-sonnet-4-20250514', undefined],
     ['names joined up to 256 characters', NAMES.repeat(3), undefined],
     ['names joined past 256 characters', NAMES.repeat(4), '[redacted].'],
     ['a random key split by underscores', 'k3x9_q7m2_z8w4_p1v6_r5t0', '[redacted]'],
@@ -118,6 +119,7 @@ describe('buildCapturedMcpParameters', () => {
     ['a version followed by random letters', 'v2_zqkmtvfjbdnrxwspghycuelaoski', '[redacted]'],
     ['a key of groups starting with a digit', '7kqzv-3mxpt-9brnw-2zflq', '[redacted]'],
     ['an uppercase key split by dashes', 'ABCDE-12345-FGHIJ-67890', '[redacted]'],
+    ['a recovery code of numbers with letters', '948307qx-260581vm-793214bz-609528wk', '[redacted]'],
   ])('masks %s as it should, in arguments and a response', (_name, text, masked = text) => {
     expect(buildCapturedMcpParameters({ method: 'tools/call', params: { name: 't', arguments: { text } } })).toEqual({
       request: { method: 'tools/call', params: { name: 't', arguments: { text: masked } } },
