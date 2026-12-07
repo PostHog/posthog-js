@@ -17,16 +17,22 @@ const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[
 /** A key in JSON text, such as `"file":`. */
 const JSON_KEY = /"\s*:/
 const PATH_WORD = /^[a-z][a-z.]*$/
-/** A word such as `Trout` or `p95`, or a number such as `30` or `7d`. */
-const SEGMENT = '(?:(?:[A-Z]?[a-z]+|[A-Z]+)[0-9]*|[0-9]+[a-z]*)'
-/** A name such as `orders_within_30_days`, whose separators are not symbols. A random `k3x9_q7m2` is not one. */
-const NAME = new RegExp(`^[_.-]*${SEGMENT}(?:[_.-]+${SEGMENT})*[_.-]*$`)
+/** A word such as `orders` or `p95`, or a number such as `30` or `7d`, in one case. */
+const LOWER_SEGMENT = '(?:[a-z]+[0-9]*|[0-9]+[a-z]*)'
+const UPPER_SEGMENT = '(?:[A-Z]+[0-9]*|[0-9]+[A-Z]*)'
+/**
+ * A name such as `orders_within_30_days`, whose separators are not symbols.
+ * A random `k3x9_q7m2` and a capitalized passphrase such as `Trout-Cobalt-Ample-Pivot` are not names.
+ */
+const NAME = new RegExp(
+  `^[_.-]*(?:${LOWER_SEGMENT}(?:[_.-]+${LOWER_SEGMENT})*|${UPPER_SEGMENT}(?:[_.-]+${UPPER_SEGMENT})*)[_.-]*$`
+)
 /** posthog-python's limit, where matching a longer name costs memory. A longer word counts its separators. */
 const NAME_MAX_LENGTH = 256
 
 /**
  * Replaces words that look like a random key, with posthog-python's thresholds.
- * Only for values: it reads a name such as `Get_Organization_Memberships_2` as a key.
+ * Only for values: it reads a name such as `Get_Organization_Memberships` as a key.
  */
 export function redactRandomSecrets(text: string): string {
   // In JSON text every value is quoted, so a quoted word is judged only in prose.
