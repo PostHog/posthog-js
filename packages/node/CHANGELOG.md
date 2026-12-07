@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.8.2
+
+### Patch Changes
+
+- [#6079](https://github.com/PostHog/posthog-js/pull/6079) [`a3af580`](https://github.com/PostHog/posthog-js/commit/a3af58016af82b23acf4272507a11ae9f1119faa) Thanks [@marandaneto](https://github.com/marandaneto)! - Type-check apps that don't install `@types/express`. The Express helpers' types no longer import from `express`.
+  (2026-12-07)
+
 ## 6.8.1
 
 ### Patch Changes
