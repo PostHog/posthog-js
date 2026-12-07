@@ -1,12 +1,5 @@
 import { stripUrlHash } from '@posthog/core'
 
-export function normalizeRequestCurrentUrl(
-  currentUrl: string | undefined,
-  disableCaptureUrlHashes: boolean
-): string | undefined {
-  return disableCaptureUrlHashes ? stripUrlHash(currentUrl) : currentUrl
-}
-
 export function normalizeRequestPath(path: string | undefined, disableCaptureUrlHashes: boolean): string | undefined {
   const pathWithoutSearch = stripUrlSearch(path)
   return disableCaptureUrlHashes ? stripUrlHash(pathWithoutSearch) : pathWithoutSearch
