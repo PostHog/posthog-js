@@ -123,7 +123,7 @@ const NUMBER = definition('page-size', filters([targeted(25)], 'number', 10))
 const OBJECT = definition('reader-layout', filters([targeted({ columns: 2, sidebar: { open: true } })], 'object', null))
 const NULL_DEFAULT = definition(
   'quiet-hours',
-  filters([targeted(true, [person('plan', 'exact', 'pro')])], 'boolean', null)
+  filters([targeted('evening', [person('plan', 'exact', 'pro')])], 'string', null)
 )
 const SPLIT = definition('shelf-order', filters([experiment()], 'string', 'title'), { has_experiment: true })
 const UNKNOWN_VERSION = definition('future-format', { ...filters([targeted(true)]), version: 3 })
@@ -645,6 +645,16 @@ const UNDECIDED: Record<string, [PostHogFeatureFlag, Json, string]> = {
   'a number in a filter that compares text': [
     definition('future-format', filters([targeted(true, [person('shelf', 'exact', 7)])])),
     { shelf: '7' },
+    'unsupported_definition',
+  ],
+  'a number filter that holds text': [
+    definition('future-format', filters([targeted(true, [person('age', 'gt', 'thirty')])])),
+    { age: 31 },
+    'unsupported_definition',
+  ],
+  'a boolean flag with a null default': [
+    definition('future-format', filters([targeted(true)], 'boolean', null)),
+    {},
     'unsupported_definition',
   ],
 }
@@ -1812,7 +1822,7 @@ describe('the corpora through the client', () => {
 
     // Results through the client; results it cannot reproduce; errors and parse errors.
     expect([reached.length, succeeding.length - reached.length, REPLAYED.length - succeeding.length]).toEqual([
-      218, 8, 43,
+      214, 8, 48,
     ])
     // The cases in another timezone than UTC run with the timezone the feed names.
     expect(reached.filter((testCase) => testCase.context.timezone !== 'UTC').length).toBe(8)
