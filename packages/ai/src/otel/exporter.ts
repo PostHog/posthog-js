@@ -12,6 +12,8 @@ const DEFAULT_OTEL_HOST = 'https://us.i.posthog.com'
 // published subpath does not require the exporter package's transitive dependencies.
 const EXPORT_SUCCESS = 0
 
+type ExportResultCallback = (result: { code: number; error?: Error }) => void
+
 function normalizeToken(value?: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
@@ -101,7 +103,7 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
     }
   }
 
-  override export(spans: ReadableSpan[], resultCallback: (result: { code: number; error?: Error }) => void): void {
+  override export(spans: ReadableSpan[], resultCallback: ExportResultCallback): void {
     if (this.disabled) {
       // Intentionally report success: missing or blank tokens disable exporting as a compatibility no-op.
       // Reporting failure would make OpenTelemetry treat every span as an export error.
@@ -122,10 +124,7 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
   }
 
   // Sends chunks one after another and stops at the first failure, so the callback runs once.
-  private exportInChunks(
-    spans: ReadableSpan[],
-    resultCallback: (result: { code: number; error?: Error }) => void
-  ): void {
+  private exportInChunks(spans: ReadableSpan[], resultCallback: ExportResultCallback): void {
     const sendChunk = (start: number): void => {
       const end = start + MAX_SPANS_PER_REQUEST
       const chunk = spans.slice(start, end)
