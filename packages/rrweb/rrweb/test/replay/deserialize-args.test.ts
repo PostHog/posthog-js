@@ -90,8 +90,8 @@ describe('deserializeArg', () => {
     // Object.values also records enumerable properties a page added.
     [
       'Float32Array with an added property',
-      Object.assign(new Float32Array([4, 2]), { unit: '3' }),
-      new Float32Array([4, 2, 3]),
+      Object.assign(new Float32Array([4, 2]), { unit: '3', meta: {} }),
+      new Float32Array([4, 2, 3, NaN]),
     ],
     // The recorder writes the subclass name of the browser Buffer polyfill.
     [
@@ -173,10 +173,6 @@ describe('deserializeArg', () => {
 
   it.each([
     ['a typed array given a length', { rr_type: 'Float32Array', args: [4] }],
-    [
-      'a typed array given non-numeric values',
-      { rr_type: 'Float32Array', args: [['1', {}]] },
-    ],
     [
       'a DataView over a value that is not an ArrayBuffer',
       { rr_type: 'DataView', args: [[0, 0, 0, 0], 0, 4] },

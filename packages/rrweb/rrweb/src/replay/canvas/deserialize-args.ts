@@ -30,18 +30,13 @@ type DecodeNested = (arg: CanvasArg) => Promise<unknown>;
 type ArgsDecoder = (args: unknown[], decodeNested: DecodeNested) => unknown;
 
 // The recorder serializes a typed array with Object.values, which also picks
-// up enumerable properties that a page added to the array. JSON turns NaN and
-// Infinity into null. The typed array constructor converts each primitive to
-// a number as it did before, so any primitive is accepted and objects are not.
-function isRecordedNumberList(values: unknown): values is number[] {
-  return (
-    Array.isArray(values) &&
-    values.every(
-      (value) =>
-        value === null ||
-        ['number', 'string', 'boolean'].includes(typeof value),
-    )
-  );
+// up enumerable properties that a page added to the array, and JSON turns NaN
+// and Infinity into null. The typed array constructor converts each entry to a
+// number as it did before. Entries come from JSON, so they carry no functions.
+// Only the list itself is required: a length instead of a list would make the
+// replayer allocate memory that the event does not carry.
+function isRecordedValueList(values: unknown): values is number[] {
+  return Array.isArray(values);
 }
 
 function isNonNegativeInteger(value: unknown): value is number {
@@ -59,7 +54,7 @@ function typedArrayDecoder(
   TypedArray: new (values: ArrayLike<number>) => unknown,
 ): ArgsDecoder {
   return ([values]) => {
-    if (!isRecordedNumberList(values)) throw unsupportedArg();
+    if (!isRecordedValueList(values)) throw unsupportedArg();
     return new TypedArray(values);
   };
 }
@@ -68,8 +63,6 @@ function typedArrayDecoder(
 // `{ rr_type, args }` form, and nothing else. Recorded events are untrusted
 // input, so a type name must never select a global constructor, and each
 // decoder checks the argument shape that the recorder writes for its type.
-// The typed array decoders need a list of values, so a recorded length cannot
-// make the replayer allocate memory that the event does not carry.
 const ARGS_DECODERS: ReadonlyMap<string, ArgsDecoder> = new Map<
   string,
   ArgsDecoder
