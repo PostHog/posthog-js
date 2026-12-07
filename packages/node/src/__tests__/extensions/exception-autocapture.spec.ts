@@ -1416,6 +1416,24 @@ describe('exception autocapture', () => {
     }
   })
 
+  // A request error's type can come from the request, so new types on every request still admit a bounded number.
+  it('admits a bounded number of request errors in total, however their types vary', async () => {
+    const ph = new PostHog('TEST_API_KEY', { host: 'http://example.com' })
+    const types = Array.from({ length: 150 }, (_, index) => `OrderError${index}`)
+    const admitted = (forRequest: boolean): string[] =>
+      types.filter(
+        (type) => !ph['errorTracking'].isRateLimited({ properties: { $exception_list: [{ type }] } }, forRequest)
+      )
+
+    try {
+      // Each type is new, so its own bucket lets it through. The shared bucket of 100 lets 99 through.
+      expect(admitted(true)).toHaveLength(99)
+      expect(admitted(false)).toHaveLength(150)
+    } finally {
+      await ph.shutdown()
+    }
+  })
+
   it('keeps the buckets of process errors apart from those of request errors', async () => {
     const ph = new PostHog('TEST_API_KEY', { host: 'http://example.com', exceptionRateLimiterBucketSize: 3 })
     const message = {

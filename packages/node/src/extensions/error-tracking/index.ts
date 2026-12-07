@@ -20,6 +20,10 @@ const SHUTDOWN_TIMEOUT = 2000
 const MAX_RATE_LIMITED_TYPES = 1000
 const MAX_RATE_LIMITED_TYPE_LENGTH = 200
 const LONG_TYPE_KEY = '$long_exception_type'
+// Request errors also share one bucket, so types that change on every request still admit a burst of 99, then 100
+// per refill interval, however many types there are.
+const REQUEST_ERRORS_BUCKET_SIZE = 100
+const ALL_REQUEST_ERRORS_KEY = '$request_errors'
 
 // Copy custom JSON containers only: null array entries and native values keep their meaning.
 function withoutNullObjectProperties(value: any): any {
@@ -107,6 +111,7 @@ export default class ErrorTracking {
   // For errors caught while handling a request. Their names can come from the request, so they get buckets of their
   // own, and request traffic never uses up the buckets that process errors need.
   private _requestRateLimiter: BucketedRateLimiter<string>
+  private _allRequestErrorsLimiter: BucketedRateLimiter<string>
   private _logger: Logger
   private _autocaptureClient?: AutocaptureClient
   private _stopAutocapture?: () => void
@@ -119,9 +124,10 @@ export default class ErrorTracking {
 
     // Burst protection is scoped PER EXCEPTION TYPE: the rate limiter is keyed by exception type
     // (see `consumeRateLimit` below), so each distinct type gets its own fresh token bucket, up to
-    // MAX_RATE_LIMITED_TYPES of them. Types past those, and very long types, share one bucket;
-    // otherwise there is no aggregate cap across types — a burst made up of many distinct types is
-    // not throttled in total, only per individual type.
+    // MAX_RATE_LIMITED_TYPES of them. Types past those, and very long types, share one bucket.
+    // Request errors also share a bucket across all their types; otherwise there is no aggregate cap
+    // across types — a burst of process errors made up of many distinct types is not throttled in
+    // total, only per individual type.
     //
     // By default each exception type captures ten exceptions before being rate limited, then
     // refills at a rate of one token / 10 second period (e.g. captures 1 rate-limited exception of
@@ -137,6 +143,12 @@ export default class ErrorTracking {
       })
     this._rateLimiter = createRateLimiter()
     this._requestRateLimiter = createRateLimiter()
+    this._allRequestErrorsLimiter = new BucketedRateLimiter({
+      bucketSize: REQUEST_ERRORS_BUCKET_SIZE,
+      refillRate: REQUEST_ERRORS_BUCKET_SIZE,
+      refillInterval: 10000,
+      _logger: this._logger,
+    })
 
     this.startAutocaptureIfEnabled()
   }
@@ -294,9 +306,12 @@ export default class ErrorTracking {
   isRateLimited(eventMessage: Pick<EventMessage, 'properties'>, forRequest = false): boolean {
     const exceptionType = eventMessage.properties?.$exception_list?.[0]?.type ?? 'Exception'
     const rateLimiter = forRequest ? this._requestRateLimiter : this._rateLimiter
-    const isRateLimited = rateLimiter.consumeRateLimit(
-      exceptionType.length > MAX_RATE_LIMITED_TYPE_LENGTH ? LONG_TYPE_KEY : exceptionType
-    )
+    const isRateLimited =
+      rateLimiter.consumeRateLimit(
+        exceptionType.length > MAX_RATE_LIMITED_TYPE_LENGTH ? LONG_TYPE_KEY : exceptionType
+      ) ||
+      // Only after its type lets it through, so a type that is already limited never uses up the shared bucket.
+      (forRequest && this._allRequestErrorsLimiter.consumeRateLimit(ALL_REQUEST_ERRORS_KEY))
     if (isRateLimited) {
       this._logger.info('Skipping exception capture because of client rate limiting.', {
         // This log skips `beforeSend`, and a request error's type can come from the request.
@@ -339,6 +354,7 @@ export default class ErrorTracking {
   shutdown(): void {
     this._rateLimiter.stop()
     this._requestRateLimiter.stop()
+    this._allRequestErrorsLimiter.stop()
     this.capturePendingExceptions()
     this._stopAutocapture?.()
     this._stopAutocapture = undefined
