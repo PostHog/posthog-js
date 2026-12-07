@@ -440,4 +440,26 @@ describe('PostHogTraceExporter request size limit', () => {
     expect(callback).toHaveBeenCalledTimes(1)
     expect(callback).toHaveBeenCalledWith({ code: 0 })
   })
+
+  it('counts only the AI spans it sends toward the limit', () => {
+    getSuperExport().mockImplementation((_spans, callback) => callback({ code: 0 }))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    const spans = makeSpans(150).flatMap((span, i) => (i < 60 ? [span, makeSpan(`http.request.${i}`)] : [span]))
+
+    exporter.export(spans, vi.fn())
+
+    expect(chunkSizes()).toEqual([100, 50])
+  })
+
+  it('splits spans into requests after privacy mode strips their content', () => {
+    getSuperExport().mockImplementation((_spans, callback) => callback({ code: 0 }))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN, privacyMode: true })
+    const spans = Array.from({ length: 150 }, (_, i) => makeSpan(`gen_ai.chat.${i}`, { 'gen_ai.prompt': 'secret' }))
+
+    exporter.export(spans, vi.fn())
+
+    expect(chunkSizes()).toEqual([100, 50])
+    const sent = getSuperExport().mock.calls.flatMap((call) => call[0])
+    expect(sent.some((span: ReadableSpan) => 'gen_ai.prompt' in span.attributes)).toBe(false)
+  })
 })
