@@ -650,6 +650,12 @@ describe(`Autocapture utility functions`, () => {
             expect(getDirectAndNestedSpanText(button)).toBe(``)
         })
 
+        it(`should drop the text when child spans split the digit groups of a card number`, () => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = `Pay with <span>41</span><span>11 </span><span>11</span><span>11 </span><span>1111 </span><span>1111</span>`
+            expect(getDirectAndNestedSpanText(button)).toBe(``)
+        })
+
         it(`should properly handle quotation marks in link text`, () => {
             const link = document!.createElement('a')
             link.innerHTML = `Click here to "get started" today!`

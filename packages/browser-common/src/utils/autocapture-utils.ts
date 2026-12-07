@@ -702,6 +702,27 @@ function containsCreditCardNumber(value: string): boolean {
 const isIdentifierCharacter = (character: string | undefined): boolean =>
     !!character && identifierCharacterRegex.test(character)
 
+const uuidLength = 36
+
+// The digit groups of a UUID can look like a card number.
+function isInsideUuid(text: string, start: number, end: number): boolean {
+    if (end - start > uuidLength) {
+        return false
+    }
+    const windowStart = Math.max(0, start - uuidLength)
+    const uuidRegex = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
+    const nearbyText = text.slice(windowStart, end + uuidLength)
+    let match: RegExpExecArray | null
+    while ((match = uuidRegex.exec(nearbyText))) {
+        const uuidStart = windowStart + match.index
+        if (uuidStart <= start && end <= uuidStart + uuidLength) {
+            return true
+        }
+        uuidRegex.lastIndex = match.index + 1
+    }
+    return false
+}
+
 // Only whole digit groups can form a card number, so a list of unrelated numbers is kept.
 function removeCreditCardNumbers(text: string): string {
     return text.replace(groupedDigitsRegex, (run: string, offset: number) => {
@@ -721,10 +742,11 @@ function removeCreditCardNumbers(text: string): string {
                 for (let j = i; j < lastGroup && digits.length < maxCCLength; j += 2) {
                     digits += parts[j]
                     if (anchoredCCRegex.test(digits) && passesLuhnCheck(digits)) {
-                        // dash-only groups joined to an identifier by a dash are part of it, such as a UUID
+                        // dash-only groups joined to an identifier by a dash are part of it
                         const isIdentifierPart =
-                            ((i === 0 && joinedAtStart) || (j === parts.length - 1 && joinedAtEnd)) &&
-                            !/\s/.test(parts.slice(i, j + 1).join(''))
+                            (((i === 0 && joinedAtStart) || (j === parts.length - 1 && joinedAtEnd)) &&
+                                !/\s/.test(parts.slice(i, j + 1).join(''))) ||
+                            isInsideUuid(text, offset, end)
                         if (!isIdentifierPart) {
                             removeUpTo = Math.max(removeUpTo, j)
                         }
@@ -739,9 +761,9 @@ function removeCreditCardNumbers(text: string): string {
     })
 }
 
-// The text of an element and its descendants in document order, with a space between text nodes.
+// The text nodes of an element and its descendants in document order.
 // Returns undefined when the element is too large to check.
-function getDescendantText(el: Element): string | undefined {
+function getDescendantTexts(el: Element): string[] | undefined {
     const texts: string[] = []
     const nodes: Node[] = [el]
     let length = 0
@@ -763,8 +785,10 @@ function getDescendantText(el: Element): string | undefined {
             }
         }
     }
-    return texts.join(' ')
+    return texts
 }
+
+const containsGroupedCreditCardNumber = (text: string): boolean => removeCreditCardNumbers(text) !== text
 
 // A card number can be split across text nodes or child elements, so text that still holds
 // digits is dropped when the element holds a card number in document order.
@@ -773,8 +797,11 @@ function removeSplitCreditCardNumbers(el: Element, text: string): string {
     if (!/[0-9]/.test(safeText)) {
         return safeText
     }
-    const descendantText = getDescendantText(el)
-    return isUndefined(descendantText) || removeCreditCardNumbers(descendantText) !== descendantText ? '' : safeText
+    // a text node boundary can be between two digit groups or inside one, so both readings are checked
+    const texts = getDescendantTexts(el)
+    return !texts || containsGroupedCreditCardNumber(texts.join(' ')) || containsGroupedCreditCardNumber(texts.join(''))
+        ? ''
+        : safeText
 }
 
 function containsSSN(value: string): boolean {
@@ -819,7 +846,7 @@ export function shouldCaptureValue(value: string, anchorRegexes = true): boolean
         // check to see if input value looks like a credit card number
         // see: https://www.safaribooksonline.com/library/view/regular-expressions-cookbook/9781449327453/ch04s20.html
         const containsCreditCard = anchorRegexes
-            ? anchoredCCRegex.test((value || '').replace(/[- ]/g, '')) || removeCreditCardNumbers(value) !== value
+            ? anchoredCCRegex.test((value || '').replace(/[- ]/g, '')) || containsGroupedCreditCardNumber(value)
             : containsCreditCardNumber(value)
         if (containsCreditCard) {
             return false

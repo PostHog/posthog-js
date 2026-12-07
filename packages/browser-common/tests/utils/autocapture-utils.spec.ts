@@ -109,6 +109,19 @@ describe('autocapture utils', () => {
             expect(shouldCaptureValue('Card 4111 1111 1111 1111')).toBe(false)
             expect(shouldCaptureValue('10 20 30 40 50 60 70 80 90 100')).toBe(true)
             expect(shouldCaptureValue('/projects/586aea1f-b65f-4074-9103-53342f97dde7/settings')).toBe(true)
+            expect(shouldCaptureValue('/projects/586aea1f-baa4-4111-8111-1118abcdefab/settings')).toBe(true)
+        })
+
+        it.each([
+            'card4111111111111111',
+            '4111111111111111x',
+            'order_4111111111111111',
+            'hello5500000000000004world',
+            'PAN4111-1111-1111-1111',
+            'card4111-1111-1111-1111s',
+            'id_4111-1111-1111-1111_v2',
+        ])('does not capture a card number that touches a word: %s', (value) => {
+            expect(shouldCaptureValue(value)).toBe(false)
         })
 
         it('captures regular text values', () => {
