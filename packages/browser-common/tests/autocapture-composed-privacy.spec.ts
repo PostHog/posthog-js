@@ -256,5 +256,44 @@ describe('autocapture composed-tree privacy', () => {
             document.body.append(host)
             expect(getSafeText(host.shadowRoot!.querySelector('button')!)).toBe('')
         })
+
+        it('drops light-DOM text of a shadow host that holds a card number', () => {
+            document.body.innerHTML = '<button id="b"><span id="h"><span>4111 1111</span> 1111 1111</span></button>'
+            document.getElementById('h')!.attachShadow({ mode: 'open' }).innerHTML = 'Pay'
+            expect(capturedTexts(document.getElementById('b')!).join(' ')).not.toContain('4111')
+        })
+
+        it('drops light-DOM text of a shadow host that completes a card number with the text before it', () => {
+            document.body.innerHTML = '<button id="b">Pay <span id="h"><span>4111 1111</span> 1111 1111</span></button>'
+            document.getElementById('h')!.attachShadow({ mode: 'open' }).innerHTML = 'x'
+            expect(capturedTexts(document.getElementById('h')!).join(' ')).not.toContain('4111')
+        })
+
+        it('drops light-DOM text of a shadow host slotted into another shadow host', () => {
+            document.body.innerHTML =
+                '<button id="b"><span id="outer"><span id="inner"><span>4111 1111</span> 1111 1111</span></span></button>'
+            document.getElementById('outer')!.attachShadow({ mode: 'open' }).innerHTML = '<slot></slot>'
+            document.getElementById('inner')!.attachShadow({ mode: 'open' }).innerHTML = 'Pay'
+            expect(capturedTexts(document.getElementById('b')!).join(' ')).not.toContain('4111')
+        })
+
+        it('keeps the text of a large element that holds a shadow host', () => {
+            const button = document.createElement('button')
+            button.append('Order 12')
+            const host = document.createElement('span')
+            host.attachShadow({ mode: 'open' }).innerHTML = 'icon'
+            button.append(host)
+            for (let i = 0; i < 8000; i++) {
+                button.append(document.createElement('i'))
+            }
+            document.body.append(button)
+            expect(capturedTexts(button)).toContain('Order 12')
+        })
+
+        it('keeps the light-DOM text of a shadow host that is not a card number', () => {
+            document.body.innerHTML = '<button id="b"><span id="h"><span>12 34</span> 56</span></button>'
+            document.getElementById('h')!.attachShadow({ mode: 'open' }).innerHTML = 'Pay'
+            expect(capturedTexts(document.getElementById('b')!).join(' ')).toContain('12 34')
+        })
     })
 })

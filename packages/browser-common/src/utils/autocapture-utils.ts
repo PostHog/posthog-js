@@ -769,17 +769,19 @@ interface SplitCCCheckBudget {
     length: number
 }
 
-// one extraction checks its target up to three times: its own text, its nested text and the result
+// one extraction checks its target up to three times: its own text, its nested text and the result,
+// and each check reads the tree up to three ways (see TreeReading)
 const splitCCChecksPerExtraction = 3
+const splitCCReadingsPerCheck = 3
 
 const newSplitCCCheckBudget = (): SplitCCCheckBudget => ({
-    nodes: maxSplitCCCheckNodes * splitCCChecksPerExtraction,
-    length: maxSplitCCCheckLength * splitCCChecksPerExtraction,
+    nodes: maxSplitCCCheckNodes * splitCCChecksPerExtraction * splitCCReadingsPerCheck,
+    length: maxSplitCCCheckLength * splitCCChecksPerExtraction * splitCCReadingsPerCheck,
 })
 
 // The text nodes of an element and its descendants in document order.
 // Returns undefined when the element is too large to check or the budget runs out.
-function getDescendantTexts(el: Element, budget: SplitCCCheckBudget, slots: SlotReading): string[] | undefined {
+function getDescendantTexts(el: Element, budget: SplitCCCheckBudget, reading: TreeReading): string[] | undefined {
     const texts: string[] = []
     const nodes: Node[] = [el]
     let length = 0
@@ -798,7 +800,7 @@ function getDescendantTexts(el: Element, budget: SplitCCCheckBudget, slots: Slot
                 return undefined
             }
         } else {
-            const children = composedChildNodes(node, slots)
+            const children = composedChildNodes(node, reading)
             for (let i = children.length - 1; i >= 0; i--) {
                 nodes.push(children[i]!)
             }
@@ -807,24 +809,32 @@ function getDescendantTexts(el: Element, budget: SplitCCCheckBudget, slots: Slot
     return texts
 }
 
-// A slot with assigned nodes is read twice, once with its assigned nodes and once with its fallback,
-// because either can complete a card number with the text around the slot.
-interface SlotReading {
-    fallback: boolean
+// The tree is read up to three ways because the text collectors and the rendered page disagree on it:
+// 'assigned' follows shadow roots and slot assignment, 'fallback' reads a slot's own children instead,
+// and 'light' ignores shadow roots and slots, as the collectors do. Any of them can complete a card number.
+interface TreeReading {
+    mode: 'assigned' | 'fallback' | 'light'
     hasAssignedSlot: boolean
+    hasShadowHost: boolean
 }
 
 // the element chain walks from a shadow tree to its host and from a slotted node to its slot,
 // so the scan reads the open shadow root and the slots in it
-function composedChildNodes(node: Node, slots: SlotReading): ArrayLike<Node> {
+function composedChildNodes(node: Node, reading: TreeReading): ArrayLike<Node> {
     const shadowRoot = (node as Element).shadowRoot
     if (shadowRoot) {
-        return shadowRoot.childNodes
+        reading.hasShadowHost = true
+        if (reading.mode !== 'light') {
+            return shadowRoot.childNodes
+        }
+    }
+    if (reading.mode === 'light') {
+        return node.childNodes || []
     }
     const assigned = isTag(node as Element, 'slot') ? (node as HTMLSlotElement).assignedNodes?.() : undefined
     if (assigned && assigned.length) {
-        slots.hasAssignedSlot = true
-        if (!slots.fallback) {
+        reading.hasAssignedSlot = true
+        if (reading.mode === 'assigned') {
             return assigned
         }
     }
@@ -857,15 +867,23 @@ function removeSplitCreditCardNumbers(el: Element, text: string, budget: SplitCC
     if (!/[0-9]/.test(safeText)) {
         return safeText
     }
-    const slots: SlotReading = { fallback: false, hasAssignedSlot: false }
-    if (holdsSplitCreditCardNumber(getDescendantTexts(el, budget, slots))) {
+    const reading: TreeReading = { mode: 'assigned', hasAssignedSlot: false, hasShadowHost: false }
+    if (holdsSplitCreditCardNumber(getDescendantTexts(el, budget, reading))) {
         return ''
     }
-    if (!slots.hasAssignedSlot) {
-        return safeText
+    if (reading.hasAssignedSlot) {
+        reading.mode = 'fallback'
+        if (holdsSplitCreditCardNumber(getDescendantTexts(el, budget, reading))) {
+            return ''
+        }
     }
-    slots.fallback = true
-    return holdsSplitCreditCardNumber(getDescendantTexts(el, budget, slots)) ? '' : safeText
+    if (reading.hasShadowHost) {
+        reading.mode = 'light'
+        if (holdsSplitCreditCardNumber(getDescendantTexts(el, budget, reading))) {
+            return ''
+        }
+    }
+    return safeText
 }
 
 // a text node boundary can be between two digit groups or inside one, so both readings are checked
