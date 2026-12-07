@@ -366,7 +366,9 @@ export function isTextSelectionTarget(el: Element | null): boolean {
     if (isTag(el, 'input')) {
         return includes(TEXT_SELECTION_INPUT_TYPES, (el.getAttribute('type') || '').toLowerCase())
     }
-    return isContentEditableTarget(el)
+    // the ancestor walk fails closed for privacy; here the browser's own answer wins when it has one
+    const nativeEditable = (el as Partial<HTMLElement>).isContentEditable
+    return isBoolean(nativeEditable) ? nativeEditable : isContentEditableTarget(el)
 }
 
 export function shouldCaptureRageclick(el: Element | null, _config: PostHogConfig['rageclick']) {

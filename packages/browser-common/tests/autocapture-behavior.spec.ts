@@ -616,6 +616,16 @@ describe('Autocapture behavior', () => {
                         }
                     }
                 )
+
+                it('rapid clicks on an element the browser reports as not editable capture $rageclick', () => {
+                    const host = document.createElement('div')
+                    host.setAttribute('contenteditable', 'true')
+                    const button = document.createElement('button')
+                    host.attachShadow({ mode: 'open' }).appendChild(button)
+                    Object.defineProperty(button, 'isContentEditable', { value: false })
+
+                    expect(rageClickThreeTimes(button, host)).toContain('$rageclick')
+                })
             })
 
             describe('when steppers are in the content ignorelist', () => {
