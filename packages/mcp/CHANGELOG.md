@@ -1,5 +1,12 @@
 # @posthog/mcp
 
+## 1.14.0
+
+### Minor Changes
+
+- [#6075](https://github.com/PostHog/posthog-js/pull/6075) [`e65eeb5`](https://github.com/PostHog/posthog-js/commit/e65eeb57eb1f86e5311563ea543760a95b6459a8) Thanks [@lucasheriques](https://github.com/lucasheriques)! - Add `captureParameters`, `captureResponses` and `captureErrorMessages` options to turn off payload capture without building the payloads.
+  (2026-12-07)
+
 ## 1.13.0
 
 ### Minor Changes

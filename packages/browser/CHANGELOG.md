@@ -1,5 +1,14 @@
 # posthog-js
 
+## 1.457.12
+
+### Patch Changes
+
+- [#6070](https://github.com/PostHog/posthog-js/pull/6070) [`50475c9`](https://github.com/PostHog/posthog-js/commit/50475c91bd3722a67a568717426662e8b92ebae4) Thanks [@pauldambra](https://github.com/pauldambra)! - Update DOMPurify to 3.5.0.
+  (2026-12-07)
+- Updated dependencies [[`50475c9`](https://github.com/PostHog/posthog-js/commit/50475c91bd3722a67a568717426662e8b92ebae4)]:
+  - @posthog/browser-common@0.15.6
+
 ## 1.457.11
 
 ### Patch Changes
