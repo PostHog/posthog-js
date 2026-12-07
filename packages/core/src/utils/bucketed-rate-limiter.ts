@@ -38,7 +38,9 @@ export class BucketedRateLimiter<T extends string | number> {
   private _refillRate: number
   private _refillInterval: number
   private _onBucketRateLimited?: (key: T) => void
-  private _buckets: Record<string, Bucket> = {}
+  // A Map, because a key can come from an exception's name, and a key such as `__proto__` on a plain object would
+  // reach Object.prototype.
+  private _buckets = new Map<string, Bucket>()
 
   constructor(options: {
     bucketSize: number
@@ -68,11 +70,11 @@ export class BucketedRateLimiter<T extends string | number> {
     const now = Date.now()
     const keyStr = String(key)
 
-    let bucket = this._buckets[keyStr]
+    let bucket = this._buckets.get(keyStr)
 
     if (!bucket) {
       bucket = { tokens: this._bucketSize, lastAccess: now }
-      this._buckets[keyStr] = bucket
+      this._buckets.set(keyStr, bucket)
     } else {
       this._applyRefill(bucket, now)
     }
@@ -91,6 +93,6 @@ export class BucketedRateLimiter<T extends string | number> {
   }
 
   public stop(): void {
-    this._buckets = {}
+    this._buckets.clear()
   }
 }
