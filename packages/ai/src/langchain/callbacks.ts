@@ -930,6 +930,9 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
       additionalTokenData.reasoningTokens = usage.output_token_details.reasoning
     } else if (usage.reasoningTokens != null) {
       additionalTokenData.reasoningTokens = usage.reasoningTokens
+    } else if (rawUsage?.output_tokens_details?.thinking_tokens != null) {
+      // Anthropic: @langchain/anthropic leaves thinking tokens out of usage_metadata.
+      additionalTokenData.reasoningTokens = rawUsage.output_tokens_details.thinking_tokens
     }
 
     // Extract web search counts from various provider formats
