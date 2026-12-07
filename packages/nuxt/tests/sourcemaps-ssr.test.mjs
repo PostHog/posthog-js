@@ -183,11 +183,14 @@ assert.throws(
 // `nuxt prepare` runs on install, where a config error must not fail the install.
 assert.doesNotThrow(() => setupWithConfig({ serverConfig: { before_send: () => null }, prepare: true }))
 assert.deepEqual(
-  setupWithConfig({ clientConfig: { capture_pageview: false }, serverConfig: { flushAt: 1, requestContext: true } }),
+  setupWithConfig({
+    clientConfig: { capture_pageview: false, ui_host: null },
+    serverConfig: { flushAt: 1, requestContext: true },
+  }),
   {
     public: {
       posthog: { publicKey: 'phc_test', host: 'https://us.i.posthog.com', debug: undefined },
-      posthogClientConfig: { capture_pageview: false },
+      posthogClientConfig: { capture_pageview: false, ui_host: null },
     },
     posthogServerConfig: { flushAt: 1, requestContext: true },
   }
