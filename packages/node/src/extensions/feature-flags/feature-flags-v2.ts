@@ -1934,8 +1934,11 @@ function hasExplicitZone(text: string): boolean {
  * with a zone and for text `Date` cannot read; the caller reads those as before.
  */
 export function dateInTimeZone(text: string, timeZone: string, relative: boolean): Date | null | undefined {
-  // The flags service drops the digits of a fraction past nanoseconds.
-  const date = parseDate(text.replace(/(\.[0-9]{9})[0-9]+/, '$1'))
+  // The flags service drops the digits of a fraction past nanoseconds. Anchored, so other text is
+  // not scanned for one.
+  const date = parseDate(
+    text.replace(/^([0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{9})[0-9]+/, '$1')
+  )
   if (date === null || (date.kind === 'relative' && !relative)) {
     return Number.isNaN(Date.parse(text)) || hasExplicitZone(text) ? undefined : null
   }
