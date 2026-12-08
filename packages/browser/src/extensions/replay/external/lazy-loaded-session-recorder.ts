@@ -1284,6 +1284,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         const strategy = this._strategy
         strategy.onRemoteConfig(config)
         // a linked flag read captures $feature_flag_called, whose hooks can stop recording mid-setup
+        // opt-out only marks held data for discard, so stop to discard it
+        if (stopGeneration === this._stopGeneration && this._instance.has_opted_out_capturing()) {
+            this.stop()
+        }
         if (stopGeneration !== this._stopGeneration) {
             // drops matchers set up after the stop, unless a nested start() has since taken over
             if (this._strategy === strategy) {
@@ -1331,6 +1335,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
         // Let strategy make sampling decisions
         this._strategy.makeSamplingDecisions(this.sessionId)
+        if (stopGeneration === this._stopGeneration && this._instance.has_opted_out_capturing()) {
+            this.stop()
+        }
         if (stopGeneration !== this._stopGeneration) {
             return
         }

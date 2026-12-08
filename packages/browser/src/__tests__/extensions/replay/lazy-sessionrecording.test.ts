@@ -2258,6 +2258,30 @@ describe('Lazy SessionRecording', () => {
                         expect(lazy()['_heldBufferCarriedAcrossStop']).toBeUndefined()
                     })
 
+                    it('does not ship the held epoch from before an opt-out during start after a later opt-in', () => {
+                        vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                        const beforeOptOut = emitInactiveEvent(startingTimestamp + 100, 'unknown')
+                        lazy().stop()
+
+                        const hasOptedOut = vi.spyOn(posthog, 'has_opted_out_capturing')
+                        const onRemoteConfig = vi
+                            .spyOn(Object.getPrototypeOf(lazy()['_strategy']), 'onRemoteConfig')
+                            .mockImplementationOnce(() => {
+                                hasOptedOut.mockReturnValue(true)
+                                lazy().discardHeldDataOnStop()
+                            })
+                        lazy().start()
+                        onRemoteConfig.mockRestore()
+
+                        hasOptedOut.mockReturnValue(false)
+                        lazy().start()
+                        emitActiveEvent(startingTimestamp + 300)
+                        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                        const shipped = (posthog.capture as Mock).mock.calls.filter(([name]) => name === '$snapshot')
+                        expect(shipped.flatMap(([, props]) => props.$snapshot_data)).not.toContainEqual(beforeOptOut)
+                    })
+
                     it('keeps an overflowed held buffer bounded across many restarts', () => {
                         vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
                         emitInactiveEvent(startingTimestamp + 100, 'unknown')
@@ -7309,6 +7333,42 @@ describe('Lazy SessionRecording', () => {
                         posthog.config.disable_session_recording = true
                         sessionRecording.stopRecording()
                     })
+                lazyRecorder!.start()
+                makeSamplingDecisions.mockRestore()
+                expect({ isStarted: lazyRecorder?.isStarted, rrweb: !!lazyRecorder?.['_stopRrweb'] }).toEqual({
+                    isStarted: false,
+                    rrweb: false,
+                })
+            })
+
+            const optOut = () => {
+                ;(posthog.consent as any).isOptedOut = () => true
+                sessionRecording['_lazyLoadedSessionRecording']?.discardHeldDataOnStop()
+            }
+
+            it.each([
+                ['V1 linked flag', v1Config],
+                ['V2 trigger group flag', v2Config],
+            ])('does not start the recorder when the %s read opts the visitor out', (_name, config) => {
+                const { getFeatureFlag, lazyRecorder } = setUp(config)
+                getFeatureFlag.mockImplementation(() => undefined)
+                posthog.config.disable_session_recording = false
+                lazyRecorder!.stop()
+                getFeatureFlag.mockImplementation(() => optOut())
+                lazyRecorder!.start()
+                expect({ isStarted: lazyRecorder?.isStarted, rrweb: !!lazyRecorder?.['_stopRrweb'] }).toEqual({
+                    isStarted: false,
+                    rrweb: false,
+                })
+            })
+
+            it('does not start the recorder when the sampling decision opts the visitor out', () => {
+                const { getFeatureFlag, lazyRecorder } = setUp(v1Config)
+                getFeatureFlag.mockImplementation(() => undefined)
+                posthog.config.disable_session_recording = false
+                const makeSamplingDecisions = vi
+                    .spyOn(Object.getPrototypeOf(lazyRecorder!['_strategy']), 'makeSamplingDecisions')
+                    .mockImplementationOnce(optOut)
                 lazyRecorder!.start()
                 makeSamplingDecisions.mockRestore()
                 expect({ isStarted: lazyRecorder?.isStarted, rrweb: !!lazyRecorder?.['_stopRrweb'] }).toEqual({
