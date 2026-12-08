@@ -1689,6 +1689,7 @@ describe('posthog core', () => {
 
         beforeEach(async () => {
             posthog = await createPosthogInstance(uuidv7(), { persistence: 'memory' })
+            ;(mockedGlobals as any).document.visibilityState = 'visible'
             vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date('2026-01-01T00:00:00Z'))
             addCustomEvent = vi.fn().mockReturnValue(true)
             posthog.sessionRecording = {
@@ -1719,10 +1720,14 @@ describe('posthog core', () => {
             expect(sessionIdAtNextEvent()).toEqual(sessionId)
         })
 
-        it('adds a replay marker with the reason, cut to 100 characters', () => {
-            posthog.markUserActivity('x'.repeat(150))
+        it.each([
+            ['keeps a label', 'voice_turn', 'voice_turn'],
+            ['drops free text, which masking would not cover', 'what is my account balance', undefined],
+            ['drops a label longer than 64 characters', 'x'.repeat(65), undefined],
+        ])('adds a replay marker and %s', (_, reason, expected) => {
+            posthog.markUserActivity(reason)
 
-            expect(addCustomEvent).toHaveBeenCalledWith('$user_activity', { reason: 'x'.repeat(100) })
+            expect(addCustomEvent).toHaveBeenCalledWith('$user_activity', { reason: expected })
         })
 
         it('ignores calls less than a second apart', () => {
@@ -1735,8 +1740,17 @@ describe('posthog core', () => {
             expect(addCustomEvent.mock.calls.map(([, payload]) => payload.reason)).toEqual(['first', 'third'])
         })
 
+        it('keeps accepting calls after the clock moves backwards', () => {
+            posthog.markUserActivity('before')
+            vi.setSystemTime(new Date('2025-12-31T23:00:00Z'))
+            posthog.markUserActivity('after')
+
+            expect(addCustomEvent.mock.calls.map(([, payload]) => payload.reason)).toEqual(['before', 'after'])
+        })
+
         it.each([
             ['on a hidden page', () => ((mockedGlobals as any).document.visibilityState = 'hidden')],
+            ['on a prerendering page', () => ((mockedGlobals as any).document.visibilityState = 'prerender')],
             ['while capturing is off', () => posthog.opt_out_capturing()],
         ])('does nothing %s', (_, arrange) => {
             arrange()

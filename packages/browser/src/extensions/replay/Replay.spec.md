@@ -25,8 +25,8 @@ Session replay in the browser SDK: decides when to record, runs the rrweb record
   checklist: commit-ordered-effects dismissed: no transaction comes before the send; the hold is read at each flush
   checklist: circuit-breaker-policy dismissed: the hold depends on visitor activity, not on send failures
   checklist: declared-target-coverage dismissed: recordings go to one destination; there is no fan-out
-- an activity mark on a hidden page changes nothing: When the host app calls markUserActivity while the page is hidden, the call neither checks the session nor adds a marker, so it cannot rotate the session or wake replay.
-  over: every markUserActivity call made while document.visibilityState is hidden
+- an activity mark on a hidden page changes nothing: When the host app calls markUserActivity while the page is not visible, the call neither checks the session nor adds a marker, so it cannot rotate the session or wake replay.
+  over: every markUserActivity call made while document.visibilityState is not visible
   via: does nothing on a hidden page
   because: a background tab whose app keeps reporting activity must not ship recordings nobody watched, and a session check there can rotate the session into a recording with no interaction hold
   crossing: host-app -> egress
@@ -47,7 +47,7 @@ Session replay in the browser SDK: decides when to record, runs the rrweb record
   refuted: removed the one-second check in markUserActivity -> ignores calls less than a second apart failed because every call added a marker (2026-12-07)
   kinds: output
   checklist: destination-confinement dismissed: the throttle limits how often a call acts, not where a recording goes
-  checklist: redaction dismissed: the reason is cut to 100 characters and documented as unmasked; the throttle does not touch it
+  checklist: redaction dismissed: only a label-shaped reason reaches the marker; the throttle does not touch it
   checklist: commit-ordered-effects dismissed: the throttle check runs before any write
   checklist: circuit-breaker-policy dismissed: the throttle depends on call timing, not on send failures
   checklist: declared-target-coverage dismissed: recordings go to one destination; there is no fan-out

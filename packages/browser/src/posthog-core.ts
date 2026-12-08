@@ -223,6 +223,8 @@ const REQUIRED_REPLAY_PROPERTIES = [
 const EVENTS_WITHOUT_REPLAY_DEBUG_PROPERTIES = ['$feature_flag_called', '$$heatmap', '$snapshot']
 const REPLAY_DEBUG_PROPERTIES_INTERVAL_MS = 30_000
 const USER_ACTIVITY_THROTTLE_MS = 1000
+// a label such as voice_turn. Free text, like a transcript, fails it and stays off the unmasked marker
+const USER_ACTIVITY_REASON_PATTERN = /^[\w.-]{1,64}$/
 const isReplayDebugEvent = (eventName: string): boolean =>
     eventName.charAt(0) === '$' && !includes(EVENTS_WITHOUT_REPLAY_DEBUG_PROPERTIES, eventName)
 
@@ -4724,8 +4726,8 @@ export class PostHog implements PostHogInterface {
      * Sessions and session replay only count clicks, key presses, scrolls, and touches as activity.
      * Call this when your app knows the user is engaged without that input, such as when it receives a spoken turn.
      * While the page is visible, it keeps the session from timing out, and while session replay records, it also wakes
-     * an idle recording and counts toward the recording's active time. Calls on a hidden page and calls less than a
-     * second apart are ignored.
+     * an idle recording and counts toward the recording's active time. Calls on a page that is not visible and calls
+     * less than a second apart are ignored.
      * Call it for what the user does, not for every data update, or a page left open keeps recording.
      *
      * @public
@@ -4736,19 +4738,22 @@ export class PostHog implements PostHogInterface {
      * posthog.markUserActivity('voice_turn')
      * ```
      *
-     * @param reason - optional short label shown on the recording timeline, up to 100 characters. Replay masking
-     * does not apply to it, so pass a fixed label such as `voice_turn`, never what the user said.
+     * @param reason - optional label shown on the recording timeline, such as `voice_turn`: up to 64 letters, digits,
+     * `_`, `.` or `-`. Any other value is dropped, because replay masking does not apply to it.
      */
     markUserActivity(reason?: string): void {
-        // a hidden page shows nothing worth recording. Its session check can also rotate the session
-        // (past the 24-hour cap, for example) while replay is not idle, and that rotation starts a
-        // recording with no interaction hold, so a background tab whose app keeps reporting activity
-        // would ship recordings nobody watched
-        if (!this.__loaded || !this.sessionManager || !this.is_capturing() || document?.visibilityState === 'hidden') {
+        // a page that is not visible (a background tab, or a prerender) shows nothing worth recording.
+        // Its session check can also rotate the session (past the 24-hour cap, for example) while replay
+        // is not idle, and that rotation starts a recording with no interaction hold, so an app that keeps
+        // reporting activity there would ship recordings nobody watched
+        if (!this.__loaded || !this.sessionManager || !this.is_capturing() || document?.visibilityState !== 'visible') {
             return
         }
         const now = Date.now()
-        if (now - this._lastMarkedUserActivity < USER_ACTIVITY_THROTTLE_MS) {
+        const sinceLastMark = now - this._lastMarkedUserActivity
+        // a negative gap means the clock moved backwards, and throttling on it would drop every call until
+        // the clock caught up with the last mark
+        if (sinceLastMark >= 0 && sinceLastMark < USER_ACTIVITY_THROTTLE_MS) {
             return
         }
         this._lastMarkedUserActivity = now
@@ -4758,7 +4763,7 @@ export class PostHog implements PostHogInterface {
         this.sessionManager.checkAndGetSessionAndWindowId(false)
         if (this.sessionRecording?.started) {
             this.sessionRecording.tryAddCustomEvent(USER_ACTIVITY_EVENT_TAG, {
-                reason: isString(reason) ? reason.slice(0, 100) : undefined,
+                reason: isString(reason) && USER_ACTIVITY_REASON_PATTERN.test(reason) ? reason : undefined,
             })
         }
     }

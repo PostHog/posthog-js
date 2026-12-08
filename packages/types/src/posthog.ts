@@ -538,9 +538,16 @@ export interface PostHog {
 
     /**
      * Tell PostHog the user is active when they interact without using the page, for example by voice.
-     * On a visible page it keeps the session from timing out and wakes an idle session recording. Calls on a hidden page are ignored.
+     * On a visible page it keeps the session from timing out and wakes an idle session recording.
+     * Calls on a page that is not visible, and calls less than a second apart, are ignored.
      *
-     * @param reason - Optional short label shown on the recording timeline. Replay masking does not apply to it.
+     * @example
+     * ```js
+     * posthog.markUserActivity('voice_turn')
+     * ```
+     *
+     * @param reason - Optional label shown on the recording timeline: up to 64 letters, digits, `_`, `.` or `-`.
+     * Any other value is dropped, because replay masking does not apply to it.
      */
     markUserActivity(reason?: string): void
 
