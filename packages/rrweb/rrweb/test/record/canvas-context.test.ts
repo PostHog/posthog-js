@@ -27,6 +27,10 @@ class FakeCanvasElement {
 
     return null;
   }
+
+  transferControlToOffscreen() {
+    return new FakeOffscreenCanvas();
+  }
 }
 
 class FakeOffscreenCanvas {
@@ -203,6 +207,73 @@ describe('initCanvasContextObserver', () => {
     );
     expect(error).not.toHaveBeenCalled();
     expect(restore).not.toThrow();
+  });
+
+  describe('canvases handed to a worker', () => {
+    const FIREFOX_UA =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0';
+    const CHROME_UA =
+      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
+
+    const observe = (userAgent: string) =>
+      initCanvasContextObserver(
+        {
+          HTMLCanvasElement: FakeCanvasElement,
+          navigator: { userAgent },
+        } as unknown as Parameters<typeof initCanvasContextObserver>[0],
+        'rr-block',
+        null,
+        true,
+      );
+
+    const contextOf = (canvas: FakeCanvasElement) =>
+      (canvas as FakeCanvasElement & { __context?: string }).__context;
+
+    it('tags them in Firefox, and stops once the observer is restored', () => {
+      const restore = observe(FIREFOX_UA);
+
+      const canvas = new FakeCanvasElement();
+      const offscreen = canvas.transferControlToOffscreen();
+
+      expect(offscreen).toBeInstanceOf(FakeOffscreenCanvas);
+      expect(contextOf(canvas)).toBe('offscreen');
+
+      restore();
+
+      const later = new FakeCanvasElement();
+      later.transferControlToOffscreen();
+      expect(contextOf(later)).toBeUndefined();
+    });
+
+    it('leaves them untagged in other browsers', () => {
+      const restore = observe(CHROME_UA);
+
+      const canvas = new FakeCanvasElement();
+      canvas.transferControlToOffscreen();
+
+      expect(contextOf(canvas)).toBeUndefined();
+
+      restore();
+    });
+
+    it('leaves a canvas untagged when the transfer throws', () => {
+      vi.spyOn(
+        FakeCanvasElement.prototype,
+        'transferControlToOffscreen',
+      ).mockImplementation(() => {
+        throw new DOMException('already has a context', 'InvalidStateError');
+      });
+      const restore = observe(FIREFOX_UA);
+
+      const canvas = new FakeCanvasElement();
+
+      expect(() => canvas.transferControlToOffscreen()).toThrow(
+        'already has a context',
+      );
+      expect(contextOf(canvas)).toBeUndefined();
+
+      restore();
+    });
   });
 
   it('leaves other contexts unchanged', () => {

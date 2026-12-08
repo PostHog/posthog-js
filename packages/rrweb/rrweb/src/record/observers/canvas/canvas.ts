@@ -9,6 +9,13 @@ import { patch } from '@posthog/rrweb-utils';
 
 const WEBGL_CONTEXT_NAMES = ['webgl', 'webgl2'];
 
+// `__context` of a canvas whose rendering a worker owns, tagged in Firefox only
+export const OFFSCREEN_CONTEXT = 'offscreen';
+
+function isFirefox(win: IWindow): boolean {
+  return /Firefox\//.test(win.navigator?.userAgent ?? '');
+}
+
 type GPUCanvasConfigurationLike = {
   usage?: number;
 };
@@ -190,6 +197,32 @@ export default function initCanvasContextObserver(
     handlers.push(restoreHandler);
   } catch {
     console.warn('failed to patch HTMLCanvasElement.prototype.getContext');
+  }
+  try {
+    // In Firefox, reading a canvas that a worker renders to, with
+    // createImageBitmap or toDataURL, can block the main thread for about 10
+    // seconds while the worker is drawing (Mozilla bug 2102952). Tag those
+    // canvases so the recorder never reads them. Other browsers read them
+    // safely, so they stay untagged and keep being recorded.
+    if (isFirefox(win)) {
+      handlers.push(
+        patch(
+          win.HTMLCanvasElement.prototype,
+          'transferControlToOffscreen',
+          function (original: (this: ICanvas) => OffscreenCanvas) {
+            return function (this: ICanvas) {
+              const offscreen = original.call(this);
+              this.__context = OFFSCREEN_CONTEXT;
+              return offscreen;
+            };
+          },
+        ),
+      );
+    }
+  } catch {
+    console.warn(
+      'failed to patch HTMLCanvasElement.prototype.transferControlToOffscreen',
+    );
   }
   return () => {
     handlers.forEach((h) => h());
