@@ -73,7 +73,7 @@ export class PostHogGoogleGenAI {
     this.phClient = posthog
     this.client = new GoogleGenAI(geminiConfig)
     this.models = new WrappedModels(this.client, this.phClient)
-    this.interactions = new WrappedInteractions(this.client, this.phClient)
+    this.interactions = new WrappedInteractions(this.client, this.phClient, geminiConfig.httpOptions?.timeout)
   }
 }
 

@@ -151,6 +151,15 @@ try {
 
   await waitForPackages(packagesToWaitFor)
   execFileSync('pnpm', ['install', '--ignore-scripts', '--no-frozen-lockfile'], { cwd: fixtureDir, stdio: 'inherit' })
+  const nuxtConfigPath = join(fixtureDir, 'nuxt.config.mjs')
+  const nuxtConfig = readFileSync(nuxtConfigPath, 'utf8')
+  writeFileSync(nuxtConfigPath, nuxtConfig.replace('serverConfig: {', 'serverConfig: { before_send: () => null,'))
+  assert.throws(
+    () => execFileSync('pnpm', ['exec', 'nuxt', 'build'], { cwd: fixtureDir, stdio: 'pipe' }),
+    (error) => `${error.stdout}${error.stderr}`.includes('posthogConfig.serverConfig.before_send cannot be a function'),
+    'a function in serverConfig fails the build'
+  )
+  writeFileSync(nuxtConfigPath, nuxtConfig)
   execFileSync('pnpm', ['exec', 'nuxt', 'build'], { cwd: fixtureDir, stdio: 'inherit' })
 
   const nuxtPort = await availablePort()

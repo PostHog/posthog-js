@@ -48526,7 +48526,7 @@
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
-                                        "$lib_rate_limit_remaining_tokens": 96,
+                                        "$lib_rate_limit_remaining_tokens": 95,
                                         "$lib_version": "<core-version>",
                                         "$os": "Windows",
                                         "$os_version": "10",
@@ -48674,8 +48674,8 @@
                                     ],
                                     "$autocapture_disabled_server_side": false,
                                     "$capture_rate_limit": {
-                                        "last": 1704067201100,
-                                        "tokens": 96
+                                        "last": 1704067204500,
+                                        "tokens": 99
                                     },
                                     "$client_session_props": {
                                         "props": {
@@ -48702,6 +48702,12 @@
                                         "compat-variant": "\"blue\""
                                     },
                                     "$feature_flag_request_id": "generated-id-11",
+                                    "$flag_call_reported": {
+                                        "compat-replay-variant": [
+                                            "red",
+                                            "blue"
+                                        ]
+                                    },
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
                                         "r": "$direct",
@@ -48763,6 +48769,218 @@
                         "errors": [],
                         "events": [
                             {
+                                "event": "$feature_flag_called",
+                                "properties": {
+                                    "$active_feature_flags": [
+                                        "compat-enabled",
+                                        "compat-variant",
+                                        "compat-replay-variant"
+                                    ],
+                                    "$autocapture_disabled_server_side": false,
+                                    "$browser": "Chrome",
+                                    "$browser_language": "en-US",
+                                    "$browser_language_prefix": "en",
+                                    "$browser_type": "bot",
+                                    "$browser_version": 136,
+                                    "$config_defaults": "unset",
+                                    "$configured_session_timeout_ms": 1800000,
+                                    "$current_url": "<fixture-origin>/",
+                                    "$dead_clicks_enabled_server_side": false,
+                                    "$device_id": "generated-id-1",
+                                    "$device_type": "Desktop",
+                                    "$feature/compat-enabled": true,
+                                    "$feature/compat-replay-variant": "red",
+                                    "$feature/compat-variant": "blue",
+                                    "$feature_flag": "compat-replay-variant",
+                                    "$feature_flag_bootstrapped_payload": null,
+                                    "$feature_flag_bootstrapped_response": null,
+                                    "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payload": "\"red\"",
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"red\"",
+                                        "compat-variant": "\"blue\""
+                                    },
+                                    "$feature_flag_request_id": "generated-id-8",
+                                    "$feature_flag_response": "red",
+                                    "$host": "<fixture-host>",
+                                    "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                    "$insert_id": "generated-id-12",
+                                    "$is_identified": false,
+                                    "$lib": "web",
+                                    "$lib_custom_api_host": "<fixture-origin>",
+                                    "$lib_rate_limit_remaining_tokens": 96,
+                                    "$lib_version": "<core-version>",
+                                    "$os": "Windows",
+                                    "$os_version": "10",
+                                    "$pathname": "/",
+                                    "$process_person_profile": false,
+                                    "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.7103.25 Safari/537.36",
+                                    "$recording_status": "buffering",
+                                    "$referrer": "$direct",
+                                    "$referring_domain": "$direct",
+                                    "$screen_height": 768,
+                                    "$screen_width": 1024,
+                                    "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_replay_flush_hold_reason": "no_interaction_since_recording_started",
+                                    "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                    "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                    "$sdk_debug_replay_internal_buffer_size": "<encoded-size>",
+                                    "$sdk_debug_replay_linked_flag_trigger_status": "trigger_pending",
+                                    "$sdk_debug_replay_rrweb_error": false,
+                                    "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_retry_queue_size": 0,
+                                    "$sdk_debug_rrweb_attached": false,
+                                    "$sdk_debug_rrweb_start_attempted": false,
+                                    "$sdk_debug_session_start": 1704067201000,
+                                    "$session_entry_host": "<fixture-host>",
+                                    "$session_entry_pathname": "/",
+                                    "$session_entry_referrer": "$direct",
+                                    "$session_entry_referring_domain": "$direct",
+                                    "$session_entry_url": "<fixture-origin>/",
+                                    "$session_id": "generated-id-2",
+                                    "$session_recording_remote_config": {
+                                        "cache_timestamp": 1704067201000,
+                                        "canvasRecording": {
+                                            "enabled": false
+                                        },
+                                        "consoleLogRecordingEnabled": false,
+                                        "enabled": true,
+                                        "endpoint": "/s/",
+                                        "linkedFlag": {
+                                            "flag": "compat-replay-variant",
+                                            "variant": "blue"
+                                        },
+                                        "minimumDurationMilliseconds": null,
+                                        "networkPayloadCapture": {
+                                            "capturePerformance": false
+                                        },
+                                        "recordCanvas": false,
+                                        "sampleRate": null
+                                    },
+                                    "$time": 1704067201.1,
+                                    "$timezone": "UTC",
+                                    "$timezone_offset": 0,
+                                    "$used_bootstrap_value": false,
+                                    "$viewport_height": 768,
+                                    "$viewport_width": 1024,
+                                    "$web_vitals_enabled_server_side": false,
+                                    "$window_id": "generated-id-4",
+                                    "compatibility_property": "retained",
+                                    "distinct_id": "generated-id-1",
+                                    "token": "phc_COMPAT"
+                                },
+                                "timestamp": "2024-01-01T00:00:01.100Z",
+                                "uuid": "generated-id-13"
+                            },
+                            {
+                                "event": "$feature_flag_called",
+                                "properties": {
+                                    "$active_feature_flags": [
+                                        "compat-enabled",
+                                        "compat-variant",
+                                        "compat-replay-variant"
+                                    ],
+                                    "$autocapture_disabled_server_side": false,
+                                    "$browser": "Chrome",
+                                    "$browser_language": "en-US",
+                                    "$browser_language_prefix": "en",
+                                    "$browser_type": "bot",
+                                    "$browser_version": 136,
+                                    "$config_defaults": "unset",
+                                    "$configured_session_timeout_ms": 1800000,
+                                    "$current_url": "<fixture-origin>/",
+                                    "$dead_clicks_enabled_server_side": false,
+                                    "$debug_first_full_snapshot_timestamp": 1704067201100,
+                                    "$device_id": "generated-id-1",
+                                    "$device_type": "Desktop",
+                                    "$feature/compat-enabled": true,
+                                    "$feature/compat-replay-variant": "blue",
+                                    "$feature/compat-variant": "blue",
+                                    "$feature_flag": "compat-replay-variant",
+                                    "$feature_flag_bootstrapped_payload": null,
+                                    "$feature_flag_bootstrapped_response": null,
+                                    "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payload": "\"blue\"",
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"blue\"",
+                                        "compat-variant": "\"blue\""
+                                    },
+                                    "$feature_flag_request_id": "generated-id-11",
+                                    "$feature_flag_response": "blue",
+                                    "$host": "<fixture-host>",
+                                    "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                    "$insert_id": "generated-id-14",
+                                    "$is_identified": false,
+                                    "$lib": "web",
+                                    "$lib_custom_api_host": "<fixture-origin>",
+                                    "$lib_rate_limit_remaining_tokens": 99,
+                                    "$lib_version": "<core-version>",
+                                    "$os": "Windows",
+                                    "$os_version": "10",
+                                    "$pathname": "/",
+                                    "$process_person_profile": false,
+                                    "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.7103.25 Safari/537.36",
+                                    "$recording_status": "active",
+                                    "$referrer": "$direct",
+                                    "$referring_domain": "$direct",
+                                    "$screen_height": 768,
+                                    "$screen_width": 1024,
+                                    "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                    "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                    "$sdk_debug_replay_internal_buffer_size": "<encoded-size>",
+                                    "$sdk_debug_replay_linked_flag_trigger_status": "trigger_activated",
+                                    "$sdk_debug_replay_pending_trigger_conditions": [
+                                        "linked flag condition not matched"
+                                    ],
+                                    "$sdk_debug_replay_rrweb_error": false,
+                                    "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_retry_queue_size": 0,
+                                    "$sdk_debug_rrweb_attached": true,
+                                    "$sdk_debug_rrweb_start_attempted": true,
+                                    "$sdk_debug_session_start": 1704067201000,
+                                    "$session_entry_host": "<fixture-host>",
+                                    "$session_entry_pathname": "/",
+                                    "$session_entry_referrer": "$direct",
+                                    "$session_entry_referring_domain": "$direct",
+                                    "$session_entry_url": "<fixture-origin>/",
+                                    "$session_id": "generated-id-2",
+                                    "$session_recording_remote_config": {
+                                        "cache_timestamp": 1704067201000,
+                                        "canvasRecording": {
+                                            "enabled": false
+                                        },
+                                        "consoleLogRecordingEnabled": false,
+                                        "enabled": true,
+                                        "endpoint": "/s/",
+                                        "linkedFlag": {
+                                            "flag": "compat-replay-variant",
+                                            "variant": "blue"
+                                        },
+                                        "minimumDurationMilliseconds": null,
+                                        "networkPayloadCapture": {
+                                            "capturePerformance": false
+                                        },
+                                        "recordCanvas": false,
+                                        "sampleRate": null
+                                    },
+                                    "$session_recording_start_reason": "linked_flag_matched",
+                                    "$time": 1704067204.5,
+                                    "$timezone": "UTC",
+                                    "$timezone_offset": 0,
+                                    "$used_bootstrap_value": false,
+                                    "$viewport_height": 768,
+                                    "$viewport_width": 1024,
+                                    "$web_vitals_enabled_server_side": false,
+                                    "$window_id": "generated-id-4",
+                                    "compatibility_property": "retained",
+                                    "distinct_id": "generated-id-1",
+                                    "token": "phc_COMPAT"
+                                },
+                                "timestamp": "2024-01-01T00:00:04.500Z",
+                                "uuid": "generated-id-15"
+                            },
+                            {
                                 "event": "compat-before-init",
                                 "properties": {
                                     "$browser": "Chrome",
@@ -48777,7 +48995,7 @@
                                     "$device_type": "Desktop",
                                     "$host": "<fixture-host>",
                                     "$initialization_time": "2024-01-01T00:00:01.000Z",
-                                    "$insert_id": "generated-id-12",
+                                    "$insert_id": "generated-id-16",
                                     "$is_identified": false,
                                     "$lib": "web",
                                     "$lib_custom_api_host": "<fixture-origin>",
@@ -48818,7 +49036,7 @@
                                     "token": "phc_COMPAT"
                                 },
                                 "timestamp": "2024-01-01T00:00:01.000Z",
-                                "uuid": "generated-id-13"
+                                "uuid": "generated-id-17"
                             },
                             {
                                 "event": "compat-init-return",
@@ -48835,7 +49053,7 @@
                                     "$device_type": "Desktop",
                                     "$host": "<fixture-host>",
                                     "$initialization_time": "2024-01-01T00:00:01.000Z",
-                                    "$insert_id": "generated-id-14",
+                                    "$insert_id": "generated-id-18",
                                     "$is_identified": false,
                                     "$lib": "web",
                                     "$lib_custom_api_host": "<fixture-origin>",
@@ -48876,7 +49094,7 @@
                                     "token": "phc_COMPAT"
                                 },
                                 "timestamp": "2024-01-01T00:00:01.000Z",
-                                "uuid": "generated-id-15"
+                                "uuid": "generated-id-19"
                             },
                             {
                                 "event": "compat-loaded",
@@ -49030,7 +49248,7 @@
                                     "$is_identified": false,
                                     "$lib": "web",
                                     "$lib_custom_api_host": "<fixture-origin>",
-                                    "$lib_rate_limit_remaining_tokens": 96,
+                                    "$lib_rate_limit_remaining_tokens": 95,
                                     "$lib_version": "<core-version>",
                                     "$os": "Windows",
                                     "$os_version": "10",
@@ -49220,6 +49438,254 @@
                                     ],
                                     "v": [
                                         "2"
+                                    ],
+                                    "ver": [
+                                        "<core-version>"
+                                    ]
+                                },
+                                "status": 200
+                            },
+                            {
+                                "body": {
+                                    "event": "$feature_flag_called",
+                                    "properties": {
+                                        "$active_feature_flags": [
+                                            "compat-enabled",
+                                            "compat-variant",
+                                            "compat-replay-variant"
+                                        ],
+                                        "$autocapture_disabled_server_side": false,
+                                        "$browser": "Chrome",
+                                        "$browser_language": "en-US",
+                                        "$browser_language_prefix": "en",
+                                        "$browser_type": "bot",
+                                        "$browser_version": 136,
+                                        "$config_defaults": "unset",
+                                        "$configured_session_timeout_ms": 1800000,
+                                        "$current_url": "<fixture-origin>/",
+                                        "$dead_clicks_enabled_server_side": false,
+                                        "$debug_first_full_snapshot_timestamp": 1704067201100,
+                                        "$device_id": "generated-id-1",
+                                        "$device_type": "Desktop",
+                                        "$feature/compat-enabled": true,
+                                        "$feature/compat-replay-variant": "blue",
+                                        "$feature/compat-variant": "blue",
+                                        "$feature_flag": "compat-replay-variant",
+                                        "$feature_flag_bootstrapped_payload": null,
+                                        "$feature_flag_bootstrapped_response": null,
+                                        "$feature_flag_evaluated_at": 1704067200,
+                                        "$feature_flag_payload": "\"blue\"",
+                                        "$feature_flag_payloads": {
+                                            "compat-replay-variant": "\"blue\"",
+                                            "compat-variant": "\"blue\""
+                                        },
+                                        "$feature_flag_request_id": "generated-id-11",
+                                        "$feature_flag_response": "blue",
+                                        "$host": "<fixture-host>",
+                                        "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                        "$insert_id": "generated-id-14",
+                                        "$is_identified": false,
+                                        "$lib": "web",
+                                        "$lib_custom_api_host": "<fixture-origin>",
+                                        "$lib_rate_limit_remaining_tokens": 99,
+                                        "$lib_version": "<core-version>",
+                                        "$os": "Windows",
+                                        "$os_version": "10",
+                                        "$pathname": "/",
+                                        "$process_person_profile": false,
+                                        "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.7103.25 Safari/537.36",
+                                        "$recording_status": "active",
+                                        "$referrer": "$direct",
+                                        "$referring_domain": "$direct",
+                                        "$screen_height": 768,
+                                        "$screen_width": 1024,
+                                        "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                        "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                        "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                        "$sdk_debug_replay_internal_buffer_size": "<encoded-size>",
+                                        "$sdk_debug_replay_linked_flag_trigger_status": "trigger_activated",
+                                        "$sdk_debug_replay_pending_trigger_conditions": [
+                                            "linked flag condition not matched"
+                                        ],
+                                        "$sdk_debug_replay_rrweb_error": false,
+                                        "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                        "$sdk_debug_retry_queue_size": 0,
+                                        "$sdk_debug_rrweb_attached": true,
+                                        "$sdk_debug_rrweb_start_attempted": true,
+                                        "$sdk_debug_session_start": 1704067201000,
+                                        "$session_entry_host": "<fixture-host>",
+                                        "$session_entry_pathname": "/",
+                                        "$session_entry_referrer": "$direct",
+                                        "$session_entry_referring_domain": "$direct",
+                                        "$session_entry_url": "<fixture-origin>/",
+                                        "$session_id": "generated-id-2",
+                                        "$session_recording_remote_config": {
+                                            "cache_timestamp": 1704067201000,
+                                            "canvasRecording": {
+                                                "enabled": false
+                                            },
+                                            "consoleLogRecordingEnabled": false,
+                                            "enabled": true,
+                                            "endpoint": "/s/",
+                                            "linkedFlag": {
+                                                "flag": "compat-replay-variant",
+                                                "variant": "blue"
+                                            },
+                                            "minimumDurationMilliseconds": null,
+                                            "networkPayloadCapture": {
+                                                "capturePerformance": false
+                                            },
+                                            "recordCanvas": false,
+                                            "sampleRate": null
+                                        },
+                                        "$session_recording_start_reason": "linked_flag_matched",
+                                        "$time": 1704067204.5,
+                                        "$timezone": "UTC",
+                                        "$timezone_offset": 0,
+                                        "$used_bootstrap_value": false,
+                                        "$viewport_height": 768,
+                                        "$viewport_width": 1024,
+                                        "$web_vitals_enabled_server_side": false,
+                                        "$window_id": "generated-id-4",
+                                        "compatibility_property": "retained",
+                                        "distinct_id": "generated-id-1",
+                                        "token": "phc_COMPAT"
+                                    },
+                                    "timestamp": "2024-01-01T00:00:04.500Z",
+                                    "uuid": "generated-id-15"
+                                },
+                                "contentEncoding": null,
+                                "contentType": "application/json",
+                                "method": "POST",
+                                "path": "/e",
+                                "query": {
+                                    "_": [
+                                        "1704067204500"
+                                    ],
+                                    "ip": [
+                                        "0"
+                                    ],
+                                    "ver": [
+                                        "<core-version>"
+                                    ]
+                                },
+                                "status": 200
+                            },
+                            {
+                                "body": {
+                                    "event": "$feature_flag_called",
+                                    "properties": {
+                                        "$active_feature_flags": [
+                                            "compat-enabled",
+                                            "compat-variant",
+                                            "compat-replay-variant"
+                                        ],
+                                        "$autocapture_disabled_server_side": false,
+                                        "$browser": "Chrome",
+                                        "$browser_language": "en-US",
+                                        "$browser_language_prefix": "en",
+                                        "$browser_type": "bot",
+                                        "$browser_version": 136,
+                                        "$config_defaults": "unset",
+                                        "$configured_session_timeout_ms": 1800000,
+                                        "$current_url": "<fixture-origin>/",
+                                        "$dead_clicks_enabled_server_side": false,
+                                        "$device_id": "generated-id-1",
+                                        "$device_type": "Desktop",
+                                        "$feature/compat-enabled": true,
+                                        "$feature/compat-replay-variant": "red",
+                                        "$feature/compat-variant": "blue",
+                                        "$feature_flag": "compat-replay-variant",
+                                        "$feature_flag_bootstrapped_payload": null,
+                                        "$feature_flag_bootstrapped_response": null,
+                                        "$feature_flag_evaluated_at": 1704067200,
+                                        "$feature_flag_payload": "\"red\"",
+                                        "$feature_flag_payloads": {
+                                            "compat-replay-variant": "\"red\"",
+                                            "compat-variant": "\"blue\""
+                                        },
+                                        "$feature_flag_request_id": "generated-id-8",
+                                        "$feature_flag_response": "red",
+                                        "$host": "<fixture-host>",
+                                        "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                        "$insert_id": "generated-id-12",
+                                        "$is_identified": false,
+                                        "$lib": "web",
+                                        "$lib_custom_api_host": "<fixture-origin>",
+                                        "$lib_rate_limit_remaining_tokens": 96,
+                                        "$lib_version": "<core-version>",
+                                        "$os": "Windows",
+                                        "$os_version": "10",
+                                        "$pathname": "/",
+                                        "$process_person_profile": false,
+                                        "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.7103.25 Safari/537.36",
+                                        "$recording_status": "buffering",
+                                        "$referrer": "$direct",
+                                        "$referring_domain": "$direct",
+                                        "$screen_height": 768,
+                                        "$screen_width": 1024,
+                                        "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                        "$sdk_debug_replay_flush_hold_reason": "no_interaction_since_recording_started",
+                                        "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                        "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                        "$sdk_debug_replay_internal_buffer_size": "<encoded-size>",
+                                        "$sdk_debug_replay_linked_flag_trigger_status": "trigger_pending",
+                                        "$sdk_debug_replay_rrweb_error": false,
+                                        "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                        "$sdk_debug_retry_queue_size": 0,
+                                        "$sdk_debug_rrweb_attached": false,
+                                        "$sdk_debug_rrweb_start_attempted": false,
+                                        "$sdk_debug_session_start": 1704067201000,
+                                        "$session_entry_host": "<fixture-host>",
+                                        "$session_entry_pathname": "/",
+                                        "$session_entry_referrer": "$direct",
+                                        "$session_entry_referring_domain": "$direct",
+                                        "$session_entry_url": "<fixture-origin>/",
+                                        "$session_id": "generated-id-2",
+                                        "$session_recording_remote_config": {
+                                            "cache_timestamp": 1704067201000,
+                                            "canvasRecording": {
+                                                "enabled": false
+                                            },
+                                            "consoleLogRecordingEnabled": false,
+                                            "enabled": true,
+                                            "endpoint": "/s/",
+                                            "linkedFlag": {
+                                                "flag": "compat-replay-variant",
+                                                "variant": "blue"
+                                            },
+                                            "minimumDurationMilliseconds": null,
+                                            "networkPayloadCapture": {
+                                                "capturePerformance": false
+                                            },
+                                            "recordCanvas": false,
+                                            "sampleRate": null
+                                        },
+                                        "$time": 1704067201.1,
+                                        "$timezone": "UTC",
+                                        "$timezone_offset": 0,
+                                        "$used_bootstrap_value": false,
+                                        "$viewport_height": 768,
+                                        "$viewport_width": 1024,
+                                        "$web_vitals_enabled_server_side": false,
+                                        "$window_id": "generated-id-4",
+                                        "compatibility_property": "retained",
+                                        "distinct_id": "generated-id-1",
+                                        "token": "phc_COMPAT"
+                                    },
+                                    "timestamp": "2024-01-01T00:00:01.100Z",
+                                    "uuid": "generated-id-13"
+                                },
+                                "contentEncoding": null,
+                                "contentType": "application/json",
+                                "method": "POST",
+                                "path": "/e",
+                                "query": {
+                                    "_": [
+                                        "1704067201100"
+                                    ],
+                                    "ip": [
+                                        "0"
                                     ],
                                     "ver": [
                                         "<core-version>"
@@ -49822,7 +50288,7 @@
                                         "token": "phc_COMPAT"
                                     },
                                     "timestamp": "2024-01-01T00:00:05.300Z",
-                                    "uuid": "generated-id-16"
+                                    "uuid": "generated-id-20"
                                 },
                                 "contentEncoding": null,
                                 "contentType": "application/json",
@@ -49857,7 +50323,7 @@
                                         "$device_type": "Desktop",
                                         "$host": "<fixture-host>",
                                         "$initialization_time": "2024-01-01T00:00:01.000Z",
-                                        "$insert_id": "generated-id-12",
+                                        "$insert_id": "generated-id-16",
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
@@ -49898,7 +50364,7 @@
                                         "token": "phc_COMPAT"
                                     },
                                     "timestamp": "2024-01-01T00:00:01.000Z",
-                                    "uuid": "generated-id-13"
+                                    "uuid": "generated-id-17"
                                 },
                                 "contentEncoding": null,
                                 "contentType": "text/plain",
@@ -49936,7 +50402,7 @@
                                         "$device_type": "Desktop",
                                         "$host": "<fixture-host>",
                                         "$initialization_time": "2024-01-01T00:00:01.000Z",
-                                        "$insert_id": "generated-id-14",
+                                        "$insert_id": "generated-id-18",
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
@@ -49977,7 +50443,7 @@
                                         "token": "phc_COMPAT"
                                     },
                                     "timestamp": "2024-01-01T00:00:01.000Z",
-                                    "uuid": "generated-id-15"
+                                    "uuid": "generated-id-19"
                                 },
                                 "contentEncoding": null,
                                 "contentType": "text/plain",
@@ -50194,7 +50660,7 @@
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
-                                        "$lib_rate_limit_remaining_tokens": 96,
+                                        "$lib_rate_limit_remaining_tokens": 95,
                                         "$lib_version": "<core-version>",
                                         "$os": "Windows",
                                         "$os_version": "10",
@@ -50899,7 +51365,7 @@
                                     "token": "phc_COMPAT"
                                 },
                                 "timestamp": "2024-01-01T00:00:05.300Z",
-                                "uuid": "generated-id-16"
+                                "uuid": "generated-id-20"
                             }
                         ]
                     },
@@ -136203,7 +136669,7 @@
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
-                                        "$lib_rate_limit_remaining_tokens": 96,
+                                        "$lib_rate_limit_remaining_tokens": 95,
                                         "$lib_version": "<core-version>",
                                         "$os": "Windows",
                                         "$os_version": "10",
@@ -136351,8 +136817,8 @@
                                     ],
                                     "$autocapture_disabled_server_side": false,
                                     "$capture_rate_limit": {
-                                        "last": 1704067201100,
-                                        "tokens": 96
+                                        "last": 1704067204500,
+                                        "tokens": 99
                                     },
                                     "$client_session_props": {
                                         "props": {
@@ -136379,6 +136845,12 @@
                                         "compat-variant": "\"blue\""
                                     },
                                     "$feature_flag_request_id": "generated-id-11",
+                                    "$flag_call_reported": {
+                                        "compat-replay-variant": [
+                                            "red",
+                                            "blue"
+                                        ]
+                                    },
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
                                         "r": "$direct",
@@ -136440,6 +136912,218 @@
                         "errors": [],
                         "events": [
                             {
+                                "event": "$feature_flag_called",
+                                "properties": {
+                                    "$active_feature_flags": [
+                                        "compat-enabled",
+                                        "compat-variant",
+                                        "compat-replay-variant"
+                                    ],
+                                    "$autocapture_disabled_server_side": false,
+                                    "$browser": "Firefox",
+                                    "$browser_language": "en-US",
+                                    "$browser_language_prefix": "en",
+                                    "$browser_type": "bot",
+                                    "$browser_version": 137,
+                                    "$config_defaults": "unset",
+                                    "$configured_session_timeout_ms": 1800000,
+                                    "$current_url": "<fixture-origin>/",
+                                    "$dead_clicks_enabled_server_side": false,
+                                    "$device_id": "generated-id-1",
+                                    "$device_type": "Desktop",
+                                    "$feature/compat-enabled": true,
+                                    "$feature/compat-replay-variant": "red",
+                                    "$feature/compat-variant": "blue",
+                                    "$feature_flag": "compat-replay-variant",
+                                    "$feature_flag_bootstrapped_payload": null,
+                                    "$feature_flag_bootstrapped_response": null,
+                                    "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payload": "\"red\"",
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"red\"",
+                                        "compat-variant": "\"blue\""
+                                    },
+                                    "$feature_flag_request_id": "generated-id-8",
+                                    "$feature_flag_response": "red",
+                                    "$host": "<fixture-host>",
+                                    "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                    "$insert_id": "generated-id-12",
+                                    "$is_identified": false,
+                                    "$lib": "web",
+                                    "$lib_custom_api_host": "<fixture-origin>",
+                                    "$lib_rate_limit_remaining_tokens": 96,
+                                    "$lib_version": "<core-version>",
+                                    "$os": "Windows",
+                                    "$os_version": "10",
+                                    "$pathname": "/",
+                                    "$process_person_profile": false,
+                                    "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
+                                    "$recording_status": "buffering",
+                                    "$referrer": "$direct",
+                                    "$referring_domain": "$direct",
+                                    "$screen_height": 768,
+                                    "$screen_width": 1024,
+                                    "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_replay_flush_hold_reason": "no_interaction_since_recording_started",
+                                    "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                    "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                    "$sdk_debug_replay_internal_buffer_size": "<encoded-size>",
+                                    "$sdk_debug_replay_linked_flag_trigger_status": "trigger_pending",
+                                    "$sdk_debug_replay_rrweb_error": false,
+                                    "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_retry_queue_size": 0,
+                                    "$sdk_debug_rrweb_attached": false,
+                                    "$sdk_debug_rrweb_start_attempted": false,
+                                    "$sdk_debug_session_start": 1704067201000,
+                                    "$session_entry_host": "<fixture-host>",
+                                    "$session_entry_pathname": "/",
+                                    "$session_entry_referrer": "$direct",
+                                    "$session_entry_referring_domain": "$direct",
+                                    "$session_entry_url": "<fixture-origin>/",
+                                    "$session_id": "generated-id-2",
+                                    "$session_recording_remote_config": {
+                                        "cache_timestamp": 1704067201000,
+                                        "canvasRecording": {
+                                            "enabled": false
+                                        },
+                                        "consoleLogRecordingEnabled": false,
+                                        "enabled": true,
+                                        "endpoint": "/s/",
+                                        "linkedFlag": {
+                                            "flag": "compat-replay-variant",
+                                            "variant": "blue"
+                                        },
+                                        "minimumDurationMilliseconds": null,
+                                        "networkPayloadCapture": {
+                                            "capturePerformance": false
+                                        },
+                                        "recordCanvas": false,
+                                        "sampleRate": null
+                                    },
+                                    "$time": 1704067201.1,
+                                    "$timezone": "UTC",
+                                    "$timezone_offset": 0,
+                                    "$used_bootstrap_value": false,
+                                    "$viewport_height": 768,
+                                    "$viewport_width": 1024,
+                                    "$web_vitals_enabled_server_side": false,
+                                    "$window_id": "generated-id-4",
+                                    "compatibility_property": "retained",
+                                    "distinct_id": "generated-id-1",
+                                    "token": "phc_COMPAT"
+                                },
+                                "timestamp": "2024-01-01T00:00:01.100Z",
+                                "uuid": "generated-id-13"
+                            },
+                            {
+                                "event": "$feature_flag_called",
+                                "properties": {
+                                    "$active_feature_flags": [
+                                        "compat-enabled",
+                                        "compat-variant",
+                                        "compat-replay-variant"
+                                    ],
+                                    "$autocapture_disabled_server_side": false,
+                                    "$browser": "Firefox",
+                                    "$browser_language": "en-US",
+                                    "$browser_language_prefix": "en",
+                                    "$browser_type": "bot",
+                                    "$browser_version": 137,
+                                    "$config_defaults": "unset",
+                                    "$configured_session_timeout_ms": 1800000,
+                                    "$current_url": "<fixture-origin>/",
+                                    "$dead_clicks_enabled_server_side": false,
+                                    "$debug_first_full_snapshot_timestamp": 1704067201100,
+                                    "$device_id": "generated-id-1",
+                                    "$device_type": "Desktop",
+                                    "$feature/compat-enabled": true,
+                                    "$feature/compat-replay-variant": "blue",
+                                    "$feature/compat-variant": "blue",
+                                    "$feature_flag": "compat-replay-variant",
+                                    "$feature_flag_bootstrapped_payload": null,
+                                    "$feature_flag_bootstrapped_response": null,
+                                    "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payload": "\"blue\"",
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"blue\"",
+                                        "compat-variant": "\"blue\""
+                                    },
+                                    "$feature_flag_request_id": "generated-id-11",
+                                    "$feature_flag_response": "blue",
+                                    "$host": "<fixture-host>",
+                                    "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                    "$insert_id": "generated-id-14",
+                                    "$is_identified": false,
+                                    "$lib": "web",
+                                    "$lib_custom_api_host": "<fixture-origin>",
+                                    "$lib_rate_limit_remaining_tokens": 99,
+                                    "$lib_version": "<core-version>",
+                                    "$os": "Windows",
+                                    "$os_version": "10",
+                                    "$pathname": "/",
+                                    "$process_person_profile": false,
+                                    "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
+                                    "$recording_status": "active",
+                                    "$referrer": "$direct",
+                                    "$referring_domain": "$direct",
+                                    "$screen_height": 768,
+                                    "$screen_width": 1024,
+                                    "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                    "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                    "$sdk_debug_replay_internal_buffer_size": "<encoded-size>",
+                                    "$sdk_debug_replay_linked_flag_trigger_status": "trigger_activated",
+                                    "$sdk_debug_replay_pending_trigger_conditions": [
+                                        "linked flag condition not matched"
+                                    ],
+                                    "$sdk_debug_replay_rrweb_error": false,
+                                    "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_retry_queue_size": 0,
+                                    "$sdk_debug_rrweb_attached": true,
+                                    "$sdk_debug_rrweb_start_attempted": true,
+                                    "$sdk_debug_session_start": 1704067201000,
+                                    "$session_entry_host": "<fixture-host>",
+                                    "$session_entry_pathname": "/",
+                                    "$session_entry_referrer": "$direct",
+                                    "$session_entry_referring_domain": "$direct",
+                                    "$session_entry_url": "<fixture-origin>/",
+                                    "$session_id": "generated-id-2",
+                                    "$session_recording_remote_config": {
+                                        "cache_timestamp": 1704067201000,
+                                        "canvasRecording": {
+                                            "enabled": false
+                                        },
+                                        "consoleLogRecordingEnabled": false,
+                                        "enabled": true,
+                                        "endpoint": "/s/",
+                                        "linkedFlag": {
+                                            "flag": "compat-replay-variant",
+                                            "variant": "blue"
+                                        },
+                                        "minimumDurationMilliseconds": null,
+                                        "networkPayloadCapture": {
+                                            "capturePerformance": false
+                                        },
+                                        "recordCanvas": false,
+                                        "sampleRate": null
+                                    },
+                                    "$session_recording_start_reason": "linked_flag_matched",
+                                    "$time": 1704067204.5,
+                                    "$timezone": "UTC",
+                                    "$timezone_offset": 0,
+                                    "$used_bootstrap_value": false,
+                                    "$viewport_height": 768,
+                                    "$viewport_width": 1024,
+                                    "$web_vitals_enabled_server_side": false,
+                                    "$window_id": "generated-id-4",
+                                    "compatibility_property": "retained",
+                                    "distinct_id": "generated-id-1",
+                                    "token": "phc_COMPAT"
+                                },
+                                "timestamp": "2024-01-01T00:00:04.500Z",
+                                "uuid": "generated-id-15"
+                            },
+                            {
                                 "event": "compat-before-init",
                                 "properties": {
                                     "$browser": "Firefox",
@@ -136454,7 +137138,7 @@
                                     "$device_type": "Desktop",
                                     "$host": "<fixture-host>",
                                     "$initialization_time": "2024-01-01T00:00:01.000Z",
-                                    "$insert_id": "generated-id-12",
+                                    "$insert_id": "generated-id-16",
                                     "$is_identified": false,
                                     "$lib": "web",
                                     "$lib_custom_api_host": "<fixture-origin>",
@@ -136495,7 +137179,7 @@
                                     "token": "phc_COMPAT"
                                 },
                                 "timestamp": "2024-01-01T00:00:01.000Z",
-                                "uuid": "generated-id-13"
+                                "uuid": "generated-id-17"
                             },
                             {
                                 "event": "compat-init-return",
@@ -136512,7 +137196,7 @@
                                     "$device_type": "Desktop",
                                     "$host": "<fixture-host>",
                                     "$initialization_time": "2024-01-01T00:00:01.000Z",
-                                    "$insert_id": "generated-id-14",
+                                    "$insert_id": "generated-id-18",
                                     "$is_identified": false,
                                     "$lib": "web",
                                     "$lib_custom_api_host": "<fixture-origin>",
@@ -136553,7 +137237,7 @@
                                     "token": "phc_COMPAT"
                                 },
                                 "timestamp": "2024-01-01T00:00:01.000Z",
-                                "uuid": "generated-id-15"
+                                "uuid": "generated-id-19"
                             },
                             {
                                 "event": "compat-loaded",
@@ -136707,7 +137391,7 @@
                                     "$is_identified": false,
                                     "$lib": "web",
                                     "$lib_custom_api_host": "<fixture-origin>",
-                                    "$lib_rate_limit_remaining_tokens": 96,
+                                    "$lib_rate_limit_remaining_tokens": 95,
                                     "$lib_version": "<core-version>",
                                     "$os": "Windows",
                                     "$os_version": "10",
@@ -136897,6 +137581,254 @@
                                     ],
                                     "v": [
                                         "2"
+                                    ],
+                                    "ver": [
+                                        "<core-version>"
+                                    ]
+                                },
+                                "status": 200
+                            },
+                            {
+                                "body": {
+                                    "event": "$feature_flag_called",
+                                    "properties": {
+                                        "$active_feature_flags": [
+                                            "compat-enabled",
+                                            "compat-variant",
+                                            "compat-replay-variant"
+                                        ],
+                                        "$autocapture_disabled_server_side": false,
+                                        "$browser": "Firefox",
+                                        "$browser_language": "en-US",
+                                        "$browser_language_prefix": "en",
+                                        "$browser_type": "bot",
+                                        "$browser_version": 137,
+                                        "$config_defaults": "unset",
+                                        "$configured_session_timeout_ms": 1800000,
+                                        "$current_url": "<fixture-origin>/",
+                                        "$dead_clicks_enabled_server_side": false,
+                                        "$debug_first_full_snapshot_timestamp": 1704067201100,
+                                        "$device_id": "generated-id-1",
+                                        "$device_type": "Desktop",
+                                        "$feature/compat-enabled": true,
+                                        "$feature/compat-replay-variant": "blue",
+                                        "$feature/compat-variant": "blue",
+                                        "$feature_flag": "compat-replay-variant",
+                                        "$feature_flag_bootstrapped_payload": null,
+                                        "$feature_flag_bootstrapped_response": null,
+                                        "$feature_flag_evaluated_at": 1704067200,
+                                        "$feature_flag_payload": "\"blue\"",
+                                        "$feature_flag_payloads": {
+                                            "compat-replay-variant": "\"blue\"",
+                                            "compat-variant": "\"blue\""
+                                        },
+                                        "$feature_flag_request_id": "generated-id-11",
+                                        "$feature_flag_response": "blue",
+                                        "$host": "<fixture-host>",
+                                        "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                        "$insert_id": "generated-id-14",
+                                        "$is_identified": false,
+                                        "$lib": "web",
+                                        "$lib_custom_api_host": "<fixture-origin>",
+                                        "$lib_rate_limit_remaining_tokens": 99,
+                                        "$lib_version": "<core-version>",
+                                        "$os": "Windows",
+                                        "$os_version": "10",
+                                        "$pathname": "/",
+                                        "$process_person_profile": false,
+                                        "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
+                                        "$recording_status": "active",
+                                        "$referrer": "$direct",
+                                        "$referring_domain": "$direct",
+                                        "$screen_height": 768,
+                                        "$screen_width": 1024,
+                                        "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                        "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                        "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                        "$sdk_debug_replay_internal_buffer_size": "<encoded-size>",
+                                        "$sdk_debug_replay_linked_flag_trigger_status": "trigger_activated",
+                                        "$sdk_debug_replay_pending_trigger_conditions": [
+                                            "linked flag condition not matched"
+                                        ],
+                                        "$sdk_debug_replay_rrweb_error": false,
+                                        "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                        "$sdk_debug_retry_queue_size": 0,
+                                        "$sdk_debug_rrweb_attached": true,
+                                        "$sdk_debug_rrweb_start_attempted": true,
+                                        "$sdk_debug_session_start": 1704067201000,
+                                        "$session_entry_host": "<fixture-host>",
+                                        "$session_entry_pathname": "/",
+                                        "$session_entry_referrer": "$direct",
+                                        "$session_entry_referring_domain": "$direct",
+                                        "$session_entry_url": "<fixture-origin>/",
+                                        "$session_id": "generated-id-2",
+                                        "$session_recording_remote_config": {
+                                            "cache_timestamp": 1704067201000,
+                                            "canvasRecording": {
+                                                "enabled": false
+                                            },
+                                            "consoleLogRecordingEnabled": false,
+                                            "enabled": true,
+                                            "endpoint": "/s/",
+                                            "linkedFlag": {
+                                                "flag": "compat-replay-variant",
+                                                "variant": "blue"
+                                            },
+                                            "minimumDurationMilliseconds": null,
+                                            "networkPayloadCapture": {
+                                                "capturePerformance": false
+                                            },
+                                            "recordCanvas": false,
+                                            "sampleRate": null
+                                        },
+                                        "$session_recording_start_reason": "linked_flag_matched",
+                                        "$time": 1704067204.5,
+                                        "$timezone": "UTC",
+                                        "$timezone_offset": 0,
+                                        "$used_bootstrap_value": false,
+                                        "$viewport_height": 768,
+                                        "$viewport_width": 1024,
+                                        "$web_vitals_enabled_server_side": false,
+                                        "$window_id": "generated-id-4",
+                                        "compatibility_property": "retained",
+                                        "distinct_id": "generated-id-1",
+                                        "token": "phc_COMPAT"
+                                    },
+                                    "timestamp": "2024-01-01T00:00:04.500Z",
+                                    "uuid": "generated-id-15"
+                                },
+                                "contentEncoding": null,
+                                "contentType": "application/json",
+                                "method": "POST",
+                                "path": "/e",
+                                "query": {
+                                    "_": [
+                                        "1704067204500"
+                                    ],
+                                    "ip": [
+                                        "0"
+                                    ],
+                                    "ver": [
+                                        "<core-version>"
+                                    ]
+                                },
+                                "status": 200
+                            },
+                            {
+                                "body": {
+                                    "event": "$feature_flag_called",
+                                    "properties": {
+                                        "$active_feature_flags": [
+                                            "compat-enabled",
+                                            "compat-variant",
+                                            "compat-replay-variant"
+                                        ],
+                                        "$autocapture_disabled_server_side": false,
+                                        "$browser": "Firefox",
+                                        "$browser_language": "en-US",
+                                        "$browser_language_prefix": "en",
+                                        "$browser_type": "bot",
+                                        "$browser_version": 137,
+                                        "$config_defaults": "unset",
+                                        "$configured_session_timeout_ms": 1800000,
+                                        "$current_url": "<fixture-origin>/",
+                                        "$dead_clicks_enabled_server_side": false,
+                                        "$device_id": "generated-id-1",
+                                        "$device_type": "Desktop",
+                                        "$feature/compat-enabled": true,
+                                        "$feature/compat-replay-variant": "red",
+                                        "$feature/compat-variant": "blue",
+                                        "$feature_flag": "compat-replay-variant",
+                                        "$feature_flag_bootstrapped_payload": null,
+                                        "$feature_flag_bootstrapped_response": null,
+                                        "$feature_flag_evaluated_at": 1704067200,
+                                        "$feature_flag_payload": "\"red\"",
+                                        "$feature_flag_payloads": {
+                                            "compat-replay-variant": "\"red\"",
+                                            "compat-variant": "\"blue\""
+                                        },
+                                        "$feature_flag_request_id": "generated-id-8",
+                                        "$feature_flag_response": "red",
+                                        "$host": "<fixture-host>",
+                                        "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                        "$insert_id": "generated-id-12",
+                                        "$is_identified": false,
+                                        "$lib": "web",
+                                        "$lib_custom_api_host": "<fixture-origin>",
+                                        "$lib_rate_limit_remaining_tokens": 96,
+                                        "$lib_version": "<core-version>",
+                                        "$os": "Windows",
+                                        "$os_version": "10",
+                                        "$pathname": "/",
+                                        "$process_person_profile": false,
+                                        "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
+                                        "$recording_status": "buffering",
+                                        "$referrer": "$direct",
+                                        "$referring_domain": "$direct",
+                                        "$screen_height": 768,
+                                        "$screen_width": 1024,
+                                        "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                        "$sdk_debug_replay_flush_hold_reason": "no_interaction_since_recording_started",
+                                        "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                        "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                        "$sdk_debug_replay_internal_buffer_size": "<encoded-size>",
+                                        "$sdk_debug_replay_linked_flag_trigger_status": "trigger_pending",
+                                        "$sdk_debug_replay_rrweb_error": false,
+                                        "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                        "$sdk_debug_retry_queue_size": 0,
+                                        "$sdk_debug_rrweb_attached": false,
+                                        "$sdk_debug_rrweb_start_attempted": false,
+                                        "$sdk_debug_session_start": 1704067201000,
+                                        "$session_entry_host": "<fixture-host>",
+                                        "$session_entry_pathname": "/",
+                                        "$session_entry_referrer": "$direct",
+                                        "$session_entry_referring_domain": "$direct",
+                                        "$session_entry_url": "<fixture-origin>/",
+                                        "$session_id": "generated-id-2",
+                                        "$session_recording_remote_config": {
+                                            "cache_timestamp": 1704067201000,
+                                            "canvasRecording": {
+                                                "enabled": false
+                                            },
+                                            "consoleLogRecordingEnabled": false,
+                                            "enabled": true,
+                                            "endpoint": "/s/",
+                                            "linkedFlag": {
+                                                "flag": "compat-replay-variant",
+                                                "variant": "blue"
+                                            },
+                                            "minimumDurationMilliseconds": null,
+                                            "networkPayloadCapture": {
+                                                "capturePerformance": false
+                                            },
+                                            "recordCanvas": false,
+                                            "sampleRate": null
+                                        },
+                                        "$time": 1704067201.1,
+                                        "$timezone": "UTC",
+                                        "$timezone_offset": 0,
+                                        "$used_bootstrap_value": false,
+                                        "$viewport_height": 768,
+                                        "$viewport_width": 1024,
+                                        "$web_vitals_enabled_server_side": false,
+                                        "$window_id": "generated-id-4",
+                                        "compatibility_property": "retained",
+                                        "distinct_id": "generated-id-1",
+                                        "token": "phc_COMPAT"
+                                    },
+                                    "timestamp": "2024-01-01T00:00:01.100Z",
+                                    "uuid": "generated-id-13"
+                                },
+                                "contentEncoding": null,
+                                "contentType": "application/json",
+                                "method": "POST",
+                                "path": "/e",
+                                "query": {
+                                    "_": [
+                                        "1704067201100"
+                                    ],
+                                    "ip": [
+                                        "0"
                                     ],
                                     "ver": [
                                         "<core-version>"
@@ -137499,7 +138431,7 @@
                                         "token": "phc_COMPAT"
                                     },
                                     "timestamp": "2024-01-01T00:00:05.300Z",
-                                    "uuid": "generated-id-16"
+                                    "uuid": "generated-id-20"
                                 },
                                 "contentEncoding": null,
                                 "contentType": "application/json",
@@ -137534,7 +138466,7 @@
                                         "$device_type": "Desktop",
                                         "$host": "<fixture-host>",
                                         "$initialization_time": "2024-01-01T00:00:01.000Z",
-                                        "$insert_id": "generated-id-12",
+                                        "$insert_id": "generated-id-16",
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
@@ -137575,7 +138507,7 @@
                                         "token": "phc_COMPAT"
                                     },
                                     "timestamp": "2024-01-01T00:00:01.000Z",
-                                    "uuid": "generated-id-13"
+                                    "uuid": "generated-id-17"
                                 },
                                 "contentEncoding": null,
                                 "contentType": "text/plain",
@@ -137613,7 +138545,7 @@
                                         "$device_type": "Desktop",
                                         "$host": "<fixture-host>",
                                         "$initialization_time": "2024-01-01T00:00:01.000Z",
-                                        "$insert_id": "generated-id-14",
+                                        "$insert_id": "generated-id-18",
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
@@ -137654,7 +138586,7 @@
                                         "token": "phc_COMPAT"
                                     },
                                     "timestamp": "2024-01-01T00:00:01.000Z",
-                                    "uuid": "generated-id-15"
+                                    "uuid": "generated-id-19"
                                 },
                                 "contentEncoding": null,
                                 "contentType": "text/plain",
@@ -137871,7 +138803,7 @@
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
-                                        "$lib_rate_limit_remaining_tokens": 96,
+                                        "$lib_rate_limit_remaining_tokens": 95,
                                         "$lib_version": "<core-version>",
                                         "$os": "Windows",
                                         "$os_version": "10",
@@ -138576,7 +139508,7 @@
                                     "token": "phc_COMPAT"
                                 },
                                 "timestamp": "2024-01-01T00:00:05.300Z",
-                                "uuid": "generated-id-16"
+                                "uuid": "generated-id-20"
                             }
                         ]
                     },
@@ -223892,7 +224824,7 @@
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
-                                        "$lib_rate_limit_remaining_tokens": 96,
+                                        "$lib_rate_limit_remaining_tokens": 95,
                                         "$lib_version": "<core-version>",
                                         "$os": "Mac OS X",
                                         "$os_version": "10.15.7",
@@ -224040,8 +224972,8 @@
                                     ],
                                     "$autocapture_disabled_server_side": false,
                                     "$capture_rate_limit": {
-                                        "last": 1704067201100,
-                                        "tokens": 96
+                                        "last": 1704067204500,
+                                        "tokens": 99
                                     },
                                     "$client_session_props": {
                                         "props": {
@@ -224068,6 +225000,12 @@
                                         "compat-variant": "\"blue\""
                                     },
                                     "$feature_flag_request_id": "generated-id-11",
+                                    "$flag_call_reported": {
+                                        "compat-replay-variant": [
+                                            "red",
+                                            "blue"
+                                        ]
+                                    },
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
                                         "r": "$direct",
@@ -224129,6 +225067,218 @@
                         "errors": [],
                         "events": [
                             {
+                                "event": "$feature_flag_called",
+                                "properties": {
+                                    "$active_feature_flags": [
+                                        "compat-enabled",
+                                        "compat-variant",
+                                        "compat-replay-variant"
+                                    ],
+                                    "$autocapture_disabled_server_side": false,
+                                    "$browser": "Safari",
+                                    "$browser_language": "en-US",
+                                    "$browser_language_prefix": "en",
+                                    "$browser_type": "bot",
+                                    "$browser_version": 18.4,
+                                    "$config_defaults": "unset",
+                                    "$configured_session_timeout_ms": 1800000,
+                                    "$current_url": "<fixture-origin>/",
+                                    "$dead_clicks_enabled_server_side": false,
+                                    "$device_id": "generated-id-1",
+                                    "$device_type": "Desktop",
+                                    "$feature/compat-enabled": true,
+                                    "$feature/compat-replay-variant": "red",
+                                    "$feature/compat-variant": "blue",
+                                    "$feature_flag": "compat-replay-variant",
+                                    "$feature_flag_bootstrapped_payload": null,
+                                    "$feature_flag_bootstrapped_response": null,
+                                    "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payload": "\"red\"",
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"red\"",
+                                        "compat-variant": "\"blue\""
+                                    },
+                                    "$feature_flag_request_id": "generated-id-8",
+                                    "$feature_flag_response": "red",
+                                    "$host": "<fixture-host>",
+                                    "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                    "$insert_id": "generated-id-12",
+                                    "$is_identified": false,
+                                    "$lib": "web",
+                                    "$lib_custom_api_host": "<fixture-origin>",
+                                    "$lib_rate_limit_remaining_tokens": 96,
+                                    "$lib_version": "<core-version>",
+                                    "$os": "Mac OS X",
+                                    "$os_version": "10.15.7",
+                                    "$pathname": "/",
+                                    "$process_person_profile": false,
+                                    "$raw_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
+                                    "$recording_status": "buffering",
+                                    "$referrer": "$direct",
+                                    "$referring_domain": "$direct",
+                                    "$screen_height": 768,
+                                    "$screen_width": 1024,
+                                    "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_replay_flush_hold_reason": "no_interaction_since_recording_started",
+                                    "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                    "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                    "$sdk_debug_replay_internal_buffer_size": "<encoded-size>",
+                                    "$sdk_debug_replay_linked_flag_trigger_status": "trigger_pending",
+                                    "$sdk_debug_replay_rrweb_error": false,
+                                    "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_retry_queue_size": 0,
+                                    "$sdk_debug_rrweb_attached": false,
+                                    "$sdk_debug_rrweb_start_attempted": false,
+                                    "$sdk_debug_session_start": 1704067201000,
+                                    "$session_entry_host": "<fixture-host>",
+                                    "$session_entry_pathname": "/",
+                                    "$session_entry_referrer": "$direct",
+                                    "$session_entry_referring_domain": "$direct",
+                                    "$session_entry_url": "<fixture-origin>/",
+                                    "$session_id": "generated-id-2",
+                                    "$session_recording_remote_config": {
+                                        "cache_timestamp": 1704067201000,
+                                        "canvasRecording": {
+                                            "enabled": false
+                                        },
+                                        "consoleLogRecordingEnabled": false,
+                                        "enabled": true,
+                                        "endpoint": "/s/",
+                                        "linkedFlag": {
+                                            "flag": "compat-replay-variant",
+                                            "variant": "blue"
+                                        },
+                                        "minimumDurationMilliseconds": null,
+                                        "networkPayloadCapture": {
+                                            "capturePerformance": false
+                                        },
+                                        "recordCanvas": false,
+                                        "sampleRate": null
+                                    },
+                                    "$time": 1704067201.1,
+                                    "$timezone": "UTC",
+                                    "$timezone_offset": 0,
+                                    "$used_bootstrap_value": false,
+                                    "$viewport_height": 768,
+                                    "$viewport_width": 1024,
+                                    "$web_vitals_enabled_server_side": false,
+                                    "$window_id": "generated-id-4",
+                                    "compatibility_property": "retained",
+                                    "distinct_id": "generated-id-1",
+                                    "token": "phc_COMPAT"
+                                },
+                                "timestamp": "2024-01-01T00:00:01.100Z",
+                                "uuid": "generated-id-13"
+                            },
+                            {
+                                "event": "$feature_flag_called",
+                                "properties": {
+                                    "$active_feature_flags": [
+                                        "compat-enabled",
+                                        "compat-variant",
+                                        "compat-replay-variant"
+                                    ],
+                                    "$autocapture_disabled_server_side": false,
+                                    "$browser": "Safari",
+                                    "$browser_language": "en-US",
+                                    "$browser_language_prefix": "en",
+                                    "$browser_type": "bot",
+                                    "$browser_version": 18.4,
+                                    "$config_defaults": "unset",
+                                    "$configured_session_timeout_ms": 1800000,
+                                    "$current_url": "<fixture-origin>/",
+                                    "$dead_clicks_enabled_server_side": false,
+                                    "$debug_first_full_snapshot_timestamp": 1704067201100,
+                                    "$device_id": "generated-id-1",
+                                    "$device_type": "Desktop",
+                                    "$feature/compat-enabled": true,
+                                    "$feature/compat-replay-variant": "blue",
+                                    "$feature/compat-variant": "blue",
+                                    "$feature_flag": "compat-replay-variant",
+                                    "$feature_flag_bootstrapped_payload": null,
+                                    "$feature_flag_bootstrapped_response": null,
+                                    "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payload": "\"blue\"",
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"blue\"",
+                                        "compat-variant": "\"blue\""
+                                    },
+                                    "$feature_flag_request_id": "generated-id-11",
+                                    "$feature_flag_response": "blue",
+                                    "$host": "<fixture-host>",
+                                    "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                    "$insert_id": "generated-id-14",
+                                    "$is_identified": false,
+                                    "$lib": "web",
+                                    "$lib_custom_api_host": "<fixture-origin>",
+                                    "$lib_rate_limit_remaining_tokens": 99,
+                                    "$lib_version": "<core-version>",
+                                    "$os": "Mac OS X",
+                                    "$os_version": "10.15.7",
+                                    "$pathname": "/",
+                                    "$process_person_profile": false,
+                                    "$raw_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
+                                    "$recording_status": "active",
+                                    "$referrer": "$direct",
+                                    "$referring_domain": "$direct",
+                                    "$screen_height": 768,
+                                    "$screen_width": 1024,
+                                    "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                    "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                    "$sdk_debug_replay_internal_buffer_size": "<encoded-size>",
+                                    "$sdk_debug_replay_linked_flag_trigger_status": "trigger_activated",
+                                    "$sdk_debug_replay_pending_trigger_conditions": [
+                                        "linked flag condition not matched"
+                                    ],
+                                    "$sdk_debug_replay_rrweb_error": false,
+                                    "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_retry_queue_size": 0,
+                                    "$sdk_debug_rrweb_attached": true,
+                                    "$sdk_debug_rrweb_start_attempted": true,
+                                    "$sdk_debug_session_start": 1704067201000,
+                                    "$session_entry_host": "<fixture-host>",
+                                    "$session_entry_pathname": "/",
+                                    "$session_entry_referrer": "$direct",
+                                    "$session_entry_referring_domain": "$direct",
+                                    "$session_entry_url": "<fixture-origin>/",
+                                    "$session_id": "generated-id-2",
+                                    "$session_recording_remote_config": {
+                                        "cache_timestamp": 1704067201000,
+                                        "canvasRecording": {
+                                            "enabled": false
+                                        },
+                                        "consoleLogRecordingEnabled": false,
+                                        "enabled": true,
+                                        "endpoint": "/s/",
+                                        "linkedFlag": {
+                                            "flag": "compat-replay-variant",
+                                            "variant": "blue"
+                                        },
+                                        "minimumDurationMilliseconds": null,
+                                        "networkPayloadCapture": {
+                                            "capturePerformance": false
+                                        },
+                                        "recordCanvas": false,
+                                        "sampleRate": null
+                                    },
+                                    "$session_recording_start_reason": "linked_flag_matched",
+                                    "$time": 1704067204.5,
+                                    "$timezone": "UTC",
+                                    "$timezone_offset": 0,
+                                    "$used_bootstrap_value": false,
+                                    "$viewport_height": 768,
+                                    "$viewport_width": 1024,
+                                    "$web_vitals_enabled_server_side": false,
+                                    "$window_id": "generated-id-4",
+                                    "compatibility_property": "retained",
+                                    "distinct_id": "generated-id-1",
+                                    "token": "phc_COMPAT"
+                                },
+                                "timestamp": "2024-01-01T00:00:04.500Z",
+                                "uuid": "generated-id-15"
+                            },
+                            {
                                 "event": "compat-before-init",
                                 "properties": {
                                     "$browser": "Safari",
@@ -224143,7 +225293,7 @@
                                     "$device_type": "Desktop",
                                     "$host": "<fixture-host>",
                                     "$initialization_time": "2024-01-01T00:00:01.000Z",
-                                    "$insert_id": "generated-id-12",
+                                    "$insert_id": "generated-id-16",
                                     "$is_identified": false,
                                     "$lib": "web",
                                     "$lib_custom_api_host": "<fixture-origin>",
@@ -224184,7 +225334,7 @@
                                     "token": "phc_COMPAT"
                                 },
                                 "timestamp": "2024-01-01T00:00:01.000Z",
-                                "uuid": "generated-id-13"
+                                "uuid": "generated-id-17"
                             },
                             {
                                 "event": "compat-init-return",
@@ -224201,7 +225351,7 @@
                                     "$device_type": "Desktop",
                                     "$host": "<fixture-host>",
                                     "$initialization_time": "2024-01-01T00:00:01.000Z",
-                                    "$insert_id": "generated-id-14",
+                                    "$insert_id": "generated-id-18",
                                     "$is_identified": false,
                                     "$lib": "web",
                                     "$lib_custom_api_host": "<fixture-origin>",
@@ -224242,7 +225392,7 @@
                                     "token": "phc_COMPAT"
                                 },
                                 "timestamp": "2024-01-01T00:00:01.000Z",
-                                "uuid": "generated-id-15"
+                                "uuid": "generated-id-19"
                             },
                             {
                                 "event": "compat-loaded",
@@ -224396,7 +225546,7 @@
                                     "$is_identified": false,
                                     "$lib": "web",
                                     "$lib_custom_api_host": "<fixture-origin>",
-                                    "$lib_rate_limit_remaining_tokens": 96,
+                                    "$lib_rate_limit_remaining_tokens": 95,
                                     "$lib_version": "<core-version>",
                                     "$os": "Mac OS X",
                                     "$os_version": "10.15.7",
@@ -224586,6 +225736,254 @@
                                     ],
                                     "v": [
                                         "2"
+                                    ],
+                                    "ver": [
+                                        "<core-version>"
+                                    ]
+                                },
+                                "status": 200
+                            },
+                            {
+                                "body": {
+                                    "event": "$feature_flag_called",
+                                    "properties": {
+                                        "$active_feature_flags": [
+                                            "compat-enabled",
+                                            "compat-variant",
+                                            "compat-replay-variant"
+                                        ],
+                                        "$autocapture_disabled_server_side": false,
+                                        "$browser": "Safari",
+                                        "$browser_language": "en-US",
+                                        "$browser_language_prefix": "en",
+                                        "$browser_type": "bot",
+                                        "$browser_version": 18.4,
+                                        "$config_defaults": "unset",
+                                        "$configured_session_timeout_ms": 1800000,
+                                        "$current_url": "<fixture-origin>/",
+                                        "$dead_clicks_enabled_server_side": false,
+                                        "$debug_first_full_snapshot_timestamp": 1704067201100,
+                                        "$device_id": "generated-id-1",
+                                        "$device_type": "Desktop",
+                                        "$feature/compat-enabled": true,
+                                        "$feature/compat-replay-variant": "blue",
+                                        "$feature/compat-variant": "blue",
+                                        "$feature_flag": "compat-replay-variant",
+                                        "$feature_flag_bootstrapped_payload": null,
+                                        "$feature_flag_bootstrapped_response": null,
+                                        "$feature_flag_evaluated_at": 1704067200,
+                                        "$feature_flag_payload": "\"blue\"",
+                                        "$feature_flag_payloads": {
+                                            "compat-replay-variant": "\"blue\"",
+                                            "compat-variant": "\"blue\""
+                                        },
+                                        "$feature_flag_request_id": "generated-id-11",
+                                        "$feature_flag_response": "blue",
+                                        "$host": "<fixture-host>",
+                                        "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                        "$insert_id": "generated-id-14",
+                                        "$is_identified": false,
+                                        "$lib": "web",
+                                        "$lib_custom_api_host": "<fixture-origin>",
+                                        "$lib_rate_limit_remaining_tokens": 99,
+                                        "$lib_version": "<core-version>",
+                                        "$os": "Mac OS X",
+                                        "$os_version": "10.15.7",
+                                        "$pathname": "/",
+                                        "$process_person_profile": false,
+                                        "$raw_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
+                                        "$recording_status": "active",
+                                        "$referrer": "$direct",
+                                        "$referring_domain": "$direct",
+                                        "$screen_height": 768,
+                                        "$screen_width": 1024,
+                                        "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                        "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                        "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                        "$sdk_debug_replay_internal_buffer_size": "<encoded-size>",
+                                        "$sdk_debug_replay_linked_flag_trigger_status": "trigger_activated",
+                                        "$sdk_debug_replay_pending_trigger_conditions": [
+                                            "linked flag condition not matched"
+                                        ],
+                                        "$sdk_debug_replay_rrweb_error": false,
+                                        "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                        "$sdk_debug_retry_queue_size": 0,
+                                        "$sdk_debug_rrweb_attached": true,
+                                        "$sdk_debug_rrweb_start_attempted": true,
+                                        "$sdk_debug_session_start": 1704067201000,
+                                        "$session_entry_host": "<fixture-host>",
+                                        "$session_entry_pathname": "/",
+                                        "$session_entry_referrer": "$direct",
+                                        "$session_entry_referring_domain": "$direct",
+                                        "$session_entry_url": "<fixture-origin>/",
+                                        "$session_id": "generated-id-2",
+                                        "$session_recording_remote_config": {
+                                            "cache_timestamp": 1704067201000,
+                                            "canvasRecording": {
+                                                "enabled": false
+                                            },
+                                            "consoleLogRecordingEnabled": false,
+                                            "enabled": true,
+                                            "endpoint": "/s/",
+                                            "linkedFlag": {
+                                                "flag": "compat-replay-variant",
+                                                "variant": "blue"
+                                            },
+                                            "minimumDurationMilliseconds": null,
+                                            "networkPayloadCapture": {
+                                                "capturePerformance": false
+                                            },
+                                            "recordCanvas": false,
+                                            "sampleRate": null
+                                        },
+                                        "$session_recording_start_reason": "linked_flag_matched",
+                                        "$time": 1704067204.5,
+                                        "$timezone": "UTC",
+                                        "$timezone_offset": 0,
+                                        "$used_bootstrap_value": false,
+                                        "$viewport_height": 768,
+                                        "$viewport_width": 1024,
+                                        "$web_vitals_enabled_server_side": false,
+                                        "$window_id": "generated-id-4",
+                                        "compatibility_property": "retained",
+                                        "distinct_id": "generated-id-1",
+                                        "token": "phc_COMPAT"
+                                    },
+                                    "timestamp": "2024-01-01T00:00:04.500Z",
+                                    "uuid": "generated-id-15"
+                                },
+                                "contentEncoding": null,
+                                "contentType": "application/json",
+                                "method": "POST",
+                                "path": "/e",
+                                "query": {
+                                    "_": [
+                                        "1704067204500"
+                                    ],
+                                    "ip": [
+                                        "0"
+                                    ],
+                                    "ver": [
+                                        "<core-version>"
+                                    ]
+                                },
+                                "status": 200
+                            },
+                            {
+                                "body": {
+                                    "event": "$feature_flag_called",
+                                    "properties": {
+                                        "$active_feature_flags": [
+                                            "compat-enabled",
+                                            "compat-variant",
+                                            "compat-replay-variant"
+                                        ],
+                                        "$autocapture_disabled_server_side": false,
+                                        "$browser": "Safari",
+                                        "$browser_language": "en-US",
+                                        "$browser_language_prefix": "en",
+                                        "$browser_type": "bot",
+                                        "$browser_version": 18.4,
+                                        "$config_defaults": "unset",
+                                        "$configured_session_timeout_ms": 1800000,
+                                        "$current_url": "<fixture-origin>/",
+                                        "$dead_clicks_enabled_server_side": false,
+                                        "$device_id": "generated-id-1",
+                                        "$device_type": "Desktop",
+                                        "$feature/compat-enabled": true,
+                                        "$feature/compat-replay-variant": "red",
+                                        "$feature/compat-variant": "blue",
+                                        "$feature_flag": "compat-replay-variant",
+                                        "$feature_flag_bootstrapped_payload": null,
+                                        "$feature_flag_bootstrapped_response": null,
+                                        "$feature_flag_evaluated_at": 1704067200,
+                                        "$feature_flag_payload": "\"red\"",
+                                        "$feature_flag_payloads": {
+                                            "compat-replay-variant": "\"red\"",
+                                            "compat-variant": "\"blue\""
+                                        },
+                                        "$feature_flag_request_id": "generated-id-8",
+                                        "$feature_flag_response": "red",
+                                        "$host": "<fixture-host>",
+                                        "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                        "$insert_id": "generated-id-12",
+                                        "$is_identified": false,
+                                        "$lib": "web",
+                                        "$lib_custom_api_host": "<fixture-origin>",
+                                        "$lib_rate_limit_remaining_tokens": 96,
+                                        "$lib_version": "<core-version>",
+                                        "$os": "Mac OS X",
+                                        "$os_version": "10.15.7",
+                                        "$pathname": "/",
+                                        "$process_person_profile": false,
+                                        "$raw_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
+                                        "$recording_status": "buffering",
+                                        "$referrer": "$direct",
+                                        "$referring_domain": "$direct",
+                                        "$screen_height": 768,
+                                        "$screen_width": 1024,
+                                        "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                        "$sdk_debug_replay_flush_hold_reason": "no_interaction_since_recording_started",
+                                        "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                        "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                        "$sdk_debug_replay_internal_buffer_size": "<encoded-size>",
+                                        "$sdk_debug_replay_linked_flag_trigger_status": "trigger_pending",
+                                        "$sdk_debug_replay_rrweb_error": false,
+                                        "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                        "$sdk_debug_retry_queue_size": 0,
+                                        "$sdk_debug_rrweb_attached": false,
+                                        "$sdk_debug_rrweb_start_attempted": false,
+                                        "$sdk_debug_session_start": 1704067201000,
+                                        "$session_entry_host": "<fixture-host>",
+                                        "$session_entry_pathname": "/",
+                                        "$session_entry_referrer": "$direct",
+                                        "$session_entry_referring_domain": "$direct",
+                                        "$session_entry_url": "<fixture-origin>/",
+                                        "$session_id": "generated-id-2",
+                                        "$session_recording_remote_config": {
+                                            "cache_timestamp": 1704067201000,
+                                            "canvasRecording": {
+                                                "enabled": false
+                                            },
+                                            "consoleLogRecordingEnabled": false,
+                                            "enabled": true,
+                                            "endpoint": "/s/",
+                                            "linkedFlag": {
+                                                "flag": "compat-replay-variant",
+                                                "variant": "blue"
+                                            },
+                                            "minimumDurationMilliseconds": null,
+                                            "networkPayloadCapture": {
+                                                "capturePerformance": false
+                                            },
+                                            "recordCanvas": false,
+                                            "sampleRate": null
+                                        },
+                                        "$time": 1704067201.1,
+                                        "$timezone": "UTC",
+                                        "$timezone_offset": 0,
+                                        "$used_bootstrap_value": false,
+                                        "$viewport_height": 768,
+                                        "$viewport_width": 1024,
+                                        "$web_vitals_enabled_server_side": false,
+                                        "$window_id": "generated-id-4",
+                                        "compatibility_property": "retained",
+                                        "distinct_id": "generated-id-1",
+                                        "token": "phc_COMPAT"
+                                    },
+                                    "timestamp": "2024-01-01T00:00:01.100Z",
+                                    "uuid": "generated-id-13"
+                                },
+                                "contentEncoding": null,
+                                "contentType": "application/json",
+                                "method": "POST",
+                                "path": "/e",
+                                "query": {
+                                    "_": [
+                                        "1704067201100"
+                                    ],
+                                    "ip": [
+                                        "0"
                                     ],
                                     "ver": [
                                         "<core-version>"
@@ -225188,7 +226586,7 @@
                                         "token": "phc_COMPAT"
                                     },
                                     "timestamp": "2024-01-01T00:00:05.300Z",
-                                    "uuid": "generated-id-16"
+                                    "uuid": "generated-id-20"
                                 },
                                 "contentEncoding": null,
                                 "contentType": "application/json",
@@ -225223,7 +226621,7 @@
                                         "$device_type": "Desktop",
                                         "$host": "<fixture-host>",
                                         "$initialization_time": "2024-01-01T00:00:01.000Z",
-                                        "$insert_id": "generated-id-12",
+                                        "$insert_id": "generated-id-16",
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
@@ -225264,7 +226662,7 @@
                                         "token": "phc_COMPAT"
                                     },
                                     "timestamp": "2024-01-01T00:00:01.000Z",
-                                    "uuid": "generated-id-13"
+                                    "uuid": "generated-id-17"
                                 },
                                 "contentEncoding": null,
                                 "contentType": "text/plain",
@@ -225302,7 +226700,7 @@
                                         "$device_type": "Desktop",
                                         "$host": "<fixture-host>",
                                         "$initialization_time": "2024-01-01T00:00:01.000Z",
-                                        "$insert_id": "generated-id-14",
+                                        "$insert_id": "generated-id-18",
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
@@ -225343,7 +226741,7 @@
                                         "token": "phc_COMPAT"
                                     },
                                     "timestamp": "2024-01-01T00:00:01.000Z",
-                                    "uuid": "generated-id-15"
+                                    "uuid": "generated-id-19"
                                 },
                                 "contentEncoding": null,
                                 "contentType": "text/plain",
@@ -225560,7 +226958,7 @@
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
-                                        "$lib_rate_limit_remaining_tokens": 96,
+                                        "$lib_rate_limit_remaining_tokens": 95,
                                         "$lib_version": "<core-version>",
                                         "$os": "Mac OS X",
                                         "$os_version": "10.15.7",
@@ -226265,7 +227663,7 @@
                                     "token": "phc_COMPAT"
                                 },
                                 "timestamp": "2024-01-01T00:00:05.300Z",
-                                "uuid": "generated-id-16"
+                                "uuid": "generated-id-20"
                             }
                         ]
                     },

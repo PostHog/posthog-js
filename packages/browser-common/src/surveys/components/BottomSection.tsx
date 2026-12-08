@@ -14,6 +14,8 @@ export function BottomSection({
     skipSubmitButton,
     canGoBack,
     onBack,
+    onSkip,
+    onPreviewSkip,
 }: {
     text: string
     submitDisabled: boolean
@@ -24,6 +26,8 @@ export function BottomSection({
     skipSubmitButton?: boolean | undefined
     canGoBack?: boolean | undefined
     onBack?: (() => void) | undefined
+    onSkip?: (() => void) | undefined
+    onPreviewSkip?: (() => void) | undefined
 }) {
     const { isPreviewMode } = useContext(SurveyContext)
     const showBackButton = !!canGoBack && !!onBack
@@ -57,6 +61,15 @@ export function BottomSection({
                 </div>
             ) : (
                 submitButton
+            )}
+            {onSkip && (
+                <button
+                    className="form-skip"
+                    type="button"
+                    onClick={() => (isPreviewMode ? onPreviewSkip?.() : onSkip())}
+                >
+                    {appearance.skipButtonText || 'Skip'}
+                </button>
             )}
             {!appearance.whiteLabel && <PostHogLogo urlParams={{ utm_source: 'survey-footer' }} />}
         </div>

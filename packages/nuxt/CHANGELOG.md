@@ -1,5 +1,15 @@
 # @posthog/nuxt
 
+## 1.11.1
+
+### Patch Changes
+
+- [#6095](https://github.com/PostHog/posthog-js/pull/6095) [`2b7f947`](https://github.com/PostHog/posthog-js/commit/2b7f947a8e29c7fd3c69b72c81d5796ade33ce10) Thanks [@ioannisj](https://github.com/ioannisj)! - Fail `nuxt dev` and `nuxt build` when `clientConfig` or `serverConfig` contains a function such as `before_send`, a class instance, or a `RegExp`, which Nuxt dropped or changed without an error
+  (2026-12-07)
+- Updated dependencies [[`0fef219`](https://github.com/PostHog/posthog-js/commit/0fef219ffb984a765a09bbc283a33ac8ef5bc7ba), [`a3af580`](https://github.com/PostHog/posthog-js/commit/a3af58016af82b23acf4272507a11ae9f1119faa)]:
+  - posthog-js@1.457.14
+  - posthog-node@6.8.2
+
 ## 1.11.0
 
 ### Minor Changes

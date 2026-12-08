@@ -1,5 +1,19 @@
 # posthog-ai
 
+## 8.24.2
+
+### Patch Changes
+
+- [#6090](https://github.com/PostHog/posthog-js/pull/6090) [`7522b74`](https://github.com/PostHog/posthog-js/commit/7522b7417488df07525e584c179147ef73e0645f) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Capture Anthropic thinking tokens as `$ai_reasoning_tokens` in the LangChain callback handler.
+  (2026-12-08)
+
+## 8.24.1
+
+### Patch Changes
+
+- [#5954](https://github.com/PostHog/posthog-js/pull/5954) [`2c9b118`](https://github.com/PostHog/posthog-js/commit/2c9b1186e804160fa24f49de1d10cca4b5245392) Thanks [@dependabot](https://github.com/apps/dependabot)! - Support @google/genai 2.32 Gemini Interactions: close the HTTP connection when a stream is cancelled and sum token usage across automatic continuation hops. On 2.32+, retries of one continuation hop share that hop's `httpOptions.timeout`.
+  (2026-12-04)
+
 ## 8.24.0
 
 ### Minor Changes

@@ -1676,6 +1676,59 @@ describe('PostHogMCP', () => {
     })
   })
 
+  describe('with captureErrorMessages off', () => {
+    it.each([
+      {
+        name: 'a failed tool call',
+        send: (client: PostHogMCP) =>
+          client.captureToolCall({ toolName: 'Get_Org', isError: true, error: new RangeError('secret text') }),
+        event: PostHogMCPAnalyticsEvent.ToolCall,
+        message: 'Tool Get_Org returned an error',
+        type: 'RangeError',
+      },
+      {
+        name: 'a failed call with the error as text',
+        send: (client: PostHogMCP) =>
+          client.captureToolCall({ toolName: 'Get_Org', isError: true, error: 'secret text' }),
+        event: PostHogMCPAnalyticsEvent.ToolCall,
+        message: 'Tool Get_Org returned an error',
+        type: 'Error',
+      },
+      {
+        name: 'a failed call with an error object that names its type',
+        send: (client: PostHogMCP) =>
+          client.captureToolCall({
+            toolName: 'Get_Org',
+            isError: true,
+            error: { name: 'RateLimitError', message: 'secret text' },
+          }),
+        event: PostHogMCPAnalyticsEvent.ToolCall,
+        message: 'Tool Get_Org returned an error',
+        type: 'RateLimitError',
+      },
+      {
+        name: 'a failed listing',
+        send: (client: PostHogMCP) => client.captureToolsList({ isError: true, error: new Error('secret text') }),
+        event: PostHogMCPAnalyticsEvent.ToolsList,
+        message: 'tools/list returned an error',
+        type: 'Error',
+      },
+    ])('sends a placeholder for $name and keeps its type', async ({ send, event, message, type }) => {
+      const client = newClient({ captureErrorMessages: false })
+      send(client)
+      await tick()
+
+      expect(onlyCapture(event).properties).toMatchObject({
+        [PostHogMCPAnalyticsProperty.ErrorMessage]: message,
+        [PostHogMCPAnalyticsProperty.ErrorType]: type,
+      })
+      expect(onlyCapture(PostHogMCPAnalyticsEvent.Exception).properties.$exception_list).toMatchObject([
+        { type, value: message },
+      ])
+      await client.shutdown()
+    })
+  })
+
   describe('captureInitialize', () => {
     it('emits $mcp_initialize with client metadata', async () => {
       posthog.captureInitialize({

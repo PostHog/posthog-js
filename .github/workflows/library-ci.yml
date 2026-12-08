@@ -147,6 +147,11 @@ jobs:
       - name: Node edge runtime tests
         run: pnpm --filter=posthog-node test:edge-compat
 
+      # Runs here rather than in a separate job so a required check still gates it.
+      - name: Node bundler tests
+        timeout-minutes: 15
+        run: pnpm --filter=posthog-node test:bundlers
+
   ai-otel-consumers:
     permissions:
       contents: read

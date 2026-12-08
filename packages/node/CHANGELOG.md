@@ -1,5 +1,46 @@
 # posthog-node
 
+## 6.8.2
+
+### Patch Changes
+
+- [#6079](https://github.com/PostHog/posthog-js/pull/6079) [`a3af580`](https://github.com/PostHog/posthog-js/commit/a3af58016af82b23acf4272507a11ae9f1119faa) Thanks [@marandaneto](https://github.com/marandaneto)! - Type-check apps that don't install `@types/express`. The Express helpers' types no longer import from `express`.
+  (2026-12-07)
+
+## 6.8.1
+
+### Patch Changes
+
+- [#6083](https://github.com/PostHog/posthog-js/pull/6083) [`9acf4e3`](https://github.com/PostHog/posthog-js/commit/9acf4e365f27ef0cbf7f36ae53a6fac6fbd916c8) Thanks [@marandaneto](https://github.com/marandaneto)! - Fix minified Bun builds failing to resolve `@react-email/render` when it isn't installed.
+  (2026-12-07)
+
+## 6.8.0
+
+### Minor Changes
+
+- [#5916](https://github.com/PostHog/posthog-js/pull/5916) [`4656275`](https://github.com/PostHog/posthog-js/commit/4656275c8c15cfe22ce44890255eb0a0f2a996c6) Thanks [@andehen](https://github.com/andehen)! - Local evaluation requests flag definitions with `v=2` and evaluates flags in the newer configuration format locally; a flag it cannot evaluate falls back to a remote request, or has no value with `onlyEvaluateLocally`.
+  (2026-12-07)
+
+### Patch Changes
+
+- [#5916](https://github.com/PostHog/posthog-js/pull/5916) [`4656275`](https://github.com/PostHog/posthog-js/commit/4656275c8c15cfe22ce44890255eb0a0f2a996c6) Thanks [@andehen](https://github.com/andehen)! - With a flag definition cache provider, a client that loads definitions from the cache that differ from the ones it fetched, such as those an older release wrote, drops its ETag, so its next request gets the whole definitions instead of `304`.
+  (2026-12-07)
+
+## 6.7.0
+
+### Minor Changes
+
+- [#5847](https://github.com/PostHog/posthog-js/pull/5847) [`cf34d63`](https://github.com/PostHog/posthog-js/commit/cf34d639878571e1f3d0fc422cba7c6cd710b2e0) Thanks [@Silthus](https://github.com/Silthus)! - Send one email to each of up to 100 recipients with `posthog.emails.batch()`. It sends them in one request, retries a failed request with the same idempotency keys like `emails.send()`, and returns what happened to each recipient.
+
+  `emails.send()` now refuses an inherited or non-enumerable field its form does not take, such as `templateData` on a send with `templateKey`, as it does an own one. (2026-12-05)
+
+## 6.6.0
+
+### Minor Changes
+
+- [#5694](https://github.com/PostHog/posthog-js/pull/5694) [`508feb4`](https://github.com/PostHog/posthog-js/commit/508feb4b5a4df2349294fdf3d212a7f0e07a5f91) Thanks [@Silthus](https://github.com/Silthus)! - Schedule an email up to 7 days ahead on PostHog Cloud with `scheduledAt` on `posthog.emails.send()`.
+  (2026-12-04)
+
 ## 6.5.2
 
 ### Patch Changes

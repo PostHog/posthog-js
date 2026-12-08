@@ -423,6 +423,36 @@ instrument(server, posthog, { sendInitializeEvent: false })
 Set `sendToolsListEvent: false` to stop sending `$mcp_tools_list`. Nothing else changes: tools keep
 their injected arguments, and the virtual tools stay listed.
 
+### Turn off payload capture
+
+Tool arguments, results and error messages are captured by default. A server whose tools carry
+data it must not send turns each one off:
+
+```ts
+instrument(server, posthog, {
+  captureParameters: false,
+  captureResponses: false,
+  captureErrorMessages: false,
+})
+```
+
+| Option                 | When `false`                                                                                                                                                                                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `captureParameters`    | No event carries `$mcp_parameters`. Argument names (`$mcp_input_keys`), intent, model and conversation id are still captured.                                                                                                                                                               |
+| `captureResponses`     | No event carries `$mcp_response`: tool results, resource listings, and the `initialize` result. A `tools/list` event keeps its result envelope (`nextCursor`, `_meta`), never the tools. Each request in `$mcp_input_requests` keeps only its `method` and, for an elicitation, its `mode`. |
+| `captureErrorMessages` | `$mcp_error_message` and the `$exception` value are `Tool <name> returned an error`, or `tools/list returned an error` for a failed listing. The failure, `$mcp_error_type` and `$mcp_error_status` are still captured.                                                                     |
+
+An option that is off skips the work, not only the property: the SDK does not serialize, sanitize
+or truncate that payload, so a large result adds nothing to the call. `beforeSend` runs after that
+work, so use it to edit a payload you still want and these options to leave one out.
+
+A tool error often repeats its arguments, and an `isError` result's content is part of
+`$mcp_response`. To keep argument values out of failures, turn all three off.
+
+A `PostHogMCP` client sends the `parameters` and `response` you pass, so leave them out to withhold
+them. Its `captureErrorMessages` option works as above: the `error` you pass keeps its type and
+stack, and its text is replaced.
+
 ### Identifying the deployed server build
 
 MCP advertises a server version, but it does not define an exact build identifier. Pass an immutable
