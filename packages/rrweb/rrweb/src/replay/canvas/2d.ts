@@ -1,6 +1,6 @@
 import type { Replayer } from '../';
 import type { canvasMutationCommand } from '@posthog/rrweb-types';
-import { deserializeArg, isCanvasContextMember } from './deserialize-args';
+import { canvasContextMember, deserializeArg } from './deserialize-args';
 
 export default async function canvasMutation({
   event,
@@ -34,18 +34,14 @@ export default async function canvasMutation({
     const mutation = mutations[index];
     try {
       if (mutation.setter) {
-        if (!isCanvasContextMember(ctx, mutation.property, 'setter')) return;
-        // skip some read-only type checks
-        (ctx as unknown as Record<string, unknown>)[mutation.property] =
-          mutation.args[0];
+        const setter = canvasContextMember(ctx, mutation.property, 'setter');
+        setter?.call(ctx, mutation.args[0]);
         return;
       }
-      if (!isCanvasContextMember(ctx, mutation.property, 'method')) {
+      const original = canvasContextMember(ctx, mutation.property, 'method');
+      if (!original) {
         throw new Error(`Unknown canvas method: ${String(mutation.property)}`);
       }
-      const original = ctx[
-        mutation.property as Exclude<keyof typeof ctx, 'canvas'>
-      ] as (ctx: CanvasRenderingContext2D, args: unknown[]) => void;
 
       /**
        * We have serialized the image source into base64 string during recording,

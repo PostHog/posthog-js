@@ -4,9 +4,10 @@ import {
   type canvasMutationCommand,
 } from '@posthog/rrweb-types';
 import {
+  canvasContextMember,
   deserializeArg,
-  isCanvasContextMember,
   variableListFor,
+  WebGLVariableConstructorsNames,
 } from './deserialize-args';
 
 function getContext(
@@ -27,19 +28,6 @@ function getContext(
     return null;
   }
 }
-
-const WebGLVariableConstructorsNames = [
-  'WebGLActiveInfo',
-  'WebGLBuffer',
-  'WebGLFramebuffer',
-  'WebGLProgram',
-  'WebGLRenderbuffer',
-  'WebGLShader',
-  'WebGLShaderPrecisionFormat',
-  'WebGLTexture',
-  'WebGLUniformLocation',
-  'WebGLVertexArrayObject',
-];
 
 function saveToWebGLVarMap(
   ctx: WebGLRenderingContext | WebGL2RenderingContext,
@@ -76,20 +64,14 @@ export default async function webglMutation({
     // if (mutation.newFrame) ctx.flush();
 
     if (mutation.setter) {
-      if (!isCanvasContextMember(ctx, mutation.property, 'setter')) return;
-      // skip some read-only type checks
-      (ctx as any)[mutation.property] = mutation.args[0];
+      const setter = canvasContextMember(ctx, mutation.property, 'setter');
+      setter?.call(ctx, mutation.args[0]);
       return;
     }
-    if (!isCanvasContextMember(ctx, mutation.property, 'method')) {
+    const original = canvasContextMember(ctx, mutation.property, 'method');
+    if (!original) {
       throw new Error(`Unknown WebGL method: ${String(mutation.property)}`);
     }
-    const original = ctx[
-      mutation.property as Exclude<keyof typeof ctx, 'canvas'>
-    ] as (
-      ctx: WebGLRenderingContext | WebGL2RenderingContext,
-      args: unknown[],
-    ) => void;
 
     const args = await Promise.all(
       mutation.args.map(deserializeArg(imageMap, ctx)),

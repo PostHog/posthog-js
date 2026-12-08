@@ -93,6 +93,13 @@ describe('deserializeArg', () => {
       Object.assign(new Float32Array([4, 2]), { unit: '3', meta: {} }),
       new Float32Array([4, 2, 3, NaN]),
     ],
+    // An added property holding nested arrays reads as NaN, without the
+    // recursive number conversion that would otherwise read it as 2.
+    [
+      'Float32Array with an added nested-array property',
+      Object.assign(new Float32Array([1]), { meta: [[[2]]] }),
+      new Float32Array([1, NaN]),
+    ],
     // The recorder writes the subclass name of the browser Buffer polyfill.
     [
       'Buffer polyfill',
@@ -133,6 +140,20 @@ describe('deserializeArg', () => {
       );
     } finally {
       delete globals.ImageData;
+    }
+  });
+
+  it('resolves a reference to a type replay never registers without adding to the registry', async () => {
+    const mapSet = vi.spyOn(Map.prototype, 'set');
+    try {
+      const result = await deserializeArg(
+        new Map(),
+        context,
+      )({ rr_type: 'Path2D', index: 0 });
+      expect(result).toBeUndefined();
+      expect(mapSet).not.toHaveBeenCalled();
+    } finally {
+      mapSet.mockRestore();
     }
   });
 

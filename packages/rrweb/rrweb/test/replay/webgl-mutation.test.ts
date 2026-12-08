@@ -22,9 +22,10 @@ describe('webglMutation', () => {
     const createShaderMock = vi.fn().mockImplementation(() => {
       return new WebGLShader();
     });
-    const context = {
+    // Replay calls only members of the context's prototype, as on a real context.
+    const context = Object.create({
       createShader: createShaderMock,
-    } as unknown as WebGLRenderingContext;
+    }) as WebGLRenderingContext;
     vi.spyOn(canvas, 'getContext').mockImplementation(() => {
       return context;
     });
@@ -82,5 +83,63 @@ describe('webglMutation', () => {
       });
       expect(Object.getPrototypeOf(context)).toBe(FakeWebGLContext.prototype);
     });
+  });
+
+  describe('a mutation that names a member an integration added to the context', () => {
+    class FakeWebGLContext {}
+
+    it('is neither called nor overwritten', async () => {
+      const context = new FakeWebGLContext() as FakeWebGLContext & {
+        helper: ReturnType<typeof vi.fn>;
+        label: string;
+      };
+      context.helper = vi.fn();
+      context.label = 'viewer';
+      vi.spyOn(canvas, 'getContext').mockImplementation(
+        () => context as unknown as WebGLRenderingContext,
+      );
+      const errorHandler = vi.fn();
+      const replay = (mutation: Parameters<typeof webglMutation>[0]['mutation']) =>
+        webglMutation({
+          mutation,
+          type: CanvasContext.WebGL,
+          target: canvas,
+          imageMap: new Map(),
+          errorHandler,
+        });
+
+      await replay({ property: 'helper', args: [] });
+      await replay({ property: 'label', args: ['recorded'], setter: true });
+
+      expect(context.helper).not.toHaveBeenCalled();
+      expect(context.label).toBe('viewer');
+      expect(errorHandler).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('reports a reference to a WebGL object that replay never created', async () => {
+    class FakeWebGLContext {
+      useProgram() {}
+    }
+    const context = new FakeWebGLContext();
+    const useProgram = vi.spyOn(FakeWebGLContext.prototype, 'useProgram');
+    vi.spyOn(canvas, 'getContext').mockImplementation(
+      () => context as unknown as WebGLRenderingContext,
+    );
+    const errorHandler = vi.fn();
+
+    await webglMutation({
+      mutation: {
+        property: 'useProgram',
+        args: [{ rr_type: 'WebGLProgram', index: 0 }],
+      },
+      type: CanvasContext.WebGL,
+      target: canvas,
+      imageMap: new Map(),
+      errorHandler,
+    });
+
+    expect(useProgram).not.toHaveBeenCalled();
+    expect(errorHandler).toHaveBeenCalledTimes(1);
   });
 });
