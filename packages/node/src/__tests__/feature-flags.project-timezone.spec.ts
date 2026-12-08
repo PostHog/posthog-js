@@ -295,6 +295,66 @@ describe('the project timezone of the definitions', () => {
     ).toBe(false)
   })
 
+  it('lets a later rule decide only when an undecided date rule could not change the value', async () => {
+    const beforeApril = filter('is_date_before', '2024-04-01')
+    const twoRules = (key: string, first: object, filters: object = {}): object => ({
+      id: 1,
+      key,
+      active: true,
+      filters: { groups: [first, { properties: [], rollout_percentage: 100 }], ...filters },
+    })
+    const posthog = setUp({
+      flags: [
+        // With early exit, a person the first rule matches gets false.
+        twoRules('early-exit', { properties: [beforeApril], rollout_percentage: 0 }, { early_exit: true }),
+        twoRules(
+          'early-exit-cohort',
+          { properties: [{ key: 'id', type: 'cohort', value: 8 }], rollout_percentage: 0 },
+          { early_exit: true }
+        ),
+        twoRules(
+          'early-exit-skipped-hour',
+          { properties: [filter('is_date_before', '2024-03-31 02:30')], rollout_percentage: 0 },
+          { early_exit: true }
+        ),
+        twoRules(
+          'variant-of-its-own',
+          { properties: [beforeApril], rollout_percentage: 100, variant: 'early' },
+          {
+            multivariate: {
+              variants: [
+                { key: 'early', rollout_percentage: 0 },
+                { key: 'late', rollout_percentage: 100 },
+              ],
+            },
+          }
+        ),
+        // Both rules give true.
+        twoRules('either-rule', { properties: [beforeApril], rollout_percentage: 100 }),
+      ],
+      cohorts: { '8': { type: 'AND', values: [{ type: 'AND', values: [beforeApril] }] } },
+      group_type_mapping: {},
+      timezone: OSLO,
+    })
+    const evaluate = (joined: string): ReturnType<PostHog['evaluateFlags']> =>
+      posthog.evaluateFlags('reader', { personProperties: { joined }, onlyEvaluateLocally: true })
+
+    // `Date` reads the hour without its leading zero; this evaluator does not.
+    const undecided = await evaluate('2024-03-31 1:30')
+    expect(undecided.unresolvedFlags).toEqual({
+      'early-exit': 'missing_context',
+      'early-exit-cohort': 'missing_context',
+      'early-exit-skipped-hour': 'unsupported_definition',
+      'variant-of-its-own': 'missing_context',
+    })
+    expect(undecided.getFlag('either-rule')).toBe(true)
+    const decided = await evaluate('2024-03-31 01:30')
+    expect(decided.unresolvedFlags).toEqual({ 'early-exit-skipped-hour': 'unsupported_definition' })
+    expect(decided.getFlag('early-exit')).toBe(false)
+    expect(decided.getFlag('early-exit-cohort')).toBe(false)
+    expect(decided.getFlag('variant-of-its-own')).toBe('early')
+  })
+
   it('reads the person dates of a group condition in the timezone', async () => {
     const organizationFlag = (key: string, properties: object[]): object => ({
       ...dateFlag(key, properties),
