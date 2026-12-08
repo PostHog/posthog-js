@@ -5234,7 +5234,12 @@ export class PostHog implements PostHogInterface {
         if (this.config.cookieless_mode !== COOKIELESS_ON_REJECT && !this.has_opted_out_capturing()) {
             // while consent still allows it, so what replay recorded before the opt-out is captured like any
             // other event from before it, and nothing recorded after it can be
-            this.sessionRecording?.stopBeforeOptOut()
+            try {
+                this.sessionRecording?.stopBeforeOptOut()
+            } catch (e) {
+                // the opt-out itself must always take effect
+                logger.error('could not hand over session recording data before opting out', e)
+            }
         }
         this.exceptionObserver?.reset()
         this.consent.optInOut(false)

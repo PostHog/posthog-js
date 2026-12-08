@@ -835,6 +835,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     private _tryRRWebMethod(queuedRRWebEvent: QueuedRRWebEvent): boolean {
+        // not queued either: a retry after an opt-in would send data produced while opted out
+        if (this._instance.has_opted_out_capturing()) {
+            return false
+        }
         try {
             queuedRRWebEvent.rrwebMethod()
             return true
@@ -2608,11 +2612,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
 
         // what the buffer holds was recorded before the opt-out; capture would drop it now, so keep
-        // it until consent returns, and across a page load while opted out
+        // it until consent returns. It is not parked on unload: the next page could restore it under
+        // different masking
         if (this._instance.has_opted_out_capturing()) {
-            if (isUnloading) {
-                this._parkBufferForNextPage()
-            }
             return this._buffer
         }
 

@@ -586,6 +586,36 @@ describe('real-core reset rotation', () => {
             expect(shipped).not.toContain('while-opted-out')
         })
 
+        it('never sends a custom event added while opted out', async () => {
+            const posthog = await setup()
+            _emit(mouse())
+
+            posthog.opt_out_capturing()
+            const record = assignableWindow.__PosthogExtensions__!.rrweb!.record as any
+            record.addCustomEvent.mockImplementationOnce(() => {
+                throw new Error('please add custom event after start recording')
+            })
+            posthog.sessionRecording?.tryAddCustomEvent('app-state', { marker: 'added-while-opted-out' })
+            posthog.opt_in_capturing({ captureEventName: false })
+            _emit(mutation())
+            await interactAndFlush(posthog)
+
+            expect(shippedSnapshotText()).not.toContain('added-while-opted-out')
+        })
+
+        it('opts out even when handing over the recording data fails', async () => {
+            const posthog = await setup()
+            _emit(mouse())
+            const lazy = (posthog.sessionRecording as any)['_lazyLoadedSessionRecording']
+            vi.spyOn(lazy, 'stop').mockImplementationOnce(() => {
+                throw new Error('recorder failed to stop')
+            })
+            vi.spyOn(console, 'error').mockImplementation(() => {})
+
+            expect(() => posthog.opt_out_capturing()).not.toThrow()
+            expect(posthog.has_opted_out_capturing()).toBe(true)
+        })
+
         it('sends events still compressing at an opt-out and none recorded after it', async () => {
             const posthog = await setup({ session_recording: { compress_events: true } })
             const startedAt = Date.now()
@@ -774,6 +804,18 @@ describe('real-core reset rotation', () => {
                 expect(afterResume[0]?.type).toBe(FULL_SNAPSHOT_EVENT_TYPE)
                 expect(afterResume.filter((e: any) => e.type === FULL_SNAPSHOT_EVENT_TYPE)).toHaveLength(1)
             })
+        })
+
+        it('does not park what it holds for the next page while another tab has opted out', async () => {
+            const posthog = await setup()
+            _emit(mouse())
+            _emit(marker('before-opt-out'))
+            const lazy = (posthog.sessionRecording as any)['_lazyLoadedSessionRecording']
+
+            posthog.consent.optInOut(false)
+            lazy['_flushBuffer'](true)
+
+            expect(window.sessionStorage.getItem(lazy['_pendingBufferStorageKey'])).toBeNull()
         })
 
         it('keeps what was recorded before another tab opted out, drops what is recorded during it, and resumes from a full snapshot', async () => {
