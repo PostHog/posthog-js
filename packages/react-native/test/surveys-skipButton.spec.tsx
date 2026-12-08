@@ -104,20 +104,17 @@ describe('surveys - skip button', () => {
   })
 
   it.each([
-    ['open', openQuestion, ''],
-    ['rating', ratingQuestion, null],
-    ['single choice', singleChoiceQuestion, null],
-    ['multiple choice', multipleChoiceQuestion, []],
-  ] as [string, SurveyQuestion, unknown][])(
-    'Skip on a %s question submits an empty response',
-    (_, question, expected) => {
-      const onSubmit = renderQuestion(question)
+    ['open', openQuestion],
+    ['rating', ratingQuestion],
+    ['single choice', singleChoiceQuestion],
+    ['multiple choice', multipleChoiceQuestion],
+  ] as [string, SurveyQuestion][])('Skip on a %s question records no answer', (_, question) => {
+    const onSubmit = renderQuestion(question)
 
-      fireEvent.click(skipButton())
+    fireEvent.click(skipButton())
 
-      expect(onSubmit).toHaveBeenCalledWith(expected)
-    }
-  )
+    expect(onSubmit).toHaveBeenCalledWith(null)
+  })
 
   it('Skip discards an answer already given', () => {
     const onSubmit = renderQuestion(openQuestion)
@@ -125,7 +122,7 @@ describe('surveys - skip button', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'because' } })
     fireEvent.click(skipButton())
 
-    expect(onSubmit).toHaveBeenCalledWith('')
+    expect(onSubmit).toHaveBeenCalledWith(null)
   })
 
   it('optional auto-submitting rating question still offers Skip', () => {

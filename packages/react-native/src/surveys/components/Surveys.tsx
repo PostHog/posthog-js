@@ -9,6 +9,7 @@ import {
   buildSurveyResponseEventProperties,
   getSurveyInteractionProperty,
   recordSurveyAnswer,
+  surveyHasResponses,
   SURVEY_LANGUAGE_PROPERTY,
 } from '@posthog/core/surveys'
 import { LinkQuestion, MultipleChoiceQuestion, OpenTextQuestion, RatingQuestion } from './QuestionTypes'
@@ -162,7 +163,7 @@ export function Questions({
     completedRef.current = completed
     setProgress(nextProgress)
     onResponsesChange(answer.responses)
-    if (survey.enable_partial_responses || completed) {
+    if (completed || (survey.enable_partial_responses && surveyHasResponses(answer.responses))) {
       sendSurveyEvent(answer.responses, survey, posthog, surveyLanguage, nextProgress, completed)
     }
     if (completed) onSubmit()

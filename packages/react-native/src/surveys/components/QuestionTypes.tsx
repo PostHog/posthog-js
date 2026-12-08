@@ -82,7 +82,7 @@ export function OpenTextQuestion({
   appearance,
   onSubmit,
 }: QuestionCommonProps & {
-  onSubmit: (text: string) => void
+  onSubmit: (text: string | null) => void
 }): JSX.Element {
   const [text, setText] = useState('')
 
@@ -114,7 +114,7 @@ export function OpenTextQuestion({
           submitDisabled={isSubmitDisabled}
           appearance={appearance}
           onSubmit={handleSubmit}
-          onSkip={question.optional ? () => onSubmit('') : undefined}
+          onSkip={question.optional ? () => onSubmit(null) : undefined}
         />
       }
     >
@@ -401,7 +401,7 @@ export function MultipleChoiceQuestion({
             onSubmit(allowMultiple ? result : result[0])
           }}
           skipSubmitButton={shouldSkipSubmit}
-          onSkip={question.optional ? () => onSubmit(allowMultiple ? [] : null) : undefined}
+          onSkip={question.optional ? () => onSubmit(null) : undefined}
         />
       }
     >

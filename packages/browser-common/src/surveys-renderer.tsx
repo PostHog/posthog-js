@@ -35,7 +35,7 @@ import {
     SURVEY_CAPTURING_DISABLED,
 } from './utils/survey-utils'
 import { isArray, isNull, isNumber, isUndefined } from '@posthog/core'
-import { recordSurveyAnswer } from '@posthog/core/surveys'
+import { recordSurveyAnswer, surveyHasResponses } from '@posthog/core/surveys'
 import type { Properties } from '@posthog/types'
 import { ConfirmationMessage } from './surveys/components/ConfirmationMessage'
 import { IntroScreen } from './surveys/components/IntroScreen'
@@ -1882,20 +1882,18 @@ export function Questions({
             })
         }
 
-        // If partial responses are enabled, send the survey sent event with with the responses,
-        // otherwise only send the event when the survey is completed
-        if (survey.enable_partial_responses || isSurveyCompleted) {
-            // Only emit responses for questions actually on the path the user took. This prunes
-            // ghost answers from branches the user abandoned by backing up and choosing differently.
-            const visitedResponseKeys = new Set(
-                newVisitedIndices
-                    .map((i) => surveyQuestions[i]?.id)
-                    .filter((id): id is string => !!id)
-                    .map((id) => getSurveyResponseKey(id))
-            )
-            const responsesOnPath = Object.fromEntries(
-                Object.entries(newResponses).filter(([key]) => visitedResponseKeys.has(key))
-            )
+        // Only emit responses for questions actually on the path the user took. This prunes
+        // ghost answers from branches the user abandoned by backing up and choosing differently.
+        const visitedResponseKeys = new Set(
+            newVisitedIndices
+                .map((i) => surveyQuestions[i]?.id)
+                .filter((id): id is string => !!id)
+                .map((id) => getSurveyResponseKey(id))
+        )
+        const responsesOnPath = Object.fromEntries(
+            Object.entries(newResponses).filter(([key]) => visitedResponseKeys.has(key))
+        )
+        if (isSurveyCompleted || (survey.enable_partial_responses && surveyHasResponses(responsesOnPath))) {
             sendSurveyEvent({
                 responses: responsesOnPath,
                 survey,

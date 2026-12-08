@@ -95,26 +95,50 @@ describe('Surveys: skip button', () => {
     })
 
     test.each([
-        [{ type: SurveyQuestionType.Open, question: 'Why?', id: 'q1', optional: true }, ''],
-        [
-            {
-                type: SurveyQuestionType.Rating,
-                question: 'Rate',
-                id: 'q1',
-                display: 'number',
-                scale: 5,
-                optional: true,
-            },
-            null,
-        ],
-        [{ type: SurveyQuestionType.SingleChoice, question: 'Pick', id: 'q1', choices: ['A'], optional: true }, null],
-        [{ type: SurveyQuestionType.MultipleChoice, question: 'Pick', id: 'q1', choices: ['A'], optional: true }, []],
-    ] as [SurveyQuestion, unknown][])('Skip on %s.type submits an empty response', (question, expected) => {
+        { type: SurveyQuestionType.Open, question: 'Why?', id: 'q1', optional: true },
+        {
+            type: SurveyQuestionType.Rating,
+            question: 'Rate',
+            id: 'q1',
+            display: 'number',
+            scale: 5,
+            optional: true,
+        },
+        { type: SurveyQuestionType.SingleChoice, question: 'Pick', id: 'q1', choices: ['A'], optional: true },
+        { type: SurveyQuestionType.MultipleChoice, question: 'Pick', id: 'q1', choices: ['A'], optional: true },
+    ] as SurveyQuestion[])('Skip on $type records no answer', (question) => {
         renderSurvey(question)
 
         fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
 
-        expect(lastResponses()).toEqual({ $survey_response_q1: expected })
+        expect(lastResponses()).toEqual({ $survey_response_q1: null })
+    })
+
+    test('with partial responses, skipping before any answer sends nothing until an answer exists', () => {
+        render(
+            <SurveyPopup
+                survey={{
+                    ...buildSurvey({ type: SurveyQuestionType.Open, question: 'Why?', id: 'q1', optional: true }),
+                    questions: [
+                        { type: SurveyQuestionType.Open, question: 'Why?', id: 'q1', optional: true },
+                        { type: SurveyQuestionType.Open, question: 'How?', id: 'q2', optional: true },
+                        { type: SurveyQuestionType.Open, question: 'When?', id: 'q3' },
+                    ],
+                    enable_partial_responses: true,
+                }}
+                removeSurveyFromFocus={vi.fn()}
+                isPopup
+                posthog={host as any}
+            />
+        )
+
+        fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+        expect(sendSurveyEvent).not.toHaveBeenCalled()
+
+        fireEvent.input(screen.getByRole('textbox'), { target: { value: 'because' } })
+        fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
+        expect(sendSurveyEvent).toHaveBeenCalledTimes(1)
+        expect(lastResponses()).toEqual({ $survey_response_q1: null, $survey_response_q2: 'because' })
     })
 
     test('Skip discards an answer already given', () => {
@@ -123,7 +147,7 @@ describe('Surveys: skip button', () => {
         fireEvent.input(screen.getByRole('textbox'), { target: { value: 'because' } })
         fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
 
-        expect(lastResponses()).toEqual({ $survey_response_q1: '' })
+        expect(lastResponses()).toEqual({ $survey_response_q1: null })
     })
 
     test('optional auto-submitting rating question still offers Skip', () => {
