@@ -188,6 +188,24 @@ describe(`Autocapture utility functions`, () => {
             el.innerHTML = `Mixed "double" and 'single' quotes`
             expect(getSafeText(el)).toBe(`Mixed "double" and 'single' quotes`)
         })
+
+        it('drops a text node too long to check, even when every word is short', () => {
+            const el = document!.createElement('div')
+            el.appendChild(document!.createTextNode('ab '.repeat(33334)))
+            expect(getSafeText(el)).toBe('')
+        })
+
+        it('drops text too long to check when it comes from many short text nodes', () => {
+            const withNodes = (count: number): Element => {
+                const el = document!.createElement('div')
+                for (let i = 0; i < count; i++) {
+                    el.appendChild(document!.createTextNode('ab '.repeat(100)))
+                }
+                return el
+            }
+            expect(getSafeText(withNodes(400))).toBe('')
+            expect(getSafeText(withNodes(300))).toMatch(/^ab ab/)
+        })
     })
 
     describe(`makeSafeText`, () => {

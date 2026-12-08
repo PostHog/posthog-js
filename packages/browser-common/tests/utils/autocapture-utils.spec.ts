@@ -29,6 +29,11 @@ describe('autocapture utils', () => {
             expect(makeSafeText(text)).toBe('Pay with now')
         })
 
+        it('drops text too long to check, even when every word is short', () => {
+            expect(makeSafeText('1 '.repeat(50001))).toBe('')
+            expect(makeSafeText('1 '.repeat(50000))).toMatch(/^1 1 1/)
+        })
+
         it.each([
             ['Card 4111 1111 1111 1111USD', 'Card USD'],
             ['Visa4111 1111 1111 1111', 'Visa'],

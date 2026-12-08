@@ -50,6 +50,9 @@ export function makeSafeText(s: string | null | undefined): string | null {
 
 // keeps the edge spaces, so text nodes joined without a separator do not merge their words
 function makeEdgeSpacedSafeText(s: string): string {
+    if (s.length > maxCheckedElementValueLength) {
+        return ''
+    }
     const safeText = removeCreditCardNumbers(
         trim(s)
             // scrub potentially sensitive values
@@ -103,6 +106,9 @@ function getDirectSafeText(el: Element, isExcluded: (el: Element) => boolean): s
     // the text nodes are different digit groups, so a card number split across them is looked for
     // with a space between them
     const spacedText = texts.join(' ')
+    if (spacedText.length > maxCheckedElementValueLength) {
+        return ''
+    }
     const spacedSafeText = removeCreditCardNumbers(spacedText)
     if (containsEncodedCreditCardNumber(spacedSafeText)) {
         return ''
