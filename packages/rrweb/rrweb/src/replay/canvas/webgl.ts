@@ -103,8 +103,10 @@ export default async function webglMutation({
         deserializeArg(imageMap, ctx, undefined, missingReferences),
       ),
     );
-    const result = original.apply(ctx, args);
+    // Reported before the call, because methods whose object parameter is not
+    // nullable throw on the missing object and would hide the cause.
     reportMissingReferences(ctx, mutation, missingReferences, errorHandler);
+    const result = original.apply(ctx, args);
     saveToWebGLVarMap(ctx, result);
 
     // Slows down replay considerably, only use for debugging

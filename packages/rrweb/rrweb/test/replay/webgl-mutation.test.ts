@@ -147,4 +147,34 @@ describe('webglMutation', () => {
     expect(useProgram).toHaveBeenNthCalledWith(2, undefined);
     expect(errorHandler).toHaveBeenCalledTimes(1);
   });
+
+  it('names the missing WebGL object when the call then throws', async () => {
+    class FakeWebGLContext {
+      attachShader(_program: unknown, shader: unknown) {
+        if (!shader) throw new TypeError('parameter 2 is not a WebGLShader');
+      }
+    }
+    vi.spyOn(canvas, 'getContext').mockImplementation(
+      () => new FakeWebGLContext() as unknown as WebGLRenderingContext,
+    );
+    const errorHandler = vi.fn();
+
+    await webglMutation({
+      mutation: {
+        property: 'attachShader',
+        args: [null, { rr_type: 'WebGLShader', index: 0 }],
+      },
+      type: CanvasContext.WebGL,
+      target: canvas,
+      imageMap: new Map(),
+      errorHandler,
+    });
+
+    expect(errorHandler).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        message: 'Missing WebGL object reference: WebGLShader',
+      }),
+    );
+  });
 });
