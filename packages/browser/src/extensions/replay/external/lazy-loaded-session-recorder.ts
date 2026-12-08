@@ -2181,7 +2181,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
         if (this._optedOutWhileRecording) {
-            if (!this.isStarted || rawEvent?.type === EventType.FullSnapshot) {
+            if (rawEvent?.type === EventType.FullSnapshot) {
+                // any full snapshot resumes the recording, whether this branch asked for it or a scheduled one
+                this._optedOutWhileRecording = false
+                this._resumedAfterOptOutAt = rawEvent.timestamp
+            } else if (!this.isStarted) {
                 this._optedOutWhileRecording = false
             } else if (rawEvent?.type !== EventType.Meta) {
                 // the player never saw the DOM changes made while opted out, so resume from a full snapshot;
@@ -2193,7 +2197,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 if (this._optedOutWhileRecording) {
                     return
                 }
-                this._resumedAfterOptOutAt = rawEvent.timestamp
                 // an interaction still counts as one, so a recording held for it is released. Pointer
                 // and touch moves are batched and can hold positions from while opted out, so they don't
                 if (

@@ -691,6 +691,31 @@ describe('real-core reset rotation', () => {
                 expect(shippedEvents().filter((e: any) => e.data?.source === IncrementalSource.MouseMove)).toEqual([])
             })
 
+            it('drops a stale pointer batch after a scheduled full snapshot resumes the recording', async () => {
+                const posthog = await setup()
+                _emit(mouse())
+
+                posthog.consent.optInOut(false)
+                _emit(marker('while-opted-out-elsewhere'))
+                posthog.consent.optInOut(true)
+                // the periodic full snapshot arrives before any other event
+                _emit({ type: EventType.FullSnapshot, data: {}, timestamp: Date.now() })
+                _emit({
+                    type: EventType.IncrementalSnapshot,
+                    data: {
+                        source: IncrementalSource.MouseMove,
+                        positions: [
+                            { x: 1, y: 1, id: 1, timeOffset: -400 },
+                            { x: 2, y: 2, id: 1, timeOffset: 0 },
+                        ],
+                    },
+                    timestamp: Date.now(),
+                })
+                await interactAndFlush(posthog)
+
+                expect(shippedEvents().filter((e: any) => e.data?.source === IncrementalSource.MouseMove)).toEqual([])
+            })
+
             it('keeps dropping events when the resume snapshot returns without a full snapshot', async () => {
                 const posthog = await setup()
                 _emit(mouse())
