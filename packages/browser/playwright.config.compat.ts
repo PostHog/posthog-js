@@ -59,6 +59,7 @@ export default defineConfig({
             testMatch: [
                 '**/session-recording-fetch-real-uploads.spec.ts',
                 '**/session-recording-fetch-sync-config.spec.ts',
+                '**/session-recording-held-epoch.spec.ts',
             ],
             use: {
                 ...devices['Desktop Chrome'],
