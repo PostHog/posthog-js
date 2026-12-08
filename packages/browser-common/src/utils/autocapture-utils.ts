@@ -806,17 +806,27 @@ function removeCreditCardNumbers(text: string): string {
 interface SplitCCCheckBudget {
     nodes: number
     length: number
+    extraReadingsGranted: boolean
 }
 
-// one extraction checks its target up to three times: its own text, its nested text and the result,
-// and each check reads the tree up to three ways (see TreeReading)
+// one extraction checks its target up to three times: its own text, its nested text and the result
 const splitCCChecksPerExtraction = 3
-const splitCCReadingsPerCheck = 3
+// a tree with a shadow host or an assigned slot is read up to two more ways (see TreeReading)
+const splitCCExtraReadingsPerCheck = 2
 
 const newSplitCCCheckBudget = (): SplitCCCheckBudget => ({
-    nodes: maxSplitCCCheckNodes * splitCCChecksPerExtraction * splitCCReadingsPerCheck,
-    length: maxSplitCCCheckLength * splitCCChecksPerExtraction * splitCCReadingsPerCheck,
+    nodes: maxSplitCCCheckNodes * splitCCChecksPerExtraction,
+    length: maxSplitCCCheckLength * splitCCChecksPerExtraction,
+    extraReadingsGranted: false,
 })
+
+function grantExtraReadings(budget: SplitCCCheckBudget): void {
+    if (!budget.extraReadingsGranted) {
+        budget.extraReadingsGranted = true
+        budget.nodes += maxSplitCCCheckNodes * splitCCChecksPerExtraction * splitCCExtraReadingsPerCheck
+        budget.length += maxSplitCCCheckLength * splitCCChecksPerExtraction * splitCCExtraReadingsPerCheck
+    }
+}
 
 // The text nodes of an element and its descendants in document order.
 // Returns undefined when the element is too large to check or the budget runs out.
@@ -840,6 +850,9 @@ function getDescendantTexts(el: Element, budget: SplitCCCheckBudget, reading: Tr
             }
         } else {
             const children = composedChildNodes(node, reading)
+            if (nodes.length + children.length > Math.min(maxSplitCCCheckNodes - visited, budget.nodes)) {
+                return undefined
+            }
             for (let i = children.length - 1; i >= 0; i--) {
                 nodes.push(children[i]!)
             }
@@ -923,6 +936,9 @@ function removeSplitCreditCardNumbers(el: Element, text: string, budget: SplitCC
     const reading: TreeReading = { mode: 'assigned', hasAssignedSlot: false, hasShadowHost: false }
     if (holdsSplitCreditCardNumber(getDescendantTexts(el, budget, reading))) {
         return ''
+    }
+    if (reading.hasAssignedSlot || reading.hasShadowHost) {
+        grantExtraReadings(budget)
     }
     if (reading.hasAssignedSlot) {
         reading.mode = 'fallback'
