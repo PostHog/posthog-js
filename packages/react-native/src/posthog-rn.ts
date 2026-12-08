@@ -5240,7 +5240,6 @@ export class PostHog extends PostHogCoreBase {
       // an unfired trigger blocks recording exactly like an unsatisfied linked flag (restrictive AND).
       const eventTriggers = this._parseEventTriggers(cachedSessionReplayConfig['eventTriggers'])
       this._sessionReplayEventTriggers = eventTriggers
-      // After the triggers are armed, so this report can open a $feature_flag_called trigger.
       this._reportLinkedFlagCalled(cachedSessionReplayConfig['linkedFlag'])
 
       if (eventTriggers.length > 0) {
