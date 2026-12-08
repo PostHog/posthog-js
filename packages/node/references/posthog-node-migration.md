@@ -121,7 +121,7 @@ Upgrade `@posthog/ai` and `@posthog/mcp` to a version that accepts posthog-node 
 
 These versions accept both posthog-node 5.x.x and 6.x.x. If your app doesn't list `posthog-node` in its own dependencies, upgrading `@posthog/ai` or `@posthog/mcp` can install posthog-node 6.x.x.
 
-`@posthog/openfeature-node-provider` accepts posthog-node 5.21.2 or later 5.x.x, and 6.x.x, so installing it fresh can install posthog-node 6.x.x too.
+`@posthog/openfeature-node-provider` 0.3.0 and later accept posthog-node 5.21.2 or later 5.x.x, and 6.x.x (0.2.0 and earlier accept any posthog-node from 5.21.2), so installing it fresh can install posthog-node 6.x.x too.
 
 List `posthog-node` in your dependencies so you choose when to move to 6.x.x.
 
