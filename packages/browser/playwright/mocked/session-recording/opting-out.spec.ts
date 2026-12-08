@@ -111,4 +111,39 @@ test.describe('Session Recording - opting out', () => {
         expect(capturedEvents.map((x) => x.event)).toEqual(['$pageview', 'custom-event'])
         expect(recordingRequests).toEqual([])
     })
+
+    test('does not upload page changes made while opted out after the visitor opts back in', async ({
+        page,
+        context,
+    }) => {
+        await startWith({ session_recording: { compress_events: false } }, page, context)
+        await page.locator('[data-cy-input]').type('hello posthog!')
+        await pollUntilEventCaptured(page, '$snapshot')
+
+        const addText = (text: string) =>
+            page.evaluate((value) => {
+                const element = document.createElement('div')
+                element.className = 'opt-out-marker'
+                element.textContent = value
+                document.body.appendChild(element)
+            }, text)
+
+        await page.evaluate(() => (window as WindowWithPostHog).posthog?.opt_out_capturing())
+        await addText('shown-while-opted-out')
+        await page.mouse.move(50, 50)
+        // gone again before the visitor opts back in, so only the opted-out recording could hold it
+        await page.evaluate(() => document.querySelectorAll('.opt-out-marker').forEach((element) => element.remove()))
+        await page.evaluate(() => (window as WindowWithPostHog).posthog?.opt_in_capturing({ captureEventName: false }))
+        await page.mouse.move(100, 100)
+        await addText('shown-after-opt-in')
+
+        const snapshotText = async () =>
+            JSON.stringify(
+                (await page.capturedEvents())
+                    .filter((event) => event.event === '$snapshot')
+                    .map((event) => event.properties.$snapshot_data)
+            )
+        await expect.poll(snapshotText, { timeout: 10000 }).toContain('shown-after-opt-in')
+        expect(await snapshotText()).not.toContain('shown-while-opted-out')
+    })
 })
