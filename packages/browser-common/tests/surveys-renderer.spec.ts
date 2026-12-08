@@ -69,6 +69,21 @@ describe('survey display logic', () => {
         expect(shadow.host.className).toBe(`PostHogSurvey-${surveyId}`)
     })
 
+    test('retrieveSurveyShadow keeps the survey clickable when a modal turns off pointer events on <body>', () => {
+        // Radix-based modals set this on <body> while open; the host must not inherit it
+        document.body.style.pointerEvents = 'none'
+        try {
+            const { shadow } = retrieveSurveyShadow({
+                id: 'clickable-survey',
+                appearance: {},
+                type: SurveyType.Popover,
+            })
+            expect((shadow.host as HTMLElement).style.pointerEvents).toBe('auto')
+        } finally {
+            document.body.style.pointerEvents = ''
+        }
+    })
+
     const mockSurveys: Survey[] = [
         {
             id: 'testSurvey1',
@@ -551,6 +566,7 @@ describe('SurveyManager', () => {
         expect(host.getSurveys).toHaveBeenCalled()
         expect(handlePopoverSurveyMock).toHaveBeenCalledWith(mockSurveys[0], undefined, {
             resumeDelayFromActivation: true,
+            waitForModalToClose: true,
         })
     })
 
@@ -588,6 +604,7 @@ describe('SurveyManager', () => {
         // First popover should be handled
         expect(handlePopoverSurveySpy).toHaveBeenCalledWith(mockSurveys[0], undefined, {
             resumeDelayFromActivation: true,
+            waitForModalToClose: true,
         })
         expect(addSurveyToFocusSpy).toHaveBeenCalledWith(mockSurveys[0])
         expect(surveyManager.getTestAPI().surveyInFocus).toBe(mockSurveys[0].id)
@@ -598,6 +615,7 @@ describe('SurveyManager', () => {
         // Second popover should NOT be handled as one is already in focus
         expect(handlePopoverSurveySpy).not.toHaveBeenCalledWith(anotherPopover, undefined, {
             resumeDelayFromActivation: true,
+            waitForModalToClose: true,
         })
 
         // Ensure only called once for the first popover
@@ -790,6 +808,116 @@ describe('SurveyManager', () => {
             vi.advanceTimersByTime(60_000)
             expect(surveyManager.getTestAPI().surveyTimeouts.has(survey.id)).toBe(false)
             expect(surveyManager.getTestAPI().surveyInFocus).toBe(survey.id)
+        })
+    })
+
+    describe('waits for an open modal dialog to close before showing a popover', () => {
+        // Radix-based modals (shadcn/ui) set this on <body> while open
+        const openModal = (): void => {
+            document.body.style.pointerEvents = 'none'
+        }
+        const closeModal = (): void => {
+            document.body.style.pointerEvents = ''
+        }
+
+        beforeEach(() => {
+            closeModal()
+        })
+
+        afterEach(() => {
+            closeModal()
+            vi.useRealTimers()
+        })
+
+        it('holds back a popover while a modal is open and shows it once the modal closes', () => {
+            const handlePopoverSurveySpy = vi.spyOn(surveyManager as any, 'handlePopoverSurvey')
+
+            openModal()
+            surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+            expect(handlePopoverSurveySpy).not.toHaveBeenCalled()
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(null)
+            expect(document.querySelector(getSurveyContainerClass(mockSurveys[0], true))).toBeNull()
+
+            closeModal()
+            surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+            expect(handlePopoverSurveySpy).toHaveBeenCalledWith(mockSurveys[0], undefined, {
+                resumeDelayFromActivation: true,
+                waitForModalToClose: true,
+            })
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(mockSurveys[0].id)
+            expect(surveyManager.getTestAPI().surveyIsRendered).toBe(true)
+        })
+
+        it('still renders widget surveys while a modal is open', () => {
+            const widget = {
+                ...mockSurveys[0],
+                id: 'tab-widget',
+                type: SurveyType.Widget,
+                appearance: { widgetType: SurveyWidgetType.Tab },
+            }
+            host.getSurveys = vi.fn((cb) => cb([widget]))
+            const handleWidgetSpy = vi.spyOn(surveyManager as any, '_handleWidget').mockImplementation(() => {})
+
+            openModal()
+            surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+
+            expect(handleWidgetSpy).toHaveBeenCalledWith(widget)
+        })
+
+        it('keeps a delayed popover queued if a modal opened during the delay, then shows it without restarting the delay', () => {
+            vi.useFakeTimers()
+            const survey = {
+                ...mockSurveys[0],
+                id: 'delayed-modal-survey',
+                appearance: { surveyPopupDelaySeconds: 10 },
+            }
+            host.getSurveys = vi.fn((cb) => cb([survey]))
+
+            surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(survey.id)
+
+            openModal()
+            vi.advanceTimersByTime(10_000)
+            // not shown, still pending and still holding focus so no other popover jumps in
+            expect(surveyManager.getTestAPI().surveyIsRendered).toBe(false)
+            expect(surveyManager.getTestAPI().surveyTimeouts.has(survey.id)).toBe(true)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(survey.id)
+
+            vi.advanceTimersByTime(5_000)
+            expect(surveyManager.getTestAPI().surveyIsRendered).toBe(false)
+
+            closeModal()
+            vi.advanceTimersByTime(1_000)
+            expect(surveyManager.getTestAPI().surveyIsRendered).toBe(true)
+            expect(surveyManager.getTestAPI().surveyTimeouts.has(survey.id)).toBe(false)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(survey.id)
+        })
+
+        it('can still cancel a popover that is waiting for a modal to close', () => {
+            vi.useFakeTimers()
+            const survey = { ...mockSurveys[0], id: 'cancel-modal-survey', appearance: { surveyPopupDelaySeconds: 10 } }
+            host.getSurveys = vi.fn((cb) => cb([survey]))
+
+            surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+            openModal()
+            vi.advanceTimersByTime(10_000)
+            expect(surveyManager.getTestAPI().surveyTimeouts.has(survey.id)).toBe(true)
+
+            surveyManager.cancelSurvey(survey.id)
+            expect(surveyManager.getTestAPI().surveyTimeouts.has(survey.id)).toBe(false)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(null)
+
+            closeModal()
+            vi.advanceTimersByTime(1_000)
+            expect(surveyManager.getTestAPI().surveyIsRendered).toBe(false)
+        })
+
+        it('shows an explicitly displayed survey straight away, even with a modal open', () => {
+            openModal()
+            surveyManager.handlePopoverSurvey(mockSurveys[0])
+
+            expect(surveyManager.getTestAPI().surveyIsRendered).toBe(true)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(mockSurveys[0].id)
         })
     })
 
@@ -1022,6 +1150,7 @@ describe('SurveyManager', () => {
         expect(host.getSurveys).toHaveBeenCalled()
         expect(handlePopoverSurveyMock).toHaveBeenCalledWith(mockSurveys[0], undefined, {
             resumeDelayFromActivation: true,
+            waitForModalToClose: true,
         })
         expect(handleWidgetMock).not.toHaveBeenCalled()
         expect(manageWidgetSelectorListener).not.toHaveBeenCalled()

@@ -64,6 +64,7 @@ import {
     getSurveyResponseKey,
     getSurveySeen,
     hasWaitPeriodPassed,
+    isPageBlockedByModal,
     isSurveyInProgress,
     sendSurveyEvent,
     sendSurveyAbandonedEvent,
@@ -91,6 +92,9 @@ export { getNextSurveyStep }
  * app: bundles without this export cannot render the intro screen preview.
  */
 export const INTRO_SCREEN_PREVIEW_INDEX = -1
+
+// How often a popover whose delay elapsed while a modal was open re-checks whether it can show
+const MODAL_CLOSED_RECHECK_MS = 1000
 
 const DISPATCH_FEEDBACK_WIDGET_EVENT = 'ph:show_survey_widget'
 const WIDGET_LISTENER_ATTRIBUTE = 'PHWidgetSurveyClickListener'
@@ -159,6 +163,7 @@ export class SurveyManager {
     // original render (which would go stale if the underlying survey definition changes).
     private _displayOptions: DisplaySurveyPopoverOptions | undefined
     private _loggedFeatureFlagsDisabledWarning: boolean = false
+    private _loggedWaitingForModal: boolean = false
 
     constructor(posthog: SurveyRenderContext) {
         this._host = posthog
@@ -316,11 +321,18 @@ export class SurveyManager {
      * event/action trigger resumes its popup delay from when the trigger fired, so navigating
      * mid-delay does not restart the countdown. An explicit `displaySurvey()` call carries its own
      * `ignoreDelay` option instead, so it must always honor the full configured delay.
+     *
+     * `waitForModalToClose` is also internal to the display loop: if a modal dialog opened while
+     * the popup delay was running, the survey stays queued until the modal closes. Explicit
+     * `displaySurvey()` calls still show straight away, because the caller chose that moment.
      */
     public handlePopoverSurvey = (
         surveyParam: Survey,
         options?: DisplaySurveyPopoverOptions,
-        { resumeDelayFromActivation = false }: { resumeDelayFromActivation?: boolean | undefined } = {}
+        {
+            resumeDelayFromActivation = false,
+            waitForModalToClose = false,
+        }: { resumeDelayFromActivation?: boolean | undefined; waitForModalToClose?: boolean | undefined } = {}
     ): void => {
         if (!this._host.client?.canCapture) {
             return
@@ -417,10 +429,21 @@ export class SurveyManager {
         // while the delay runs down (e.g. identify() reloads flags and the internal targeting flag
         // flips to false, or the person opts out of capturing), and we must not show a survey that
         // is no longer eligible by the time the delay elapses.
-        const renderIfStillEligible = () => {
+        const renderIfStillEligible = (): void => {
             if (!this._host.client?.canCapture || !this._shouldDisplaySurvey(survey)) {
                 logger.info(`Survey ${survey.id} no longer eligible when its display delay elapsed; not displaying`)
                 return this._removeSurveyFromFocus(survey)
+            }
+            if (waitForModalToClose && isPageBlockedByModal()) {
+                // Keep the survey pending (so cancelSurvey and the loop's eligibility re-check still
+                // apply) and show it as soon as the modal closes, without restarting the delay.
+                logger.info(`A modal is open; survey ${survey.id} will show once it closes`)
+                const recheckId = window.setTimeout(() => {
+                    this._surveyTimeouts.delete(survey.id)
+                    renderIfStillEligible()
+                }, MODAL_CLOSED_RECHECK_MS)
+                this._surveyTimeouts.set(survey.id, recheckId)
+                return
             }
             renderAfterDelay()
         }
@@ -1074,6 +1097,24 @@ export class SurveyManager {
             const activeSelectorSurveys = new Set<string>()
             const activeTabWidgetSurveys = new Set<string>()
 
+            // A popover shown over an open modal dialog can't be clicked or typed into (see
+            // isPageBlockedByModal), so hold it back until the modal closes. This cycle runs every
+            // second, so the survey shows shortly after. Checked once per cycle, and only when a
+            // popover could actually be shown.
+            let pageBlockedByModal: boolean | undefined
+            const isBlockedByModal = (surveyId: string): boolean => {
+                if (isUndefined(pageBlockedByModal)) {
+                    pageBlockedByModal = isPageBlockedByModal()
+                    if (!pageBlockedByModal) {
+                        this._loggedWaitingForModal = false
+                    } else if (!this._loggedWaitingForModal) {
+                        this._loggedWaitingForModal = true
+                        logger.info(`A modal is open; survey ${surveyId} will show once it closes`)
+                    }
+                }
+                return pageBlockedByModal
+            }
+
             inAppSurveysQueue.forEach((survey) => {
                 // Widget Type Logic
                 if (survey.type === SurveyType.Widget) {
@@ -1094,8 +1135,11 @@ export class SurveyManager {
                 }
 
                 // Popover Type Logic (only one shown at a time)
-                if (isNull(this._surveyInFocus) && survey.type === SurveyType.Popover) {
-                    this.handlePopoverSurvey(survey, undefined, { resumeDelayFromActivation: true })
+                if (isNull(this._surveyInFocus) && survey.type === SurveyType.Popover && !isBlockedByModal(survey.id)) {
+                    this.handlePopoverSurvey(survey, undefined, {
+                        resumeDelayFromActivation: true,
+                        waitForModalToClose: true,
+                    })
                 }
             })
 
