@@ -5130,14 +5130,14 @@ export class PostHog extends PostHogCoreBase {
       // A recording the app started keeps its groups armed: they set its minimum duration, and a
       // group activating later can lower it. So does a start they hold, which a matching event
       // resumes. Otherwise the groups only gate a start, so disarm them.
+      const appWantsRecording = (): boolean =>
+        (this._sessionReplayStartedByApp || this._manualRecordingStartRequest?.heldByGroups === true) && !this.optedOut
       const decision =
-        triggerGroups !== null &&
-        (this._sessionReplayStartedByApp || this._manualRecordingStartRequest?.heldByGroups === true) &&
-        !this.optedOut
-          ? this._evaluateTriggerGroups(triggerGroups, false)
-          : null
-      // The group flag report runs before_send, which can opt out: then the stop below ends the recording.
-      const appRecordingGroups = decision !== null && !this.optedOut
+        triggerGroups !== null && appWantsRecording() ? this._evaluateTriggerGroups(triggerGroups, false) : null
+      // The group flag report runs before_send, which can stop the recording or opt out. Then this
+      // decision is stale: the stop that call queued, or the one below, ends native and clears the minimum.
+      const appRecordingGroups = decision !== null && appWantsRecording()
+      const reportChangedIntent = decision !== null && !appRecordingGroups
       if (appRecordingGroups) {
         if (decision.shouldRecord) {
           await this._syncNativeMinimumDuration(decision)
@@ -5156,7 +5156,7 @@ export class PostHog extends PostHogCoreBase {
         this._sessionReplayTriggerGroups = null
         this._unregisterTriggerGroupsDebugProperties()
       }
-      if (restoreAppRecording && !this.optedOut) {
+      if (restoreAppRecording && !reportChangedIntent && !this.optedOut) {
         await this._syncNativeMinimumDuration(null)
         await this._restoreAppRecording()
       } else {
@@ -5173,7 +5173,7 @@ export class PostHog extends PostHogCoreBase {
           stopped = await this._stopSessionRecording(this.optedOut)
         }
         // After the stop: lowering the minimum while recording would release the held buffer.
-        if (!appRecordingGroups && stopped !== false) {
+        if (!appRecordingGroups && (stopped === true || (stopped === undefined && !reportChangedIntent))) {
           await this._syncNativeMinimumDuration(null)
         }
       }

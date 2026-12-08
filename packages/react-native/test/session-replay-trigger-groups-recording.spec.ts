@@ -2328,6 +2328,93 @@ describe('PostHog RN session replay v2 trigger groups', () => {
         expect(minimumsWhileRecordingOptedOut).toEqual([])
       })
 
+      it('keeps the minimum while recording when before_send stops the recording during the group flag report', async () => {
+        currentFlags = { 'replay-flag': true }
+        currentSessionRecording = v2Config([slowGroup, fastGroup])
+        await warmup()
+        let stopOnReport = false
+        posthog = newPostHog({
+          ...replayOnlyOptions,
+          enableSessionReplay: false,
+          before_send: (event: any) => {
+            if (
+              stopOnReport &&
+              event?.event === '$feature_flag_called' &&
+              event.properties?.$feature_flag === 'other-flag'
+            ) {
+              stopOnReport = false
+              void posthog.stopSessionRecording()
+            }
+            return event
+          },
+        })
+        await posthog.ready()
+        await posthog.startSessionRecording()
+        await settle()
+        expect(nativeRecording).toBe(true)
+        const minimumsAfterStopWhileRecording: unknown[] = []
+        let stopAsked = false
+        setMinimumDuration.mockImplementation(async (ms: unknown) => {
+          if (stopAsked && nativeRecording) {
+            minimumsAfterStopWhileRecording.push(ms)
+          }
+          return true
+        })
+        replay.stopRecording.mockImplementation(async () => {
+          nativeRecording = false
+        })
+        const stop = posthog.stopSessionRecording.bind(posthog)
+        posthog.stopSessionRecording = () => {
+          stopAsked = true
+          return stop()
+        }
+
+        stopOnReport = true
+        currentFlags = { 'replay-flag': true, 'other-flag': true }
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+
+        expect(stopAsked).toBe(true)
+        expect(nativeRecording).toBe(false)
+        expect(minimumsAfterStopWhileRecording).toEqual([])
+      })
+
+      it('keeps the app recording when before_send resets during the group flag report', async () => {
+        currentFlags = { 'replay-flag': true }
+        currentSessionRecording = v2Config([slowGroup, fastGroup])
+        await warmup()
+        let resetOnReport = false
+        posthog = newPostHog({
+          ...replayOnlyOptions,
+          enableSessionReplay: false,
+          before_send: (event: any) => {
+            if (
+              resetOnReport &&
+              event?.event === '$feature_flag_called' &&
+              event.properties?.$feature_flag === 'other-flag'
+            ) {
+              resetOnReport = false
+              posthog.reset()
+            }
+            return event
+          },
+        })
+        await posthog.ready()
+        await posthog.startSessionRecording()
+        await settle()
+        replay.stopRecording.mockImplementation(async () => {
+          nativeRecording = false
+        })
+
+        resetOnReport = true
+        currentFlags = { 'replay-flag': true, 'other-flag': true }
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+
+        expect(nativeRecording).toBe(true)
+        expect(replay.stopRecording).not.toHaveBeenCalled()
+      })
+
       it('is cleared when the config drops the groups', async () => {
         currentFlags = { 'replay-flag': true }
         await launch(v2Config([slowGroup]))
