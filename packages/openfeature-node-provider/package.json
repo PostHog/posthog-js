@@ -1,6 +1,6 @@
 {
   "name": "@posthog/openfeature-node-provider",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "bugs": {
     "url": "https://github.com/PostHog/posthog-js/issues"
   },
