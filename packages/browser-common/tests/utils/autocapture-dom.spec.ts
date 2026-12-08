@@ -793,6 +793,15 @@ describe(`Autocapture utility functions`, () => {
             expect(getDirectAndNestedSpanText(button).replace(/[^0-9]/g, '')).not.toContain(`4539148803436467`)
         })
 
+        it.each([
+            ['after a badge digit', ['2', '4111', '11', '11', '11', '11', '1111']],
+            ['in more than five groups', ['2', '41', '11', '11', '11', '11', '11', '11', '11']],
+        ])(`should remove a card number split across spans %s`, (_layout, fragments) => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = fragments.map((fragment) => `<span>${fragment}</span>`).join('')
+            expect(getDirectAndNestedSpanText(button)).toBe('')
+        })
+
         it(`should keep a row of single-digit spans that is not a card number`, () => {
             const pager = document!.createElement(`nav`)
             pager.innerHTML =

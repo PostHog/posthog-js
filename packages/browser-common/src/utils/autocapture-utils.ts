@@ -689,7 +689,6 @@ const networkCCLengths = [16, 15, 14, 13]
 const groupedDigitsRegex = /[0-9][0-9\s-]*[0-9]/g
 const digitGroupSeparatorRegex = /([\s-]+)/
 const maxCCLength = 16
-const minCCLength = 13
 // a card number is written in at most 5 groups; more groups means a list of numbers
 const maxCCGroups = 5
 const maxSplitCCCheckLength = 100000
@@ -883,18 +882,32 @@ function composedChildNodes(node: Node, reading: TreeReading): ArrayLike<Node> {
 
 const containsGroupedCreditCardNumber = (text: string): boolean => removeCreditCardNumbers(text) !== text
 
-// A card number written one digit per text node has a node boundary between every two digits.
-function containsSingleDigitCreditCardNumber(texts: string[]): boolean {
-    let run = ''
+// A card number can be split over text nodes in any way, such as one digit per node or a badge
+// digit before the groups, so every window of whole digit-only nodes up to a card's length is checked.
+function containsFragmentedCreditCardNumber(texts: string[]): boolean {
+    const run: string[] = []
     for (let i = 0; i <= texts.length; i++) {
         const text = texts[i]
-        if (!isUndefined(text) && /^\s*[0-9]\s*$/.test(text)) {
-            run += text.trim()
+        if (!isUndefined(text) && /^\s*[0-9]+\s*$/.test(text)) {
+            run.push(text.trim())
         } else if (isUndefined(text) || /\S/.test(text)) {
-            if (run.length >= minCCLength && containsCreditCardNumber(run)) {
+            if (runHoldsCreditCardNumber(run)) {
                 return true
             }
-            run = ''
+            run.length = 0
+        }
+    }
+    return false
+}
+
+function runHoldsCreditCardNumber(run: string[]): boolean {
+    for (let start = 0; start < run.length; start++) {
+        let digits = ''
+        for (let end = start; end < run.length && digits.length + run[end]!.length <= maxCCLength; end++) {
+            digits += run[end]
+            if (anchoredCCRegex.test(digits) && passesLuhnCheck(digits)) {
+                return true
+            }
         }
     }
     return false
@@ -931,7 +944,7 @@ const holdsSplitCreditCardNumber = (texts: string[] | undefined): boolean =>
     !texts ||
     containsPlainOrEncodedCreditCardNumber(texts.join(' ')) ||
     containsPlainOrEncodedCreditCardNumber(texts.join('')) ||
-    containsSingleDigitCreditCardNumber(texts)
+    containsFragmentedCreditCardNumber(texts)
 
 function decodeUrlComponent(value: string): string {
     if (!/[%+]/.test(value)) {
