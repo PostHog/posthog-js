@@ -1087,10 +1087,13 @@ describe('PostHogMCP', () => {
       })
       await tick()
 
-      const p = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties
-      expect(JSON.stringify(p[PostHogMCPAnalyticsProperty.InputRequests])).toContain('redacted')
+      // Only the request: a random `$session_id` can hold a short secret such as '555'.
+      const requests = JSON.stringify(
+        onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties[PostHogMCPAnalyticsProperty.InputRequests]
+      )
+      expect(requests).toContain('redacted')
       for (const secret of secrets) {
-        expect(JSON.stringify(p)).not.toContain(secret)
+        expect(requests).not.toContain(secret)
       }
     })
 
