@@ -117,6 +117,8 @@ describe('webglMutation', () => {
     });
   });
 
+  // A recording that starts after the page created its WebGL objects refers to
+  // objects replay never saw. The command still runs with null, as before.
   it('reports a reference to a WebGL object that replay never created', async () => {
     class FakeWebGLContext {
       useProgram() {}
@@ -127,19 +129,22 @@ describe('webglMutation', () => {
       () => context as unknown as WebGLRenderingContext,
     );
     const errorHandler = vi.fn();
+    const replayFrame = () =>
+      webglMutation({
+        mutation: {
+          property: 'useProgram',
+          args: [{ rr_type: 'WebGLProgram', index: 0 }],
+        },
+        type: CanvasContext.WebGL,
+        target: canvas,
+        imageMap: new Map(),
+        errorHandler,
+      });
 
-    await webglMutation({
-      mutation: {
-        property: 'useProgram',
-        args: [{ rr_type: 'WebGLProgram', index: 0 }],
-      },
-      type: CanvasContext.WebGL,
-      target: canvas,
-      imageMap: new Map(),
-      errorHandler,
-    });
+    await replayFrame();
+    await replayFrame();
 
-    expect(useProgram).not.toHaveBeenCalled();
+    expect(useProgram).toHaveBeenNthCalledWith(2, undefined);
     expect(errorHandler).toHaveBeenCalledTimes(1);
   });
 });

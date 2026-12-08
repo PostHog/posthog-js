@@ -42,6 +42,30 @@ function saveToWebGLVarMap(
   if (!variables.includes(result)) variables.push(result);
 }
 
+// A recording that starts after the page set up WebGL refers to the same
+// missing objects on every frame, so each type is reported once per context.
+const reportedMissingTypes: WeakMap<object, Set<string>> = new WeakMap();
+
+function reportMissingReferences(
+  ctx: WebGLRenderingContext | WebGL2RenderingContext,
+  mutation: canvasMutationCommand,
+  missingReferences: string[],
+  errorHandler: Replayer['warnCanvasMutationFailed'],
+): void {
+  let reported = reportedMissingTypes.get(ctx);
+  if (!reported) {
+    reported = new Set();
+    reportedMissingTypes.set(ctx, reported);
+  }
+  const newTypes = missingReferences.filter((name) => !reported!.has(name));
+  if (newTypes.length === 0) return;
+  newTypes.forEach((name) => reported!.add(name));
+  errorHandler(
+    mutation,
+    new Error(`Missing WebGL object reference: ${newTypes.join(', ')}`),
+  );
+}
+
 export default async function webglMutation({
   mutation,
   target,
@@ -73,10 +97,14 @@ export default async function webglMutation({
       throw new Error(`Unknown WebGL method: ${String(mutation.property)}`);
     }
 
+    const missingReferences: string[] = [];
     const args = await Promise.all(
-      mutation.args.map(deserializeArg(imageMap, ctx)),
+      mutation.args.map(
+        deserializeArg(imageMap, ctx, undefined, missingReferences),
+      ),
     );
     const result = original.apply(ctx, args);
+    reportMissingReferences(ctx, mutation, missingReferences, errorHandler);
     saveToWebGLVarMap(ctx, result);
 
     // Slows down replay considerably, only use for debugging

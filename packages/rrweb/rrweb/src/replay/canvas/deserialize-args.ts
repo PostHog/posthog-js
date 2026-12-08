@@ -27,7 +27,7 @@ export function variableListFor(
 }
 
 // The only types that replay registers in variableListFor.
-export const WebGLVariableConstructorsNames: string[] = [
+export const WebGLVariableConstructorsNames: ReadonlyArray<string> = [
   'WebGLActiveInfo',
   'WebGLBuffer',
   'WebGLFramebuffer',
@@ -42,9 +42,13 @@ export const WebGLVariableConstructorsNames: string[] = [
 
 // A recorded variable reference reads the registry and never adds to it, so a
 // recording cannot grow the registry with type names that replay never saves.
-// A missing WebGL object rejects, so the WebGL dispatcher reports it and skips
-// the command. Other recorded references, such as a Path2D passed to a 2D
-// method, were never registered by replay and still resolve to undefined.
+// A missing reference still resolves to undefined. A recording that starts
+// after the page created its WebGL objects references objects that replay
+// never created, and passing undefined (which WebGL reads as null) keeps the
+// binding behavior replay always had. A missing WebGL object is added to
+// missingReferences so that the WebGL dispatcher can report it. Other
+// references, such as a Path2D passed to a 2D method, are never registered
+// by replay and are not reported.
 function lookupVariable(
   ctx:
     | CanvasRenderingContext2D
@@ -52,11 +56,13 @@ function lookupVariable(
     | WebGL2RenderingContext,
   name: string,
   index: number,
+  missingReferences: string[] | undefined,
 ): unknown {
   if (!WebGLVariableConstructorsNames.includes(name)) return undefined;
   const variables = webGLVarMap.get(ctx)?.get(name);
   if (!variables || index >= variables.length) {
-    throw new Error(`Missing canvas variable: ${name} ${index}`);
+    missingReferences?.push(name);
+    return undefined;
   }
   return variables[index];
 }
@@ -213,8 +219,9 @@ export function deserializeArg(
   preload?: {
     isUnchanged: boolean;
   },
+  missingReferences?: string[],
 ): (arg: CanvasArg) => Promise<any> {
-  return deserializeArgAtDepth(imageMap, ctx, preload, 0);
+  return deserializeArgAtDepth(imageMap, ctx, preload, missingReferences, 0);
 }
 
 // A malformed or unsupported argument rejects. The dispatchers report it
@@ -224,6 +231,7 @@ function deserializeArgAtDepth(
   imageMap: Replayer['imageMap'],
   ctx: CanvasContextOrNull,
   preload: { isUnchanged: boolean } | undefined,
+  missingReferences: string[] | undefined,
   depth: number,
 ): (arg: CanvasArg) => Promise<any> {
   return async (arg: CanvasArg): Promise<any> => {
@@ -232,6 +240,7 @@ function deserializeArgAtDepth(
       imageMap,
       ctx,
       preload,
+      missingReferences,
       depth + 1,
     );
     if (arg && typeof arg === 'object' && 'rr_type' in arg) {
@@ -253,7 +262,7 @@ function deserializeArgAtDepth(
         if (preload || ctx === null) return arg; // we are preloading, ctx is unknown
         const { rr_type: name, index } = arg;
         if (!isNonNegativeInteger(index)) throw unsupportedArg();
-        return lookupVariable(ctx, name, index);
+        return lookupVariable(ctx, name, index, missingReferences);
       } else if ('args' in arg) {
         const { rr_type: name, args } = arg;
         const decodeArgs = ARGS_DECODERS.get(name);
