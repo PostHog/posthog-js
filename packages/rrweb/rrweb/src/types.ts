@@ -295,6 +295,8 @@ export type CrossOriginIframeMessageEventContent<T = eventWithTime> = {
   origin: string;
   isCheckout?: boolean;
   nonInteractive?: boolean;
+  // Emitted while the sender was taking a full snapshot; the receiver must not count it toward checkout thresholds.
+  isSnapshot?: boolean;
 };
 export type CrossOriginIframeMessageEvent =
   MessageEvent<CrossOriginIframeMessageEventContent>;

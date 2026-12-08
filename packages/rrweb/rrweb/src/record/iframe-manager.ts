@@ -37,6 +37,7 @@ export class IframeManager {
     e: eventWithoutTime,
     isCheckout?: boolean,
     nonInteractive?: boolean,
+    isSnapshot?: boolean,
   ) => void;
   private loadListener?: (iframeEl: HTMLIFrameElement) => unknown;
   private pageHideListener?: (iframeEl: HTMLIFrameElement) => unknown;
@@ -86,6 +87,7 @@ export class IframeManager {
       e: eventWithoutTime,
       isCheckout?: boolean,
       nonInteractive?: boolean,
+      isSnapshot?: boolean,
     ) => void;
     blockClass: blockClass;
     blockSelector: string | null;
@@ -397,6 +399,7 @@ export class IframeManager {
         transformedEvent,
         crossOriginMessageEvent.data.isCheckout,
         crossOriginMessageEvent.data.nonInteractive === true,
+        crossOriginMessageEvent.data.isSnapshot === true,
       );
   }
 

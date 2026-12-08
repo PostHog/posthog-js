@@ -78,6 +78,7 @@ let wrappedEmit!: (
   e: eventWithoutTime,
   isCheckout?: boolean,
   nonInteractive?: boolean,
+  isSnapshot?: boolean,
 ) => void;
 
 let takeFullSnapshot!: (isCheckout?: boolean) => void;
@@ -512,10 +513,12 @@ function record<T = eventWithTime>(
     }
     return e as unknown as T;
   };
+  let inFullSnapshot = false;
   wrappedEmit = (
     r: eventWithoutTime,
     isCheckout?: boolean,
     nonInteractive?: boolean,
+    isSnapshot?: boolean,
   ) => {
     const e = r as eventWithTime;
     e.timestamp = nowTimestamp();
@@ -543,6 +546,7 @@ function record<T = eventWithTime>(
         isCheckout,
       };
       if (nonInteractive) message.nonInteractive = true;
+      if (isSnapshot || inFullSnapshot) message.isSnapshot = true;
       window.parent.postMessage(message, '*');
     }
 
@@ -557,6 +561,9 @@ function record<T = eventWithTime>(
       ) {
         return;
       }
+
+      // Trailing events of a child's requested snapshot would otherwise re-trigger a checkout, and with it another request.
+      if (isSnapshot) return;
 
       incrementalSnapshotCount++;
       const exceedCount =
@@ -754,6 +761,8 @@ function record<T = eventWithTime>(
     // adoptedStyleSheets stringification all land in the same freeze, so they
     // are tracked as one window. `snapshot()`'s own tracking nests inside it.
     beginSnapshotCostTracking(inlineStylesheetBudgetRules);
+    const wasInFullSnapshot = inFullSnapshot;
+    inFullSnapshot = true;
     try {
       wrappedEmit(
         {
@@ -896,6 +905,7 @@ function record<T = eventWithTime>(
           mirror.getId(document),
         );
     } finally {
+      inFullSnapshot = wasInFullSnapshot;
       endSnapshotCostTracking();
     }
   };

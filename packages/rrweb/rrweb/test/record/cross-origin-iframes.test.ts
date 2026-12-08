@@ -46,6 +46,7 @@ interface IWindow extends Window {
   startRecording?: () => void;
 }
 type ExtraOptions = {
+  checkoutEveryNth?: number;
   usePackFn?: boolean;
   selectMasking?: boolean;
 };
@@ -95,6 +96,8 @@ async function injectRecordScript(
       },
     };
     if (options.selectMasking) config.selectMaskingFn = () => 'masked';
+    if (options.checkoutEveryNth && window === window.top)
+      config.checkoutEveryNth = options.checkoutEveryNth;
     const start = () => {
       (window as unknown as IWindow).stopRecording = record(config);
     };
@@ -996,6 +999,45 @@ describe('cross origin iframes', function (this: ISuite) {
       const attaches = await attachesSinceLastCheckout(ctx.page, marker);
       expect(attaches.length).toBeGreaterThan(0);
       expect(attaches).not.toContain(true);
+    });
+  });
+
+  describe('checkoutEveryNth with a child that has adopted stylesheets', function (this: ISuite) {
+    const ctx: ISuite = setup.call(
+      this,
+      `
+        <!DOCTYPE html>
+        <html>
+          <body>
+            <iframe src="{SERVER_URL}/html/move-node.html"></iframe>
+          </body>
+        </html>
+      `,
+      { checkoutEveryNth: 1 },
+    );
+
+    const countParentFullSnapshots = () =>
+      ctx.page.evaluate(
+        (fullSnapshot) =>
+          (window as unknown as IWindow).snapshots.filter(
+            (e) => e.type === fullSnapshot,
+          ).length,
+        EventType.FullSnapshot,
+      );
+
+    it('does not loop checkouts on the snapshot events a child relays', async () => {
+      await waitForCondition(
+        async () => (await countIframeAttaches(ctx.page)) > 0,
+      );
+      await ctx.page.mainFrame().childFrames()[0].evaluate(() => {
+        document.adoptedStyleSheets = [new CSSStyleSheet()];
+      });
+      await ctx.page.waitForTimeout(3000);
+
+      const settled = await countParentFullSnapshots();
+      await ctx.page.waitForTimeout(2500);
+
+      expect(await countParentFullSnapshots()).toBe(settled);
     });
   });
 
