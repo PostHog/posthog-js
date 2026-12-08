@@ -527,6 +527,7 @@
         "_lastLocation",
         "_lastLoggedBufferingReason",
         "_lastLoggedFlushHold",
+        "_lastMarkedUserActivity",
         "_lastMessageTimestamp",
         "_lastMutation",
         "_lastParkedBufferSize",

@@ -166,3 +166,33 @@ Unsubscribe function.
 ```js
 posthog.onSessionId(function(sessionId, windowId) { // do something })
 ```
+
+### `posthog.markUserActivity`
+
+```ts
+markUserActivity(reason?: string): void;
+```
+
+Tells PostHog the user is active when they interact without using the page, for example by voice.
+
+#### Parameters
+
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `reason?` | `string` | optional short label shown on the recording timeline, up to 100 characters. Replay masking does not apply to it, so pass a fixed label such as `voice_turn`, never what the user said. |
+
+#### Remarks
+
+Sessions and session replay only count clicks, key presses, scrolls, and touches as activity.
+Call this when your app knows the user is engaged without that input, such as when it receives a spoken turn.
+While the page is visible, it keeps the session from timing out, and while session replay records, it also wakes
+an idle recording and counts toward the recording's active time. Calls on a hidden page and calls less than a
+second apart are ignored.
+Call it for what the user does, not for every data update, or a page left open keeps recording.
+
+#### Example
+
+```js
+// the user finished a spoken turn
+posthog.markUserActivity('voice_turn')
+```
