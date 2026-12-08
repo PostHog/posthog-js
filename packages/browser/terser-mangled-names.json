@@ -222,7 +222,6 @@
         "_domEventHandler",
         "_drainCompressionQueueSync",
         "_drainQueueViaTransport",
-        "_dropForOptOut",
         "_droppedWarned",
         "_dueRefreshIntervalMs",
         "_dynamicProperties",

@@ -1594,9 +1594,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     stop(preserveStyleRuleSourceHandoff = false) {
-        if (this._instance.has_opted_out_capturing()) {
-            this.discardHeldDataOnStop()
-        }
         // Stop rrweb first: its teardown synchronously flushes any deferred
         // stylesheet mutations through the emit path, and they must reach the
         // buffer (or the compression queue, checked next) before the final
@@ -1635,15 +1632,14 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     // Runs after the final flush, so a non-empty buffer under a hold is data that never shipped.
-    // Rotations and opt-out still discard it: the next epoch belongs to another session, or the
-    // visitor withdrew consent.
+    // Rotations still discard it, because the next epoch belongs to another session. An opt-out
+    // keeps it: it was recorded with consent, and it ships only if a later epoch adopts it and is released.
     private _clearOrCarryHeldBuffer() {
         // a core older than this recorder never reports a later opt-out or user switch, so its
         // held data is discarded as it was before held data could be saved
         const mustDiscard =
             this._isRestartingForSessionIdChange ||
             this._discardHeldBufferOnStop ||
-            this._instance.has_opted_out_capturing() ||
             !isFunction(this._instance.sessionRecording?.discardHeldDataOnStop)
         const pending = this._pendingHeldStop
         this._pendingHeldStop = undefined
@@ -1948,12 +1944,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             this._clearBuffer()
             return
         }
-        // an opt-out can land while an event is still being compressed
-        if (this._instance.has_opted_out_capturing()) {
-            this._dropForOptOut()
-            return
-        }
-
         this._ensureFullSnapshotForSession(event, targetSessionId)
 
         this._captureSnapshotBuffered(properties)
@@ -2160,13 +2150,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         return positions.some((position) => rawEvent.timestamp + (position?.timeOffset ?? 0) < before)
     }
 
-    // drops what the recorder holds when it sees an opt-out, including events still compressing
-    private _dropForOptOut(): void {
-        this._optedOutWhileRecording = true
-        this._clearBuffer()
-        this._pendingCompressionEvents.forEach((queuedEvent) => (queuedEvent.processed = true))
-    }
-
     onRRwebEmit(rawEvent: eventWithTime, nonInteractive?: boolean) {
         // late event after sessionManager teardown (e.g. cookieless opt-out) — _sessionManager would throw
         if (!this._instance.sessionManager) {
@@ -2175,9 +2158,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
         // The core stops the recorder on an opt-out, but cores released before it did not, and an
         // opt-out in another tab reaches this one only through the shared consent store. An event seen
-        // while opted out is dropped, along with what is buffered or still compressing at that moment.
+        // while opted out is dropped before it is buffered or compressed. Anything already buffered or
+        // compressing passed this check before the opt-out, so it stays, and _flushBuffer holds it.
         if (this._instance.has_opted_out_capturing()) {
-            this._dropForOptOut()
+            this._optedOutWhileRecording = true
             return
         }
         if (this._optedOutWhileRecording) {
@@ -2620,6 +2604,15 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
         // hold the buffer rather than ship a billable recording for an epoch nobody touched
         if (this._holdFlushUntilInteraction) {
+            return this._buffer
+        }
+
+        // what the buffer holds was recorded before the opt-out; capture would drop it now, so keep
+        // it until consent returns, and across a page load while opted out
+        if (this._instance.has_opted_out_capturing()) {
+            if (isUnloading) {
+                this._parkBufferForNextPage()
+            }
             return this._buffer
         }
 

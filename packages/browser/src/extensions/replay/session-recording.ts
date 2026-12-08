@@ -199,13 +199,7 @@ export class SessionRecording implements Extension {
             logger.info('starting')
         } else {
             this._recordingStatus = DISABLED
-            if (this._instance.consent.isOptedOut()) {
-                // what was recorded before the opt-out and not yet sent must not go out after a later opt-in
-                sessionStore._remove(getReplayPendingBufferKey(this._config))
-                this._discardRecording(true)
-            } else {
-                this.stopRecording()
-            }
+            this.stopRecording()
         }
     }
 
@@ -587,6 +581,24 @@ export class SessionRecording implements Extension {
 
     flushBeforeIdentityReset(): void {
         this._lazyLoadedSessionRecording?.flushBeforeIdentityReset?.()
+    }
+
+    /**
+     * Stops recording and hands what the recorder can already send to capture, synchronously, so that it
+     * is captured before a consent change takes effect. Data held until an interaction is kept for a
+     * later recording in the same session to adopt.
+     */
+    stopBeforeOptOut(): void {
+        const recorder = this._lazyLoadedSessionRecording
+        if (!recorder) {
+            return
+        }
+        recorder.flushBeforeIdentityReset?.()
+        if (recorder.isStarted) {
+            recorder.stop()
+        }
+        // rrweb's teardown can emit deferred stylesheet rules into a compression queue the stop defers
+        recorder.flushBeforeIdentityReset?.()
     }
 
     discardHeldDataOnStop(): void {

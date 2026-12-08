@@ -59,7 +59,7 @@ Opts the user out of data capturing and persistence.
 
 Disables event tracking and data persistence (cookies/localStorage) for this PostHog instance.
 If `opt_out_persistence_by_default` is true, SDK persistence will also be disabled.
-Session recording stops, and recording data the recorder has not handed to the request queue yet is discarded.
+Session recording stops. Recording data from before the opt-out is kept and sent like other events captured before it.
 
 #### Example
 

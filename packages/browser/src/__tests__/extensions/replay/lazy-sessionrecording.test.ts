@@ -2247,14 +2247,14 @@ describe('Lazy SessionRecording', () => {
                         )
                     })
 
-                    it('discards the held data when stopped by an opt-out', () => {
+                    it('keeps the held data when stopped by an opt-out', () => {
                         vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
                         emitInactiveEvent(startingTimestamp + 100, 'unknown')
                         vi.spyOn(posthog, 'has_opted_out_capturing').mockReturnValue(true)
 
                         lazy().stop()
 
-                        expect(lazy()['_heldBufferCarriedAcrossStop']).toBeUndefined()
+                        expect(lazy()['_heldBufferCarriedAcrossStop']).toBeDefined()
                     })
 
                     it('keeps an overflowed held buffer bounded across many restarts', () => {

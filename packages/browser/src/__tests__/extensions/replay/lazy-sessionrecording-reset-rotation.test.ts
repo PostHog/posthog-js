@@ -541,7 +541,7 @@ describe('real-core reset rotation', () => {
             expect(shippedSnapshotText()).toContain('before-restart')
         })
 
-        it('discards the held data when the visitor opts out while recording is stopped', async () => {
+        it('keeps the held data when the visitor opts out and back in while recording is stopped', async () => {
             const posthog = await setup()
             _emit(marker('before-opt-out'))
 
@@ -551,92 +551,90 @@ describe('real-core reset rotation', () => {
             posthog.startSessionRecording()
             await interactAndFlush(posthog)
 
-            expect(shippedSnapshotText()).not.toContain('before-opt-out')
+            expect(shippedSnapshotText()).toContain('before-opt-out')
         })
 
-        it.each([
-            ['after an interaction', true],
-            ['while the epoch is held for an interaction', false],
-        ])('discards unsent data on an opt-out %s and starts a new recording on opt-in', async (_, interacted) => {
+        it('sends data recorded before an opt-out right away and never data recorded after it', async () => {
             const posthog = await setup()
-            if (interacted) {
-                _emit(mouse())
-            }
+            _emit(mouse())
             _emit(marker('before-opt-out'))
 
             posthog.opt_out_capturing()
+            expect(shippedSnapshotText()).toContain('before-opt-out')
             _emit(marker('while-opted-out'))
             posthog.opt_in_capturing({ captureEventName: false })
             await interactAndFlush(posthog)
 
             const shipped = shippedSnapshotText()
-            expect(shipped).not.toContain('before-opt-out')
             expect(shipped).not.toContain('while-opted-out')
             expect(recordCalls).toBe(2)
             expect(shipped).toContain('https://x.com/gen-2')
         })
 
-        it('discards events still being compressed when the visitor opts out and back in', async () => {
+        it('keeps data held for an interaction across an opt-out and sends it once a visitor who opted back in interacts', async () => {
+            const posthog = await setup()
+            _emit(marker('before-opt-out'))
+
+            posthog.opt_out_capturing()
+            _emit(marker('while-opted-out'))
+            expect(shippedSnapshotText()).not.toContain('before-opt-out')
+            posthog.opt_in_capturing({ captureEventName: false })
+            await interactAndFlush(posthog)
+
+            const shipped = shippedSnapshotText()
+            expect(shipped).toContain('before-opt-out')
+            expect(shipped).not.toContain('while-opted-out')
+        })
+
+        it('sends events still compressing at an opt-out and none recorded after it', async () => {
             const posthog = await setup({ session_recording: { compress_events: true } })
+            const startedAt = Date.now()
             _emit(mouse())
             _emit(mutation())
             expect(compressionControl.pending.size).toBeGreaterThan(0)
 
             posthog.opt_out_capturing()
-            const reenrolledAt = Date.now() + 1000
+            const optedOutAt = startedAt + 500
+            vi.spyOn(Date, 'now').mockReturnValue(optedOutAt)
+            _emit(mutation())
+            const reenrolledAt = startedAt + 1000
             vi.spyOn(Date, 'now').mockReturnValue(reenrolledAt)
             posthog.opt_in_capturing({ captureEventName: false })
             await interactAndFlush(posthog)
 
             const shipped = captured.filter((c) => c.event === '$snapshot').flatMap((c) => c.properties.$snapshot_data)
-            expect(shipped.length).toBeGreaterThan(0)
-            expect(shipped.filter((e: any) => e.timestamp < reenrolledAt)).toEqual([])
+            expect(shipped.filter((e: any) => e.timestamp < optedOutAt).length).toBeGreaterThan(0)
+            expect(shipped.filter((e: any) => e.timestamp >= optedOutAt && e.timestamp < reenrolledAt)).toEqual([])
         })
 
         describe('when another tab opts out and back in', () => {
             const shippedEvents = (): any[] =>
                 captured.filter((c) => c.event === '$snapshot').flatMap((c) => c.properties.$snapshot_data)
 
-            it('drops events that were still compressing when the opt-out was seen', async () => {
+            it('sends events that were still compressing at the opt-out once consent returns, and none recorded during it', async () => {
                 const posthog = await setup({ session_recording: { compress_events: true } })
+                const startedAt = Date.now()
                 _emit(mouse())
                 _emit(mutation())
                 expect(compressionControl.pending.size).toBeGreaterThan(0)
 
                 posthog.consent.optInOut(false)
+                const optedOutAt = startedAt + 500
+                vi.spyOn(Date, 'now').mockReturnValue(optedOutAt)
                 _emit(mutation())
-                const reenabledAt = Date.now() + 1000
+                await drain()
+                ;(posthog.sessionRecording as any)['_lazyLoadedSessionRecording']['_flushBuffer']()
+                expect(shippedEvents()).toEqual([])
+
+                const reenabledAt = startedAt + 1000
                 vi.spyOn(Date, 'now').mockReturnValue(reenabledAt)
                 posthog.consent.optInOut(true)
                 await interactAndFlush(posthog)
 
-                expect(shippedEvents().length).toBeGreaterThan(0)
-                expect(shippedEvents().filter((e: any) => e.timestamp < reenabledAt)).toEqual([])
-            })
-
-            it('drops the rest of the compression queue when consent returns between two compressed events', async () => {
-                const posthog = await setup({ session_recording: { compress_events: true } })
-                const lazy = (posthog.sessionRecording as any)['_lazyLoadedSessionRecording']
-                _emit(mouse())
-                _emit(mutation())
-                _emit(mutation())
-
-                posthog.consent.optInOut(false)
-                // consent comes back as soon as the first compressed event has seen the opt-out
-                const clearBuffer = lazy['_clearBuffer'].bind(lazy)
-                vi.spyOn(lazy, '_clearBuffer').mockImplementation(() => {
-                    if (posthog.has_opted_out_capturing()) {
-                        posthog.consent.optInOut(true)
-                    }
-                    return clearBuffer()
-                })
-                const reenabledAt = Date.now() + 1000
-                await drain()
-                vi.spyOn(Date, 'now').mockReturnValue(reenabledAt)
-                await interactAndFlush(posthog)
-
-                expect(shippedEvents().length).toBeGreaterThan(0)
-                expect(shippedEvents().filter((e: any) => e.timestamp < reenabledAt)).toEqual([])
+                expect(shippedEvents().filter((e: any) => e.timestamp < optedOutAt).length).toBeGreaterThan(0)
+                expect(
+                    shippedEvents().filter((e: any) => e.timestamp >= optedOutAt && e.timestamp < reenabledAt)
+                ).toEqual([])
             })
 
             it('releases a recording held for interaction on the first interaction after it', async () => {
@@ -759,6 +757,8 @@ describe('real-core reset rotation', () => {
 
                 posthog.consent.optInOut(false)
                 _emit(marker('while-opted-out-elsewhere'))
+                const reenabledAt = Date.now() + 1000
+                vi.spyOn(Date, 'now').mockReturnValue(reenabledAt)
                 posthog.consent.optInOut(true)
                 const record = assignableWindow.__PosthogExtensions__!.rrweb!.record as any
                 const notRecording = () => {
@@ -770,12 +770,13 @@ describe('real-core reset rotation', () => {
                 await interactAndFlush(posthog)
 
                 expect(JSON.stringify(shippedEvents())).not.toContain('before-the-resume-snapshot')
-                expect(shippedEvents()[0]?.type).toBe(FULL_SNAPSHOT_EVENT_TYPE)
-                expect(shippedEvents().filter((e: any) => e.type === FULL_SNAPSHOT_EVENT_TYPE)).toHaveLength(1)
+                const afterResume = shippedEvents().filter((e: any) => e.timestamp >= reenabledAt)
+                expect(afterResume[0]?.type).toBe(FULL_SNAPSHOT_EVENT_TYPE)
+                expect(afterResume.filter((e: any) => e.type === FULL_SNAPSHOT_EVENT_TYPE)).toHaveLength(1)
             })
         })
 
-        it('drops what is recorded while another tab has opted out and resumes from a full snapshot', async () => {
+        it('keeps what was recorded before another tab opted out, drops what is recorded during it, and resumes from a full snapshot', async () => {
             const posthog = await setup()
             _emit(mouse())
             _emit(marker('before-opt-out'))
@@ -787,9 +788,11 @@ describe('real-core reset rotation', () => {
             await interactAndFlush(posthog)
 
             const shipped = captured.filter((c) => c.event === '$snapshot').flatMap((c) => c.properties.$snapshot_data)
-            expect(JSON.stringify(shipped)).not.toContain('before-opt-out')
+            const shippedText = shipped.map((e: any) => JSON.stringify(e))
+            const beforeIndex = shippedText.findIndex((text: string) => text.includes('before-opt-out'))
+            expect(beforeIndex).toBeGreaterThan(-1)
             expect(JSON.stringify(shipped)).not.toContain('while-opted-out-elsewhere')
-            expect(shipped[0]?.type).toBe(FULL_SNAPSHOT_EVENT_TYPE)
+            expect(shipped[beforeIndex + 1]?.type).toBe(FULL_SNAPSHOT_EVENT_TYPE)
         })
 
         it('discards the held data when masking gets stricter while recording is stopped', async () => {

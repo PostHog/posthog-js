@@ -5073,7 +5073,6 @@ export class PostHog implements PostHogInterface {
         if (!this.is_capturing()) {
             this.logs?._onOptOut()
             this.heatmaps?.discardPending()
-            this.sessionRecording?.discardHeldDataOnStop()
             this.exceptionObserver?.reset()
         }
 
@@ -5216,7 +5215,7 @@ export class PostHog implements PostHogInterface {
      * @remarks
      * Disables event tracking and data persistence (cookies/localStorage) for this PostHog instance.
      * If `opt_out_persistence_by_default` is true, SDK persistence will also be disabled.
-     * Session recording stops, and recording data the recorder has not handed to the request queue yet is discarded.
+     * Session recording stops. Recording data from before the opt-out is kept and sent like other events captured before it.
      *
      * @example
      * ```js
@@ -5232,6 +5231,11 @@ export class PostHog implements PostHogInterface {
             return
         }
 
+        if (this.config.cookieless_mode !== COOKIELESS_ON_REJECT && !this.has_opted_out_capturing()) {
+            // while consent still allows it, so what replay recorded before the opt-out is captured like any
+            // other event from before it, and nothing recorded after it can be
+            this.sessionRecording?.stopBeforeOptOut()
+        }
         this.exceptionObserver?.reset()
         this.consent.optInOut(false)
         this._sync_opt_out_with_persistence()
@@ -5239,7 +5243,7 @@ export class PostHog implements PostHogInterface {
         if (this.config.cookieless_mode === COOKIELESS_ON_REJECT) {
             this._enterCookielessMode()
         } else {
-            // stops the recorder and drops what it has not sent; opt_in_capturing() starts a new recording
+            // opt_in_capturing() runs the same check, which starts a new recording
             this.sessionRecording?.startIfEnabledOrStop()
         }
     }

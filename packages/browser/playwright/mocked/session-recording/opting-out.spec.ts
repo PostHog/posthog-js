@@ -112,7 +112,7 @@ test.describe('Session Recording - opting out', () => {
         expect(recordingRequests).toEqual([])
     })
 
-    test('does not upload page changes made while opted out after the visitor opts back in', async ({
+    test('uploads page changes made before an opt-out and never those made while opted out', async ({
         page,
         context,
     }) => {
@@ -120,6 +120,12 @@ test.describe('Session Recording - opting out', () => {
         await page.locator('[data-cy-input]').type('hello posthog!')
         await pollUntilEventCaptured(page, '$snapshot')
 
+        const snapshotText = async () =>
+            JSON.stringify(
+                (await page.capturedEvents())
+                    .filter((event) => event.event === '$snapshot')
+                    .map((event) => event.properties.$snapshot_data)
+            )
         const addText = (text: string) =>
             page.evaluate((value) => {
                 const element = document.createElement('div')
@@ -128,22 +134,25 @@ test.describe('Session Recording - opting out', () => {
                 document.body.appendChild(element)
             }, text)
 
+        await addText('shown-before-opt-out')
+        // older cores don't hand replay data over at the opt-out; the recorder then keeps it until an opt-in
+        const handsOverAtOptOut = await page.evaluate(
+            () => !!(window as any).posthog?.sessionRecording?.stopBeforeOptOut
+        )
         await page.evaluate(() => (window as WindowWithPostHog).posthog?.opt_out_capturing())
+        if (handsOverAtOptOut) {
+            await expect.poll(snapshotText).toContain('shown-before-opt-out')
+        }
         await addText('shown-while-opted-out')
         await page.mouse.move(50, 50)
-        // gone again before the visitor opts back in, so only the opted-out recording could hold it
+        // both gone before the visitor opts back in, so only data recorded earlier can hold either
         await page.evaluate(() => document.querySelectorAll('.opt-out-marker').forEach((element) => element.remove()))
         await page.evaluate(() => (window as WindowWithPostHog).posthog?.opt_in_capturing({ captureEventName: false }))
         await page.mouse.move(100, 100)
         await addText('shown-after-opt-in')
 
-        const snapshotText = async () =>
-            JSON.stringify(
-                (await page.capturedEvents())
-                    .filter((event) => event.event === '$snapshot')
-                    .map((event) => event.properties.$snapshot_data)
-            )
         await expect.poll(snapshotText, { timeout: 10000 }).toContain('shown-after-opt-in')
         expect(await snapshotText()).not.toContain('shown-while-opted-out')
+        expect(await snapshotText()).toContain('shown-before-opt-out')
     })
 })
