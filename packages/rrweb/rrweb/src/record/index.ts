@@ -78,7 +78,7 @@ let wrappedEmit!: (
   e: eventWithoutTime,
   isCheckout?: boolean,
   nonInteractive?: boolean,
-  isSnapshot?: boolean,
+  relayed?: boolean,
 ) => void;
 
 let takeFullSnapshot!: (isCheckout?: boolean) => void;
@@ -513,12 +513,11 @@ function record<T = eventWithTime>(
     }
     return e as unknown as T;
   };
-  let inFullSnapshot = false;
   wrappedEmit = (
     r: eventWithoutTime,
     isCheckout?: boolean,
     nonInteractive?: boolean,
-    isSnapshot?: boolean,
+    relayed?: boolean,
   ) => {
     const e = r as eventWithTime;
     e.timestamp = nowTimestamp();
@@ -538,7 +537,8 @@ function record<T = eventWithTime>(
     if (inEmittingFrame) {
       if (nonInteractive) emit?.(eventProcessor(e), isCheckout, true);
       else emit?.(eventProcessor(e), isCheckout);
-    } else if (passEmitsToParent) {
+    } else if (passEmitsToParent && e.type !== EventType.Meta) {
+      // Meta is not relayed: the parent drops it, and its href is the child's unmasked URL.
       const message: CrossOriginIframeMessageEventContent<T> = {
         type: 'rrweb',
         event: eventProcessor(e),
@@ -546,7 +546,6 @@ function record<T = eventWithTime>(
         isCheckout,
       };
       if (nonInteractive) message.nonInteractive = true;
-      if (isSnapshot || inFullSnapshot) message.isSnapshot = true;
       window.parent.postMessage(message, '*');
     }
 
@@ -562,10 +561,9 @@ function record<T = eventWithTime>(
         return;
       }
 
-      // Trailing events of a child's requested snapshot would otherwise re-trigger a checkout, and with it another request.
-      if (isSnapshot) return;
-
-      incrementalSnapshotCount++;
+      // Relayed child events don't count toward checkoutEveryNth: a count checkout
+      // asks the child for a fresh snapshot, whose events would trigger the next checkout.
+      if (!relayed) incrementalSnapshotCount++;
       const exceedCount =
         checkoutEveryNth && incrementalSnapshotCount >= checkoutEveryNth;
       const exceedTime =
@@ -761,8 +759,6 @@ function record<T = eventWithTime>(
     // adoptedStyleSheets stringification all land in the same freeze, so they
     // are tracked as one window. `snapshot()`'s own tracking nests inside it.
     beginSnapshotCostTracking(inlineStylesheetBudgetRules);
-    const wasInFullSnapshot = inFullSnapshot;
-    inFullSnapshot = true;
     try {
       wrappedEmit(
         {
@@ -905,7 +901,6 @@ function record<T = eventWithTime>(
           mirror.getId(document),
         );
     } finally {
-      inFullSnapshot = wasInFullSnapshot;
       endSnapshotCostTracking();
     }
   };
@@ -955,6 +950,7 @@ function record<T = eventWithTime>(
       };
       let pendingSnapshotRequest: ReturnType<typeof setTimeout> | undefined;
       let lastAnsweredAt = -Infinity;
+      let answerFloorMs = FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS;
       const onFullSnapshotRequest = (event: MessageEvent) => {
         if (
           (event.data as { type?: unknown } | null)?.type !==
@@ -965,19 +961,22 @@ function record<T = eventWithTime>(
           return;
         // Clamped so a wall clock that steps back cannot postpone the answer past the floor.
         const delay = Math.min(
-          FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS,
-          Math.max(
-            0,
-            lastAnsweredAt + FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS - Date.now(),
-          ),
+          answerFloorMs,
+          Math.max(0, lastAnsweredAt + answerFloorMs - Date.now()),
         );
         pendingSnapshotRequest = setTimeout(
           callbackWrapper(() => {
             pendingSnapshotRequest = undefined;
-            lastAnsweredAt = Date.now();
+            const startedAt = performance.now();
             // Not a checkout: this snapshot arrives after the top frame's own
             // checkout and must stay in its segment.
             if (recording) callSafely(() => takeFullSnapshot(false));
+            lastAnsweredAt = Date.now();
+            // 10x the snapshot's duration keeps the frame idle about 90% of the time under a request flood.
+            answerFloorMs = Math.max(
+              FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS,
+              10 * (performance.now() - startedAt),
+            );
           }),
           delay,
         );

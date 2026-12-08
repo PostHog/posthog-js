@@ -149,15 +149,19 @@ export class MutationThrottler {
             return
         }
 
-        // The player rebuilds a cross-origin iframe from its attach event alone, so dropping it
-        // leaves the iframe blank until the next resync.
-        if (this._byteBudgetDisabled || data.isAttachIframe) {
+        if (this._byteBudgetDisabled) {
             return event
         }
 
         this._refillByteBudget()
         const eventBytes = estimateCompressedEventSize(event)
-        if (eventBytes > this._byteTokens) {
+        // The player rebuilds a cross-origin iframe from its attach event alone, and a parent checkout emits
+        // the stored copy then the fresh one, so an attach may overdraw by up to one bucket. A child sets
+        // the flag, so that debt is the cap.
+        const exceedsBudget = data.isAttachIframe
+            ? this._byteTokens <= -this._bytesBucketSize
+            : eventBytes > this._byteTokens
+        if (exceedsBudget) {
             this._options.onDroppedOversizedMutation?.(eventBytes)
             this._scheduleResync()
             return

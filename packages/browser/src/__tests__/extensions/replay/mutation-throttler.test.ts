@@ -3,6 +3,7 @@ import { MutationThrottler } from '@posthog/browser-common/replay/mutation-throt
 import {
     INCREMENTAL_SNAPSHOT_EVENT_TYPE,
     MUTATION_SOURCE_TYPE,
+    estimateCompressedEventSize,
 } from '@posthog/browser-common/replay/sessionrecording-utils'
 import type { rrwebRecord } from '@posthog/browser-common/replay/rrweb'
 import { vi } from 'vitest'
@@ -224,16 +225,94 @@ describe('MutationThrottler', () => {
             expect(onDroppedOversizedMutation).not.toHaveBeenCalled()
         })
 
-        test('keeps an iframe attach event when the budget is exhausted, without using the budget', () => {
-            expect(throttler.throttleMutations(eventOfRoughSize(300))).toBeDefined()
-            expect(throttler.throttleMutations(eventOfRoughSize(300))).toBeDefined()
-            const tokensBefore = throttler['_byteTokens']
-            const attach = eventOfRoughSize(300)
-            ;(attach.data as Partial<mutationData> & { isAttachIframe?: true }).isAttachIframe = true
+        describe('iframe attach events', () => {
+            const attachOfRoughSize = (chars: number): eventWithTime => {
+                const attach = eventOfRoughSize(chars)
+                ;(attach.data as Partial<mutationData> & { isAttachIframe?: true }).isAttachIframe = true
+                return attach
+            }
 
-            expect(throttler.throttleMutations(attach)).toBe(attach)
-            expect(throttler['_byteTokens']).toBe(tokensBefore)
-            expect(onDroppedOversizedMutation).not.toHaveBeenCalled()
+            const attachOfBytes = (bytes: number): eventWithTime =>
+                attachOfRoughSize(bytes - estimateCompressedEventSize(attachOfRoughSize(0)))
+
+            test('a stored-copy attach the size of the bucket does not block the fresh attach right after it', () => {
+                const stored = attachOfBytes(1000)
+                const fresh = attachOfBytes(1000)
+
+                expect(throttler.throttleMutations(stored)).toBe(stored)
+                expect(throttler.throttleMutations(fresh)).toBe(fresh)
+                expect(onDroppedOversizedMutation).not.toHaveBeenCalled()
+            })
+
+            test('a flood of attach events is bounded to one extra bucket of debt, then dropped until refill', () => {
+                const results = Array.from({ length: 50 }, () => throttler.throttleMutations(attachOfBytes(400)))
+
+                expect(results.filter(Boolean)).toHaveLength(5)
+                expect(results.slice(0, 5).every(Boolean)).toBe(true)
+                expect(throttler['_byteTokens']).toBe(-1000)
+                expect(onDroppedOversizedMutation).toHaveBeenCalledTimes(45)
+
+                vi.advanceTimersByTime(20_000)
+
+                expect(throttler.throttleMutations(attachOfBytes(400))).toBeDefined()
+            })
+
+            test('an attach event passes when the balance is exactly 0', () => {
+                throttler['_byteTokens'] = 0
+                const attach = attachOfBytes(300)
+
+                expect(throttler.throttleMutations(attach)).toBe(attach)
+            })
+
+            test('an attach event is dropped when the balance is exactly one bucket in debt', () => {
+                throttler['_byteTokens'] = -1000
+
+                expect(throttler.throttleMutations(attachOfBytes(300))).toBeUndefined()
+                expect(onDroppedOversizedMutation).toHaveBeenCalledTimes(1)
+            })
+
+            test('a dropped attach event schedules a resync', () => {
+                throttler.throttleMutations(attachOfRoughSize(2000))
+                throttler.throttleMutations(attachOfRoughSize(2000))
+
+                vi.runOnlyPendingTimers()
+
+                expect(requestFullSnapshot).toHaveBeenCalledTimes(1)
+            })
+
+            test('an attach event passes again once the balance is positive after a refill', () => {
+                throttler.throttleMutations(attachOfRoughSize(2000))
+                expect(throttler.throttleMutations(attachOfRoughSize(300))).toBeUndefined()
+
+                vi.advanceTimersByTime(60_000)
+
+                expect(throttler.throttleMutations(attachOfRoughSize(300))).toBeDefined()
+            })
+
+            test('a negative balance refills toward the bucket size without exceeding it', () => {
+                throttler.throttleMutations(attachOfRoughSize(2000))
+                expect(throttler['_byteTokens']).toBeLessThan(0)
+
+                vi.advanceTimersByTime(10 * 60_000)
+                throttler.throttleMutations(eventOfRoughSize(10))
+
+                expect(throttler['_byteTokens']).toBeLessThanOrEqual(1000)
+                expect(throttler['_byteTokens']).toBeGreaterThan(500)
+            })
+
+            test('an attach event is charged to the budget, so ordinary mutations are dropped after it', () => {
+                expect(throttler.throttleMutations(attachOfRoughSize(600))).toBeDefined()
+                expect(throttler.throttleMutations(attachOfRoughSize(600))).toBeDefined()
+
+                expect(throttler.throttleMutations(eventOfRoughSize(300))).toBeUndefined()
+            })
+
+            test('attach events are not limited when the byte budget is disabled', () => {
+                const unlimited = new MutationThrottler(rrwebMock, { bytesBucketSize: 0 })
+                const attach = attachOfRoughSize(5000)
+
+                expect(unlimited.throttleMutations(attach)).toBe(attach)
+            })
         })
 
         test('drops once the sustained budget is exhausted and recovers after refill', () => {

@@ -47,6 +47,7 @@ interface IWindow extends Window {
 }
 type ExtraOptions = {
   checkoutEveryNth?: number;
+  checkoutEveryNms?: number;
   usePackFn?: boolean;
   selectMasking?: boolean;
 };
@@ -98,6 +99,8 @@ async function injectRecordScript(
     if (options.selectMasking) config.selectMaskingFn = () => 'masked';
     if (options.checkoutEveryNth && window === window.top)
       config.checkoutEveryNth = options.checkoutEveryNth;
+    if (options.checkoutEveryNms && window === window.top)
+      config.checkoutEveryNms = options.checkoutEveryNms;
     const start = () => {
       (window as unknown as IWindow).stopRecording = record(config);
     };
@@ -188,6 +191,16 @@ function attachesSinceLastCheckout(page: puppeteer.Page, marker: string) {
       fullSnapshot: EventType.FullSnapshot,
       incrementalSnapshot: EventType.IncrementalSnapshot,
     },
+  );
+}
+
+function countParentFullSnapshots(page: puppeteer.Page) {
+  return page.evaluate(
+    (fullSnapshot) =>
+      (window as unknown as IWindow).snapshots.filter(
+        (e) => e.type === fullSnapshot,
+      ).length,
+    EventType.FullSnapshot,
   );
 }
 
@@ -971,6 +984,72 @@ describe('cross origin iframes', function (this: ISuite) {
       );
     });
 
+    it('does not relay the child Meta event, which carries its raw URL', async () => {
+      await childRecorded();
+      await ctx.page.evaluate((meta) => {
+        const w = window as unknown as { relayedMetas: unknown[] };
+        w.relayedMetas = [];
+        window.addEventListener('message', (event) => {
+          if (event.data?.type === 'rrweb' && event.data.event?.type === meta)
+            w.relayedMetas.push(event.data.event);
+        });
+      }, EventType.Meta);
+      await childFrame().evaluate(() => {
+        history.pushState({}, '', '?token=SECRET#frag-secret');
+      });
+      const marker = 'fresh-no-meta';
+      await appendMarker(childFrame(), marker);
+
+      await postRequestToChild();
+      await waitForCondition(
+        async () => (await countMarkerAttaches(ctx.page, marker)) > 0,
+      );
+
+      const relayedMetas = await ctx.page.evaluate(
+        () => (window as unknown as { relayedMetas: unknown[] }).relayedMetas,
+      );
+      expect(relayedMetas).toEqual([]);
+    });
+
+    it('stays idle for several times the duration of a slow requested snapshot', async () => {
+      await childRecorded();
+      const marker = 'fresh-slow-snapshot';
+      await childFrame().evaluate((marker) => {
+        const realToDataURL = HTMLCanvasElement.prototype.toDataURL;
+        HTMLCanvasElement.prototype.toDataURL = function (
+          this: HTMLCanvasElement,
+          ...args: Parameters<HTMLCanvasElement['toDataURL']>
+        ) {
+          const until = performance.now() + 300;
+          while (performance.now() < until) {
+            // busy: a snapshot that blocks the main thread
+          }
+          return realToDataURL.apply(this, args);
+        };
+        const canvas = document.createElement('canvas');
+        canvas.width = 10;
+        canvas.height = 10;
+        canvas.getContext('2d')!.fillRect(0, 0, 5, 5);
+        document.body.appendChild(canvas);
+        const p = document.createElement('p');
+        p.textContent = marker;
+        document.body.appendChild(p);
+      }, marker);
+
+      await ctx.page.evaluate(async (request) => {
+        const iframe = document.querySelector('iframe')!;
+        const end = Date.now() + 4000;
+        while (Date.now() < end) {
+          iframe.contentWindow!.postMessage(request, '*');
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      }, FULL_SNAPSHOT_REQUEST);
+
+      expect(await countMarkerAttaches(ctx.page, marker)).toBeLessThanOrEqual(
+        2,
+      );
+    });
+
     it('falls back to the stored copy when the child ignores the request', async () => {
       await childRecorded();
       const attachesBefore = await countIframeAttaches(ctx.page);
@@ -1016,15 +1095,6 @@ describe('cross origin iframes', function (this: ISuite) {
       { checkoutEveryNth: 1 },
     );
 
-    const countParentFullSnapshots = () =>
-      ctx.page.evaluate(
-        (fullSnapshot) =>
-          (window as unknown as IWindow).snapshots.filter(
-            (e) => e.type === fullSnapshot,
-          ).length,
-        EventType.FullSnapshot,
-      );
-
     it('does not loop checkouts on the snapshot events a child relays', async () => {
       await waitForCondition(
         async () => (await countIframeAttaches(ctx.page)) > 0,
@@ -1034,10 +1104,90 @@ describe('cross origin iframes', function (this: ISuite) {
       });
       await ctx.page.waitForTimeout(3000);
 
-      const settled = await countParentFullSnapshots();
+      const settled = await countParentFullSnapshots(ctx.page);
       await ctx.page.waitForTimeout(2500);
 
-      expect(await countParentFullSnapshots()).toBe(settled);
+      expect(await countParentFullSnapshots(ctx.page)).toBe(settled);
+    });
+  });
+
+  describe('checkoutEveryNth with a child that refreshes its canvas after a requested snapshot', function (this: ISuite) {
+    const ctx: ISuite = setup.call(
+      this,
+      `
+        <!DOCTYPE html>
+        <html>
+          <body>
+            <iframe src="{SERVER_URL}/html/move-node.html"></iframe>
+          </body>
+        </html>
+      `,
+      { checkoutEveryNth: 1 },
+    );
+
+    it('does not loop checkouts on the follow-up events a child relays', async () => {
+      await waitForCondition(
+        async () => (await countIframeAttaches(ctx.page)) > 0,
+      );
+      await ctx.page.mainFrame().childFrames()[0].evaluate(() => {
+        const w = window as unknown as IWindow;
+        const canvas = document.createElement('canvas');
+        canvas.width = 50;
+        canvas.height = 50;
+        const context = canvas.getContext('2d')!;
+        context.fillStyle = 'red';
+        context.fillRect(5, 5, 30, 30);
+        document.body.appendChild(canvas);
+        w.stopRecording?.();
+        w.stopRecording = w.rrweb.record({
+          recordCrossOriginIframes: true,
+          recordCanvas: true,
+          sampling: { canvas: 4 },
+          emit(e) {
+            w.snapshots.push(e);
+            w.emit(e);
+          },
+        });
+      });
+
+      const samples: number[] = [];
+      for (let i = 0; i < 6; i++) {
+        await ctx.page.waitForTimeout(1500);
+        samples.push(await countParentFullSnapshots(ctx.page));
+      }
+      expect(samples[5]).toBe(samples[2]);
+    });
+  });
+
+  describe('checkoutEveryNms with a cross-origin child', function (this: ISuite) {
+    const ctx: ISuite = setup.call(
+      this,
+      `
+        <!DOCTYPE html>
+        <html>
+          <body>
+            <iframe src="{SERVER_URL}/html/move-node.html"></iframe>
+          </body>
+        </html>
+      `,
+      { checkoutEveryNms: 1500 },
+    );
+
+    it('takes a checkout on a relayed child event once the time threshold has passed', async () => {
+      await waitForCondition(
+        async () => (await countIframeAttaches(ctx.page)) > 0,
+      );
+      await ctx.page.waitForTimeout(2000);
+      const before = await countParentFullSnapshots(ctx.page);
+
+      await appendMarker(
+        ctx.page.mainFrame().childFrames()[0],
+        'relayed-after-threshold',
+      );
+
+      await waitForCondition(
+        async () => (await countParentFullSnapshots(ctx.page)) > before,
+      );
     });
   });
 
