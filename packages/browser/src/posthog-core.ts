@@ -4724,18 +4724,22 @@ export class PostHog implements PostHogInterface {
      *
      * @remarks
      * Sessions and session replay only count clicks, key presses, scrolls, and touches as activity.
-     * Call this when your app knows the user is engaged without that input, such as when it receives a spoken turn.
+     * Call this when your app knows the user is engaged without that input, such as while they speak to a voice agent.
      * While the page is visible, it keeps the session from timing out, and while session replay records, it also wakes
      * an idle recording and counts toward the recording's active time. Calls on a page that is not visible and calls
      * less than a second apart are ignored.
-     * Call it for what the user does, not for every data update, or a page left open keeps recording.
+     * Activity ends about 5 seconds after the last call, so call it repeatedly while the engagement lasts, for example
+     * from events that fire while someone speaks. Calls up to 5 seconds apart count as one continuous active stretch.
+     * Call it for the conversation, not for background data updates, or a page left open keeps recording.
      *
      * @public
      *
      * @example
      * ```js
-     * // the user finished a spoken turn
-     * posthog.markUserActivity('voice_turn')
+     * // partial transcripts arrive several times a second while the user speaks
+     * speechToText.on('partial_transcript', () => posthog.markUserActivity('user_speech'))
+     * // audio chunks arrive while the agent replies
+     * voiceAgent.on('audio_chunk', () => posthog.markUserActivity('agent_speech'))
      * ```
      *
      * @param reason - optional label shown on the recording timeline, such as `voice_turn`: up to 64 letters, digits,

@@ -540,10 +540,12 @@ export interface PostHog {
      * Tell PostHog the user is active when they interact without using the page, for example by voice.
      * On a visible page it keeps the session from timing out and wakes an idle session recording.
      * Calls on a page that is not visible, and calls less than a second apart, are ignored.
+     * Activity ends about 5 seconds after the last call, so call it repeatedly while someone speaks.
      *
      * @example
      * ```js
-     * posthog.markUserActivity('voice_turn')
+     * speechToText.on('partial_transcript', () => posthog.markUserActivity('user_speech'))
+     * voiceAgent.on('audio_chunk', () => posthog.markUserActivity('agent_speech'))
      * ```
      *
      * @param reason - Optional label shown on the recording timeline: up to 64 letters, digits, `_`, `.` or `-`.
