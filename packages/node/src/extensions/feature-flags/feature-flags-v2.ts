@@ -1909,10 +1909,12 @@ function offsetAt(seconds: number, timeZone: string): number {
 
 // --- Dates of version 1 flags ------------------------------------------------------------------
 
-// A time of day and then a zone that `Date` reads: `Z`, a numeric offset, or a zone name with an
-// optional offset, and optionally a comment, as `Date.prototype.toString` writes one.
+// A time of day, optionally with AM or PM, and then a zone that `Date` reads: `Z`, a numeric offset,
+// or a zone name with an optional offset, then optionally a comment as `Date.prototype.toString`
+// writes one, and whitespace. The comment has no parentheses inside, so the test is linear in the
+// length of the text: each time in a value such as `1:00Z(1:00Z(…` would otherwise scan to its end.
 const EXPLICIT_ZONE =
-  /\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}(?::?\d{2})?|(?:UTC?|GMT|[ECMP][SD]T)(?:[+-]\d{1,2}(?::?\d{2})?)?)(?:\s*\([^)]*\))?$/i
+  /\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:[AP]M\s*)?(?:Z|[+-]\d{2}(?::?\d{2})?|(?:UTC?|GMT|[ECMP][SD]T)(?:[+-]\d{1,2}(?::?\d{2})?)?)(?:\s*\([^()]*\))?\s*$/i
 
 /**
  * For the version 1 evaluator, which compares `Date`s, when the project's timezone is known: the

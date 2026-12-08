@@ -184,11 +184,26 @@ describe('a version 1 date filter in the project timezone', () => {
     ['31 March 2024 10:00 UTC', '2024-03-31T10:00:00Z'],
     ['2024-03-31 10:00:00 UTC+2', '2024-03-31T08:00:00Z'],
     ['2024-03-31 10:00 PST', '2024-03-31T18:00:00Z'],
+    ['Mar 31 2024 10:00 PM GMT+0200', '2024-03-31T20:00:00Z'],
+    ['31 March 2024 10:00 am UTC', '2024-03-31T10:00:00Z'],
+    ['2024-03-31 10:00:00+02:00 ', '2024-03-31T08:00:00Z'],
+    ['Sat Mar 30 2024 16:00:00 GMT-0700 (Pacific Daylight Time)\n', '2024-03-30T23:00:00Z'],
   ])('reads %j, a form with a zone, as `Date` does', (text, instant) => {
     const before = new Date(Date.parse(instant) - 1).toISOString()
     expect(inOslo('is_date_before', text, before)).toBe(true)
     expect(inOslo('is_date_before', text, instant)).toBe(false)
     expect(inOslo('is_date_before', '2099-01-01T00:00:00Z', text)).toBe(true)
+  })
+
+  it('reads a long value with many times and zones quickly', () => {
+    // `Date` reads a `(` without its `)` as a comment to the end, so it reads this value as
+    // 01:00Z. The zone pattern reads only a closed comment, so the filter stays undecided.
+    const text = '2024-03-31 ' + '1:00Z('.repeat(50_000)
+    const start = process.hrtime.bigint()
+
+    expect(outcomeInOslo('is_date_before', '2024-03-31T00:00:00Z', { joined: text })).toBe('missing_context')
+    expect(outcomeInOslo('is_date_before', text, { joined: '2024-03-30T00:00:00Z' })).toBe('unsupported_definition')
+    expect(Number(process.hrtime.bigint() - start) / 1e6).toBeLessThan(1000)
   })
 
   it('leaves a relative date before the year 1 undecided', () => {
