@@ -106,12 +106,23 @@ describe('autocapture utils', () => {
         })
 
         it.each([
-            ['one run', '%FF'.repeat(100000)],
-            ['many runs', '%FFa'.repeat(75000)],
+            ['one run', '%FF'.repeat(33000)],
+            ['many runs', '%FFa'.repeat(24000)],
         ])('checks a long value of malformed escapes in %s quickly', (_shape, value) => {
             const start = Date.now()
             expect(shouldCaptureValue(value)).toBe(true)
             expect(Date.now() - start).toBeLessThan(100)
+        })
+
+        it('drops a value too long to check, and still checks one just under the limit', () => {
+            expect(shouldCaptureValue('a'.repeat(100001))).toBe(false)
+            expect(shouldCaptureValue('a'.repeat(100000))).toBe(true)
+            expect(shouldCaptureValue('a'.repeat(99980) + ' 4111 1111 1111 1111')).toBe(false)
+        })
+
+        it('keeps checking long network bodies in full', () => {
+            expect(shouldCaptureValue('a'.repeat(200000), false)).toBe(true)
+            expect(shouldCaptureValue('a'.repeat(200000) + ' 4111 1111 1111 1111', false)).toBe(false)
         })
 
         it('does not capture likely credit card numbers or SSNs', () => {

@@ -129,6 +129,15 @@ describe('Autocapture behavior', () => {
             expect(props['attr__class']).toBe('class1 class2 class3')
         })
 
+        it('drops an attribute too long to check and keeps the short ones', () => {
+            div.setAttribute('title', '1 '.repeat(250000))
+            div.setAttribute('aria-label', 'short label')
+            const props = getPropertiesFromElement(div, false, false, undefined)
+
+            expect(props['attr__title']).toBeUndefined()
+            expect(props['attr__aria-label']).toBe('short label')
+        })
+
         it('still omits classes when class is in the ignorelist or attributes are masked', () => {
             expect(getPropertiesFromElement(div, false, false, ['class'])['classes']).toBeUndefined()
             expect(getPropertiesFromElement(div, true, false, undefined)['classes']).toBeUndefined()

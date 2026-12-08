@@ -693,6 +693,8 @@ const maxCCLength = 16
 const maxCCGroups = 5
 const maxSplitCCCheckLength = 100000
 const maxSplitCCCheckNodes = 10000
+// longer element values are dropped rather than scanned, so one large attribute or text cannot slow a click
+const maxCheckedElementValueLength = 100000
 const maxUrlDecodeRounds = 4
 const maxRepeatedlyDecodedLength = 4096
 
@@ -1055,6 +1057,10 @@ export function shouldCaptureValue(value: string, anchorRegexes = true): boolean
     }
 
     if (isString(value)) {
+        if (anchorRegexes && value.length > maxCheckedElementValueLength) {
+            return false
+        }
+
         value = trim(value)
 
         // check to see if input value looks like a credit card number
