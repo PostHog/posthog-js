@@ -1924,7 +1924,11 @@ function readDatesInTimeZone(
   const subjectDate = typeof value === 'string' ? dateInTimeZone(value, timeZone, false) : undefined
   if (subjectDate === null) {
     assertFeatureFlagFilterSupported(filter)
-    throw new InconclusiveMatchError(`The date ${value} can't be read in ${timeZone} locally`, 'missing_context')
+    // Debug logs print the message, so it names the key and leaves out the value.
+    throw new InconclusiveMatchError(
+      `The date of the property ${property.key} can't be read in ${timeZone} locally`,
+      'missing_context'
+    )
   }
   // The shared matcher reads only the filter's key.
   return [filter, subjectDate ? { [property.key]: subjectDate } : propertyValues]

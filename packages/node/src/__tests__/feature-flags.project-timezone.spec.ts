@@ -170,6 +170,12 @@ describe('a version 1 date filter in the project timezone', () => {
     expect(outcomeInOslo('is_date_before', text, { joined: null })).toBe(false)
   })
 
+  it('names the key, not the value, of a property date it leaves undecided', () => {
+    expect(() => inOslo('is_date_before', '2024-03-31T00:00:00Z', '1990/05/17')).toThrow(
+      /^The date of the property joined can't be read in Europe\/Oslo locally$/
+    )
+  })
+
   it.each([
     ['2024-03-31T10:00:00.123+02:00', '2024-03-31T08:00:00.123Z'],
     ['2024-03-31T01:30:00.1234567890Z', '2024-03-31T01:30:00.123Z'],
