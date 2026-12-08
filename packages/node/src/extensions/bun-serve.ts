@@ -21,6 +21,9 @@ type PendingCapture = {
   // The Cookie header the request arrived with.
   cookie: string | undefined
   runInContext: ContextRunner
+  // The app's async error handler is running for this error, so the end of the turn does not capture it.
+  held?: boolean
+  turnPassed?: boolean
 }
 
 type Registry = {
@@ -79,14 +82,69 @@ function capturePendingError(registry: Registry, pending: PendingCapture): Serve
 }
 
 // Bun calls the app's error handler before the next turn, so a captureException call there wins, with the identity,
-// properties and redaction the app gives it, and this capture is skipped.
+// properties and redaction the app gives it, and this capture is skipped. An async error handler is waited for: the
+// capture is held until it settles, so a captureException call after an await still wins.
 function report(registry: Registry, error: unknown, request: unknown, cookie: string | undefined): void {
   if (!(request instanceof Request)) {
     return
   }
   const pending: PendingCapture = { error, request, cookie, runInContext: snapshotAsyncContext() }
   registry.pending.add(pending)
-  nextTurn(() => capturePendingError(registry, pending))
+  nextTurn(() => {
+    pending.turnPassed = true
+    if (!pending.held) {
+      capturePendingError(registry, pending)
+    }
+  })
+}
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return (
+    (typeof value === 'object' || typeof value === 'function') &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === 'function'
+  )
+}
+
+function wrapErrorHandler(registry: Registry, handler: unknown): unknown {
+  if (typeof handler !== 'function') {
+    return handler
+  }
+  return function (this: unknown, error: unknown, ...rest: unknown[]): unknown {
+    const held = [...registry.pending].filter((pending) => pending.error === error && !pending.held)
+    for (const pending of held) {
+      pending.held = true
+    }
+    const release = (always: boolean): void => {
+      for (const pending of held) {
+        pending.held = false
+        if (always || pending.turnPassed) {
+          capturePendingError(registry, pending)
+        }
+      }
+    }
+    let result: unknown
+    try {
+      result = (handler as (this: unknown, ...args: unknown[]) => unknown).call(this, error, ...rest)
+    } catch (thrown) {
+      release(false)
+      throw thrown
+    }
+    if (!isThenable(result)) {
+      release(false)
+      return result
+    }
+    return result.then(
+      (value) => {
+        release(true)
+        return value
+      },
+      (reason: unknown) => {
+        release(true)
+        throw reason
+      }
+    )
+  }
 }
 
 // Read before the handler runs: a handler can change the request's headers, such as removing the visitor's cookies
@@ -171,10 +229,11 @@ function wrapOptions(registry: Registry, options: unknown): unknown {
   }
   const source = options as ServeOptions
   const fetch = typeof source.fetch === 'function' ? wrapHandler(registry, source.fetch) : undefined
+  const errorHandler = typeof source.error === 'function' ? wrapErrorHandler(registry, source.error) : undefined
   const routes = isPlainObject(source.routes)
     ? copyWrapping(source.routes, (route) => wrapRoute(registry, route))
     : undefined
-  if (fetch === undefined && routes === undefined) {
+  if (fetch === undefined && routes === undefined && errorHandler === undefined) {
     return options
   }
   // A proxy instead of a copy: a spread would drop the options Bun reads that are not own enumerable properties, such
@@ -184,6 +243,9 @@ function wrapOptions(registry: Registry, options: unknown): unknown {
     get(target, key) {
       if (key === 'fetch' && fetch !== undefined) {
         return fetch
+      }
+      if (key === 'error' && errorHandler !== undefined) {
+        return errorHandler
       }
       if (key === 'routes' && routes !== undefined) {
         return routes

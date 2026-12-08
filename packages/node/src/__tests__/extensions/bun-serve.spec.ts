@@ -138,6 +138,62 @@ describe('Bun.serve', () => {
     expect(events[0].properties.$exception_source).toBeUndefined()
   })
 
+  const settle = async () => {
+    await vi.runOnlyPendingTimersAsync()
+    await vi.runOnlyPendingTimersAsync()
+  }
+
+  it("lets the app's own captureException win after an await in an async error handler", async () => {
+    installBun()
+    const posthog = track(createPostHog())
+    const server = serve({
+      fetch: throwing(new Error('Stock ledger out of balance')),
+      error: async (thrown: unknown) => {
+        await settle()
+        posthog.captureException(thrown, { distinctId: 'user-42' })
+        return new Response('failed', { status: 500 })
+      },
+    })
+
+    const response = server.options.error(
+      call(server, server.options.fetch, new Request('https://shop.example/orders'))
+    )
+    await expect(response).resolves.toBeInstanceOf(Response)
+    const events = await sentEvents(posthog)
+
+    expect(events).toHaveLength(1)
+    expect(events[0].distinct_id).toBe('user-42')
+    expect(events[0].properties.$exception_source).toBeUndefined()
+  })
+
+  it('still captures after an async error handler that does not capture, and passes its rejection on', async () => {
+    installBun()
+    const posthog = track(createPostHog())
+    const failure = new Error('handler failed')
+    const server = serve({
+      fetch: throwing(new Error('Stock ledger out of balance')),
+      error: async (_thrown: unknown, mode?: string) => {
+        await settle()
+        if (mode === 'reject') {
+          throw failure
+        }
+        return new Response('failed', { status: 500 })
+      },
+    })
+
+    const thrown = call(server, server.options.fetch, new Request('https://shop.example/orders'))
+    await expect(server.options.error(thrown)).resolves.toBeInstanceOf(Response)
+    const events = await sentEvents(posthog)
+
+    expect(events).toHaveLength(1)
+    expect(events[0].properties.$exception_source).toBe('bun.serve')
+
+    const other = serve({ fetch: throwing(new Error('Second')), error: server.options.error })
+    await expect(
+      other.options.error(call(other, other.options.fetch, new Request('https://shop.example/x')), 'reject')
+    ).rejects.toBe(failure)
+  })
+
   it('captures each request that throws the same error object', async () => {
     installBun()
     const posthog = track(createPostHog())
