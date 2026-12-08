@@ -1917,18 +1917,16 @@ function readDatesInTimeZone(
   const present = Object.prototype.hasOwnProperty.call(propertyValues, property.key)
   const value = present ? propertyValues[property.key] : undefined
   const filterDate = typeof property.value === 'string' ? dateInTimeZone(property.value, timeZone, true) : undefined
+  // Debug logs print these messages, so they leave out the filter's key and operand and the
+  // property's value. `timeZone` is a name `Intl` knows.
   if (filterDate === null && !(present && value === null)) {
-    throw undecidedDate(`The date ${property.value} can't be read in ${timeZone} locally`, 'unsupported_definition')
+    throw undecidedDate(`A filter date can't be read in ${timeZone} locally`, 'unsupported_definition')
   }
   const filter = filterDate ? { ...property, value: filterDate as unknown as FlagPropertyValue } : property
   const subjectDate = typeof value === 'string' ? dateInTimeZone(value, timeZone, false) : undefined
   if (subjectDate === null) {
     assertFeatureFlagFilterSupported(filter)
-    // Debug logs print the message, so it names the key and leaves out the value.
-    throw undecidedDate(
-      `The date of the property ${property.key} can't be read in ${timeZone} locally`,
-      'missing_context'
-    )
+    throw undecidedDate(`A property date can't be read in ${timeZone} locally`, 'missing_context')
   }
   // The shared matcher reads only the filter's key.
   return [filter, subjectDate ? { [property.key]: subjectDate } : propertyValues]

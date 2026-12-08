@@ -164,15 +164,21 @@ describe('a version 1 date filter in the project timezone', () => {
     'March 31, 2024',
     '2024-03-31T24:00',
     '2024-03-31 1:30',
+    // `Date` skips a comment, also one without its `)`, so these have no zone it reads.
+    '2024-03-31 01:30 (02:00 UTC',
+    '2024-03-31 01:30 (02:00 PM UTC)',
   ])('leaves %j undecided, a form without a zone that only `Date` reads', (text) => {
     expect(outcomeInOslo('is_date_before', text, { joined: '2024-03-30T00:00:00Z' })).toBe('unsupported_definition')
     expect(outcomeInOslo('is_date_before', '2024-03-31T00:00:00Z', { joined: text })).toBe('missing_context')
     expect(outcomeInOslo('is_date_before', text, { joined: null })).toBe(false)
   })
 
-  it('names the key, not the value, of a property date it leaves undecided', () => {
+  it('leaves the filter and the property value out of the message of an undecided date', () => {
     expect(() => inOslo('is_date_before', '2024-03-31T00:00:00Z', '1990/05/17')).toThrow(
-      /^The date of the property joined can't be read in Europe\/Oslo locally$/
+      /^A property date can't be read in Europe\/Oslo locally$/
+    )
+    expect(() => inOslo('is_date_before', '2024/03/31', '2024-03-30T00:00:00Z')).toThrow(
+      /^A filter date can't be read in Europe\/Oslo locally$/
     )
   })
 
@@ -203,12 +209,13 @@ describe('a version 1 date filter in the project timezone', () => {
 
   it('reads a long value with many times and zones quickly', () => {
     // `Date` reads a `(` without its `)` as a comment to the end, so it reads this value as
-    // 01:00Z. The zone pattern reads only a closed comment, so the filter stays undecided.
+    // 01:00Z, the time and zone before the first `(`.
     const text = '2024-03-31 ' + '1:00Z('.repeat(50_000)
     const start = process.hrtime.bigint()
 
-    expect(outcomeInOslo('is_date_before', '2024-03-31T00:00:00Z', { joined: text })).toBe('missing_context')
-    expect(outcomeInOslo('is_date_before', text, { joined: '2024-03-30T00:00:00Z' })).toBe('unsupported_definition')
+    expect(outcomeInOslo('is_date_before', '2024-03-31T01:00:01Z', { joined: text })).toBe(true)
+    expect(outcomeInOslo('is_date_before', text, { joined: '2024-03-31T00:59:59Z' })).toBe(true)
+    expect(outcomeInOslo('is_date_before', text, { joined: '2024-03-31T01:00:00Z' })).toBe(false)
     expect(Number(process.hrtime.bigint() - start) / 1e6).toBeLessThan(1000)
   })
 

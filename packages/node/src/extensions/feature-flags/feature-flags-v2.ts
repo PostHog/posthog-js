@@ -1909,12 +1909,20 @@ function offsetAt(seconds: number, timeZone: string): number {
 
 // --- Dates of version 1 flags ------------------------------------------------------------------
 
-// A time of day, optionally with AM or PM, and then a zone that `Date` reads: `Z`, a numeric offset,
-// or a zone name with an optional offset, then optionally a comment as `Date.prototype.toString`
-// writes one, and whitespace. The comment has no parentheses inside, so the test is linear in the
-// length of the text: each time in a value such as `1:00Z(1:00Z(…` would otherwise scan to its end.
+// A time of day, optionally with AM or PM, and then a zone that `Date` reads, at the end: `Z`, a
+// numeric offset, or a zone name with an optional offset.
 const EXPLICIT_ZONE =
-  /\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:[AP]M\s*)?(?:Z|[+-]\d{2}(?::?\d{2})?|(?:UTC?|GMT|[ECMP][SD]T)(?:[+-]\d{1,2}(?::?\d{2})?)?)(?:\s*\([^()]*\))?\s*$/i
+  /\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:[AP]M\s*)?(?:Z|[+-]\d{2}(?::?\d{2})?|(?:UTC?|GMT|[ECMP][SD]T)(?:[+-]\d{1,2}(?::?\d{2})?)?)\s*$/i
+
+/**
+ * Whether `Date` reads `text` with a zone of its own. It skips a comment in parentheses and reads a
+ * `(` without its `)` as a comment to the end, so only a zone before the first `(` counts, as in
+ * `Date.prototype.toString` output. A zone after it, such as in `01:30 (02:00 UTC`, does not.
+ */
+function hasExplicitZone(text: string): boolean {
+  const comment = text.indexOf('(')
+  return EXPLICIT_ZONE.test(comment === -1 ? text : text.slice(0, comment))
+}
 
 /**
  * For the version 1 evaluator, which compares `Date`s, when the project's timezone is known: the
@@ -1929,7 +1937,7 @@ export function dateInTimeZone(text: string, timeZone: string, relative: boolean
   // The flags service drops the digits of a fraction past nanoseconds.
   const date = parseDate(text.replace(/(\.[0-9]{9})[0-9]+/, '$1'))
   if (date === null || (date.kind === 'relative' && !relative)) {
-    return Number.isNaN(Date.parse(text)) || EXPLICIT_ZONE.test(text) ? undefined : null
+    return Number.isNaN(Date.parse(text)) || hasExplicitZone(text) ? undefined : null
   }
   if (date.kind === 'absolute' && date.offset !== null) {
     return undefined
