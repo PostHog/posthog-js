@@ -20,6 +20,73 @@ describe('autocapture utils', () => {
             expect(makeSafeText('card 4111111111111111 ok')).toBe('card ok')
         })
 
+        it.each([
+            ['spaces', 'Pay with 4111 1111 1111 1111 now'],
+            ['dashes', 'Pay with 4111-1111-1111-1111 now'],
+            ['mixed whitespace', 'Pay with 4111\n1111\t1111\xa01111 now'],
+            ['uneven groups', 'Pay with 3782 822463 10005 now'],
+        ])('removes a card number grouped by %s', (_grouping, text) => {
+            expect(makeSafeText(text)).toBe('Pay with now')
+        })
+
+        it('drops text too long to check, even when every word is short', () => {
+            expect(makeSafeText('1 '.repeat(50001))).toBe('')
+            expect(makeSafeText('1 '.repeat(50000))).toMatch(/^1 1 1/)
+        })
+
+        it.each([
+            ['Card 4111 1111 1111 1111USD', 'Card USD'],
+            ['Visa4111 1111 1111 1111', 'Visa'],
+            ['Card:4111 1111 1111 1111', 'Card:'],
+            ['Qty 2 4111 1111 1111 1111 now', 'Qty 2 now'],
+            ['Ref 400000004 4111 1111 1111 1111 now', 'Ref now'],
+            ['Card 4111 1111 1111 1111 12-month plan', 'Card 12-month plan'],
+            ['INV-2024 4111 1111 1111 1111 paid', 'INV-2024 paid'],
+            ['Card 4111 1111 1111 1111-USD', 'Card -USD'],
+            ['Visa-4111 1111 1111 1111', 'Visa-'],
+        ])('removes only the card number from %s', (text, expected) => {
+            expect(makeSafeText(text)).toBe(expected)
+        })
+
+        it.each([
+            'Order 4242 4242 4242 4241 shipped',
+            'Call 020 7946 0958 today',
+            'Seasons 2023 2024 2025 2026',
+            '10 20 30 40 50 60 70 80 90 100',
+            '2024-01-15 - 2024-02-20',
+            '12 45 3 78 41 9 33 100 250 7 18 64 5 2',
+        ])('keeps grouped numbers that are not card numbers: %s', (text) => {
+            expect(makeSafeText(text)).toBe(text)
+        })
+
+        it.each([
+            'order-4111-1111-1111-1111',
+            'ref-4111-1111-1111-1111',
+            '4111-1111-1111-1111-ref',
+            'a-4111-1111-1111-1111-b',
+        ])('removes a card number joined to a word by a dash: %s', (text) => {
+            expect(makeSafeText(`Paid ${text} today`)).toBe('Paid today')
+            expect(shouldCaptureValue(text)).toBe(false)
+        })
+
+        it.each([
+            ['Tracking 4012 8888 8888 1881', 'Tracking'],
+            ['4012 8888 8888 1881 tracking', 'tracking'],
+        ])('leaves no edge space after removing a card number from %s', (text, expected) => {
+            expect(makeSafeText(text)).toBe(expected)
+        })
+
+        it.each(['Pay 4111%201111 1111%201111', '4111%20 1111 1111%201111', 'Pay 4111+1111 1111+1111'])(
+            'removes a card number with only some groups URL-encoded: %s',
+            (text) => {
+                expect(makeSafeText(text)).toBe('')
+            }
+        )
+
+        it('keeps text with a malformed escape and no card number', () => {
+            expect(makeSafeText('Save 50%FF on 2 items')).toBe('Save 50%FF on 2 items')
+        })
+
         it('returns null for nullish input', () => {
             expect(makeSafeText(null)).toBeNull()
             expect(makeSafeText(undefined)).toBeNull()
@@ -27,6 +94,42 @@ describe('autocapture utils', () => {
     })
 
     describe('shouldCaptureValue', () => {
+        it('decodes the valid escapes next to a malformed one', () => {
+            expect(shouldCaptureValue('https://ex.com/?card=%FF%204111%201111%201111%201111')).toBe(false)
+            expect(shouldCaptureValue('https://ex.com/?q=%FF%20hello')).toBe(true)
+        })
+
+        it('decodes a multibyte escape next to a malformed one', () => {
+            expect(shouldCaptureValue('/p?c=%FF%C3%A9%204111%201111%201111%201111')).toBe(false)
+        })
+
+        it.each([
+            ['a narrow no-break space', '4111%E2%80%AF1111%E2%80%AF1111%E2%80%AF1111'],
+            ['an ideographic space', '4111%E3%80%801111%E3%80%801111%E3%80%801111'],
+        ])('does not capture a card number split by %s escape', (_char, value) => {
+            expect(shouldCaptureValue(value)).toBe(false)
+        })
+
+        it.each([
+            ['one run', '%FF'.repeat(33000)],
+            ['many runs', '%FFa'.repeat(24000)],
+        ])('checks a long value of malformed escapes in %s quickly', (_shape, value) => {
+            const start = Date.now()
+            expect(shouldCaptureValue(value)).toBe(true)
+            expect(Date.now() - start).toBeLessThan(100)
+        })
+
+        it('drops a value too long to check, and still checks one just under the limit', () => {
+            expect(shouldCaptureValue('a'.repeat(100001))).toBe(false)
+            expect(shouldCaptureValue('a'.repeat(100000))).toBe(true)
+            expect(shouldCaptureValue('a'.repeat(99980) + ' 4111 1111 1111 1111')).toBe(false)
+        })
+
+        it('keeps checking long network bodies in full', () => {
+            expect(shouldCaptureValue('a'.repeat(200000), false)).toBe(true)
+            expect(shouldCaptureValue('a'.repeat(200000) + ' 4111 1111 1111 1111', false)).toBe(false)
+        })
+
         it('does not capture likely credit card numbers or SSNs', () => {
             expect(shouldCaptureValue('4111111111111111')).toBe(false)
             expect(shouldCaptureValue('123-45-6789')).toBe(false)
@@ -68,6 +171,92 @@ describe('autocapture utils', () => {
             expect(shouldCaptureValue('{"ssn":"666-12-3456"}', false)).toBe(true)
             expect(shouldCaptureValue('{"ssn":"123-00-4567"}', false)).toBe(true)
             expect(shouldCaptureValue('{"ssn":"123-45-0000"}', false)).toBe(true)
+        })
+
+        it('does not capture a value that contains a grouped card number', () => {
+            expect(shouldCaptureValue('Card 4111 1111 1111 1111')).toBe(false)
+            expect(shouldCaptureValue('10 20 30 40 50 60 70 80 90 100')).toBe(true)
+            expect(shouldCaptureValue('/projects/586aea1f-b65f-4074-9103-53342f97dde7/settings')).toBe(true)
+            expect(shouldCaptureValue('/projects/586aea1f-baa4-4111-8111-1118abcdefab/settings')).toBe(true)
+        })
+
+        it.each([
+            'card4111111111111111',
+            '4111111111111111x',
+            'order_4111111111111111',
+            'hello5500000000000004world',
+            'PAN4111-1111-1111-1111',
+            'card4111-1111-1111-1111s',
+            'id_4111-1111-1111-1111_v2',
+        ])('does not capture a card number that touches a word: %s', (value) => {
+            expect(shouldCaptureValue(value)).toBe(false)
+        })
+
+        it.each([
+            'https://other.example/pay?c=4242%204242%204242%204242',
+            'https://other.example/pay?c=4242%2D4242%2D4242%2D4242',
+            'https://other.example/pay?c=4242+4242+4242+4242',
+        ])('does not capture a URL-encoded grouped card number: %s', (value) => {
+            expect(shouldCaptureValue(value)).toBe(false)
+        })
+
+        it('captures a value with a malformed or harmless URL encoding', () => {
+            expect(shouldCaptureValue('https://other.example/pay?c=%E0%A4%A')).toBe(true)
+            expect(shouldCaptureValue('https://other.example/search?q=red%20shoes%20size%2042')).toBe(true)
+        })
+
+        it('does not capture a URL-encoded grouped card number next to a malformed escape', () => {
+            expect(shouldCaptureValue('/pay?c=4111%201111%201111%201111&d=100%')).toBe(false)
+            expect(shouldCaptureValue('/pay?d=%E0%A4%A&c=4111%201111%201111%201111')).toBe(false)
+        })
+
+        describe('a link nested in another link', () => {
+            const inner = 'https://y.example/p?card=4111%201111%201111%201111'
+            const encodeTimes = (value: string, times: number): string =>
+                times ? encodeTimes(encodeURIComponent(value), times - 1) : value
+
+            it.each([1, 2, 3])(
+                'does not capture a nested parameter whose card number is encoded %i extra time(s)',
+                (times) => {
+                    expect(shouldCaptureValue('https://x.example/?next=' + encodeTimes(inner, times))).toBe(false)
+                }
+            )
+
+            it('does not capture a dash-grouped card number encoded twice in a nested parameter', () => {
+                expect(shouldCaptureValue('https://x/?n=' + encodeTimes('c=4111-1111-1111-1111', 2))).toBe(false)
+            })
+
+            it('captures a nested link encoded twice that holds no card number', () => {
+                expect(shouldCaptureValue('https://x.example/?next=' + encodeTimes('https://y/p?id=12%2034', 2))).toBe(
+                    true
+                )
+            })
+
+            it('does not capture a value that is still encoded after the decoding stops', () => {
+                expect(shouldCaptureValue('https://x/?n=' + encodeTimes('a%20b', 5))).toBe(false)
+            })
+
+            it('does not capture a long value that is encoded more than once', () => {
+                const value = 'https://x/?pad=' + 'a'.repeat(5000) + '&n=' + encodeTimes('a%20b', 2)
+                expect(shouldCaptureValue(value)).toBe(false)
+            })
+
+            it('captures a long value that is encoded once', () => {
+                expect(shouldCaptureValue('https://x/?pad=' + 'a'.repeat(5000) + '&q=red%20shoes')).toBe(true)
+            })
+
+            it('captures a long value that is encoded once and holds an encoded plus sign', () => {
+                const value = 'https://x/?pad=' + 'a'.repeat(5000) + '&t=2024-01-01T00%3A00%3A00%2B00%3A00'
+                expect(shouldCaptureValue(value)).toBe(true)
+            })
+
+            it('captures a long value that is encoded once and holds a plus sign', () => {
+                expect(shouldCaptureValue('https://x/?pad=' + 'a'.repeat(5000) + '&q=red+shoes%20sale')).toBe(true)
+            })
+
+            it('does not capture a card number with plus separators encoded twice', () => {
+                expect(shouldCaptureValue('https://x/?n=' + encodeTimes('c=4111+1111+1111+1111', 2))).toBe(false)
+            })
         })
 
         it('captures regular text values', () => {
