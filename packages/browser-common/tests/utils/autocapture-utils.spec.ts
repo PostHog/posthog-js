@@ -71,6 +71,17 @@ describe('autocapture utils', () => {
             expect(makeSafeText(text)).toBe(expected)
         })
 
+        it.each(['Pay 4111%201111 1111%201111', '4111%20 1111 1111%201111', 'Pay 4111+1111 1111+1111'])(
+            'removes a card number with only some groups URL-encoded: %s',
+            (text) => {
+                expect(makeSafeText(text)).toBe('')
+            }
+        )
+
+        it('keeps text with a malformed escape and no card number', () => {
+            expect(makeSafeText('Save 50%FF on 2 items')).toBe('Save 50%FF on 2 items')
+        })
+
         it('returns null for nullish input', () => {
             expect(makeSafeText(null)).toBeNull()
             expect(makeSafeText(undefined)).toBeNull()
@@ -81,6 +92,19 @@ describe('autocapture utils', () => {
         it('decodes the valid escapes next to a malformed one', () => {
             expect(shouldCaptureValue('https://ex.com/?card=%FF%204111%201111%201111%201111')).toBe(false)
             expect(shouldCaptureValue('https://ex.com/?q=%FF%20hello')).toBe(true)
+        })
+
+        it('decodes a multibyte escape next to a malformed one', () => {
+            expect(shouldCaptureValue('/p?c=%FF%C3%A9%204111%201111%201111%201111')).toBe(false)
+        })
+
+        it.each([
+            ['one run', '%FF'.repeat(100000)],
+            ['many runs', '%FFa'.repeat(75000)],
+        ])('checks a long value of malformed escapes in %s quickly', (_shape, value) => {
+            const start = Date.now()
+            expect(shouldCaptureValue(value)).toBe(true)
+            expect(Date.now() - start).toBeLessThan(100)
         })
 
         it('does not capture likely credit card numbers or SSNs', () => {

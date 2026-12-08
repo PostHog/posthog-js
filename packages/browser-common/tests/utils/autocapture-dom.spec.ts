@@ -123,6 +123,19 @@ describe(`Autocapture utility functions`, () => {
             expect(getDirectAndNestedSpanText(button)).toBe(``)
         })
 
+        it(`should drop a card number with only some groups URL-encoded`, () => {
+            const el = document!.createElement(`div`)
+            el.innerHTML = `Pay 4111+1111 1111+1111`
+            expect(getSafeText(el)).toBe(``)
+
+            el.innerHTML = `<b>4111%201111</b><b>1111%201111</b>`
+            expect(getSafeText(el)).toBe(``)
+
+            el.innerHTML = ``
+            el.append(`4111%201111`, `1111%201111`)
+            expect(getSafeText(el)).toBe(``)
+        })
+
         it(`shouldn't collect text from potentially sensitive elements`, () => {
             let el
 

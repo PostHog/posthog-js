@@ -50,14 +50,19 @@ export function makeSafeText(s: string | null | undefined): string | null {
 
 // keeps the edge spaces, so text nodes joined without a separator do not merge their words
 function makeEdgeSpacedSafeText(s: string): string {
+    const safeText = removeCreditCardNumbers(
+        trim(s)
+            // scrub potentially sensitive values
+            .split(/(\s+)/)
+            .filter((s) => shouldCaptureValue(s))
+            .join('')
+    )
+    // each token passes alone, so a card number with some groups encoded is only seen in the whole text
+    if (containsEncodedCreditCardNumber(safeText)) {
+        return ''
+    }
     return (
-        removeCreditCardNumbers(
-            trim(s)
-                // scrub potentially sensitive values
-                .split(/(\s+)/)
-                .filter((s) => shouldCaptureValue(s))
-                .join('')
-        )
+        safeText
             // normalize whitespace
             .replace(/[\r\n]/g, ' ')
             .replace(/[ ]+/g, ' ')
@@ -99,6 +104,9 @@ function getDirectSafeText(el: Element, isExcluded: (el: Element) => boolean): s
     // with a space between them
     const spacedText = texts.join(' ')
     const spacedSafeText = removeCreditCardNumbers(spacedText)
+    if (containsEncodedCreditCardNumber(spacedSafeText)) {
+        return ''
+    }
     return spacedSafeText === spacedText ? texts.join('') : spacedSafeText
 }
 
@@ -921,17 +929,9 @@ function removeSplitCreditCardNumbers(el: Element, text: string, budget: SplitCC
 // a text node boundary can be between two digit groups or inside one, so both readings are checked
 const holdsSplitCreditCardNumber = (texts: string[] | undefined): boolean =>
     !texts ||
-    containsGroupedCreditCardNumber(texts.join(' ')) ||
-    containsGroupedCreditCardNumber(texts.join('')) ||
+    containsPlainOrEncodedCreditCardNumber(texts.join(' ')) ||
+    containsPlainOrEncodedCreditCardNumber(texts.join('')) ||
     containsSingleDigitCreditCardNumber(texts)
-
-function decodeEscapeOrKeep(escape: string): string {
-    try {
-        return decodeURIComponent(escape)
-    } catch {
-        return escape
-    }
-}
 
 function decodeUrlComponent(value: string): string {
     if (!/[%+]/.test(value)) {
@@ -940,15 +940,29 @@ function decodeUrlComponent(value: string): string {
     return decodeUrlEscapes(value.replace(/\+/g, ' '))
 }
 
+const continuationByte = '%[89ab][0-9a-f]'
+// only the escape sequences that form valid UTF-8, so decoding never throws and malformed escapes stay as they are
+const wellFormedUtf8EscapeRegex = new RegExp(
+    [
+        '%[0-7][0-9a-f]',
+        `%c[2-9a-f]${continuationByte}`,
+        `%d[0-9a-f]${continuationByte}`,
+        `%e0%[ab][0-9a-f]${continuationByte}`,
+        `%e[1-9a-cef]${continuationByte}{2}`,
+        `%ed%[89][0-9a-f]${continuationByte}`,
+        `%f0%[9ab][0-9a-f]${continuationByte}{2}`,
+        `%f[1-3]${continuationByte}{3}`,
+        `%f4%8[0-9a-f]${continuationByte}{2}`,
+    ].join('|'),
+    'gi'
+)
+
 function decodeUrlEscapes(value: string): string {
-    // each run of escapes is decoded on its own, so one malformed escape does not stop the others
-    return value.replace(/(%[0-9a-f]{2})+/gi, (escapes) => {
-        try {
-            return decodeURIComponent(escapes)
-        } catch {
-            return escapes.replace(/%[0-9a-f]{2}/gi, decodeEscapeOrKeep)
-        }
-    })
+    return value.replace(wellFormedUtf8EscapeRegex, decodeURIComponent)
+}
+
+function containsPlainOrEncodedCreditCardNumber(text: string): boolean {
+    return containsGroupedCreditCardNumber(text) || containsEncodedCreditCardNumber(text)
 }
 
 const containsAnyCreditCardNumber = (value: string): boolean =>
