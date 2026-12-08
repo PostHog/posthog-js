@@ -1,5 +1,12 @@
 # posthog-ai
 
+## 8.24.2
+
+### Patch Changes
+
+- [#6090](https://github.com/PostHog/posthog-js/pull/6090) [`7522b74`](https://github.com/PostHog/posthog-js/commit/7522b7417488df07525e584c179147ef73e0645f) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Capture Anthropic thinking tokens as `$ai_reasoning_tokens` in the LangChain callback handler.
+  (2026-12-08)
+
 ## 8.24.1
 
 ### Patch Changes
