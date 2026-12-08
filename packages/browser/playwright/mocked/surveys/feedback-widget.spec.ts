@@ -278,7 +278,7 @@ test.describe('surveys - feedback widget', () => {
 
         await page.locator('.PostHogSurvey-123 textarea').first().type('Because I want to learn more about posthog')
         await page.locator('.PostHogSurvey-123 .form-submit').click()
-        await page.locator('.PostHogSurvey-123 .form-submit').click()
+        await page.locator('.PostHogSurvey-123 .form-skip').click()
 
         await pollUntilEventCaptured(page, 'survey shown')
         await pollUntilEventCaptured(page, 'survey sent')
