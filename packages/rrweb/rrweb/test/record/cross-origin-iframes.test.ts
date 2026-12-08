@@ -1316,8 +1316,49 @@ describe('same origin iframes', function (this: ISuite) {
       (await attachesSinceLastCheckout(ctx.page, marker)).length > 0,
     );
     await appendMarker(crossOriginIframe, marker);
+    await crossOriginIframe.evaluate((type) => {
+      const w = window as unknown as { requestsSeen: number };
+      w.requestsSeen = 0;
+      window.addEventListener('message', (event) => {
+        if (event.data?.type === type) w.requestsSeen++;
+      });
+    }, FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE);
 
     await takeParentFullSnapshot(ctx.page);
+
+    const attaches = await waitForFreshAttach(ctx.page, marker);
+    expect(attaches).toContain(true);
+    await ctx.page.waitForTimeout(300);
+    expect(
+      await crossOriginIframe.evaluate(
+        () => (window as unknown as { requestsSeen: number }).requestsSeen,
+      ),
+    ).toBe(1);
+  });
+
+  it('refreshes a cross-origin iframe nested in a same-origin iframe after the parent recorder restarts', async () => {
+    const sameOriginIframe = ctx.page.mainFrame().childFrames()[0];
+    await sameOriginIframe.evaluate((serverUrl) => {
+      const crossOriginIframe = document.createElement('iframe');
+      document.body.appendChild(crossOriginIframe);
+      crossOriginIframe.src = `${serverUrl}/html/blank.html`;
+      return new Promise((resolve) => {
+        crossOriginIframe.onload = resolve;
+      });
+    }, ctx.serverURL);
+    const crossOriginIframe = sameOriginIframe.childFrames()[0];
+    await injectRecordScript(crossOriginIframe);
+    const marker = 'fresh-nested-after-parent-restart';
+    await waitForCondition(async () =>
+      (await attachesSinceLastCheckout(ctx.page, marker)).length > 0,
+    );
+    await appendMarker(crossOriginIframe, marker);
+
+    await ctx.page.evaluate(() => {
+      const w = window as unknown as IWindow;
+      w.stopRecording?.();
+      w.startRecording?.();
+    });
 
     const attaches = await waitForFreshAttach(ctx.page, marker);
     expect(attaches).toContain(true);
