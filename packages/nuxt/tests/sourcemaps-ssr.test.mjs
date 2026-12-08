@@ -161,6 +161,7 @@ async function runLifecycle({
   publicDir = '/build/.output/public',
   serverDir = '/build/.output/server',
   sourcemaps = {},
+  inheritedSourcemaps = {},
   files,
   spawnCalls,
 }) {
@@ -201,13 +202,13 @@ async function runLifecycle({
       clientConfig: {},
       serverConfig: {},
       cliBinaryPath: '/fake/hog',
-      sourcemaps: {
+      sourcemaps: Object.assign(Object.create(inheritedSourcemaps), {
         enabled: true,
         personalApiKey: 'phx_test',
         projectId: '123',
         deleteAfterUpload,
         ...sourcemaps,
-      },
+      }),
     },
     nuxt
   )
@@ -325,19 +326,24 @@ for (const [option, replacement] of [
   ['version', 'releaseVersion'],
   ['project', 'releaseName'],
 ]) {
-  const spawnCalls = []
-  let setupError
-  try {
-    await runLifecycle({ ssr: true, sourcemaps: { [option]: 'old-value' }, spawnCalls })
-  } catch (error) {
-    setupError = error
+  for (const [source, config] of [
+    ['own', { sourcemaps: { [option]: 'old-value' } }],
+    ['inherited', { inheritedSourcemaps: { [option]: 'old-value' } }],
+  ]) {
+    const spawnCalls = []
+    let setupError
+    try {
+      await runLifecycle({ ssr: true, ...config, spawnCalls })
+    } catch (error) {
+      setupError = error
+    }
+    assert.match(
+      String(setupError?.message),
+      new RegExp(`sourcemaps\\.${option}.*sourcemaps\\.${replacement}`),
+      `${source} ${option}: expected setup to fail and name the replacement`
+    )
+    assert.deepEqual(spawnCalls, [], `${source} ${option}: expected no hog runs`)
   }
-  assert.match(
-    String(setupError?.message),
-    new RegExp(`sourcemaps\\.${option}.*sourcemaps\\.${replacement}`),
-    `${option}: expected setup to fail and name the replacement`
-  )
-  assert.deepEqual(spawnCalls, [], `${option}: expected no hog runs`)
 }
 
 // hog fails inject and upload on a directory with no sourcemaps, such as an API-only app's

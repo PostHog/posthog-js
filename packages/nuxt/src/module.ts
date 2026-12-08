@@ -285,7 +285,7 @@ async function deleteSourcemaps(directory: string) {
 function assertNoRemovedSourcemapOptions(sourcemapsConfig: SourcemapsConfig) {
   const replacements = { envId: 'projectId', version: 'releaseVersion', project: 'releaseName' }
   for (const [removed, replacement] of Object.entries(replacements)) {
-    if (Object.hasOwn(sourcemapsConfig, removed)) {
+    if (removed in sourcemapsConfig) {
       throw new Error(
         `[PostHog] sourcemaps.${removed} was removed in @posthog/nuxt 2.0.0. Rename it to sourcemaps.${replacement}.`
       )
