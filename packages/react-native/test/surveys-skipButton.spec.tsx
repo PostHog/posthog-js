@@ -34,8 +34,9 @@ vi.mock('react-native', async (importOriginal) => ({
       },
       children
     ),
-  TextInput: ({ value, onChangeText }: TextInputProps) =>
-    React.createElement('textarea', { value, onChange: (event: any) => onChangeText?.(event.target.value) }),
+  TextInput: React.forwardRef<HTMLTextAreaElement, TextInputProps>(({ value, onChangeText }, ref) =>
+    React.createElement('textarea', { ref, value, onChange: (event: any) => onChangeText?.(event.target.value) })
+  ),
 }))
 
 const openQuestion: SurveyQuestion = { type: SurveyQuestionType.Open, question: 'Why?', optional: true }
@@ -84,6 +85,15 @@ describe('surveys - skip button', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: '   ' } })
     expect(submitButton().disabled).toBe(true)
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'because' } })
+    expect(submitButton().disabled).toBe(false)
+  })
+
+  it('optional open choice keeps Submit disabled until the custom answer has text', () => {
+    renderQuestion({ ...singleChoiceQuestion, choices: ['A', 'Other'], hasOpenChoice: true })
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '   ' } })
+    expect(submitButton().disabled).toBe(true)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Mine' } })
     expect(submitButton().disabled).toBe(false)
   })
 

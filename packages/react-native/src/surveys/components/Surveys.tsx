@@ -8,6 +8,7 @@ import { Survey, SurveyQuestion, type SurveyResponses, maybeAdd, SurveyQuestionB
 import {
   buildSurveyResponseEventProperties,
   getSurveyInteractionProperty,
+  getSurveyResponseKey,
   recordSurveyAnswer,
   surveyHasResponses,
   SURVEY_LANGUAGE_PROPERTY,
@@ -150,7 +151,12 @@ export function Questions({
   }): void => {
     if (completedRef.current || progressRef.current !== progress || !canCaptureSurvey(posthog)) return
     const answer = recordSurveyAnswer(progress, questionId, res, surveyQuestions[currentQuestionIndex])
-    const nextStep = nextQuestion(survey, progress, originalQuestionIndex, res)
+    const nextStep = nextQuestion(
+      survey,
+      progress,
+      originalQuestionIndex,
+      answer.responses[getSurveyResponseKey(questionId)] ?? null
+    )
     const completed = nextStep === SurveyQuestionBranchingType.End
     const nextProgress: SurveyProgress = {
       ...progress,

@@ -701,7 +701,7 @@ export class SurveyManager {
         surveyLanguage?: string | null
     ): void {
         const { responses, submissionId, isSurveyCompleted, skippedResponses } = result
-        const shouldAutoSubmitPrefilled = Object.keys(skippedResponses).length > 0 && survey.enable_partial_responses
+        const shouldAutoSubmitPrefilled = surveyHasResponses(skippedResponses) && survey.enable_partial_responses
         if (shouldAutoSubmitPrefilled || isSurveyCompleted) {
             sendSurveyEvent({
                 responses: isSurveyCompleted ? responses : skippedResponses,
@@ -1864,7 +1864,11 @@ export function Questions({
         setQuestionsResponses(newResponses)
         setQuestionSnapshots(newSnapshots)
 
-        const nextStep = getNextSurveyStep(survey, displayQuestionIndex, res)
+        const nextStep = getNextSurveyStep(
+            survey,
+            displayQuestionIndex,
+            newResponses[getSurveyResponseKey(questionId)] ?? null
+        )
         const isSurveyCompleted = nextStep === SurveyQuestionBranchingType.End
         const newVisitedIndices = [...visitedIndices, displayQuestionIndex]
 
@@ -1893,7 +1897,11 @@ export function Questions({
         const responsesOnPath = Object.fromEntries(
             Object.entries(newResponses).filter(([key]) => visitedResponseKeys.has(key))
         )
-        if (isSurveyCompleted || (survey.enable_partial_responses && surveyHasResponses(responsesOnPath))) {
+        const answeredBefore = surveyHasResponses(questionsResponses)
+        if (
+            isSurveyCompleted ||
+            (survey.enable_partial_responses && (answeredBefore || surveyHasResponses(responsesOnPath)))
+        ) {
             sendSurveyEvent({
                 responses: responsesOnPath,
                 survey,

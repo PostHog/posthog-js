@@ -391,7 +391,7 @@ export function MultipleChoiceQuestion({
           text={question.buttonText ?? appearance.submitButtonText}
           submitDisabled={
             selectedChoiceIndices.length === 0 ||
-            (selectedChoiceIndices.includes(openChoiceIndex) && openEndedInput.length === 0)
+            (selectedChoiceIndices.includes(openChoiceIndex) && openEndedInput.trim().length === 0)
           }
           appearance={appearance}
           onSubmit={() => {
