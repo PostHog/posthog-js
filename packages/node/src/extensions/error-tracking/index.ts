@@ -2,6 +2,8 @@ import {
   capturePendingExceptions,
   claimExplicitCapture,
   claimIntegrationAutocapture,
+  releaseIntegrationAutocapture,
+  wasAutocaptured,
   startExceptionAutocapture,
 } from './autocapture'
 import type { AutocaptureClient } from './autocapture'
@@ -280,6 +282,18 @@ export default class ErrorTracking {
    */
   claimAutocapture(error: unknown): boolean {
     return claimIntegrationAutocapture(error, this.destinationKey)
+  }
+
+  /**
+   * Undoes claimAutocapture for an error the integration did not send, so that a later captureException call for it is
+   * not skipped. Keeps the record when autocapture had already captured the error for this project.
+   */
+  releaseAutocapture(error: unknown): void {
+    releaseIntegrationAutocapture(error, this.destinationKey)
+  }
+
+  isAutocaptured(error: unknown): boolean {
+    return wasAutocaptured(error, this.destinationKey)
   }
 
   /**

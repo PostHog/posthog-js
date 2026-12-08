@@ -677,6 +677,22 @@ export function claimIntegrationAutocapture(error: unknown, key: string): boolea
 }
 
 /**
+ * Takes back the record claimIntegrationAutocapture made, when the integration then did not send the error, so a later
+ * captureException call for it in the same turn is not skipped as a duplicate. Callers release only a claim they made:
+ * an earlier automatic capture of the error went out, so its record stays.
+ */
+export function releaseIntegrationAutocapture(error: unknown, key: string): void {
+  const captured = posthogGlobal[STATE_KEY]?.capturedThisTurn.get(error)
+  if (captured?.get(key) === 'autocapture') {
+    captured.delete(key)
+  }
+}
+
+export function wasAutocaptured(error: unknown, key: string): boolean {
+  return posthogGlobal[STATE_KEY]?.capturedThisTurn.get(error)?.get(key) === 'autocapture'
+}
+
+/**
  * Captures at once the exceptions waiting for the end of the turn. A flush or shutdown calls this first: an app's
  * crash handler often flushes or shuts the client down and exits before the turn ends.
  */

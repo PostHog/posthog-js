@@ -1861,14 +1861,22 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     buildEvent: (admit: (exception: EventMessage['properties']) => boolean) => Promise<EventMessage | undefined>,
     { forOptedOutVisitor = false, automatic = false }: { forOptedOutVisitor?: boolean; automatic?: boolean } = {}
   ): Promise<void> {
+    const alreadyAutocaptured = automatic && this.errorTracking.isAutocaptured(error)
     const claimed = automatic
       ? this.errorTracking.claimAutocapture(error)
       : this.errorTracking.claimExplicitCapture(error)
     if (!claimed) {
       return Promise.resolve()
     }
-    const admit = (exception: EventMessage['properties']): boolean =>
-      !automatic || !this.errorTracking.isRateLimited({ properties: exception }, true)
+    const admit = (exception: EventMessage['properties']): boolean => {
+      if (!automatic || !this.errorTracking.isRateLimited({ properties: exception }, true)) {
+        return true
+      }
+      if (!alreadyAutocaptured) {
+        this.errorTracking.releaseAutocapture(error)
+      }
+      return false
+    }
     return this.addPendingPromise(
       buildEvent(admit)
         .then((msg) => msg && this._sendPreparedEvent('capture', msg, false, { forOptedOutVisitor }))
