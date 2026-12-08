@@ -940,7 +940,7 @@ function decodeUrlComponent(value: string): string {
     return decodeUrlEscapes(value.replace(/\+/g, ' '))
 }
 
-const continuationByte = '%[89ab][0-9a-f]'
+const continuationByte = '(?:%[89ab][0-9a-f])'
 // only the escape sequences that form valid UTF-8, so decoding never throws and malformed escapes stay as they are
 const wellFormedUtf8EscapeRegex = new RegExp(
     [

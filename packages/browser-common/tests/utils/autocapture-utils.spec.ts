@@ -99,6 +99,13 @@ describe('autocapture utils', () => {
         })
 
         it.each([
+            ['a narrow no-break space', '4111%E2%80%AF1111%E2%80%AF1111%E2%80%AF1111'],
+            ['an ideographic space', '4111%E3%80%801111%E3%80%801111%E3%80%801111'],
+        ])('does not capture a card number split by %s escape', (_char, value) => {
+            expect(shouldCaptureValue(value)).toBe(false)
+        })
+
+        it.each([
             ['one run', '%FF'.repeat(100000)],
             ['many runs', '%FFa'.repeat(75000)],
         ])('checks a long value of malformed escapes in %s quickly', (_shape, value) => {
