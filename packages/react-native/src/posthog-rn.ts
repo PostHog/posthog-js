@@ -5130,12 +5130,15 @@ export class PostHog extends PostHogCoreBase {
       // A recording the app started keeps its groups armed: they set its minimum duration, and a
       // group activating later can lower it. So does a start they hold, which a matching event
       // resumes. Otherwise the groups only gate a start, so disarm them.
-      const appRecordingGroups =
+      const decision =
         triggerGroups !== null &&
         (this._sessionReplayStartedByApp || this._manualRecordingStartRequest?.heldByGroups === true) &&
         !this.optedOut
+          ? this._evaluateTriggerGroups(triggerGroups, false)
+          : null
+      // The group flag report runs before_send, which can opt out: then the stop below ends the recording.
+      const appRecordingGroups = decision !== null && !this.optedOut
       if (appRecordingGroups) {
-        const decision = this._evaluateTriggerGroups(triggerGroups, false)
         if (decision.shouldRecord) {
           await this._syncNativeMinimumDuration(decision)
         } else {
@@ -5153,7 +5156,7 @@ export class PostHog extends PostHogCoreBase {
         this._sessionReplayTriggerGroups = null
         this._unregisterTriggerGroupsDebugProperties()
       }
-      if (restoreAppRecording) {
+      if (restoreAppRecording && !this.optedOut) {
         await this._syncNativeMinimumDuration(null)
         await this._restoreAppRecording()
       } else {

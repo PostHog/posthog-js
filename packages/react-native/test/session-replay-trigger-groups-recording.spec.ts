@@ -2283,6 +2283,51 @@ describe('PostHog RN session replay v2 trigger groups', () => {
         expect(minimumDurations()).toEqual([0])
       })
 
+      it('keeps the minimum while recording when before_send opts out during the group flag report', async () => {
+        currentFlags = { 'replay-flag': true }
+        currentSessionRecording = v2Config([slowGroup, fastGroup])
+        await warmup()
+        let optOutOnReport = false
+        posthog = newPostHog({
+          ...replayOnlyOptions,
+          enableSessionReplay: false,
+          before_send: (event: any) => {
+            if (
+              optOutOnReport &&
+              event?.event === '$feature_flag_called' &&
+              event.properties?.$feature_flag === 'other-flag'
+            ) {
+              posthog.optOut()
+              return null
+            }
+            return event
+          },
+        })
+        await posthog.ready()
+        await posthog.startSessionRecording()
+        await settle()
+        expect(nativeRecording).toBe(true)
+        const minimumsWhileRecordingOptedOut: unknown[] = []
+        setMinimumDuration.mockImplementation(async (ms: unknown) => {
+          if (posthog.optedOut && nativeRecording) {
+            minimumsWhileRecordingOptedOut.push(ms)
+          }
+          return true
+        })
+        replay.stopRecording.mockImplementation(async () => {
+          nativeRecording = false
+        })
+
+        optOutOnReport = true
+        currentFlags = { 'replay-flag': true, 'other-flag': true }
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+
+        expect(posthog.optedOut).toBe(true)
+        expect(nativeRecording).toBe(false)
+        expect(minimumsWhileRecordingOptedOut).toEqual([])
+      })
+
       it('is cleared when the config drops the groups', async () => {
         currentFlags = { 'replay-flag': true }
         await launch(v2Config([slowGroup]))
