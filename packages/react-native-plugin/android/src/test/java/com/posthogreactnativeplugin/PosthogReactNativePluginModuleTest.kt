@@ -10,10 +10,15 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Test
 import java.util.Date
 
 class PosthogReactNativePluginModuleTest {
+  @After
+  fun resetAppBeforeSend() {
+    PosthogReactNativePlugin.resetAppBeforeSendForTesting()
+  }
 
   @Test
   fun `JVM and NDK crash capture are configured independently`() {
@@ -147,6 +152,36 @@ class PosthogReactNativePluginModuleTest {
     applyScreenshotConfig(JavaOnlyMap.of("screenshotColorMode", "ARGB_8888"), config)
 
     assertEquals(PostHogScreenshotColorMode.ARGB_8888, config.screenshotColorMode)
+  }
+
+  @Test
+  fun `a JS minimum duration reaches the replay integration as a Long`() {
+    val received = mutableListOf<Long?>()
+
+    applySessionReplayMinimumDuration(5000.0) { received.add(it) }
+
+    assertEquals(listOf<Long?>(5000L), received)
+  }
+
+  @Test
+  fun `a null minimum duration reaches the replay integration as null`() {
+    val received = mutableListOf<Long?>()
+
+    applySessionReplayMinimumDuration(null) { received.add(it) }
+
+    assertEquals(listOf<Long?>(null), received)
+  }
+
+  @Test
+  fun `minimum duration options convert null or missing to null and a number to a Double`() {
+    assertNull(minimumDurationFromOptions(JavaOnlyMap.of("minimumDurationMs", null)))
+    assertNull(minimumDurationFromOptions(JavaOnlyMap()))
+    assertEquals(5000.0, minimumDurationFromOptions(JavaOnlyMap.of("minimumDurationMs", 5000.0))!!, 0.0)
+  }
+
+  @Test
+  fun `a minimum duration without a replay integration does not throw`() {
+    applySessionReplayMinimumDuration(5000.0, null)
   }
 
   @Test
@@ -323,5 +358,153 @@ class PosthogReactNativePluginModuleTest {
 
     assertNotNull(dropJsHandledFatalCrash(nativeExceptionEvent()))
     assertNull(dropJsHandledFatalCrash(javascriptCrashEvent()))
+  }
+
+  // Mirrors PostHogStateless.runBeforeSend, which carries options onto a copy a hook returns.
+  private fun PostHogAndroidConfig.runBeforeSend(event: PostHogEvent): PostHogEvent? {
+    var current = event
+    for (hook in beforeSendList) {
+      val next = hook.run(current) ?: return null
+      if (next !== current && next.options == null) next.options = current.options
+      current = next
+    }
+    return current
+  }
+
+  @Test
+  fun `app hooks run after the plugin's, in the order they were added`() {
+    val seen = mutableListOf<String>()
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      seen.add("first:${event.properties!!["\$is_identified"]}")
+      event
+    }
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      seen.add("second")
+      event
+    }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    withJsFatalCaptureProperties(mapOf<String, Any>("\$is_identified" to true)) {
+      config.runBeforeSend(nativeExceptionEvent())
+    }
+
+    // The first hook sees the value JS decided, which the plugin's hook restored.
+    assertEquals(listOf("first:true", "second"), seen)
+  }
+
+  @Test
+  fun `app hooks don't see a native re-report the plugin drops`() {
+    var calls = 0
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      calls++
+      event
+    }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+    markJsFatalHandled("Error: boom")
+
+    assertNull(config.runBeforeSend(javascriptCrashEvent()))
+    assertEquals(0, calls)
+  }
+
+  @Test
+  fun `an app hook can drop a native crash`() {
+    PosthogReactNativePlugin.addBeforeSend { event -> if (event.event == "\$exception") null else event }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    assertNull(config.runBeforeSend(nativeExceptionEvent("\$exception")))
+    assertNotNull(config.runBeforeSend(nativeExceptionEvent("other event")))
+  }
+
+  @Test
+  fun `an app hook added after setup applies to later events`() {
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    PosthogReactNativePlugin.addBeforeSend { event -> if (event.event == "\$exception") null else event }
+
+    assertNull(config.runBeforeSend(nativeExceptionEvent("\$exception")))
+  }
+
+  @Test
+  fun `a copying app hook keeps event options for later app hooks`() {
+    var seenProcessPersonProfile: Any? = "unset"
+    PosthogReactNativePlugin.addBeforeSend { event -> event.copy(properties = mutableMapOf("allowed" to true)) }
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      seenProcessPersonProfile = event.options?.get("process_person_profile")
+      event.options = (event.options ?: mutableMapOf()).apply { put("disable_skew_correction", true) }
+      event
+    }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    val event = nativeExceptionEvent().also { it.options = mutableMapOf("process_person_profile" to false) }
+    val result = config.runBeforeSend(event)
+
+    assertEquals(false, seenProcessPersonProfile)
+    assertEquals(false, result?.options?.get("process_person_profile"))
+    assertEquals(true, result?.options?.get("disable_skew_correction"))
+  }
+
+  @Test
+  fun `options set by an app hook survive a later copying app hook`() {
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      event.copy().also { it.options = mutableMapOf("process_person_profile" to false) }
+    }
+    PosthogReactNativePlugin.addBeforeSend { event -> event.copy(properties = mutableMapOf("allowed" to true)) }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    val result = config.runBeforeSend(nativeExceptionEvent())
+
+    assertEquals(mapOf<String, Any?>("process_person_profile" to false), result?.options)
+  }
+
+  @Test
+  fun `an app hook can clear event options after an earlier copying app hook`() {
+    PosthogReactNativePlugin.addBeforeSend { event -> event.copy(properties = mutableMapOf("allowed" to true)) }
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      event.options = null
+      event
+    }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    val event = nativeExceptionEvent().also { it.options = mutableMapOf("process_person_profile" to false) }
+    val result = config.runBeforeSend(event)
+
+    assertNull(result?.options)
+  }
+
+  @Test
+  fun `an app hook that drops or throws stops later app hooks`() {
+    var laterCalls = 0
+    var mode = "drop"
+    PosthogReactNativePlugin.addBeforeSend { _ ->
+      when (mode) {
+        "drop" -> null
+        else -> throw IllegalStateException("filter failed")
+      }
+    }
+    PosthogReactNativePlugin.addBeforeSend { event ->
+      laterCalls++
+      event
+    }
+    val config = PostHogAndroidConfig("api-key", "https://us.i.posthog.com")
+    config.applyBeforeSend(fatalExceptionMarker = true)
+
+    assertNull(config.runBeforeSend(nativeExceptionEvent()))
+    mode = "throw"
+    var threw = false
+    try {
+      config.runBeforeSend(nativeExceptionEvent())
+    } catch (_: IllegalStateException) {
+      threw = true
+    }
+
+    assertTrue(threw)
+    assertEquals(0, laterCalls)
   }
 }

@@ -1,5 +1,45 @@
 # @posthog/nuxt
 
+## 1.11.1
+
+### Patch Changes
+
+- [#6095](https://github.com/PostHog/posthog-js/pull/6095) [`2b7f947`](https://github.com/PostHog/posthog-js/commit/2b7f947a8e29c7fd3c69b72c81d5796ade33ce10) Thanks [@ioannisj](https://github.com/ioannisj)! - Fail `nuxt dev` and `nuxt build` when `clientConfig` or `serverConfig` contains a function such as `before_send`, a class instance, or a `RegExp`, which Nuxt dropped or changed without an error
+  (2026-12-07)
+- Updated dependencies [[`0fef219`](https://github.com/PostHog/posthog-js/commit/0fef219ffb984a765a09bbc283a33ac8ef5bc7ba), [`a3af580`](https://github.com/PostHog/posthog-js/commit/a3af58016af82b23acf4272507a11ae9f1119faa)]:
+  - posthog-js@1.457.14
+  - posthog-node@6.8.2
+
+## 1.11.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e)]:
+  - posthog-node@6.5.0
+  - @posthog/plugin-utils@2.2.0
+
+## 1.10.0
+
+### Minor Changes
+
+- [#5960](https://github.com/PostHog/posthog-js/pull/5960) [`24021c1`](https://github.com/PostHog/posthog-js/commit/24021c121ae0b62220e4684b08195bf1b093a1e2) Thanks [@rafaeelaudibert](https://github.com/rafaeelaudibert)! - The sourcemap plugins now run hog, PostHog's new CLI, instead of posthog-cli.
+
+  In GitHub Actions, GitLab.com and Depot CI you no longer need a personal API key: run `hog ci setup` once in your repository, remove `personalApiKey`, and uploads use the job's OIDC token.
+
+  If you set posthog-cli environment variables, rename them to their `HOG_` names. The old names still work for now, with a warning. A `cliBinaryPath` that points at posthog-cli is ignored, also with a warning, and hog runs instead. hog comes from an optional dependency, so don't install with `--omit=optional`. The [migration guide](https://posthog.com/docs/cli/migrating) has the details. (2026-12-01)
+
+### Patch Changes
+
+- Updated dependencies [[`69ff0d0`](https://github.com/PostHog/posthog-js/commit/69ff0d0d639aac30a0cc941650f73244e88134af), [`24021c1`](https://github.com/PostHog/posthog-js/commit/24021c121ae0b62220e4684b08195bf1b093a1e2), [`69ff0d0`](https://github.com/PostHog/posthog-js/commit/69ff0d0d639aac30a0cc941650f73244e88134af)]:
+  - posthog-js@1.456.5
+  - @posthog/plugin-utils@2.1.0
+  - @posthog/core@1.69.9
+
 ## 1.9.2
 
 ### Patch Changes

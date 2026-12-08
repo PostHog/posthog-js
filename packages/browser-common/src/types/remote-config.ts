@@ -127,6 +127,12 @@ export interface ConversationsRemoteConfig {
     widgetPosition?: WidgetPosition
 }
 
+export interface HeatmapsRemoteConfig {
+    captureMode?: 'all' | 'url_allowlist'
+    urlAllowlist?: string[]
+    urlAllowlistEnforced?: boolean
+}
+
 /**
  * Remote configuration for a PostHog browser client.
  *
@@ -194,8 +200,8 @@ export interface RemoteConfig {
     /** Site apps available to the client. */
     siteApps: { id: string; url: string }[]
 
-    /** Whether heatmaps are enabled. */
-    heatmaps?: boolean
+    /** Whether heatmaps are enabled, and which URLs heatmap data may be captured on. */
+    heatmaps?: boolean | HeatmapsRemoteConfig
 
     /** Whether to capture only identified users by default. */
     defaultIdentifiedOnly?: boolean

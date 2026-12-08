@@ -105,7 +105,7 @@ const extensionCases: ExtensionCase[] = [
                 state,
                 () =>
                     (window as any).posthog.exceptionObserver?.isEnabled &&
-                    !!(window as any).__PosthogExtensions__?.errorWrappingFunctions?.wrapOnError
+                    Boolean((window as any).onerror?.__POSTHOG_INSTRUMENTED__)
             )
             await state.page.click('#throw-button')
             await expectEventCaptured(state, '$exception')

@@ -8,12 +8,14 @@
 // Also covers PostHog/posthog-js#4275: public sourcemaps must be uploaded and
 // deleted before Nitro generates its public-asset manifest.
 //
-// Portability: avoids `import('../src/module.ts')` because Node 20 (declared
-// in package.json `engines`) cannot strip TS types. Instead reads module.ts
+// Portability: avoids `import('../src/module.ts')` so the test doesn't depend
+// on Node's TypeScript type stripping. Instead reads module.ts
 // as text and rewrites the TS-specific bits into a runnable function, the
 // same approach used by vue-plugin.test.mjs.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import { buildHogEnv } from '@posthog/plugin-utils'
 
 // Normalize CRLF → LF so the single-line and end-of-line regexes below work
 // identically on Windows and POSIX checkouts.
@@ -37,7 +39,9 @@ const executableSource = source
   .replace(/\(directory: string, sourcemapsConfig: SourcemapsConfig\)/g, '(directory, sourcemapsConfig)')
   .replace(/\(sourcemapsConfig: SourcemapsConfig\)/g, '(sourcemapsConfig)')
   .replace(/\(args: string\[\]\)/g, '(args)')
-  .replace('(directory: string)', '(directory)')
+  .replace(/\(directory: string\)/g, '(directory)')
+  .replace('(value: unknown, path: string): UnsupportedOption[]', '(value, path)')
+  .replace('const problems: string[] = []', 'const problems = []')
   .replace(/(let \w*[sS]ourcemapsError): unknown/g, '$1')
   .replace('(event: { name: string })', '(event)')
   .replace(/\): string \{/g, ') {')
@@ -62,6 +66,7 @@ const publicFiles = [
 ]
 
 function loadModule({
+  files = publicFiles,
   failPublicUpload = false,
   failServerUpload = false,
   failDelete,
@@ -82,9 +87,11 @@ function loadModule({
     addImportsDir: () => {},
     createResolver: () => ({ resolve: (p) => p }),
     getNuxtVersion: () => nuxtVersion,
-    resolveBinaryPath: () => '/fake/posthog-cli',
-    spawnLocal: async (bin, args) => {
-      spawnCalls.push({ bin, args: [...args] })
+    buildHogEnv: (options) => buildHogEnv(options, {}),
+    resolveCliBinaryPath: (configured) => configured ?? '/fake/hog',
+    hogStdio: () => 'inherit',
+    spawnLocal: async (bin, args, { env }) => {
+      spawnCalls.push({ bin, args: [...args], env })
       if (failPublicUpload && args.includes('upload') && args.includes(publicDir)) {
         if (failPublicUpload !== 'once' || publicUploadAttempts++ === 0) throw new Error('public upload failed')
       }
@@ -94,8 +101,7 @@ function loadModule({
       return { code: 0 }
     },
     existsSync: (path) => existingDirs.includes(path),
-    readdir: async (_directory, options) =>
-      options?.recursive ? publicFiles : publicFiles.filter((file) => !file.includes('/')),
+    readdir: async (_directory, options) => (options?.recursive ? files : files.filter((file) => !file.includes('/'))),
     rm: async (path) => {
       if (path === failDelete) throw new Error('EACCES')
       await new Promise((resolve) => setTimeout(resolve, 5))
@@ -147,6 +153,128 @@ for (const { nuxtVersion, compatibilityVersion, expectedServerPlugin } of [
   assert.deepEqual(serverPluginCalls, [expectedServerPlugin])
 }
 
+function setupWithConfig({ clientConfig = {}, serverConfig = {}, prepare = false }) {
+  const { mod } = loadModule()
+  const nuxt = {
+    options: { dev: true, _prepare: prepare, runtimeConfig: { public: {} } },
+    hook() {},
+  }
+  mod.setup({ host: 'https://us.i.posthog.com', publicKey: 'phc_test', clientConfig, serverConfig }, nuxt)
+  return nuxt.options.runtimeConfig
+}
+
+for (const { config, expectedPath } of [
+  { config: { serverConfig: { before_send: () => null } }, expectedPath: 'posthogConfig.serverConfig.before_send' },
+  { config: { serverConfig: { beforeSend: [() => null] } }, expectedPath: 'posthogConfig.serverConfig.beforeSend.0' },
+  { config: { clientConfig: { before_send: () => null } }, expectedPath: 'posthogConfig.clientConfig.before_send' },
+  {
+    config: { clientConfig: { session_recording: { maskTextFn: (text) => text } } },
+    expectedPath: 'posthogConfig.clientConfig.session_recording.maskTextFn',
+  },
+]) {
+  assert.throws(
+    () => setupWithConfig(config),
+    (error) => error.message.includes(expectedPath),
+    `a function at ${expectedPath} fails the module setup`
+  )
+}
+assert.throws(
+  () => setupWithConfig({ clientConfig: { loaded: () => {} }, serverConfig: { before_send: () => null } }),
+  /posthogConfig\.clientConfig\.loaded, posthogConfig\.serverConfig\.before_send/
+)
+// `nuxt prepare` runs on install, where a config error must not fail the install.
+assert.doesNotThrow(() => setupWithConfig({ serverConfig: { before_send: () => null }, prepare: true }))
+
+class ServerPolicy {
+  flushAt = 1
+  before_send() {
+    return null
+  }
+}
+assert.throws(
+  () => setupWithConfig({ serverConfig: new ServerPolicy() }),
+  (error) => error.message.includes('posthogConfig.serverConfig') && error.message.includes('ServerPolicy'),
+  'a class instance in serverConfig fails the module setup'
+)
+assert.throws(
+  () => setupWithConfig({ clientConfig: { autocapture: { url_allowlist: [/x/] } } }),
+  (error) =>
+    error.message.includes('posthogConfig.clientConfig.autocapture.url_allowlist.0') &&
+    error.message.includes('RegExp'),
+  'a RegExp in clientConfig fails the module setup'
+)
+assert.throws(
+  () => setupWithConfig({ clientConfig: { session_recording: { nested: { seen: new Map() } } } }),
+  (error) => error.message.includes('posthogConfig.clientConfig.session_recording.nested.seen (Map)'),
+  'a nested Map in clientConfig fails the module setup'
+)
+assert.throws(
+  () => setupWithConfig({ serverConfig: { since: new Date(0) } }),
+  (error) => error.message.includes('posthogConfig.serverConfig.since (Date)'),
+  'a Date in serverConfig fails the module setup'
+)
+assert.throws(
+  () =>
+    setupWithConfig({
+      serverConfig: {
+        custom: new (class {
+          x = 1
+        })(),
+      },
+    }),
+  (error) => error.message.includes('posthogConfig.serverConfig.custom (object)') && !error.message.includes('()'),
+  'an anonymous class instance is labelled object'
+)
+assert.doesNotThrow(
+  () => setupWithConfig({ clientConfig: vm.runInNewContext('({ capture_pageview: false })') }),
+  'a plain object from another realm is accepted'
+)
+assert.throws(
+  () => setupWithConfig({ clientConfig: { session_recording: { blockClass: /x/ } } }),
+  (error) =>
+    error.message.includes('posthogConfig.clientConfig.session_recording.blockClass (RegExp)') &&
+    error.message.includes('autocapture.url_allowlist') &&
+    error.message.includes('url_ignorelist') &&
+    error.message.includes('Flags such as i are not kept'),
+  'the non-plain message names where a string pattern works and that flags are lost'
+)
+assert.throws(
+  () => setupWithConfig({ clientConfig: { nested: { child: Object.create({ x: 1 }) } } }),
+  (error) => error.message.includes('posthogConfig.clientConfig.nested.child (Object)'),
+  'an object inheriting from a plain object is rejected'
+)
+assert.throws(
+  () =>
+    setupWithConfig({
+      clientConfig: { autocapture: { url_allowlist: [/x/] } },
+      serverConfig: { before_send: () => null },
+    }),
+  (error) =>
+    error.message.includes('posthogConfig.serverConfig.before_send cannot be a function') &&
+    error.message.includes('posthogConfig.clientConfig.autocapture.url_allowlist.0 (RegExp)'),
+  'a function and a RegExp are both reported'
+)
+assert.doesNotThrow(() => setupWithConfig({ clientConfig: { url_allowlist: [/x/] }, prepare: true }))
+assert.doesNotThrow(() =>
+  setupWithConfig({
+    clientConfig: { a: { b: [1, 'two', null, { c: true }] }, bare: Object.assign(Object.create(null), { d: 1 }) },
+    serverConfig: { list: [[1], []], empty: {} },
+  })
+)
+assert.deepEqual(
+  setupWithConfig({
+    clientConfig: { capture_pageview: false, ui_host: null },
+    serverConfig: { flushAt: 1, requestContext: true },
+  }),
+  {
+    public: {
+      posthog: { publicKey: 'phc_test', host: 'https://us.i.posthog.com', debug: undefined },
+      posthogClientConfig: { capture_pageview: false, ui_host: null },
+    },
+    posthogServerConfig: { flushAt: 1, requestContext: true },
+  }
+)
+
 async function runLifecycle({
   ssr,
   deleteAfterUpload,
@@ -158,8 +286,10 @@ async function runLifecycle({
   publicDir = '/build/.output/public',
   serverDir = '/build/.output/server',
   sourcemaps = {},
+  files,
 }) {
   const { mod, spawnCalls, deletedFiles } = loadModule({
+    files,
     failPublicUpload,
     failServerUpload,
     failDelete,
@@ -189,7 +319,7 @@ async function runLifecycle({
       debug: false,
       clientConfig: {},
       serverConfig: {},
-      cliBinaryPath: '/fake/posthog-cli',
+      cliBinaryPath: '/fake/hog',
       sourcemaps: {
         enabled: true,
         personalApiKey: 'phx_test',
@@ -239,7 +369,7 @@ async function runLifecycle({
 }
 
 function findCall(calls, op, directory) {
-  return calls.find((c) => c.args.includes(op) && c.args.includes('--directory') && c.args.includes(directory))
+  return calls.find((c) => c.args[0] === 'error-tracking' && c.args[1] === op && c.args[2] === directory)
 }
 
 // A Nitro server bundle is injected and uploaded whenever it is on disk, in SSR mode
@@ -306,6 +436,16 @@ for (const call of releaseCalls) {
     `expected the configured release on every CLI call. Got: ${dump}`
   )
 }
+
+// hog fails inject and upload on a directory with no sourcemaps, such as an API-only app's
+// public directory, so the module skips those directories rather than failing the build.
+const noMapCalls = await runLifecycle({ ssr: true, files: ['index.html', 'robots.txt'] })
+assert.deepEqual(
+  noMapCalls.map((c) => c.args),
+  [],
+  `no sourcemaps: expected no hog runs. Got: ${JSON.stringify(noMapCalls.map((c) => c.args))}`
+)
+assert.equal(noMapCalls.closeError, undefined, 'no sourcemaps: expected the build to pass')
 
 const retainedMapCalls = await runLifecycle({ ssr: true, deleteAfterUpload: false })
 const retainedMapDump = JSON.stringify(retainedMapCalls.map((c) => c.args))
@@ -430,5 +570,23 @@ const retryFailed = await runLifecycle({
   failPublicUpload: true,
 })
 assert.match(String(retryFailed.closeError), /continue the build\): public upload failed/)
+
+// Without a personal API key, hog must be left to log in with the CI job's OIDC token, which a
+// HOG_PERSONAL_API_KEY would override. The SDK's ingestion host becomes the app host those logins
+// are for.
+const keylessCalls = await runLifecycle({ ssr: true, sourcemaps: { personalApiKey: undefined } })
+for (const call of keylessCalls) {
+  assert.equal(call.env.HOG_PERSONAL_API_KEY, undefined, `expected no key. Got: ${JSON.stringify(call.args)}`)
+  assert.equal(call.env.HOG_PROJECT_ID, '123')
+  assert.equal(call.env.HOG_HOST, 'https://us.posthog.com')
+}
+
+const keyedCalls = await runLifecycle({ ssr: true })
+assert.ok(keyedCalls.length > 0)
+for (const call of keyedCalls) {
+  assert.equal(call.env.HOG_PERSONAL_API_KEY, 'phx_test')
+  // A key works on the ingestion host the build already talks to, which an egress allowlist may admit.
+  assert.equal(call.env.HOG_HOST, 'https://us.i.posthog.com')
+}
 
 console.log('ok sourcemaps-ssr.test.mjs')

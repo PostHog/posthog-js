@@ -16829,16 +16829,6 @@
                                 "path": "/array/phc_COMPAT/config",
                                 "query": {},
                                 "status": 200
-                            },
-                            {
-                                "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
                             }
                         ],
                         "snapshots": []
@@ -21544,6 +21534,7 @@
                                     },
                                     "$feature_flag_request_id": "generated-id-10",
                                     "$heatmaps_enabled_server_side": true,
+                                    "$heatmaps_url_allowlist": null,
                                     "$initial_person_info": {
                                         "r": "$direct",
                                         "u": "<fixture-origin>/"
@@ -32231,6 +32222,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -32863,6 +32855,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -34779,6 +34772,7 @@
                                                                 },
                                                                 "maskTextClass": "ph-mask",
                                                                 "maskTextSelector": ".ph-mask",
+                                                                "maxDepth": 100,
                                                                 "recordCrossOriginIframes": false,
                                                                 "slimDOMOptions": {}
                                                             }
@@ -35620,6 +35614,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -37861,6 +37856,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -38391,6 +38387,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -40669,6 +40666,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -41301,6 +41299,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -44072,6 +44071,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -44943,6 +44943,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -46304,7 +46305,7 @@
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
-                                        "$lib_rate_limit_remaining_tokens": 97,
+                                        "$lib_rate_limit_remaining_tokens": 96,
                                         "$lib_version": "<core-version>",
                                         "$os": "Windows",
                                         "$os_version": "10",
@@ -46431,8 +46432,8 @@
                                     ],
                                     "$autocapture_disabled_server_side": false,
                                     "$capture_rate_limit": {
-                                        "last": 1704067201100,
-                                        "tokens": 97
+                                        "last": 1704067204500,
+                                        "tokens": 99
                                     },
                                     "$client_session_props": {
                                         "props": {
@@ -46459,6 +46460,12 @@
                                         "compat-variant": "\"blue\""
                                     },
                                     "$feature_flag_request_id": "generated-id-13",
+                                    "$flag_call_reported": {
+                                        "compat-replay-variant": [
+                                            "red",
+                                            "blue"
+                                        ]
+                                    },
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
                                         "r": "$direct",
@@ -46529,6 +46536,165 @@
                     "network": {
                         "errors": [],
                         "events": [
+                            {
+                                "event": "$feature_flag_called",
+                                "properties": {
+                                    "$active_feature_flags": [
+                                        "compat-enabled",
+                                        "compat-variant",
+                                        "compat-replay-variant"
+                                    ],
+                                    "$autocapture_disabled_server_side": false,
+                                    "$browser": "Chrome",
+                                    "$browser_language": "en-US",
+                                    "$browser_language_prefix": "en",
+                                    "$browser_type": "bot",
+                                    "$browser_version": 136,
+                                    "$config_defaults": "unset",
+                                    "$configured_session_timeout_ms": 1800000,
+                                    "$current_url": "<fixture-origin>/",
+                                    "$dead_clicks_enabled_server_side": false,
+                                    "$device_id": "generated-id-1",
+                                    "$device_type": "Desktop",
+                                    "$feature/compat-enabled": true,
+                                    "$feature/compat-replay-variant": "red",
+                                    "$feature/compat-variant": "blue",
+                                    "$feature_flag": "compat-replay-variant",
+                                    "$feature_flag_bootstrapped_payload": null,
+                                    "$feature_flag_bootstrapped_response": null,
+                                    "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payload": "\"red\"",
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"red\"",
+                                        "compat-variant": "\"blue\""
+                                    },
+                                    "$feature_flag_request_id": "generated-id-10",
+                                    "$feature_flag_response": "red",
+                                    "$host": "<fixture-host>",
+                                    "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                    "$insert_id": "generated-id-14",
+                                    "$is_identified": false,
+                                    "$lib": "web",
+                                    "$lib_custom_api_host": "<fixture-origin>",
+                                    "$lib_rate_limit_remaining_tokens": 97,
+                                    "$lib_version": "<core-version>",
+                                    "$os": "Windows",
+                                    "$os_version": "10",
+                                    "$pathname": "/",
+                                    "$process_person_profile": false,
+                                    "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.7103.25 Safari/537.36",
+                                    "$recording_status": "buffering",
+                                    "$referrer": "$direct",
+                                    "$referring_domain": "$direct",
+                                    "$screen_height": 768,
+                                    "$screen_width": 1024,
+                                    "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                    "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                    "$sdk_debug_replay_rrweb_error": false,
+                                    "$sdk_dist_channel": "npm",
+                                    "$session_entry_host": "<fixture-host>",
+                                    "$session_entry_pathname": "/",
+                                    "$session_entry_referrer": "$direct",
+                                    "$session_entry_referring_domain": "$direct",
+                                    "$session_entry_url": "<fixture-origin>/",
+                                    "$session_id": "generated-id-2",
+                                    "$time": 1704067201.1,
+                                    "$timezone": "UTC",
+                                    "$timezone_offset": 0,
+                                    "$used_bootstrap_value": false,
+                                    "$viewport_height": 768,
+                                    "$viewport_width": 1024,
+                                    "$web_vitals_enabled_server_side": false,
+                                    "$window_id": "generated-id-4",
+                                    "compatibility_property": "retained",
+                                    "distinct_id": "generated-id-1",
+                                    "token": "phc_COMPAT"
+                                },
+                                "timestamp": "2024-01-01T00:00:01.100Z",
+                                "uuid": "generated-id-15"
+                            },
+                            {
+                                "event": "$feature_flag_called",
+                                "properties": {
+                                    "$active_feature_flags": [
+                                        "compat-enabled",
+                                        "compat-variant",
+                                        "compat-replay-variant"
+                                    ],
+                                    "$autocapture_disabled_server_side": false,
+                                    "$browser": "Chrome",
+                                    "$browser_language": "en-US",
+                                    "$browser_language_prefix": "en",
+                                    "$browser_type": "bot",
+                                    "$browser_version": 136,
+                                    "$config_defaults": "unset",
+                                    "$configured_session_timeout_ms": 1800000,
+                                    "$current_url": "<fixture-origin>/",
+                                    "$dead_clicks_enabled_server_side": false,
+                                    "$debug_first_full_snapshot_timestamp": 1704067201100,
+                                    "$device_id": "generated-id-1",
+                                    "$device_type": "Desktop",
+                                    "$feature/compat-enabled": true,
+                                    "$feature/compat-replay-variant": "blue",
+                                    "$feature/compat-variant": "blue",
+                                    "$feature_flag": "compat-replay-variant",
+                                    "$feature_flag_bootstrapped_payload": null,
+                                    "$feature_flag_bootstrapped_response": null,
+                                    "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payload": "\"blue\"",
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"blue\"",
+                                        "compat-variant": "\"blue\""
+                                    },
+                                    "$feature_flag_request_id": "generated-id-13",
+                                    "$feature_flag_response": "blue",
+                                    "$host": "<fixture-host>",
+                                    "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                    "$insert_id": "generated-id-16",
+                                    "$is_identified": false,
+                                    "$lib": "web",
+                                    "$lib_custom_api_host": "<fixture-origin>",
+                                    "$lib_rate_limit_remaining_tokens": 99,
+                                    "$lib_version": "<core-version>",
+                                    "$os": "Windows",
+                                    "$os_version": "10",
+                                    "$pathname": "/",
+                                    "$process_person_profile": false,
+                                    "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.7103.25 Safari/537.36",
+                                    "$recording_status": "active",
+                                    "$referrer": "$direct",
+                                    "$referring_domain": "$direct",
+                                    "$screen_height": 768,
+                                    "$screen_width": 1024,
+                                    "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                    "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                    "$sdk_debug_replay_linked_flag_trigger_status": "trigger_activated",
+                                    "$sdk_debug_replay_rrweb_error": false,
+                                    "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                    "$sdk_dist_channel": "npm",
+                                    "$session_entry_host": "<fixture-host>",
+                                    "$session_entry_pathname": "/",
+                                    "$session_entry_referrer": "$direct",
+                                    "$session_entry_referring_domain": "$direct",
+                                    "$session_entry_url": "<fixture-origin>/",
+                                    "$session_id": "generated-id-2",
+                                    "$session_recording_start_reason": "linked_flag_matched",
+                                    "$time": 1704067204.5,
+                                    "$timezone": "UTC",
+                                    "$timezone_offset": 0,
+                                    "$used_bootstrap_value": false,
+                                    "$viewport_height": 768,
+                                    "$viewport_width": 1024,
+                                    "$web_vitals_enabled_server_side": false,
+                                    "$window_id": "generated-id-4",
+                                    "compatibility_property": "retained",
+                                    "distinct_id": "generated-id-1",
+                                    "token": "phc_COMPAT"
+                                },
+                                "timestamp": "2024-01-01T00:00:04.500Z",
+                                "uuid": "generated-id-17"
+                            },
                             {
                                 "event": "compat-init-return",
                                 "properties": {
@@ -46738,7 +46904,7 @@
                                     "$is_identified": false,
                                     "$lib": "web",
                                     "$lib_custom_api_host": "<fixture-origin>",
-                                    "$lib_rate_limit_remaining_tokens": 97,
+                                    "$lib_rate_limit_remaining_tokens": 96,
                                     "$lib_version": "<core-version>",
                                     "$os": "Windows",
                                     "$os_version": "10",
@@ -46901,6 +47067,193 @@
                                         "4"
                                     ]
                                 },
+                                "status": 200
+                            },
+                            {
+                                "body": {
+                                    "api_key": "phc_COMPAT",
+                                    "batch": [
+                                        {
+                                            "event": "$feature_flag_called",
+                                            "properties": {
+                                                "$active_feature_flags": [
+                                                    "compat-enabled",
+                                                    "compat-variant",
+                                                    "compat-replay-variant"
+                                                ],
+                                                "$autocapture_disabled_server_side": false,
+                                                "$browser": "Chrome",
+                                                "$browser_language": "en-US",
+                                                "$browser_language_prefix": "en",
+                                                "$browser_type": "bot",
+                                                "$browser_version": 136,
+                                                "$config_defaults": "unset",
+                                                "$configured_session_timeout_ms": 1800000,
+                                                "$current_url": "<fixture-origin>/",
+                                                "$dead_clicks_enabled_server_side": false,
+                                                "$debug_first_full_snapshot_timestamp": 1704067201100,
+                                                "$device_id": "generated-id-1",
+                                                "$device_type": "Desktop",
+                                                "$feature/compat-enabled": true,
+                                                "$feature/compat-replay-variant": "blue",
+                                                "$feature/compat-variant": "blue",
+                                                "$feature_flag": "compat-replay-variant",
+                                                "$feature_flag_bootstrapped_payload": null,
+                                                "$feature_flag_bootstrapped_response": null,
+                                                "$feature_flag_evaluated_at": 1704067200,
+                                                "$feature_flag_payload": "\"blue\"",
+                                                "$feature_flag_payloads": {
+                                                    "compat-replay-variant": "\"blue\"",
+                                                    "compat-variant": "\"blue\""
+                                                },
+                                                "$feature_flag_request_id": "generated-id-13",
+                                                "$feature_flag_response": "blue",
+                                                "$host": "<fixture-host>",
+                                                "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                                "$insert_id": "generated-id-16",
+                                                "$is_identified": false,
+                                                "$lib": "web",
+                                                "$lib_custom_api_host": "<fixture-origin>",
+                                                "$lib_rate_limit_remaining_tokens": 99,
+                                                "$lib_version": "<core-version>",
+                                                "$os": "Windows",
+                                                "$os_version": "10",
+                                                "$pathname": "/",
+                                                "$process_person_profile": false,
+                                                "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.7103.25 Safari/537.36",
+                                                "$recording_status": "active",
+                                                "$referrer": "$direct",
+                                                "$referring_domain": "$direct",
+                                                "$screen_height": 768,
+                                                "$screen_width": 1024,
+                                                "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                                "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                                "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                                "$sdk_debug_replay_linked_flag_trigger_status": "trigger_activated",
+                                                "$sdk_debug_replay_rrweb_error": false,
+                                                "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                                "$sdk_dist_channel": "npm",
+                                                "$session_entry_host": "<fixture-host>",
+                                                "$session_entry_pathname": "/",
+                                                "$session_entry_referrer": "$direct",
+                                                "$session_entry_referring_domain": "$direct",
+                                                "$session_entry_url": "<fixture-origin>/",
+                                                "$session_id": "generated-id-2",
+                                                "$session_recording_start_reason": "linked_flag_matched",
+                                                "$time": 1704067204.5,
+                                                "$timezone": "UTC",
+                                                "$timezone_offset": 0,
+                                                "$used_bootstrap_value": false,
+                                                "$viewport_height": 768,
+                                                "$viewport_width": 1024,
+                                                "$web_vitals_enabled_server_side": false,
+                                                "$window_id": "generated-id-4",
+                                                "compatibility_property": "retained",
+                                                "distinct_id": "generated-id-1",
+                                                "token": "phc_COMPAT"
+                                            },
+                                            "timestamp": "2024-01-01T00:00:04.500Z",
+                                            "uuid": "generated-id-17"
+                                        }
+                                    ],
+                                    "sent_at": "2024-01-01T00:00:04.500Z"
+                                },
+                                "contentEncoding": null,
+                                "contentType": "application/json",
+                                "method": "POST",
+                                "path": "/e",
+                                "query": {},
+                                "status": 200
+                            },
+                            {
+                                "body": {
+                                    "api_key": "phc_COMPAT",
+                                    "batch": [
+                                        {
+                                            "event": "$feature_flag_called",
+                                            "properties": {
+                                                "$active_feature_flags": [
+                                                    "compat-enabled",
+                                                    "compat-variant",
+                                                    "compat-replay-variant"
+                                                ],
+                                                "$autocapture_disabled_server_side": false,
+                                                "$browser": "Chrome",
+                                                "$browser_language": "en-US",
+                                                "$browser_language_prefix": "en",
+                                                "$browser_type": "bot",
+                                                "$browser_version": 136,
+                                                "$config_defaults": "unset",
+                                                "$configured_session_timeout_ms": 1800000,
+                                                "$current_url": "<fixture-origin>/",
+                                                "$dead_clicks_enabled_server_side": false,
+                                                "$device_id": "generated-id-1",
+                                                "$device_type": "Desktop",
+                                                "$feature/compat-enabled": true,
+                                                "$feature/compat-replay-variant": "red",
+                                                "$feature/compat-variant": "blue",
+                                                "$feature_flag": "compat-replay-variant",
+                                                "$feature_flag_bootstrapped_payload": null,
+                                                "$feature_flag_bootstrapped_response": null,
+                                                "$feature_flag_evaluated_at": 1704067200,
+                                                "$feature_flag_payload": "\"red\"",
+                                                "$feature_flag_payloads": {
+                                                    "compat-replay-variant": "\"red\"",
+                                                    "compat-variant": "\"blue\""
+                                                },
+                                                "$feature_flag_request_id": "generated-id-10",
+                                                "$feature_flag_response": "red",
+                                                "$host": "<fixture-host>",
+                                                "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                                "$insert_id": "generated-id-14",
+                                                "$is_identified": false,
+                                                "$lib": "web",
+                                                "$lib_custom_api_host": "<fixture-origin>",
+                                                "$lib_rate_limit_remaining_tokens": 97,
+                                                "$lib_version": "<core-version>",
+                                                "$os": "Windows",
+                                                "$os_version": "10",
+                                                "$pathname": "/",
+                                                "$process_person_profile": false,
+                                                "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.7103.25 Safari/537.36",
+                                                "$recording_status": "buffering",
+                                                "$referrer": "$direct",
+                                                "$referring_domain": "$direct",
+                                                "$screen_height": 768,
+                                                "$screen_width": 1024,
+                                                "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                                "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                                "$sdk_debug_replay_rrweb_error": false,
+                                                "$sdk_dist_channel": "npm",
+                                                "$session_entry_host": "<fixture-host>",
+                                                "$session_entry_pathname": "/",
+                                                "$session_entry_referrer": "$direct",
+                                                "$session_entry_referring_domain": "$direct",
+                                                "$session_entry_url": "<fixture-origin>/",
+                                                "$session_id": "generated-id-2",
+                                                "$time": 1704067201.1,
+                                                "$timezone": "UTC",
+                                                "$timezone_offset": 0,
+                                                "$used_bootstrap_value": false,
+                                                "$viewport_height": 768,
+                                                "$viewport_width": 1024,
+                                                "$web_vitals_enabled_server_side": false,
+                                                "$window_id": "generated-id-4",
+                                                "compatibility_property": "retained",
+                                                "distinct_id": "generated-id-1",
+                                                "token": "phc_COMPAT"
+                                            },
+                                            "timestamp": "2024-01-01T00:00:01.100Z",
+                                            "uuid": "generated-id-15"
+                                        }
+                                    ],
+                                    "sent_at": "2024-01-01T00:00:01.100Z"
+                                },
+                                "contentEncoding": null,
+                                "contentType": "application/json",
+                                "method": "POST",
+                                "path": "/e",
+                                "query": {},
                                 "status": 200
                             },
                             {
@@ -47158,7 +47511,7 @@
                                                 "$is_identified": false,
                                                 "$lib": "web",
                                                 "$lib_custom_api_host": "<fixture-origin>",
-                                                "$lib_rate_limit_remaining_tokens": 97,
+                                                "$lib_rate_limit_remaining_tokens": 96,
                                                 "$lib_version": "<core-version>",
                                                 "$os": "Windows",
                                                 "$os_version": "10",
@@ -47511,6 +47864,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -47794,7 +48148,7 @@
                                     },
                                     "sent_at": "2024-01-01T00:00:05.300Z",
                                     "timestamp": "2024-01-01T00:00:05.300Z",
-                                    "uuid": "generated-id-14"
+                                    "uuid": "generated-id-18"
                                 },
                                 "contentEncoding": null,
                                 "contentType": "application/json",
@@ -48117,6 +48471,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -48400,7 +48755,7 @@
                                 },
                                 "sent_at": "2024-01-01T00:00:05.300Z",
                                 "timestamp": "2024-01-01T00:00:05.300Z",
-                                "uuid": "generated-id-14"
+                                "uuid": "generated-id-18"
                             }
                         ]
                     },
@@ -50233,6 +50588,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -50806,6 +51162,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -53306,6 +53663,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -53764,6 +54122,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -56875,6 +57234,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -57410,6 +57770,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -57998,6 +58359,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -58576,6 +58938,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -60669,6 +61032,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -61696,6 +62060,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -99103,16 +99468,6 @@
                                 "path": "/array/phc_COMPAT/config",
                                 "query": {},
                                 "status": 200
-                            },
-                            {
-                                "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
                             }
                         ],
                         "snapshots": []
@@ -103818,6 +104173,7 @@
                                     },
                                     "$feature_flag_request_id": "generated-id-10",
                                     "$heatmaps_enabled_server_side": true,
+                                    "$heatmaps_url_allowlist": null,
                                     "$initial_person_info": {
                                         "r": "$direct",
                                         "u": "<fixture-origin>/"
@@ -114499,6 +114855,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -115119,6 +115476,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -117029,6 +117387,7 @@
                                                                 },
                                                                 "maskTextClass": "ph-mask",
                                                                 "maskTextSelector": ".ph-mask",
+                                                                "maxDepth": 100,
                                                                 "recordCrossOriginIframes": false,
                                                                 "slimDOMOptions": {}
                                                             }
@@ -117870,6 +118229,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -120111,6 +120471,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -120641,6 +121002,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -122919,6 +123281,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -123551,6 +123914,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -126322,6 +126686,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -127193,6 +127558,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -128554,7 +128920,7 @@
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
-                                        "$lib_rate_limit_remaining_tokens": 97,
+                                        "$lib_rate_limit_remaining_tokens": 96,
                                         "$lib_version": "<core-version>",
                                         "$os": "Windows",
                                         "$os_version": "10",
@@ -128681,8 +129047,8 @@
                                     ],
                                     "$autocapture_disabled_server_side": false,
                                     "$capture_rate_limit": {
-                                        "last": 1704067201100,
-                                        "tokens": 97
+                                        "last": 1704067204500,
+                                        "tokens": 99
                                     },
                                     "$client_session_props": {
                                         "props": {
@@ -128709,6 +129075,12 @@
                                         "compat-variant": "\"blue\""
                                     },
                                     "$feature_flag_request_id": "generated-id-13",
+                                    "$flag_call_reported": {
+                                        "compat-replay-variant": [
+                                            "red",
+                                            "blue"
+                                        ]
+                                    },
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
                                         "r": "$direct",
@@ -128779,6 +129151,165 @@
                     "network": {
                         "errors": [],
                         "events": [
+                            {
+                                "event": "$feature_flag_called",
+                                "properties": {
+                                    "$active_feature_flags": [
+                                        "compat-enabled",
+                                        "compat-variant",
+                                        "compat-replay-variant"
+                                    ],
+                                    "$autocapture_disabled_server_side": false,
+                                    "$browser": "Firefox",
+                                    "$browser_language": "en-US",
+                                    "$browser_language_prefix": "en",
+                                    "$browser_type": "bot",
+                                    "$browser_version": 137,
+                                    "$config_defaults": "unset",
+                                    "$configured_session_timeout_ms": 1800000,
+                                    "$current_url": "<fixture-origin>/",
+                                    "$dead_clicks_enabled_server_side": false,
+                                    "$device_id": "generated-id-1",
+                                    "$device_type": "Desktop",
+                                    "$feature/compat-enabled": true,
+                                    "$feature/compat-replay-variant": "red",
+                                    "$feature/compat-variant": "blue",
+                                    "$feature_flag": "compat-replay-variant",
+                                    "$feature_flag_bootstrapped_payload": null,
+                                    "$feature_flag_bootstrapped_response": null,
+                                    "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payload": "\"red\"",
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"red\"",
+                                        "compat-variant": "\"blue\""
+                                    },
+                                    "$feature_flag_request_id": "generated-id-10",
+                                    "$feature_flag_response": "red",
+                                    "$host": "<fixture-host>",
+                                    "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                    "$insert_id": "generated-id-14",
+                                    "$is_identified": false,
+                                    "$lib": "web",
+                                    "$lib_custom_api_host": "<fixture-origin>",
+                                    "$lib_rate_limit_remaining_tokens": 97,
+                                    "$lib_version": "<core-version>",
+                                    "$os": "Windows",
+                                    "$os_version": "10",
+                                    "$pathname": "/",
+                                    "$process_person_profile": false,
+                                    "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
+                                    "$recording_status": "buffering",
+                                    "$referrer": "$direct",
+                                    "$referring_domain": "$direct",
+                                    "$screen_height": 768,
+                                    "$screen_width": 1024,
+                                    "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                    "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                    "$sdk_debug_replay_rrweb_error": false,
+                                    "$sdk_dist_channel": "npm",
+                                    "$session_entry_host": "<fixture-host>",
+                                    "$session_entry_pathname": "/",
+                                    "$session_entry_referrer": "$direct",
+                                    "$session_entry_referring_domain": "$direct",
+                                    "$session_entry_url": "<fixture-origin>/",
+                                    "$session_id": "generated-id-2",
+                                    "$time": 1704067201.1,
+                                    "$timezone": "UTC",
+                                    "$timezone_offset": 0,
+                                    "$used_bootstrap_value": false,
+                                    "$viewport_height": 768,
+                                    "$viewport_width": 1024,
+                                    "$web_vitals_enabled_server_side": false,
+                                    "$window_id": "generated-id-4",
+                                    "compatibility_property": "retained",
+                                    "distinct_id": "generated-id-1",
+                                    "token": "phc_COMPAT"
+                                },
+                                "timestamp": "2024-01-01T00:00:01.100Z",
+                                "uuid": "generated-id-15"
+                            },
+                            {
+                                "event": "$feature_flag_called",
+                                "properties": {
+                                    "$active_feature_flags": [
+                                        "compat-enabled",
+                                        "compat-variant",
+                                        "compat-replay-variant"
+                                    ],
+                                    "$autocapture_disabled_server_side": false,
+                                    "$browser": "Firefox",
+                                    "$browser_language": "en-US",
+                                    "$browser_language_prefix": "en",
+                                    "$browser_type": "bot",
+                                    "$browser_version": 137,
+                                    "$config_defaults": "unset",
+                                    "$configured_session_timeout_ms": 1800000,
+                                    "$current_url": "<fixture-origin>/",
+                                    "$dead_clicks_enabled_server_side": false,
+                                    "$debug_first_full_snapshot_timestamp": 1704067201100,
+                                    "$device_id": "generated-id-1",
+                                    "$device_type": "Desktop",
+                                    "$feature/compat-enabled": true,
+                                    "$feature/compat-replay-variant": "blue",
+                                    "$feature/compat-variant": "blue",
+                                    "$feature_flag": "compat-replay-variant",
+                                    "$feature_flag_bootstrapped_payload": null,
+                                    "$feature_flag_bootstrapped_response": null,
+                                    "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payload": "\"blue\"",
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"blue\"",
+                                        "compat-variant": "\"blue\""
+                                    },
+                                    "$feature_flag_request_id": "generated-id-13",
+                                    "$feature_flag_response": "blue",
+                                    "$host": "<fixture-host>",
+                                    "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                    "$insert_id": "generated-id-16",
+                                    "$is_identified": false,
+                                    "$lib": "web",
+                                    "$lib_custom_api_host": "<fixture-origin>",
+                                    "$lib_rate_limit_remaining_tokens": 99,
+                                    "$lib_version": "<core-version>",
+                                    "$os": "Windows",
+                                    "$os_version": "10",
+                                    "$pathname": "/",
+                                    "$process_person_profile": false,
+                                    "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
+                                    "$recording_status": "active",
+                                    "$referrer": "$direct",
+                                    "$referring_domain": "$direct",
+                                    "$screen_height": 768,
+                                    "$screen_width": 1024,
+                                    "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                    "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                    "$sdk_debug_replay_linked_flag_trigger_status": "trigger_activated",
+                                    "$sdk_debug_replay_rrweb_error": false,
+                                    "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                    "$sdk_dist_channel": "npm",
+                                    "$session_entry_host": "<fixture-host>",
+                                    "$session_entry_pathname": "/",
+                                    "$session_entry_referrer": "$direct",
+                                    "$session_entry_referring_domain": "$direct",
+                                    "$session_entry_url": "<fixture-origin>/",
+                                    "$session_id": "generated-id-2",
+                                    "$session_recording_start_reason": "linked_flag_matched",
+                                    "$time": 1704067204.5,
+                                    "$timezone": "UTC",
+                                    "$timezone_offset": 0,
+                                    "$used_bootstrap_value": false,
+                                    "$viewport_height": 768,
+                                    "$viewport_width": 1024,
+                                    "$web_vitals_enabled_server_side": false,
+                                    "$window_id": "generated-id-4",
+                                    "compatibility_property": "retained",
+                                    "distinct_id": "generated-id-1",
+                                    "token": "phc_COMPAT"
+                                },
+                                "timestamp": "2024-01-01T00:00:04.500Z",
+                                "uuid": "generated-id-17"
+                            },
                             {
                                 "event": "compat-init-return",
                                 "properties": {
@@ -128988,7 +129519,7 @@
                                     "$is_identified": false,
                                     "$lib": "web",
                                     "$lib_custom_api_host": "<fixture-origin>",
-                                    "$lib_rate_limit_remaining_tokens": 97,
+                                    "$lib_rate_limit_remaining_tokens": 96,
                                     "$lib_version": "<core-version>",
                                     "$os": "Windows",
                                     "$os_version": "10",
@@ -129151,6 +129682,193 @@
                                         "4"
                                     ]
                                 },
+                                "status": 200
+                            },
+                            {
+                                "body": {
+                                    "api_key": "phc_COMPAT",
+                                    "batch": [
+                                        {
+                                            "event": "$feature_flag_called",
+                                            "properties": {
+                                                "$active_feature_flags": [
+                                                    "compat-enabled",
+                                                    "compat-variant",
+                                                    "compat-replay-variant"
+                                                ],
+                                                "$autocapture_disabled_server_side": false,
+                                                "$browser": "Firefox",
+                                                "$browser_language": "en-US",
+                                                "$browser_language_prefix": "en",
+                                                "$browser_type": "bot",
+                                                "$browser_version": 137,
+                                                "$config_defaults": "unset",
+                                                "$configured_session_timeout_ms": 1800000,
+                                                "$current_url": "<fixture-origin>/",
+                                                "$dead_clicks_enabled_server_side": false,
+                                                "$debug_first_full_snapshot_timestamp": 1704067201100,
+                                                "$device_id": "generated-id-1",
+                                                "$device_type": "Desktop",
+                                                "$feature/compat-enabled": true,
+                                                "$feature/compat-replay-variant": "blue",
+                                                "$feature/compat-variant": "blue",
+                                                "$feature_flag": "compat-replay-variant",
+                                                "$feature_flag_bootstrapped_payload": null,
+                                                "$feature_flag_bootstrapped_response": null,
+                                                "$feature_flag_evaluated_at": 1704067200,
+                                                "$feature_flag_payload": "\"blue\"",
+                                                "$feature_flag_payloads": {
+                                                    "compat-replay-variant": "\"blue\"",
+                                                    "compat-variant": "\"blue\""
+                                                },
+                                                "$feature_flag_request_id": "generated-id-13",
+                                                "$feature_flag_response": "blue",
+                                                "$host": "<fixture-host>",
+                                                "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                                "$insert_id": "generated-id-16",
+                                                "$is_identified": false,
+                                                "$lib": "web",
+                                                "$lib_custom_api_host": "<fixture-origin>",
+                                                "$lib_rate_limit_remaining_tokens": 99,
+                                                "$lib_version": "<core-version>",
+                                                "$os": "Windows",
+                                                "$os_version": "10",
+                                                "$pathname": "/",
+                                                "$process_person_profile": false,
+                                                "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
+                                                "$recording_status": "active",
+                                                "$referrer": "$direct",
+                                                "$referring_domain": "$direct",
+                                                "$screen_height": 768,
+                                                "$screen_width": 1024,
+                                                "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                                "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                                "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                                "$sdk_debug_replay_linked_flag_trigger_status": "trigger_activated",
+                                                "$sdk_debug_replay_rrweb_error": false,
+                                                "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                                "$sdk_dist_channel": "npm",
+                                                "$session_entry_host": "<fixture-host>",
+                                                "$session_entry_pathname": "/",
+                                                "$session_entry_referrer": "$direct",
+                                                "$session_entry_referring_domain": "$direct",
+                                                "$session_entry_url": "<fixture-origin>/",
+                                                "$session_id": "generated-id-2",
+                                                "$session_recording_start_reason": "linked_flag_matched",
+                                                "$time": 1704067204.5,
+                                                "$timezone": "UTC",
+                                                "$timezone_offset": 0,
+                                                "$used_bootstrap_value": false,
+                                                "$viewport_height": 768,
+                                                "$viewport_width": 1024,
+                                                "$web_vitals_enabled_server_side": false,
+                                                "$window_id": "generated-id-4",
+                                                "compatibility_property": "retained",
+                                                "distinct_id": "generated-id-1",
+                                                "token": "phc_COMPAT"
+                                            },
+                                            "timestamp": "2024-01-01T00:00:04.500Z",
+                                            "uuid": "generated-id-17"
+                                        }
+                                    ],
+                                    "sent_at": "2024-01-01T00:00:04.500Z"
+                                },
+                                "contentEncoding": null,
+                                "contentType": "application/json",
+                                "method": "POST",
+                                "path": "/e",
+                                "query": {},
+                                "status": 200
+                            },
+                            {
+                                "body": {
+                                    "api_key": "phc_COMPAT",
+                                    "batch": [
+                                        {
+                                            "event": "$feature_flag_called",
+                                            "properties": {
+                                                "$active_feature_flags": [
+                                                    "compat-enabled",
+                                                    "compat-variant",
+                                                    "compat-replay-variant"
+                                                ],
+                                                "$autocapture_disabled_server_side": false,
+                                                "$browser": "Firefox",
+                                                "$browser_language": "en-US",
+                                                "$browser_language_prefix": "en",
+                                                "$browser_type": "bot",
+                                                "$browser_version": 137,
+                                                "$config_defaults": "unset",
+                                                "$configured_session_timeout_ms": 1800000,
+                                                "$current_url": "<fixture-origin>/",
+                                                "$dead_clicks_enabled_server_side": false,
+                                                "$device_id": "generated-id-1",
+                                                "$device_type": "Desktop",
+                                                "$feature/compat-enabled": true,
+                                                "$feature/compat-replay-variant": "red",
+                                                "$feature/compat-variant": "blue",
+                                                "$feature_flag": "compat-replay-variant",
+                                                "$feature_flag_bootstrapped_payload": null,
+                                                "$feature_flag_bootstrapped_response": null,
+                                                "$feature_flag_evaluated_at": 1704067200,
+                                                "$feature_flag_payload": "\"red\"",
+                                                "$feature_flag_payloads": {
+                                                    "compat-replay-variant": "\"red\"",
+                                                    "compat-variant": "\"blue\""
+                                                },
+                                                "$feature_flag_request_id": "generated-id-10",
+                                                "$feature_flag_response": "red",
+                                                "$host": "<fixture-host>",
+                                                "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                                "$insert_id": "generated-id-14",
+                                                "$is_identified": false,
+                                                "$lib": "web",
+                                                "$lib_custom_api_host": "<fixture-origin>",
+                                                "$lib_rate_limit_remaining_tokens": 97,
+                                                "$lib_version": "<core-version>",
+                                                "$os": "Windows",
+                                                "$os_version": "10",
+                                                "$pathname": "/",
+                                                "$process_person_profile": false,
+                                                "$raw_user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:137.0) Gecko/20100101 Firefox/137.0",
+                                                "$recording_status": "buffering",
+                                                "$referrer": "$direct",
+                                                "$referring_domain": "$direct",
+                                                "$screen_height": 768,
+                                                "$screen_width": 1024,
+                                                "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                                "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                                "$sdk_debug_replay_rrweb_error": false,
+                                                "$sdk_dist_channel": "npm",
+                                                "$session_entry_host": "<fixture-host>",
+                                                "$session_entry_pathname": "/",
+                                                "$session_entry_referrer": "$direct",
+                                                "$session_entry_referring_domain": "$direct",
+                                                "$session_entry_url": "<fixture-origin>/",
+                                                "$session_id": "generated-id-2",
+                                                "$time": 1704067201.1,
+                                                "$timezone": "UTC",
+                                                "$timezone_offset": 0,
+                                                "$used_bootstrap_value": false,
+                                                "$viewport_height": 768,
+                                                "$viewport_width": 1024,
+                                                "$web_vitals_enabled_server_side": false,
+                                                "$window_id": "generated-id-4",
+                                                "compatibility_property": "retained",
+                                                "distinct_id": "generated-id-1",
+                                                "token": "phc_COMPAT"
+                                            },
+                                            "timestamp": "2024-01-01T00:00:01.100Z",
+                                            "uuid": "generated-id-15"
+                                        }
+                                    ],
+                                    "sent_at": "2024-01-01T00:00:01.100Z"
+                                },
+                                "contentEncoding": null,
+                                "contentType": "application/json",
+                                "method": "POST",
+                                "path": "/e",
+                                "query": {},
                                 "status": 200
                             },
                             {
@@ -129408,7 +130126,7 @@
                                                 "$is_identified": false,
                                                 "$lib": "web",
                                                 "$lib_custom_api_host": "<fixture-origin>",
-                                                "$lib_rate_limit_remaining_tokens": 97,
+                                                "$lib_rate_limit_remaining_tokens": 96,
                                                 "$lib_version": "<core-version>",
                                                 "$os": "Windows",
                                                 "$os_version": "10",
@@ -129761,6 +130479,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -130044,7 +130763,7 @@
                                     },
                                     "sent_at": "2024-01-01T00:00:05.300Z",
                                     "timestamp": "2024-01-01T00:00:05.300Z",
-                                    "uuid": "generated-id-14"
+                                    "uuid": "generated-id-18"
                                 },
                                 "contentEncoding": null,
                                 "contentType": "application/json",
@@ -130367,6 +131086,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -130650,7 +131370,7 @@
                                 },
                                 "sent_at": "2024-01-01T00:00:05.300Z",
                                 "timestamp": "2024-01-01T00:00:05.300Z",
-                                "uuid": "generated-id-14"
+                                "uuid": "generated-id-18"
                             }
                         ]
                     },
@@ -132483,6 +133203,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -133056,6 +133777,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -135556,6 +136278,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -136014,6 +136737,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -139125,6 +139849,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -139660,6 +140385,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -140248,6 +140974,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -140826,6 +141553,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -142919,6 +143647,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -143946,6 +144675,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -181281,16 +182011,6 @@
                                 "path": "/array/phc_COMPAT/config",
                                 "query": {},
                                 "status": 200
-                            },
-                            {
-                                "method": "GET",
-                                "path": "/static/exception-autocapture.js",
-                                "query": {
-                                    "v": [
-                                        "<core-version>"
-                                    ]
-                                },
-                                "status": 200
                             }
                         ],
                         "snapshots": []
@@ -185996,6 +186716,7 @@
                                     },
                                     "$feature_flag_request_id": "generated-id-10",
                                     "$heatmaps_enabled_server_side": true,
+                                    "$heatmaps_url_allowlist": null,
                                     "$initial_person_info": {
                                         "r": "$direct",
                                         "u": "<fixture-origin>/"
@@ -196675,6 +197396,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -197337,6 +198059,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -199291,6 +200014,7 @@
                                                                 },
                                                                 "maskTextClass": "ph-mask",
                                                                 "maskTextSelector": ".ph-mask",
+                                                                "maxDepth": 100,
                                                                 "recordCrossOriginIframes": false,
                                                                 "slimDOMOptions": {}
                                                             }
@@ -200132,6 +200856,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -202373,6 +203098,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -202903,6 +203629,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -205181,6 +205908,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -205813,6 +206541,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -208584,6 +209313,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -209455,6 +210185,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -210816,7 +211547,7 @@
                                         "$is_identified": false,
                                         "$lib": "web",
                                         "$lib_custom_api_host": "<fixture-origin>",
-                                        "$lib_rate_limit_remaining_tokens": 97,
+                                        "$lib_rate_limit_remaining_tokens": 96,
                                         "$lib_version": "<core-version>",
                                         "$os": "Mac OS X",
                                         "$os_version": "10.15.7",
@@ -210943,8 +211674,8 @@
                                     ],
                                     "$autocapture_disabled_server_side": false,
                                     "$capture_rate_limit": {
-                                        "last": 1704067201100,
-                                        "tokens": 97
+                                        "last": 1704067204500,
+                                        "tokens": 99
                                     },
                                     "$client_session_props": {
                                         "props": {
@@ -210971,6 +211702,12 @@
                                         "compat-variant": "\"blue\""
                                     },
                                     "$feature_flag_request_id": "generated-id-13",
+                                    "$flag_call_reported": {
+                                        "compat-replay-variant": [
+                                            "red",
+                                            "blue"
+                                        ]
+                                    },
                                     "$heatmaps_enabled_server_side": false,
                                     "$initial_person_info": {
                                         "r": "$direct",
@@ -211041,6 +211778,165 @@
                     "network": {
                         "errors": [],
                         "events": [
+                            {
+                                "event": "$feature_flag_called",
+                                "properties": {
+                                    "$active_feature_flags": [
+                                        "compat-enabled",
+                                        "compat-variant",
+                                        "compat-replay-variant"
+                                    ],
+                                    "$autocapture_disabled_server_side": false,
+                                    "$browser": "Safari",
+                                    "$browser_language": "en-US",
+                                    "$browser_language_prefix": "en",
+                                    "$browser_type": "bot",
+                                    "$browser_version": 18.4,
+                                    "$config_defaults": "unset",
+                                    "$configured_session_timeout_ms": 1800000,
+                                    "$current_url": "<fixture-origin>/",
+                                    "$dead_clicks_enabled_server_side": false,
+                                    "$device_id": "generated-id-1",
+                                    "$device_type": "Desktop",
+                                    "$feature/compat-enabled": true,
+                                    "$feature/compat-replay-variant": "red",
+                                    "$feature/compat-variant": "blue",
+                                    "$feature_flag": "compat-replay-variant",
+                                    "$feature_flag_bootstrapped_payload": null,
+                                    "$feature_flag_bootstrapped_response": null,
+                                    "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payload": "\"red\"",
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"red\"",
+                                        "compat-variant": "\"blue\""
+                                    },
+                                    "$feature_flag_request_id": "generated-id-10",
+                                    "$feature_flag_response": "red",
+                                    "$host": "<fixture-host>",
+                                    "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                    "$insert_id": "generated-id-14",
+                                    "$is_identified": false,
+                                    "$lib": "web",
+                                    "$lib_custom_api_host": "<fixture-origin>",
+                                    "$lib_rate_limit_remaining_tokens": 97,
+                                    "$lib_version": "<core-version>",
+                                    "$os": "Mac OS X",
+                                    "$os_version": "10.15.7",
+                                    "$pathname": "/",
+                                    "$process_person_profile": false,
+                                    "$raw_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
+                                    "$recording_status": "buffering",
+                                    "$referrer": "$direct",
+                                    "$referring_domain": "$direct",
+                                    "$screen_height": 768,
+                                    "$screen_width": 1024,
+                                    "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                    "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                    "$sdk_debug_replay_rrweb_error": false,
+                                    "$sdk_dist_channel": "npm",
+                                    "$session_entry_host": "<fixture-host>",
+                                    "$session_entry_pathname": "/",
+                                    "$session_entry_referrer": "$direct",
+                                    "$session_entry_referring_domain": "$direct",
+                                    "$session_entry_url": "<fixture-origin>/",
+                                    "$session_id": "generated-id-2",
+                                    "$time": 1704067201.1,
+                                    "$timezone": "UTC",
+                                    "$timezone_offset": 0,
+                                    "$used_bootstrap_value": false,
+                                    "$viewport_height": 768,
+                                    "$viewport_width": 1024,
+                                    "$web_vitals_enabled_server_side": false,
+                                    "$window_id": "generated-id-4",
+                                    "compatibility_property": "retained",
+                                    "distinct_id": "generated-id-1",
+                                    "token": "phc_COMPAT"
+                                },
+                                "timestamp": "2024-01-01T00:00:01.100Z",
+                                "uuid": "generated-id-15"
+                            },
+                            {
+                                "event": "$feature_flag_called",
+                                "properties": {
+                                    "$active_feature_flags": [
+                                        "compat-enabled",
+                                        "compat-variant",
+                                        "compat-replay-variant"
+                                    ],
+                                    "$autocapture_disabled_server_side": false,
+                                    "$browser": "Safari",
+                                    "$browser_language": "en-US",
+                                    "$browser_language_prefix": "en",
+                                    "$browser_type": "bot",
+                                    "$browser_version": 18.4,
+                                    "$config_defaults": "unset",
+                                    "$configured_session_timeout_ms": 1800000,
+                                    "$current_url": "<fixture-origin>/",
+                                    "$dead_clicks_enabled_server_side": false,
+                                    "$debug_first_full_snapshot_timestamp": 1704067201100,
+                                    "$device_id": "generated-id-1",
+                                    "$device_type": "Desktop",
+                                    "$feature/compat-enabled": true,
+                                    "$feature/compat-replay-variant": "blue",
+                                    "$feature/compat-variant": "blue",
+                                    "$feature_flag": "compat-replay-variant",
+                                    "$feature_flag_bootstrapped_payload": null,
+                                    "$feature_flag_bootstrapped_response": null,
+                                    "$feature_flag_evaluated_at": 1704067200,
+                                    "$feature_flag_payload": "\"blue\"",
+                                    "$feature_flag_payloads": {
+                                        "compat-replay-variant": "\"blue\"",
+                                        "compat-variant": "\"blue\""
+                                    },
+                                    "$feature_flag_request_id": "generated-id-13",
+                                    "$feature_flag_response": "blue",
+                                    "$host": "<fixture-host>",
+                                    "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                    "$insert_id": "generated-id-16",
+                                    "$is_identified": false,
+                                    "$lib": "web",
+                                    "$lib_custom_api_host": "<fixture-origin>",
+                                    "$lib_rate_limit_remaining_tokens": 99,
+                                    "$lib_version": "<core-version>",
+                                    "$os": "Mac OS X",
+                                    "$os_version": "10.15.7",
+                                    "$pathname": "/",
+                                    "$process_person_profile": false,
+                                    "$raw_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
+                                    "$recording_status": "active",
+                                    "$referrer": "$direct",
+                                    "$referring_domain": "$direct",
+                                    "$screen_height": 768,
+                                    "$screen_width": 1024,
+                                    "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                    "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                    "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                    "$sdk_debug_replay_linked_flag_trigger_status": "trigger_activated",
+                                    "$sdk_debug_replay_rrweb_error": false,
+                                    "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                    "$sdk_dist_channel": "npm",
+                                    "$session_entry_host": "<fixture-host>",
+                                    "$session_entry_pathname": "/",
+                                    "$session_entry_referrer": "$direct",
+                                    "$session_entry_referring_domain": "$direct",
+                                    "$session_entry_url": "<fixture-origin>/",
+                                    "$session_id": "generated-id-2",
+                                    "$session_recording_start_reason": "linked_flag_matched",
+                                    "$time": 1704067204.5,
+                                    "$timezone": "UTC",
+                                    "$timezone_offset": 0,
+                                    "$used_bootstrap_value": false,
+                                    "$viewport_height": 768,
+                                    "$viewport_width": 1024,
+                                    "$web_vitals_enabled_server_side": false,
+                                    "$window_id": "generated-id-4",
+                                    "compatibility_property": "retained",
+                                    "distinct_id": "generated-id-1",
+                                    "token": "phc_COMPAT"
+                                },
+                                "timestamp": "2024-01-01T00:00:04.500Z",
+                                "uuid": "generated-id-17"
+                            },
                             {
                                 "event": "compat-init-return",
                                 "properties": {
@@ -211250,7 +212146,7 @@
                                     "$is_identified": false,
                                     "$lib": "web",
                                     "$lib_custom_api_host": "<fixture-origin>",
-                                    "$lib_rate_limit_remaining_tokens": 97,
+                                    "$lib_rate_limit_remaining_tokens": 96,
                                     "$lib_version": "<core-version>",
                                     "$os": "Mac OS X",
                                     "$os_version": "10.15.7",
@@ -211413,6 +212309,193 @@
                                         "4"
                                     ]
                                 },
+                                "status": 200
+                            },
+                            {
+                                "body": {
+                                    "api_key": "phc_COMPAT",
+                                    "batch": [
+                                        {
+                                            "event": "$feature_flag_called",
+                                            "properties": {
+                                                "$active_feature_flags": [
+                                                    "compat-enabled",
+                                                    "compat-variant",
+                                                    "compat-replay-variant"
+                                                ],
+                                                "$autocapture_disabled_server_side": false,
+                                                "$browser": "Safari",
+                                                "$browser_language": "en-US",
+                                                "$browser_language_prefix": "en",
+                                                "$browser_type": "bot",
+                                                "$browser_version": 18.4,
+                                                "$config_defaults": "unset",
+                                                "$configured_session_timeout_ms": 1800000,
+                                                "$current_url": "<fixture-origin>/",
+                                                "$dead_clicks_enabled_server_side": false,
+                                                "$debug_first_full_snapshot_timestamp": 1704067201100,
+                                                "$device_id": "generated-id-1",
+                                                "$device_type": "Desktop",
+                                                "$feature/compat-enabled": true,
+                                                "$feature/compat-replay-variant": "blue",
+                                                "$feature/compat-variant": "blue",
+                                                "$feature_flag": "compat-replay-variant",
+                                                "$feature_flag_bootstrapped_payload": null,
+                                                "$feature_flag_bootstrapped_response": null,
+                                                "$feature_flag_evaluated_at": 1704067200,
+                                                "$feature_flag_payload": "\"blue\"",
+                                                "$feature_flag_payloads": {
+                                                    "compat-replay-variant": "\"blue\"",
+                                                    "compat-variant": "\"blue\""
+                                                },
+                                                "$feature_flag_request_id": "generated-id-13",
+                                                "$feature_flag_response": "blue",
+                                                "$host": "<fixture-host>",
+                                                "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                                "$insert_id": "generated-id-16",
+                                                "$is_identified": false,
+                                                "$lib": "web",
+                                                "$lib_custom_api_host": "<fixture-origin>",
+                                                "$lib_rate_limit_remaining_tokens": 99,
+                                                "$lib_version": "<core-version>",
+                                                "$os": "Mac OS X",
+                                                "$os_version": "10.15.7",
+                                                "$pathname": "/",
+                                                "$process_person_profile": false,
+                                                "$raw_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
+                                                "$recording_status": "active",
+                                                "$referrer": "$direct",
+                                                "$referring_domain": "$direct",
+                                                "$screen_height": 768,
+                                                "$screen_width": 1024,
+                                                "$sdk_debug_replay_event_trigger_status": "trigger_disabled",
+                                                "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                                "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                                "$sdk_debug_replay_linked_flag_trigger_status": "trigger_activated",
+                                                "$sdk_debug_replay_rrweb_error": false,
+                                                "$sdk_debug_replay_url_trigger_status": "trigger_disabled",
+                                                "$sdk_dist_channel": "npm",
+                                                "$session_entry_host": "<fixture-host>",
+                                                "$session_entry_pathname": "/",
+                                                "$session_entry_referrer": "$direct",
+                                                "$session_entry_referring_domain": "$direct",
+                                                "$session_entry_url": "<fixture-origin>/",
+                                                "$session_id": "generated-id-2",
+                                                "$session_recording_start_reason": "linked_flag_matched",
+                                                "$time": 1704067204.5,
+                                                "$timezone": "UTC",
+                                                "$timezone_offset": 0,
+                                                "$used_bootstrap_value": false,
+                                                "$viewport_height": 768,
+                                                "$viewport_width": 1024,
+                                                "$web_vitals_enabled_server_side": false,
+                                                "$window_id": "generated-id-4",
+                                                "compatibility_property": "retained",
+                                                "distinct_id": "generated-id-1",
+                                                "token": "phc_COMPAT"
+                                            },
+                                            "timestamp": "2024-01-01T00:00:04.500Z",
+                                            "uuid": "generated-id-17"
+                                        }
+                                    ],
+                                    "sent_at": "2024-01-01T00:00:04.500Z"
+                                },
+                                "contentEncoding": null,
+                                "contentType": "application/json",
+                                "method": "POST",
+                                "path": "/e",
+                                "query": {},
+                                "status": 200
+                            },
+                            {
+                                "body": {
+                                    "api_key": "phc_COMPAT",
+                                    "batch": [
+                                        {
+                                            "event": "$feature_flag_called",
+                                            "properties": {
+                                                "$active_feature_flags": [
+                                                    "compat-enabled",
+                                                    "compat-variant",
+                                                    "compat-replay-variant"
+                                                ],
+                                                "$autocapture_disabled_server_side": false,
+                                                "$browser": "Safari",
+                                                "$browser_language": "en-US",
+                                                "$browser_language_prefix": "en",
+                                                "$browser_type": "bot",
+                                                "$browser_version": 18.4,
+                                                "$config_defaults": "unset",
+                                                "$configured_session_timeout_ms": 1800000,
+                                                "$current_url": "<fixture-origin>/",
+                                                "$dead_clicks_enabled_server_side": false,
+                                                "$device_id": "generated-id-1",
+                                                "$device_type": "Desktop",
+                                                "$feature/compat-enabled": true,
+                                                "$feature/compat-replay-variant": "red",
+                                                "$feature/compat-variant": "blue",
+                                                "$feature_flag": "compat-replay-variant",
+                                                "$feature_flag_bootstrapped_payload": null,
+                                                "$feature_flag_bootstrapped_response": null,
+                                                "$feature_flag_evaluated_at": 1704067200,
+                                                "$feature_flag_payload": "\"red\"",
+                                                "$feature_flag_payloads": {
+                                                    "compat-replay-variant": "\"red\"",
+                                                    "compat-variant": "\"blue\""
+                                                },
+                                                "$feature_flag_request_id": "generated-id-10",
+                                                "$feature_flag_response": "red",
+                                                "$host": "<fixture-host>",
+                                                "$initialization_time": "2024-01-01T00:00:01.000Z",
+                                                "$insert_id": "generated-id-14",
+                                                "$is_identified": false,
+                                                "$lib": "web",
+                                                "$lib_custom_api_host": "<fixture-origin>",
+                                                "$lib_rate_limit_remaining_tokens": 97,
+                                                "$lib_version": "<core-version>",
+                                                "$os": "Mac OS X",
+                                                "$os_version": "10.15.7",
+                                                "$pathname": "/",
+                                                "$process_person_profile": false,
+                                                "$raw_user_agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15",
+                                                "$recording_status": "buffering",
+                                                "$referrer": "$direct",
+                                                "$referring_domain": "$direct",
+                                                "$screen_height": 768,
+                                                "$screen_width": 1024,
+                                                "$sdk_debug_replay_flushed_size": "<encoded-size>",
+                                                "$sdk_debug_replay_internal_buffer_length": "<buffer-count>",
+                                                "$sdk_debug_replay_rrweb_error": false,
+                                                "$sdk_dist_channel": "npm",
+                                                "$session_entry_host": "<fixture-host>",
+                                                "$session_entry_pathname": "/",
+                                                "$session_entry_referrer": "$direct",
+                                                "$session_entry_referring_domain": "$direct",
+                                                "$session_entry_url": "<fixture-origin>/",
+                                                "$session_id": "generated-id-2",
+                                                "$time": 1704067201.1,
+                                                "$timezone": "UTC",
+                                                "$timezone_offset": 0,
+                                                "$used_bootstrap_value": false,
+                                                "$viewport_height": 768,
+                                                "$viewport_width": 1024,
+                                                "$web_vitals_enabled_server_side": false,
+                                                "$window_id": "generated-id-4",
+                                                "compatibility_property": "retained",
+                                                "distinct_id": "generated-id-1",
+                                                "token": "phc_COMPAT"
+                                            },
+                                            "timestamp": "2024-01-01T00:00:01.100Z",
+                                            "uuid": "generated-id-15"
+                                        }
+                                    ],
+                                    "sent_at": "2024-01-01T00:00:01.100Z"
+                                },
+                                "contentEncoding": null,
+                                "contentType": "application/json",
+                                "method": "POST",
+                                "path": "/e",
+                                "query": {},
                                 "status": 200
                             },
                             {
@@ -211670,7 +212753,7 @@
                                                 "$is_identified": false,
                                                 "$lib": "web",
                                                 "$lib_custom_api_host": "<fixture-origin>",
-                                                "$lib_rate_limit_remaining_tokens": 97,
+                                                "$lib_rate_limit_remaining_tokens": 96,
                                                 "$lib_version": "<core-version>",
                                                 "$os": "Mac OS X",
                                                 "$os_version": "10.15.7",
@@ -212023,6 +213106,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -212306,7 +213390,7 @@
                                     },
                                     "sent_at": "2024-01-01T00:00:05.300Z",
                                     "timestamp": "2024-01-01T00:00:05.300Z",
-                                    "uuid": "generated-id-14"
+                                    "uuid": "generated-id-18"
                                 },
                                 "contentEncoding": null,
                                 "contentType": "application/json",
@@ -212629,6 +213713,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -212912,7 +213997,7 @@
                                 },
                                 "sent_at": "2024-01-01T00:00:05.300Z",
                                 "timestamp": "2024-01-01T00:00:05.300Z",
-                                "uuid": "generated-id-14"
+                                "uuid": "generated-id-18"
                             }
                         ]
                     },
@@ -214745,6 +215830,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -215318,6 +216404,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -217818,6 +218905,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -218276,6 +219364,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -221387,6 +222476,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -221922,6 +223012,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -222510,6 +223601,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -223088,6 +224180,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }
@@ -225181,6 +226274,7 @@
                                                             },
                                                             "maskTextClass": "ph-mask",
                                                             "maskTextSelector": ".ph-mask",
+                                                            "maxDepth": 100,
                                                             "recordCrossOriginIframes": false,
                                                             "slimDOMOptions": {}
                                                         }
@@ -226208,6 +227302,7 @@
                                                         },
                                                         "maskTextClass": "ph-mask",
                                                         "maskTextSelector": ".ph-mask",
+                                                        "maxDepth": 100,
                                                         "recordCrossOriginIframes": false,
                                                         "slimDOMOptions": {}
                                                     }

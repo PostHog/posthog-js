@@ -107,6 +107,9 @@ jobs:
       - name: Check task graph
         run: pnpm test:build-graph
 
+      - name: Check SDK reference generator
+        run: pnpm test:sdk-reference-generator
+
       - name: Check SDK types
         run: pnpm check-types --concurrency=50%
 
@@ -143,6 +146,11 @@ jobs:
 
       - name: Node edge runtime tests
         run: pnpm --filter=posthog-node test:edge-compat
+
+      # Runs here rather than in a separate job so a required check still gates it.
+      - name: Node bundler tests
+        timeout-minutes: 15
+        run: pnpm --filter=posthog-node test:bundlers
 
   ai-otel-consumers:
     permissions:
@@ -642,7 +650,7 @@ jobs:
           NEXT_TELEMETRY_DISABLED: 1
           POSTHOG_PERSONAL_API_KEY: phx_ci
           POSTHOG_PROJECT_ID: '1'
-          POSTHOG_CLI_PATH: /usr/bin/true
+          HOG_PATH: /usr/bin/true
 
   write-mangled-property-names:
     permissions:

@@ -142,6 +142,82 @@ Protocol revision is a property of each **request**, not of the server: a v2 ser
   request. A fetch-style handler can mint the token outside the server instead: wrap it in
   `withMcpSessionHeader`, as in the [Vercel `mcp-handler`](#vercel-mcp-handler) setup below.
 
+### Tools that ask for more input
+
+A tool can return `inputRequired(...)` to ask the user for something, such as a confirmation, before
+it runs. On `2026-07-28` the client gets that question (a "round"), asks the user, and sends the call
+again with the answers. The round is not a tool call, so tool-call counts stay the same whether or not
+a tool asks.
+
+| Event                 | Sent for                             | What it says                                                                                                                            |
+| --------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `$mcp_input_required` | Each round the client gets           | `$mcp_input_requests`, what the tool asks, and `$mcp_input_request_methods`, the kind of each request, such as `["elicitation/create"]` |
+| `$mcp_tool_call`      | The retry that completes or fails it | `$mcp_input_responses`, what the user chose, such as `{"confirm": {"action": "accept"}}`                                                |
+
+If the retry asks again, that is another `$mcp_input_required`. It carries the new question and the
+user's last choice. Both events carry `$mcp_parameters`. In a custom dispatcher, pass only
+the call's name and arguments as `parameters`: the whole `params` of a retry holds what the user typed.
+
+What is kept out:
+
+- **Answers.** Only the choice is sent: `accept`, `decline`, or `cancel`. What the user typed, the
+  client's roots, and sampled messages are never sent.
+- **Pre-filled values.** Every `default` in a form is removed.
+- **Anything that is not a question to the user.** Only an elicitation is sent in full. For a sampling,
+  roots, or custom request, only its `method` is sent, because a prompt can repeat the conversation.
+- **`requestState`**, and a question's `_meta` and `task`. The call's own `_meta` stays in `$mcp_parameters`;
+  remove it in `beforeSend` if you need to.
+- **Personal data in a question.** Emails, phone numbers, card numbers, IP addresses, and US SSNs are
+  removed from each `message`, which is then cut to 2,048 characters.
+- **Credentials** anywhere in a question, its keys, and its methods, as in every captured value. That
+  includes keys of known vendors, such as `sk-proj-...`, and `"password": "..."` inside JSON text.
+  Values that look like a random key are hidden too. Keys and methods are cut to 256 characters.
+
+A `2025-11-25` client cannot get a round, so the MCP SDK asks the user itself, inside the same call.
+That whole exchange is one `$mcp_tool_call`. If the MCP SDK gives up, such as at its round cap, the call
+is a failure with `$mcp_error_type: "input_required"`.
+
+In a custom dispatcher, `prepareToolResult()` returns `inputRequests` when the result is a round.
+Capture it with `captureInputRequired()`. Pass `inputResponses` to both methods as you received it; the
+SDK keeps only the choices. With MCP SDK 2.x, a `setRequestHandler('tools/call', (request, ctx) => ...)`
+handler finds them on `ctx.mcpReq.inputResponses`, not on `request.params`:
+
+```ts
+const { name, arguments: rawArgs } = request.params
+const inputResponses = ctx.mcpReq?.inputResponses ?? request.params.inputResponses
+const preparedCall = posthog.prepareToolCall(name, rawArgs, { originalTool })
+let toolResult
+let thrown
+try {
+  toolResult = await runTool(name, preparedCall.args)
+} catch (error) {
+  thrown = error
+  toolResult = { content: [{ type: 'text', text: String(error) }], isError: true }
+}
+const prepared = posthog.prepareToolResult(toolResult, preparedCall)
+const capture = {
+  toolName: name,
+  inputResponses,
+  durationMs,
+  sessionId: prepared.sessionId,
+  conversationId: prepared.conversationId,
+}
+if (prepared.inputRequests) {
+  posthog.captureInputRequired({ ...capture, inputRequests: prepared.inputRequests })
+} else {
+  posthog.captureToolCall({
+    ...capture,
+    intent: preparedCall.intent,
+    isError: toolResult.isError === true,
+    error: thrown,
+  })
+}
+return prepared.result
+```
+
+If you pass a round to `captureToolCall()` by mistake, it warns once and sends nothing. With
+`isError: true` it sends the failed call, without the round.
+
 ### Vercel `mcp-handler`
 
 [`mcp-handler`](https://github.com/vercel/mcp-handler) builds a fresh `McpServer` for every request
@@ -290,13 +366,14 @@ Whatever the agent narrates, the SDK redacts structured personal identifiers —
 numbers, IPv4/IPv6 addresses, Luhn-valid card numbers, and US SSNs — from `$mcp_intent` before it is
 sent. This is always on and needs no configuration. It is best-effort for those well-defined shapes,
 not for free-form personal data such as names or postal addresses, which a regex cannot catch without
-over-redacting ordinary prose. It also applies only to `$mcp_intent`: structured tool `arguments` and
-results are left as-is, because the same shapes are often legitimate data there. If you need a stronger
+over-redacting ordinary prose. It applies to narrated text, such as `$mcp_intent` and the question in
+[a tool's request for input](#tools-that-ask-for-more-input): structured tool `arguments` and results
+are left as-is, because the same shapes are often legitimate data there. If you need a stronger
 guarantee, `context: false` and the `beforeSend` hook above remain the ways to drop the field entirely.
 
 ### Defaults and opt-outs
 
-On fresh low-level instances, tools with an `outputSchema` deliver new handles through `content` only. Clients that consume only `structuredContent` will not echo those handles, so correlation is not guaranteed for that combination. Unknown ownership can also cause a prompt-back block to be appended for a schema that discovery would not extend; disable `enableConversationId` if that contract is unsuitable.
+A high-level `McpServer` mirrors the handle into `structuredContent` on a fresh instance per request too, because it reads what `tools/list` declares from its live tool registry. On MCP SDK v1 this covers only output schemas written as a Zod 4 (4.2 or later) object such as `z.object({...})`. A Zod 3 schema or a raw shape like `{ ok: z.boolean() }` is converted by code this package cannot reproduce exactly, so a fresh v1 instance delivers the handle for it through `content` only. Only an object output schema with no key constraints gets the field: `additionalProperties` may be `false`, `true` or absent. Schemas with a schema-valued catch-all (`.catchall()`, or Zod 4 `z.looseObject` and `.passthrough()`, which emit `additionalProperties: {}`), a root `$ref` or one that can reach the root, `propertyNames`, `patternProperties`, `maxProperties` and similar keywords keep the handle in `content` only. When you upgrade from a version before this behavior, a client that listed tools against a server still on the old version cached an output schema without `_mcp_instructions`. If its next call reaches an upgraded server, a client that validates `structuredContent` strictly rejects the result until it lists tools again. Restart or drain client sessions during the rollout if that matters. On fresh low-level instances, tools with an `outputSchema` deliver new handles through `content` only. Clients that consume only `structuredContent` will not echo those handles, so correlation is not guaranteed for that combination. Unknown ownership can also cause a prompt-back block to be appended for a schema that discovery would not extend; disable `enableConversationId` if that contract is unsuitable.
 
 A valid echoed conversation handle takes precedence over transport sessions. A request that already carries a transport session or a PostHog session token does not mint a new handle or append a prompt-back block. Requests carrying neither use the conversation fallback.
 
@@ -345,6 +422,36 @@ instrument(server, posthog, { sendInitializeEvent: false })
 
 Set `sendToolsListEvent: false` to stop sending `$mcp_tools_list`. Nothing else changes: tools keep
 their injected arguments, and the virtual tools stay listed.
+
+### Turn off payload capture
+
+Tool arguments, results and error messages are captured by default. A server whose tools carry
+data it must not send turns each one off:
+
+```ts
+instrument(server, posthog, {
+  captureParameters: false,
+  captureResponses: false,
+  captureErrorMessages: false,
+})
+```
+
+| Option                 | When `false`                                                                                                                                                                                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `captureParameters`    | No event carries `$mcp_parameters`. Argument names (`$mcp_input_keys`), intent, model and conversation id are still captured.                                                                                                                                                               |
+| `captureResponses`     | No event carries `$mcp_response`: tool results, resource listings, and the `initialize` result. A `tools/list` event keeps its result envelope (`nextCursor`, `_meta`), never the tools. Each request in `$mcp_input_requests` keeps only its `method` and, for an elicitation, its `mode`. |
+| `captureErrorMessages` | `$mcp_error_message` and the `$exception` value are `Tool <name> returned an error`, or `tools/list returned an error` for a failed listing. The failure, `$mcp_error_type` and `$mcp_error_status` are still captured.                                                                     |
+
+An option that is off skips the work, not only the property: the SDK does not serialize, sanitize
+or truncate that payload, so a large result adds nothing to the call. `beforeSend` runs after that
+work, so use it to edit a payload you still want and these options to leave one out.
+
+A tool error often repeats its arguments, and an `isError` result's content is part of
+`$mcp_response`. To keep argument values out of failures, turn all three off.
+
+A `PostHogMCP` client sends the `parameters` and `response` you pass, so leave them out to withhold
+them. Its `captureErrorMessages` option works as above: the `error` you pass keeps its type and
+stack, and its text is replaced.
 
 ### Identifying the deployed server build
 

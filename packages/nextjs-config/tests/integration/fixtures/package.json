@@ -3,11 +3,11 @@
   "private": true,
   "packageManager": "pnpm@11.7.0",
   "dependencies": {
-    "@posthog/cli": "0.19.1",
     "core-js": "3.49.0",
     "cross-spawn": "7.0.6",
-    "dompurify": "3.4.18",
+    "dompurify": "3.5.0",
     "fflate": "0.4.9",
+    "hog": "1.0.0",
     "preact": "10.29.3",
     "query-selector-shadow-dom": "1.0.1",
     "semver": "7.8.5",

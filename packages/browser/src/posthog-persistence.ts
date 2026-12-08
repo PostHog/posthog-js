@@ -1150,6 +1150,10 @@ export class PostHogPersistence {
         return this._splitStorageEligible && !!config['split_storage']
     }
 
+    _isCookieOnly(): boolean {
+        return this._storage === cookieStore
+    }
+
     properties(): Properties {
         const p: Properties = {}
 

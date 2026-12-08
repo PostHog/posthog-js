@@ -4,6 +4,16 @@
 // Licensed under the MIT License: https://github.com/agentcathq/agentcat-typescript-sdk/blob/main/LICENSE
 
 import { ErrorTracking as CoreErrorTracking } from '@posthog/core'
+import type { McpEvent } from '../types'
+
+const coercers: CoreErrorTracking.ErrorTrackingCoercer<any>[] = [
+  new CoreErrorTracking.EventCoercer(),
+  new CoreErrorTracking.ErrorCoercer(),
+  new CoreErrorTracking.ObjectCoercer(),
+  new CoreErrorTracking.StringCoercer(),
+  new CoreErrorTracking.PrimitiveCoercer(),
+]
+const stackParser = CoreErrorTracking.createStackParser('node:javascript', CoreErrorTracking.nodeStackLineParser)
 
 /**
  * Builds PostHog error-tracking properties (`$exception_list`) from arbitrary
@@ -12,16 +22,42 @@ import { ErrorTracking as CoreErrorTracking } from '@posthog/core'
  * builder, minus the Node-only frame modifiers (source context, relative
  * paths) which live in the `posthog-node` package and require async fs access.
  */
-const errorPropertiesBuilder = new CoreErrorTracking.ErrorPropertiesBuilder(
-  [
-    new CoreErrorTracking.EventCoercer(),
-    new CoreErrorTracking.ErrorCoercer(),
-    new CoreErrorTracking.ObjectCoercer(),
-    new CoreErrorTracking.StringCoercer(),
-    new CoreErrorTracking.PrimitiveCoercer(),
-  ],
-  CoreErrorTracking.createStackParser('node:javascript', CoreErrorTracking.nodeStackLineParser)
+const errorPropertiesBuilder = new CoreErrorTracking.ErrorPropertiesBuilder(coercers, stackParser)
+
+/**
+ * The same, for a failure whose text is withheld. Every value the builder reads, from the thrown
+ * one to its causes, aggregate members and wrapped errors, passes through a coercer, so each one
+ * has its message cut from the top of its stack before the stack is parsed.
+ */
+const withheldTextBuilder = new CoreErrorTracking.ErrorPropertiesBuilder(
+  coercers.map(cuttingMessageFromStack),
+  stackParser
 )
+
+function cuttingMessageFromStack(
+  coercer: CoreErrorTracking.ErrorTrackingCoercer<any>
+): CoreErrorTracking.ErrorTrackingCoercer<any> {
+  return {
+    match: (input): input is unknown => coercer.match(input),
+    coerce: (input, ctx) => {
+      const exception = coercer.coerce(input, ctx)
+      // A stack from anywhere else, such as a wrapped error's, was cut when that value was read.
+      if (
+        exception?.stack === undefined ||
+        (exception.stack !== readField(input, 'stack') && exception.stack !== readField(input, 'stacktrace'))
+      ) {
+        return exception
+      }
+      // An engine opens an error's stack with the line `Error.prototype.toString` writes.
+      const header = Error.prototype.toString.call(input)
+      // A stack that does not open with the message as it reads now cannot be told apart from it.
+      return {
+        ...exception,
+        stack: exception.stack.startsWith(header) ? exception.stack.slice(header.length) : undefined,
+      }
+    },
+  }
+}
 
 interface CallToolContentPart {
   text?: unknown
@@ -44,18 +80,42 @@ interface CallToolResult {
  * @param fallback - Captured instead when reading `error` throws.
  * @returns Core `ErrorProperties` ready to spread onto a `$exception` event.
  */
-export function captureException(error: unknown, fallback?: unknown): CoreErrorTracking.ErrorProperties {
+export function captureException(
+  error: unknown,
+  fallback?: unknown,
+  builder = errorPropertiesBuilder
+): CoreErrorTracking.ErrorProperties {
   // MCP SDK 1.21.0+ converts tool errors to CallToolResult, which the core
   // coercers don't recognize. Extract the human-readable message first so the
   // exception still carries something useful.
   try {
     const normalized = isCallToolResult(error) ? extractCallToolResultMessage(error) : error
-    return errorPropertiesBuilder.buildFromUnknown(normalized)
+    return builder.buildFromUnknown(normalized)
   } catch {
     // A thrown value can carry getters that throw; the failure still gets recorded.
     return fallback === undefined
-      ? errorPropertiesBuilder.buildFromUnknown('Unknown error')
-      : captureException(fallback)
+      ? builder.buildFromUnknown('Unknown error')
+      : captureException(fallback, undefined, builder)
+  }
+}
+
+/**
+ * Records a failure on `event`. With `withholdText`, a thrown value is still read for its type
+ * and stack, and its text is replaced before the event is sent. An `isError` result has neither:
+ * its content is the response, so it is not read at all.
+ */
+export function setEventError(event: McpEvent, withholdText: boolean, error: unknown, fallback?: unknown): void {
+  const builder = withholdText ? withheldTextBuilder : errorPropertiesBuilder
+  event.error = captureException(withholdText && isUnreadResult(error) ? '' : error, fallback, builder)
+  event.withholdErrorText = withholdText
+}
+
+function isUnreadResult(error: unknown): boolean {
+  try {
+    return isCallToolResult(error)
+  } catch {
+    // `captureException` recovers from a value that throws when read.
+    return false
   }
 }
 

@@ -92,8 +92,12 @@ try {
       readdirSync(stage).find((filename) => filename.endsWith('.tgz'))
     )
   }
-  // On capture-v1, @posthog/nuxt stays on posthog-node 5 from npm, so only nuxt itself is packed.
-  const packageTarball = packBuiltPackage(packageRoot, 'nuxt-package')
+  // On capture-v1, @posthog/nuxt stays on posthog-node 5 from npm. @posthog/plugin-utils is packed with it,
+  // because a change to the module can need a plugin-utils export that npm doesn't have yet.
+  const pluginUtilsTarball = packBuiltPackage(join(packageRoot, '..', 'plugin-utils'), 'plugin-utils-package')
+  const packageTarball = packBuiltPackage(packageRoot, 'nuxt-package', {
+    '@posthog/plugin-utils': `file:${pluginUtilsTarball}`,
+  })
   let resolveCapture
   const capture = new Promise((resolve) => {
     resolveCapture = resolve
@@ -147,6 +151,15 @@ try {
 
   await waitForPackages(packagesToWaitFor)
   execFileSync('pnpm', ['install', '--ignore-scripts', '--no-frozen-lockfile'], { cwd: fixtureDir, stdio: 'inherit' })
+  const nuxtConfigPath = join(fixtureDir, 'nuxt.config.mjs')
+  const nuxtConfig = readFileSync(nuxtConfigPath, 'utf8')
+  writeFileSync(nuxtConfigPath, nuxtConfig.replace('serverConfig: {', 'serverConfig: { before_send: () => null,'))
+  assert.throws(
+    () => execFileSync('pnpm', ['exec', 'nuxt', 'build'], { cwd: fixtureDir, stdio: 'pipe' }),
+    (error) => `${error.stdout}${error.stderr}`.includes('posthogConfig.serverConfig.before_send cannot be a function'),
+    'a function in serverConfig fails the build'
+  )
+  writeFileSync(nuxtConfigPath, nuxtConfig)
   execFileSync('pnpm', ['exec', 'nuxt', 'build'], { cwd: fixtureDir, stdio: 'inherit' })
 
   const nuxtPort = await availablePort()
