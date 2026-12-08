@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.8.3
+
+### Patch Changes
+
+- [#6097](https://github.com/PostHog/posthog-js/pull/6097) [`16512d0`](https://github.com/PostHog/posthog-js/commit/16512d0680eeb43abb1d452aeb4c750c5751fa88) Thanks [@andehen](https://github.com/andehen)! - Local evaluation no longer evaluates a config version 2 flag whose boolean default is null, or whose `gt`, `gte`, `lt` or `lte` filter holds a string that is not a finite decimal number, such as `"abc"` or `"Infinity"`. Such a flag falls back to a remote request, or has no value with `onlyEvaluateLocally`.
+  (2026-12-08)
+
 ## 6.8.2
 
 ### Patch Changes
