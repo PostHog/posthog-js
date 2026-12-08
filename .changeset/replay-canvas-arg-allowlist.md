@@ -2,4 +2,4 @@
 'posthog-js': patch
 ---
 
-Canvas replay builds only the argument types the recorder produces, and applies only canvas context methods and properties
+Decode only the canvas argument types the recorder produces during replay, and apply only canvas context methods and properties.
