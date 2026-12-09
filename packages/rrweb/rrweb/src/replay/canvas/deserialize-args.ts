@@ -1,6 +1,7 @@
 import { decode } from 'base64-arraybuffer';
 import type { Replayer } from '../';
 import type { CanvasArg, SerializedCanvasArg } from '@posthog/rrweb-types';
+import { isCanvasApiMember, type CanvasApi } from './api-members';
 
 // TODO: add ability to wipe this list
 type GLVarMap = Map<string, any[]>;
@@ -174,6 +175,8 @@ const MAX_ARG_DEPTH = 32;
  * This returns the method, or the setter of an accessor, that the context's
  * API prototypes define for that name, and undefined for anything else.
  *
+ * The name must be a member of the canvas API, so a member an integration
+ * adds to a context prototype under its own name is never used.
  * The walk starts at the context's prototype, so members an integration adds
  * to the context object itself are never used, even when they shadow an API
  * member. Callers invoke the returned function directly for the same reason.
@@ -184,12 +187,11 @@ const MAX_ARG_DEPTH = 32;
  */
 export function canvasContextMember(
   ctx: object,
+  api: CanvasApi,
   property: unknown,
   kind: 'method' | 'setter',
 ): ((this: unknown, ...args: unknown[]) => unknown) | undefined {
-  if (typeof property !== 'string' || property === 'constructor') {
-    return undefined;
-  }
+  if (!isCanvasApiMember(api, property, kind)) return undefined;
   let owner = Object.getPrototypeOf(ctx) as object | null;
   while (owner && Object.getPrototypeOf(owner) !== null) {
     const descriptor = Object.getOwnPropertyDescriptor(owner, property);
@@ -212,51 +214,132 @@ type CanvasContextOrNull =
   | WebGL2RenderingContext
   | null;
 
+// What a preload pass reports back, and how it limits the work.
+export type CanvasPreloadStatus = {
+  isUnchanged: boolean;
+  // Every ImageBitmap the pass decoded, so the caller can count their size.
+  bitmaps?: ImageBitmap[];
+  // Leaves a recorded ImageBitmap as recorded, and sets skippedBitmap.
+  skipBitmaps?: boolean;
+  skippedBitmap?: boolean;
+};
+
+// Stands for a recorded image until every argument that was decoded with it
+// is known to be supported. Creating the image starts a request for its URL,
+// and a command that replay rejects must not start one.
+class DeferredImage {
+  constructor(readonly src: string) {}
+}
+
+function loadImages(imageMap: Replayer['imageMap'], value: unknown): unknown {
+  if (value instanceof DeferredImage) {
+    let image = imageMap.get(value.src);
+    if (!image) {
+      image = new Image();
+      image.src = value.src;
+      imageMap.set(value.src, image);
+    }
+    return image;
+  }
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index++) {
+      value[index] = loadImages(imageMap, value[index]);
+    }
+  }
+  return value;
+}
+
 export function deserializeArg(
   imageMap: Replayer['imageMap'],
   ctx: CanvasContextOrNull,
-  preload?: {
-    isUnchanged: boolean;
-  },
+  preload?: CanvasPreloadStatus,
   missingReferences?: string[],
 ): (arg: CanvasArg) => Promise<any> {
-  return deserializeArgAtDepth(imageMap, ctx, preload, missingReferences, 0);
+  const decode = deserializeArgAtDepth(
+    ctx,
+    preload,
+    missingReferences,
+    0,
+    true,
+  );
+  return async (arg) => loadImages(imageMap, await decode(arg));
+}
+
+/**
+ * Decodes the argument lists of the commands that replay applies together.
+ * Recorded images start to load only after every list decoded, so one
+ * unsupported argument stops the image requests of the whole group.
+ */
+export async function deserializeArgLists(
+  imageMap: Replayer['imageMap'],
+  ctx: CanvasContextOrNull,
+  argLists: unknown[][],
+  preload?: CanvasPreloadStatus,
+  missingReferences?: string[],
+): Promise<any[][]> {
+  const decode = deserializeArgAtDepth(
+    ctx,
+    preload,
+    missingReferences,
+    0,
+    true,
+  );
+  const decoded = await Promise.all(
+    argLists.map((args) => Promise.all((args as CanvasArg[]).map(decode))),
+  );
+  return decoded.map((args) => loadImages(imageMap, args) as any[]);
 }
 
 // A malformed or unsupported argument rejects. The dispatchers report it
 // through their error handler and skip the mutation (for 2D, the commands of
 // that event), and playback continues.
+// A recorded image is supported as an argument, or in a list of arguments,
+// and not inside the data of another type. The recorder never writes one
+// there, and the types that take data reject it.
 function deserializeArgAtDepth(
-  imageMap: Replayer['imageMap'],
   ctx: CanvasContextOrNull,
-  preload: { isUnchanged: boolean } | undefined,
+  preload: CanvasPreloadStatus | undefined,
   missingReferences: string[] | undefined,
   depth: number,
+  allowImage: boolean,
 ): (arg: CanvasArg) => Promise<any> {
   return async (arg: CanvasArg): Promise<any> => {
     if (depth > MAX_ARG_DEPTH) throw unsupportedArg();
     const decodeNested = deserializeArgAtDepth(
-      imageMap,
       ctx,
       preload,
       missingReferences,
       depth + 1,
+      allowImage,
+    );
+    const decodeData = deserializeArgAtDepth(
+      ctx,
+      preload,
+      missingReferences,
+      depth + 1,
+      false,
     );
     if (arg && typeof arg === 'object' && 'rr_type' in arg) {
       if (preload) preload.isUnchanged = false;
       if (arg.rr_type === 'ImageBitmap' && 'args' in arg) {
         if (!Array.isArray(arg.args)) throw unsupportedArg();
-        const args = (await decodeNested(arg.args)) as unknown[];
+        if (preload?.skipBitmaps) {
+          preload.skippedBitmap = true;
+          return arg;
+        }
+        const args = (await decodeData(arg.args)) as unknown[];
         // The recorder builds an ImageBitmap from a Blob only. Refusing any
         // other argument keeps recorded resize options from sizing the bitmap.
         if (!args.every((value) => value instanceof Blob)) {
           throw unsupportedArg();
         }
         // oxlint-disable-next-line prefer-spread
-        return await createImageBitmap.apply(
+        const bitmap = await createImageBitmap.apply(
           null,
           args as unknown as Parameters<typeof createImageBitmap>,
         );
+        preload?.bitmaps?.push(bitmap);
+        return bitmap;
       } else if ('index' in arg) {
         if (preload || ctx === null) return arg; // we are preloading, ctx is unknown
         const { rr_type: name, index } = arg;
@@ -266,24 +349,16 @@ function deserializeArgAtDepth(
         const { rr_type: name, args } = arg;
         const decodeArgs = ARGS_DECODERS.get(name);
         if (!decodeArgs || !Array.isArray(args)) throw unsupportedArg();
-        return await decodeArgs(args, decodeNested);
+        return await decodeArgs(args, decodeData);
       } else if ('base64' in arg) {
         if (typeof arg.base64 !== 'string') throw unsupportedArg();
         return decode(arg.base64);
       } else if ('src' in arg) {
-        if (typeof arg.src !== 'string') throw unsupportedArg();
-        const image = imageMap.get(arg.src);
-        if (image) {
-          return image;
-        } else {
-          const image = new Image();
-          image.src = arg.src;
-          imageMap.set(arg.src, image);
-          return image;
-        }
+        if (typeof arg.src !== 'string' || !allowImage) throw unsupportedArg();
+        return new DeferredImage(arg.src);
       } else if ('data' in arg && arg.rr_type === 'Blob') {
         if (!Array.isArray(arg.data)) throw unsupportedArg();
-        const blobContents = await Promise.all(arg.data.map(decodeNested));
+        const blobContents = await Promise.all(arg.data.map(decodeData));
         const blob = new Blob(blobContents, {
           type: typeof arg.type === 'string' ? arg.type : undefined,
         });

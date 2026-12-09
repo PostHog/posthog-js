@@ -276,6 +276,23 @@ describe('deserializeArg', () => {
     ).toBe(image);
   });
 
+  it.each([
+    ['ImageBitmap', (image: unknown) => ({ rr_type: 'ImageBitmap', args: [image] })],
+    ['DataView', (image: unknown) => ({ rr_type: 'DataView', args: [image, 0, 0] })],
+    ['ImageData', (image: unknown) => ({ rr_type: 'ImageData', args: [image, 1, 1] })],
+    ['Blob', (image: unknown) => ({ rr_type: 'Blob', data: [image] })],
+  ])('rejects a recorded image in the data of a %s without creating it', async (_, wrap) => {
+    const imageMap = new Map();
+
+    await expect(
+      deserializeArg(
+        imageMap,
+        context,
+      )(wrap({ rr_type: 'HTMLImageElement', src: 'http://example.com/image.png' }) as any),
+    ).rejects.toThrow('Unsupported canvas argument');
+    expect(imageMap.size).toBe(0);
+  });
+
   it('should support blobs', async () => {
     const arrayBuffer = new Uint8Array([1, 2, 0, 4]).buffer;
     const expected = new Blob([arrayBuffer], { type: 'image/png' });

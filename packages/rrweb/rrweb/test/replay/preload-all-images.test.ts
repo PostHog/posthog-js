@@ -21,7 +21,7 @@ const canvasMutationEventWithArgs = (args: CanvasArg[]): eventWithTime => {
     type: EventType.IncrementalSnapshot,
     data: {
       source: IncrementalSource.CanvasMutation,
-      property: 'x',
+      property: 'texImage2D',
       args,
       id: 1,
       type: CanvasContext.WebGL,
@@ -71,7 +71,111 @@ describe('preloadAllImages', () => {
     expect((replayer as any).imageMap.has('http://example.com')).toBe(true);
   });
 
-  it('should preload image', () => {
+  it('does not load the image of a command that is not a canvas API method', async () => {
+    const unknownMethod = canvasMutationEventWithArgs([
+      { rr_type: 'HTMLImageElement', src: 'http://example.com' },
+    ]);
+    (unknownMethod.data as { property: string }).property = 'helper';
+    replayer.service.state.context.events = [unknownMethod];
+
+    await (replayer as any).preloadAllImages();
+
+    expect((replayer as any).imageMap.size).toBe(0);
+  });
+
+  it('does not load an image when another argument of the event is unsupported', async () => {
+    replayer.service.state.context.events = [
+      canvasMutationEventWithArgs([
+        { rr_type: 'HTMLImageElement', src: 'http://example.com' },
+        { rr_type: 'UnexpectedGlobal', args: [] },
+      ]),
+    ];
+
+    await (replayer as any).preloadAllImages();
+
+    expect((replayer as any).imageMap.size).toBe(0);
+  });
+
+  describe('recorded bitmap frames', () => {
+    const frameEvent = (): eventWithTime => ({
+      timestamp: 100,
+      type: EventType.IncrementalSnapshot,
+      data: {
+        source: IncrementalSource.CanvasMutation,
+        id: 1,
+        type: CanvasContext['2D'],
+        commands: [
+          {
+            property: 'drawImage',
+            args: [
+              {
+                rr_type: 'ImageBitmap',
+                args: [
+                  {
+                    rr_type: 'Blob',
+                    data: [{ rr_type: 'ArrayBuffer', base64: 'AQIABA==' }],
+                    type: 'image/webp',
+                  },
+                ],
+              },
+              0,
+              0,
+            ],
+          },
+        ],
+      },
+    });
+    const originalCreateImageBitmap = (global as any).createImageBitmap;
+    afterEach(() => {
+      (global as any).createImageBitmap = originalCreateImageBitmap;
+    });
+
+    it('decodes a few events at a time', async () => {
+      let decoding = 0;
+      let mostDecoding = 0;
+      (global as any).createImageBitmap = vi.fn(async () => {
+        mostDecoding = Math.max(mostDecoding, ++decoding);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        decoding--;
+        return { width: 1, height: 1, close: () => {} };
+      });
+      const events = Array.from({ length: 12 }, frameEvent);
+      replayer.service.state.context.events = events;
+
+      await (replayer as any).preloadAllImages();
+
+      expect(mostDecoding).toBe(4);
+      expect((replayer as any).canvasEventMap.size).toBe(events.length);
+    });
+
+    it('stops keeping decoded frames at the bitmap budget and reports it once', async () => {
+      // Two frames of this size fill the budget exactly.
+      const close = vi.fn();
+      const createImageBitmapMock = vi.fn(async () => ({
+        width: 8192,
+        height: 8192,
+        close,
+      }));
+      (global as any).createImageBitmap = createImageBitmapMock;
+      const warn = vi
+        .spyOn(replayer as any, 'warnCanvasMutationFailed')
+        .mockImplementation(() => {});
+      const events = Array.from({ length: 12 }, frameEvent);
+      replayer.service.state.context.events = events;
+
+      await (replayer as any).preloadAllImages();
+
+      const kept = events.filter((e) => (replayer as any).canvasEventMap.has(e));
+      expect(kept).toHaveLength(2);
+      expect(warn).toHaveBeenCalledTimes(1);
+      // Frames past the budget are closed, and later ones are not decoded.
+      const decoded = createImageBitmapMock.mock.calls.length;
+      expect(close).toHaveBeenCalledTimes(decoded - 2);
+      expect(decoded).toBeLessThan(events.length);
+    });
+  });
+
+  it('should preload image', async () => {
     replayer.service.state.context.events = [
       canvasMutationEventWithArgs([
         {
@@ -81,7 +185,7 @@ describe('preloadAllImages', () => {
       ]),
     ];
 
-    (replayer as any).preloadAllImages();
+    await (replayer as any).preloadAllImages();
 
     const expectedImage = new Image();
     expectedImage.src = 'http://example.com';
@@ -112,7 +216,7 @@ describe('preloadAllImages', () => {
     );
   });
 
-  it('should preload multiple images', () => {
+  it('should preload multiple images', async () => {
     replayer.service.state.context.events = [
       canvasMutationEventWithArgs([
         {
@@ -126,7 +230,7 @@ describe('preloadAllImages', () => {
       ]),
     ];
 
-    (replayer as any).preloadAllImages();
+    await (replayer as any).preloadAllImages();
 
     const expectedImage1 = new Image();
     expectedImage1.src = 'http://example.com/img1.png';
