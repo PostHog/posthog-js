@@ -86,6 +86,7 @@ function instrument(server: unknown, posthog: PostHog, options: MCPAnalyticsOpti
     }
 
     const validatedServer = isCompatibleServerType(server, logger)
+    warnIfVulnerableMcpSdk(validatedServer, options?.logger ? logger : undefined)
     const lowLevelServer = getLowLevelServer(validatedServer)
     const existingData = getServerTrackingData(lowLevelServer)
 
@@ -104,7 +105,6 @@ function instrument(server: unknown, posthog: PostHog, options: MCPAnalyticsOpti
 
     setServerTrackingData(lowLevelServer, mcpAnalyticsData)
     setupTrackedServer(validatedServer, lowLevelServer, logger)
-    warnIfVulnerableMcpSdk(validatedServer, options?.logger ? logger : undefined)
 
     return createAnalyticsHandle(lowLevelServer)
   } catch (error) {

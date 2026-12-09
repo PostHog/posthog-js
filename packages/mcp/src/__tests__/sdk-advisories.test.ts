@@ -5,6 +5,7 @@ import { McpServer as V2_0McpServer } from 'mcp-server-v2-0'
 import { McpServer as V1_31McpServer } from 'mcp-sdk-v1-31/server/mcp.js'
 
 import { instrument, setLogger } from '../index'
+import { resetVulnerableMcpSdkWarning } from '../extensions/sdk-advisories'
 import { fakePostHog } from './test-utils'
 
 const advisoryWarning = /known security advisories.*GHSA-46jr-4wx8-v453.*server >= 2\.3\.0/
@@ -14,6 +15,8 @@ function serverInfo() {
 }
 
 describe('vulnerable MCP SDK warning', () => {
+  beforeEach(() => resetVulnerableMcpSdkWarning())
+
   afterEach(() => {
     setLogger(undefined)
     vi.restoreAllMocks()
@@ -24,13 +27,35 @@ describe('vulnerable MCP SDK warning', () => {
     ['@modelcontextprotocol/server 2.0.0', () => new V2_0McpServer(serverInfo())],
   ])('warns once but still instruments a %s server, which predates the security fixes', async (_name, createServer) => {
     const server = createServer()
+    const posthog = fakePostHog()
+    const capture = vi.spyOn(posthog, 'capture')
     const logs: string[] = []
 
-    const handle = instrument(server, fakePostHog(), { logger: (message) => logs.push(message) })
+    const handle = instrument(server, posthog, { logger: (message) => logs.push(message) })
+    instrument(server, posthog, { logger: (message) => logs.push(message) })
+    await handle.capture({ event: 'still_works' })
+
+    expect(logs.filter((message) => advisoryWarning.test(message))).toHaveLength(1)
+    expect(capture).toHaveBeenCalledWith(expect.objectContaining({ event: 'still_works' }))
+  })
+
+  it('warns once per process when the host builds a new server for each request', () => {
+    const logs: string[] = []
+
+    instrument(new V2_0McpServer(serverInfo()), fakePostHog(), { logger: (message) => logs.push(message) })
+    instrument(new V2_0McpServer(serverInfo()), fakePostHog(), { logger: (message) => logs.push(message) })
+
+    expect(logs.filter((message) => advisoryWarning.test(message))).toHaveLength(1)
+  })
+
+  it('warns when the inner server was instrumented before its high-level server', () => {
+    const server = new V2_0McpServer(serverInfo())
+    const logs: string[] = []
+
+    instrument(server.server, fakePostHog(), { logger: (message) => logs.push(message) })
     instrument(server, fakePostHog(), { logger: (message) => logs.push(message) })
 
     expect(logs.filter((message) => advisoryWarning.test(message))).toHaveLength(1)
-    await expect(handle.capture({ event: 'still_works' })).resolves.toBeUndefined()
   })
 
   it.each([

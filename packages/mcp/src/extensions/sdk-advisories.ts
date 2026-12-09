@@ -12,10 +12,14 @@ function predatesSecurityFixes(server: unknown): boolean {
   return hasToolRegistry(server) && !('_maxToolInputElements' in (server as object))
 }
 
+// Once per process: a stateless host builds and instruments a new server per request.
+let warned = false
+
 export function warnIfVulnerableMcpSdk(server: unknown, logger: LoggerFn | undefined): void {
-  if (!predatesSecurityFixes(server)) {
+  if (warned || !predatesSecurityFixes(server)) {
     return
   }
+  warned = true
   const message =
     `Warning: this MCP server runs an MCP SDK release with known security advisories (${ADVISORIES.join(', ')}). ` +
     `Upgrade to ${PATCHED_MCP_SDK_VERSIONS}. PostHog analytics keeps working on the current version.`
@@ -24,4 +28,9 @@ export function warnIfVulnerableMcpSdk(server: unknown, logger: LoggerFn | undef
   } else {
     warn(message)
   }
+}
+
+/** @internal Test-only. */
+export function resetVulnerableMcpSdkWarning(): void {
+  warned = false
 }

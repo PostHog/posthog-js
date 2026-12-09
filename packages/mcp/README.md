@@ -14,7 +14,7 @@ From 1.0.0, `@posthog/mcp` follows semver for its API and for the events it send
 
 ## MCP SDK versions
 
-`@posthog/mcp` supports `@modelcontextprotocol/sdk` 1.26.0 or later and `@modelcontextprotocol/server` 2.0.0 or later. Releases before `@modelcontextprotocol/sdk` 1.32.0 and `@modelcontextprotocol/server` 2.3.0 have known security advisories, so upgrade to those versions or later. When `instrument()` sees a high-level `McpServer` from an older release, it logs one warning per server and keeps instrumenting it. A low-level `Server` can't be checked, so it never gets the warning.
+`@posthog/mcp` supports `@modelcontextprotocol/sdk` 1.26.0 or later and `@modelcontextprotocol/server` 2.0.0 or later. Releases before `@modelcontextprotocol/sdk` 1.32.0 and `@modelcontextprotocol/server` 2.3.0 have known security advisories, so upgrade to those versions or later. When `instrument()` sees a high-level `McpServer` from an older release, it logs one warning per process and keeps instrumenting the server. A low-level `Server` can't be checked, so it never gets the warning.
 
 ## Stateless & multi-pod servers
 
