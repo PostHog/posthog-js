@@ -970,13 +970,16 @@ function record<T = eventWithTime>(
             const startedAt = performance.now();
             // Not a checkout: this snapshot arrives after the top frame's own
             // checkout and must stay in its segment.
-            if (recording) callSafely(() => takeFullSnapshot(false));
-            lastAnsweredAt = Date.now();
-            // 10x the snapshot's duration keeps the frame idle about 90% of the time under a request flood.
-            answerFloorMs = Math.max(
-              FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS,
-              10 * (performance.now() - startedAt),
-            );
+            try {
+              if (recording) callSafely(() => takeFullSnapshot(false));
+            } finally {
+              lastAnsweredAt = Date.now();
+              // 10x the snapshot's duration keeps the frame idle about 90% of the time under a request flood.
+              answerFloorMs = Math.max(
+                FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS,
+                10 * (performance.now() - startedAt),
+              );
+            }
           }),
           delay,
         );

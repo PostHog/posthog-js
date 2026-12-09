@@ -1050,6 +1050,65 @@ describe('cross origin iframes', function (this: ISuite) {
       );
     });
 
+    it('still applies the cooldown when a requested snapshot throws', async () => {
+      await childRecorded();
+      const marker = 'fresh-recover-after-throw';
+      await childFrame().evaluate(() => {
+        const w = window as unknown as IWindow & {
+          failSnapshots: boolean;
+          attempts: number;
+        };
+        w.stopRecording?.();
+        w.failSnapshots = false;
+        w.attempts = 0;
+        w.stopRecording = w.rrweb.record({
+          recordCrossOriginIframes: true,
+          errorHandler: () => true,
+          plugins: [
+            {
+              name: 'throwing-processor',
+              options: {},
+              eventProcessor: (event) => {
+                if (w.failSnapshots && event.type === 2) {
+                  w.attempts++;
+                  throw new Error('snapshot processor failed');
+                }
+                return event;
+              },
+            },
+          ],
+        });
+        // Armed after record() returns, or the initial snapshot throws inside record().
+        w.attempts = 0;
+        w.failSnapshots = true;
+      });
+
+      await ctx.page.evaluate(async (request) => {
+        const iframe = document.querySelector('iframe')!;
+        const end = Date.now() + 3000;
+        while (Date.now() < end) {
+          iframe.contentWindow!.postMessage(request, '*');
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+      }, FULL_SNAPSHOT_REQUEST);
+
+      const attempts = await childFrame().evaluate(
+        () => (window as unknown as { attempts: number }).attempts,
+      );
+      await childFrame().evaluate(() => {
+        (window as unknown as { failSnapshots: boolean }).failSnapshots = false;
+      });
+      await appendMarker(childFrame(), marker);
+      await postRequestToChild();
+      await waitForCondition(
+        async () => (await countMarkerAttaches(ctx.page, marker)) > 0,
+      );
+
+      expect(attempts).toBeGreaterThanOrEqual(2);
+
+      expect(attempts).toBeLessThanOrEqual(4);
+    });
+
     it('falls back to the stored copy when the child ignores the request', async () => {
       await childRecorded();
       const attachesBefore = await countIframeAttaches(ctx.page);
