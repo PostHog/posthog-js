@@ -4,7 +4,7 @@ import { createModulerModifier } from '../extensions/error-tracking/modifiers/mo
 import { addSourceContext } from '../extensions/error-tracking/modifiers/context-lines.node'
 import { createBunDebugIdModifier } from '../extensions/error-tracking/modifiers/bun-debug-ids.node'
 import { createRelativePathModifier } from '../extensions/error-tracking/modifiers/relative-path.node'
-import { instrumentBunServe } from '../extensions/bun-serve'
+import { instrumentBunServe, noteAppCapture } from '../extensions/bun-serve'
 
 import type { PostHogFetchBodyBytes } from '@posthog/core'
 import { PostHogBackendClient, type RuntimeExceptionCapture } from '../client'
@@ -44,6 +44,10 @@ export class PostHog extends PostHogBackendClient {
 
   override _startRuntimeExceptionCapture(): RuntimeExceptionCapture {
     return instrumentBunServe(this)
+  }
+
+  override _noteExplicitCapture(error: unknown): void {
+    noteAppCapture(this, error)
   }
 
   protected override createErrorPropertiesBuilder(): CoreErrorTracking.ErrorPropertiesBuilder {

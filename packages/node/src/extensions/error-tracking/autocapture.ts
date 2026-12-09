@@ -692,6 +692,12 @@ export function wasAutocaptured(error: unknown, key: string): boolean {
   return posthogGlobal[STATE_KEY]?.capturedThisTurn.get(error)?.get(key) === 'autocapture'
 }
 
+/** The keys of the projects that the app captured this error for during this turn, by claimExplicitCapture. */
+export function appCapturedProjects(error: unknown): string[] {
+  const captured = posthogGlobal[STATE_KEY]?.capturedThisTurn.get(error)
+  return captured === undefined ? [] : [...captured].filter(([, source]) => source === 'app').map(([key]) => key)
+}
+
 /**
  * Captures at once the exceptions waiting for the end of the turn. A flush or shutdown calls this first: an app's
  * crash handler often flushes or shuts the client down and exits before the turn ends.

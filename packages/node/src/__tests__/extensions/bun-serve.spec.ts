@@ -1,4 +1,5 @@
 import { PostHog } from '@/entrypoints/index.node'
+import { HOLD_LIMIT_MS, MAX_HELD } from '@/extensions/bun-serve'
 import { resetExceptionAutocapture } from '@/extensions/error-tracking/autocapture'
 import { sentEvents as sentEventsFrom, v1Response } from '../utils'
 
@@ -143,14 +144,53 @@ describe('Bun.serve', () => {
     await vi.runOnlyPendingTimersAsync()
   }
 
-  it("lets the app's own captureException win after an await in an async error handler", async () => {
+  const capturingAndRethrowing = (posthog: PostHog) => () => {
+    const error = new Error('Stock ledger out of balance')
+    posthog.captureException(error, { distinctId: 'user-42' })
+    throw error
+  }
+
+  // The turn record that makes the app's capture win clears after two turns, and `settle` runs past it.
+  it.each<[string, (posthog: PostHog) => () => never, (posthog: PostHog, thrown: unknown) => Promise<void>]>([
+    [
+      'captures after an await',
+      () => throwing(new Error('Stock ledger out of balance')),
+      async (posthog, thrown) => {
+        await settle()
+        posthog.captureException(thrown, { distinctId: 'user-42' })
+      },
+    ],
+    [
+      'captures, then awaits past the end of the turn',
+      () => throwing(new Error('Stock ledger out of balance')),
+      async (posthog, thrown) => {
+        posthog.captureException(thrown, { distinctId: 'user-42' })
+        await settle()
+      },
+    ],
+    [
+      'awaits a flush, then captures',
+      () => throwing(new Error('Stock ledger out of balance')),
+      async (posthog, thrown) => {
+        await posthog.flush()
+        await settle()
+        posthog.captureException(thrown, { distinctId: 'user-42' })
+      },
+    ],
+    [
+      'awaits past the end of the turn after the fetch handler captured and rethrew',
+      capturingAndRethrowing,
+      async () => {
+        await settle()
+      },
+    ],
+  ])("lets the app's own captureException win when an async error handler %s", async (_case, fetch, handle) => {
     installBun()
     const posthog = track(createPostHog())
     const server = serve({
-      fetch: throwing(new Error('Stock ledger out of balance')),
+      fetch: fetch(posthog),
       error: async (thrown: unknown) => {
-        await settle()
-        posthog.captureException(thrown, { distinctId: 'user-42' })
+        await handle(posthog, thrown)
         return new Response('failed', { status: 500 })
       },
     })
@@ -164,6 +204,45 @@ describe('Bun.serve', () => {
     expect(events).toHaveLength(1)
     expect(events[0].distinct_id).toBe('user-42')
     expect(events[0].properties.$exception_source).toBeUndefined()
+  })
+
+  const sentSoFar = (): any[] => sentEventsFrom(mockedFetch as any).filter((event) => event.event === '$exception')
+  const stalling = () => new Promise<Response>(() => undefined)
+
+  it('keeps the error of an async error handler that never settles out of flushes until the hold limit', async () => {
+    installBun()
+    const posthog = track(createPostHog())
+    const server = serve({ fetch: throwing(new Error('Stock ledger out of balance')), error: stalling })
+
+    void server.options.error(call(server, server.options.fetch, new Request('https://shop.example/orders')))
+    await settle()
+    await posthog.flush()
+    expect(sentSoFar()).toHaveLength(0)
+
+    vi.setSystemTime(Date.now() + HOLD_LIMIT_MS)
+    await posthog.flush()
+
+    expect(sentSoFar()).toHaveLength(1)
+    expect(sentSoFar()[0].properties.$exception_source).toBe('bun.serve')
+  })
+
+  it('holds no more than MAX_HELD errors for error handlers that never settle', async () => {
+    installBun()
+    track(createPostHog())
+    let failures = 0
+    const server = serve({
+      fetch: () => {
+        throw new Error(`Stock ledger out of balance ${failures++}`)
+      },
+      error: stalling,
+    })
+
+    for (let i = 0; i <= MAX_HELD; i++) {
+      void server.options.error(call(server, server.options.fetch, new Request('https://shop.example/orders')))
+    }
+    await settle()
+
+    expect((globalThis as any)[Symbol.for('posthog-node.bun-serve.v1')].pending.size).toBe(MAX_HELD)
   })
 
   it('still captures after an async error handler that does not capture, and passes its rejection on', async () => {

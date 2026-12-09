@@ -1,5 +1,5 @@
 import type { PostHogBackendClient, RuntimeExceptionCapture } from '@/client'
-import { nextTurn, snapshotAsyncContext, type ContextRunner } from './error-tracking/autocapture'
+import { appCapturedProjects, nextTurn, snapshotAsyncContext, type ContextRunner } from './error-tracking/autocapture'
 import { captureRequestException } from './request-exception'
 
 type Handler = (this: unknown, request: Request, ...rest: unknown[]) => unknown
@@ -21,14 +21,18 @@ type PendingCapture = {
   // The Cookie header the request arrived with.
   cookie: string | undefined
   runInContext: ContextRunner
-  // The app's async error handler is running for this error, so the end of the turn does not capture it.
-  held?: boolean
+  // The projects the app captured this error for. An async error handler can capture it after the end of the turn, when
+  // exception autocapture no longer remembers the app's capture, so the entry keeps its own record.
+  capturedByApp: Set<string>
   turnPassed?: boolean
 }
 
 type Registry = {
   captures: Set<ServeCapture>
   pending: Set<PendingCapture>
+  // The captures that wait for the app's async error handler, with the time the wait started. The end of the turn does
+  // not capture them.
+  held: Map<PendingCapture, number>
   warnedAboutProjects: boolean
 }
 
@@ -38,12 +42,25 @@ const PATCHED = Symbol.for('posthog-node.bun-serve.patched')
 // the copy that patched Bun.serve must capture for the clients of every copy. Bump the version in this key whenever the
 // shape of what it holds changes.
 const REGISTRY_KEY = Symbol.for('posthog-node.bun-serve.v1')
+type GlobalWithRegistry = typeof globalThis & { [REGISTRY_KEY]?: Registry }
 const NO_CAPTURE: RuntimeExceptionCapture = { stop: () => undefined, capturePending: () => [] }
+// An async error handler that has not settled after this long counts as stalled, and its error is captured, so the
+// handler can't keep the request, its Cookie header and its context in memory. A flush checks, and so does a new hold
+// once MAX_HELD captures wait.
+export const HOLD_LIMIT_MS = 60_000
+// No more captures than this wait for error handlers. Another error is captured at the end of its turn, as it is for a
+// handler that returns at once.
+export const MAX_HELD = 1000
 
 function getRegistry(): Registry {
-  const global = globalThis as typeof globalThis & { [REGISTRY_KEY]?: Registry }
-  global[REGISTRY_KEY] ??= { captures: new Set(), pending: new Set(), warnedAboutProjects: false }
+  const global = globalThis as GlobalWithRegistry
+  global[REGISTRY_KEY] ??= { captures: new Set(), pending: new Set(), held: new Map(), warnedAboutProjects: false }
   return global[REGISTRY_KEY]
+}
+
+// Clients with the same project token and host send to the same project.
+function projectKey(client: PostHogBackendClient): string {
+  return `${client.apiKey}@${client.host}`
 }
 
 // No request names its project, so when clients of more than one project capture exceptions, none of them captures a
@@ -71,31 +88,68 @@ function captureTarget(registry: Registry): ServeCapture | undefined {
 
 // Returns the client that captured it.
 function capturePendingError(registry: Registry, pending: PendingCapture): ServeCapture | undefined {
+  registry.held.delete(pending)
   if (!registry.pending.delete(pending)) {
     return undefined
   }
   return pending.runInContext(() => {
     const target = captureTarget(registry)
-    target?.capture(pending.error, pending.request, pending.cookie)
+    if (target === undefined || pending.capturedByApp.has(target.key)) {
+      return undefined
+    }
+    target.capture(pending.error, pending.request, pending.cookie)
     return target
   })
 }
 
+function isStalled(registry: Registry, pending: PendingCapture, now: number): boolean {
+  const since = registry.held.get(pending)
+  return since !== undefined && now - since >= HOLD_LIMIT_MS
+}
+
 // Bun calls the app's error handler before the next turn, so a captureException call there wins, with the identity,
 // properties and redaction the app gives it, and this capture is skipped. An async error handler is waited for: the
-// capture is held until it settles, so a captureException call after an await still wins.
+// capture is held until it settles, so a captureException call after an await still wins. A capture the app made
+// earlier in this turn, before it threw the error on, wins too.
 function report(registry: Registry, error: unknown, request: unknown, cookie: string | undefined): void {
   if (!(request instanceof Request)) {
     return
   }
-  const pending: PendingCapture = { error, request, cookie, runInContext: snapshotAsyncContext() }
+  const pending: PendingCapture = {
+    error,
+    request,
+    cookie,
+    runInContext: snapshotAsyncContext(),
+    capturedByApp: new Set(appCapturedProjects(error)),
+  }
   registry.pending.add(pending)
   nextTurn(() => {
     pending.turnPassed = true
-    if (!pending.held) {
+    if (!registry.held.has(pending)) {
       capturePendingError(registry, pending)
     }
   })
+}
+
+// Holds the captures of this error while the app's error handler runs. When MAX_HELD captures wait already, the stalled
+// ones are captured first, and an error that still finds no room is not held.
+function hold(registry: Registry, error: unknown): PendingCapture[] {
+  const now = Date.now()
+  if (registry.held.size >= MAX_HELD) {
+    for (const pending of [...registry.held.keys()]) {
+      if (isStalled(registry, pending, now)) {
+        capturePendingError(registry, pending)
+      }
+    }
+    if (registry.held.size >= MAX_HELD) {
+      return []
+    }
+  }
+  const held = [...registry.pending].filter((pending) => pending.error === error && !registry.held.has(pending))
+  for (const pending of held) {
+    registry.held.set(pending, now)
+  }
+  return held
 }
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {
@@ -111,13 +165,10 @@ function wrapErrorHandler(registry: Registry, handler: unknown): unknown {
     return handler
   }
   return function (this: unknown, error: unknown, ...rest: unknown[]): unknown {
-    const held = [...registry.pending].filter((pending) => pending.error === error && !pending.held)
-    for (const pending of held) {
-      pending.held = true
-    }
+    const held = hold(registry, error)
     const release = (always: boolean): void => {
       for (const pending of held) {
-        pending.held = false
+        registry.held.delete(pending)
         if (always || pending.turnPassed) {
           capturePendingError(registry, pending)
         }
@@ -279,7 +330,8 @@ function patchServe(bun: { serve: Serve }, registry: Registry): void {
 /**
  * Captures the errors that `Bun.serve` handlers throw. Bun answers them with the app's `error` handler or a 500, so they
  * never reach the process listeners that exception autocapture adds. Each error is thrown on, so Bun answers as it did
- * before, and it is captured at the end of the turn, unless the app captured it itself by then.
+ * before, and it is captured at the end of the turn, or once the app's async error handler settles, unless the app
+ * captured it itself.
  */
 export function instrumentBunServe(client: PostHogBackendClient): RuntimeExceptionCapture {
   const bun = (globalThis as { Bun?: { serve?: Serve } }).Bun
@@ -288,7 +340,7 @@ export function instrumentBunServe(client: PostHogBackendClient): RuntimeExcepti
   }
   const registry = getRegistry()
   const own: ServeCapture = {
-    key: `${client.apiKey}@${client.host}`,
+    key: projectKey(client),
     getContext: () => client.getContext(),
     capture: (error, request, cookie) => {
       void captureRequestException(client, error, request, {
@@ -307,9 +359,14 @@ export function instrumentBunServe(client: PostHogBackendClient): RuntimeExcepti
     stop: () => {
       registry.captures.delete(own)
     },
-    capturePending: () => {
+    // A flush leaves a held capture to its error handler, so the app's captureException after an await still wins.
+    capturePending: (force = false) => {
+      const now = Date.now()
       const owners = new Set<ServeCapture>()
       for (const pending of [...registry.pending]) {
+        if (!force && registry.held.has(pending) && !isStalled(registry, pending, now)) {
+          continue
+        }
         const owner = capturePendingError(registry, pending)
         if (owner && owner !== own) {
           owners.add(owner)
@@ -317,5 +374,22 @@ export function instrumentBunServe(client: PostHogBackendClient): RuntimeExcepti
       }
       return [...owners].map((owner) => owner.flush)
     },
+  }
+}
+
+/**
+ * Records that the app captured this error for the client's project, so a capture of it that waits here skips that
+ * project, however long the app's async error handler takes to settle.
+ */
+export function noteAppCapture(client: PostHogBackendClient, error: unknown): void {
+  const registry = (globalThis as GlobalWithRegistry)[REGISTRY_KEY]
+  if (registry === undefined) {
+    return
+  }
+  const key = projectKey(client)
+  for (const pending of registry.pending) {
+    if (pending.error === error) {
+      pending.capturedByApp.add(key)
+    }
   }
 }

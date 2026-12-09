@@ -273,7 +273,11 @@ export default class ErrorTracking {
    * process listener to an error hook that calls captureException.
    */
   claimExplicitCapture(error: unknown): boolean {
-    return claimExplicitCapture(error, this.destinationKey)
+    if (!claimExplicitCapture(error, this.destinationKey)) {
+      return false
+    }
+    this.client._noteExplicitCapture(error)
+    return true
   }
 
   /**
@@ -300,15 +304,16 @@ export default class ErrorTracking {
    * Captures at once the exceptions autocapture holds until the end of the turn, so that this client's flush or
    * shutdown sends them: an app's crash handler often flushes or shuts the client down and exits before the turn ends.
    * The capture can land in another client of the project, the one whose request context is active, so this client
-   * waits for that client's flush too.
+   * waits for that client's flush too. An error that the app's async error handler still handles waits for it, unless
+   * `force` is set, as at shutdown.
    */
-  capturePendingExceptions(): void {
+  capturePendingExceptions(force = false): void {
     for (const owner of capturePendingExceptions()) {
       if (owner !== this._autocaptureClient) {
         void this.client.addPendingPromise(owner.flush().catch(() => undefined))
       }
     }
-    for (const flush of this._runtimeCapture?.capturePending() ?? []) {
+    for (const flush of this._runtimeCapture?.capturePending(force) ?? []) {
       void this.client.addPendingPromise(flush().catch(() => undefined))
     }
   }
@@ -369,7 +374,7 @@ export default class ErrorTracking {
     this._rateLimiter.stop()
     this._requestRateLimiter.stop()
     this._allRequestErrorsLimiter.stop()
-    this.capturePendingExceptions()
+    this.capturePendingExceptions(true)
     this._stopAutocapture?.()
     this._stopAutocapture = undefined
     this._runtimeCapture?.stop()

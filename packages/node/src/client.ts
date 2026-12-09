@@ -485,8 +485,11 @@ function readKnownAbsentPropertyKeys(options: {
  */
 export type RuntimeExceptionCapture = {
   stop: () => void
-  /** Captures the errors waiting for the end of the turn, and returns the flushes of the other clients that got one. */
-  capturePending: () => Array<() => Promise<void>>
+  /**
+   * Captures the errors waiting for the end of the turn, and returns the flushes of the other clients that got one. An
+   * error that the app's async error handler still handles keeps waiting for it, unless `force` is set, as at shutdown.
+   */
+  capturePending: (force?: boolean) => Array<() => Promise<void>>
 }
 
 // The actual exported Nodejs API.
@@ -1846,6 +1849,12 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   _startRuntimeExceptionCapture(): RuntimeExceptionCapture {
     return { stop: () => undefined, capturePending: () => [] }
   }
+
+  /**
+   * @internal Tells the exception capture that only this runtime can do that the app captured this error, so a capture
+   * of it that waits for an async error handler skips this project.
+   */
+  _noteExplicitCapture(_error: unknown): void {}
 
   /**
    * Queues an exception event a framework integration built. It skips an error that exception autocapture already sent
