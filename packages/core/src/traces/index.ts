@@ -167,6 +167,7 @@ interface ParentContext {
  * @internal Exposed for cross-package use within this SDK; not part of the stable public API.
  */
 export class PostHogTraces {
+  private _arrived = 0
   private _queue: SpanRecord[] = []
   private readonly _flushTimer = new FlushTimer(() => this._flushInBackground())
   // Serializes flushes: a second caller joins the first instead of double-sending the head.
@@ -330,6 +331,11 @@ export class PostHogTraces {
   /** The active span, or `null` outside any `withSpan` callback. */
   getActiveSpan(): Span | null {
     return this._contextManager.active() ?? null
+  }
+
+  /** @internal How many records have ever been queued, so a host can tell new ones from leftovers. */
+  get _arrivedCount(): number {
+    return this._arrived
   }
 
   /** @internal What is waiting to be sent, so a host can tell whether a flush has anything to do. */
@@ -569,6 +575,7 @@ export class PostHogTraces {
     }
 
     this._queue.push(record)
+    this._arrived++
     try {
       this._onSpanQueued?.()
     } catch (error) {

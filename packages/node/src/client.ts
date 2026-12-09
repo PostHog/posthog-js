@@ -500,8 +500,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   private readonly _captureSettings: CaptureSettings
   private _emails?: EmailSender
   private _isShutdown = false
-  // What the last exit flush could not send. Another exit flush only runs once more than this is queued.
-  private _leftAfterExitFlush = 0
+  // How the last exit flush ended: the records that had arrived by then, and whether it delivered anything.
+  private _lastExitFlush = { arrived: 0, delivered: true }
   /** Whether this client captures full AI content: see `enableFullAiCapture` in `PostHogOptions`. */
   public readonly enableFullAiCapture: boolean
   /** Whether PostHog AI integrations redact content: see `privacyMode` in `PostHogOptions`. */
@@ -4202,6 +4202,18 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     }
   }
 
+  /** Records ever queued across events, logs, metrics and spans, and what the endpoints accepted. */
+  private _exitFlushCounts(): { arrived: number; delivered: number } {
+    let arrived =
+      (this._logs?._arrivedCount ?? 0) + (this._metrics?._arrivedCount ?? 0) + (this._traces?._arrivedCount ?? 0)
+    let delivered = this.otlpBatchesSent
+    for (const lane of this._captureLanes.values()) {
+      arrived += lane.counts.arrived
+      delivered += lane.counts.accepted
+    }
+    return { arrived, delivered }
+  }
+
   /** Events, log records, metric series and spans waiting to be sent. */
   private _pendingCount(): number {
     let count =
@@ -4215,15 +4227,21 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   /**
    * Sends what is queued, as a process ends on its own, without stopping the client: Node can still run more work
    * after `beforeExit`. At `deadlineMs` the sends still in flight are cancelled and their records stay queued, so
-   * retries can't hold the process open. Skips the flush when nothing was queued since the last one, so a failing
-   * endpoint can't make each `beforeExit` start another. Never rejects.
+   * retries can't hold the process open. Runs again only for records that arrived after the last exit flush, or when
+   * that flush delivered something, so a failing endpoint can't make each `beforeExit` start another. Never rejects.
    */
   protected async flushBeforeExit(deadlineMs: number): Promise<void> {
     let deadlineTimer: ReturnType<typeof safeSetTimeout> | undefined
     let drained: CaptureLane[] = []
     let cancelled = false
+    let before: { arrived: number; delivered: number } | undefined
     try {
-      if (this._pendingCount() <= this._leftAfterExitFlush) {
+      const last = this._lastExitFlush
+      if (this._pendingCount() === 0) {
+        return
+      }
+      before = this._exitFlushCounts()
+      if (before.arrived === last.arrived && !last.delivered) {
         return
       }
       // Sends stop early enough that settling still ends by `deadlineMs`.
@@ -4261,7 +4279,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
           lane.endDrain()
         }
       }
-      this._leftAfterExitFlush = trySafe(() => this._pendingCount()) ?? Infinity
+      const after = trySafe(() => this._exitFlushCounts())
+      if (before && after) {
+        this._lastExitFlush = { arrived: after.arrived, delivered: after.delivered > before.delivered }
+      }
     }
   }
 

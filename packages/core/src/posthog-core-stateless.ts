@@ -372,6 +372,8 @@ export abstract class PostHogCoreStateless {
   private _dequeuedMessagesCount: number = 0
   private shutdownPromise: Promise<void> | null = null
   private _otlpSendsController = new AbortController()
+  /** Logs, metrics and traces batches the endpoint accepted, so a host can tell whether a flush delivered anything. */
+  protected otlpBatchesSent = 0
   protected requestTimeout: number
   private featureFlagsRequestTimeoutMs: number
   private featureFlagsRequestMaxRetries: number
@@ -2056,6 +2058,7 @@ export abstract class PostHogCoreStateless {
           },
         }
       )
+      this.otlpBatchesSent++
       return { kind: 'ok' }
     } catch (err) {
       if (isPostHogFetchContentTooLargeError(err)) {

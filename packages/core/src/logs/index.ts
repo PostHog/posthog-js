@@ -10,6 +10,7 @@ import type { BufferedLogEntry, CaptureLogOptions, LogSdkContext, LogsHost, Reso
 // Caps the retry backoff at 2^6 = 64× the flush interval.
 
 export class PostHogLogs {
+  private _arrived = 0
   private _maxBufferSize: number
   // Eviction cap; `_maxBufferSize` only triggers a flush. Collapses to
   // `_maxBufferSize` when the host sets no separate value.
@@ -89,6 +90,11 @@ export class PostHogLogs {
   clearQueue(): void {
     this._queueGeneration++
     this._instance.setPersistedProperty(PostHogPersistedProperty.LogsQueue, [])
+  }
+
+  /** @internal How many records have ever been queued, so a host can tell new ones from leftovers. */
+  get _arrivedCount(): number {
+    return this._arrived
   }
 
   /** @internal What is waiting to be sent, so a host can tell whether a flush has anything to do. */
@@ -425,6 +431,7 @@ export class PostHogLogs {
     }
 
     const queue = this._instance.getPersistedProperty<BufferedLogEntry[]>(PostHogPersistedProperty.LogsQueue) ?? []
+    this._arrived++
     // Drop the oldest only above the eviction cap, not at the flush trigger, so a
     // burst is held while the async flush drains.
     if (queue.length >= this._maxQueueSize) {

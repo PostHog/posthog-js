@@ -50,12 +50,14 @@ describe('flush on natural exit', () => {
   let respond: 'ok' | 'error' | 'never'
   let eventRequests: number
   const delivered: { event: string }[] = []
+  const logBodies: string[] = []
 
   beforeEach(async () => {
     vi.useRealTimers()
     respond = 'ok'
     eventRequests = 0
     delivered.length = 0
+    logBodies.length = 0
     server = createServer(async (req, res) => {
       const body = await readBody(req)
       if (respond === 'never') {
@@ -68,6 +70,11 @@ describe('flush on natural exit', () => {
             errorsWhileComputingFlags: false,
           })
         )
+        return
+      }
+      if (req.url?.startsWith('/i/v1/logs') && respond === 'ok') {
+        logBodies.push(body)
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}')
         return
       }
       eventRequests++
@@ -118,6 +125,19 @@ describe('flush on natural exit', () => {
     expect(result.stderr).toContain('flag=true')
     expect(delivered.map((event) => event.event)).toEqual(expect.arrayContaining(['first', 'second']))
     expect(eventRequests).toBe(2)
+  }, 15_000)
+
+  it('sends logs captured while a successful exit flush was in flight', async () => {
+    const result = await runChild(
+      host,
+      `const posthog = new PostHog('phc_exit_flush_test', options)
+      posthog.captureLog({ body: 'first-log' })
+      process.once('beforeExit', () => setImmediate(() => posthog.captureLog({ body: 'second-log' })))`
+    )
+
+    expect(result.code).toBe(0)
+    expect(logBodies.join()).toContain('first-log')
+    expect(logBodies.join()).toContain('second-log')
   }, 15_000)
 
   it('stops after one attempt when the endpoint keeps failing', async () => {

@@ -81,6 +81,7 @@ interface SeriesState {
  * metric point links to one representative trace at no cardinality cost.
  */
 export class PostHogMetrics {
+  private _arrived = 0
   private _series = new Map<string, SeriesState>()
   private readonly _flushTimer = new FlushTimer(() =>
     this.flush().catch((e) => {
@@ -139,6 +140,11 @@ export class PostHogMetrics {
       // The copy keeps a beforeSend that edits the bounds in place from changing the caller's array.
       bounds: isArray(options?.bounds) ? options.bounds.slice() : options?.bounds,
     })
+  }
+
+  /** @internal How many records have ever been queued, so a host can tell new ones from leftovers. */
+  get _arrivedCount(): number {
+    return this._arrived
   }
 
   /** @internal What is waiting to be sent, so a host can tell whether a flush has anything to do. */
@@ -234,6 +240,7 @@ export class PostHogMetrics {
     if (this._instance.isDisabled || this._instance.optedOut) {
       return
     }
+    this._arrived++
 
     const filtered = this._runBeforeSend(sample)
     if (filtered === null) {
