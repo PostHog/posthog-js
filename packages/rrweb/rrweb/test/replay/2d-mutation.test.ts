@@ -7,7 +7,7 @@ polyfillWebGLGlobals();
 
 import canvas2DMutation from '../../src/replay/canvas/2d';
 import canvasMutation from '../../src/replay/canvas';
-import type { Replayer } from '../../src/replay';
+import { Replayer } from '../../src/replay';
 import { CanvasContext, type eventWithTime } from '@posthog/rrweb-types';
 
 let canvas: HTMLCanvasElement;
@@ -246,6 +246,49 @@ describe('canvas2DMutation', () => {
       'slow first frame',
       'fast second frame',
     ]);
+  });
+
+  it.each([
+    ['2D', CanvasContext['2D'], 'drawImage'],
+    ['WebGL', CanvasContext.WebGL, 'texImage2D'],
+  ])('loads no image and applies nothing for a %s mutation that decodes while the replayer is destroyed', async (_, type, property) => {
+    const applied = vi.fn();
+    const context = Object.create({ [property]: applied }) as CanvasRenderingContext2D;
+    vi.spyOn(canvas, 'getContext').mockImplementation(() => context);
+    (global as any).createImageBitmap = vi.fn(
+      () => new Promise((resolve) => setTimeout(() => resolve('frame'), 1000)),
+    );
+    const replayer = new Replayer([
+      { timestamp: 1, type: 0, data: {} },
+      { timestamp: 2, type: 0, data: {} },
+    ] as eventWithTime[]);
+    const imageMap = new Map();
+
+    const mutation = canvasMutation({
+      event: {} as eventWithTime as Parameters<Replayer['applyIncremental']>[0],
+      mutation: {
+        source: 9,
+        id: 1,
+        type,
+        property,
+        args: [
+          { rr_type: 'ImageBitmap', args: [{ rr_type: 'Blob', data: [] }] },
+          { rr_type: 'HTMLImageElement', src: 'http://example.com/a.png' },
+        ],
+      },
+      target: canvas,
+      imageMap,
+      canvasEventMap: new Map() as unknown as Replayer['canvasEventMap'],
+      errorHandler: () => {},
+      work: (replayer as any).canvasWork,
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    replayer.destroy();
+    await vi.advanceTimersByTimeAsync(2000);
+    await mutation;
+
+    expect(imageMap.size).toBe(0);
+    expect(applied).not.toHaveBeenCalled();
   });
 
   it('applies a mutation after an earlier slow one when the mutation between them fails', async () => {

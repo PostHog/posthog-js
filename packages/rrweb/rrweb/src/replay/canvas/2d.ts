@@ -1,6 +1,10 @@
 import type { Replayer } from '../';
 import type { canvasMutationCommand } from '@posthog/rrweb-types';
-import { canvasContextMember, deserializeArgLists } from './deserialize-args';
+import {
+  canvasContextMember,
+  deserializeArgLists,
+  type CanvasWork,
+} from './deserialize-args';
 
 export default async function canvasMutation({
   event,
@@ -9,6 +13,7 @@ export default async function canvasMutation({
   imageMap,
   errorHandler,
   applyAfter,
+  work,
 }: {
   event: Parameters<Replayer['applyIncremental']>[0];
   mutations: canvasMutationCommand[];
@@ -18,6 +23,7 @@ export default async function canvasMutation({
   // The earlier mutation of this canvas. This one decodes at once and
   // applies after it.
   applyAfter?: Promise<void>;
+  work?: CanvasWork;
 }): Promise<void> {
   const ctx = target.getContext('2d');
 
@@ -38,8 +44,12 @@ export default async function canvasMutation({
     imageMap,
     ctx,
     mutations.map((mutation, index) => (methods[index] ? mutation.args : [])),
+    undefined,
+    undefined,
+    work,
   );
   await applyAfter;
+  if (work?.isCancelled) return;
   // step 2 apply all mutations
   args.forEach((args, index) => {
     const mutation = mutations[index];

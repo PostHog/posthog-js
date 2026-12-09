@@ -182,9 +182,7 @@ describe('preloadAllImages', () => {
         close,
       }));
       (global as any).createImageBitmap = createImageBitmapMock;
-      const warn = vi
-        .spyOn(replayer as any, 'warnCanvasMutationFailed')
-        .mockImplementation(() => {});
+      const warn = vi.spyOn(replayer as any, 'warn').mockImplementation(() => {});
       const events = Array.from({ length: 12 }, () => frameEvent());
       replayer.service.state.context.events = events;
 
@@ -192,7 +190,8 @@ describe('preloadAllImages', () => {
 
       const kept = events.filter((e) => (replayer as any).canvasEventMap.has(e));
       expect(kept).toHaveLength(2);
-      expect(warn).toHaveBeenCalledTimes(1);
+      // The warning is a message alone, because an event holds frame data.
+      expect(warn.mock.calls).toEqual([[expect.any(String)]]);
       // Frames past the budget are closed, and later ones are not decoded.
       const decoded = createImageBitmapMock.mock.calls.length;
       expect(close).toHaveBeenCalledTimes(decoded - 2);
@@ -205,7 +204,7 @@ describe('preloadAllImages', () => {
         height: 16384,
         close: () => {},
       }));
-      vi.spyOn(replayer as any, 'warnCanvasMutationFailed').mockImplementation(() => {});
+      vi.spyOn(replayer as any, 'warn').mockImplementation(() => {});
       const event = frameEvent();
       (event.data as any).commands.push({
         property: 'drawImage',
@@ -217,6 +216,27 @@ describe('preloadAllImages', () => {
 
       expect((replayer as any).canvasEventMap.has(event)).toBe(false);
       expect((replayer as any).imageMap.size).toBe(0);
+    });
+
+    it('keeps later frames again after an event that crossed the budget is dropped', async () => {
+      let size = 8192;
+      (global as any).createImageBitmap = vi.fn(async () => ({
+        width: size,
+        height: size,
+        close: () => {},
+      }));
+      vi.spyOn(replayer as any, 'warn').mockImplementation(() => {});
+      const largeEvent = frameEvent(5);
+      const smallEvent = frameEvent();
+
+      replayer.service.state.context.events = [largeEvent];
+      await (replayer as any).preloadAllImages();
+      size = 1;
+      replayer.service.state.context.events = [smallEvent];
+      await (replayer as any).preloadAllImages();
+
+      expect((replayer as any).canvasEventMap.has(largeEvent)).toBe(false);
+      expect((replayer as any).canvasEventMap.has(smallEvent)).toBe(true);
     });
 
     it('keeps nothing from a sweep that finishes after the replayer is destroyed', async () => {
