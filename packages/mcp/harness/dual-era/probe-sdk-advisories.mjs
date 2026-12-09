@@ -7,6 +7,7 @@
 import { McpServer as V1McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { McpServer as V2McpServer } from '@modelcontextprotocol/server'
 import { McpServer as V2_0McpServer } from 'mcp-server-v2-0'
+import { McpServer as V1_31McpServer } from 'mcp-sdk-v1-31/server/mcp.js'
 import { instrument } from '@posthog/mcp'
 import { createRecorder } from './shared/posthog.mjs'
 
@@ -28,6 +29,7 @@ function advisoryWarnings(server) {
 const info = { name: 'probe', version: '1.0.0' }
 
 console.log('MCP SDK security advisory warning')
+check('@modelcontextprotocol/sdk 1.31.0 warns', advisoryWarnings(new V1_31McpServer(info)) === 1)
 check('@modelcontextprotocol/server 2.0.0 warns', advisoryWarnings(new V2_0McpServer(info)) === 1)
 check('installed @modelcontextprotocol/server does not warn', advisoryWarnings(new V2McpServer(info)) === 0)
 check('installed @modelcontextprotocol/sdk does not warn', advisoryWarnings(new V1McpServer(info)) === 0)

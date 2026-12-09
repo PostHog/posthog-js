@@ -2,6 +2,7 @@ import { McpServer as V1McpServer } from '@modelcontextprotocol/sdk/server/mcp.j
 import { Server as V1Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { McpServer as V2McpServer } from '@modelcontextprotocol/server'
 import { McpServer as V2_0McpServer } from 'mcp-server-v2-0'
+import { McpServer as V1_31McpServer } from 'mcp-sdk-v1-31/server/mcp.js'
 
 import { instrument, setLogger } from '../index'
 import { fakePostHog } from './test-utils'
@@ -18,8 +19,11 @@ describe('vulnerable MCP SDK warning', () => {
     vi.restoreAllMocks()
   })
 
-  it('warns once but still instruments a server from a release before the security fixes', async () => {
-    const server = new V2_0McpServer(serverInfo())
+  it.each([
+    ['@modelcontextprotocol/sdk 1.31.0', () => new V1_31McpServer(serverInfo())],
+    ['@modelcontextprotocol/server 2.0.0', () => new V2_0McpServer(serverInfo())],
+  ])('warns once but still instruments a %s server, which predates the security fixes', async (_name, createServer) => {
+    const server = createServer()
     const logs: string[] = []
 
     const handle = instrument(server, fakePostHog(), { logger: (message) => logs.push(message) })
