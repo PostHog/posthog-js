@@ -1,4 +1,4 @@
-import { EventType, IncrementalSource, type eventWithTime, type pluginEvent } from './rrweb-types'
+import type { eventWithTime, pluginEvent } from './rrweb-types'
 
 import { isArray, isNull, isObject, isUndefined } from '@posthog/core'
 
@@ -45,36 +45,9 @@ function estimateStringBytes(data: string): number {
 // this size instead of throwing, and the caller drops that one event.
 export const UNSTRINGIFIABLE_EVENT_SIZE = -1
 
-// rrweb caps the DOM depth of these events, so plain JSON.stringify cannot outlast the request
-// encoder's replacer-based stringify on nesting depth, and these are the events large enough for
-// the replacer's cost to matter
-function isDepthCappedSnapshot(sizeable: unknown): boolean {
-    if (!isObject(sizeable)) {
-        return false
-    }
-    const { type, data } = sizeable as { type?: unknown; data?: { source?: unknown } }
-    return (
-        type === EventType.FullSnapshot ||
-        (type === EventType.IncrementalSnapshot && data?.source === IncrementalSource.Mutation)
-    )
-}
-
 export function estimateSize(sizeable: unknown): number {
     try {
-        let stringifiedData: string | undefined
-        if (isDepthCappedSnapshot(sizeable)) {
-            try {
-                stringifiedData = JSON.stringify(sizeable)
-            } catch (e) {
-                // retrying an over-long string would only build it up to the engine limit again
-                if (e instanceof RangeError) {
-                    return UNSTRINGIFIABLE_EVENT_SIZE
-                }
-                stringifiedData = JSON.stringify(sizeable, circularReferenceReplacer())
-            }
-        } else {
-            stringifiedData = JSON.stringify(sizeable, circularReferenceReplacer())
-        }
+        const stringifiedData = JSON.stringify(sizeable, circularReferenceReplacer())
         return stringifiedData ? estimateStringBytes(stringifiedData) : 0
     } catch {
         return UNSTRINGIFIABLE_EVENT_SIZE
