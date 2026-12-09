@@ -1983,6 +1983,8 @@ export abstract class PostHogCoreStateless {
     if (this.disabled) {
       return { kind: 'fatal', error: new Error('The client is disabled') }
     }
+    // Read before compression awaits, so a cancel during it still applies once sends have resumed.
+    const signal = this._otlpSendsController.signal
 
     // Serialised behind a guard: a payload too big to hold as one string throws
     // `RangeError` here, which escapes the tagged-outcome contract and leaves the
@@ -2039,7 +2041,7 @@ export abstract class PostHogCoreStateless {
         fetchOptions,
         { type: 'successful-write' },
         {
-          signal: this._otlpSendsController.signal,
+          signal,
           retryCheck: (err) => {
             if (isPostHogFetchContentTooLargeError(err)) {
               return false

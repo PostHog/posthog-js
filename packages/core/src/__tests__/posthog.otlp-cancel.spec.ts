@@ -40,6 +40,26 @@ describe('cancelling OTLP sends', () => {
     expect(mocks.fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('cancels a send that was compressing when cancelled, even once resumed', async () => {
+    const [client, clientMocks] = createTestClient('TEST_API_KEY', {
+      host: 'http://example.com',
+      preloadFeatureFlags: false,
+    })
+    let finishCompression!: () => void
+    ;(client as any).disableCompression = false
+    ;(client as any).compressPayload = () =>
+      new Promise((resolve) => (finishCompression = () => resolve(new Uint8Array([1]))))
+
+    const pending = client._sendLogsBatch({ resourceLogs: [] } as any)
+    await vi.advanceTimersByTimeAsync(0)
+    ;(client as any).cancelOtlpSends(new Error('deadline'))
+    ;(client as any).resumeOtlpSends()
+    finishCompression()
+
+    expect(await pending).toMatchObject({ kind: 'retry-later' })
+    expect(clientMocks.fetch).not.toHaveBeenCalled()
+  })
+
   it('cancels later sends until resumed', async () => {
     mocks.fetch.mockResolvedValue({ status: 200, text: () => Promise.resolve(''), json: () => Promise.resolve({}) })
     cancel()
