@@ -1069,6 +1069,24 @@ describe('canvas rr_dataURL with a configured canvas mask provider', () => {
     expect(prototypeToDataURL).toHaveBeenCalled();
   });
 
+  it('never reads a canvas tagged as rendered by a worker', () => {
+    // the recorder tags these in Firefox, where reading one can hang the page
+    const prototypeToDataURL = vi.spyOn(
+      HTMLCanvasElement.prototype,
+      'toDataURL',
+    );
+    const canvas = document.createElement('canvas');
+    (canvas as { __context?: string }).__context = 'offscreen';
+    canvas.toDataURL = vi.fn(() => 'data:image/webp;base64,pixels');
+
+    const sn = serializeCanvas(canvas, () => false);
+
+    expect(sn.tagName).toBe('canvas');
+    expect(sn.attributes.rr_dataURL).toBeUndefined();
+    expect(canvas.toDataURL).not.toHaveBeenCalled();
+    expect(prototypeToDataURL).not.toHaveBeenCalled();
+  });
+
   it('serializes a tainted 2d canvas without its pixels instead of throwing', () => {
     // a cross-origin draw taints the canvas, and the browser then refuses both
     // the blank check and the read
