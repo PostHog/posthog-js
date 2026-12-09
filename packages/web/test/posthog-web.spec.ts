@@ -3,6 +3,7 @@
  */
 
 import { waitForPromises } from '@posthog/core/testing'
+import { PostHogPersistedProperty } from '@posthog/core'
 import { PostHog } from '../src'
 
 describe('PostHogWeb', () => {
@@ -92,6 +93,134 @@ describe('PostHogWeb', () => {
         },
         'feature-variant': 5,
       })
+    })
+  })
+
+  describe('page teardown', () => {
+    let hidePage: () => void
+
+    // Keeps each client's pagehide handler to itself, so clients from other tests don't send.
+    const newClient = (): PostHog => {
+      const addEventListener = vi.spyOn(window, 'addEventListener').mockImplementation(() => {})
+      const posthog = new PostHog('TEST_API_KEY', { flushAt: 20, preloadFeatureFlags: false, persistence: 'memory' })
+      const handler = addEventListener.mock.calls.find(([type]) => type === 'pagehide')?.[1] as EventListener
+      addEventListener.mockRestore()
+      hidePage = () => handler(new Event('pagehide'))
+      return posthog
+    }
+    const queuedEvents = (posthog: PostHog): string[] =>
+      (posthog.getPersistedProperty<any[]>(PostHogPersistedProperty.Queue) ?? []).map((item) => item.message.event)
+    const batchRequests = (): { init: any; events: string[] }[] =>
+      fetch.mock.calls
+        .filter(([url]) => url.includes('/batch/'))
+        .map(([, init]) => ({ init, events: JSON.parse(init.body).batch.map((e: any) => e.event) }))
+
+    it('sends queued events uncompressed with keepalive before the handler returns', () => {
+      const posthog = newClient()
+      posthog.capture('page_close')
+
+      hidePage()
+
+      expect(batchRequests()).toEqual([
+        {
+          init: expect.objectContaining({ keepalive: true, headers: { 'Content-Type': 'application/json' } }),
+          events: ['page_close'],
+        },
+      ])
+      expect(fetch.mock.calls[0][0]).toEqual('https://us.i.posthog.com/batch/')
+      expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ api_key: 'TEST_API_KEY' })
+      expect(queuedEvents(posthog)).toEqual([])
+    })
+
+    it('does not wait behind a flush in flight', async () => {
+      const posthog = newClient()
+      fetch.mockReturnValueOnce(new Promise(() => {}))
+      posthog.capture('earlier')
+      void posthog.flush()
+      await waitForPromises()
+      posthog.capture('page_close')
+      fetch.mockClear()
+
+      hidePage()
+
+      expect(batchRequests().map((r) => r.events)).toEqual([['earlier', 'page_close']])
+    })
+
+    it('keeps events past the keepalive budget queued', () => {
+      const posthog = newClient()
+      for (let i = 0; i < 4; i++) {
+        posthog.capture(`event-${i}`, { padding: 'x'.repeat(20_000) })
+      }
+
+      hidePage()
+
+      expect(batchRequests().map((r) => r.events)).toEqual([['event-0', 'event-1']])
+      expect(new TextEncoder().encode(batchRequests()[0].init.body).length).toBeLessThanOrEqual(64 * 1024 * 0.8)
+      expect(queuedEvents(posthog)).toEqual(['event-2', 'event-3'])
+    })
+
+    it('puts events back at the front of the queue when the request fails and the page stays alive', async () => {
+      const posthog = newClient()
+      fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      posthog.capture('page_close')
+
+      hidePage()
+      posthog.capture('after_restore')
+      await waitForPromises()
+
+      expect(queuedEvents(posthog)).toEqual(['page_close', 'after_restore'])
+    })
+
+    it('keeps events queued when the browser is offline', () => {
+      const posthog = newClient()
+      const onLine = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false)
+      posthog.capture('page_close')
+
+      hidePage()
+
+      onLine.mockRestore()
+      expect(batchRequests()).toEqual([])
+      expect(queuedEvents(posthog)).toEqual(['page_close'])
+    })
+
+    it('emits flush with the sent events and contains errors thrown by flush listeners', async () => {
+      const posthog = newClient()
+      const unhandled = vi.fn()
+      process.on('unhandledRejection', unhandled)
+      const onFlush = vi.fn(() => {
+        throw new Error('listener bug')
+      })
+      posthog.on('flush', onFlush)
+      posthog.capture('page_close')
+
+      hidePage()
+      await waitForPromises()
+
+      process.off('unhandledRejection', unhandled)
+      expect(onFlush).toHaveBeenCalledWith([expect.objectContaining({ event: 'page_close' })])
+      expect(unhandled).not.toHaveBeenCalled()
+    })
+
+    it('still sends when saving the shortened queue throws', () => {
+      const posthog = newClient()
+      posthog.capture('page_close')
+      vi.spyOn(posthog, 'setPersistedProperty').mockImplementation(() => {
+        throw new Error('QuotaExceededError')
+      })
+
+      hidePage()
+
+      expect(batchRequests().map((r) => r.events)).toEqual([['page_close']])
+    })
+
+    it('constructs where window has no addEventListener', () => {
+      const addEventListener = window.addEventListener
+      ;(window as any).addEventListener = undefined
+      try {
+        expect(() => new PostHog('TEST_API_KEY', { preloadFeatureFlags: false, persistence: 'memory' })).not.toThrow()
+      } finally {
+        window.addEventListener = addEventListener
+      }
     })
   })
 
