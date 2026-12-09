@@ -1,5 +1,38 @@
 # @posthog/browser-common
 
+## 0.16.1
+
+### Patch Changes
+
+- [#6118](https://github.com/PostHog/posthog-js/pull/6118) [`26b5a33`](https://github.com/PostHog/posthog-js/commit/26b5a3325292c2142a4e1728d04e5effb867b17f) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Fix surveys sending two completed `survey sent` events when a visitor quickly taps two auto-submitting choices or double-clicks Submit.
+  (2026-12-09)
+- Updated dependencies [[`318b6b9`](https://github.com/PostHog/posthog-js/commit/318b6b985b56c309da4ae24c1f99f44451115157)]:
+  - @posthog/core@1.72.1
+
+## 0.16.0
+
+### Minor Changes
+
+- [#6028](https://github.com/PostHog/posthog-js/pull/6028) [`92fc4f9`](https://github.com/PostHog/posthog-js/commit/92fc4f98f6b7ee0149c39791918d91a603eca545) Thanks [@ioannisj](https://github.com/ioannisj)! - Send `$feature_flag_called` when session replay evaluates its linked flag or a trigger group flag, so the flag's Usage tab counts replay reads. This can count users as exposed to an experiment on that flag. Versions before 1.417.0 that load the unversioned recorder from the PostHog CDN also send these events without upgrading.
+  (2026-12-08)
+
+- [#5995](https://github.com/PostHog/posthog-js/pull/5995) [`38eeb14`](https://github.com/PostHog/posthog-js/commit/38eeb14fb09b294a06fe0677e200435bc624051e) Thanks [@gantoine](https://github.com/gantoine)! - Add a Skip action to optional survey questions and keep Submit disabled until the question is answered. The Skip label is configurable and translatable through the new `skipButtonText` appearance field. Tests that click Submit on an unanswered optional question need to click Skip (`.form-skip` on web) instead.
+  (2026-12-08)
+
+### Patch Changes
+
+- [#6094](https://github.com/PostHog/posthog-js/pull/6094) [`2b289ad`](https://github.com/PostHog/posthog-js/commit/2b289ad362ba8a7f6979cc6a758064a08a341e5e) Thanks [@ioannisj](https://github.com/ioannisj)! - Stop autocapture from capturing card numbers grouped by spaces in element text, attribute values and copied text. Autocapture now leaves out element text and attribute values longer than 100,000 characters.
+  (2026-12-08)
+- Updated dependencies [[`38eeb14`](https://github.com/PostHog/posthog-js/commit/38eeb14fb09b294a06fe0677e200435bc624051e)]:
+  - @posthog/core@1.72.0
+
+## 0.15.8
+
+### Patch Changes
+
+- [#6031](https://github.com/PostHog/posthog-js/pull/6031) [`0fef219`](https://github.com/PostHog/posthog-js/commit/0fef219ffb984a765a09bbc283a33ac8ef5bc7ba) Thanks [@gantoine](https://github.com/gantoine)! - Skipping an optional single-choice question no longer follows the open choice's branch. The last question now always ends the survey when it is skipped, its answer has no branch, or it uses next-question branching, instead of moving past the last question.
+  (2026-12-07)
+
 ## 0.15.7
 
 ### Patch Changes

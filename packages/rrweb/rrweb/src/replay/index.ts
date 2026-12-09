@@ -46,6 +46,7 @@ import {
   IncrementalSource,
   MouseInteractions,
   ReplayerEvents,
+  CanvasContext,
 } from '@posthog/rrweb-types';
 import type {
   attributes,
@@ -93,7 +94,7 @@ import {
 import getInjectStyleRules from './styles/inject-style';
 import './styles/style.css';
 import canvasMutation from './canvas';
-import { deserializeArg } from './canvas/deserialize-args';
+import { deserializeArgLists } from './canvas/deserialize-args';
 import { MediaManager } from './media';
 import { applyDialogToTopLevel, removeDialogFromTopLevel } from './dialog';
 
@@ -1610,9 +1611,13 @@ export class Replayer {
         );
         const commands =
           'commands' in event.data ? event.data.commands : [event.data];
-        commands.forEach((c) => {
-          this.preloadImages(c, event);
-        });
+        // A malformed event must not stop the sweep before later events.
+        // Playback reports it when it applies the event.
+        if (Array.isArray(commands)) {
+          commands.forEach((c) => {
+            this.preloadImages(c, event);
+          });
+        }
       }
     }
     return Promise.all(promises);
@@ -1620,7 +1625,8 @@ export class Replayer {
 
   private preloadImages(data: canvasMutationCommand, event: eventWithTime) {
     if (
-      data.property === 'drawImage' &&
+      data?.property === 'drawImage' &&
+      Array.isArray(data.args) &&
       typeof data.args[0] === 'string' &&
       !this.imageMap.has(event)
     ) {
@@ -1634,28 +1640,44 @@ export class Replayer {
     data: canvasMutationData,
     event: eventWithTime,
   ) {
-    if (!this.canvasEventMap.has(event)) {
-      const status = {
-        isUnchanged: true,
-      };
-      if ('commands' in data) {
-        const commands = await Promise.all(
-          data.commands.map(async (c) => {
-            const args = await Promise.all(
-              c.args.map(deserializeArg(this.imageMap, null, status)),
+    if (this.canvasEventMap.has(event)) return;
+    const status = {
+      isUnchanged: true,
+    };
+    // An event with an unsupported argument stays out of canvasEventMap.
+    // Playback decodes it again and reports the failure through
+    // warnCanvasMutationFailed, so the preload does not reject unhandled.
+    try {
+      const commands = 'commands' in data ? data.commands : [data];
+      // Playback gives a setter its recorded value, so it is not decoded
+      // here. Decoding can load an image, which a setter must not do.
+      const isDecoded = commands.map((c) => !c.setter);
+      const recorded = commands.map((c, index) =>
+        isDecoded[index] ? c.args : [],
+      );
+      const decode = (argLists: unknown[][]) =>
+        deserializeArgLists(this.imageMap, null, argLists, status);
+      // Playback rejects the commands of a 2D event together, and each
+      // command of a WebGL event alone. Image loads follow the same groups.
+      const argLists =
+        data.type !== CanvasContext.WebGL && data.type !== CanvasContext.WebGL2
+          ? await decode(recorded)
+          : (await Promise.all(recorded.map((args) => decode([args])))).map(
+              ([args]) => args,
             );
-            return { ...c, args };
-          }),
-        );
-        if (status.isUnchanged === false)
-          this.canvasEventMap.set(event, { ...data, commands });
+      if (status.isUnchanged) return;
+      if ('commands' in data) {
+        this.canvasEventMap.set(event, {
+          ...data,
+          commands: data.commands.map((c, index) =>
+            isDecoded[index] ? { ...c, args: argLists[index] } : c,
+          ),
+        });
       } else {
-        const args = await Promise.all(
-          data.args.map(deserializeArg(this.imageMap, null, status)),
-        );
-        if (status.isUnchanged === false)
-          this.canvasEventMap.set(event, { ...data, args });
+        this.canvasEventMap.set(event, { ...data, args: argLists[0] });
       }
+    } catch {
+      return;
     }
   }
 

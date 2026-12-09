@@ -7,7 +7,11 @@ import {
     getPropertiesFromElement,
     previousElementSibling,
 } from '../src/autocapture'
-import { DEFAULT_CONTENT_IGNORELIST_WITH_STEPPERS, shouldCaptureDomEvent } from '../src/utils/autocapture-utils'
+import {
+    DEFAULT_CONTENT_IGNORELIST_WITH_STEPPERS,
+    isAutocapturePrivacyBlocked,
+    shouldCaptureDomEvent,
+} from '../src/utils/autocapture-utils'
 import type { AutocaptureConfig as DomAutocaptureConfig, RageclickConfig } from '@posthog/types'
 import type { AutocaptureConfig, AutocaptureConfigSource } from '../src/autocapture-config'
 import { createTestClient, type TestClient } from './helpers/test-client'
@@ -108,6 +112,42 @@ describe('Autocapture behavior', () => {
             const props = getPropertiesFromElement(div, false, false, undefined)
 
             expect(props['classes']).toEqual(['class1', 'class2', 'class3'])
+        })
+
+        it('omits classes and attr__class together when the class value is not capturable', () => {
+            div.className = 'order 4242 4242 4242 4242'
+            const props = getPropertiesFromElement(div, false, false, undefined)
+
+            expect(props['classes']).toBeUndefined()
+            expect(props['attr__class']).toBeUndefined()
+        })
+
+        it('emits both classes and attr__class for an ordinary class value', () => {
+            const props = getPropertiesFromElement(div, false, false, undefined)
+
+            expect(props['classes']).toEqual(['class1', 'class2', 'class3'])
+            expect(props['attr__class']).toBe('class1 class2 class3')
+        })
+
+        it('drops an attribute too long to check and keeps the short ones', () => {
+            div.setAttribute('title', '1 '.repeat(250000))
+            div.setAttribute('aria-label', 'short label')
+            const props = getPropertiesFromElement(div, false, false, undefined)
+
+            expect(props['attr__title']).toBeUndefined()
+            expect(props['attr__aria-label']).toBe('short label')
+        })
+
+        it('still omits classes when class is in the ignorelist or attributes are masked', () => {
+            expect(getPropertiesFromElement(div, false, false, ['class'])['classes']).toBeUndefined()
+            expect(getPropertiesFromElement(div, true, false, undefined)['classes']).toBeUndefined()
+        })
+
+        it('keeps detecting ph-no-capture on an element whose classes are withheld', () => {
+            div.className = 'ph-no-capture 4242 4242 4242 4242'
+
+            expect(isAutocapturePrivacyBlocked(div)).toBe(true)
+            expect(getPropertiesFromElement(div, false, false, undefined)['classes']).toBeUndefined()
         })
 
         it('should not collect input value', () => {
@@ -1200,6 +1240,14 @@ describe('Autocapture behavior', () => {
                 expect(captured.length).toBe(0)
             })
 
+            it('removes a space-grouped card number from the copied selection', () => {
+                setWindowTextSelection('Card 4111 1111 1111 1111 expires soon')
+
+                autocapture['_captureEvent'](makeCopyEvent({ target: elTarget }), '$copy_autocapture')
+
+                expect(client.capturedEvents[0].properties).toHaveProperty('$selected_content', 'Card expires soon')
+            })
+
             it('runs selection through the safe text before capture', () => {
                 const fakeEvent = makeCopyEvent({
                     target: elTarget,
@@ -1541,6 +1589,19 @@ describe('Autocapture behavior', () => {
                 })
             )
             expect(client.capturedEvents[0].properties['$elements'][0]).not.toHaveProperty('attr__href')
+        })
+
+        it.each(['button', 'div'])('does not capture a space-grouped card number from a %s', (tag) => {
+            const elTarget = document.createElement(tag)
+            elTarget.textContent = 'Pay with 4111 1111 1111 1111'
+            elTarget.setAttribute('title', 'Card 4111 1111 1111 1111')
+            elTarget.style.cursor = 'pointer'
+            document.body.appendChild(elTarget)
+            autocapture['_captureEvent'](makeMouseEvent({ target: elTarget }))
+
+            const props = client.capturedEvents[0].properties
+            expect(props.$el_text).toBe('Pay with')
+            expect(JSON.stringify(props)).not.toContain('1111')
         })
 
         it('does not capture href attribute values that look like social-security numbers', () => {

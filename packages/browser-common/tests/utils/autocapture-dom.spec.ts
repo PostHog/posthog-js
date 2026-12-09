@@ -12,6 +12,7 @@ import {
     getElementsChainString,
     getClassNames,
     makeSafeText,
+    shouldCaptureRageclick,
 } from '../../src/utils/autocapture-utils'
 import { makeMouseEvent } from '../helpers/dom-events'
 import type { AutocaptureConfig } from '@posthog/types'
@@ -72,6 +73,69 @@ describe(`Autocapture utility functions`, () => {
             expect(safeText).toBe(`Whyhellothere`)
         })
 
+        it(`removes a card number that is split across text nodes`, () => {
+            const el = document!.createElement(`div`)
+
+            el.innerHTML = `4111 1111<br>1111 1111`
+            expect(getSafeText(el)).toBe(``)
+
+            el.innerHTML = `Card 4111 1111<br>1111 1111 on file`
+            expect(getSafeText(el)).toBe(`Card on file`)
+
+            el.innerHTML = `Visa ending<br>4111 1111<br>1111 1111`
+            expect(getSafeText(el)).toBe(`Visa ending`)
+
+            el.innerHTML = `Ref 12<br>4111 1111<br>1111 1111<br>123`
+            expect(getSafeText(el)).toBe(``)
+        })
+
+        it(`drops text that holds part of a card number split across child elements`, () => {
+            const el = document!.createElement(`div`)
+
+            el.innerHTML = `<b>4111 1111</b> 1111 1111`
+            expect(getSafeText(el)).toBe(``)
+        })
+
+        it(`drops text with digits when a child element holds a card number`, () => {
+            const el = document!.createElement(`div`)
+
+            el.innerHTML = `Step 2<span>4111 1111 1111 1111</span>`
+            expect(getSafeText(el)).toBe(``)
+
+            el.innerHTML = `Next step<span>4111 1111 1111 1111</span>`
+            expect(getSafeText(el)).toBe(`Next step`)
+        })
+
+        it(`drops text with digits when the element is too large to check`, () => {
+            const el = document!.createElement(`div`)
+
+            el.innerHTML = `Step 2<span>${'word '.repeat(30000)}</span>`
+            expect(getSafeText(el)).toBe(``)
+
+            el.innerHTML = `Step 2${'<i></i>'.repeat(10001)}`
+            expect(getSafeText(el)).toBe(``)
+        })
+
+        it(`should drop text with digits when a child that is not captured holds a card number`, () => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = `Order 123<span class="ph-no-capture">4111 1111 1111 1111</span>`
+            expect(getSafeText(button)).toBe(``)
+            expect(getDirectAndNestedSpanText(button)).toBe(``)
+        })
+
+        it(`should drop a card number with only some groups URL-encoded`, () => {
+            const el = document!.createElement(`div`)
+            el.innerHTML = `Pay 4111+1111 1111+1111`
+            expect(getSafeText(el)).toBe(``)
+
+            el.innerHTML = `<b>4111%201111</b><b>1111%201111</b>`
+            expect(getSafeText(el)).toBe(``)
+
+            el.innerHTML = ``
+            el.append(`4111%201111`, `1111%201111`)
+            expect(getSafeText(el)).toBe(``)
+        })
+
         it(`shouldn't collect text from potentially sensitive elements`, () => {
             let el
 
@@ -123,6 +187,24 @@ describe(`Autocapture utility functions`, () => {
 
             el.innerHTML = `Mixed "double" and 'single' quotes`
             expect(getSafeText(el)).toBe(`Mixed "double" and 'single' quotes`)
+        })
+
+        it('drops a text node too long to check, even when every word is short', () => {
+            const el = document!.createElement('div')
+            el.appendChild(document!.createTextNode('ab '.repeat(33334)))
+            expect(getSafeText(el)).toBe('')
+        })
+
+        it('drops text too long to check when it comes from many short text nodes', () => {
+            const withNodes = (count: number): Element => {
+                const el = document!.createElement('div')
+                for (let i = 0; i < count; i++) {
+                    el.appendChild(document!.createTextNode('ab '.repeat(100)))
+                }
+                return el
+            }
+            expect(getSafeText(withNodes(400))).toBe('')
+            expect(getSafeText(withNodes(300))).toMatch(/^ab ab/)
         })
     })
 
@@ -679,6 +761,293 @@ describe(`Autocapture utility functions`, () => {
             child.innerHTML = `test 1`
             parent.appendChild(child)
             expect(getDirectAndNestedSpanText(parent)).toBe('test test 1')
+        })
+
+        it.each([
+            ['in the direct text', `Pay with 4111 1111 1111 1111`],
+            ['in a child span', `Pay with <span>4111 1111 1111 1111</span>`],
+            ['split across child spans', `Pay with <span>4111 1111</span><span>1111 1111</span>`],
+        ])(`should remove a space-grouped card number %s`, (_where, html) => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = html
+            expect(getDirectAndNestedSpanText(button)).toBe(`Pay with`)
+        })
+
+        it(`should drop the text when a card number starts in a child span and ends in the direct text`, () => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = `<span>4111 1111</span> 1111 1111`
+            expect(getDirectAndNestedSpanText(button)).toBe(``)
+        })
+
+        it(`should check deeply nested spans in bounded time`, () => {
+            const link = document!.createElement(`a`)
+            link.appendChild(document!.createTextNode(`Item 1`))
+            let current: Element = link
+            for (let i = 0; i < 50; i++) {
+                const span = document!.createElement(`span`)
+                span.appendChild(document!.createTextNode(String(i % 2)))
+                current.appendChild(span)
+                current = span
+            }
+            const inner = document!.createElement(`i`)
+            inner.appendChild(document!.createTextNode('1 '.repeat(49000)))
+            current.appendChild(inner)
+
+            const start = Date.now()
+            getDirectAndNestedSpanText(link)
+            expect(Date.now() - start).toBeLessThan(500)
+        })
+
+        it.each([
+            ['next to other spans', ''],
+            ['with whitespace spans between the digits', `<span> </span>`],
+        ])(`should remove a card number written one digit per span %s`, (_layout, between) => {
+            const digits = `4539148803436467`
+                .split('')
+                .map((digit) => `<span>${digit}</span>`)
+                .join(between)
+            const button = document!.createElement(`button`)
+            button.innerHTML = `<span>Visa</span><span>${digits}</span><span>12/27</span>`
+            expect(getDirectAndNestedSpanText(button).replace(/[^0-9]/g, '')).not.toContain(`4539148803436467`)
+        })
+
+        it.each([
+            ['after a badge digit', ['2', '4111', '11', '11', '11', '11', '1111']],
+            ['in more than five groups', ['2', '41', '11', '11', '11', '11', '11', '11', '11']],
+        ])(`should remove a card number split across spans %s`, (_layout, fragments) => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = fragments.map((fragment) => `<span>${fragment}</span>`).join('')
+            expect(getDirectAndNestedSpanText(button)).toBe('')
+        })
+
+        it(`should keep a row of single-digit spans that is not a card number`, () => {
+            const pager = document!.createElement(`nav`)
+            pager.innerHTML =
+                `<span>Page</span>` + [4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((page) => `<span>${page}</span>`).join('')
+            expect(getDirectAndNestedSpanText(pager)).toBe(`Page 4 5 6 7 8 9 10 11 12 13`)
+
+            const row = document!.createElement(`div`)
+            row.innerHTML = `12345678901234567890`
+                .split('')
+                .map((digit) => `<span>${digit}</span>`)
+                .join('')
+            expect(getDirectAndNestedSpanText(row)).toBe(`1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0`)
+        })
+
+        it(`should read the label of a control with deeply nested content in bounded time`, () => {
+            const button = document!.createElement(`button`)
+            button.appendChild(document!.createTextNode(`Next`))
+            let current: Element = button
+            for (let i = 0; i < 50; i++) {
+                const span = document!.createElement(`span`)
+                span.appendChild(document!.createTextNode(String(i % 2)))
+                current.appendChild(span)
+                current = span
+            }
+            const inner = document!.createElement(`i`)
+            inner.appendChild(document!.createTextNode('1 '.repeat(49000)))
+            current.appendChild(inner)
+            document!.body.appendChild(button)
+
+            const start = Date.now()
+            shouldCaptureRageclick(button, { content_ignorelist: true })
+            expect(Date.now() - start).toBeLessThan(500)
+        })
+
+        it(`should not match a content keyword against a card number split across the child elements of a control`, () => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = `Pay <span>4</span><span>1</span><span>1</span><span>1 1111 1111 1111</span>`
+            document!.body.appendChild(button)
+            expect(shouldCaptureRageclick(button, { content_ignorelist: ['1111'] })).toBe(true)
+            button.remove()
+        })
+
+        it(`should not match a content keyword against a card number split around a child that is not captured`, () => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = `Pay <span>4111 1</span><span class="ph-no-capture"></span><span>111 1</span><span class="ph-no-capture"></span><span>111 1111</span>`
+            document!.body.appendChild(button)
+            expect(shouldCaptureRageclick(button, { content_ignorelist: ['1111'] })).toBe(true)
+            button.remove()
+        })
+
+        it(`should remove a card number that is split across the text nodes of a nested span`, () => {
+            const button = document!.createElement(`button`)
+            const span = document!.createElement(`span`)
+            span.appendChild(document!.createTextNode(`Pay 41 11`))
+            span.appendChild(document!.createTextNode(`11 11 1111 1111`))
+            button.appendChild(span)
+            expect(getDirectAndNestedSpanText(button)).not.toMatch(/[0-9]/)
+            expect(getNestedSpanText(button)).not.toMatch(/[0-9]/)
+        })
+
+        it(`should drop the text when child spans of a target that is not captured split a card number`, () => {
+            const button = document!.createElement(`button`)
+            button.id = `cardnum`
+            button.innerHTML = `<span>Pay with</span><span>41</span><span>11 </span><span>11</span><span>11 </span><span>1111 </span><span>1111</span>`
+            expect(getDirectAndNestedSpanText(button)).toBe(``)
+        })
+
+        it.each([
+            ['a sensitive id', `id="card-number"`],
+            ['a sensitive id without a dash', `id="cardnumber"`],
+        ])(`should drop the text when child spans of a span with %s split a card number`, (_attr, attr) => {
+            const grouped = document!.createElement(`button`)
+            grouped.innerHTML = `Card <span ${attr}><span>41</span>${'<span>11</span>'.repeat(7)}</span>`
+            expect(getDirectAndNestedSpanText(grouped)).toBe(``)
+            expect(getNestedSpanText(grouped)).toBe(``)
+
+            const oneDigitEach = document!.createElement(`button`)
+            oneDigitEach.innerHTML = `Card <span ${attr}>${'4111111111111111'
+                .split('')
+                .map((digit) => `<span>${digit}</span>`)
+                .join('')}</span>`
+            expect(getDirectAndNestedSpanText(oneDigitEach)).toBe(``)
+            expect(getNestedSpanText(oneDigitEach)).toBe(``)
+        })
+
+        it(`should not read the child spans of a contenteditable span that split a card number`, () => {
+            const grouped = document!.createElement(`button`)
+            grouped.innerHTML = `Card <span contenteditable="true"><span>41</span>${'<span>11</span>'.repeat(7)}</span>`
+            expect(getDirectAndNestedSpanText(grouped)).toBe(`Card`)
+            expect(getNestedSpanText(grouped)).toBe(``)
+
+            const oneDigitEach = document!.createElement(`button`)
+            oneDigitEach.innerHTML = `Card <span contenteditable="true">${'4111111111111111'
+                .split('')
+                .map((digit) => `<span>${digit}</span>`)
+                .join('')}</span>`
+            expect(getDirectAndNestedSpanText(oneDigitEach)).toBe(`Card`)
+            expect(getNestedSpanText(oneDigitEach)).toBe(``)
+        })
+
+        it(`should drop the text when an empty span that is not captured sits between the digit groups of a card number`, () => {
+            const excluded = `<span class="ph-no-capture"></span>`
+            const button = document!.createElement(`button`)
+            button.innerHTML = `Pay <span>4111 1</span>${excluded}<span>111 1</span>${excluded}<span>111 1111</span>`
+            expect(getDirectAndNestedSpanText(button)).toBe(``)
+            expect(getNestedSpanText(button)).toBe(``)
+        })
+
+        it(`should drop the text when the last child elements hold a card number written one digit per element`, () => {
+            const el = document!.createElement(`div`)
+            el.innerHTML = `Order 1${'4539148803436467'
+                .split('')
+                .map((digit) => `<b>${digit}</b>`)
+                .join('<b> </b>')}`
+            expect(getSafeText(el)).toBe(``)
+        })
+
+        it(`should check a wide subtree under a deeply nested element in bounded time`, () => {
+            let host: Element = document!.body
+            for (let i = 0; i < 950; i++) {
+                const div = document!.createElement(`div`)
+                div.className = `layout flex`
+                host.appendChild(div)
+                host = div
+            }
+            const link = document!.createElement(`a`)
+            link.appendChild(document!.createTextNode(`Item 1`))
+            for (let i = 0; i < 4900; i++) {
+                const icon = document!.createElement(`i`)
+                icon.className = `x y`
+                link.appendChild(icon)
+            }
+            host.appendChild(link)
+
+            const start = Date.now()
+            const text = getDirectAndNestedSpanText(link)
+            const elapsed = Date.now() - start
+            document!.body.innerHTML = ``
+            expect(text).toBe(`Item 1`)
+            expect(elapsed).toBeLessThan(500)
+        })
+
+        it(`should drop the text when child elements hold a card number written one digit per node with whitespace around it`, () => {
+            const el = document!.createElement(`div`)
+            el.innerHTML = `Order 1${'4539148803436467'
+                .split('')
+                .map((digit) => `<b> ${digit} </b>`)
+                .join('')}`
+            expect(getSafeText(el)).toBe(``)
+        })
+
+        it(`should drop the text when a card number is split between a child that is not captured and the text after it`, () => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = `<span id="expiry"><span>4111 1111</span></span> 1111 1111`
+            expect(getDirectAndNestedSpanText(button)).toBe(``)
+            expect(getSafeText(button)).toBe(``)
+        })
+
+        it(`should drop the text when the last digit group of a card number is in a child that is not captured`, () => {
+            const el = document!.createElement(`div`)
+            el.innerHTML = `Card 4111 1111 1111 <span id="cardnum"><span>1111</span></span>`
+            expect(getSafeText(el)).toBe(``)
+            expect(getDirectAndNestedSpanText(el)).toBe(``)
+        })
+
+        it(`should not emit the digits of a card number split across text nodes and child elements of a span`, () => {
+            const span = `<span>41<b>11</b>11<b>11</b>11<b>11</b>11<b>11</b></span>`
+            const el = document!.createElement(`div`)
+            el.innerHTML = `Ref 12${span}`
+            expect(getDirectAndNestedSpanText(el).replace(/[^0-9]/g, '')).not.toContain(`41111111`)
+
+            const div = document!.createElement(`div`)
+            div.innerHTML = `12${span}`
+            expect(getNestedSpanText(div)).toBe(``)
+        })
+
+        it(`should drop text with digits once the card number check limit for one extraction is used up`, () => {
+            const filler = `<i>${'x '.repeat(40000)}</i>`
+            const withDigits = document!.createElement(`div`)
+            withDigits.innerHTML = `<span>Plan 1${filler}</span><span>Plan 2${filler}</span>`
+            expect(getDirectAndNestedSpanText(withDigits)).not.toMatch(/[0-9]/)
+            expect(getNestedSpanText(withDigits)).not.toMatch(/[0-9]/)
+
+            const withoutDigits = document!.createElement(`div`)
+            withoutDigits.innerHTML = `<span>Plan A${filler}</span><span>Plan B${filler}</span>`
+            expect(getDirectAndNestedSpanText(withoutDigits)).toBe(`Plan A Plan B`)
+        })
+
+        it(`should match the content ignore list on the words around a card number`, () => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = `Delete saved card 2: 4111 1111 1111 1111`
+            document!.body.appendChild(button)
+            expect(shouldCaptureRageclick(button, { content_ignorelist: ['delete saved card'] })).toBe(false)
+            expect(shouldCaptureRageclick(button, { content_ignorelist: ['1111'] })).toBe(true)
+            button.remove()
+        })
+
+        it(`should use the icon aria-label when a split card number is the only text`, () => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = `<i aria-label="Remove card"></i><span>4111-1111</span><span>-1111-1111</span>`
+            document!.body.appendChild(button)
+            expect(shouldCaptureRageclick(button, { content_ignorelist: ['remove card'] })).toBe(false)
+            button.remove()
+        })
+
+        it(`should keep the space between words around a removed card number`, () => {
+            const div = document!.createElement(`div`)
+            div.innerHTML = `Pay 4111 1111 1111 1111<b></b>now`
+            expect(getSafeText(div)).toBe(`Pay now`)
+        })
+
+        it(`should keep text with digits on an element with thousands of children and no card number`, () => {
+            const children = `<i></i>`.repeat(5100)
+            const link = document!.createElement(`a`)
+            link.innerHTML = `Item 1${children}`
+            expect(getDirectAndNestedSpanText(link)).toBe(`Item 1`)
+
+            const button = document!.createElement(`button`)
+            button.innerHTML = `Delete row 3<div>${children}</div>`
+            document!.body.appendChild(button)
+            expect(shouldCaptureRageclick(button, { content_ignorelist: ['delete'] })).toBe(false)
+            button.remove()
+        })
+
+        it(`should drop the text when child spans split the digit groups of a card number`, () => {
+            const button = document!.createElement(`button`)
+            button.innerHTML = `Pay with <span>41</span><span>11 </span><span>11</span><span>11 </span><span>1111 </span><span>1111</span>`
+            expect(getDirectAndNestedSpanText(button)).toBe(``)
         })
 
         it(`should properly handle quotation marks in link text`, () => {

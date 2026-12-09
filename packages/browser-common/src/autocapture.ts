@@ -146,7 +146,12 @@ export function getPropertiesFromElement(
     }
 
     const classes = getClassNames(elem)
-    if (!maskAllAttributes && !elementAttributeIgnorelist?.includes('class') && classes.length > 0)
+    if (
+        !maskAllAttributes &&
+        !elementAttributeIgnorelist?.includes('class') &&
+        classes.length > 0 &&
+        shouldCaptureValue(elem.getAttribute('class') ?? '')
+    )
         props['classes'] = classes.filter(function (c) {
             return c !== ''
         })

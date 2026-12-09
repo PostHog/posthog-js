@@ -31,6 +31,9 @@ export default async function canvasMutation({
       'commands' in precomputedMutation
         ? precomputedMutation.commands
         : [precomputedMutation];
+    if (!Array.isArray(commands)) {
+      throw new Error('Canvas commands are not a list');
+    }
 
     if ([CanvasContext.WebGL, CanvasContext.WebGL2].includes(mutation.type)) {
       for (let i = 0; i < commands.length; i++) {

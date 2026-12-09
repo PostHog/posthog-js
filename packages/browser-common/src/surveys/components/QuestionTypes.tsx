@@ -126,15 +126,17 @@ export function OpenTextQuestion({
     const maxLength = getLengthFromRules(question.validation, SurveyValidationType.MaxLength)
     const requirementsHint = useMemo(() => getRequirementsHint(minLength, maxLength), [minLength, maxLength])
 
+    const isSubmitDisabled = !!validationError || text.trim() === ''
+
     const handleSubmit = () => {
-        if (validationError) {
+        if (isSubmitDisabled) {
             return
         }
         onSubmit(text.trim())
     }
 
     const handlePreviewSubmit = () => {
-        if (validationError) {
+        if (isSubmitDisabled) {
             return
         }
         onPreviewSubmit(text.trim())
@@ -157,7 +159,7 @@ export function OpenTextQuestion({
                     }}
                     onKeyDown={(e) => {
                         e.stopPropagation()
-                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !validationError) {
+                        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !isSubmitDisabled) {
                             e.preventDefault()
                             isPreviewMode ? handlePreviewSubmit() : handleSubmit()
                         }
@@ -168,10 +170,12 @@ export function OpenTextQuestion({
             </div>
             <BottomSection
                 text={question.buttonText || 'Submit'}
-                submitDisabled={!!validationError}
+                submitDisabled={isSubmitDisabled}
                 appearance={appearance}
                 onSubmit={handleSubmit}
                 onPreviewSubmit={handlePreviewSubmit}
+                onSkip={question.optional ? () => onSubmit('') : undefined}
+                onPreviewSkip={() => onPreviewSubmit('')}
                 canGoBack={canGoBack}
                 onBack={onBack}
             />
@@ -317,10 +321,12 @@ export function RatingQuestion({
             </div>
             <BottomSection
                 text={question.buttonText || appearance?.submitButtonText || 'Submit'}
-                submitDisabled={isNull(rating) && !question.optional}
+                submitDisabled={isNull(rating)}
                 appearance={appearance}
                 onSubmit={() => onSubmit(rating)}
                 onPreviewSubmit={() => onPreviewSubmit(rating)}
+                onSkip={question.optional ? () => onSubmit(null) : undefined}
+                onPreviewSkip={() => onPreviewSubmit(null)}
                 skipSubmitButton={question.skipSubmitButton}
                 canGoBack={canGoBack}
                 onBack={onBack}
@@ -469,9 +475,6 @@ export function MultipleChoiceQuestion({
     }
 
     const isSubmitDisabled = (): boolean => {
-        if (question.optional) {
-            return false
-        }
         if (isNull(selectedChoices)) {
             return true
         }
@@ -560,6 +563,8 @@ export function MultipleChoiceQuestion({
                 appearance={appearance}
                 onSubmit={handleSubmit}
                 onPreviewSubmit={handleSubmit}
+                onSkip={question.optional ? () => onSubmit(isMultipleChoiceQuestion ? [] : null) : undefined}
+                onPreviewSkip={() => onPreviewSubmit(isMultipleChoiceQuestion ? [] : null)}
                 skipSubmitButton={shouldSkipSubmit}
                 canGoBack={canGoBack}
                 onBack={onBack}

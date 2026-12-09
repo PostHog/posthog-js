@@ -596,6 +596,7 @@ export class PostHog extends PostHogCoreBase {
   private _isShutDown = false
   // Serializes re-arm evaluations so concurrent flags reloads don't interleave.
   private _sessionReplayEvalChain: Promise<void> = Promise.resolve()
+  private _pendingReplayFlagReports: Set<string> | undefined
   // Serializes every JS->native command (identity, consent, push) so they reach native in
   // call order. See _enqueueNative.
   private _nativeChain: Promise<void> = Promise.resolve()
@@ -3348,7 +3349,10 @@ export class PostHog extends PostHogCoreBase {
     return !this._isNativePluginInitialized() && this._isSameProjectAs(owner)
   }
 
-  _resetSessionId(reactNativeSessionReplay: typeof OptionalReactNativePlugin | undefined, sessionId: string): void {
+  _resetSessionId(
+    reactNativeSessionReplay: { endSession(): unknown; startSession(sessionId: string): unknown } | undefined,
+    sessionId: string
+  ): void {
     // _resetSessionId is only called if reactNativeSessionReplay not undefined, but the linter wasn't happy
     if (reactNativeSessionReplay && this._isNativeSessionOwner()) {
       reactNativeSessionReplay.endSession()
@@ -3627,6 +3631,7 @@ export class PostHog extends PostHogCoreBase {
     this._checkTriggerGroupsScreen(sessionId, explicitStart)
     const decision = this._triggerGroupsEvaluator.evaluate(sessionId, this.getKnownFeatureFlags())
     this._registerTriggerGroupsDebugProperties(sessionId, decision)
+    this._reportTriggerGroupFlagsCalled(triggerGroups)
     return decision
   }
 
@@ -3687,6 +3692,66 @@ export class PostHog extends PostHogCoreBase {
       this._parseEventTriggers(cachedSessionReplayConfig['eventTriggers']).length === 0 ||
       this._isEventTriggerActivatedForSession(super.getSessionId())
     )
+  }
+
+  // Evaluating a group's flag counts as a flag call: one per distinct key, however many groups name it.
+  private _reportTriggerGroupFlagsCalled(triggerGroups: SessionReplayTriggerGroup[]): void {
+    const keys = new Set<string>()
+    for (const group of triggerGroups) {
+      const key = group.conditions.flag?.flag
+      if (key) {
+        keys.add(key)
+      }
+    }
+    this._reportReplayFlagsCalled(keys)
+  }
+
+  private _reportLinkedFlagCalled(linkedFlag: JsonType | undefined): void {
+    const key =
+      typeof linkedFlag === 'string' ? linkedFlag : (linkedFlag as { [key: string]: JsonType } | null)?.['flag']
+    if (typeof key === 'string' && key) {
+      this._reportReplayFlagsCalled([key])
+    }
+  }
+
+  // The report runs before_send, which can reset, opt out, or stop replay, so it waits until the current step
+  // on the replay chain has applied its decision. Shut down, opted out or stopped by then, nothing is reported:
+  // the replay evaluation that optIn() runs reports what still applies.
+  private _reportReplayFlagsCalled(keys: Iterable<string>): void {
+    const scheduled = this._pendingReplayFlagReports !== undefined
+    this._pendingReplayFlagReports ??= new Set()
+    for (const key of keys) {
+      this._pendingReplayFlagReports.add(key)
+    }
+    if (!scheduled) {
+      this._sessionReplayEvalChain = this._sessionReplayEvalChain
+        .catch(() => {})
+        .then(() => this._flushReplayFlagReports())
+    }
+  }
+
+  private _flushReplayFlagReports(): void {
+    const keys = this._pendingReplayFlagReports ?? []
+    this._pendingReplayFlagReports = undefined
+    if (this._isShutDown || this._isReplayExplicitlyStopped() || this.optedOut) {
+      return
+    }
+    for (const key of keys) {
+      try {
+        this._reportFlagCalled(key)
+      } catch (e) {
+        this._logger.warn(`Failed to report the flag call for ${key}: ${e}.`)
+      }
+    }
+  }
+
+  // A key with no value is not reported. getFeatureFlag applies the switch and the dedupe.
+  private _reportFlagCalled(key: string): void {
+    const value = this.getFeatureFlagValues()?.[key]
+    if (typeof value !== 'boolean' && typeof value !== 'string') {
+      return
+    }
+    this.getFeatureFlag(key)
   }
 
   private _isReplayConfigUnknown(
@@ -5196,6 +5261,7 @@ export class PostHog extends PostHogCoreBase {
       // an unfired trigger blocks recording exactly like an unsatisfied linked flag (restrictive AND).
       const eventTriggers = this._parseEventTriggers(cachedSessionReplayConfig['eventTriggers'])
       this._sessionReplayEventTriggers = eventTriggers
+      this._reportLinkedFlagCalled(cachedSessionReplayConfig['linkedFlag'])
 
       if (eventTriggers.length > 0) {
         const activated = this._areV1EventTriggersOpen(cachedSessionReplayConfig)

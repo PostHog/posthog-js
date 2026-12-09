@@ -663,6 +663,16 @@ exports[`integration tests > [html file]: with-style-sheet.html 1`] = `
 </body></html>"
 `;
 
+exports[`integration tests > [html file]: with-style-sheet-with-conditional-import.html 1`] = `
+"<!DOCTYPE html><html lang=\\"en\\"><head>
+  <meta charset=\\"UTF-8\\" />
+  <title>with style sheet with conditional import</title>
+  <style>@layer base{.box { width: 200px; }}@layer {.box { width: 200px; }}@media print{.print-only { display: none; }}@supports (display: grid){.box { width: 200px; }}div { width: 400px; }</style>
+</head><body>
+  <div class=\\"box\\">layer</div>
+  <p class=\\"print-only\\">media</p></body></html>"
+`;
+
 exports[`integration tests > [html file]: with-style-sheet-with-import.html 1`] = `
 "<!DOCTYPE html><html lang=\\"en\\"><head>
   <meta charset=\\"UTF-8\\" />
