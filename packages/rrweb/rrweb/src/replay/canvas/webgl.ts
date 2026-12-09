@@ -3,6 +3,7 @@ import {
   CanvasContext,
   type canvasMutationCommand,
 } from '@posthog/rrweb-types';
+import { canvasApiFor } from './api-members';
 import {
   canvasContextMember,
   deserializeArgLists,
@@ -90,11 +91,21 @@ export default async function webglMutation({
     // if (mutation.newFrame) ctx.flush();
 
     if (mutation.setter) {
-      const setter = canvasContextMember(ctx, mutation.property, 'setter');
+      const setter = canvasContextMember(
+        ctx,
+        canvasApiFor(type),
+        mutation.property,
+        'setter',
+      );
       setter?.call(ctx, mutation.args[0]);
       return;
     }
-    const original = canvasContextMember(ctx, mutation.property, 'method');
+    const original = canvasContextMember(
+      ctx,
+      canvasApiFor(type),
+      mutation.property,
+      'method',
+    );
     if (!original) {
       throw new Error(`Unknown WebGL method: ${String(mutation.property)}`);
     }

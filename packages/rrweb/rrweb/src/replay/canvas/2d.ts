@@ -29,7 +29,7 @@ export default async function canvasMutation({
   const methods = mutations.map((mutation: canvasMutationCommand) =>
     mutation.setter
       ? undefined
-      : canvasContextMember(ctx, mutation.property, 'method'),
+      : canvasContextMember(ctx, '2d', mutation.property, 'method'),
   );
   // step 1, deserialize args, they may be async. Only a command with a method
   // to call is decoded: a setter takes its recorded value, and decoding the
@@ -45,7 +45,12 @@ export default async function canvasMutation({
     const mutation = mutations[index];
     try {
       if (mutation.setter) {
-        const setter = canvasContextMember(ctx, mutation.property, 'setter');
+        const setter = canvasContextMember(
+          ctx,
+          '2d',
+          mutation.property,
+          'setter',
+        );
         setter?.call(ctx, mutation.args[0]);
         return;
       }

@@ -21,7 +21,7 @@ const canvasMutationEventWithArgs = (args: CanvasArg[]): eventWithTime => {
     type: EventType.IncrementalSnapshot,
     data: {
       source: IncrementalSource.CanvasMutation,
-      property: 'x',
+      property: 'texImage2D',
       args,
       id: 1,
       type: CanvasContext.WebGL,
@@ -69,6 +69,21 @@ describe('preloadAllImages', () => {
     await (replayer as any).preloadAllImages();
 
     expect((replayer as any).imageMap.has('http://example.com')).toBe(true);
+  });
+
+  it.each([
+    ['is not a canvas API method', 'helper'],
+    ['belongs to another context type', 'texImage3D'],
+  ])('does not load the image of a command whose method %s', async (_, property) => {
+    const unknownMethod = canvasMutationEventWithArgs([
+      { rr_type: 'HTMLImageElement', src: 'http://example.com' },
+    ]);
+    (unknownMethod.data as { property: string }).property = property;
+    replayer.service.state.context.events = [unknownMethod];
+
+    await (replayer as any).preloadAllImages();
+
+    expect((replayer as any).imageMap.size).toBe(0);
   });
 
   it('loads the image of a WebGL command when another command of the event is unsupported', async () => {

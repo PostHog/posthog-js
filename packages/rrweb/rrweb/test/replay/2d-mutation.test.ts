@@ -125,6 +125,45 @@ describe('canvas2DMutation', () => {
     }
   });
 
+  describe('a mutation that names a member an integration added to the context prototype', () => {
+    it('is neither called nor assigned, and its image argument is not loaded', async () => {
+      const helper = vi.fn();
+      const setViewerState = vi.fn();
+      class FakeContext {
+        helper(...args: unknown[]) {
+          helper(...args);
+        }
+        set viewerState(value: unknown) {
+          setViewerState(value);
+        }
+      }
+      vi.spyOn(canvas, 'getContext').mockImplementation(
+        () => new FakeContext() as unknown as CanvasRenderingContext2D,
+      );
+      const imageMap = new Map();
+      const errorHandler = vi.fn();
+
+      await canvas2DMutation({
+        event: {} as Parameters<Replayer['applyIncremental']>[0],
+        mutations: [
+          {
+            property: 'helper',
+            args: [{ rr_type: 'HTMLImageElement', src: 'http://example.com/a.png' }],
+          },
+          { property: 'viewerState', args: ['recorded'], setter: true },
+        ],
+        target: canvas,
+        imageMap,
+        errorHandler,
+      });
+
+      expect(helper).not.toHaveBeenCalled();
+      expect(setViewerState).not.toHaveBeenCalled();
+      expect(imageMap.size).toBe(0);
+      expect(errorHandler).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('does not load the image argument of a command with an unknown method', async () => {
     const context = Object.create({ drawImage: vi.fn() }) as CanvasRenderingContext2D;
     vi.spyOn(canvas, 'getContext').mockImplementation(() => context);

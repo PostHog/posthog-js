@@ -1,6 +1,7 @@
 import { decode } from 'base64-arraybuffer';
 import type { Replayer } from '../';
 import type { CanvasArg, SerializedCanvasArg } from '@posthog/rrweb-types';
+import { isCanvasApiMember, type CanvasApi } from './api-members';
 
 // TODO: add ability to wipe this list
 type GLVarMap = Map<string, any[]>;
@@ -174,6 +175,8 @@ const MAX_ARG_DEPTH = 32;
  * This returns the method, or the setter of an accessor, that the context's
  * API prototypes define for that name, and undefined for anything else.
  *
+ * The name must be a member of the canvas API, so a member an integration
+ * adds to a context prototype under its own name is never used.
  * The walk starts at the context's prototype, so members an integration adds
  * to the context object itself are never used, even when they shadow an API
  * member. Callers invoke the returned function directly for the same reason.
@@ -184,12 +187,11 @@ const MAX_ARG_DEPTH = 32;
  */
 export function canvasContextMember(
   ctx: object,
+  api: CanvasApi,
   property: unknown,
   kind: 'method' | 'setter',
 ): ((this: unknown, ...args: unknown[]) => unknown) | undefined {
-  if (typeof property !== 'string' || property === 'constructor') {
-    return undefined;
-  }
+  if (!isCanvasApiMember(api, property, kind)) return undefined;
   let owner = Object.getPrototypeOf(ctx) as object | null;
   while (owner && Object.getPrototypeOf(owner) !== null) {
     const descriptor = Object.getOwnPropertyDescriptor(owner, property);

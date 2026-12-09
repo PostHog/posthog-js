@@ -46,7 +46,6 @@ import {
   IncrementalSource,
   MouseInteractions,
   ReplayerEvents,
-  CanvasContext,
 } from '@posthog/rrweb-types';
 import type {
   attributes,
@@ -98,6 +97,7 @@ import {
   deserializeArgLists,
   type CanvasPreloadStatus,
 } from './canvas/deserialize-args';
+import { canvasApiFor, isCanvasApiMember } from './canvas/api-members';
 import { MediaManager } from './media';
 import { applyDialogToTopLevel, removeDialogFromTopLevel } from './dialog';
 
@@ -1692,9 +1692,13 @@ export class Replayer {
     // warnCanvasMutationFailed, so the preload does not reject unhandled.
     try {
       const commands = 'commands' in data ? data.commands : [data];
-      // Playback gives a setter its recorded value, so it is not decoded
-      // here. Decoding can load an image, which a setter must not do.
-      const isDecoded = commands.map((c) => !c.setter);
+      const api = canvasApiFor(data.type);
+      // Playback gives a setter its recorded value and reports a method that
+      // is not part of the canvas API, so neither is decoded here. Decoding
+      // can load an image, which a rejected command must not do.
+      const isDecoded = commands.map(
+        (c) => !c.setter && isCanvasApiMember(api, c.property, 'method'),
+      );
       const recorded = commands.map((c, index) =>
         isDecoded[index] ? c.args : [],
       );
@@ -1703,7 +1707,7 @@ export class Replayer {
       // Playback rejects the commands of a 2D event together, and each
       // command of a WebGL event alone. Image loads follow the same groups.
       const argLists =
-        data.type !== CanvasContext.WebGL && data.type !== CanvasContext.WebGL2
+        api === '2d'
           ? await decode(recorded)
           : (await Promise.all(recorded.map((args) => decode([args])))).map(
               ([args]) => args,
