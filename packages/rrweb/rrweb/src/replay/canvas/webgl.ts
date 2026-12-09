@@ -57,7 +57,9 @@ function reportMissingReferences(
     reported = new Set();
     reportedMissingTypes.set(ctx, reported);
   }
-  const newTypes = missingReferences.filter((name) => !reported!.has(name));
+  const newTypes = Array.from(new Set(missingReferences)).filter(
+    (name) => !reported!.has(name),
+  );
   if (newTypes.length === 0) return;
   newTypes.forEach((name) => reported!.add(name));
   errorHandler(
@@ -104,8 +106,13 @@ export default async function webglMutation({
       ),
     );
     // Reported before the call, because methods whose object parameter is not
-    // nullable throw on the missing object and would hide the cause.
-    reportMissingReferences(ctx, mutation, missingReferences, errorHandler);
+    // nullable throw on the missing object and would hide the cause. A handler
+    // that throws must not stop a command that replay can still apply.
+    try {
+      reportMissingReferences(ctx, mutation, missingReferences, errorHandler);
+    } catch {
+      // The report is best-effort.
+    }
     const result = original.apply(ctx, args);
     saveToWebGLVarMap(ctx, result);
 

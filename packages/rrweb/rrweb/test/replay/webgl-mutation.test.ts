@@ -5,6 +5,7 @@ import { vi } from 'vitest';
 import { polyfillWebGLGlobals } from '../utils';
 polyfillWebGLGlobals();
 
+import canvasMutation from '../../src/replay/canvas';
 import webglMutation from '../../src/replay/canvas/webgl';
 import { CanvasContext } from '@posthog/rrweb-types';
 import { variableListFor } from '../../src/replay/canvas/deserialize-args';
@@ -176,5 +177,84 @@ describe('webglMutation', () => {
         message: 'Missing WebGL object reference: WebGLShader',
       }),
     );
+  });
+
+  it('names a missing WebGL object type once for a command that repeats it', async () => {
+    class FakeWebGLContext {
+      attachShader() {}
+    }
+    vi.spyOn(canvas, 'getContext').mockImplementation(
+      () => new FakeWebGLContext() as unknown as WebGLRenderingContext,
+    );
+    const errorHandler = vi.fn();
+
+    await webglMutation({
+      mutation: {
+        property: 'attachShader',
+        args: [
+          { rr_type: 'WebGLShader', index: 0 },
+          { rr_type: 'WebGLShader', index: 1 },
+        ],
+      },
+      type: CanvasContext.WebGL,
+      target: canvas,
+      imageMap: new Map(),
+      errorHandler,
+    });
+
+    expect(errorHandler).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        message: 'Missing WebGL object reference: WebGLShader',
+      }),
+    );
+  });
+
+  it('applies a command with a missing reference when the error handler throws', async () => {
+    class FakeWebGLContext {
+      useProgram() {}
+    }
+    const useProgram = vi.spyOn(FakeWebGLContext.prototype, 'useProgram');
+    vi.spyOn(canvas, 'getContext').mockImplementation(
+      () => new FakeWebGLContext() as unknown as WebGLRenderingContext,
+    );
+
+    await webglMutation({
+      mutation: {
+        property: 'useProgram',
+        args: [{ rr_type: 'WebGLProgram', index: 0 }],
+      },
+      type: CanvasContext.WebGL,
+      target: canvas,
+      imageMap: new Map(),
+      errorHandler: () => {
+        throw new Error('logger failed');
+      },
+    });
+
+    expect(useProgram).toHaveBeenCalledWith(undefined);
+  });
+
+  it('reports a WebGL event whose commands are not a list', async () => {
+    const getContext = vi.spyOn(canvas, 'getContext');
+    const errorHandler = vi.fn();
+    const mutation = {
+      source: 9,
+      id: 1,
+      type: CanvasContext.WebGL,
+      commands: { length: 3 },
+    } as never;
+
+    await canvasMutation({
+      event: {} as never,
+      mutation,
+      target: canvas,
+      imageMap: new Map(),
+      canvasEventMap: new Map(),
+      errorHandler,
+    });
+
+    expect(errorHandler).toHaveBeenCalledTimes(1);
+    expect(getContext).not.toHaveBeenCalled();
   });
 });
