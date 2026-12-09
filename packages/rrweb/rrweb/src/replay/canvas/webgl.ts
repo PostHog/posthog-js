@@ -5,7 +5,7 @@ import {
 } from '@posthog/rrweb-types';
 import {
   canvasContextMember,
-  deserializeArg,
+  deserializeArgLists,
   variableListFor,
   WebGLVariableConstructorsNames,
 } from './deserialize-args';
@@ -100,10 +100,12 @@ export default async function webglMutation({
     }
 
     const missingReferences: string[] = [];
-    const args = await Promise.all(
-      mutation.args.map(
-        deserializeArg(imageMap, ctx, undefined, missingReferences),
-      ),
+    const [args] = await deserializeArgLists(
+      imageMap,
+      ctx,
+      [mutation.args],
+      undefined,
+      missingReferences,
     );
     // Reported before the call, because methods whose object parameter is not
     // nullable throw on the missing object and would hide the cause. A handler

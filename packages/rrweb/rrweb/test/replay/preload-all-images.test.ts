@@ -71,7 +71,45 @@ describe('preloadAllImages', () => {
     expect((replayer as any).imageMap.has('http://example.com')).toBe(true);
   });
 
-  it('should preload image', () => {
+  it('loads the image of a WebGL command when another command of the event is unsupported', async () => {
+    const event = canvasMutationEventWithArgs([]);
+    event.data = {
+      source: IncrementalSource.CanvasMutation,
+      id: 1,
+      type: CanvasContext.WebGL,
+      commands: [
+        {
+          property: 'texImage2D',
+          args: [{ rr_type: 'HTMLImageElement', src: 'http://example.com' }],
+        },
+        { property: 'bufferData', args: [{ rr_type: 'UnexpectedGlobal', args: [] }] },
+      ],
+    };
+    replayer.service.state.context.events = [event];
+
+    await (replayer as any).preloadAllImages();
+
+    expect((replayer as any).imageMap.has('http://example.com')).toBe(true);
+    expect((replayer as any).canvasEventMap.has(event)).toBe(false);
+  });
+
+  it.each([
+    ['an unsupported type', { rr_type: 'UnexpectedGlobal', args: [] }],
+    ['a reference with an invalid index', { rr_type: 'WebGLTexture', index: -1 }],
+  ])('does not load an image when another argument of the command is %s', async (_, unsupported) => {
+    replayer.service.state.context.events = [
+      canvasMutationEventWithArgs([
+        { rr_type: 'HTMLImageElement', src: 'http://example.com' },
+        unsupported,
+      ]),
+    ];
+
+    await (replayer as any).preloadAllImages();
+
+    expect((replayer as any).imageMap.size).toBe(0);
+  });
+
+  it('should preload image', async () => {
     replayer.service.state.context.events = [
       canvasMutationEventWithArgs([
         {
@@ -81,7 +119,7 @@ describe('preloadAllImages', () => {
       ]),
     ];
 
-    (replayer as any).preloadAllImages();
+    await (replayer as any).preloadAllImages();
 
     const expectedImage = new Image();
     expectedImage.src = 'http://example.com';
@@ -112,7 +150,7 @@ describe('preloadAllImages', () => {
     );
   });
 
-  it('should preload multiple images', () => {
+  it('should preload multiple images', async () => {
     replayer.service.state.context.events = [
       canvasMutationEventWithArgs([
         {
@@ -126,7 +164,7 @@ describe('preloadAllImages', () => {
       ]),
     ];
 
-    (replayer as any).preloadAllImages();
+    await (replayer as any).preloadAllImages();
 
     const expectedImage1 = new Image();
     expectedImage1.src = 'http://example.com/img1.png';
