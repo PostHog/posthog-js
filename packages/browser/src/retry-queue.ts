@@ -8,7 +8,7 @@ import { sendRequest } from './request-dispatch'
 import { extendURLParams, removeURLParam } from './request'
 import { COOKIELESS_ALWAYS } from './constants'
 import { isReloadPageSwap } from './sessionid'
-import { EventType } from './extensions/replay/types/rrweb-types'
+import { FULL_SNAPSHOT_EVENT_TYPE } from '@posthog/browser-common/replay/replay-constants'
 import { sessionStore, setSessionStorageItem } from './storage'
 import { addEventListener } from '@posthog/browser-common/utils/general-utils'
 
@@ -36,6 +36,11 @@ export function pickNextRetryDelay(retriesPerformedSoFar: number): number {
     const jitterFraction = Math.random() - 0.5 // A random number between -0.5 and 0.5
     const jitter = jitterFraction * (cappedBackoffTime - minBackoff)
     return Math.ceil(cappedBackoffTime + jitter)
+}
+
+function isReplayHandoffFresh(savedAt: number, now: number): boolean {
+    const age = now - savedAt
+    return age >= 0 && age <= thirtyMinutes
 }
 
 interface RetryQueueElement {
@@ -83,7 +88,7 @@ export class RetryQueue {
         const distinctId = this._instance.get_distinct_id()
         const now = Date.now()
         for (const { retryAt, requestOptions, savedAt } of this._queue) {
-            if (!isUndefined(savedAt) && now - savedAt > thirtyMinutes) continue
+            if (!isUndefined(savedAt) && !isReplayHandoffFresh(savedAt, now)) continue
             const { batchKey, batchGroup, url, data, retriesPerformedSoFar, callback } = requestOptions
             if (batchKey !== 'recordings' || !batchGroup || !isArray(data) || !data.length || callback) {
                 continue
@@ -102,7 +107,9 @@ export class RetryQueue {
             if (
                 !data.some(({ properties }) => {
                     const snapshots = properties.$snapshot_data
-                    return isArray(snapshots) && snapshots.some((snapshot) => snapshot?.type === EventType.FullSnapshot)
+                    return (
+                        isArray(snapshots) && snapshots.some((snapshot) => snapshot?.type === FULL_SNAPSHOT_EVENT_TYPE)
+                    )
                 })
             ) {
                 continue
@@ -152,7 +159,7 @@ export class RetryQueue {
             saved.batchGroup !== options.batchGroup ||
             saved.url !== options.url ||
             !isNumber(saved.savedAt) ||
-            Date.now() - saved.savedAt > thirtyMinutes ||
+            !isReplayHandoffFresh(saved.savedAt, Date.now()) ||
             !isNumber(saved.retryAt) ||
             !isNumber(saved.retriesPerformedSoFar) ||
             saved.retriesPerformedSoFar < 1 ||
@@ -206,7 +213,7 @@ export class RetryQueue {
             this.clearStoredReplayHandoff()
         } else if (config.cookieless_mode !== COOKIELESS_ALWAYS && config.persistence !== 'memory') {
             const saved = sessionStore._parse(this._replayHandoffKey)
-            if (isNumber(saved?.savedAt) && Date.now() - saved.savedAt > thirtyMinutes) {
+            if (isNumber(saved?.savedAt) && !isReplayHandoffFresh(saved.savedAt, Date.now())) {
                 this.clearStoredReplayHandoff()
             }
         }

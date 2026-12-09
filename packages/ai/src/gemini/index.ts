@@ -21,6 +21,7 @@ import {
   utf8ByteLength,
   isPrivacyModeEnabled,
   buildInlineDataBlock,
+  formatInlineDataBlock,
   getModelParams,
 } from '../utils'
 import { captureAiGeneration } from '../captureAiGeneration'
@@ -72,7 +73,7 @@ export class PostHogGoogleGenAI {
     this.phClient = posthog
     this.client = new GoogleGenAI(geminiConfig)
     this.models = new WrappedModels(this.client, this.phClient)
-    this.interactions = new WrappedInteractions(this.client, this.phClient)
+    this.interactions = new WrappedInteractions(this.client, this.phClient, geminiConfig.httpOptions?.timeout)
   }
 }
 
@@ -199,6 +200,13 @@ export class WrappedModels {
                       },
                     })
                   }
+                } else if (part.inlineData) {
+                  // Image (or other binary) output, formatted and redacted as
+                  // formatResponseGemini does for generateContent.
+                  if (firstTokenTime === undefined) {
+                    firstTokenTime = Date.now()
+                  }
+                  accumulatedContent.push(formatInlineDataBlock(part.inlineData, this.phClient))
                 }
               }
             }

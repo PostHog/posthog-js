@@ -92,8 +92,12 @@ try {
       readdirSync(stage).find((filename) => filename.endsWith('.tgz'))
     )
   }
-  // On capture-v1, @posthog/nuxt stays on posthog-node 5 from npm, so only nuxt itself is packed.
-  const packageTarball = packBuiltPackage(packageRoot, 'nuxt-package')
+  // @posthog/plugin-utils is packed with the module because a change to the module can need a plugin-utils
+  // export that npm doesn't have yet.
+  const pluginUtilsTarball = packBuiltPackage(join(packageRoot, '..', 'plugin-utils'), 'plugin-utils-package')
+  const packageTarball = packBuiltPackage(packageRoot, 'nuxt-package', {
+    '@posthog/plugin-utils': `file:${pluginUtilsTarball}`,
+  })
   let resolveCapture
   const capture = new Promise((resolve) => {
     resolveCapture = resolve
@@ -103,10 +107,10 @@ try {
     for await (const chunk of request) {
       chunks.push(chunk)
     }
-    if (request.url === '/batch/') {
+    if (request.url?.startsWith('/i/v1/analytics/events')) {
       resolveCapture(Buffer.concat(chunks).toString())
     }
-    response.end('{}')
+    response.end('{"results":{}}')
   })
   captureServer.listen(0, '127.0.0.1')
   await once(captureServer, 'listening')
@@ -130,6 +134,11 @@ try {
       2
     )
   )
+  // unhead 3.5.x sets its Vite config in a configResolved hook that Vite skips under applyToEnvironment, so `nuxt build` crashes.
+  writeFileSync(
+    join(fixtureDir, 'pnpm-workspace.yaml'),
+    "overrides:\n  unhead: 3.4.3\n  '@unhead/vue': 3.4.3\n  '@unhead/bundler': 3.4.3\n"
+  )
   writeFileSync(
     join(fixtureDir, 'nuxt.config.mjs'),
     `export default defineNuxtConfig({ modules: ['@posthog/nuxt'], posthogConfig: { publicKey: 'phc_test', host: '${posthogHost}', serverConfig: { enableExceptionAutocapture: true, flushAt: 100, flushInterval: 0, disableCompression: true, disableRemoteConfig: true } } })\n`
@@ -142,6 +151,15 @@ try {
 
   await waitForPackages(packagesToWaitFor)
   execFileSync('pnpm', ['install', '--ignore-scripts', '--no-frozen-lockfile'], { cwd: fixtureDir, stdio: 'inherit' })
+  const nuxtConfigPath = join(fixtureDir, 'nuxt.config.mjs')
+  const nuxtConfig = readFileSync(nuxtConfigPath, 'utf8')
+  writeFileSync(nuxtConfigPath, nuxtConfig.replace('serverConfig: {', 'serverConfig: { before_send: () => null,'))
+  assert.throws(
+    () => execFileSync('pnpm', ['exec', 'nuxt', 'build'], { cwd: fixtureDir, stdio: 'pipe' }),
+    (error) => `${error.stdout}${error.stderr}`.includes('posthogConfig.serverConfig.before_send cannot be a function'),
+    'a function in serverConfig fails the build'
+  )
+  writeFileSync(nuxtConfigPath, nuxtConfig)
   execFileSync('pnpm', ['exec', 'nuxt', 'build'], { cwd: fixtureDir, stdio: 'inherit' })
 
   const nuxtPort = await availablePort()

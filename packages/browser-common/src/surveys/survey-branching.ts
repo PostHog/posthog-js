@@ -54,14 +54,11 @@ export function getNextSurveyStep(
     response: string | string[] | number | null | undefined
 ): number | typeof SurveyQuestionBranchingType.End {
     const question = survey.questions[currentQuestionIndex]!
-    const nextQuestionIndex = currentQuestionIndex + 1
+    const nextQuestionOrEnd =
+        currentQuestionIndex + 1 < survey.questions.length ? currentQuestionIndex + 1 : SurveyQuestionBranchingType.End
 
-    if (!question.branching?.type) {
-        if (currentQuestionIndex === survey.questions.length - 1) {
-            return SurveyQuestionBranchingType.End
-        }
-
-        return nextQuestionIndex
+    if (!question.branching?.type || question.branching.type === SurveyQuestionBranchingType.NextQuestion) {
+        return nextQuestionOrEnd
     }
 
     if (question.branching.type === SurveyQuestionBranchingType.End) {
@@ -73,6 +70,10 @@ export function getNextSurveyStep(
     } else if (question.branching.type === SurveyQuestionBranchingType.ResponseBased) {
         // Single choice
         if (question.type === SurveyQuestionType.SingleChoice) {
+            if (question.optional && isNullish(response)) {
+                return nextQuestionOrEnd
+            }
+
             // KLUDGE: for now, look up the choiceIndex based on the response
             // TODO: once QuestionTypes.MultipleChoiceQuestion is refactored, pass the selected choiceIndex into this method
             let selectedChoiceIndex = question.choices.indexOf(`${response}`)
@@ -95,13 +96,11 @@ export function getNextSurveyStep(
                     return SurveyQuestionBranchingType.End
                 }
 
-                return nextQuestionIndex
+                return nextQuestionOrEnd
             }
         } else if (question.type === SurveyQuestionType.Rating) {
             if (question.optional && isNullish(response)) {
-                return nextQuestionIndex === survey.questions.length
-                    ? SurveyQuestionBranchingType.End
-                    : nextQuestionIndex
+                return nextQuestionOrEnd
             }
 
             if (typeof response !== 'number' || !Number.isInteger(response)) {
@@ -122,13 +121,13 @@ export function getNextSurveyStep(
                     return SurveyQuestionBranchingType.End
                 }
 
-                return nextQuestionIndex
+                return nextQuestionOrEnd
             }
         }
 
-        return nextQuestionIndex
+        return nextQuestionOrEnd
     }
 
     logger.warn('Falling back to next question index due to unexpected branching type')
-    return nextQuestionIndex
+    return nextQuestionOrEnd
 }

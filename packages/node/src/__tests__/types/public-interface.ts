@@ -1,4 +1,12 @@
-import type { IPostHog, PostHog } from '../../entrypoints/index.node'
+import type { IPostHog, PostHog, UnresolvedFlagReason } from '../../entrypoints/index.node'
+import type { UnresolvedFlagReason as CoreUnresolvedFlagReason } from '@posthog/core'
+
+export function checkUnresolvedFlagReasonCompatibility(
+  nodeReason: UnresolvedFlagReason,
+  coreReason: CoreUnresolvedFlagReason
+): [CoreUnresolvedFlagReason, UnresolvedFlagReason] {
+  return [nodeReason, coreReason]
+}
 
 export function checkPublicInterface(posthog: PostHog): Promise<void> {
   const client: IPostHog = posthog
@@ -10,6 +18,10 @@ export function checkPublicInterface(posthog: PostHog): Promise<void> {
   client.captureException(new Error('queued exception'), 'user')
   client.alias({ distinctId: 'user', alias: 'anonymous', options: { cookieless_mode: true } })
   void client.aliasImmediate({ distinctId: 'user', alias: 'anonymous', options: { cookieless_mode: true } })
+  void client.getFeatureFlagPayload('flag', 'user', undefined, {
+    personPropertyKeysKnownAbsent: ['plan'],
+    groupPropertyKeysKnownAbsent: { organization: ['tier'] },
+  })
   return client.captureExceptionImmediate(new Error('immediate exception'), { distinctId: 'user' })
 }
 

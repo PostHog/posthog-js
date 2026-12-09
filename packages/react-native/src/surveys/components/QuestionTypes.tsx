@@ -15,6 +15,7 @@ import {
 import {
   defaultRatingLabelOpacity,
   getContrastingTextColor,
+  getFontFamily,
   getMaxFontSizeMultiplier,
   SurveyAppearanceTheme,
 } from '../surveys-utils'
@@ -96,8 +97,10 @@ export function OpenTextQuestion({
   const maxLength = getLengthFromRules(question.validation, SurveyValidationType.MaxLength)
   const requirementsHint = useMemo(() => getRequirementsHint(minLength, maxLength), [minLength, maxLength])
 
+  const isSubmitDisabled = !!validationError || text.trim() === ''
+
   const handleSubmit = () => {
-    if (validationError) {
+    if (isSubmitDisabled) {
       return
     }
     onSubmit(text.trim())
@@ -108,9 +111,10 @@ export function OpenTextQuestion({
       footer={
         <BottomSection
           text={question.buttonText ?? appearance.submitButtonText}
-          submitDisabled={!!validationError}
+          submitDisabled={isSubmitDisabled}
           appearance={appearance}
           onSubmit={handleSubmit}
+          onSkip={question.optional ? () => onSubmit('') : undefined}
         />
       }
     >
@@ -129,6 +133,7 @@ export function OpenTextQuestion({
               backgroundColor: appearance.inputBackground,
               color: appearance.inputTextColor ?? getContrastingTextColor(appearance.inputBackground),
               borderColor: appearance.borderColor,
+              fontFamily: getFontFamily(appearance),
             },
           ]}
           multiline
@@ -149,7 +154,10 @@ export function OpenTextQuestion({
             maxFontSizeMultiplier={getMaxFontSizeMultiplier(appearance, 'validationHint')}
             style={[
               styles.validationHint,
-              { color: appearance.textColor ?? getContrastingTextColor(appearance.backgroundColor) },
+              {
+                color: appearance.textColor ?? getContrastingTextColor(appearance.backgroundColor),
+                fontFamily: getFontFamily(appearance),
+              },
             ]}
           >
             {requirementsHint}
@@ -207,10 +215,11 @@ export function RatingQuestion({
       footer={
         <BottomSection
           text={question.buttonText ?? appearance.submitButtonText}
-          submitDisabled={rating === null && !question.optional}
+          submitDisabled={rating === null}
           appearance={appearance}
           onSubmit={() => onSubmit(rating)}
           skipSubmitButton={question.skipSubmitButton}
+          onSkip={question.optional ? () => onSubmit(null) : undefined}
         />
       }
     >
@@ -280,6 +289,7 @@ export function RatingQuestion({
             style={{
               color: appearance.textColor ?? getContrastingTextColor(appearance.backgroundColor),
               opacity: defaultRatingLabelOpacity,
+              fontFamily: getFontFamily(appearance),
               flexShrink: 1,
               maxWidth: question.upperBoundLabel ? '50%' : undefined,
               textAlign: 'left',
@@ -292,6 +302,7 @@ export function RatingQuestion({
             style={{
               color: appearance.textColor ?? getContrastingTextColor(appearance.backgroundColor),
               opacity: defaultRatingLabelOpacity,
+              fontFamily: getFontFamily(appearance),
               flexShrink: 1,
               maxWidth: question.lowerBoundLabel ? '50%' : undefined,
               textAlign: 'right',
@@ -338,7 +349,10 @@ export function RatingButton({
       ]}
       onPress={() => setActiveNumber(num)}
     >
-      <Text maxFontSizeMultiplier={getMaxFontSizeMultiplier(appearance, 'ratingNumber')} style={{ color: textColor }}>
+      <Text
+        maxFontSizeMultiplier={getMaxFontSizeMultiplier(appearance, 'ratingNumber')}
+        style={{ color: textColor, fontFamily: getFontFamily(appearance) }}
+      >
         {num}
       </Text>
     </TouchableOpacity>
@@ -376,9 +390,8 @@ export function MultipleChoiceQuestion({
         <BottomSection
           text={question.buttonText ?? appearance.submitButtonText}
           submitDisabled={
-            !question.optional &&
-            (selectedChoiceIndices.length === 0 ||
-              (selectedChoiceIndices.includes(openChoiceIndex) && openEndedInput.length === 0))
+            selectedChoiceIndices.length === 0 ||
+            (selectedChoiceIndices.includes(openChoiceIndex) && openEndedInput.length === 0)
           }
           appearance={appearance}
           onSubmit={() => {
@@ -388,6 +401,7 @@ export function MultipleChoiceQuestion({
             onSubmit(allowMultiple ? result : result[0])
           }}
           skipSubmitButton={shouldSkipSubmit}
+          onSkip={question.optional ? () => onSubmit(allowMultiple ? [] : null) : undefined}
         />
       }
     >
@@ -440,7 +454,7 @@ export function MultipleChoiceQuestion({
               >
                 <Text
                   maxFontSizeMultiplier={getMaxFontSizeMultiplier(appearance, 'choice')}
-                  style={{ flexGrow: 1, color: choiceTextColor }}
+                  style={{ flexGrow: 1, color: choiceTextColor, fontFamily: getFontFamily(appearance) }}
                 >
                   {choice}
                   {isOpenChoice ? ':' : ''}
@@ -452,7 +466,7 @@ export function MultipleChoiceQuestion({
                   ref={openEndedInputRef}
                   accessibilityLabel={choice}
                   maxFontSizeMultiplier={getMaxFontSizeMultiplier(appearance, 'input')}
-                  style={styles.openEndedInput}
+                  style={[styles.openEndedInput, { fontFamily: getFontFamily(appearance) }]}
                   onFocus={selectOpenChoice}
                   onChangeText={(userValue) => {
                     setOpenEndedInput(userValue)

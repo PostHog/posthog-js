@@ -3,26 +3,27 @@ import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
 import { Linking, AppState } from 'react-native'
 import { waitForExpect, wait } from './test-utils'
 
-// Mock the native plugin bridge so we can assert which native calls happen. No `setup`
-// key, so the SDK takes the legacy start() path (same surface as the standalone
-// posthog-react-native-session-replay package).
+// Mock the native plugin bridge so we can assert which native calls happen.
 // NOTE: the factory must be self-contained (vi hoists it above any const), so we
 // build the vi.fn()s inline and reach them through the imported module handle below.
 vi.mock('../src/optional/OptionalPlugin', () => ({
-  OptionalReactNativePluginVersion: undefined,
+  OptionalReactNativePluginVersion: '3.0.0',
   OptionalReactNativePlugin: {
-    start: vi.fn(async () => {}),
+    setup: vi.fn(async () => {}),
     startSession: vi.fn(async () => {}),
     endSession: vi.fn(async () => {}),
     isEnabled: vi.fn(async () => false),
     identify: vi.fn(async () => {}),
     startRecording: vi.fn(async () => {}),
     stopRecording: vi.fn(async () => {}),
+    setOptOut: vi.fn(async () => {}),
+    reset: vi.fn(async () => {}),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
 }))
 
 const replay = OptionalReactNativePlugin as unknown as {
-  start: vi.Mock
+  setup: vi.Mock
   startSession: vi.Mock
   endSession: vi.Mock
   isEnabled: vi.Mock
@@ -33,6 +34,10 @@ const replay = OptionalReactNativePlugin as unknown as {
 
 Linking.getInitialURL = vi.fn(() => Promise.resolve(null))
 AppState.addEventListener = vi.fn()
+
+// Push is on by default and would set up the native plugin before replay starts, so it's
+// off here: setup() then runs only when replay starts recording.
+const pushOff = { capturePushNotificationSubscriptions: false, capturePushNotificationOpened: false }
 
 describe('PostHog RN session replay re-arm after flags reload', () => {
   vi.useRealTimers()
@@ -46,7 +51,7 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
   let currentSessionRecording: any = {}
 
   beforeEach(() => {
-    replay.start.mockClear()
+    replay.setup.mockClear()
     replay.startSession.mockClear()
     replay.endSession.mockClear()
     replay.startRecording.mockClear()
@@ -54,7 +59,7 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     replay.identify.mockClear()
     replay.isEnabled.mockClear()
     replay.isEnabled.mockImplementation(async () => false)
-    replay.start.mockImplementation(async () => {})
+    replay.setup.mockImplementation(async () => {})
 
     currentFlags = {}
     currentSessionRecording = {}
@@ -79,11 +84,16 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
   })
 
   afterEach(async () => {
+    // Push is off, so setup() only runs to start replay: every call must enable it.
+    for (const [, , pluginConfig] of replay.setup.mock.calls) {
+      expect(pluginConfig.sessionReplay.enabled).toBe(true)
+    }
     await posthog.shutdown()
   })
 
   const newPostHog = (): PostHog =>
     new PostHog('test-token', {
+      ...pushOff,
       customStorage: mockStorage,
       enableSessionReplay: true,
       flushInterval: 0,
@@ -95,7 +105,7 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     await posthog.ready()
 
     // Native recording starts once at bootstrap.
-    await waitForExpect(2000, () => expect(replay.start).toHaveBeenCalledTimes(1))
+    await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalledTimes(1))
 
     // Native is now enabled; the subsequent identify path should rotate, not re-init.
     replay.isEnabled.mockImplementation(async () => true)
@@ -105,7 +115,7 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
 
     // Should not start a second native session (no double-init).
     await new Promise((r) => setTimeout(r, 50))
-    expect(replay.start).toHaveBeenCalledTimes(1)
+    expect(replay.setup).toHaveBeenCalledTimes(1)
   })
 
   it('warm start: linked-flag off -> on after identify re-arms recording (matches native auto re-arm)', async () => {
@@ -118,13 +128,13 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     await warmup.reloadFeatureFlagsAsync()
     await wait(50)
     await warmup.shutdown()
-    replay.start.mockClear()
+    replay.setup.mockClear()
 
     // Phase 2 (next launch): bootstrap respects the cached linked flag (false) -> no recording.
     posthog = newPostHog()
     await posthog.ready()
     await wait(50)
-    expect(replay.start).not.toHaveBeenCalled()
+    expect(replay.setup).not.toHaveBeenCalled()
 
     // User logs in; the linked flag now evaluates TRUE on the next flags reload.
     currentFlags = { 'replay-flag': true }
@@ -132,7 +142,7 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     await posthog.reloadFeatureFlagsAsync()
 
     // The linked flag now evaluates true on reload, so replay re-arms and native start is called.
-    await waitForExpect(2000, () => expect(replay.start).toHaveBeenCalledTimes(1))
+    await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalledTimes(1))
   })
 
   it('reset() keeps the project-level recording config (not user data) so replay survives an identity change', async () => {
@@ -144,7 +154,7 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     await posthog.reloadFeatureFlagsAsync()
 
     // Armed for the first user, and the project-level recording config is cached.
-    await waitForExpect(2000, () => expect(replay.start).toHaveBeenCalledTimes(1))
+    await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalledTimes(1))
     expect(posthog.getPersistedProperty(PostHogPersistedProperty.RemoteConfig)).toBeTruthy()
 
     // Native is now enabled; the post-reset reload should re-evaluate, not start a second session.
@@ -158,7 +168,7 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     await wait(50)
 
     expect(posthog.getPersistedProperty(PostHogPersistedProperty.RemoteConfig)).toBeTruthy()
-    expect(replay.start).toHaveBeenCalledTimes(1)
+    expect(replay.setup).toHaveBeenCalledTimes(1)
   })
 
   it('pauses recording when the linked flag turns off and resumes when it turns back on', async () => {
@@ -170,7 +180,7 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     await posthog.reloadFeatureFlagsAsync()
 
     // Linked flag is active -> recording starts.
-    await waitForExpect(2000, () => expect(replay.start).toHaveBeenCalledTimes(1))
+    await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalledTimes(1))
     replay.isEnabled.mockImplementation(async () => true)
 
     // Linked flag turns off (e.g. the identified user is outside the rollout) -> recording pauses.
@@ -182,7 +192,7 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     currentFlags = { 'replay-flag': true }
     await posthog.reloadFeatureFlagsAsync()
     await waitForExpect(2000, () => expect(replay.startRecording).toHaveBeenCalledTimes(1))
-    expect(replay.start).toHaveBeenCalledTimes(1)
+    expect(replay.setup).toHaveBeenCalledTimes(1)
   })
 
   it('retries resume on the next flags reload when startRecording fails', async () => {
@@ -192,7 +202,7 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     posthog = newPostHog()
     await posthog.ready()
     await posthog.reloadFeatureFlagsAsync()
-    await waitForExpect(2000, () => expect(replay.start).toHaveBeenCalledTimes(1))
+    await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalledTimes(1))
     replay.isEnabled.mockImplementation(async () => true)
 
     // Pause via flag off.
@@ -218,7 +228,7 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     posthog = newPostHog()
     await posthog.ready()
     await posthog.reloadFeatureFlagsAsync()
-    await waitForExpect(2000, () => expect(replay.start).toHaveBeenCalledTimes(1))
+    await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalledTimes(1))
     replay.isEnabled.mockImplementation(async () => true)
 
     // Flag turns off, but the native stop call fails once -> recording state must NOT clear.
@@ -233,6 +243,132 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     await waitForExpect(2000, () => expect(replay.stopRecording).toHaveBeenCalledTimes(2))
   })
 
+  it('retries the start after a refused start is followed by a failed stop', { timeout: 30000 }, async () => {
+    // isEnabled mirrors the native recorder state; setup() brings it up, stopRecording() stops it.
+    let enabled = false
+    replay.isEnabled.mockImplementation(async () => enabled)
+    replay.setup.mockImplementation(async () => {
+      enabled = true
+    })
+    replay.stopRecording.mockImplementation(async () => {
+      enabled = false
+    })
+
+    // Warm-up launch caches the linkedFlag config so the next launch evaluates it at bootstrap.
+    currentSessionRecording = { linkedFlag: 'f', endpoint: '/s/' }
+    currentFlags = { f: false }
+    const warmup = newPostHog()
+    await warmup.ready()
+    await warmup.reloadFeatureFlagsAsync()
+    await wait(50)
+    await warmup.shutdown()
+    // The warm-up's own bootstrap start + flag-off stop must not count in the phases below.
+    replay.setup.mockClear()
+    replay.startRecording.mockClear()
+    replay.stopRecording.mockClear()
+
+    // Launch with the flag on: recording starts.
+    currentFlags = { f: true }
+    posthog = newPostHog()
+    await posthog.ready()
+    await posthog.reloadFeatureFlagsAsync()
+    await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalledTimes(1))
+    await wait(50)
+
+    // Flag off with a clean stop: paused, recorder off.
+    currentFlags = { f: false }
+    await posthog.reloadFeatureFlagsAsync()
+    await waitForExpect(2000, () => expect(replay.stopRecording).toHaveBeenCalledTimes(1))
+    expect(enabled).toBe(false)
+
+    // Flag on, but the recorder refuses the resume (isEnabled stays false).
+    currentFlags = { f: true }
+    await posthog.reloadFeatureFlagsAsync()
+    await waitForExpect(2000, () => expect(replay.startRecording).toHaveBeenCalledTimes(1))
+    await wait(50)
+    expect(enabled).toBe(false)
+    expect((posthog as any)._sessionReplayStartFailed).toBe(true)
+
+    // Flag off, but this stop throws: recording was never active, so it must stay off with the
+    // start-failed hold intact (a stale "active" would dedup the next flag-on into no-op).
+    replay.stopRecording.mockRejectedValueOnce(new Error('native stop failed'))
+    currentFlags = { f: false }
+    await posthog.reloadFeatureFlagsAsync()
+    await waitForExpect(2000, () => expect(replay.stopRecording).toHaveBeenCalledTimes(2))
+    await wait(50)
+    expect((posthog as any)._sessionReplayRecordingActive).toBe(false)
+    expect((posthog as any)._sessionReplayStartFailed).toBe(true)
+
+    // Flag on: the start is retried, and this time the recorder accepts it.
+    replay.startRecording.mockImplementation(async () => {
+      enabled = true
+    })
+    currentFlags = { f: true }
+    await posthog.reloadFeatureFlagsAsync()
+    await waitForExpect(2000, () => expect(replay.startRecording).toHaveBeenCalledTimes(2))
+  })
+
+  // Warm-up launch caches the linkedFlag config so the next launch evaluates it at bootstrap.
+  const warmUpLinkedFlag = async (): Promise<void> => {
+    currentSessionRecording = { linkedFlag: 'f', endpoint: '/s/' }
+    currentFlags = { f: false }
+    const warmup = newPostHog()
+    await warmup.ready()
+    await warmup.reloadFeatureFlagsAsync()
+    await wait(50)
+    await warmup.shutdown()
+    replay.setup.mockClear()
+    replay.startRecording.mockClear()
+    replay.stopRecording.mockClear()
+  }
+
+  it('does not stop a native recorder that never started when the flag turns off', { timeout: 30000 }, async () => {
+    await warmUpLinkedFlag()
+
+    // Flag on, but the native plugin fails to start: replay was never initialized.
+    replay.setup.mockRejectedValue(new Error('native start failed'))
+    currentFlags = { f: true }
+    posthog = newPostHog()
+    await posthog.ready()
+    await posthog.reloadFeatureFlagsAsync()
+    await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalled())
+    await wait(50)
+    expect((posthog as any)._sessionReplayNativeInitialized).toBe(false)
+    expect((posthog as any)._sessionReplayStartFailed).toBe(true)
+
+    // Flag off: there is no native recorder to stop.
+    currentFlags = { f: false }
+    await posthog.reloadFeatureFlagsAsync()
+    await wait(100)
+    expect(replay.stopRecording).not.toHaveBeenCalled()
+    expect((posthog as any)._sessionReplayStartFailed).toBe(false)
+  })
+
+  it(
+    'a failed stop of an active recording keeps it active without flagging a failed start',
+    { timeout: 30000 },
+    async () => {
+      await warmUpLinkedFlag()
+
+      currentFlags = { f: true }
+      posthog = newPostHog()
+      await posthog.ready()
+      await posthog.reloadFeatureFlagsAsync()
+      await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalledTimes(1))
+      await wait(50)
+
+      // Flag off, but the stop throws: still recording, so the next reload retries the stop. The
+      // start never failed, so a matching trigger event must not re-run the start path.
+      replay.stopRecording.mockRejectedValueOnce(new Error('native stop failed'))
+      currentFlags = { f: false }
+      await posthog.reloadFeatureFlagsAsync()
+      await waitForExpect(2000, () => expect(replay.stopRecording).toHaveBeenCalledTimes(1))
+      await wait(50)
+      expect((posthog as any)._sessionReplayRecordingActive).toBe(true)
+      expect((posthog as any)._sessionReplayStartFailed).toBe(false)
+    }
+  )
+
   it('arms recording from updateFlags when the SDK never fetches flags (disableRemoteFeatureFlags)', async () => {
     // Warm-up launch (flag fetching enabled) caches the linkedFlag recording config and a
     // FALSE flag value, so the next launch evaluates the linked flag from cache at bootstrap.
@@ -243,11 +379,12 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     await warmup.reloadFeatureFlagsAsync()
     await wait(50)
     await warmup.shutdown()
-    replay.start.mockClear()
+    replay.setup.mockClear()
     ;((globalThis as any).window.fetch as vi.Mock).mockClear()
 
     // Next launch never evaluates flags itself: the cached linked flag (false) gates bootstrap.
     posthog = new PostHog('test-token', {
+      ...pushOff,
       customStorage: mockStorage,
       enableSessionReplay: true,
       flushInterval: 0,
@@ -255,11 +392,11 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     })
     await posthog.ready()
     await wait(50)
-    expect(replay.start).not.toHaveBeenCalled()
+    expect(replay.setup).not.toHaveBeenCalled()
 
     // The app pushes its locally evaluated flags -> the featureflags emit re-arms replay.
     posthog.updateFlags({ 'replay-flag': true })
-    await waitForExpect(2000, () => expect(replay.start).toHaveBeenCalledTimes(1))
+    await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalledTimes(1))
 
     // The SDK never hits the flags endpoint when remote feature flags are disabled.
     const flagsCalls = ((globalThis as any).window.fetch as vi.Mock).mock.calls.filter(([url]: [string]) =>
@@ -272,14 +409,14 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     currentSessionRecording = { endpoint: '/s/' } // no linkedFlag => recording active
 
     // First native start throws -> init fails and the armed state must roll back.
-    replay.start.mockRejectedValueOnce(new Error('native start failed'))
+    replay.setup.mockRejectedValueOnce(new Error('native start failed'))
 
     posthog = newPostHog()
     await posthog.ready()
 
     // The bootstrap arm fails and rolls back; the flags load re-arms and retries.
     // Without the rollback the failed attempt would suppress every later attempt.
-    await waitForExpect(2000, () => expect(replay.start).toHaveBeenCalledTimes(2))
+    await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalledTimes(2))
   })
 
   it('does not stop again on a later reload once the flag is already off', async () => {
@@ -289,7 +426,7 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     posthog = newPostHog()
     await posthog.ready()
     await posthog.reloadFeatureFlagsAsync()
-    await waitForExpect(2000, () => expect(replay.start).toHaveBeenCalledTimes(1))
+    await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalledTimes(1))
     replay.isEnabled.mockImplementation(async () => true)
 
     // Flag off -> one pause.
@@ -311,7 +448,7 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     posthog = newPostHog()
     await posthog.ready()
     await posthog.reloadFeatureFlagsAsync()
-    await waitForExpect(2000, () => expect(replay.start).toHaveBeenCalledTimes(1))
+    await waitForExpect(2000, () => expect(replay.setup).toHaveBeenCalledTimes(1))
     replay.isEnabled.mockImplementation(async () => true)
 
     // Hold the native stop open so the next evaluation runs while the pause is in flight.
@@ -338,6 +475,6 @@ describe('PostHog RN session replay re-arm after flags reload', () => {
     // Once the stop completes, the queued resume runs and recording ends on (not stuck off).
     releaseStop()
     await waitForExpect(2000, () => expect(replay.startRecording).toHaveBeenCalledTimes(1))
-    expect(replay.start).toHaveBeenCalledTimes(1)
+    expect(replay.setup).toHaveBeenCalledTimes(1)
   })
 })

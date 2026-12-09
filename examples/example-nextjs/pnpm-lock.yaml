@@ -7,7 +7,7 @@ settings:
 overrides:
   fastq: 1.20.1
 
-pnpmfileChecksum: sha256-21gZRkrd13jgNVUJHUDx4iNYGHKPBw+Hf41um+OvZeE=
+pnpmfileChecksum: sha256-i7EKLp5zj2xJBEChc/HtmdvSVb+slIr41MBR+2aLysA=
 
 importers:
 
@@ -15,13 +15,13 @@ importers:
     dependencies:
       '@posthog/nextjs-config':
         specifier: file:../../target/posthog-nextjs-config.tgz
-        version: file:../../target/posthog-nextjs-config.tgz(next@16.3.0(@babel/core@7.29.7)(@types/node@20.19.43)(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(posthog-js@file:../../target/posthog-js.tgz(@types/react@19.2.18)(react@19.2.8))(webpack@5.109.2)
+        version: file:../../target/posthog-nextjs-config.tgz(next@16.3.0(@babel/core@7.29.7)(@types/node@22.20.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(posthog-js@file:../../target/posthog-js.tgz(@types/react@19.2.18)(react@19.2.8))(webpack@5.109.2)
       '@posthog/react':
         specifier: file:../../target/posthog-react.tgz
         version: file:../../target/posthog-react.tgz(@types/react@19.2.18)(posthog-js@file:../../target/posthog-js.tgz(@types/react@19.2.18)(react@19.2.8))(react@19.2.8)
       next:
         specifier: 16.3.0
-        version: 16.3.0(@babel/core@7.29.7)(@types/node@20.19.43)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+        version: 16.3.0(@babel/core@7.29.7)(@types/node@22.20.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       posthog-js:
         specifier: file:../../target/posthog-js.tgz
         version: file:../../target/posthog-js.tgz(@types/react@19.2.18)(react@19.2.8)
@@ -36,8 +36,8 @@ importers:
         version: 19.2.8(react@19.2.8)
     devDependencies:
       '@types/node':
-        specifier: ^20
-        version: 20.19.43
+        specifier: ^22
+        version: 22.20.7
       '@types/react':
         specifier: ^19
         version: 19.2.18
@@ -462,32 +462,71 @@ packages:
     engines: {node: '>=12.4.0'}
 
   '@posthog/browser-common@file:../../target/posthog-browser-common.tgz':
-    resolution: {integrity: sha512-jBgYqsmXa4KtplAn0QamStY93Qq5HyBD68zNC8jMd06fH8ijyhUQJxnOJmb1iU0BXKyQTHmnCauzrBU3ufxrtw==, tarball: file:../../target/posthog-browser-common.tgz}
-    version: 0.9.1
-
-  '@posthog/cli@0.18.10':
-    resolution: {integrity: sha512-WFucXcIqUL35NkH4hVlch3TBSGRRAhjqvmh2/2z8sj+HsR7e+NUiG3QT5dy9Qs1C3hVe7uWkdNU6DKyKvONAXw==}
-    engines: {node: '>=14.14', npm: '>=6'}
-    hasBin: true
+    resolution: {integrity: sha512-jUJN6TAwU0/dzyRRHnMkgMR9GtoRFKkw/QvzsrEpqcTUdE9R1FtRLzqvoew/8xW+gKaFDC0NdyhSxpsRkxjjrQ==, tarball: file:../../target/posthog-browser-common.tgz}
+    version: 0.15.2
 
   '@posthog/core@file:../../target/posthog-core.tgz':
-    resolution: {integrity: sha512-9iIk4bWl53d/rDm9efnNBKnlGsnR7QezK6ZnVEROt5sH7aecqfEK+AX+ryVIfrEkbeHAeThbUx4j7KapF06eCw==, tarball: file:../../target/posthog-core.tgz}
-    version: 1.55.3
+    resolution: {integrity: sha512-WN2sTe4EN5Vf5Hf3ieEBsxAFZav3cYNVG+EzEIQrI1Uk6UwE2NyZ4g0fGvgmpBHU8oUECGXAKoYsy8KZBhqVVA==, tarball: file:../../target/posthog-core.tgz}
+    version: 1.70.0
+
+  '@posthog/hog-darwin-arm64@1.0.2':
+    resolution: {integrity: sha512-kKmQsr1DyxGWynPx5XZVjqNrt1+u+tnAJBiLMTKGkbUukmizNy856Yqd25Tky/vzZ+qNSkdXwshrtBFA8Irlgw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@posthog/hog-darwin-x64@1.0.2':
+    resolution: {integrity: sha512-VM4TbdeR0HokMxJaEGeSWWeQLOEFa/X9DdX2DIqn0VJcZM4Ju/7b+Zxv5sCsq1HSPxqUz1NLSV1E5UeukwLJ7g==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@posthog/hog-linux-arm64-musl@1.0.2':
+    resolution: {integrity: sha512-QecKFUdfRO1uAdCLoXoIGDYTXsIdFBlj7FOOSLNGmSFHy6i77IiTuNeAQoOFGDJwzs1myx/UCKuZpBv9u4HqzQ==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@posthog/hog-linux-arm64@1.0.2':
+    resolution: {integrity: sha512-8JYOw5TPzxvo0RlAxaK15H2kFGUxwOmvxTNqR2GZRJsL3TRH5hggaRBLYgPz1W2cUx5fr1H+NlWfuerdWek0ew==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@posthog/hog-linux-x64-musl@1.0.2':
+    resolution: {integrity: sha512-K3IShrpQVE3Xsv9ajHKoVzrDwpGurJ9yMVR3EG2nHP/bkNKa34ci3orKXdkHS2HT8bvgmt/1CbgawzI1GdIZQQ==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@posthog/hog-linux-x64@1.0.2':
+    resolution: {integrity: sha512-X8u9XTXPtrZ3L/yLCGEHzwD0ijC2w6M9taM7vEGtumW2GimHBLKL7UvF7t49zEbSD9aVEb1EcEstCx7m+3bG5A==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@posthog/hog-windows-arm64@1.0.2':
+    resolution: {integrity: sha512-a51E6naU41nXMt2HXIzA3ju2IcTCOKwBzcLGw/9mMMsOCXNIQEnd6C/WIPBk5xZGaEkQTwbFO8fJocmGw1NIMQ==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@posthog/hog-windows-x64@1.0.2':
+    resolution: {integrity: sha512-61cFMXIMWHWD+CqmxmmNi0+a1X1w1cBH2UCx2/IUi99I1y5K4oqI/vBk2J/+Vo1xpZNbB642RW4ogWKSYSjSVA==}
+    cpu: [x64]
+    os: [win32]
 
   '@posthog/nextjs-config@file:../../target/posthog-nextjs-config.tgz':
-    resolution: {integrity: sha512-JR+TjFw1Bzacb2QhneP7v4Y5k7r4JCV5DbTERvUII9oLrsRqgovgkYROeIYlWc4XnwbcFBdb6UrFYpgWGhK8tg==, tarball: file:../../target/posthog-nextjs-config.tgz}
-    version: 1.11.1
-    engines: {node: ^20.20.0 || >=22.22.0}
+    resolution: {integrity: sha512-Th60yQ5lEKDogdo2V263oL89nb91MGnhxbq7tk3JkV/QK7G1HvWryygofusytyY9CsqoMvVA2dhl0QCQZPwoWg==, tarball: file:../../target/posthog-nextjs-config.tgz}
+    version: 1.13.1
+    engines: {node: '>=22.22.0'}
     peerDependencies:
       next: '>12.1.0'
       posthog-js: '>=1.438.5'
 
   '@posthog/plugin-utils@file:../../target/posthog-plugin-utils.tgz':
-    resolution: {integrity: sha512-Hm2ET9aDwaQqtKVXNqwsXeXFdr9hYO/uaoZPBopZhUbA5509We9WXMlnIeCI4IxRKzWK70SjalTBNeT/C8N01g==, tarball: file:../../target/posthog-plugin-utils.tgz}
-    version: 2.0.0
+    resolution: {integrity: sha512-66HQlhS4qqM25f6ShebU0sbrZfvDu0jsbaCeKhRKByKB2O4ULdzuD0x/jPF8cyK1VDOHN7qkkBZZLtFFIQO+Zg==, tarball: file:../../target/posthog-plugin-utils.tgz}
+    version: 2.1.0
 
   '@posthog/react@file:../../target/posthog-react.tgz':
-    resolution: {integrity: sha512-i1RM2CUsEO3KJkayNLJBwH+IBmNu34IX8EoVj4CECDIOkt0WL5r9ms+51hg9E2vl2za6A4Qo8jNiOvzfwF5HZQ==, tarball: file:../../target/posthog-react.tgz}
+    resolution: {integrity: sha512-ovMf4V2YCRf6kkkXJRBWqkA9W17EPpHNF1mnR+KtaobHDC9sJP2pF0PEHLIusBOnxQK3K2l60PZMckkOt8aeOg==, tarball: file:../../target/posthog-react.tgz}
     version: 1.11.3
     peerDependencies:
       '@types/react': '>=16.8.0'
@@ -498,12 +537,12 @@ packages:
         optional: true
 
   '@posthog/types@file:../../target/posthog-types.tgz':
-    resolution: {integrity: sha512-Iibn9Zsi3c/vtgAR1BCSXj1cYCpctZeun8CcQur6tDpWB4i8LBmoxt0A/CdsOwVZhwIgoOjdcjTbja9tqpLmBQ==, tarball: file:../../target/posthog-types.tgz}
-    version: 1.413.0
+    resolution: {integrity: sha512-FIVo7EWyz9Jd/k7XszUnOr2gTWY7pu3DNldvHiBv88KcTs3sSMWIALyI8ufYZozjqDnm6CJmD3KokPN0LYvqcQ==, tarball: file:../../target/posthog-types.tgz}
+    version: 1.428.1
 
   '@posthog/webpack-plugin@file:../../target/posthog-webpack-plugin.tgz':
-    resolution: {integrity: sha512-X8ZOqarfApT+zj0rCe6KzAvKFjW5605vxruAjlgUOqhRSltcUZUXjj5PpAJB6OspspPohxjpIBK3zA+R/eH4Fw==, tarball: file:../../target/posthog-webpack-plugin.tgz}
-    version: 1.7.1
+    resolution: {integrity: sha512-2TEnFILl22wFMV6CT1703r1EEPKetCwiIpgDP9I+NZw1qu/gMMy6ImisxUayRND7YbpgPejywqSiwDvjj1dPIg==, tarball: file:../../target/posthog-webpack-plugin.tgz}
+    version: 1.9.2
     peerDependencies:
       webpack: ^5
 
@@ -525,8 +564,8 @@ packages:
   '@types/json5@0.0.29':
     resolution: {integrity: sha512-dRLjCWHYg4oaA77cxO64oO+7JwCwnIzkZPdrrC71jQmQtlhM556pwKo5bUzqvZndkVbeFLIIi+9TC40JNF5hNQ==}
 
-  '@types/node@20.19.43':
-    resolution: {integrity: sha512-6oYBAi5ikg4Pl+kGsoYtawUMBT2zZMCvPNF7pVLnHZfd1zf38DRiWn/gT01RYCdUqkv7Fhr+C9ot4/tb+2sVvA==}
+  '@types/node@22.20.7':
+    resolution: {integrity: sha512-F/Mcc4pD3YwXQCG50hb8BjB5RmrOere6hge7n2XHf0V8tpkZOVEjwYv9Ql7n0MpMn8Bv7+q12P9w6UHsBm0Sfw==}
 
   '@types/react-dom@19.2.4':
     resolution: {integrity: sha512-Bsc+QHgp+P/F02XDzNCY9jnZNCUuLki36KT7VKrTXXLdHf+vHMNZnW1rVu5DNW/rCK+fya3DATySbLM4yhtKUw==}
@@ -998,8 +1037,8 @@ packages:
     resolution: {integrity: sha512-35mSku4ZXK0vfCuHEDAwt55dg2jNajHZ1odvF+8SSr82EsZY4QmXfuWso8oEd8zRhVObSN18aM0CjSdoBX7zIw==}
     engines: {node: '>=0.10.0'}
 
-  dompurify@3.4.13:
-    resolution: {integrity: sha512-2vmYIoqjze2d+kakP8S/nS5shfsl587kzwEjcGlTdiksUVgFHnFCsLYDVj/JNqJVOQZGSYBTmuycv0PodwmnMQ==}
+  dompurify@3.5.0:
+    resolution: {integrity: sha512-LYC0ZkE8P1V42JsRYTwMdme/2ET8SpOc5AA2eOFjP/IadvRd2fwiT4TVz5vkfy0XUx12aS2UaRkTnfVPNOv9vw==}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -1341,6 +1380,11 @@ packages:
 
   hermes-parser@0.25.1:
     resolution: {integrity: sha512-6pEjquH3rqaI6cYAXYPcz9MS4rY6R4ngRgrgfDshRptUZIc3lw0MCIJIGDj9++mfySOuPTHB4nrSW99BCvOPIA==}
+
+  hog@1.0.2:
+    resolution: {integrity: sha512-NtR+UeWuw3DryDwvvWGGpC779wotDC3PndmznyVrbYpKAdWWw9V8+aIxOkvQF1UR+ScWubUvPjJrAE6Ecp9m8Q==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   ignore@5.3.2:
     resolution: {integrity: sha512-hsBTNUqQTDwkWtcdYI2i06Y/nUBEsNEDJKjWdigLvegy8kDuJAS8uRlpkkcQpyEXL0Z/pjDy5HBmMjRCJ2gq+g==}
@@ -1751,8 +1795,8 @@ packages:
     engines: {node: ^10 || ^12 || >=14}
 
   posthog-js@file:../../target/posthog-js.tgz:
-    resolution: {integrity: sha512-SbGtRfuXl9IXdvL3OBVhqCXGNbhZbjw5ITZhagnIXVMfCph4GmLULFvBMUTBlxC6ZxVxu31+u/bKVzKTjLat6g==, tarball: file:../../target/posthog-js.tgz}
-    version: 1.435.9
+    resolution: {integrity: sha512-RluxSIxDDwc8gQrzQOHiAkuVJ6U6DZBj+1uusert4Mj/B/vM8tePWsNgwSPbSDmQ/3SpREWv0cP6cFW5ZuezMA==, tarball: file:../../target/posthog-js.tgz}
+    version: 1.457.0
     peerDependencies:
       '@types/react': '>=16.8.0'
       react: '>=16.8.0'
@@ -1763,12 +1807,18 @@ packages:
         optional: true
 
   posthog-node@file:../../target/posthog-node.tgz:
-    resolution: {integrity: sha512-5WpULCIKDMgdP6pCZj94/BaPH1HsagwNnE2N4SxLvQm4nJ9/JH7U9W0zp/LwSHZ7BbwvX8IsIqVucatyAphw7g==, tarball: file:../../target/posthog-node.tgz}
-    version: 5.36.7
-    engines: {node: ^20.20.0 || >=22.22.0}
+    resolution: {integrity: sha512-L0OnM/qz5v9QRuJY5Az9Ew7v3Zc/8B3nn2hOlXb6qEl12bSc4FOLEiNQ8YlaA9364knhHbGdaYJdVeYC2TDCkQ==, tarball: file:../../target/posthog-node.tgz}
+    version: 6.4.0
+    engines: {node: '>=22.22.0'}
     peerDependencies:
+      '@opentelemetry/api': ^1.2.0
+      '@react-email/render': ^2.1.0
       rxjs: ^7.0.0
     peerDependenciesMeta:
+      '@opentelemetry/api':
+        optional: true
+      '@react-email/render':
+        optional: true
       rxjs:
         optional: true
 
@@ -2511,21 +2561,46 @@ snapshots:
     dependencies:
       '@posthog/core': file:../../target/posthog-core.tgz
       '@posthog/types': file:../../target/posthog-types.tgz
-
-  '@posthog/cli@0.18.10':
-    dependencies:
-      detect-libc: 2.1.2
+      dompurify: 3.5.0
+      fflate: 0.4.9
+      preact: 10.29.8
+    transitivePeerDependencies:
+      - preact-render-to-string
 
   '@posthog/core@file:../../target/posthog-core.tgz':
     dependencies:
       '@posthog/types': file:../../target/posthog-types.tgz
 
-  '@posthog/nextjs-config@file:../../target/posthog-nextjs-config.tgz(next@16.3.0(@babel/core@7.29.7)(@types/node@20.19.43)(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(posthog-js@file:../../target/posthog-js.tgz(@types/react@19.2.18)(react@19.2.8))(webpack@5.109.2)':
+  '@posthog/hog-darwin-arm64@1.0.2':
+    optional: true
+
+  '@posthog/hog-darwin-x64@1.0.2':
+    optional: true
+
+  '@posthog/hog-linux-arm64-musl@1.0.2':
+    optional: true
+
+  '@posthog/hog-linux-arm64@1.0.2':
+    optional: true
+
+  '@posthog/hog-linux-x64-musl@1.0.2':
+    optional: true
+
+  '@posthog/hog-linux-x64@1.0.2':
+    optional: true
+
+  '@posthog/hog-windows-arm64@1.0.2':
+    optional: true
+
+  '@posthog/hog-windows-x64@1.0.2':
+    optional: true
+
+  '@posthog/nextjs-config@file:../../target/posthog-nextjs-config.tgz(next@16.3.0(@babel/core@7.29.7)(@types/node@22.20.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(posthog-js@file:../../target/posthog-js.tgz(@types/react@19.2.18)(react@19.2.8))(webpack@5.109.2)':
     dependencies:
-      '@posthog/cli': 0.18.10
       '@posthog/plugin-utils': file:../../target/posthog-plugin-utils.tgz
       '@posthog/webpack-plugin': file:../../target/posthog-webpack-plugin.tgz(webpack@5.109.2)
-      next: 16.3.0(@babel/core@7.29.7)(@types/node@20.19.43)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      hog: 1.0.2
+      next: 16.3.0(@babel/core@7.29.7)(@types/node@22.20.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       posthog-js: file:../../target/posthog-js.tgz(@types/react@19.2.18)(react@19.2.8)
       semver: 7.8.5
     transitivePeerDependencies:
@@ -2534,6 +2609,7 @@ snapshots:
   '@posthog/plugin-utils@file:../../target/posthog-plugin-utils.tgz':
     dependencies:
       cross-spawn: 7.0.6
+      hog: 1.0.2
 
   '@posthog/react@file:../../target/posthog-react.tgz(@types/react@19.2.18)(posthog-js@file:../../target/posthog-js.tgz(@types/react@19.2.18)(react@19.2.8))(react@19.2.8)':
     dependencies:
@@ -2546,9 +2622,9 @@ snapshots:
 
   '@posthog/webpack-plugin@file:../../target/posthog-webpack-plugin.tgz(webpack@5.109.2)':
     dependencies:
-      '@posthog/cli': 0.18.10
       '@posthog/core': file:../../target/posthog-core.tgz
       '@posthog/plugin-utils': file:../../target/posthog-plugin-utils.tgz
+      hog: 1.0.2
       webpack: 5.109.2
 
   '@rtsao/scc@1.1.0': {}
@@ -2568,7 +2644,7 @@ snapshots:
 
   '@types/json5@0.0.29': {}
 
-  '@types/node@20.19.43':
+  '@types/node@22.20.7':
     dependencies:
       undici-types: 6.21.0
 
@@ -3063,13 +3139,14 @@ snapshots:
       has-property-descriptors: 1.0.2
       object-keys: 1.1.1
 
-  detect-libc@2.1.2: {}
+  detect-libc@2.1.2:
+    optional: true
 
   doctrine@2.1.0:
     dependencies:
       esutils: 2.0.3
 
-  dompurify@3.4.13:
+  dompurify@3.5.0:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 
@@ -3211,7 +3288,7 @@ snapshots:
       eslint: 9.39.5
       eslint-import-resolver-node: 0.3.10
       eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.71.0(eslint@9.39.5)(typescript@5.9.3))(eslint@9.39.5))(eslint@9.39.5)
-      eslint-plugin-import: 2.32.0(@typescript-eslint/parser@8.71.0(eslint@9.39.5)(typescript@5.9.3))(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.5)
+      eslint-plugin-import: 2.32.0(@typescript-eslint/parser@8.71.0(eslint@9.39.5)(typescript@5.9.3))(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.71.0(eslint@9.39.5)(typescript@5.9.3))(eslint@9.39.5))(eslint@9.39.5))(eslint@9.39.5)
       eslint-plugin-jsx-a11y: 6.10.2(eslint@9.39.5)
       eslint-plugin-react: 7.37.5(eslint@9.39.5)
       eslint-plugin-react-hooks: 7.1.1(eslint@9.39.5)
@@ -3244,7 +3321,7 @@ snapshots:
       tinyglobby: 0.2.17
       unrs-resolver: 1.12.2
     optionalDependencies:
-      eslint-plugin-import: 2.32.0(@typescript-eslint/parser@8.71.0(eslint@9.39.5)(typescript@5.9.3))(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.5)
+      eslint-plugin-import: 2.32.0(@typescript-eslint/parser@8.71.0(eslint@9.39.5)(typescript@5.9.3))(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.71.0(eslint@9.39.5)(typescript@5.9.3))(eslint@9.39.5))(eslint@9.39.5))(eslint@9.39.5)
     transitivePeerDependencies:
       - supports-color
 
@@ -3259,7 +3336,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.71.0(eslint@9.39.5)(typescript@5.9.3))(eslint-import-resolver-typescript@3.10.1)(eslint@9.39.5):
+  eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.71.0(eslint@9.39.5)(typescript@5.9.3))(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.71.0(eslint@9.39.5)(typescript@5.9.3))(eslint@9.39.5))(eslint@9.39.5))(eslint@9.39.5):
     dependencies:
       '@rtsao/scc': 1.1.0
       array-includes: 3.1.9
@@ -3564,6 +3641,17 @@ snapshots:
     dependencies:
       hermes-estree: 0.25.1
 
+  hog@1.0.2:
+    optionalDependencies:
+      '@posthog/hog-darwin-arm64': 1.0.2
+      '@posthog/hog-darwin-x64': 1.0.2
+      '@posthog/hog-linux-arm64': 1.0.2
+      '@posthog/hog-linux-arm64-musl': 1.0.2
+      '@posthog/hog-linux-x64': 1.0.2
+      '@posthog/hog-linux-x64-musl': 1.0.2
+      '@posthog/hog-windows-arm64': 1.0.2
+      '@posthog/hog-windows-x64': 1.0.2
+
   ignore@5.3.2: {}
 
   ignore@7.0.6: {}
@@ -3712,7 +3800,7 @@ snapshots:
 
   jest-worker@27.5.1:
     dependencies:
-      '@types/node': 20.19.43
+      '@types/node': 22.20.7
       merge-stream: 2.0.0
       supports-color: 8.1.1
 
@@ -3815,7 +3903,7 @@ snapshots:
 
   neo-async@2.6.2: {}
 
-  next@16.3.0(@babel/core@7.29.7)(@types/node@20.19.43)(react-dom@19.2.8(react@19.2.8))(react@19.2.8):
+  next@16.3.0(@babel/core@7.29.7)(@types/node@22.20.7)(react-dom@19.2.8(react@19.2.8))(react@19.2.8):
     dependencies:
       '@next/env': 16.3.0
       '@swc/helpers': 0.5.15
@@ -3834,7 +3922,7 @@ snapshots:
       '@next/swc-linux-x64-musl': 16.3.0
       '@next/swc-win32-arm64-msvc': 16.3.0
       '@next/swc-win32-x64-msvc': 16.3.0
-      sharp: 0.35.5(@types/node@20.19.43)
+      sharp: 0.35.5(@types/node@22.20.7)
     transitivePeerDependencies:
       - '@babel/core'
       - '@types/node'
@@ -3945,7 +4033,7 @@ snapshots:
       '@posthog/core': file:../../target/posthog-core.tgz
       '@posthog/types': file:../../target/posthog-types.tgz
       core-js: 3.50.0
-      dompurify: 3.4.13
+      dompurify: 3.5.0
       fflate: 0.4.9
       preact: 10.29.8
       query-selector-shadow-dom: 1.0.1
@@ -4081,7 +4169,7 @@ snapshots:
       es-errors: 1.3.0
       es-object-atoms: 1.1.2
 
-  sharp@0.35.5(@types/node@20.19.43):
+  sharp@0.35.5(@types/node@22.20.7):
     dependencies:
       '@img/colour': 1.1.0
       detect-libc: 2.1.2
@@ -4112,7 +4200,7 @@ snapshots:
       '@img/sharp-win32-arm64': 0.35.5
       '@img/sharp-win32-ia32': 0.35.5
       '@img/sharp-win32-x64': 0.35.5
-      '@types/node': 20.19.43
+      '@types/node': 22.20.7
     optional: true
 
   shebang-command@2.0.0:

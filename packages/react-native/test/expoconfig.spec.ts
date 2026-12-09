@@ -776,7 +776,7 @@ describe('addPostHogAndroidGradlePluginClasspath', () => {
       )
       const result = addPostHogAndroidGradlePluginClasspath(contents)
       expect(result.contents).not.toContain(`posthog-android-gradle-plugin:${version}`)
-      expect(result.contents).toContain('posthog-android-gradle-plugin:1.8.0')
+      expect(result.contents).toContain('posthog-android-gradle-plugin:1.9.0')
       expect(result.contents.split('posthog-android-gradle-plugin')).toHaveLength(2)
     }
   )
@@ -842,20 +842,26 @@ describe('buildIosDotenvFileBuildSetting', () => {
 })
 
 describe('applyDotenvFileBuildSetting', () => {
-  it('sets POSTHOG_CLI_DOTENV_FILE on every build configuration', () => {
+  it('sets POSTHOG_CLI_DOTENV_FILE and HOG_DOTENV_FILE on every build configuration', () => {
     const xp = mockXcodeProject()
+
     applyDotenvFileBuildSetting(xp, '.env')
+
     for (const key of Object.keys(xp.configs)) {
       expect(xp.configs[key].buildSettings.POSTHOG_CLI_DOTENV_FILE).toBe('"$(SRCROOT)/../.env"')
+      expect(xp.configs[key].buildSettings.HOG_DOTENV_FILE).toBe('"$(SRCROOT)/../.env"')
     }
   })
 
-  it('removes the setting again when the prop is absent', () => {
+  it('removes the settings again when the prop is absent', () => {
     const xp = mockXcodeProject()
+
     applyDotenvFileBuildSetting(xp, '.env')
     applyDotenvFileBuildSetting(xp)
+
     for (const key of Object.keys(xp.configs)) {
       expect(xp.configs[key].buildSettings).not.toHaveProperty('POSTHOG_CLI_DOTENV_FILE')
+      expect(xp.configs[key].buildSettings).not.toHaveProperty('HOG_DOTENV_FILE')
     }
   })
 
@@ -1376,7 +1382,7 @@ describe('postHogExpoPlugin Android native symbols', () => {
   it('configures native symbol uploads in Kotlin Gradle files', async () => {
     const result = await compilePlugin(projectBuildGradle, { uploadNativeSymbols: { includeSource: true } }, 'kotlin')
 
-    expect(result.project).toContain('classpath("com.posthog:posthog-android-gradle-plugin:1.8.0")')
+    expect(result.project).toContain('classpath("com.posthog:posthog-android-gradle-plugin:1.9.0")')
     expect(result.app).toContain('apply(plugin = "com.posthog.android")')
     expect(result.app).toContain('setProperty("uploadNativeSymbols", true)')
     expect(result.app).toContain('setProperty("includeNativeSymbolSources", true)')
@@ -1455,7 +1461,7 @@ describe('postHogExpoPlugin Android native symbols', () => {
     'supports a %s project Gradle file with a Kotlin app',
     async (projectLanguage) => {
       const result = await compilePlugin(projectBuildGradle, {}, 'kotlin', kotlinAppBuildGradle, projectLanguage)
-      expect(result.project).toContain('classpath("com.posthog:posthog-android-gradle-plugin:1.8.0")')
+      expect(result.project).toContain('classpath("com.posthog:posthog-android-gradle-plugin:1.9.0")')
       expect(result.app).toContain('apply(plugin = "com.posthog.android")')
     }
   )

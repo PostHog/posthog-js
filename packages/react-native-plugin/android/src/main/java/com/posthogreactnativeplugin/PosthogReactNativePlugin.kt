@@ -1,0 +1,60 @@
+package com.posthogreactnativeplugin
+
+import com.posthog.PostHogBeforeSend
+import com.posthog.PostHogEvent
+import java.util.concurrent.CopyOnWriteArrayList
+
+/** App-facing native API of the PostHog React Native plugin. */
+object PosthogReactNativePlugin {
+  private val appBeforeSend = CopyOnWriteArrayList<PostHogBeforeSend>()
+
+  /**
+   * Adds a native `beforeSend` hook that runs on every event the PostHog Android SDK sends,
+   * including the ones the JS `before_send` never sees.
+   *
+   * The JS `before_send` runs only on events captured from JS. Events the native SDK captures
+   * itself, such as crashes, push notification opens and session replay, reach only native hooks.
+   * JS events captured through the native SDK, such as a fatal JS error, pass through both. Hooks
+   * run in the order they're added, after the plugin's own hooks. Return the event, changed or
+   * not, to send it, or `null` to drop it. A hook that throws drops the event.
+   *
+   * A hook applies from the moment it's added. Add hooks in `Application.onCreate`, before the JS
+   * bundle loads, so they also see the crash reported from the previous launch.
+   *
+   * ```kotlin
+   * import com.posthogreactnativeplugin.PosthogReactNativePlugin
+   *
+   * // MainApplication.onCreate
+   * PosthogReactNativePlugin.addBeforeSend { event ->
+   *     if (event.event == "\$exception") null else event
+   * }
+   * ```
+   */
+  @JvmStatic
+  fun addBeforeSend(beforeSend: PostHogBeforeSend) {
+    appBeforeSend.add(beforeSend)
+  }
+
+  internal fun runAppBeforeSend(event: PostHogEvent): PostHogEvent? {
+    var current = event
+    for (hook in appBeforeSend) {
+      val next = hook.run(current) ?: return null
+      // A hook that returns a copy keeps the options of the event it was given,
+      // as posthog-android does between its own hooks.
+      if (next !== current && next.options == null) {
+        next.options = current.options
+      }
+      current = next
+    }
+    // posthog-android gives a returned copy without options the ones it passed in, so clear
+    // them there too, or a hook's `event.options = null` after a copy gets undone.
+    if (current !== event && current.options == null) {
+      event.options = null
+    }
+    return current
+  }
+
+  internal fun resetAppBeforeSendForTesting() {
+    appBeforeSend.clear()
+  }
+}

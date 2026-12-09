@@ -21,7 +21,7 @@ describe('snippet query configuration', () => {
         expect(
             parseSnippetOptions(
                 url +
-                    '&apiHost=https%3A%2F%2Fproxy.example%2Fph&capturePageview=false&optOutByDefault=true&debug=true&disableBotDetection=false&storage=false&flags=false&logs=false&surveys=false&autocapture=false'
+                    '&apiHost=https%3A%2F%2Fproxy.example%2Fph&capturePageview=false&optOutByDefault=true&debug=true&disableBotDetection=false&storage=false&flags=false&logs=false&surveys=false&autocapture=false&webVitals=false&errorTracking=false&toolbar=false&conversations=false&sessionRecording=false'
             )
         ).toEqual({
             projectToken: 'phc_fixture',
@@ -35,6 +35,11 @@ describe('snippet query configuration', () => {
             logs: false,
             surveys: false,
             autocapture: false,
+            webVitals: false,
+            errorTracking: false,
+            toolbar: false,
+            conversations: false,
+            sessionRecording: false,
         })
     })
 
@@ -53,21 +58,10 @@ describe('snippet query configuration', () => {
 })
 
 describe('snippet installation', () => {
-    it('explicitly composes full analytics into the installer client', async () => {
+    it('creates the client from the parsed script options', async () => {
         create.mockResolvedValueOnce(client())
-        await startSnippet(url, target())
-        expect(create).toHaveBeenCalledWith(
-            expect.objectContaining({
-                extensions: [
-                    expect.objectContaining({
-                        name: 'analytics',
-                        capture: expect.any(Function),
-                        captureImmediate: expect.any(Function),
-                        identify: expect.any(Function),
-                    }),
-                ],
-            })
-        )
+        await startSnippet(url + '&flags=false', target())
+        expect(create).toHaveBeenCalledWith({ projectToken: 'phc_fixture', flags: false })
     })
 
     it('publishes only after factory readiness, with one winner across concurrent tags', async () => {

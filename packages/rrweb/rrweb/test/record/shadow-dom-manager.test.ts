@@ -54,7 +54,7 @@ describe('ShadowDomManager', () => {
         recordCanvas: false,
         keepIframeSrcFn: () => false,
         slimDOMOptions: {},
-        iframeManager: { addIframe: vi.fn() } as any,
+        iframeManager: { addIframe: vi.fn(), isBlockedDocument: vi.fn(() => false), releaseBlockedRelayingIframes: vi.fn() } as any,
         stylesheetManager: {
           adoptStyleSheets: vi.fn(),
         } as any,
@@ -81,6 +81,7 @@ describe('ShadowDomManager', () => {
     const manager = createManager();
     const iframe = {
       contentWindow: {
+        document,
         get Element() {
           throw new DOMException('Cross-origin frame', 'SecurityError');
         },
@@ -95,6 +96,7 @@ describe('ShadowDomManager', () => {
     const manager = createManager();
     const iframe = {
       contentWindow: {
+        document,
         get Element() {
           throw new TypeError('Broken Element getter');
         },

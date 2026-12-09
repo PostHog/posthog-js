@@ -8,6 +8,7 @@ import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { Compression, isArray, isUndefined } from '@posthog/core'
 import {
     AUTOCAPTURE_DISABLED_SERVER_SIDE,
+    COOKIELESS_SENTINEL_VALUE,
     ENABLE_PERSON_PROCESSING,
     GROUPS,
     HEATMAPS_ENABLED_SERVER_SIDE,
@@ -207,6 +208,73 @@ describe('posthog core', () => {
             const properties = posthog.capture('x', { $sdk_debug_retry_queue_size: -2 })!.properties
 
             expect(properties).not.toHaveProperty('$sdk_debug_retry_queue_size')
+        })
+
+        it('drops replay diagnostics from events while replay is stopped but keeps status', () => {
+            const posthog = posthogWith({ capture_pageview: false, autocapture: false })
+            const recorderKeys = {
+                $recording_status: 'active',
+                $sdk_debug_session_start: baseUTCDateTime.getTime(),
+                $sdk_debug_replay_internal_buffer_length: 3,
+                $sdk_debug_rrweb_attached: true,
+            }
+            const persisted = {
+                $sdk_debug_recording_script_not_loaded: false,
+                $sdk_debug_replay_url_trigger_status: 'trigger_pending',
+                $sdk_debug_replay_stale_config: false,
+            }
+            posthog.register_for_session(persisted)
+            posthog.sessionRecording!['_lazyLoadedSessionRecording'] = {
+                sdkDebugProperties: recorderKeys,
+                stop: vi.fn(),
+            } as any
+            expect(posthog.calculateEventProperties('$pageview', {}, undefined, undefined, true)).toMatchObject({
+                ...persisted,
+                ...recorderKeys,
+            })
+
+            posthog.set_config({ disable_session_recording: true })
+
+            for (const event of ['custom_event', '$pageview', '$autocapture']) {
+                const properties = posthog.capture(event)!.properties
+                expect(properties).toMatchObject({ $recording_status: 'disabled' })
+                for (const key of [...Object.keys(persisted), ...Object.keys(recorderKeys)]) {
+                    if (key !== '$recording_status') {
+                        expect(properties).not.toHaveProperty(key)
+                    }
+                }
+            }
+        })
+
+        it('does not consume the replay diagnostic interval while replay is off', () => {
+            const posthog = posthogWith({ capture_pageview: false, autocapture: false })
+            const recorderKeys = {
+                $recording_status: 'active',
+                $sdk_debug_session_start: baseUTCDateTime.getTime(),
+            }
+            posthog.sessionRecording!['_lazyLoadedSessionRecording'] = {
+                sdkDebugProperties: recorderKeys,
+                stop: vi.fn(),
+            } as any
+
+            posthog.set_config({ disable_session_recording: true })
+            expect(posthog.capture('$pageview')!.properties).not.toHaveProperty('$sdk_debug_session_start')
+
+            posthog.set_config({ disable_session_recording: false })
+            expect(posthog.capture('$pageview')!.properties).toMatchObject(recorderKeys)
+            expect(posthog.capture('$pageview')!.properties).not.toHaveProperty('$sdk_debug_session_start')
+        })
+
+        it('keeps caller-supplied replay-named properties while replay is off', () => {
+            const posthog = posthogWith({
+                capture_pageview: false,
+                autocapture: false,
+                disable_session_recording: true,
+            })
+
+            const properties = posthog.capture('x', { $sdk_debug_replay_custom: 1 })!.properties
+
+            expect(properties).toMatchObject({ $sdk_debug_replay_custom: 1, $recording_status: 'disabled' })
         })
 
         it.each(['property enrichment', 'before_send rejection', 'snapshot capture'])(
@@ -712,7 +780,7 @@ describe('posthog core', () => {
         it('reaches every registered extension and no failure branch throws', async () => {
             const posthog = await createPosthogInstance()
             const handlers = (posthog as any)._extensions.filter((ext: any) => ext.onRemoteConfig)
-            expect(handlers.length).toBeGreaterThanOrEqual(9)
+            expect(handlers.length).toBeGreaterThanOrEqual(8)
             const spies = handlers.map((ext: any) => vi.spyOn(ext, 'onRemoteConfig'))
 
             expect(() => posthog._onRemoteConfig({ ok: false })).not.toThrow()
@@ -1281,6 +1349,35 @@ describe('posthog core', () => {
             expect(posthog.capture).toHaveBeenCalledWith('$pageleave')
         })
 
+        it('masks percent-encoded custom personal data query keys on $pageleave', () => {
+            const originalHref = window.location.href
+            window.history.replaceState({}, '', '/callback?%61ccess_token=secret1&access%5Ftoken=secret2&keep=ok')
+            try {
+                const enqueue = vi.fn()
+                const posthog = posthogWith(
+                    {
+                        capture_pageview: false,
+                        capture_pageleave: true,
+                        mask_personal_data_properties: true,
+                        custom_personal_data_properties: ['access_token'],
+                        request_batching: true,
+                    },
+                    { _requestQueue: { enqueue, unload: vi.fn() } as unknown as RequestQueue }
+                )
+
+                posthog._handle_unload()
+
+                expect(enqueue).toHaveBeenCalledTimes(1)
+                const queuedData = enqueue.mock.calls[0][0].data
+                expect(queuedData.event).toBe('$pageleave')
+                expect(queuedData.properties.$current_url).toBe(
+                    `${window.location.origin}/callback?%61ccess_token=<masked>&access%5Ftoken=<masked>&keep=ok`
+                )
+            } finally {
+                window.history.replaceState({}, '', originalHref)
+            }
+        })
+
         it('calls requestQueue unload', () => {
             const posthog = posthogWith(
                 {
@@ -1798,6 +1895,295 @@ describe('posthog core', () => {
                 }
             })
 
+            it.each([
+                [null, 'localStorage'],
+                [false, 'localStorage'],
+                [{}, 'localStorage'],
+                [null, 'cookie'],
+                [null, 'localStorage+cookie'],
+            ] as const)(
+                'replaces a persisted %j distinct_id with an anonymous ID (%s)',
+                async (storedDistinctId, persistence) => {
+                    const token = uuidv7()
+                    const storageKey = `ph_${token}_posthog`
+                    const stored = JSON.stringify({ distinct_id: storedDistinctId, $device_id: storedDistinctId })
+                    if (persistence === 'cookie') {
+                        document.cookie = `${storageKey}=${encodeURIComponent(stored)}; path=/`
+                    } else {
+                        window.localStorage.setItem(storageKey, stored)
+                    }
+                    const beforeSend = vi.fn().mockReturnValue(null)
+                    const posthog = await createPosthogInstance(token, { persistence, before_send: beforeSend })
+                    try {
+                        posthog.capture('test-event')
+
+                        const distinctId = posthog.get_distinct_id()
+                        expect(distinctId).toEqual(expect.stringMatching(/^[0-9a-f-]+$/))
+                        expect(posthog.get_property('$device_id')).toEqual(distinctId)
+                        expect(posthog.persistence!.get_property(USER_STATE)).toEqual('anonymous')
+                        expect(beforeSend).toHaveBeenCalledWith(
+                            expect.objectContaining({
+                                event: 'test-event',
+                                properties: expect.objectContaining({ distinct_id: distinctId }),
+                            })
+                        )
+                    } finally {
+                        posthog.persistence!.clear()
+                        document.cookie = `${storageKey}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`
+                        await posthog.shutdown()
+                    }
+                }
+            )
+
+            it.each(['undefined', 'null', 'NULL', 'distinct_id', 'DistinctId', COOKIELESS_SENTINEL_VALUE])(
+                'replaces a persisted %j distinct_id that identify() would reject',
+                async (storedDistinctId) => {
+                    const token = uuidv7()
+                    window.localStorage.setItem(
+                        `ph_${token}_posthog`,
+                        JSON.stringify({ distinct_id: storedDistinctId, $device_id: 'existing-device' })
+                    )
+                    const posthog = await createPosthogInstance(token, { persistence: 'localStorage' })
+                    try {
+                        expect(posthog.get_distinct_id()).toEqual(expect.stringMatching(/^[0-9a-f-]+$/))
+                        expect(posthog.get_property('$device_id')).toEqual('existing-device')
+                        expect(posthog.persistence!.get_property(USER_STATE)).toEqual('anonymous')
+                    } finally {
+                        posthog.persistence!.clear()
+                        await posthog.shutdown()
+                    }
+                }
+            )
+
+            it('does not send a persisted placeholder distinct_id as $anon_distinct_id for an identified bootstrap', async () => {
+                const token = uuidv7()
+                window.localStorage.setItem(
+                    `ph_${token}_posthog`,
+                    JSON.stringify({ distinct_id: 'undefined', $device_id: 'undefined', $user_state: 'anonymous' })
+                )
+                const beforeSend = vi.fn().mockReturnValue(null)
+                const posthog = await createPosthogInstance(token, {
+                    persistence: 'localStorage',
+                    before_send: beforeSend,
+                    bootstrap: { distinctID: 'bootstrap-user', isIdentifiedID: true },
+                })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual('bootstrap-user')
+                    expect(posthog.persistence!.get_property(USER_STATE)).toEqual('identified')
+                    expect(beforeSend).not.toHaveBeenCalledWith(expect.objectContaining({ event: '$identify' }))
+                } finally {
+                    posthog.persistence!.clear()
+                    await posthog.shutdown()
+                }
+            })
+
+            it('replaces a templated "undefined" bootstrap distinctID with an anonymous ID', async () => {
+                const posthog = await createPosthogInstance(uuidv7(), {
+                    persistence: 'memory',
+                    bootstrap: { distinctID: String(undefined), isIdentifiedID: true },
+                })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual(expect.stringMatching(/^[0-9a-f-]+$/))
+                    expect(posthog.persistence!.get_property(USER_STATE)).toEqual('anonymous')
+                } finally {
+                    await posthog.shutdown()
+                }
+            })
+
+            it('keeps the cookieless sentinel distinct_id in cookieless mode', async () => {
+                const posthog = await createPosthogInstance(uuidv7(), { cookieless_mode: 'always' })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual(COOKIELESS_SENTINEL_VALUE)
+                } finally {
+                    await posthog.shutdown()
+                }
+            })
+
+            it('keeps a persisted distinct_id that only resembles a placeholder', async () => {
+                const token = uuidv7()
+                window.localStorage.setItem(
+                    `ph_${token}_posthog`,
+                    JSON.stringify({ distinct_id: 'null-user', $device_id: 'existing-device' })
+                )
+                const posthog = await createPosthogInstance(token, { persistence: 'localStorage' })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual('null-user')
+                } finally {
+                    posthog.persistence!.clear()
+                    await posthog.shutdown()
+                }
+            })
+
+            it('replaces a persisted non-finite numeric distinct_id', async () => {
+                const token = uuidv7()
+                window.localStorage.setItem(`ph_${token}_posthog`, '{"distinct_id":1e999}')
+                const posthog = await createPosthogInstance(token, { persistence: 'localStorage' })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual(expect.stringMatching(/^[0-9a-f-]+$/))
+                } finally {
+                    posthog.persistence!.clear()
+                    await posthog.shutdown()
+                }
+            })
+
+            it('uses an identified bootstrap distinctID over an invalid persisted identified distinct_id', async () => {
+                const token = uuidv7()
+                window.localStorage.setItem(
+                    `ph_${token}_posthog`,
+                    JSON.stringify({ distinct_id: false, $device_id: false, $user_state: 'identified' })
+                )
+                const posthog = await createPosthogInstance(token, {
+                    persistence: 'localStorage',
+                    bootstrap: { distinctID: 'bootstrap-user', isIdentifiedID: true },
+                })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual('bootstrap-user')
+                    expect(posthog.persistence!.get_property(USER_STATE)).toEqual('identified')
+                } finally {
+                    posthog.persistence!.clear()
+                    await posthog.shutdown()
+                }
+            })
+
+            it('keeps a valid persisted $device_id when an identified bootstrap replaces an invalid distinct_id', async () => {
+                const token = uuidv7()
+                window.localStorage.setItem(
+                    `ph_${token}_posthog`,
+                    JSON.stringify({ distinct_id: null, $device_id: 'stored-device' })
+                )
+                const posthog = await createPosthogInstance(token, {
+                    persistence: 'localStorage',
+                    bootstrap: { distinctID: 'bootstrap-user', isIdentifiedID: true },
+                })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual('bootstrap-user')
+                    expect(posthog.get_property('$device_id')).toEqual('stored-device')
+                } finally {
+                    posthog.persistence!.clear()
+                    await posthog.shutdown()
+                }
+            })
+
+            it('keeps a valid shared-cookie distinct_id written while the replacement ID is generated', async () => {
+                const token = uuidv7()
+                const storageKey = `ph_${token}_posthog`
+                document.cookie = `${storageKey}=${encodeURIComponent(JSON.stringify({ distinct_id: null }))}; path=/`
+                const posthog = await createPosthogInstance(token, {
+                    persistence: 'localStorage+cookie',
+                    cookieWinsOnConflict: true,
+                    get_device_id: (uuid) => {
+                        document.cookie = `${storageKey}=${encodeURIComponent(
+                            JSON.stringify({
+                                distinct_id: 'sibling-user',
+                                $device_id: 'sibling-device',
+                                $user_state: 'identified',
+                            })
+                        )}; path=/`
+                        return uuid
+                    },
+                })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual('sibling-user')
+                    expect(posthog.get_property('$device_id')).toEqual('sibling-device')
+                    expect(posthog.persistence!.get_property(USER_STATE)).toEqual('identified')
+                } finally {
+                    posthog.persistence!.clear()
+                    document.cookie = `${storageKey}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`
+                    await posthog.shutdown()
+                }
+            })
+
+            it('keeps a valid persisted $device_id when replacing an invalid distinct_id', async () => {
+                const token = uuidv7()
+                window.localStorage.setItem(
+                    `ph_${token}_posthog`,
+                    JSON.stringify({ distinct_id: null, $device_id: 'existing-device' })
+                )
+                const posthog = await createPosthogInstance(token, { persistence: 'localStorage' })
+                try {
+                    expect(posthog.get_distinct_id()).toEqual(expect.stringMatching(/^[0-9a-f-]+$/))
+                    expect(posthog.get_property('$device_id')).toEqual('existing-device')
+                } finally {
+                    posthog.persistence!.clear()
+                    await posthog.shutdown()
+                }
+            })
+
+            it.each([undefined, { distinctID: 'bootstrap-anon' }] as const)(
+                'drops state bound to the previous identity when replacing an invalid distinct_id (bootstrap %j)',
+                async (bootstrap) => {
+                    const token = uuidv7()
+                    window.localStorage.setItem(
+                        `ph_${token}_posthog`,
+                        JSON.stringify({
+                            distinct_id: null,
+                            $device_id: 'existing-device',
+                            $user_id: 'old-user',
+                            $user_state: 'identified',
+                            $groups: { company: 'acme' },
+                            $stored_group_properties: { company: { name: 'Acme' } },
+                            $stored_person_properties: { email: 'old@example.com' },
+                            $epp: true,
+                            __alias: 'old-alias',
+                            $enabled_feature_flags: { beta: true },
+                            $active_feature_flags: ['beta'],
+                            $feature_flag_payloads: { beta: 'old-user-payload' },
+                            plan: 'pro',
+                        })
+                    )
+                    const beforeSend = vi.fn().mockReturnValue(null)
+                    const posthog = await createPosthogInstance(token, {
+                        persistence: 'localStorage',
+                        person_profiles: 'identified_only',
+                        before_send: beforeSend,
+                        bootstrap,
+                    })
+                    try {
+                        posthog.capture('test-event')
+
+                        const properties = beforeSend.mock.calls.find(([event]) => event.event === 'test-event')![0]
+                            .properties
+                        expect(properties).not.toHaveProperty('$user_id')
+                        expect(properties).not.toHaveProperty('$groups')
+                        expect(properties).not.toHaveProperty('$active_feature_flags')
+                        expect(properties).not.toHaveProperty('$feature/beta')
+                        expect(properties.$process_person_profile).toBe(false)
+                        // An anonymous bootstrap ID doubles as the device ID, as on a fresh install.
+                        expect(properties.$device_id).toEqual(bootstrap?.distinctID ?? 'existing-device')
+                        // Unlike reset(), the repair keeps super properties registered by app code.
+                        expect(properties.plan).toEqual('pro')
+                        expect(posthog.getFeatureFlag('beta')).toBeUndefined()
+                        expect(posthog.persistence!.props).not.toHaveProperty('$stored_person_properties')
+                        expect(posthog.persistence!.props).not.toHaveProperty('$stored_group_properties')
+                        expect(posthog.persistence!.props).not.toHaveProperty('__alias')
+                    } finally {
+                        posthog.persistence!.clear()
+                        await posthog.shutdown()
+                    }
+                }
+            )
+
+            it('keeps identity-bound state when the persisted distinct_id is valid', async () => {
+                const token = uuidv7()
+                window.localStorage.setItem(
+                    `ph_${token}_posthog`,
+                    JSON.stringify({
+                        distinct_id: 'old-user',
+                        $user_id: 'old-user',
+                        $user_state: 'identified',
+                        $groups: { company: 'acme' },
+                    })
+                )
+                const posthog = await createPosthogInstance(token, { persistence: 'localStorage' })
+                try {
+                    expect(posthog.get_property('$user_id')).toEqual('old-user')
+                    expect(posthog.getGroups()).toEqual({ company: 'acme' })
+                } finally {
+                    posthog.persistence!.clear()
+                    await posthog.shutdown()
+                }
+            })
+
             it('uses config.get_device_id for uuid generation if passed', () => {
                 const posthog = uninitialisedPostHog.init(
                     uuidv7(),
@@ -2246,7 +2632,7 @@ describe('posthog core', () => {
                 vi.advanceTimersByTime(10)
 
                 expect(sendRequestMock.mock.calls[0][0]).toMatchObject({
-                    url: 'http://localhost/flags/?v=2',
+                    url: 'http://localhost/flags/?v=4',
                 })
             })
 

@@ -28,7 +28,7 @@ import {
     SessionRecordingOptions,
     SessionStartReason,
 } from '../../types'
-import { type eventWithTime } from './types/rrweb-types'
+import type { eventWithTime } from '@posthog/browser-common/replay/rrweb-types'
 
 import { isNullish, isNumber, isString, isUndefined, isValidSampleRate } from '@posthog/core'
 import { createLogger } from '@posthog/browser-common/utils/logger'
@@ -38,14 +38,13 @@ import { assignableWindow, LazyLoadedSessionRecordingInterface, PostHogExtension
 import {
     AWAITING_CONFIG,
     DISABLED,
+    getReplayPendingBufferKey,
     LAZY_LOADING,
     MISSING_CONFIG,
-    SessionRecordingStatus,
-    TriggerType,
-} from './external/triggerMatching'
+} from '@posthog/browser-common/replay/replay-constants'
+import type { SessionRecordingStatus, TriggerType } from '@posthog/browser-common/replay/trigger-matching'
 import type { Extension } from '../types'
 import { sessionStore } from '../../storage'
-import { getReplayPendingBufferKey } from './external/sessionrecording-utils'
 import { getExtensionLoader } from '../../utils/extension-loader'
 
 const LOGGER_PREFIX = '[SessionRecording]'
@@ -104,6 +103,9 @@ export class SessionRecording implements Extension {
     }
 
     get status(): SessionRecordingStatus {
+        if (this.isReplayOff) {
+            return DISABLED
+        }
         if (this._recordingStatus === AWAITING_CONFIG || this._recordingStatus === MISSING_CONFIG) {
             return this._recordingStatus
         }
@@ -154,6 +156,16 @@ export class SessionRecording implements Extension {
         const enabled_client_side = !this._config.disable_session_recording
         const isDisabled = this._config.disable_session_recording || this._instance.consent.isOptedOut()
         return window && enabled_server_side && enabled_client_side && !isDisabled
+    }
+
+    // Not `!_isRecordingEnabled`: missing remote config means awaiting config, not off.
+    /** @internal */
+    get isReplayOff(): boolean {
+        return (
+            !!this._config.disable_session_recording ||
+            this._instance.consent.isOptedOut() ||
+            this._instance.get_property(SESSION_RECORDING_REMOTE_CONFIG)?.enabled === false
+        )
     }
 
     startIfEnabledOrStop(startReason?: SessionStartReason) {
@@ -539,6 +551,9 @@ export class SessionRecording implements Extension {
      * when looking at the event feed for a session
      */
     get sdkDebugProperties(): Properties {
+        if (this.isReplayOff) {
+            return { $recording_status: DISABLED }
+        }
         const properties: Properties = {}
         for (const key of SESSION_DEBUG_PROPERTY_KEYS) {
             const value = this._instance.sessionPersistence?.get_property(key)
@@ -566,5 +581,9 @@ export class SessionRecording implements Extension {
 
     flushBeforeIdentityReset(): void {
         this._lazyLoadedSessionRecording?.flushBeforeIdentityReset?.()
+    }
+
+    discardHeldDataOnStop(): void {
+        this._lazyLoadedSessionRecording?.discardHeldDataOnStop?.()
     }
 }

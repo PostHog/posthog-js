@@ -11,8 +11,11 @@
     "url": "https://github.com/PostHog/posthog-js/issues"
   },
   "author": "PostHog Inc.",
-  "version": "2.1.9",
+  "version": "3.0.0",
   "license": "MIT",
+  "engines": {
+    "node": ">=22.22.0"
+  },
   "keywords": [
     "convex",
     "component",
@@ -59,13 +62,27 @@
     "./convex.config": {
       "types": "./dist/component/convex.config.d.ts",
       "default": "./dist/component/convex.config.js"
+    },
+    "./events-only/_generated/component.js": {
+      "types": "./dist/events-only/_generated/component.d.ts"
+    },
+    "./events-only/_generated/component": {
+      "types": "./dist/events-only/_generated/component.d.ts"
+    },
+    "./events-only/convex.config.js": {
+      "types": "./dist/events-only/convex.config.d.ts",
+      "default": "./dist/events-only/convex.config.js"
+    },
+    "./events-only/convex.config": {
+      "types": "./dist/events-only/convex.config.d.ts",
+      "default": "./dist/events-only/convex.config.js"
     }
   },
   "types": "./dist/client/index.d.ts",
   "module": "./dist/client/index.js",
   "dependencies": {
     "@posthog/core": "workspace:^",
-    "posthog-node": "^5.56.0"
+    "posthog-node": "workspace:^"
   },
   "devDependencies": {
     "@edge-runtime/vm": "^5.0.0",

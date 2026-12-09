@@ -21,6 +21,26 @@ class PostHog extends PostHogEdge {
 
 const DEFAULT_HOST = 'https://us.i.posthog.com'
 
+let hasWarnedMissingToken = false
+
+function readProjectToken(): string {
+  return (env.POSTHOG_PROJECT_TOKEN ?? '').trim()
+}
+
+function warnIfMissingProjectToken(projectToken: string): void {
+  if (!projectToken) {
+    if (!hasWarnedMissingToken) {
+      hasWarnedMissingToken = true
+      console.warn(
+        '[PostHog] POSTHOG_PROJECT_TOKEN is not configured; PostHog is disabled. ' +
+          'Set it with `npx convex env set POSTHOG_PROJECT_TOKEN phc_…` and forward it in `convex/convex.config.ts` to enable event capture and feature flags.'
+      )
+    }
+  } else {
+    hasWarnedMissingToken = false
+  }
+}
+
 /**
  * Resolve the credentials and host the component was configured with.
  *
@@ -28,21 +48,15 @@ const DEFAULT_HOST = 'https://us.i.posthog.com'
  * installing app wires the values via `app.use(posthog, { env: { ... } })`, typically
  * threading them straight through from its own deployment env vars. Trimming guards
  * against accidental whitespace from `npx convex env set`.
+ *
+ * When `POSTHOG_PROJECT_TOKEN` is unset or empty, the component operates in a disabled
+ * (no-op) state and warns once per isolate so dev/preview deployments don't spam logs.
  */
 function readConfig(): { projectToken: string; host: string; personalApiKey: string } {
-  const projectToken = (env.POSTHOG_PROJECT_TOKEN ?? '').trim()
+  const projectToken = readProjectToken()
   const host = (env.POSTHOG_HOST ?? '').trim() || DEFAULT_HOST
   const personalApiKey = (env.POSTHOG_PERSONAL_API_KEY ?? '').trim()
-  if (!projectToken) {
-    // Convex's typed env-var validation should prevent an empty `POSTHOG_PROJECT_TOKEN` at deploy time,
-    // but the gate is enforced at the app's `convex.config.ts`. Log loudly here so anyone hitting
-    // an unexpected empty value (e.g. the token was cleared post-deploy on a stale isolate) has a trail
-    // to follow rather than silently dropped events.
-    console.warn(
-      '[PostHog] POSTHOG_PROJECT_TOKEN is not configured; this event will be dropped. ' +
-        'Set it with `npx convex env set POSTHOG_PROJECT_TOKEN phc_…` and redeploy.'
-    )
-  }
+  warnIfMissingProjectToken(projectToken)
   return { projectToken, host, personalApiKey }
 }
 
@@ -79,6 +93,26 @@ function parseProperties(json: string | undefined): Record<string, unknown> | un
   }
 }
 
+/**
+ * posthog-node 6 lets event properties win over its own `$lib`, `$geoip_disable` and `$groups`
+ * values. Restore posthog-node 5's rules: the component label wins, GeoIP is forced off unless the
+ * call passes `disableGeoip: false`, and explicit groups replace a `$groups` property.
+ */
+function eventProperties(
+  json: string | undefined,
+  disableGeoip?: boolean,
+  groups?: Record<string, unknown>
+): Record<string, unknown> {
+  const properties: Record<string, unknown> = {
+    ...parseProperties(json),
+    $lib: 'posthog-convex',
+    $lib_version: version,
+  }
+  if (disableGeoip ?? true) properties.$geoip_disable = true
+  if (groups && Object.keys(groups).length > 0) delete properties.$groups
+  return properties
+}
+
 export const capture = action({
   args: {
     distinctId: v.string(),
@@ -94,11 +128,12 @@ export const capture = action({
     const { projectToken, host } = readConfig()
     if (!projectToken) return
     const client = getClient(projectToken, host)
+    const groups = parseProperties(args.groups) as Record<string, string | number> | undefined
     await client.captureImmediate({
       distinctId: args.distinctId,
       event: args.event,
-      properties: parseProperties(args.properties),
-      groups: parseProperties(args.groups) as Record<string, string | number> | undefined,
+      properties: eventProperties(args.properties, args.disableGeoip, groups),
+      groups,
       sendFeatureFlags: args.sendFeatureFlags,
       timestamp: args.timestamp ? new Date(args.timestamp) : undefined,
       uuid: args.uuid,
@@ -117,24 +152,9 @@ export const identify = action({
     const { projectToken, host } = readConfig()
     if (!projectToken) return
     const client = getClient(projectToken, host)
-    // posthog-node's `identifyImmediate` is missing an `await` on `identifyStatelessImmediate`
-    // (packages/node/src/client.ts:674), so the returned promise resolves before the event hits
-    // the wire. We sidestep that by composing the `$identify` event the same way `identifyImmediate`
-    // does and routing it through `captureImmediate`, which awaits correctly.
-    const properties = parseProperties(args.properties) ?? {}
-    const { $set, $set_once, $anon_distinct_id, ...rest } = properties as {
-      $set?: Record<string, unknown>
-      $set_once?: Record<string, unknown>
-      $anon_distinct_id?: string
-    } & Record<string, unknown>
-    await client.captureImmediate({
+    await client.identifyImmediate({
       distinctId: args.distinctId,
-      event: '$identify',
-      properties: {
-        $set: $set ?? rest,
-        $set_once: $set_once ?? {},
-        $anon_distinct_id,
-      },
+      properties: parseProperties(args.properties) ?? {},
       disableGeoip: args.disableGeoip,
     })
   },
@@ -195,7 +215,10 @@ export const captureException = action({
     const error = new Error(args.errorMessage)
     if (args.errorName) error.name = args.errorName
     if (args.errorStack) error.stack = args.errorStack
-    await client.captureExceptionImmediate(error, args.distinctId, parseProperties(args.additionalProperties))
+    await client.captureExceptionImmediate(error, {
+      distinctId: args.distinctId,
+      properties: eventProperties(args.additionalProperties),
+    })
   },
 })
 
@@ -291,6 +314,8 @@ export const evaluateAllFlags = action({
 // Clients read them via `getFlagDefinitions` and evaluate flags locally — there is no
 // per-call action for flag evaluation.
 
+// `disabled` is true when `POSTHOG_PROJECT_TOKEN` is unset/empty, so local flag evaluation
+// degrades to `undefined` / `{}` instead of throwing or serving stale cached definitions.
 // `localEvalConfigured` lets the client distinguish "PAK not set" (throw, point at the
 // remote `evaluateFlag` methods) from "PAK set but cron hasn't fetched yet" (return
 // `undefined`). `data` is a JSON-stringified `FlagDefinitions` (see
@@ -298,12 +323,18 @@ export const evaluateAllFlags = action({
 export const getFlagDefinitions = query({
   args: {},
   handler: async (ctx) => {
+    const projectToken = readProjectToken()
+    warnIfMissingProjectToken(projectToken)
+    const disabled = !projectToken
     const localEvalConfigured = !!(env.POSTHOG_PERSONAL_API_KEY ?? '').trim()
-    const row = await ctx.db.query('flagDefinitions').order('desc').first()
-    if (!row) {
-      return { localEvalConfigured, data: null, fetchedAt: null, etag: undefined }
+    const row = disabled ? null : await ctx.db.query('flagDefinitions').order('desc').first()
+    return {
+      disabled,
+      localEvalConfigured,
+      data: row?.data ?? null,
+      fetchedAt: row?.fetchedAt ?? null,
+      etag: row?.etag,
     }
-    return { localEvalConfigured, data: row.data, fetchedAt: row.fetchedAt, etag: row.etag }
   },
 })
 
@@ -346,6 +377,7 @@ export function envFlagIsTrue(raw: string | undefined): boolean {
 }
 
 function localEvaluationEnabled(): boolean {
+  if (!readProjectToken()) return false
   const personalApiKey = (env.POSTHOG_PERSONAL_API_KEY ?? '').trim()
   if (!personalApiKey) return false
   return !envFlagIsTrue(env.POSTHOG_DISABLE_LOCAL_EVALUATION)
@@ -556,7 +588,12 @@ export const refreshFlagDefinitions = action({
       return { status: 'error' as const, reason: 'unexpected-status' as const }
     }
 
-    let body: { flags?: unknown; group_type_mapping?: unknown; cohorts?: unknown; property_matching_version?: number }
+    let body: {
+      flags?: unknown
+      group_type_mapping?: unknown
+      cohorts?: unknown
+      property_matching_version?: number
+    }
     try {
       body = (await response.json()) as typeof body
     } catch (err) {

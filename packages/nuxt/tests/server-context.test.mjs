@@ -12,7 +12,7 @@ import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from '
 const require = createRequire(import.meta.url)
 const errors = []
 class CapturingPostHog extends PostHog {
-  captureException(error, distinctId, properties) {
+  captureException(error, { distinctId, properties } = {}) {
     errors.push({ error, distinctId, properties, context: this.getContext() })
   }
 }

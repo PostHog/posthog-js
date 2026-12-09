@@ -1,5 +1,19 @@
 # @posthog/openfeature-web-provider
 
+## 0.2.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+## 0.1.3
+
+### Patch Changes
+
+- [#5959](https://github.com/PostHog/posthog-js/pull/5959) [`7f3bb56`](https://github.com/PostHog/posthog-js/commit/7f3bb56aeeb1db0dfe9809dc2fea65eab8237c3c) Thanks [@wenayy](https://github.com/wenayy)! - Reload feature flags when a context attribute changes between an array, a date, and a record with the same enumerable keys.
+  (2026-12-01)
+
 ## 0.1.2
 
 ### Patch Changes

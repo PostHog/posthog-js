@@ -2,6 +2,7 @@ import type { OtlpLogsPayload, OtlpMetricsPayload, OtlpTracesPayload } from '@po
 import type { SendMetricsBatchOutcome } from './metrics/types'
 import type { SendTracesBatchOutcome } from './traces/types'
 import { SimpleEventEmitter } from './eventemitter'
+import { EVENT_OPTION_LEGACY_PROPERTIES } from './event-options'
 import { getFeatureFlagValue, minimizeFlagCalledEventProperties, normalizeFlagsResponse } from './featureFlagUtils'
 import { gzipCompress, isGzipSupported } from './gzip'
 import {
@@ -26,6 +27,7 @@ import {
   Logger,
   GetFlagsResult,
   FeatureFlagRequestError,
+  PostHogFlagsKnownAbsentPropertyKeys,
 } from './types'
 import {
   allSettled,
@@ -157,6 +159,9 @@ type SuccessfulWriteResponseHandling = {
   type: 'successful-write'
 }
 
+/** Properties that set a per-event option, kept on a minimal `$feature_flag_called` event so it keeps the option. */
+const FLAG_CALLED_OPTION_PROPERTIES: readonly string[] = Object.values(EVENT_OPTION_LEGACY_PROPERTIES)
+
 export const maybeAdd = (key: string, value: JsonType | undefined): Record<string, JsonType> =>
   value !== undefined ? { [key]: value } : {}
 
@@ -277,6 +282,23 @@ function isPostHogEventProperties(value: JsonType | undefined): value is PostHog
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+// A stored queue entry `_flushRoute` can send: an object whose `message` is an object.
+function isWellFormedQueueItem(item: unknown): item is PostHogQueueItem {
+  if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+    return false
+  }
+  return isPostHogEventProperties((item as PostHogQueueItem).message)
+}
+
+/**
+ * What a `sendBatch()` override can resolve with when the transport keeps some events for a later
+ * flush. The flush removes the rest of the batch from the queue, keeps the events at `keepIndices`
+ * (positions in the batch passed to `sendBatch()`), and stops draining that route until the next
+ * flush. `tooLarge` halves the batch size and resends the kept events instead. `timedOut` keeps the
+ * events the same way and halves the batch size for the next flush.
+ */
+export type SendBatchOutcome = { keepIndices: readonly number[]; tooLarge?: boolean; timedOut?: boolean }
+
 /**
  * Outcome of a logs batch send. Keeps HTTP error classification inside core so
  * PostHogLogs doesn't need to know about specific error types.
@@ -340,6 +362,8 @@ export abstract class PostHogCoreStateless {
   readonly preloadFeatureFlags: boolean
   readonly disableSurveys: boolean
   private maxBatchSize: number
+  // The batch size before a timeout lowered it; each delivered batch doubles `maxBatchSize` back towards it.
+  private batchSizeBeforeTimeout: number | undefined
   private maxQueueSize: number
   private flushInterval: number
   private flushPromise: Promise<any> | null = null
@@ -482,7 +506,7 @@ export abstract class PostHogCoreStateless {
         'evaluationEnvironments is deprecated. Use evaluationContexts instead. This property will be removed in a future version.'
       )
     }
-    this.disableCompression = !isGzipSupported() || (options?.disableCompression ?? false)
+    this.disableCompression = !this.isCompressionAvailable() || (options?.disableCompression ?? false)
   }
 
   protected logMsgIfDebug(fn: () => void): void {
@@ -610,7 +634,7 @@ export abstract class PostHogCoreStateless {
       properties.$feature_flag_has_experiment === false &&
       this.isMinimalFlagCalledEventsEnabled()
     ) {
-      properties = minimizeFlagCalledEventProperties(properties)
+      properties = minimizeFlagCalledEventProperties(properties, FLAG_CALLED_OPTION_PROPERTIES)
     }
     return {
       distinct_id: payload.distinct_id,
@@ -1065,7 +1089,8 @@ export abstract class PostHogCoreStateless {
     personProperties: Record<string, string> = {},
     groupProperties: Record<string, Record<string, string>> = {},
     disableGeoip?: boolean,
-    flagKeysToEvaluate?: string[]
+    flagKeysToEvaluate?: string[],
+    knownAbsentPropertyKeys?: PostHogFlagsKnownAbsentPropertyKeys
   ): Promise<{
     flags: PostHogFlagsResponse['featureFlags'] | undefined
     payloads: PostHogFlagsResponse['featureFlagPayloads'] | undefined
@@ -1079,7 +1104,8 @@ export abstract class PostHogCoreStateless {
       personProperties,
       groupProperties,
       disableGeoip,
-      flagKeysToEvaluate
+      flagKeysToEvaluate,
+      knownAbsentPropertyKeys
     )
   }
 
@@ -1089,7 +1115,8 @@ export abstract class PostHogCoreStateless {
     personProperties: Record<string, string> = {},
     groupProperties: Record<string, Record<string, string>> = {},
     disableGeoip?: boolean,
-    flagKeysToEvaluate?: string[]
+    flagKeysToEvaluate?: string[],
+    knownAbsentPropertyKeys?: PostHogFlagsKnownAbsentPropertyKeys
   ): Promise<{
     flags: PostHogFlagsResponse['featureFlags'] | undefined
     payloads: PostHogFlagsResponse['featureFlagPayloads'] | undefined
@@ -1103,7 +1130,8 @@ export abstract class PostHogCoreStateless {
       personProperties,
       groupProperties,
       disableGeoip,
-      flagKeysToEvaluate
+      flagKeysToEvaluate,
+      knownAbsentPropertyKeys
     )
 
     if (!featureFlagDetails) {
@@ -1127,7 +1155,8 @@ export abstract class PostHogCoreStateless {
     personProperties: Record<string, string> = {},
     groupProperties: Record<string, Record<string, string>> = {},
     disableGeoip?: boolean,
-    flagKeysToEvaluate?: string[]
+    flagKeysToEvaluate?: string[],
+    knownAbsentPropertyKeys?: PostHogFlagsKnownAbsentPropertyKeys
   ): Promise<PostHogFeatureFlagDetails | undefined> {
     await this._initPromise
 
@@ -1136,6 +1165,19 @@ export abstract class PostHogCoreStateless {
     }
     if (flagKeysToEvaluate) {
       extraPayload['flag_keys_to_evaluate'] = flagKeysToEvaluate
+    }
+    const personKeysKnownAbsent = knownAbsentPropertyKeys?.personPropertyKeysKnownAbsent
+    if (personKeysKnownAbsent && personKeysKnownAbsent.length > 0) {
+      extraPayload['person_property_keys_known_absent'] = [...personKeysKnownAbsent]
+    }
+    // fromEntries keeps a group type such as `__proto__` as a normal key.
+    const groupKeysKnownAbsent: Record<string, string[]> = Object.fromEntries(
+      Object.entries(knownAbsentPropertyKeys?.groupPropertyKeysKnownAbsent ?? {})
+        .filter(([, keys]) => keys && keys.length > 0)
+        .map(([groupType, keys]) => [groupType, [...keys]])
+    )
+    if (Object.keys(groupKeysKnownAbsent).length > 0) {
+      extraPayload['group_property_keys_known_absent'] = groupKeysKnownAbsent
     }
     const result = await this.getFlags(distinctId, groups, personProperties, groupProperties, extraPayload)
 
@@ -1388,6 +1430,42 @@ export abstract class PostHogCoreStateless {
     }
   }
 
+  /** The most event bytes one batch may carry, or undefined to batch by count only. */
+  protected batchByteTarget(): number | undefined {
+    return undefined
+  }
+
+  /** The bytes an event adds to a batch, used when `batchByteTarget()` is set. */
+  protected batchEventBytes(_message: PostHogEventProperties): number {
+    return 0
+  }
+
+  /**
+   * When the leading `messages` are a resend that has to go out on its own, how many of them;
+   * otherwise undefined.
+   */
+  protected resendBatchSize(_messages: (PostHogEventProperties | undefined)[]): number | undefined {
+    return undefined
+  }
+
+  /** How many leading messages fit the byte target; the first always does, so an oversize event goes alone. */
+  private countWithinBatchByteTarget(messages: (PostHogEventProperties | undefined)[]): number {
+    const target = this.batchByteTarget()
+    if (target === undefined) {
+      return messages.length
+    }
+    let total = 0
+    for (let index = 0; index < messages.length; index++) {
+      const message = messages[index]
+      const bytes = message === undefined ? 0 : this.batchEventBytes(message)
+      if (index > 0 && total + bytes > target) {
+        return index
+      }
+      total += bytes
+    }
+    return messages.length
+  }
+
   protected normalizeMessage(message: PostHogEventProperties): PostHogEventProperties {
     // Top-level `type` is deprecated and a no-op for batch ingestion.
     // Top-level `library` and `library_version` are deprecated; `$lib` and
@@ -1408,7 +1486,7 @@ export abstract class PostHogCoreStateless {
       sanitizedMessage.properties = properties
     }
 
-    sanitizedMessage.uuid = getEventUuid(sanitizedMessage.uuid, uuidv7)
+    sanitizedMessage.uuid = getEventUuid(sanitizedMessage.uuid, () => this.generateEventUuid())
 
     return sanitizedMessage
   }
@@ -1428,11 +1506,16 @@ export abstract class PostHogCoreStateless {
       : normalized
   }
 
+  /** A new event uuid. */
+  protected generateEventUuid(): string {
+    return uuidv7()
+  }
+
   protected prepareMessage(_message: any, options?: PostHogCaptureOptions): PostHogEventProperties {
     const message = {
       ..._message,
       timestamp: options?.timestamp ? options?.timestamp : currentISOTime(),
-      uuid: getEventUuid(options?.uuid, uuidv7),
+      uuid: getEventUuid(options?.uuid, () => this.generateEventUuid()),
     }
 
     const addGeoipDisableProperty = options?.disableGeoip ?? this.disableGeoip
@@ -1473,11 +1556,20 @@ export abstract class PostHogCoreStateless {
 
   /**
    * The flush the SDK runs on its own, from the interval timer or the `flushAt`
-   * threshold. Separate from `flush()` so a host can hold back work that an
-   * endpoint has asked it to wait on, which an explicit flush overrides.
+   * threshold. Hosts override it when an automatic flush covers less than
+   * `flush()` does.
    */
   protected flushAutomatic(): Promise<void> {
     return this.flush()
+  }
+
+  /**
+   * How long flushes wait before sending, in milliseconds, or 0 when they can send. Checked right
+   * before a flush sends, so a flush queued behind one that got told to wait also waits. A held
+   * flush resolves without sending; `shutdown()` waits the hold out when it fits in its timeout.
+   */
+  protected flushHoldMs(): number {
+    return 0
   }
 
   private async waitForPendingPromises(
@@ -1566,6 +1658,9 @@ export abstract class PostHogCoreStateless {
         if (this.pendingFlushPromise === nextFlushPromise) {
           this.pendingFlushPromise = null
         }
+        if (this.flushHoldMs() > 0) {
+          return
+        }
         return this._flush()
       })
 
@@ -1603,6 +1698,14 @@ export abstract class PostHogCoreStateless {
   }
 
   /**
+   * Whether `compressPayload` can gzip in this runtime. Called from the constructor, so overrides must not read
+   * instance fields. Clients that override `compressPayload` with another compressor override this too.
+   */
+  protected isCompressionAvailable(): boolean {
+    return isGzipSupported()
+  }
+
+  /**
    * Compresses an outgoing payload. Runtime-specific clients can override this
    * to avoid using the Web Streams compression implementation.
    */
@@ -1630,7 +1733,7 @@ export abstract class PostHogCoreStateless {
     batchMessages: (PostHogEventProperties | undefined)[],
     retryOptions?: Partial<RetriableOptions>,
     route: string = DEFAULT_QUEUE_ROUTE
-  ): Promise<void> {
+  ): Promise<void | SendBatchOutcome> {
     const data: Record<string, any> = {
       api_key: this.projectToken,
       batch: batchMessages.map((message) => {
@@ -1701,7 +1804,9 @@ export abstract class PostHogCoreStateless {
       throw firstError
     }
 
-    this._events.emit('flush', sentMessages)
+    if (sentMessages.length > 0) {
+      this._events.emit('flush', sentMessages)
+    }
   }
 
   protected shouldRetainBatchOnError(error: unknown): boolean {
@@ -1712,6 +1817,21 @@ export abstract class PostHogCoreStateless {
     const queueKey = this.persistedQueueKeyForRoute(route)
     let queue = this.getPersistedProperty<PostHogQueueItem[]>(queueKey) || []
 
+    // Storage can hand back entries that aren't queue items, e.g. after a failed write or a custom storage bug.
+    // Every flush would throw on them, so they are dropped from the stored queue first.
+    const wellFormedQueue = queue.filter(isWellFormedQueueItem)
+    if (wellFormedQueue.length < queue.length) {
+      const dropped = queue.length - wellFormedQueue.length
+      this._logger.warn(`Dropped ${dropped} malformed event(s) from the stored queue.`)
+      this.setPersistedProperty<PostHogQueueItem[]>(queueKey, wellFormedQueue)
+      this._dequeuedMessagesCount += dropped
+      queue = wellFormedQueue
+      if (!queue.length) {
+        await this.flushStorage()
+        return
+      }
+    }
+
     if (!queue.length) {
       return
     }
@@ -1720,35 +1840,44 @@ export abstract class PostHogCoreStateless {
     let sentFromRoute = 0
 
     while (queue.length > 0 && sentFromRoute < originalQueueLength) {
-      const batchItems = queue.slice(0, this.maxBatchSize)
-      const batchMessages = batchItems.map((item) =>
+      const countItems = queue.slice(0, this.maxBatchSize)
+      const countMessages = countItems.map((item) =>
         item.message === undefined ? item.message : this.normalizeMessage(item.message)
       )
+      const batchSize = Math.min(
+        this.countWithinBatchByteTarget(countMessages),
+        this.resendBatchSize(countMessages) ?? countMessages.length
+      )
+      const batchItems = countItems.slice(0, batchSize)
+      const batchMessages = countMessages.slice(0, batchSize)
 
-      const persistQueueChange = async (): Promise<void> => {
+      const persistQueueChange = async (keepIndices?: ReadonlySet<number>): Promise<void> => {
+        const removedBatchItems = keepIndices ? batchItems.filter((_, index) => !keepIndices.has(index)) : batchItems
+        if (removedBatchItems.length === 0) {
+          await this.flushStorage()
+          return
+        }
         const refreshedQueue = this.getPersistedProperty<PostHogQueueItem[]>(queueKey) || []
         // The live queue may have overflowed while this batch was in flight. Remove only
-        // snapshotted items: UUID survives persistence, while reference identity supports
-        // legacy queue items without a UUID.
-        const remainingBatchItems = [...batchItems]
-        const newQueue = refreshedQueue.filter((item) => {
-          const itemUuid = item.message?.uuid
-          const batchItemIndex = remainingBatchItems.findIndex(
-            (batchItem) =>
-              batchItem === item ||
-              (typeof itemUuid === 'string' && itemUuid.length > 0 && batchItem.message?.uuid === itemUuid)
-          )
-
-          if (batchItemIndex === -1) {
-            return true
+        // snapshotted items, by reference first so events sharing a UUID keep their own copy,
+        // then by UUID, which survives persistence.
+        const removedQueueIndices = new Set<number>()
+        const findQueueIndex = (matches: (item: PostHogQueueItem) => boolean): number =>
+          refreshedQueue.findIndex((item, index) => !removedQueueIndices.has(index) && matches(item))
+        for (const batchItem of removedBatchItems) {
+          let queueIndex = findQueueIndex((item) => item === batchItem)
+          const uuid = batchItem.message?.uuid
+          if (queueIndex === -1 && typeof uuid === 'string' && uuid.length > 0) {
+            queueIndex = findQueueIndex((item) => item.message?.uuid === uuid)
           }
-
-          remainingBatchItems.splice(batchItemIndex, 1)
-          return false
-        })
+          if (queueIndex !== -1) {
+            removedQueueIndices.add(queueIndex)
+          }
+        }
+        const newQueue = refreshedQueue.filter((_, index) => !removedQueueIndices.has(index))
         this.setPersistedProperty<PostHogQueueItem[]>(queueKey, newQueue)
         queue = newQueue
-        this._dequeuedMessagesCount += batchItems.length
+        this._dequeuedMessagesCount += removedBatchItems.length
         // Wait for storage to complete to prevent duplicate events on app crash
         await this.flushStorage()
       }
@@ -1764,12 +1893,14 @@ export abstract class PostHogCoreStateless {
         },
       }
 
+      let outcome: void | SendBatchOutcome
       try {
-        await this.sendBatch(batchMessages, retryOptions, route)
+        outcome = await this.sendBatch(batchMessages, retryOptions, route)
       } catch (err) {
         if (isPostHogFetchContentTooLargeError(err) && batchMessages.length > 1) {
           // if we get a 413 error, we want to reduce the batch size and try again
           this.maxBatchSize = Math.max(1, Math.floor(batchMessages.length / 2))
+          this.batchSizeBeforeTimeout = undefined
           this._logger.warn(
             `Received 413 when sending batch of size ${batchMessages.length}, reducing batch size to ${this.maxBatchSize}`
           )
@@ -1787,10 +1918,45 @@ export abstract class PostHogCoreStateless {
         throw err
       }
 
+      const keepIndices = outcome ? new Set(outcome.keepIndices) : undefined
+
+      if (outcome?.tooLarge && keepIndices && keepIndices.size > 1) {
+        if (keepIndices.size < batchMessages.length) {
+          // Remove events the transport already dropped so the smaller batches don't report them again.
+          await persistQueueChange(keepIndices)
+        }
+        this.maxBatchSize = Math.max(1, Math.floor(keepIndices.size / 2))
+        this.batchSizeBeforeTimeout = undefined
+        this._logger.warn(
+          `Received 413 when sending batch of size ${keepIndices.size}, reducing batch size to ${this.maxBatchSize}`
+        )
+        continue
+      }
+
+      if (keepIndices && keepIndices.size > 0) {
+        if (outcome?.timedOut && keepIndices.size > 1) {
+          this.batchSizeBeforeTimeout ??= this.maxBatchSize
+          this.maxBatchSize = Math.max(1, Math.floor(keepIndices.size / 2))
+          this._logger.warn(
+            `Request timed out when sending batch of size ${keepIndices.size}, reducing batch size to ${this.maxBatchSize}`
+          )
+        }
+        await persistQueueChange(keepIndices)
+        sentMessages.push(...batchMessages.filter((_, index) => !keepIndices.has(index)))
+        // The transport asked to wait before sending the kept events again.
+        return
+      }
+
       await persistQueueChange()
 
       sentMessages.push(...batchMessages)
       sentFromRoute += batchMessages.length
+      if (this.batchSizeBeforeTimeout !== undefined) {
+        this.maxBatchSize = Math.min(this.batchSizeBeforeTimeout, this.maxBatchSize * 2)
+        if (this.maxBatchSize >= this.batchSizeBeforeTimeout) {
+          this.batchSizeBeforeTimeout = undefined
+        }
+      }
     }
   }
 
@@ -2061,6 +2227,7 @@ export abstract class PostHogCoreStateless {
 
     await this._initPromise
     let hasTimedOut = false
+    const deadline = Date.now() + shutdownTimeoutMs
     this.clearFlushTimer()
 
     if (this.disabled) {
@@ -2076,6 +2243,19 @@ export abstract class PostHogCoreStateless {
 
           if (!hasQueuedEvents) {
             break
+          }
+
+          const holdMs = this.flushHoldMs()
+          if (holdMs > 0) {
+            if (Date.now() + holdMs >= deadline) {
+              this._logger.warn('Shutdown stopped draining: the endpoint asked to wait past the shutdown timeout.')
+              break
+            }
+            await new Promise<void>((resolve) => safeSetTimeout(resolve, holdMs))
+            if (hasTimedOut) {
+              break
+            }
+            continue
           }
 
           const dequeuedBeforeFlush = this._dequeuedMessagesCount

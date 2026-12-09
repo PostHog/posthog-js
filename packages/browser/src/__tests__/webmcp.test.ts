@@ -44,6 +44,7 @@ describe('WebMCP', () => {
             config: { ...defaultConfig(), capture_webmcp: true, capture_exceptions: captureExceptions },
             capture,
             get_property: vi.fn(),
+            getSessionProperty: vi.fn(),
         })
         vi.spyOn(ExceptionObserver.prototype, 'startIfEnabledOrStop').mockImplementation(() => {})
         posthog.exceptions = new PostHogExceptions(posthog)
@@ -485,9 +486,6 @@ describe('WebMCP', () => {
 
     it('does not add an SDK stack to rejections that are not errors', async () => {
         const { posthog, capture } = createPostHogWithExceptionCapture()
-        vi.spyOn(posthog.exceptions, '_isPostHogException' as any).mockImplementation(
-            (list: any) => !!list[0].stacktrace
-        )
 
         register(new WebMCP(posthog), {
             name: 'string_rejection',

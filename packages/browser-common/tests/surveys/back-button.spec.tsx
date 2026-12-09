@@ -199,7 +199,7 @@ describe('Surveys: back button', () => {
             await waitFor(() => expect(screen.getByText('Final rating')).toBeVisible())
             mockedSendSurveyEvent.mockClear()
 
-            fireEvent.click(screen.getByRole('button', { name: /^next$/i }))
+            fireEvent.click(screen.getByRole('button', { name: /^skip$/i }))
 
             await waitFor(() =>
                 expect(mockedSendSurveyEvent).toHaveBeenCalledWith(

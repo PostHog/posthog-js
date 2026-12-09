@@ -45,16 +45,27 @@ export function getClassNames(el: Element): string[] {
 }
 
 export function makeSafeText(s: string | null | undefined): string | null {
-    if (isNullish(s)) {
-        return null
-    }
+    return isNullish(s) ? null : makeEdgeSpacedSafeText(s).trim()
+}
 
-    return (
+// keeps the edge spaces, so text nodes joined without a separator do not merge their words
+function makeEdgeSpacedSafeText(s: string): string {
+    if (s.length > maxCheckedElementValueLength) {
+        return ''
+    }
+    const safeText = removeCreditCardNumbers(
         trim(s)
             // scrub potentially sensitive values
             .split(/(\s+)/)
             .filter((s) => shouldCaptureValue(s))
             .join('')
+    )
+    // each token passes alone, so a card number with some groups encoded is only seen in the whole text
+    if (containsEncodedCreditCardNumber(safeText)) {
+        return ''
+    }
+    return (
+        safeText
             // normalize whitespace
             .replace(/[\r\n]/g, ' ')
             .replace(/[ ]+/g, ' ')
@@ -73,17 +84,36 @@ export function makeSafeText(s: string | null | undefined): string | null {
  * @returns {string} the element's direct text content
  */
 export function getSafeText(el: Element): string {
-    let elText = ''
+    return getBudgetedSafeText(el, newSplitCCCheckBudget())
+}
 
-    if (shouldCaptureElement(el) && !isSensitiveElement(el) && el.childNodes && el.childNodes.length) {
+function getBudgetedSafeText(el: Element, budget: SplitCCCheckBudget): string {
+    return trim(removeSplitCreditCardNumbers(el, getDirectSafeText(el, isSensitiveElement), budget))
+}
+
+function getDirectSafeText(el: Element, isExcluded: (el: Element) => boolean): string {
+    const texts: string[] = []
+
+    if (shouldCaptureElement(el) && !isExcluded(el) && el.childNodes && el.childNodes.length) {
         each(el.childNodes, function (child) {
-            if (isTextNode(child) && child.textContent) {
-                elText += makeSafeText(child.textContent) ?? ''
+            const slot = child.assignedSlot
+            if (isTextNode(child) && child.textContent && !(slot && isExcluded(slot))) {
+                texts.push(makeEdgeSpacedSafeText(child.textContent))
             }
         })
     }
 
-    return trim(elText)
+    // the text nodes are different digit groups, so a card number split across them is looked for
+    // with a space between them
+    const spacedText = texts.join(' ')
+    if (spacedText.length > maxCheckedElementValueLength) {
+        return ''
+    }
+    const spacedSafeText = removeCreditCardNumbers(spacedText)
+    if (containsEncodedCreditCardNumber(spacedSafeText)) {
+        return ''
+    }
+    return spacedSafeText === spacedText ? texts.join('') : spacedSafeText
 }
 
 export function getEventTarget(e: Event): Element | null {
@@ -273,21 +303,30 @@ function clickedControlText(el: Element, targetElementList: Element[]): ElementW
     return controlLabelText(el)
 }
 
+// a control inside an editor is still a labelled control; only form fields and editing hosts are unreadable
+function isLabelExcluded(node: Element): boolean {
+    return isSensitiveFormField(node) || contentEditableState(node) === true
+}
+
 // the label is read from the control's whole subtree, so it never depends on which descendant was clicked.
 // a control's own aria-label wins; an icon's aria-label inside it is used only when the control has no text
 function controlLabelText(control: Element): ElementWithText {
     let text = ''
     let firstAriaLabel = ''
     const collect = (node: Element) => {
-        if (isElementNode(node) && shouldCaptureElement(node) && !isSensitiveElement(node)) {
-            text += ` ${getSafeText(node)}`
+        if (isElementNode(node) && shouldCaptureElement(node) && !isLabelExcluded(node)) {
+            text += ` ${getDirectSafeText(node, isLabelExcluded)}`
             firstAriaLabel = firstAriaLabel || node.getAttribute('aria-label') || ''
             each(node.childNodes, collect)
         }
     }
     collect(control)
 
-    text = trim(text.replace(/\s+/g, ' '))
+    text = text.replace(/\s+/g, ' ')
+    // when a split card number blanks the label, its words still match the content ignore list, without any digits
+    text =
+        trim(removeSplitCreditCardNumbers(control, text, newSplitCCCheckBudget())) ||
+        trim(text.replace(/[0-9][0-9\s-]*/g, ' ').replace(/\s+/g, ' '))
     const safeText = (shouldCaptureValue(text) ? text : '').toLowerCase()
     const ariaLabel = control.getAttribute('aria-label') || (safeText ? '' : firstAriaLabel)
 
@@ -320,12 +359,34 @@ const DEFAULT_RAGE_CLICK_IGNORE_LIST = ['.ph-no-rageclick', '.ph-no-capture']
 
 const TEXT_SELECTION_INPUT_TYPES = ['', 'text', 'search', 'email', 'password', 'url', 'tel', 'number']
 
-function isContentEditableTarget(el: Element): boolean {
+function contentEditableState(el: Element): boolean | undefined {
+    const contentEditable = el.getAttribute?.('contenteditable')?.toLowerCase()
+    if (contentEditable === 'true' || contentEditable === '' || contentEditable === 'plaintext-only') {
+        return true
+    }
+    return contentEditable === 'false' ? false : undefined
+}
+
+function isContentEditableTarget(el: Element, falseEndsInheritance = false): boolean {
     if ((el as Partial<HTMLElement>).isContentEditable) {
         return true
     }
-    const contentEditable = el.getAttribute?.('contenteditable')
-    return contentEditable === 'true' || contentEditable === ''
+    // not every DOM implements isContentEditable (jsdom does not)
+    const seen = new Set<Element>()
+    let curEl: Element | null = el
+    while (curEl) {
+        if (seen.size >= MAX_DOM_ANCESTOR_DEPTH || seen.has(curEl)) {
+            return true
+        }
+        seen.add(curEl)
+        const editable = contentEditableState(curEl)
+        if (editable || (editable === false && falseEndsInheritance)) {
+            return editable
+        }
+        const parent: ParentNode | null = curEl.assignedSlot || curEl.parentNode
+        curEl = isShadowRoot(parent) ? parent.host : parent && isElementNode(parent) ? parent : null
+    }
+    return false
 }
 
 // repeated fast clicks on a text-editing surface are double/triple-click text selection, not rage
@@ -339,7 +400,9 @@ export function isTextSelectionTarget(el: Element | null): boolean {
     if (isTag(el, 'input')) {
         return includes(TEXT_SELECTION_INPUT_TYPES, (el.getAttribute('type') || '').toLowerCase())
     }
-    return isContentEditableTarget(el)
+    // the ancestor walk fails closed for privacy; here the browser's own answer wins when it has one
+    const nativeEditable = (el as Partial<HTMLElement>).isContentEditable
+    return isBoolean(nativeEditable) ? nativeEditable : isContentEditableTarget(el, true)
 }
 
 export function shouldCaptureRageclick(el: Element | null, _config: PostHogConfig['rageclick']) {
@@ -528,6 +591,7 @@ export function shouldCaptureDomEvent(
             return (allowedEventTypes || ['change', 'click']).indexOf(event.type) >= 0
         default:
             if (parentIsUsefulElement) return (allowedEventTypes || ['click']).indexOf(event.type) >= 0
+            // exact "true" on purpose: click admission stays as it was, contentEditableState is the wider privacy check
             return (
                 (allowedEventTypes || ['click']).indexOf(event.type) >= 0 &&
                 (autocaptureCompatibleElements.indexOf(tag) > -1 || el.getAttribute('contenteditable') === 'true')
@@ -600,23 +664,24 @@ export function shouldCaptureElement(el: Element): boolean {
 }
 
 /*
- * Check whether a DOM element is 'sensitive' and we should only capture limited data
+ * Check whether a DOM element is 'sensitive' and we should only capture limited data.
+ * An element inside an editable element is sensitive, including parts of it marked contenteditable="false".
  * @param {Element} el - element to check
  * @returns {boolean} whether the element should be captured
  */
 export function isSensitiveElement(el: Element): boolean {
+    return isSensitiveFormField(el) || isContentEditableTarget(el)
+}
+
+function isSensitiveFormField(el: Element): boolean {
     // don't send data from inputs or similar elements since there will always be
     // a risk of clientside javascript placing sensitive data in attributes
     const allowedInputTypes = ['button', 'checkbox', 'submit', 'reset']
-    if (
+    return (
         (isTag(el, 'input') && !allowedInputTypes.includes((el as HTMLInputElement).type)) ||
         isTag(el, 'select') ||
-        isTag(el, 'textarea') ||
-        el.getAttribute('contenteditable') === 'true'
-    ) {
-        return true
-    }
-    return false
+        isTag(el, 'textarea')
+    )
 }
 
 // Define the core pattern for matching credit card numbers
@@ -626,6 +691,18 @@ const anchoredCCRegex = new RegExp(`^(?:${coreCCPattern})$`)
 // Network bodies are free-form strings, so only inspect complete, delimited number-like runs.
 const networkCCCandidateRegex = /(^|[^0-9A-Za-z_])([0-9][0-9 -]*[0-9])(?=$|[^0-9A-Za-z_])/g
 const networkCCLengths = [16, 15, 14, 13]
+// Visible text can group a card number with any whitespace, such as a non-breaking space.
+const groupedDigitsRegex = /[0-9][0-9\s-]*[0-9]/g
+const digitGroupSeparatorRegex = /([\s-]+)/
+const maxCCLength = 16
+// a card number is written in at most 5 groups; more groups means a list of numbers
+const maxCCGroups = 5
+const maxSplitCCCheckLength = 100000
+const maxSplitCCCheckNodes = 10000
+// longer element values are dropped rather than scanned, so one large attribute or text cannot slow a click
+const maxCheckedElementValueLength = 100000
+const maxUrlDecodeRounds = 4
+const maxRepeatedlyDecodedLength = 4096
 
 // Define the core pattern for matching SSNs with optional dashes
 const coreSSNPattern = `\\d{3}-?\\d{2}-?\\d{4}`
@@ -683,6 +760,272 @@ function containsCreditCardNumber(value: string): boolean {
     return false
 }
 
+const uuidLength = 36
+
+// The digit groups of a UUID can look like a card number.
+function isInsideUuid(text: string, start: number, end: number): boolean {
+    if (end - start > uuidLength) {
+        return false
+    }
+    const windowStart = Math.max(0, start - uuidLength)
+    const uuidRegex = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
+    const nearbyText = text.slice(windowStart, end + uuidLength)
+    let match: RegExpExecArray | null
+    while ((match = uuidRegex.exec(nearbyText))) {
+        const uuidStart = windowStart + match.index
+        if (uuidStart <= start && end <= uuidStart + uuidLength) {
+            return true
+        }
+        uuidRegex.lastIndex = match.index + 1
+    }
+    return false
+}
+
+// Only whole digit groups can form a card number, so a list of unrelated numbers is kept.
+function removeCreditCardNumbers(text: string): string {
+    return text.replace(groupedDigitsRegex, (run: string, offset: number) => {
+        const end = offset + run.length
+
+        // digit groups are at the even indexes, their separators at the odd ones
+        const parts = run.split(digitGroupSeparatorRegex)
+        // every group that a match covers is removed, so an overlapping match leaves no card digits
+        let removeUpTo = -1
+        let kept = ''
+        for (let i = 0; i < parts.length; i++) {
+            if (i % 2 === 0) {
+                let digits = ''
+                const lastGroup = Math.min(parts.length, i + 2 * maxCCGroups)
+                for (let j = i; j < lastGroup && digits.length < maxCCLength; j += 2) {
+                    digits += parts[j]
+                    if (anchoredCCRegex.test(digits) && passesLuhnCheck(digits) && !isInsideUuid(text, offset, end)) {
+                        removeUpTo = Math.max(removeUpTo, j)
+                    }
+                }
+            }
+            if (i > removeUpTo) {
+                kept += parts[i]
+            }
+        }
+        return kept
+    })
+}
+
+// Shared by every check made for one text extraction, so nested elements do not multiply the work.
+interface SplitCCCheckBudget {
+    nodes: number
+    length: number
+    extraReadingsGranted: boolean
+}
+
+// one extraction checks its target up to three times: its own text, its nested text and the result
+const splitCCChecksPerExtraction = 3
+// a tree with a shadow host or an assigned slot is read up to two more ways (see TreeReading)
+const splitCCExtraReadingsPerCheck = 2
+
+const newSplitCCCheckBudget = (): SplitCCCheckBudget => ({
+    nodes: maxSplitCCCheckNodes * splitCCChecksPerExtraction,
+    length: maxSplitCCCheckLength * splitCCChecksPerExtraction,
+    extraReadingsGranted: false,
+})
+
+function grantExtraReadings(budget: SplitCCCheckBudget): void {
+    if (!budget.extraReadingsGranted) {
+        budget.extraReadingsGranted = true
+        budget.nodes += maxSplitCCCheckNodes * splitCCChecksPerExtraction * splitCCExtraReadingsPerCheck
+        budget.length += maxSplitCCCheckLength * splitCCChecksPerExtraction * splitCCExtraReadingsPerCheck
+    }
+}
+
+// The text nodes of an element and its descendants in document order.
+// Returns undefined when the element is too large to check or the budget runs out.
+function getDescendantTexts(el: Element, budget: SplitCCCheckBudget, reading: TreeReading): string[] | undefined {
+    const texts: string[] = []
+    const nodes: Node[] = [el]
+    let length = 0
+    let visited = 0
+    while (nodes.length) {
+        if (++visited > maxSplitCCCheckNodes || --budget.nodes < 0 || budget.length < 0) {
+            return undefined
+        }
+        const node = nodes.pop() as Node
+        if (isTextNode(node as Element)) {
+            texts.push(node.textContent || '')
+            const textLength = texts[texts.length - 1]!.length
+            length += textLength
+            budget.length -= textLength
+            if (length > maxSplitCCCheckLength || budget.length < 0) {
+                return undefined
+            }
+        } else {
+            const children = composedChildNodes(node, reading)
+            if (nodes.length + children.length > Math.min(maxSplitCCCheckNodes - visited, budget.nodes)) {
+                return undefined
+            }
+            for (let i = children.length - 1; i >= 0; i--) {
+                nodes.push(children[i]!)
+            }
+        }
+    }
+    return texts
+}
+
+// The tree is read up to three ways because the text collectors and the rendered page disagree on it:
+// 'assigned' follows shadow roots and slot assignment, 'fallback' reads a slot's own children instead,
+// and 'light' ignores shadow roots and slots, as the collectors do. Any of them can complete a card number.
+interface TreeReading {
+    mode: 'assigned' | 'fallback' | 'light'
+    hasAssignedSlot: boolean
+    hasShadowHost: boolean
+}
+
+// the element chain walks from a shadow tree to its host and from a slotted node to its slot,
+// so the scan reads the open shadow root and the slots in it
+function composedChildNodes(node: Node, reading: TreeReading): ArrayLike<Node> {
+    const shadowRoot = (node as Element).shadowRoot
+    if (shadowRoot) {
+        reading.hasShadowHost = true
+        if (reading.mode !== 'light') {
+            return shadowRoot.childNodes
+        }
+    }
+    if (reading.mode === 'light') {
+        return node.childNodes || []
+    }
+    const assigned = isTag(node as Element, 'slot') ? (node as HTMLSlotElement).assignedNodes?.() : undefined
+    if (assigned && assigned.length) {
+        reading.hasAssignedSlot = true
+        if (reading.mode === 'assigned') {
+            return assigned
+        }
+    }
+    return node.childNodes || []
+}
+
+const containsGroupedCreditCardNumber = (text: string): boolean => removeCreditCardNumbers(text) !== text
+
+// A card number can be split over text nodes in any way, such as one digit per node or a badge
+// digit before the groups, so every window of whole digit-only nodes up to a card's length is checked.
+function containsFragmentedCreditCardNumber(texts: string[]): boolean {
+    const run: string[] = []
+    for (let i = 0; i <= texts.length; i++) {
+        const text = texts[i]
+        if (!isUndefined(text) && /^\s*[0-9]+\s*$/.test(text)) {
+            run.push(text.trim())
+        } else if (isUndefined(text) || /\S/.test(text)) {
+            if (runHoldsCreditCardNumber(run)) {
+                return true
+            }
+            run.length = 0
+        }
+    }
+    return false
+}
+
+function runHoldsCreditCardNumber(run: string[]): boolean {
+    for (let start = 0; start < run.length; start++) {
+        let digits = ''
+        for (let end = start; end < run.length && digits.length + run[end]!.length <= maxCCLength; end++) {
+            digits += run[end]
+            if (anchoredCCRegex.test(digits) && passesLuhnCheck(digits)) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// A card number can be split across text nodes or child elements, so text that still holds
+// digits is dropped when the element holds a card number in document order.
+function removeSplitCreditCardNumbers(el: Element, text: string, budget: SplitCCCheckBudget): string {
+    const safeText = removeCreditCardNumbers(text).replace(/[ ]+/g, ' ')
+    if (!/[0-9]/.test(safeText)) {
+        return safeText
+    }
+    const reading: TreeReading = { mode: 'assigned', hasAssignedSlot: false, hasShadowHost: false }
+    if (holdsSplitCreditCardNumber(getDescendantTexts(el, budget, reading))) {
+        return ''
+    }
+    if (reading.hasAssignedSlot || reading.hasShadowHost) {
+        grantExtraReadings(budget)
+    }
+    if (reading.hasAssignedSlot) {
+        reading.mode = 'fallback'
+        if (holdsSplitCreditCardNumber(getDescendantTexts(el, budget, reading))) {
+            return ''
+        }
+    }
+    if (reading.hasShadowHost) {
+        reading.mode = 'light'
+        if (holdsSplitCreditCardNumber(getDescendantTexts(el, budget, reading))) {
+            return ''
+        }
+    }
+    return safeText
+}
+
+// a text node boundary can be between two digit groups or inside one, so both readings are checked
+const holdsSplitCreditCardNumber = (texts: string[] | undefined): boolean =>
+    !texts ||
+    containsPlainOrEncodedCreditCardNumber(texts.join(' ')) ||
+    containsPlainOrEncodedCreditCardNumber(texts.join('')) ||
+    containsFragmentedCreditCardNumber(texts)
+
+function decodeUrlComponent(value: string): string {
+    if (!/[%+]/.test(value)) {
+        return value
+    }
+    return decodeUrlEscapes(value.replace(/\+/g, ' '))
+}
+
+const continuationByte = '(?:%[89ab][0-9a-f])'
+// only the escape sequences that form valid UTF-8, so decoding never throws and malformed escapes stay as they are
+const wellFormedUtf8EscapeRegex = new RegExp(
+    [
+        '%[0-7][0-9a-f]',
+        `%c[2-9a-f]${continuationByte}`,
+        `%d[0-9a-f]${continuationByte}`,
+        `%e0%[ab][0-9a-f]${continuationByte}`,
+        `%e[1-9a-cef]${continuationByte}{2}`,
+        `%ed%[89][0-9a-f]${continuationByte}`,
+        `%f0%[9ab][0-9a-f]${continuationByte}{2}`,
+        `%f[1-3]${continuationByte}{3}`,
+        `%f4%8[0-9a-f]${continuationByte}{2}`,
+    ].join('|'),
+    'gi'
+)
+
+function decodeUrlEscapes(value: string): string {
+    return value.replace(wellFormedUtf8EscapeRegex, decodeURIComponent)
+}
+
+function containsPlainOrEncodedCreditCardNumber(text: string): boolean {
+    return containsGroupedCreditCardNumber(text) || containsEncodedCreditCardNumber(text)
+}
+
+const containsAnyCreditCardNumber = (value: string): boolean =>
+    anchoredCCRegex.test(value.replace(/[- ]/g, '')) || containsGroupedCreditCardNumber(value)
+
+// a value can be encoded more than once, such as a link inside another link's query. A value that is
+// still encoded when the decoding stops could hide a card number, so it counts as one.
+function containsEncodedCreditCardNumber(value: string): boolean {
+    let current = value
+    for (let round = 0; ; round++) {
+        const decoded = decodeUrlComponent(current)
+        if (decoded === current) {
+            return false
+        }
+        // a '+' alone is not a second layer: once-encoded text keeps a '+' that an escape such as %2B decodes to
+        const decodedEscapes = round > 0 && decodeUrlEscapes(current) !== current
+        if (decodedEscapes && (round >= maxUrlDecodeRounds || value.length > maxRepeatedlyDecodedLength)) {
+            return true
+        }
+        if (containsAnyCreditCardNumber(decoded)) {
+            return true
+        }
+        current = decoded
+    }
+}
+
 function containsSSN(value: string): boolean {
     networkSSNCandidateRegex.lastIndex = 0
     let match: RegExpExecArray | null
@@ -720,13 +1063,20 @@ export function shouldCaptureValue(value: string, anchorRegexes = true): boolean
     }
 
     if (isString(value)) {
+        if (anchorRegexes && value.length > maxCheckedElementValueLength) {
+            return false
+        }
+
         value = trim(value)
 
         // check to see if input value looks like a credit card number
         // see: https://www.safaribooksonline.com/library/view/regular-expressions-cookbook/9781449327453/ch04s20.html
-        const containsCreditCard = anchorRegexes
-            ? anchoredCCRegex.test((value || '').replace(/[- ]/g, ''))
-            : containsCreditCardNumber(value)
+        let containsCreditCard: boolean
+        if (anchorRegexes) {
+            containsCreditCard = containsAnyCreditCardNumber(value) || containsEncodedCreditCardNumber(value)
+        } else {
+            containsCreditCard = containsCreditCardNumber(value)
+        }
         if (containsCreditCard) {
             return false
         }
@@ -763,8 +1113,9 @@ export function isAngularStyleAttr(attributeName: string): boolean {
  * @returns {string} text content of the target element and its child span tags
  */
 export function getDirectAndNestedSpanText(target: Element): string {
-    let text = getSafeText(target)
-    text = `${text} ${getNestedSpanText(target)}`.trim()
+    const budget = newSplitCCCheckBudget()
+    let text = getBudgetedSafeText(target, budget)
+    text = removeSplitCreditCardNumbers(target, `${text} ${getBudgetedNestedSpanText(target, budget)}`, budget).trim()
     return shouldCaptureValue(text) ? text : ''
 }
 
@@ -775,16 +1126,21 @@ export function getDirectAndNestedSpanText(target: Element): string {
  * @returns {string} text content of span tags
  */
 export function getNestedSpanText(target: Element): string {
+    const budget = newSplitCCCheckBudget()
+    return removeSplitCreditCardNumbers(target, getBudgetedNestedSpanText(target, budget), budget).trim()
+}
+
+function getBudgetedNestedSpanText(target: Element, budget: SplitCCCheckBudget): string {
     let text = ''
     if (target && target.childNodes && target.childNodes.length) {
         each(target.childNodes, function (child) {
             if (child && child.tagName?.toLowerCase() === 'span') {
                 try {
-                    const spanText = getSafeText(child)
+                    const spanText = getBudgetedSafeText(child, budget)
                     text = `${text} ${spanText}`.trim()
 
                     if (child.childNodes && child.childNodes.length) {
-                        text = `${text} ${getNestedSpanText(child)}`.trim()
+                        text = `${text} ${getBudgetedNestedSpanText(child, budget)}`.trim()
                     }
                 } catch (e) {
                     logger.error('[AutoCapture]', e)
