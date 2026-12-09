@@ -4750,7 +4750,15 @@ export class PostHog implements PostHogInterface {
         // Its session check can also rotate the session (past the 24-hour cap, for example) while replay
         // is not idle, and that rotation starts a recording with no interaction hold, so an app that keeps
         // reporting activity there would ship recordings nobody watched
-        if (!this.__loaded || !this.sessionManager || !this.is_capturing() || document?.visibilityState !== 'visible') {
+        // in cookieless mode replay is off, and a session check could write this tab's stale identity back to a
+        // cookie that a rejection in another tab deleted
+        if (
+            !this.__loaded ||
+            !this.sessionManager ||
+            !this.is_capturing() ||
+            this._inCookielessMode() ||
+            document?.visibilityState !== 'visible'
+        ) {
             return
         }
         const now = Date.now()

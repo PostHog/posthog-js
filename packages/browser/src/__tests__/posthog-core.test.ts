@@ -1752,6 +1752,13 @@ describe('posthog core', () => {
             ['on a hidden page', () => ((mockedGlobals as any).document.visibilityState = 'hidden')],
             ['on a prerendering page', () => ((mockedGlobals as any).document.visibilityState = 'prerender')],
             ['while capturing is off', () => posthog.opt_out_capturing()],
+            [
+                'after another tab rejects consent in cookieless mode',
+                () => {
+                    posthog.config.cookieless_mode = 'on_reject'
+                    posthog.consent.optInOut(false)
+                },
+            ],
         ])('does nothing %s', (_, arrange) => {
             arrange()
             const sessionId = posthog.get_session_id()
