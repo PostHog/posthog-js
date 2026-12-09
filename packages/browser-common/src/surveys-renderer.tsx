@@ -1765,6 +1765,9 @@ export function Questions({
         return initialInProgressState?.responses || {}
     })
     const [submissionBlocked, setSubmissionBlocked] = useState(false)
+    // A second submit can land before the confirmation renders (e.g. two auto-submitting taps in
+    // one tick); once the survey is completed, later submits are ignored so it completes once.
+    const isCompletedRef = useRef(false)
     const {
         previewPageIndex,
         onPopupSurveyDismissed,
@@ -1844,6 +1847,10 @@ export function Questions({
             return
         }
 
+        if (isCompletedRef.current) {
+            return
+        }
+
         if (!posthog.client?.canCapture) {
             setSubmissionBlocked(true)
             return
@@ -1866,6 +1873,7 @@ export function Questions({
 
         const nextStep = getNextSurveyStep(survey, displayQuestionIndex, res)
         const isSurveyCompleted = nextStep === SurveyQuestionBranchingType.End
+        isCompletedRef.current = isSurveyCompleted
         const newVisitedIndices = [...visitedIndices, displayQuestionIndex]
 
         if (!isSurveyCompleted) {

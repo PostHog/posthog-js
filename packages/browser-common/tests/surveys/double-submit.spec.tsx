@@ -1,0 +1,77 @@
+// @vitest-environment jsdom
+import '../helpers/surveys-setup'
+import { createSurveyRenderContext } from '../helpers/survey-render-context'
+
+import '@testing-library/jest-dom'
+import { cleanup, fireEvent, render, screen } from '@testing-library/preact'
+import { SurveyPopup } from '../../src/surveys-renderer'
+import { SurveyEventName, SurveyQuestionType, SurveyType } from '../../src/survey-constants'
+import type { Survey, SurveyQuestion } from '../../src/types/surveys'
+
+const buildSurvey = (question: SurveyQuestion): Survey => ({
+    id: 'double-submit-survey',
+    name: 'Double Submit Survey',
+    description: '',
+    type: SurveyType.Popover,
+    feature_flag_keys: null,
+    linked_flag_key: null,
+    targeting_flag_key: null,
+    internal_targeting_flag_key: null,
+    questions: [question],
+    appearance: { displayThankYouMessage: true, submitButtonText: 'Submit', whiteLabel: true },
+    conditions: null,
+    start_date: null,
+    end_date: null,
+    current_iteration: null,
+    current_iteration_start_date: null,
+    schedule: null,
+})
+
+describe('Surveys: double submit', () => {
+    beforeEach(() => {
+        cleanup()
+        localStorage.clear()
+    })
+
+    test.each([
+        {
+            name: 'two auto-submitting choice taps',
+            question: {
+                type: SurveyQuestionType.SingleChoice,
+                question: 'Pick one',
+                id: 'q1',
+                choices: ['Yes', 'No'],
+                hasOpenChoice: false,
+                skipSubmitButton: true,
+            } as SurveyQuestion,
+            submitTwice: () => {
+                const radios = screen.getAllByRole('radio')
+                radios[0]!.click()
+                radios[1]!.click()
+            },
+            response: 'Yes',
+        },
+        {
+            name: 'a double-clicked Submit button',
+            question: { type: SurveyQuestionType.Open, question: 'Why?', id: 'q1' } as SurveyQuestion,
+            submitTwice: () => {
+                fireEvent.input(screen.getByRole('textbox'), { target: { value: 'because' } })
+                const submit = screen.getByRole('button', { name: 'Submit' })
+                submit.click()
+                submit.click()
+            },
+            response: 'because',
+        },
+    ])('$name in the same tick send one completed survey sent event', ({ question, submitTwice, response }) => {
+        const host = createSurveyRenderContext({ capture: vi.fn(), canCapture: true })
+        render(<SurveyPopup survey={buildSurvey(question)} removeSurveyFromFocus={vi.fn()} isPopup posthog={host} />)
+
+        submitTwice()
+
+        const completedSends = vi
+            .mocked(host.capture)
+            .mock.calls.filter(([event, props]) => event === SurveyEventName.SENT && props?.$survey_completed === true)
+        expect(completedSends).toHaveLength(1)
+        expect(completedSends[0]![1]).toMatchObject({ $survey_response_q1: response })
+    })
+})
