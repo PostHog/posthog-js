@@ -1873,7 +1873,6 @@ export function Questions({
 
         const nextStep = getNextSurveyStep(survey, displayQuestionIndex, res)
         const isSurveyCompleted = nextStep === SurveyQuestionBranchingType.End
-        isCompletedRef.current = isSurveyCompleted
         const newVisitedIndices = [...visitedIndices, displayQuestionIndex]
 
         if (!isSurveyCompleted) {
@@ -1915,6 +1914,8 @@ export function Questions({
                 questionSnapshots: newSnapshots,
             })
         }
+        // set after sending, so a capture that throws leaves the survey retryable
+        isCompletedRef.current = isSurveyCompleted
     }
 
     const onBackButtonClick = () => {

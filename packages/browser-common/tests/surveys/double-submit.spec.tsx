@@ -74,4 +74,26 @@ describe('Surveys: double submit', () => {
         expect(completedSends).toHaveLength(1)
         expect(completedSends[0]![1]).toMatchObject({ $survey_response_q1: response })
     })
+
+    test('a submit whose capture throws can be retried', () => {
+        let failNextSend = true
+        const capture = vi.fn((event: string) => {
+            if (event === SurveyEventName.SENT && failNextSend) {
+                failNextSend = false
+                throw new Error('listener failed')
+            }
+        })
+        const host = createSurveyRenderContext({ capture, canCapture: true })
+        const question = { type: SurveyQuestionType.Open, question: 'Why?', id: 'q1' } as SurveyQuestion
+        render(<SurveyPopup survey={buildSurvey(question)} removeSurveyFromFocus={vi.fn()} isPopup posthog={host} />)
+
+        fireEvent.input(screen.getByRole('textbox'), { target: { value: 'because' } })
+        const submit = screen.getByRole('button', { name: 'Submit' })
+        expect(() => fireEvent.click(submit)).toThrow('listener failed')
+        fireEvent.click(submit)
+
+        const sends = capture.mock.calls.filter(([event]) => event === SurveyEventName.SENT)
+        expect(sends).toHaveLength(2)
+        expect(sends[1]![1]).toMatchObject({ $survey_completed: true, $survey_response_q1: 'because' })
+    })
 })
