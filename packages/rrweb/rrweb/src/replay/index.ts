@@ -247,7 +247,11 @@ const MAX_CONCURRENT_BITMAP_PRELOADS = 4;
 const MAX_PRELOADED_BITMAP_PIXELS = 128 * 1024 * 1024;
 
 // The bitmaps that the preload of one canvas event holds against the budget.
-type PreloadedBitmaps = { bitmaps: ImageBitmap[]; isReleased: boolean };
+type PreloadedBitmaps = {
+  bitmaps: ImageBitmap[];
+  isReleased: boolean;
+  status: CanvasPreloadStatus;
+};
 
 export class Replayer {
   public wrapper: HTMLDivElement;
@@ -1673,12 +1677,16 @@ export class Replayer {
     ) {
       return;
     }
-    const preloaded: PreloadedBitmaps = { bitmaps: [], isReleased: false };
-    this.canvasEventsPreloading.set(event, preloaded);
     const status: CanvasPreloadStatus = {
       isUnchanged: true,
       decodeBitmap: (decode) => this.preloadBitmap(decode, preloaded, data),
     };
+    const preloaded: PreloadedBitmaps = {
+      bitmaps: [],
+      isReleased: false,
+      status,
+    };
+    this.canvasEventsPreloading.set(event, preloaded);
     // An event with an unsupported argument stays out of canvasEventMap.
     // Playback decodes it again and reports the failure through
     // warnCanvasMutationFailed, so the preload does not reject unhandled.
@@ -1777,6 +1785,7 @@ export class Replayer {
 
   private releasePreloadedBitmaps(preloaded: PreloadedBitmaps): void {
     preloaded.isReleased = true;
+    preloaded.status.isCancelled = true;
     for (const bitmap of preloaded.bitmaps) {
       this.preloadedBitmapPixels -= bitmap.width * bitmap.height;
       bitmap.close();

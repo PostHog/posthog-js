@@ -108,6 +108,20 @@ describe('preloadAllImages', () => {
     expect((replayer as any).canvasEventMap.has(event)).toBe(false);
   });
 
+  it('does not load an image for a sweep that finishes after the replayer is destroyed', async () => {
+    replayer.service.state.context.events = [
+      canvasMutationEventWithArgs([
+        { rr_type: 'HTMLImageElement', src: 'http://example.com' },
+      ]),
+    ];
+
+    const sweep = (replayer as any).preloadAllImages();
+    replayer.destroy();
+    await sweep;
+
+    expect((replayer as any).imageMap.size).toBe(0);
+  });
+
   it.each([
     ['an unsupported type', { rr_type: 'UnexpectedGlobal', args: [] }],
     ['a reference with an invalid index', { rr_type: 'WebGLTexture', index: -1 }],
@@ -198,6 +212,26 @@ describe('preloadAllImages', () => {
       const decoded = createImageBitmapMock.mock.calls.length;
       expect(close).toHaveBeenCalledTimes(decoded - 2);
       expect(decoded).toBeLessThan(events.length);
+    });
+
+    it('does not load the image of an event whose bitmap is past the budget', async () => {
+      (global as any).createImageBitmap = vi.fn(async () => ({
+        width: 16384,
+        height: 16384,
+        close: () => {},
+      }));
+      vi.spyOn(replayer as any, 'warnCanvasMutationFailed').mockImplementation(() => {});
+      const event = frameEvent();
+      (event.data as any).commands.push({
+        property: 'drawImage',
+        args: [{ rr_type: 'HTMLImageElement', src: 'http://example.com' }, 0, 0],
+      });
+      replayer.service.state.context.events = [event];
+
+      await (replayer as any).preloadAllImages();
+
+      expect((replayer as any).canvasEventMap.has(event)).toBe(false);
+      expect((replayer as any).imageMap.size).toBe(0);
     });
 
     it('keeps nothing from a sweep that finishes after the replayer is destroyed', async () => {
