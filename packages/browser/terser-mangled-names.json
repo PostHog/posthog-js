@@ -707,6 +707,7 @@
         "_pendingBufferRestored",
         "_pendingBufferStorageKey",
         "_pendingCompressionEvents",
+        "_pendingCount",
         "_pendingCrossTabFeatureFlagChanges",
         "_pendingHeldStop",
         "_pendingPageview",
