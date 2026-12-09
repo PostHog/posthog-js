@@ -161,6 +161,35 @@ describe('CanvasManager FPS observer', () => {
     expect(contextObserverControl.reset).toHaveBeenCalledTimes(1);
   });
 
+  it('should keep tagging worker canvases in Firefox when the worker fails to construct', () => {
+    // full snapshots still read canvases, so the tag must outlive frame capture
+    workerControl.throwOnConstruct = true;
+    class FakeCanvas {
+      transferControlToOffscreen() {
+        return {};
+      }
+    }
+    const win = {
+      document: { querySelectorAll: vi.fn(() => []) },
+      OffscreenCanvas: class {},
+      HTMLCanvasElement: FakeCanvas,
+      navigator: {
+        userAgent:
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0',
+      },
+    };
+
+    const manager = createCanvasManager(win);
+    const canvas = new FakeCanvas() as FakeCanvas & { __context?: string };
+    canvas.transferControlToOffscreen();
+    expect(canvas.__context).toBe('offscreen');
+
+    manager.reset();
+    const later = new FakeCanvas() as FakeCanvas & { __context?: string };
+    later.transferControlToOffscreen();
+    expect(later.__context).toBeUndefined();
+  });
+
   it('should stop the rAF loop when the worker fires an error event', () => {
     const win = {
       document: { querySelectorAll: vi.fn(() => []) },

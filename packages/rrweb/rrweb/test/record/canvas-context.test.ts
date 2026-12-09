@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import initCanvasContextObserver from '../../src/record/observers/canvas/canvas';
+import initCanvasContextObserver, {
+  initCanvasTransferObserver,
+} from '../../src/record/observers/canvas/canvas';
 
 class FakeCanvasElement {
   public nodeType = 1;
@@ -209,22 +211,17 @@ describe('initCanvasContextObserver', () => {
     expect(restore).not.toThrow();
   });
 
-  describe('canvases handed to a worker', () => {
+  describe('initCanvasTransferObserver', () => {
     const FIREFOX_UA =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0';
     const CHROME_UA =
       'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36';
 
     const observe = (userAgent: string) =>
-      initCanvasContextObserver(
-        {
-          HTMLCanvasElement: FakeCanvasElement,
-          navigator: { userAgent },
-        } as unknown as Parameters<typeof initCanvasContextObserver>[0],
-        'rr-block',
-        null,
-        true,
-      );
+      initCanvasTransferObserver({
+        HTMLCanvasElement: FakeCanvasElement,
+        navigator: { userAgent },
+      } as unknown as Parameters<typeof initCanvasTransferObserver>[0]);
 
     const contextOf = (canvas: FakeCanvasElement) =>
       (canvas as FakeCanvasElement & { __context?: string }).__context;

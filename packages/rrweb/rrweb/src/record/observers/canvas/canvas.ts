@@ -198,33 +198,35 @@ export default function initCanvasContextObserver(
   } catch {
     console.warn('failed to patch HTMLCanvasElement.prototype.getContext');
   }
+  return () => {
+    handlers.forEach((h) => h());
+  };
+}
+
+// In Firefox, reading a canvas that a worker renders to, with createImageBitmap
+// or toDataURL, can block the main thread for about 10 seconds while the worker
+// is drawing (Mozilla bug 2102952). Tag those canvases so the recorder never
+// reads them. Other browsers read them safely, so they stay untagged and keep
+// being recorded. This stays separate from the context observer so the tag
+// keeps protecting full snapshots when frame capture fails to start.
+export function initCanvasTransferObserver(win: IWindow): listenerHandler {
+  if (!isFirefox(win)) return () => {};
   try {
-    // In Firefox, reading a canvas that a worker renders to, with
-    // createImageBitmap or toDataURL, can block the main thread for about 10
-    // seconds while the worker is drawing (Mozilla bug 2102952). Tag those
-    // canvases so the recorder never reads them. Other browsers read them
-    // safely, so they stay untagged and keep being recorded.
-    if (isFirefox(win)) {
-      handlers.push(
-        patch(
-          win.HTMLCanvasElement.prototype,
-          'transferControlToOffscreen',
-          function (original: (this: ICanvas) => OffscreenCanvas) {
-            return function (this: ICanvas) {
-              const offscreen = original.call(this);
-              this.__context = OFFSCREEN_CONTEXT;
-              return offscreen;
-            };
-          },
-        ),
-      );
-    }
+    return patch(
+      win.HTMLCanvasElement.prototype,
+      'transferControlToOffscreen',
+      function (original: (this: ICanvas) => OffscreenCanvas) {
+        return function (this: ICanvas) {
+          const offscreen = original.call(this);
+          this.__context = OFFSCREEN_CONTEXT;
+          return offscreen;
+        };
+      },
+    );
   } catch {
     console.warn(
       'failed to patch HTMLCanvasElement.prototype.transferControlToOffscreen',
     );
+    return () => {};
   }
-  return () => {
-    handlers.forEach((h) => h());
-  };
 }
