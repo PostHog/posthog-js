@@ -7974,6 +7974,30 @@ describe('error handling and backoff', () => {
     expect(mockFetch.callCount).toBe(2)
   })
 
+  it.each([401, 403, 429])(
+    'should not poll sooner than a polling interval above the backoff cap after %i',
+    async (statusCode) => {
+      const mockFetch = createMockFetch(statusCode)
+
+      posthog = new PostHog('TEST_API_KEY', {
+        host: 'http://example.com',
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        fetch: mockFetch,
+        featureFlagsPollingInterval: 300_000,
+        ...posthogImmediateResolveOptions,
+      })
+
+      await posthog.reloadFeatureFlags()
+      expect(mockFetch.callCount).toBe(1)
+
+      await vi.advanceTimersByTimeAsync(299_999)
+      expect(mockFetch.callCount).toBe(1)
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(mockFetch.callCount).toBe(2)
+    }
+  )
+
   it('should block on-demand fetches during backoff period after 401', async () => {
     const mockFetch = createMockFetch(401)
 
