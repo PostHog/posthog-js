@@ -1,5 +1,39 @@
 # posthog-react-native
 
+## 5.2.0
+
+### Minor Changes
+
+- [#6026](https://github.com/PostHog/posthog-js/pull/6026) [`3f49e46`](https://github.com/PostHog/posthog-js/commit/3f49e4607fbd0797e3ba85a46c95975fb9002cdc) Thanks [@ioannisj](https://github.com/ioannisj)! - Send `$feature_flag_called` for the session replay trigger group flags, once per flag key and value on each app launch however many groups name the flag, unless `sendFeatureFlagEvent` is off. A user whose SDK evaluates a group flag now counts as exposed to an experiment on that flag. Until `/flags` responds, the first report of a launch can carry a cached flag value.
+
+  The session replay linked flag (`linkedFlag`) is now reported as called by the JavaScript layer too, `false` included, while session replay is enabled. Until the app runs native SDK versions in which the embedded native SDK skips its own linked flag report under React Native, both the JavaScript layer and the native SDK report it, so the flag gets two `$feature_flag_called` events, one per layer. (2026-12-09)
+
+## 5.1.1
+
+### Patch Changes
+
+- [#6080](https://github.com/PostHog/posthog-js/pull/6080) [`357ae51`](https://github.com/PostHog/posthog-js/commit/357ae51fc469b3b199118e3983b26d1a64a64eb8) Thanks [@marandaneto](https://github.com/marandaneto)! - Declare `react` and `react-native` as peer dependencies and `metro` as an optional one, since the published types import them. The root types no longer import `@posthog/react-native-plugin`, so apps without the native plugin type-check.
+  (2026-12-09)
+
+## 5.1.0
+
+### Minor Changes
+
+- [#5995](https://github.com/PostHog/posthog-js/pull/5995) [`38eeb14`](https://github.com/PostHog/posthog-js/commit/38eeb14fb09b294a06fe0677e200435bc624051e) Thanks [@gantoine](https://github.com/gantoine)! - Add a Skip action to optional survey questions and keep Submit disabled until the question is answered. The Skip label is configurable and translatable through the new `skipButtonText` appearance field. Tests that click Submit on an unanswered optional question need to click Skip (`.form-skip` on web) instead.
+  (2026-12-08)
+
+### Patch Changes
+
+- Updated dependencies [[`38eeb14`](https://github.com/PostHog/posthog-js/commit/38eeb14fb09b294a06fe0677e200435bc624051e)]:
+  - @posthog/core@1.72.0
+
+## 5.0.3
+
+### Patch Changes
+
+- [#6031](https://github.com/PostHog/posthog-js/pull/6031) [`0fef219`](https://github.com/PostHog/posthog-js/commit/0fef219ffb984a765a09bbc283a33ac8ef5bc7ba) Thanks [@gantoine](https://github.com/gantoine)! - Skipping an optional single-choice question no longer follows the open choice's branch. The last question now always ends the survey when it is skipped, its answer has no branch, or it uses next-question branching, instead of moving past the last question.
+  (2026-12-07)
+
 ## 5.0.2
 
 ### Patch Changes

@@ -93,6 +93,26 @@ function parseProperties(json: string | undefined): Record<string, unknown> | un
   }
 }
 
+/**
+ * posthog-node 6 lets event properties win over its own `$lib`, `$geoip_disable` and `$groups`
+ * values. Restore posthog-node 5's rules: the component label wins, GeoIP is forced off unless the
+ * call passes `disableGeoip: false`, and explicit groups replace a `$groups` property.
+ */
+function eventProperties(
+  json: string | undefined,
+  disableGeoip?: boolean,
+  groups?: Record<string, unknown>
+): Record<string, unknown> {
+  const properties: Record<string, unknown> = {
+    ...parseProperties(json),
+    $lib: 'posthog-convex',
+    $lib_version: version,
+  }
+  if (disableGeoip ?? true) properties.$geoip_disable = true
+  if (groups && Object.keys(groups).length > 0) delete properties.$groups
+  return properties
+}
+
 export const capture = action({
   args: {
     distinctId: v.string(),
@@ -108,11 +128,12 @@ export const capture = action({
     const { projectToken, host } = readConfig()
     if (!projectToken) return
     const client = getClient(projectToken, host)
+    const groups = parseProperties(args.groups) as Record<string, string | number> | undefined
     await client.captureImmediate({
       distinctId: args.distinctId,
       event: args.event,
-      properties: parseProperties(args.properties),
-      groups: parseProperties(args.groups) as Record<string, string | number> | undefined,
+      properties: eventProperties(args.properties, args.disableGeoip, groups),
+      groups,
       sendFeatureFlags: args.sendFeatureFlags,
       timestamp: args.timestamp ? new Date(args.timestamp) : undefined,
       uuid: args.uuid,
@@ -131,24 +152,9 @@ export const identify = action({
     const { projectToken, host } = readConfig()
     if (!projectToken) return
     const client = getClient(projectToken, host)
-    // posthog-node's `identifyImmediate` is missing an `await` on `identifyStatelessImmediate`
-    // (packages/node/src/client.ts:674), so the returned promise resolves before the event hits
-    // the wire. We sidestep that by composing the `$identify` event the same way `identifyImmediate`
-    // does and routing it through `captureImmediate`, which awaits correctly.
-    const properties = parseProperties(args.properties) ?? {}
-    const { $set, $set_once, $anon_distinct_id, ...rest } = properties as {
-      $set?: Record<string, unknown>
-      $set_once?: Record<string, unknown>
-      $anon_distinct_id?: string
-    } & Record<string, unknown>
-    await client.captureImmediate({
+    await client.identifyImmediate({
       distinctId: args.distinctId,
-      event: '$identify',
-      properties: {
-        $set: $set ?? rest,
-        $set_once: $set_once ?? {},
-        $anon_distinct_id,
-      },
+      properties: parseProperties(args.properties) ?? {},
       disableGeoip: args.disableGeoip,
     })
   },
@@ -209,7 +215,10 @@ export const captureException = action({
     const error = new Error(args.errorMessage)
     if (args.errorName) error.name = args.errorName
     if (args.errorStack) error.stack = args.errorStack
-    await client.captureExceptionImmediate(error, args.distinctId, parseProperties(args.additionalProperties))
+    await client.captureExceptionImmediate(error, {
+      distinctId: args.distinctId,
+      properties: eventProperties(args.additionalProperties),
+    })
   },
 })
 
@@ -579,7 +588,12 @@ export const refreshFlagDefinitions = action({
       return { status: 'error' as const, reason: 'unexpected-status' as const }
     }
 
-    let body: { flags?: unknown; group_type_mapping?: unknown; cohorts?: unknown; property_matching_version?: number }
+    let body: {
+      flags?: unknown
+      group_type_mapping?: unknown
+      cohorts?: unknown
+      property_matching_version?: number
+    }
     try {
       body = (await response.json()) as typeof body
     } catch (err) {

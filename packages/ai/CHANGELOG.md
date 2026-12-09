@@ -1,5 +1,21 @@
 # posthog-ai
 
+## 8.24.3
+
+### Patch Changes
+
+- [#6080](https://github.com/PostHog/posthog-js/pull/6080) [`357ae51`](https://github.com/PostHog/posthog-js/commit/357ae51fc469b3b199118e3983b26d1a64a64eb8) Thanks [@marandaneto](https://github.com/marandaneto)! - Type-check apps that use `@posthog/ai` without installing every provider SDK. The root types no longer import `@ai-sdk/provider`, `openai`, or `@anthropic-ai/sdk`, and provider subpaths no longer import other providers' SDKs.
+  (2026-12-09)
+- Updated dependencies [[`d864878`](https://github.com/PostHog/posthog-js/commit/d8648783c559b32a87deba8f2a04b1642104d147)]:
+  - posthog-node@6.8.4
+
+## 8.24.2
+
+### Patch Changes
+
+- [#6090](https://github.com/PostHog/posthog-js/pull/6090) [`7522b74`](https://github.com/PostHog/posthog-js/commit/7522b7417488df07525e584c179147ef73e0645f) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Capture Anthropic thinking tokens as `$ai_reasoning_tokens` in the LangChain callback handler.
+  (2026-12-08)
+
 ## 8.24.1
 
 ### Patch Changes

@@ -1,6 +1,6 @@
 {
   "name": "posthog-react-native",
-  "version": "5.0.2",
+  "version": "5.2.0",
   "bugs": {
     "url": "https://github.com/PostHog/posthog-js/issues"
   },
@@ -92,6 +92,8 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
+    "react": "*",
+    "react-native": "*",
     "@react-native-async-storage/async-storage": ">=1.0.0",
     "@react-navigation/native": ">= 5.0.0",
     "expo-application": ">= 4.0.0",
@@ -104,7 +106,8 @@
     "react-native-localize": ">= 3.0.0",
     "react-native-navigation": ">= 6.0.0",
     "react-native-safe-area-context": ">= 4.0.0",
-    "react-native-svg": ">= 15.0.0"
+    "react-native-svg": ">= 15.0.0",
+    "metro": "*"
   },
   "peerDependenciesMeta": {
     "@react-native-async-storage/async-storage": {
@@ -144,6 +147,9 @@
       "optional": true
     },
     "react-native-svg": {
+      "optional": true
+    },
+    "metro": {
       "optional": true
     }
   }

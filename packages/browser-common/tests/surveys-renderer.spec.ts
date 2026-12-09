@@ -1505,9 +1505,9 @@ describe('SurveyManager', () => {
 
             expect(surveyDiv.querySelector('.survey-box')?.getAttribute('data-question-index')).toBe('0')
 
-            const submitButton = surveyDiv.querySelector<HTMLButtonElement>('.form-submit')
+            const skipButton = surveyDiv.querySelector<HTMLButtonElement>('.form-skip')
             await act(async () => {
-                fireEvent.click(submitButton!)
+                fireEvent.click(skipButton!)
             })
 
             expect(surveyDiv.querySelector('.survey-box')?.getAttribute('data-question-index')).toBe('1')

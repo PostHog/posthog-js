@@ -1,6 +1,6 @@
 {
   "name": "@posthog/ai",
-  "version": "8.24.1",
+  "version": "8.24.3",
   "description": "PostHog Node.js AI integrations",
   "repository": {
     "type": "git",

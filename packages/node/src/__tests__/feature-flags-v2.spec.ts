@@ -223,13 +223,13 @@ describe('the config version 2 evaluator', () => {
       keys.reduce<Record<string, number>>((counts, key) => ((counts[key] = (counts[key] ?? 0) + 1), counts), {})
 
     expect(count(CASES.map((testCase) => `${testCase.corpus} ${testCase.expected.status}`))).toEqual({
-      [`${BOOLEAN_CORPUS} success`]: 121,
+      [`${BOOLEAN_CORPUS} success`]: 118,
       [`${BOOLEAN_CORPUS} error`]: 9,
-      [`${BOOLEAN_CORPUS} parse_error`]: 9,
+      [`${BOOLEAN_CORPUS} parse_error`]: 14,
       [`${BOOLEAN_CORPUS} omitted`]: 3,
       [`${VALUE_CORPUS} success`]: 38,
       [`${VALUE_CORPUS} parse_error`]: 11,
-      [`${EXPERIMENT_CORPUS} success`]: 60,
+      [`${EXPERIMENT_CORPUS} success`]: 59,
       [`${EXPERIMENT_CORPUS} parse_error`]: 13,
       [`${LOCAL_CORPUS} success`]: 7,
       [`${LOCAL_CORPUS} error`]: 1,
@@ -242,9 +242,9 @@ describe('the config version 2 evaluator', () => {
         })
       )
     ).toEqual({
-      conclusive: 226,
+      conclusive: 222,
       'inconclusive missing_context': 7,
-      'inconclusive unsupported_definition': 36,
+      'inconclusive unsupported_definition': 41,
       [NOT_APPLICABLE]: 3,
     })
     expect(SKIPPED.map((testCase) => testCase.id).sort()).toEqual([
@@ -253,19 +253,19 @@ describe('the config version 2 evaluator', () => {
       'v2_boolean.eligibility.request_filtered',
     ])
     expect(count(REPLAYED.map((testCase) => `${testCase.corpus} ${testCase.family}`))).toEqual({
-      [`${BOOLEAN_CORPUS} ordering`]: 18,
+      [`${BOOLEAN_CORPUS} ordering`]: 15,
       [`${BOOLEAN_CORPUS} properties`]: 67,
       [`${BOOLEAN_CORPUS} context`]: 8,
       [`${BOOLEAN_CORPUS} errors`]: 6,
       [`${BOOLEAN_CORPUS} hashing`]: 21,
       [`${BOOLEAN_CORPUS} white_box`]: 10,
-      [`${BOOLEAN_CORPUS} parser`]: 9,
+      [`${BOOLEAN_CORPUS} parser`]: 14,
       [`${VALUE_CORPUS} ordering`]: 27,
       [`${VALUE_CORPUS} values`]: 11,
       [`${VALUE_CORPUS} parser`]: 11,
       [`${EXPERIMENT_CORPUS} ordering`]: 20,
       [`${EXPERIMENT_CORPUS} assignment`]: 21,
-      [`${EXPERIMENT_CORPUS} values`]: 9,
+      [`${EXPERIMENT_CORPUS} values`]: 8,
       [`${EXPERIMENT_CORPUS} white_box`]: 10,
       [`${EXPERIMENT_CORPUS} parser`]: 13,
       [`${LOCAL_CORPUS} flag_disabled`]: 6,
@@ -430,10 +430,10 @@ describe('the config version 2 parser, on the config fixtures', () => {
       .filter((sourcePath: string) => sourcePath.startsWith('fixtures/config/'))
     expect(vendored.sort()).toEqual(CONFIG_FIXTURES.map((fixture) => fixture.path).sort())
 
-    expect(INVALID_CONFIGS).toHaveLength(45)
+    expect(INVALID_CONFIGS).toHaveLength(52)
     expect(VALID_PERSON_CONFIGS).toHaveLength(8)
     expect(VALID_GROUP_CONFIGS).toHaveLength(2)
-    expect(CONFIG_FIXTURES).toHaveLength(55)
+    expect(CONFIG_FIXTURES).toHaveLength(62)
   })
 })
 
@@ -598,6 +598,7 @@ describe('the config version 2 parser', () => {
     [['version'], true, 'unsupported'],
     [['version'], null, 'unsupported'],
     // A wrong type, or a value out of range.
+    [['default_value'], null, 'malformed'],
     [['rules'], {}, 'malformed'],
     [[...RULE, 'id'], RULE_ID.replace(/-/g, ''), 'malformed'],
     [[...RULE, 'paused'], 0, 'malformed'],
@@ -761,6 +762,33 @@ describe('the config version 2 parser', () => {
     })
   })
 
+  // From contract 13.0.0 the string of a `gt`, `gte`, `lt` or `lte` filter holds a finite decimal
+  // number in the syntax of the contract's config schema. JavaScript's `Number` also reads
+  // whitespace and hexadecimal, and a person property may still hold infinity or NaN.
+  it.each(['abc', 'Infinity', '-inf', 'NaN', '1e999', ' 7', '7\n', '0x10', '1_000', ''])(
+    'rejects the number filter %j as malformed, so the flag is left to the server',
+    async (value) => {
+      const outcome = await evaluate(filters([targeted([person('plan', 'lt', value)])]), { plan: 6 })
+
+      expect(outcome).toEqual({ outcome: 'unsupported', kind: 'malformed', field: 'property.value' })
+      expect(localOutcome(asExpectation(outcome))).toMatchObject({ unresolved_reason: 'unsupported_definition' })
+    }
+  )
+
+  it.each([
+    ['7', 6, true],
+    ['7', 7, false],
+    ['-1.5', -2, true],
+    ['+5', 4, true],
+    ['.5', 0.25, true],
+    ['5.', 4, true],
+    ['07', 6, true],
+    ['1E3', 999, true],
+    ['1e308', 1e307, true],
+  ])('lt %j, a finite decimal number, matches %j: %s', async (value, propertyValue, expected) => {
+    expect(await match('lt', value, propertyValue)).toBe(expected)
+  })
+
   it.each([
     ['2025-06-15T12:00:00'],
     ['2025-06-15 12:00:00 UTC'],
@@ -912,6 +940,10 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
   const FILTER_VALUES: Record<string, unknown> = {
     icontains_multi: ['pro'],
     not_icontains_multi: ['pro'],
+    gt: 7,
+    gte: 7,
+    lt: 7,
+    lte: 7,
     is_date_exact: '2025-06-15',
     is_date_after: '2025-06-15',
     is_date_before: '2025-06-15',
@@ -1028,7 +1060,6 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
     ['gt', 5, '0x10', 'invalid_property'],
     ['gt', 5, '', 'invalid_property'],
     ['gt', 5, [6], 'invalid_property'],
-    ['gt', 'five', 6, 'invalid_property'],
   ])('%s %j reads %j as the flags service does', async (operator, filterValue, propertyValue, expected) => {
     expect(await match(operator, filterValue, propertyValue)).toBe(expected)
   })
@@ -1059,7 +1090,7 @@ describe('the config version 2 evaluator, beyond the corpora', () => {
 
   it.each([
     ['a person property', 'gt', 10, LONG_DIGITS, 'invalid_property'],
-    ['a filter value', 'gt', LONG_DIGITS, 6, 'invalid_property'],
+    ['a filter value', 'gt', LONG_DIGITS, 6, 'malformed'],
     ['a date property', 'is_date_after', '2025-06-15', LONG_DIGITS, 'missing_context'],
   ])('reads a long run of digits in %s quickly', async (_name, operator, filterValue, propertyValue, expected) => {
     const start = process.hrtime.bigint()

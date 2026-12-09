@@ -1,6 +1,3 @@
-import type OpenAIOrignal from 'openai'
-import type AnthropicOriginal from '@anthropic-ai/sdk'
-import type { ResponseCreateParamsWithTools } from 'openai/lib/ResponsesParser'
 import type {
   FormattedMessage,
   FormattedContent,
@@ -17,12 +14,6 @@ import { isFullAiCaptureEnabled, type FullAiCaptureGate } from './captureAiEvent
 import { isPrivacyModeEnabled, type PrivacyModeGate } from './privacyMode'
 
 export { isPrivacyModeEnabled }
-
-type ChatCompletionCreateParamsBase = OpenAIOrignal.Chat.Completions.ChatCompletionCreateParams
-type MessageCreateParams = AnthropicOriginal.Messages.MessageCreateParams
-type ResponseCreateParams = OpenAIOrignal.Responses.ResponseCreateParams
-type EmbeddingCreateParams = OpenAIOrignal.EmbeddingCreateParams
-type TranscriptionCreateParams = OpenAIOrignal.Audio.Transcriptions.TranscriptionCreateParams
 
 const TOKEN_PROPERTY_KEYS = new Set([
   '$ai_input_tokens',
@@ -116,20 +107,7 @@ export interface CostOverride {
   outputCost: number
 }
 
-export const getModelParams = (
-  params:
-    | ((
-        | ChatCompletionCreateParamsBase
-        | MessageCreateParams
-        | ResponseCreateParams
-        | ResponseCreateParamsWithTools
-        | EmbeddingCreateParams
-        | TranscriptionCreateParams
-      ) &
-        MonitoringParams)
-    | null,
-  responseServiceTier?: string | null
-): Record<string, any> => {
+export const getModelParams = (params: object | null, responseServiceTier?: string | null): Record<string, any> => {
   if (!params) {
     return {}
   }
@@ -394,7 +372,7 @@ export const formatResponseGemini = (response: any, client?: FullAiCaptureGate):
   return output
 }
 
-export const mergeSystemPrompt = (params: MessageCreateParams & MonitoringParams, provider: string): any => {
+export const mergeSystemPrompt = (params: { messages?: unknown[] }, provider: string): any => {
   if (provider == 'anthropic') {
     const messages = params.messages || []
     if (!(params as any).system) {

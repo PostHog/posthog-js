@@ -1,5 +1,26 @@
 # posthog-node
 
+## 6.8.4
+
+### Patch Changes
+
+- [#5993](https://github.com/PostHog/posthog-js/pull/5993) [`d864878`](https://github.com/PostHog/posthog-js/commit/d8648783c559b32a87deba8f2a04b1642104d147) Thanks [@andehen](https://github.com/andehen)! - Local evaluation of version 1 flags reads dates as the flags service does: when the flag definitions name the project's timezone, a date without a UTC offset, in a filter or a person property, and a relative date filter are read in that timezone. Without a timezone, dates are read as before.
+  (2026-12-09)
+
+## 6.8.3
+
+### Patch Changes
+
+- [#6097](https://github.com/PostHog/posthog-js/pull/6097) [`16512d0`](https://github.com/PostHog/posthog-js/commit/16512d0680eeb43abb1d452aeb4c750c5751fa88) Thanks [@andehen](https://github.com/andehen)! - Local evaluation no longer evaluates a config version 2 flag whose boolean default is null, or whose `gt`, `gte`, `lt` or `lte` filter holds a string that is not a finite decimal number, such as `"abc"` or `"Infinity"`. Such a flag falls back to a remote request, or has no value with `onlyEvaluateLocally`.
+  (2026-12-08)
+
+## 6.8.2
+
+### Patch Changes
+
+- [#6079](https://github.com/PostHog/posthog-js/pull/6079) [`a3af580`](https://github.com/PostHog/posthog-js/commit/a3af58016af82b23acf4272507a11ae9f1119faa) Thanks [@marandaneto](https://github.com/marandaneto)! - Type-check apps that don't install `@types/express`. The Express helpers' types no longer import from `express`.
+  (2026-12-07)
+
 ## 6.8.1
 
 ### Patch Changes
