@@ -441,7 +441,7 @@ describe('utils', () => {
         },
       );
 
-      it('wraps a conditional import that follows an inlined one', () => {
+      it('leaves a sheet that still holds an @import unwrapped', () => {
         const nested = sheetOf(
           [
             { cssText: '@import url("https://fonts.example/f.css");' },
@@ -458,8 +458,8 @@ describe('utils', () => {
           'https://example.com/main.css',
         );
         expect(stringify(sheet)).toBe(
-          '.r { margin: 0px; }@layer base{' +
-            '@import url("https://fonts.example/f.css");.box { width: 200px; }}',
+          '.r { margin: 0px; }' +
+            '@import url("https://fonts.example/f.css");.box { width: 200px; }',
         );
       });
 

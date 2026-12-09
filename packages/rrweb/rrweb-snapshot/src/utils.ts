@@ -152,9 +152,9 @@ export function escapeImportStatement(rule: CSSImportRule): string {
 }
 
 // An `@import`'s layer, supports() and media conditions apply to the rules it
-// imports, so they wrap the inlined text. An `@import` left in that text (an
-// unreadable nested sheet) is invalid inside the block and ignored on replay.
-// So is `@namespace`, which would drop its rules too: such a sheet stays as is.
+// imports, so they wrap the inlined text. `@import` (an unreadable nested
+// sheet) and `@namespace` are invalid inside a block and would be dropped on
+// replay with the rules they bring, so text holding either stays unwrapped.
 // `mediaText` is the only condition a page can change after load.
 function inlineImport(
   rule: CSSImportRule,
@@ -162,7 +162,7 @@ function inlineImport(
   mediaText = rule.media.mediaText,
 ): string | null {
   const { layerName, supportsText } = rule;
-  if (!css || css.includes('@namespace')) return css;
+  if (!css || /@(import|namespace)/.test(css)) return css;
   if (layerName != null) css = `@layer ${layerName}{${css}}`;
   if (supportsText) css = `@supports (${supportsText}){${css}}`;
   if (mediaText) css = `@media ${mediaText}{${css}}`;
