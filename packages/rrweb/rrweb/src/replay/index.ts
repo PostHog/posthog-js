@@ -1610,9 +1610,13 @@ export class Replayer {
         );
         const commands =
           'commands' in event.data ? event.data.commands : [event.data];
-        commands.forEach((c) => {
-          this.preloadImages(c, event);
-        });
+        // A malformed event must not stop the sweep before later events.
+        // Playback reports it when it applies the event.
+        if (Array.isArray(commands)) {
+          commands.forEach((c) => {
+            this.preloadImages(c, event);
+          });
+        }
       }
     }
     return Promise.all(promises);
@@ -1620,7 +1624,8 @@ export class Replayer {
 
   private preloadImages(data: canvasMutationCommand, event: eventWithTime) {
     if (
-      data.property === 'drawImage' &&
+      data?.property === 'drawImage' &&
+      Array.isArray(data.args) &&
       typeof data.args[0] === 'string' &&
       !this.imageMap.has(event)
     ) {

@@ -55,6 +55,22 @@ describe('preloadAllImages', () => {
     expect((replayer as any).canvasEventMap.has(malformed)).toBe(false);
   });
 
+  it('keeps preloading later events after a drawImage command without arguments', async () => {
+    const malformed = canvasMutationEventWithArgs([]);
+    (malformed.data as { property: string }).property = 'drawImage';
+    delete (malformed.data as { args?: unknown }).args;
+    replayer.service.state.context.events = [
+      malformed,
+      canvasMutationEventWithArgs([
+        { rr_type: 'HTMLImageElement', src: 'http://example.com' },
+      ]),
+    ];
+
+    await (replayer as any).preloadAllImages();
+
+    expect((replayer as any).imageMap.has('http://example.com')).toBe(true);
+  });
+
   it('should preload image', () => {
     replayer.service.state.context.events = [
       canvasMutationEventWithArgs([

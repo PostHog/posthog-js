@@ -26,17 +26,77 @@ export function variableListFor(
   return contextMap.get(ctor) as any[];
 }
 
+// The only types that replay registers in variableListFor.
+export const WebGLVariableConstructorsNames: ReadonlyArray<string> = [
+  'WebGLActiveInfo',
+  'WebGLBuffer',
+  'WebGLFramebuffer',
+  'WebGLProgram',
+  'WebGLRenderbuffer',
+  'WebGLShader',
+  'WebGLShaderPrecisionFormat',
+  'WebGLTexture',
+  'WebGLUniformLocation',
+  'WebGLVertexArrayObject',
+];
+
+// A recorded variable reference reads the registry and never adds to it, so a
+// recording cannot grow the registry with type names that replay never saves.
+// A missing reference still resolves to undefined. A recording that starts
+// after the page created its WebGL objects references objects that replay
+// never created, and passing undefined (which WebGL reads as null) keeps the
+// binding behavior replay always had. A missing WebGL object is added to
+// missingReferences so that the WebGL dispatcher can report it. Other
+// references, such as a Path2D passed to a 2D method, are never registered
+// by replay and are not reported.
+function lookupVariable(
+  ctx:
+    | CanvasRenderingContext2D
+    | WebGLRenderingContext
+    | WebGL2RenderingContext,
+  name: string,
+  index: number,
+  missingReferences: string[] | undefined,
+): unknown {
+  if (!WebGLVariableConstructorsNames.includes(name)) return undefined;
+  const variables = webGLVarMap.get(ctx)?.get(name);
+  if (!variables || index >= variables.length) {
+    missingReferences?.push(name);
+    return undefined;
+  }
+  return variables[index];
+}
+
 type DecodeNested = (arg: CanvasArg) => Promise<unknown>;
 type ArgsDecoder = (args: unknown[], decodeNested: DecodeNested) => unknown;
 
 // The recorder serializes a typed array with Object.values, which also picks
 // up enumerable properties that a page added to the array, and JSON turns NaN
-// and Infinity into null. The typed array constructor converts each entry to a
-// number as it did before. Entries come from JSON, so they carry no functions.
-// Only the list itself is required: a length instead of a list would make the
-// replayer allocate memory that the event does not carry.
-function isRecordedValueList(values: unknown): values is number[] {
-  return Array.isArray(values);
+// and Infinity into null. A list is required: a length instead of a list
+// would make the replayer allocate memory that the event does not carry.
+// Primitive entries keep the typed array's own number conversion. Any other
+// entry becomes NaN, because converting an array or object to a number
+// recurses through its contents outside the depth limit. Entries go straight
+// into the typed array, so a large payload is not also held as a second list.
+function typedArrayDecoder(
+  TypedArray: new (length: number) => { [index: number]: number },
+): ArgsDecoder {
+  return ([values]) => {
+    if (!Array.isArray(values)) throw unsupportedArg();
+    const decoded = new TypedArray(values.length);
+    for (let index = 0; index < values.length; index++) {
+      const value: unknown = values[index];
+      decoded[index] = (
+        value === null ||
+        typeof value === 'number' ||
+        typeof value === 'string' ||
+        typeof value === 'boolean'
+          ? value
+          : NaN
+      ) as number;
+    }
+    return decoded;
+  };
 }
 
 function isNonNegativeInteger(value: unknown): value is number {
@@ -48,15 +108,6 @@ function isNonNegativeInteger(value: unknown): value is number {
 // could clear a texture silently instead of reaching the error handler.
 function unsupportedArg(): Error {
   return new Error('Unsupported canvas argument');
-}
-
-function typedArrayDecoder(
-  TypedArray: new (values: ArrayLike<number>) => unknown,
-): ArgsDecoder {
-  return ([values]) => {
-    if (!isRecordedValueList(values)) throw unsupportedArg();
-    return new TypedArray(values);
-  };
 }
 
 // One decoder for each type that the recorder's serializeArg emits in the
@@ -120,31 +171,35 @@ const MAX_ARG_DEPTH = 32;
 
 /**
  * Recorded canvas mutations name the context property to call or assign.
- * This accepts only members that the context or its API prototypes define. It
- * stops before the root prototype, so members inherited from `Object.prototype`
- * are refused. The check walks to a null prototype instead of comparing with
- * `Object.prototype`, because a canvas in the replay iframe has the iframe's
- * own `Object.prototype`.
+ * This returns the method, or the setter of an accessor, that the context's
+ * API prototypes define for that name, and undefined for anything else.
+ *
+ * The walk starts at the context's prototype, so members an integration adds
+ * to the context object itself are never used, even when they shadow an API
+ * member. Callers invoke the returned function directly for the same reason.
+ * The walk stops before the root prototype, so members inherited from
+ * `Object.prototype` are refused. It walks to a null prototype instead of
+ * comparing with `Object.prototype`, because a canvas in the replay iframe has
+ * the iframe's own `Object.prototype`.
  */
-export function isCanvasContextMember(
+export function canvasContextMember(
   ctx: object,
   property: unknown,
   kind: 'method' | 'setter',
-): boolean {
-  if (typeof property !== 'string' || property === 'constructor') return false;
-  let owner: object | null = ctx;
+): ((this: unknown, ...args: unknown[]) => unknown) | undefined {
+  if (typeof property !== 'string' || property === 'constructor') {
+    return undefined;
+  }
+  let owner = Object.getPrototypeOf(ctx) as object | null;
   while (owner && Object.getPrototypeOf(owner) !== null) {
     const descriptor = Object.getOwnPropertyDescriptor(owner, property);
     if (descriptor) {
-      if (kind === 'method') return typeof descriptor.value === 'function';
-      return (
-        typeof descriptor.set === 'function' ||
-        (descriptor.writable === true && typeof descriptor.value !== 'function')
-      );
+      const member = kind === 'method' ? descriptor.value : descriptor.set;
+      return typeof member === 'function' ? member : undefined;
     }
     owner = Object.getPrototypeOf(owner) as object | null;
   }
-  return false;
+  return undefined;
 }
 
 export function isSerializedArg(arg: unknown): arg is SerializedCanvasArg {
@@ -163,8 +218,9 @@ export function deserializeArg(
   preload?: {
     isUnchanged: boolean;
   },
+  missingReferences?: string[],
 ): (arg: CanvasArg) => Promise<any> {
-  return deserializeArgAtDepth(imageMap, ctx, preload, 0);
+  return deserializeArgAtDepth(imageMap, ctx, preload, missingReferences, 0);
 }
 
 // A malformed or unsupported argument rejects. The dispatchers report it
@@ -174,6 +230,7 @@ function deserializeArgAtDepth(
   imageMap: Replayer['imageMap'],
   ctx: CanvasContextOrNull,
   preload: { isUnchanged: boolean } | undefined,
+  missingReferences: string[] | undefined,
   depth: number,
 ): (arg: CanvasArg) => Promise<any> {
   return async (arg: CanvasArg): Promise<any> => {
@@ -182,6 +239,7 @@ function deserializeArgAtDepth(
       imageMap,
       ctx,
       preload,
+      missingReferences,
       depth + 1,
     );
     if (arg && typeof arg === 'object' && 'rr_type' in arg) {
@@ -203,7 +261,7 @@ function deserializeArgAtDepth(
         if (preload || ctx === null) return arg; // we are preloading, ctx is unknown
         const { rr_type: name, index } = arg;
         if (!isNonNegativeInteger(index)) throw unsupportedArg();
-        return variableListFor(ctx, name)[index];
+        return lookupVariable(ctx, name, index, missingReferences);
       } else if ('args' in arg) {
         const { rr_type: name, args } = arg;
         const decodeArgs = ARGS_DECODERS.get(name);

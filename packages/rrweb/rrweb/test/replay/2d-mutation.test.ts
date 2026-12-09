@@ -26,10 +26,11 @@ describe('canvas2DMutation', () => {
     const promise = new Promise((r) => {
       resolve = r;
     });
-    const context = {
+    // Replay calls only members of the context's prototype, as on a real context.
+    const context = Object.create({
       clearRect: vi.fn(),
       drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D;
+    }) as CanvasRenderingContext2D;
     vi.spyOn(canvas, 'getContext').mockImplementation(() => {
       return context;
     });
@@ -88,9 +89,9 @@ describe('canvas2DMutation', () => {
     const errorHandler = vi.fn();
     (window as unknown as Record<string, unknown>).UnexpectedGlobal =
       unexpectedGlobal;
-    const context = {
+    const context = Object.create({
       putImageData: vi.fn(),
-    } as unknown as CanvasRenderingContext2D;
+    }) as CanvasRenderingContext2D;
     vi.spyOn(canvas, 'getContext').mockImplementation(() => context);
     const event = {} as eventWithTime;
     const command = {
@@ -129,10 +130,11 @@ describe('canvas2DMutation', () => {
   // to those display dimensions — this is what keeps playback the right size and aspect
   // ratio even though we captured fewer pixels.
   it('stretches a downscaled frame back to the recorded display dimensions on replay', async () => {
-    const context = {
+    // Replay calls only members of the context's prototype, as on a real context.
+    const context = Object.create({
       clearRect: vi.fn(),
       drawImage: vi.fn(),
-    } as unknown as CanvasRenderingContext2D;
+    }) as CanvasRenderingContext2D;
     vi.spyOn(canvas, 'getContext').mockImplementation(() => context);
 
     // the source bitmap is smaller than the display size (i.e. it was captured downscaled)
