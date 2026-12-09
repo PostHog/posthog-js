@@ -95,12 +95,12 @@ import ErrorTracking from './extensions/error-tracking'
 import { getActiveTraceProperties } from './extensions/error-tracking/trace-context'
 import { PostHogMemoryStorage } from './storage-memory'
 import { ContextData, ContextOptions, IPostHogContext } from './extensions/context/types'
-import { V1CaptureSender, type V1CaptureSenderConfig } from '@posthog/core/capture-v1'
+import { AiEventCap, V1CaptureSender, type V1CaptureSenderConfig } from '@posthog/core/capture-v1'
 import { AI_CAPTURE_ENDPOINT, ANALYTICS_CAPTURE_ENDPOINT, type CaptureEndpoint } from '@posthog/core/capture-v1'
 import type { CaptureError } from '@posthog/core/capture-v1'
 import { RemoteConfigPayloadError } from './remote-config-errors'
 import { CaptureLane, type CaptureLaneConfig } from './capture-lane/lane'
-import { AI_MAX_PROPERTIES_BYTES, ANALYTICS_MAX_EVENT_BYTES, CAPTURE_BATCH_TARGET_BYTES } from './capture-lane/limits'
+import { ANALYTICS_MAX_EVENT_BYTES, CAPTURE_BATCH_TARGET_BYTES } from './capture-lane/limits'
 import { type CaptureSettings, resolveCaptureSettings } from './capture-lane/settings'
 import { type CaptureCompressor, resolveCaptureCodec, webCompressor } from '@posthog/core/capture-v1'
 import { canonicalizeUuid, eventUuidv7 } from '@posthog/core/capture-v1'
@@ -495,6 +495,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   // Created on first use, so a client that never calls captureAi has no AI lane.
   private readonly _captureLanes = new Map<CaptureEndpoint, CaptureLane>()
   private readonly _captureSettings: CaptureSettings
+  private readonly _aiEventCap: AiEventCap
   private _emails?: EmailSender
   private _isShutdown = false
   /** Whether this client captures full AI content: see `enableFullAiCapture` in `PostHogOptions`. */
@@ -616,6 +617,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     // console.error, not this._logger: the logger only prints in debug mode, and a bad option changes delivery.
     this._captureSettings = resolveCaptureSettings(normalizedOptions, (message) =>
       console.error(`[PostHog] ${message}`)
+    )
+    // console.warn, not this._logger: the logger only prints in debug mode.
+    this._aiEventCap = new AiEventCap(this._captureSettings.ai.maxEventBytes, (message) =>
+      console.warn(`[PostHog] ${message}`)
     )
     this.enableFullAiCapture = normalizedOptions.enableFullAiCapture === true
     this.privacyMode = normalizedOptions.privacyMode === true
@@ -1014,15 +1019,18 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
           fetch: (url, fetchOptions) => this.fetch(url, fetchOptions),
           onError: (error, summary) => this._reportCaptureLoss([error], summary),
           compress: (payload, codec) => compressor.compress(payload, codec),
+          onMaxEventBytes: endpoint === AI_CAPTURE_ENDPOINT ? (value) => this._aiEventCap.observe(value) : undefined,
         }),
         onLocalDrops: (errors, summary) => this._reportCaptureLoss(errors, summary),
         onError: (error) => this._events.emit('error', error),
         onFlush: (messages) => this._events.emit('flush', messages),
-        onAiContentRemoved: (event, bytesBeforeRemoval, bytesAfterRemoval, limit) =>
+        onAiContentRemoved: (event, bytesBeforeRemoval, bytesAfterRemoval, limit) => {
+          const over = limit === undefined ? 'too large for PostHog' : `over the ${limit} byte limit for AI events`
           // console.warn, not this._logger: the logger only prints in debug mode. Names and sizes only, never content.
           console.warn(
-            `[PostHog] Event ${event} has ${bytesBeforeRemoval} bytes of properties, over the ${limit} byte limit for AI events, so it is sent without its content (${bytesAfterRemoval} bytes)`
-          ),
+            `[PostHog] Event ${event} has ${bytesBeforeRemoval} bytes of properties, ${over}, so it is sent without its content (${bytesAfterRemoval} bytes)`
+          )
+        },
         onBackgroundFlush: (flush) => this._onLaneBackgroundFlush(flush),
         logger: this._logger,
       })
@@ -1045,7 +1053,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         ? this._captureSettings.ai.maxQueueSize
         : Math.max(this.flushAt, this.options.maxQueueSize ?? 10000),
       targetBatchBytes: CAPTURE_BATCH_TARGET_BYTES,
-      maxEventBytes: isAi ? AI_MAX_PROPERTIES_BYTES : ANALYTICS_MAX_EVENT_BYTES,
+      maxEventBytes: isAi ? () => this._aiEventCap.limit() : () => ANALYTICS_MAX_EVENT_BYTES,
       maxEventBytesOf: isAi ? 'properties' : 'event',
       removeAiContentWhenTooLarge: isAi,
     }

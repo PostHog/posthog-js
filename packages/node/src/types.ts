@@ -425,6 +425,16 @@ export type PostHogOptions = Omit<
    */
   captureAiMaxQueueSize?: number
   /**
+   * The largest `captureAi` event to send whole, in bytes of its serialized `properties`. A larger event
+   * is sent without `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state`
+   * and `$ai_tools`, with `$ai_content_removal_reason: 'event_too_large'` and `$ai_event_bytes_before_removal`
+   * set. PostHog tells the SDK your project's cap, and the SDK uses the lower of the two. A value above
+   * 48000000 uses 48000000, and a value below 1 uses the default.
+   *
+   * @default your project's cap, 12000000 until PostHog names it
+   */
+  captureAiMaxEventBytes?: number
+  /**
    * Timeout in milliseconds for each `captureAi` request. Analytics capture requests use `requestTimeout`.
    *
    * @default 30000

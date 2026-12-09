@@ -1,6 +1,7 @@
-import type { PostHogEventProperties } from '@posthog/core'
+import type { PostHogEventProperties } from '../types'
 
-export const HEAVY_AI_PROPERTIES: readonly string[] = [
+/** The properties an AI event loses when it is too large to send whole. */
+const AI_CONTENT_PROPERTIES: readonly string[] = [
   '$ai_input',
   '$ai_output',
   '$ai_output_choices',
@@ -14,7 +15,7 @@ const BYTES_BEFORE_REMOVAL_PROPERTY = '$ai_event_bytes_before_removal'
 const EVENT_TOO_LARGE = 'event_too_large'
 
 /**
- * A copy of the message without its heavy AI properties and with the removal markers set, or
+ * A copy of the message without its AI content properties and with the removal markers set, or
  * undefined when it carries none of those properties, so there is nothing to remove.
  */
 export function removeAiContent(
@@ -25,10 +26,10 @@ export function removeAiContent(
   if (typeof properties !== 'object' || properties === null) {
     return undefined
   }
-  if (!HEAVY_AI_PROPERTIES.some((name) => name in properties)) {
+  if (!AI_CONTENT_PROPERTIES.some((name) => name in properties)) {
     return undefined
   }
-  const kept = Object.fromEntries(Object.entries(properties).filter(([name]) => !HEAVY_AI_PROPERTIES.includes(name)))
+  const kept = Object.fromEntries(Object.entries(properties).filter(([name]) => !AI_CONTENT_PROPERTIES.includes(name)))
   return {
     ...message,
     properties: {

@@ -51,6 +51,10 @@ export interface V1EventResult {
   details?: string | null
   /** How many later copies of this uuid in the request the server dropped as duplicates. */
   duplicates_dropped?: number
+  /** On an `ai_event_too_big` drop, the project's AI event cap in bytes. */
+  limit?: number
+  /** On an `ai_event_too_big` drop, the byte length of the event's serialized `properties`. */
+  size?: number
 }
 
 /** Shape of a v1 2xx response body: a per-uuid map of results. */

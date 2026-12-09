@@ -1,6 +1,7 @@
 import type { FetchLike, PostHogFetchOptions, PostHogFetchResponse } from '../types'
 import { uuidv7 } from '../vendor/uuidv7'
 
+import { AI_EVENT_TOO_BIG, MAX_EVENT_BYTES_HEADER } from './ai-event-cap'
 import { type CaptureCodec, type CaptureCompression, webCompressor } from './compression'
 import {
   CaptureError,
@@ -118,9 +119,14 @@ export interface V1CaptureSenderHooks {
   /** Uniform in [0, 1); sets the jitter of each retry wait. */
   random?: () => number
   compress?: (payload: string, codec: CaptureCodec) => Promise<Uint8Array | null>
+  /**
+   * Called with the `PostHog-Max-Event-Bytes` header of every response, whatever its status, and with the
+   * `limit` of every `ai_event_too_big` drop. The value is unvalidated; `AiEventCap.observe` takes it as is.
+   */
+  onMaxEventBytes?: (value: unknown) => void
 }
 
-export interface V1SendOptions {
+export interface V1SendOptions<T extends SerializedV1Event = SerializedV1Event> {
   /** Aborting stops the current attempt and every later one; the pending events come back as unsent. */
   signal?: AbortSignal
   /**
@@ -141,6 +147,15 @@ export interface V1SendOptions {
    * The send reuses its request ID and `created_at` and continues its attempt numbers.
    */
   retryOf?: V1RequestIdentity
+  /**
+   * For the AI endpoint. Receives an event capture refused for its size, an `ai_event_too_big` drop or a `413`
+   * for a request of only that event, at most once per send, with the drop's `limit` if it has one. Returns the
+   * event without its AI content, or undefined when it has none. The returned event takes the refused one's
+   * place: it goes out on the batch's next attempt even past the retry budget, without a wait unless retry
+   * events go with it, and is what the send returns if it is kept. A caller that tracks its events by identity
+   * must strip in place and return the same object. A refusal with nothing to remove is reported as before.
+   */
+  stripAiContent?: (event: T, limit: number | undefined) => T | undefined
 }
 
 /** A capture request's identity, which a resend of the same events keeps. */
@@ -199,6 +214,7 @@ export class V1CaptureSender {
   private readonly generateRequestId: () => string
   private readonly random: () => number
   private readonly compress: (payload: string, codec: CaptureCodec) => Promise<Uint8Array | null>
+  private readonly onMaxEventBytes: ((value: unknown) => void) | undefined
 
   constructor(config: V1CaptureSenderConfig, hooks: V1CaptureSenderHooks) {
     this.config = config
@@ -210,15 +226,16 @@ export class V1CaptureSender {
     this.generateRequestId = hooks.generateRequestId ?? uuidv7
     this.random = hooks.random ?? Math.random
     this.compress = hooks.compress ?? webCompressor.compress
+    this.onMaxEventBytes = hooks.onMaxEventBytes
   }
 
   /** Sends `events` and resolves with the ones to queue again (always empty unless `keepUnsent`). */
-  async send<T extends SerializedV1Event>(events: T[], options: V1SendOptions = {}): Promise<T[]> {
+  async send<T extends SerializedV1Event>(events: T[], options: V1SendOptions<T> = {}): Promise<T[]> {
     if (events.length === 0) {
       return []
     }
 
-    const { signal, keepUnsent = false, onDeferred, retryOf } = options
+    const { signal, keepUnsent = false, onDeferred, retryOf, stripAiContent } = options
     const requestId = retryOf?.requestId ?? this.generateRequestId()
     // created_at is generated once and stays stable across every retry.
     const createdAt = retryOf?.createdAt ?? new Date(this.now()).toISOString()
@@ -227,11 +244,22 @@ export class V1CaptureSender {
     const url = `${this.config.host}${this.config.path}`
     const drops: CaptureDroppedEvent[] = []
     const loss = new CaptureLossTally()
+    // Retry events whose budget ran out while a size resend still had an attempt to make.
+    const exhausted: string[] = []
     let pending = events
+
+    const resentForSize = new Set<string>()
+    const stripForResend = (event: T, limit?: number): T | undefined => {
+      if (!stripAiContent || resentForSize.has(event.uuid)) {
+        return undefined
+      }
+      resentForSize.add(event.uuid)
+      return stripAiContent(event, limit)
+    }
 
     const unsent = (cause: unknown, failure: string): T[] => {
       if (keepUnsent) {
-        this.surfacePartialDrops(requestId, drops, loss)
+        this.surfacePartialDrops(requestId, drops, loss, exhausted)
         const timedOut = cause instanceof Error && timeoutErrors.has(cause)
         onDeferred?.({
           reason: failure,
@@ -241,18 +269,18 @@ export class V1CaptureSender {
         })
         return pending
       }
-      this.surfaceBatchFailure(requestId, drops, pending, cause, loss, failure)
+      this.surfaceBatchFailure(requestId, drops, exhausted, pending, cause, loss, failure)
       return []
     }
     const deferred = (kept: T[], deferral: Omit<V1SendDeferral, 'request'>): T[] => {
-      this.surfacePartialDrops(requestId, drops, loss)
+      this.surfacePartialDrops(requestId, drops, loss, exhausted)
       onDeferred?.({ ...deferral, request: { requestId, createdAt, attempt: lastAttempt } })
       return kept
     }
 
     // Always make one attempt, so a bad budget reports a delivery error instead of dropping the batch silently.
     const { maxRetries } = this.config
-    const maxAttempts = (Number.isInteger(maxRetries) && maxRetries > 0 ? maxRetries : 0) + 1
+    let maxAttempts = (Number.isInteger(maxRetries) && maxRetries > 0 ? maxRetries : 0) + 1
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (signal?.aborted) {
         return unsent(signal.reason, 'not sent: aborted')
@@ -267,26 +295,34 @@ export class V1CaptureSender {
         captureAttempt = await this.sendOnce(url, payload, lastAttempt, requestId, signal)
         const { response, signal: attemptSignal, redirectFailure } = captureAttempt
         const { status } = response
+        this.onMaxEventBytes?.(response.headers?.get(MAX_EVENT_BYTES_HEADER))
         if (redirectFailure !== undefined) {
           await captureAttempt.waitFor(captureAttempt.cancelBody()).catch(() => {})
           const failure = `failed on a redirect it does not follow (HTTP ${status})`
-          this.surfaceBatchFailure(requestId, drops, pending, new Error(redirectFailure), loss, failure)
+          this.surfaceBatchFailure(requestId, drops, exhausted, pending, new Error(redirectFailure), loss, failure)
           return []
         }
         if (status < 200 || status >= 300) {
           const tooLarge = status === 413 && pending.length > 1
-          if (onDeferred && (tooLarge || (isLastAttempt && RETRYABLE_STATUSES.has(status)))) {
+          const stripped = status === 413 && pending.length === 1 ? stripForResend(pending[0]) : undefined
+          if (stripped) {
+            await captureAttempt.waitFor(captureAttempt.cancelBody()).catch(() => {})
+            pending = [stripped]
+            if (isLastAttempt) {
+              maxAttempts++
+            }
+          } else if (onDeferred && (tooLarge || (isLastAttempt && RETRYABLE_STATUSES.has(status)))) {
             const retryAfterMs = this.parseRetryAfter(response)
             await captureAttempt.waitFor(captureAttempt.cancelBody()).catch(() => {})
             return deferred(pending, { reason: `HTTP ${status}`, retryAfterMs, tooLarge })
-          }
-          if (!isLastAttempt && RETRYABLE_STATUSES.has(status)) {
+          } else if (!isLastAttempt && RETRYABLE_STATUSES.has(status)) {
             const retryAfterMs = this.parseRetryAfter(response)
             await captureAttempt.waitFor(captureAttempt.cancelBody()).catch(() => {})
             retryDelayMs = this.backoffDelay(attempt, retryAfterMs)
           } else {
             const httpError = await this.buildHttpError(response, status, captureAttempt.waitFor)
-            this.surfaceBatchFailure(requestId, drops, pending, httpError, loss, `failed with HTTP ${status}`)
+            const failure = `failed with HTTP ${status}`
+            this.surfaceBatchFailure(requestId, drops, exhausted, pending, httpError, loss, failure)
             return []
           }
         } else {
@@ -301,6 +337,7 @@ export class V1CaptureSender {
             this.surfaceBatchFailure(
               requestId,
               drops,
+              exhausted,
               pending,
               new Error(`Capture V1 returned an unparseable ${status} response body`),
               loss,
@@ -310,39 +347,36 @@ export class V1CaptureSender {
           }
 
           const dropsBefore = drops.length
-          const retryable = this.classify(pending, parsed, drops)
+          const { retryable, resend } = this.classify(pending, parsed, drops, stripForResend)
           for (const drop of drops.slice(dropsBefore)) {
             const cause = drop.details === DUPLICATE_EVENT_UUID ? 'dropped as duplicate uuids' : 'dropped by the server'
             loss.add(`${cause} (HTTP ${status})`, 1)
           }
-          if (retryable.length === 0) {
-            this.surfacePartialDrops(requestId, drops, loss)
-            return []
-          }
-          if (isLastAttempt && onDeferred) {
-            return deferred(retryable, {
-              reason: 'the server asked to retry them',
-              retryAfterMs: this.parseRetryAfter(response),
-              tooLarge: false,
-            })
-          }
-          if (isLastAttempt) {
+          if (isLastAttempt && retryable.length > 0) {
+            if (onDeferred) {
+              return deferred([...retryable, ...resend], {
+                reason: 'the server asked to retry them',
+                retryAfterMs: this.parseRetryAfter(response),
+                tooLarge: false,
+              })
+            }
             loss.add(`still marked for retry after ${maxAttempts} attempt(s) (HTTP ${status})`, retryable.length)
-            this.report(
-              this.captureError({
-                requestId,
-                drops,
-                retryExhausted: retryable.map((event) => event.uuid),
-              }),
-              loss
-            )
+            exhausted.push(...uuidsOf(retryable))
+          }
+          const next = isLastAttempt ? resend : [...retryable, ...resend]
+          if (next.length === 0) {
+            this.surfacePartialDrops(requestId, drops, loss, exhausted)
             return []
           }
-          pending = retryable
-          // A 200 partial-retry body can also carry Retry-After (e.g. rate-limited
-          // retry events); honor it as a minimum the same way as on a retryable status.
-          const retryAfterMs = this.parseRetryAfter(response)
-          retryDelayMs = this.backoffDelay(attempt, retryAfterMs)
+          pending = next
+          if (isLastAttempt) {
+            maxAttempts++
+          } else if (retryable.length > 0) {
+            // A 200 partial-retry body can also carry Retry-After (e.g. rate-limited
+            // retry events); honor it as a minimum the same way as on a retryable status.
+            const retryAfterMs = this.parseRetryAfter(response)
+            retryDelayMs = this.backoffDelay(attempt, retryAfterMs)
+          }
         }
       } catch (transportError) {
         if (captureAttempt && !captureAttempt.signal.aborted) {
@@ -609,20 +643,23 @@ export class V1CaptureSender {
 
   /**
    * Partition the pending events against a 2xx result map: `drop` accumulates as
-   * a terminal failure, `retry` is returned for the next attempt, and
-   * `ok`/`warning`/unknown/absent are terminal successes.
+   * a terminal failure, `retry` is returned for the next attempt, an
+   * `ai_event_too_big` drop that `stripForResend` strips is returned to resend,
+   * and `ok`/`warning`/unknown/absent are terminal successes.
    */
   private classify<T extends SerializedV1Event>(
     pending: T[],
     parsed: V1BatchResponse,
-    drops: CaptureDroppedEvent[]
-  ): T[] {
+    drops: CaptureDroppedEvent[],
+    stripForResend: (event: T, limit?: number) => T | undefined
+  ): { retryable: T[]; resend: T[] } {
     // Events carry canonical uuids, so results match by the canonical form of the server's keys.
     const results = new Map<string, V1EventResult>()
     for (const [uuid, result] of Object.entries(parsed.results)) {
       results.set(canonicalizeUuid(uuid) ?? uuid, result)
     }
     const retryable: T[] = []
+    const resend: T[] = []
     // Only built when a result reports duplicates, so the usual response costs nothing extra.
     let copiesSeen: Map<string, number> | undefined
     for (const event of pending) {
@@ -641,6 +678,14 @@ export class V1CaptureSender {
           continue
         }
       }
+      if (result.result === 'drop' && result.details === AI_EVENT_TOO_BIG) {
+        this.onMaxEventBytes?.(result.limit)
+        const stripped = stripForResend(event, typeof result.limit === 'number' ? result.limit : undefined)
+        if (stripped) {
+          resend.push(stripped)
+          continue
+        }
+      }
       if (result.result === 'drop') {
         drops.push({ uuid: event.uuid, details: result.details ?? undefined })
       } else if (result.result === 'retry') {
@@ -648,7 +693,7 @@ export class V1CaptureSender {
       }
       // ok / warning / unknown codes are terminal successes.
     }
-    return retryable
+    return { retryable, resend }
   }
 
   /** The wait after failed attempt `attempt` (1-based): jittered exponential backoff, raised to `Retry-After`. */
@@ -712,21 +757,25 @@ export class V1CaptureSender {
   private surfaceBatchFailure(
     requestId: string,
     drops: CaptureDroppedEvent[],
+    exhausted: string[],
     pending: SerializedV1Event[],
     cause: unknown,
     loss: CaptureLossTally,
     failure: string
   ): void {
     loss.add(failure, pending.length)
-    this.report(
-      this.captureError({ requestId, drops, retryExhausted: pending.map((event) => event.uuid), cause }),
-      loss
-    )
+    const retryExhausted = [...exhausted, ...uuidsOf(pending)]
+    this.report(this.captureError({ requestId, drops, retryExhausted, cause }), loss)
   }
 
-  private surfacePartialDrops(requestId: string, drops: CaptureDroppedEvent[], loss: CaptureLossTally): void {
-    if (drops.length > 0) {
-      this.report(this.captureError({ requestId, drops, retryExhausted: [] }), loss)
+  private surfacePartialDrops(
+    requestId: string,
+    drops: CaptureDroppedEvent[],
+    loss: CaptureLossTally,
+    exhausted: string[]
+  ): void {
+    if (drops.length > 0 || exhausted.length > 0) {
+      this.report(this.captureError({ requestId, drops, retryExhausted: exhausted }), loss)
     }
   }
 
@@ -757,6 +806,10 @@ export class V1CaptureSender {
       // Cancellation is best-effort and must never mask delivery handling.
     }
   }
+}
+
+function uuidsOf(events: readonly SerializedV1Event[]): string[] {
+  return events.map((event) => event.uuid)
 }
 
 function originOf(url: string): string | undefined {

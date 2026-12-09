@@ -6,6 +6,13 @@
  * @packageDocumentation
  */
 export {
+  AI_MAX_EVENT_BYTES_CEILING,
+  AI_STARTING_MAX_EVENT_BYTES,
+  AiEventCap,
+  resolveAiMaxEventBytes,
+} from './ai-event-cap'
+export { removeAiContent } from './ai-content-removal'
+export {
   CAPTURE_COMPRESSIONS,
   resolveCaptureCodec,
   webCompressor,

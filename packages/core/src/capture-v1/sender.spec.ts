@@ -975,6 +975,33 @@ describe('V1CaptureSender', () => {
     })
   })
 
+  describe('size refusals', () => {
+    it('returns a stripped event with the retry events it defers once the budget is spent', async () => {
+      const { sender, fetch, errors } = makeSender({ path: '/i/v1/ai/events', maxRetries: 0 })
+      fetch.mockResolvedValueOnce(
+        makeResponse(200, {
+          results: {
+            u1: { result: 'drop', details: 'ai_event_too_big', limit: 50, size: 90 },
+            u2: { result: 'retry' },
+          },
+        })
+      )
+      const events = v1Events([msg('u1', { properties: { $ai_input: 'x'.repeat(50) } }), msg('u2')])
+      const stripped = serializeV1Event(msg('u1'))
+      const deferrals: unknown[] = []
+
+      const kept = await sender.send(events, {
+        onDeferred: (deferral) => deferrals.push(deferral),
+        stripAiContent: () => stripped,
+      })
+
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(kept).toEqual([events[1], stripped])
+      expect(deferrals).toHaveLength(1)
+      expect(errors).toEqual([])
+    })
+  })
+
   describe('abort signal', () => {
     it('makes no request once the signal is aborted', async () => {
       const { sender, fetch, errors } = makeSender()
