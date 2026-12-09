@@ -1,5 +1,14 @@
 # @posthog/browser-common
 
+## 0.16.1
+
+### Patch Changes
+
+- [#6118](https://github.com/PostHog/posthog-js/pull/6118) [`26b5a33`](https://github.com/PostHog/posthog-js/commit/26b5a3325292c2142a4e1728d04e5effb867b17f) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Fix surveys sending two completed `survey sent` events when a visitor quickly taps two auto-submitting choices or double-clicks Submit.
+  (2026-12-09)
+- Updated dependencies [[`318b6b9`](https://github.com/PostHog/posthog-js/commit/318b6b985b56c309da4ae24c1f99f44451115157)]:
+  - @posthog/core@1.72.1
+
 ## 0.16.0
 
 ### Minor Changes

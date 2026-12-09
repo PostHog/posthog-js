@@ -1,5 +1,12 @@
 # @posthog/core
 
+## 1.72.1
+
+### Patch Changes
+
+- [#6124](https://github.com/PostHog/posthog-js/pull/6124) [`318b6b9`](https://github.com/PostHog/posthog-js/commit/318b6b985b56c309da4ae24c1f99f44451115157) Thanks [@marandaneto](https://github.com/marandaneto)! - Reduce main-thread blocking when gzipping large request bodies in Firefox
+  (2026-12-09)
+
 ## 1.72.0
 
 ### Minor Changes
