@@ -284,23 +284,48 @@ describe('build-time releases with chunk-hashed webpack runtimes (#5332)', () =>
         expect((await context.loadLazy()).default).toBe('unchanged lazy module')
     })
 
-    it('keeps building and ships no maps when hog needs a person, such as a login', async () => {
-        vi.mocked(resolveReleaseId).mockResolvedValue(undefined)
-        vi.mocked(runSourcemapCli).mockRejectedValue(
-            Object.assign(new Error('Command failed with code 3'), { exitCode: 3 })
-        )
-        const outputPath = path.join(directory, 'dist')
+    describe('when hog exits 3', () => {
+        const compileWithKey = (outputPath: string, personalApiKey?: string) =>
+            compile({
+                mode: 'production',
+                context: directory,
+                entry: './entry.js',
+                devtool: false,
+                output: { path: outputPath, filename: '[name].js', chunkFilename: '[name].js' },
+                plugins: [
+                    new PosthogWebpackPlugin(
+                        resolveConfig({ projectId: '1', personalApiKey, cliBinaryPath: 'mock-cli' })
+                    ),
+                ],
+            })
 
-        await compile({
-            mode: 'production',
-            context: directory,
-            entry: './entry.js',
-            devtool: false,
-            output: { path: outputPath, filename: '[name].js', chunkFilename: '[name].js' },
-            plugins: [new PosthogWebpackPlugin(resolveConfig({ projectId: '1', cliBinaryPath: 'mock-cli' }))],
+        beforeEach(() => {
+            vi.stubEnv('HOG_PERSONAL_API_KEY', '')
+            vi.mocked(resolveReleaseId).mockResolvedValue(undefined)
+            vi.mocked(runSourcemapCli).mockRejectedValue(
+                Object.assign(new Error('Command failed with code 3'), { exitCode: 3 })
+            )
         })
 
-        expect((await fs.readdir(outputPath)).filter((file) => file.endsWith('.map'))).toEqual([])
+        afterEach(() => {
+            vi.unstubAllEnvs()
+        })
+
+        it('keeps building and ships no maps without credentials', async () => {
+            const outputPath = path.join(directory, 'dist')
+
+            await compileWithKey(outputPath)
+
+            expect((await fs.readdir(outputPath)).filter((file) => file.endsWith('.map'))).toEqual([])
+        })
+
+        it('fails the build when it gave hog a key, since the key needs fixing', async () => {
+            const outputPath = path.join(directory, 'dist')
+
+            await expect(compileWithKey(outputPath, 'phx_test')).rejects.toThrow('PostHog sourcemap processing failed')
+
+            expect((await fs.readdir(outputPath)).filter((file) => file.endsWith('.map'))).toEqual([])
+        })
     })
 
     it('does not change release injection for standalone webpack consumers', async () => {

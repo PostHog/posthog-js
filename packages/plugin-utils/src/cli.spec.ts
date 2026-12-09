@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { buildSourcemapCliArgs, hogNeedsPerson, hogStdio, resolveReleaseId, runSourcemapCli } from './cli'
+import { buildSourcemapCliArgs, hogMissingCredentials, hogStdio, resolveReleaseId, runSourcemapCli } from './cli'
 import { PluginConfig, resolveConfig } from './config'
 
 const PERSONAL_API_KEY = 'phx_test'
@@ -70,7 +70,7 @@ describe('hogStdio', () => {
     })
 })
 
-describe('when hog needs a person, such as a login', () => {
+describe('when hog finds no credentials', () => {
     // A stand-in for hog that exits with the given code, the way hog exits 3 without credentials.
     async function fakeHog(exitCode: number): Promise<string> {
         const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-plugin-utils-'))
@@ -80,27 +80,49 @@ describe('when hog needs a person, such as a login', () => {
         return file
     }
 
+    const keyless = async (exitCode: number, overrides: Partial<PluginConfig> = {}) =>
+        testConfig({
+            personalApiKey: undefined,
+            cliBinaryPath: await fakeHog(exitCode),
+            logLevel: 'silent',
+            ...overrides,
+        })
+
+    const upload = async (config: ReturnType<typeof testConfig>) =>
+        runSourcemapCli(config, { directory: os.tmpdir(), command: 'upload' }).catch((error: unknown) => error)
+
     beforeEach(() => {
+        vi.stubEnv('HOG_PERSONAL_API_KEY', '')
         vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
     })
 
     afterEach(() => {
+        vi.unstubAllEnvs()
         vi.restoreAllMocks()
     })
 
-    it('resolves no release on exit 3, and fails on any other exit', async () => {
-        await expect(resolveReleaseId(testConfig({ cliBinaryPath: await fakeHog(3) }))).resolves.toBeUndefined()
-        await expect(resolveReleaseId(testConfig({ cliBinaryPath: await fakeHog(1) }))).rejects.toThrow('code 1')
+    it('resolves no release on exit 3 without a key, and fails on any other exit', async () => {
+        await expect(resolveReleaseId(await keyless(3))).resolves.toBeUndefined()
+        await expect(resolveReleaseId(await keyless(1))).rejects.toThrow('code 1')
     })
 
-    it('tells an upload that needs a person from one that failed', async () => {
-        const upload = async (exitCode: number) =>
-            runSourcemapCli(testConfig({ cliBinaryPath: await fakeHog(exitCode), logLevel: 'silent' }), {
-                directory: os.tmpdir(),
-                command: 'upload',
-            }).catch((error: unknown) => error)
+    it('fails on exit 3 when the build gave hog a key, since the key needs fixing', async () => {
+        await expect(resolveReleaseId(testConfig({ cliBinaryPath: await fakeHog(3) }))).rejects.toThrow('code 3')
+    })
 
-        expect(hogNeedsPerson(await upload(3))).toBe(true)
-        expect(hogNeedsPerson(await upload(1))).toBe(false)
+    it('tells an upload that had no credentials from one that failed', async () => {
+        const config = await keyless(3)
+        expect(hogMissingCredentials(await upload(config), config)).toBe(true)
+
+        const failed = await keyless(1)
+        expect(hogMissingCredentials(await upload(failed), failed)).toBe(false)
+    })
+
+    it.each([
+        ['the plugin config', { personalApiKey: PERSONAL_API_KEY }, {}],
+        ['the environment', {}, { HOG_PERSONAL_API_KEY: PERSONAL_API_KEY }],
+    ])('counts a key from %s as credentials', async (_source, overrides, env) => {
+        const config = await keyless(3, overrides)
+        expect(hogMissingCredentials(await upload(config), config, env)).toBe(false)
     })
 })

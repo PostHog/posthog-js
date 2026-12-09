@@ -1,5 +1,5 @@
 import { LogLevel, ResolvedPluginConfig } from './config'
-import { buildHogEnv } from './env'
+import { buildHogEnv, HogEnvOptions } from './env'
 import { OutputStdio, spawnLocal, spawnLocalCapture } from './spawn-local'
 
 /**
@@ -40,12 +40,26 @@ function buildReleaseArgs(config: ResolvedPluginConfig): string[] {
     return args
 }
 
+// hog's exit code when a person has to act first, such as running `hog auth login`.
+const EXIT_NEEDS_PERSON = 3
+
+function missingCredentials(exitCode: unknown, hogEnv: NodeJS.ProcessEnv): boolean {
+    return exitCode === EXIT_NEEDS_PERSON && !hogEnv.HOG_PERSONAL_API_KEY
+}
+
 /**
- * Whether hog exited 3: a person has to act first, such as running `hog auth login`. A build can't,
- * so the plugins skip the upload instead of failing the build.
+ * Whether hog stopped because the build gave it no credentials: it exited 3 (a person has to act
+ * first, such as running `hog auth login` or an admin trusting the CI job) and ran without a
+ * personal API key. A build can do neither, so the plugins skip the upload instead of failing
+ * the build. With a key, exit 3 means the key needs fixing, such as a missing scope, and
+ * `failOnError` decides.
  */
-export function hogNeedsPerson(error: unknown): boolean {
-    return (error as { exitCode?: unknown } | undefined)?.exitCode === 3
+export function hogMissingCredentials(
+    error: unknown,
+    config: HogEnvOptions,
+    env: NodeJS.ProcessEnv = process.env
+): boolean {
+    return missingCredentials((error as { exitCode?: unknown } | undefined)?.exitCode, buildHogEnv(config, env))
 }
 
 /**
@@ -110,16 +124,18 @@ export async function runSourcemapCli(
  * id for injection into the chunks. Returns undefined when nothing identifies a release: hog
  * prints nothing and exits zero for a build with no release name/version and no git or CI
  * metadata to derive them from, which is a build that ships without a release rather than a
- * failure. Also undefined when hog needs a person, such as a login: the upload then skips too.
+ * failure. Also undefined when the build gave hog no credentials (see `hogMissingCredentials`):
+ * the upload then skips too.
  */
 export async function resolveReleaseId(config: ResolvedPluginConfig): Promise<string | undefined> {
     const args = ['error-tracking', 'release', ...buildReleaseArgs(config)]
+    const env = buildHogEnv(config)
     const { code, stdout, stderr } = await spawnLocalCapture(config.cliBinaryPath, args, {
         cwd: process.cwd(),
-        env: buildHogEnv(config),
+        env,
     })
 
-    if (code === 3) {
+    if (missingCredentials(code, env)) {
         process.stderr.write(stderr)
         return undefined
     }
