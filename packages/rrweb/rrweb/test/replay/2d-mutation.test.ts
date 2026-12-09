@@ -125,6 +125,87 @@ describe('canvas2DMutation', () => {
     }
   });
 
+  it('does not load the image argument of a command with an unknown method', async () => {
+    const context = Object.create({ drawImage: vi.fn() }) as CanvasRenderingContext2D;
+    vi.spyOn(canvas, 'getContext').mockImplementation(() => context);
+    const imageMap = new Map();
+    const errorHandler = vi.fn();
+
+    await canvas2DMutation({
+      event: {} as Parameters<Replayer['applyIncremental']>[0],
+      mutations: [
+        {
+          property: 'missing',
+          args: [{ rr_type: 'HTMLImageElement', src: 'http://example.com/a.png' }],
+        },
+      ],
+      target: canvas,
+      imageMap,
+      errorHandler,
+    });
+
+    expect(imageMap.size).toBe(0);
+    expect(errorHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects an event once when one command is unsupported and a later one has no argument list', async () => {
+    const context = Object.create({
+      fillRect: vi.fn(),
+      putImageData: vi.fn(),
+    }) as CanvasRenderingContext2D;
+    vi.spyOn(canvas, 'getContext').mockImplementation(() => context);
+    const createImageBitmapMock = vi.fn();
+    (global as any).createImageBitmap = createImageBitmapMock;
+
+    await expect(
+      canvas2DMutation({
+        event: {} as Parameters<Replayer['applyIncremental']>[0],
+        mutations: [
+          {
+            property: 'putImageData',
+            args: [{ rr_type: 'ImageBitmap', args: [{ rr_type: 'Blob', data: [] }] }],
+          },
+          { property: 'fillRect', args: null as unknown as unknown[] },
+        ],
+        target: canvas,
+        imageMap: new Map(),
+        errorHandler: () => {},
+      }),
+    ).rejects.toThrow('Unsupported canvas argument');
+
+    // No argument of the event starts to decode.
+    expect(createImageBitmapMock).not.toHaveBeenCalled();
+    expect(context.putImageData).not.toHaveBeenCalled();
+  });
+
+  it('does not load a recorded image when another command of the event is unsupported', async () => {
+    const context = Object.create({
+      drawImage: vi.fn(),
+      putImageData: vi.fn(),
+    }) as CanvasRenderingContext2D;
+    vi.spyOn(canvas, 'getContext').mockImplementation(() => context);
+    const imageMap = new Map();
+
+    await expect(
+      canvas2DMutation({
+        event: {} as Parameters<Replayer['applyIncremental']>[0],
+        mutations: [
+          {
+            property: 'drawImage',
+            args: [{ rr_type: 'HTMLImageElement', src: 'http://example.com/a.png' }, 0, 0],
+          },
+          { property: 'putImageData', args: [{ rr_type: 'UnexpectedGlobal', args: [] }, 0, 0] },
+        ],
+        target: canvas,
+        imageMap,
+        errorHandler: () => {},
+      }),
+    ).rejects.toThrow('Unsupported canvas argument');
+
+    expect(imageMap.size).toBe(0);
+    expect(context.drawImage).not.toHaveBeenCalled();
+  });
+
   // A downscaled capture records a small source frame but the canvas's true display
   // dimensions as the drawImage destination, so replay must stretch the small frame back
   // to those display dimensions — this is what keeps playback the right size and aspect
