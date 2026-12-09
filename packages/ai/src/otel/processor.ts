@@ -120,6 +120,7 @@ class NoopSpanProcessor implements SpanProcessor {
  */
 export class PostHogSpanProcessor implements SpanProcessor {
   private readonly inner: SpanProcessor
+  private readonly exporter?: OTLPTraceExporter
   private readonly client?: PostHogContextSource & PrivacyModeGate
   private readonly privacyMode: boolean = false
   private readonly capturedContexts = new WeakMap<ReadableSpan, CapturedContext>()
@@ -138,13 +139,13 @@ export class PostHogSpanProcessor implements SpanProcessor {
       this.inner = options._spanProcessor
     } else {
       const host = new URL(normalizeHost(options.host)).origin
-      const exporter = new OTLPTraceExporter({
+      this.exporter = new OTLPTraceExporter({
         url: `${host}/i/v0/ai/otel`,
         headers: {
           Authorization: `Bearer ${token}`,
         },
       })
-      this.inner = new BatchSpanProcessor(exporter, { maxExportBatchSize: maxExportBatchSize() })
+      this.inner = new BatchSpanProcessor(this.exporter, { maxExportBatchSize: maxExportBatchSize() })
     }
   }
 
@@ -174,7 +175,10 @@ export class PostHogSpanProcessor implements SpanProcessor {
     return this.inner.shutdown()
   }
 
-  forceFlush(): Promise<void> {
-    return this.inner.forceFlush()
+  // BatchSpanProcessor.forceFlush only drains its queue; a full batch it already exported on its own
+  // is still in flight, so wait for the exporter too.
+  async forceFlush(): Promise<void> {
+    await this.inner.forceFlush()
+    await this.exporter?.forceFlush()
   }
 }

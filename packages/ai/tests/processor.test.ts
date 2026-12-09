@@ -9,10 +9,11 @@ vi.mock('@opentelemetry/exporter-trace-otlp-http', () => ({
 
 type ExportCallback = (result: { code: number; error?: Error }) => void
 
-function mockExporter(code = 0): { export: vi.Mock; shutdown: vi.Mock } {
+function mockExporter(code = 0): { export: vi.Mock; shutdown: vi.Mock; forceFlush: vi.Mock } {
   const exporter = {
     export: vi.fn((_spans: ReadableSpan[], callback: ExportCallback) => callback({ code })),
     shutdown: vi.fn().mockResolvedValue(undefined),
+    forceFlush: vi.fn().mockResolvedValue(undefined),
   }
   vi.mocked(OTLPTraceExporter).mockImplementation(function () {
     return exporter
@@ -192,6 +193,35 @@ describe('PostHogSpanProcessor batching', () => {
     const batches: ReadableSpan[][] = exporter.export.mock.calls.map((call) => call[0])
     expect(batches.map((batch) => batch.length)).toEqual([100, 50])
     expect(batches.flat().map((span) => span.name)).toEqual(Array.from({ length: 150 }, (_, i) => `gen_ai.chat.${i}`))
+  })
+
+  it('waits on forceFlush for a full batch that was exported automatically', async () => {
+    const exporter = mockExporter()
+    let release!: () => void
+    const sent = new Promise<void>((resolve) => (release = resolve))
+    exporter.export.mockImplementation((_spans: ReadableSpan[], callback: ExportCallback) => {
+      void sent.then(() => callback({ code: 0 }))
+    })
+    exporter.forceFlush.mockImplementation(() => sent)
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 100; i++) {
+      processor.onEnd(makeSpan('gen_ai.chat'))
+    }
+    expect(exporter.export).toHaveBeenCalledTimes(1)
+
+    let flushed = false
+    const flush = processor.forceFlush().then(() => {
+      flushed = true
+    })
+    for (let i = 0; i < 10; i++) {
+      await Promise.resolve()
+    }
+    expect(flushed).toBe(false)
+
+    release()
+    await flush
+    expect(flushed).toBe(true)
   })
 
   it('honors a smaller OTEL_BSP_MAX_EXPORT_BATCH_SIZE', async () => {
