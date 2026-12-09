@@ -1696,6 +1696,8 @@ describe('posthog core', () => {
                 started: true,
                 tryAddCustomEvent: addCustomEvent,
                 discardHeldDataOnStop: vi.fn(),
+                dispose: vi.fn(),
+                flushBeforeIdentityReset: vi.fn(),
             } as any
             posthog.sessionManager!.checkAndGetSessionAndWindowId(false)
         })
