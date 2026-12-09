@@ -3,10 +3,9 @@ import {
   CanvasContext,
   type canvasMutationCommand,
 } from '@posthog/rrweb-types';
-import { canvasApiFor } from './api-members';
 import {
   canvasContextMember,
-  deserializeArgLists,
+  deserializeArg,
   variableListFor,
   WebGLVariableConstructorsNames,
 } from './deserialize-args';
@@ -91,32 +90,20 @@ export default async function webglMutation({
     // if (mutation.newFrame) ctx.flush();
 
     if (mutation.setter) {
-      const setter = canvasContextMember(
-        ctx,
-        canvasApiFor(type),
-        mutation.property,
-        'setter',
-      );
+      const setter = canvasContextMember(ctx, mutation.property, 'setter');
       setter?.call(ctx, mutation.args[0]);
       return;
     }
-    const original = canvasContextMember(
-      ctx,
-      canvasApiFor(type),
-      mutation.property,
-      'method',
-    );
+    const original = canvasContextMember(ctx, mutation.property, 'method');
     if (!original) {
       throw new Error(`Unknown WebGL method: ${String(mutation.property)}`);
     }
 
     const missingReferences: string[] = [];
-    const [args] = await deserializeArgLists(
-      imageMap,
-      ctx,
-      [mutation.args],
-      undefined,
-      missingReferences,
+    const args = await Promise.all(
+      mutation.args.map(
+        deserializeArg(imageMap, ctx, undefined, missingReferences),
+      ),
     );
     // Reported before the call, because methods whose object parameter is not
     // nullable throw on the missing object and would hide the cause. A handler

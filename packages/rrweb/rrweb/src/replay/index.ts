@@ -93,11 +93,7 @@ import {
 import getInjectStyleRules from './styles/inject-style';
 import './styles/style.css';
 import canvasMutation from './canvas';
-import {
-  deserializeArgLists,
-  type CanvasPreloadStatus,
-} from './canvas/deserialize-args';
-import { canvasApiFor, isCanvasApiMember } from './canvas/api-members';
+import { deserializeArg } from './canvas/deserialize-args';
 import { MediaManager } from './media';
 import { applyDialogToTopLevel, removeDialogFromTopLevel } from './dialog';
 
@@ -240,19 +236,6 @@ function isSameSerializedTree(a: unknown, b: unknown): boolean {
   );
 }
 
-// Limits for the canvas preload sweep. The pixel budget is about 512 MiB of
-// decoded RGBA frames. Past it, playback decodes each frame when it applies
-// the event, which is the path every frame takes before the sweep reaches it.
-const MAX_CONCURRENT_BITMAP_PRELOADS = 4;
-const MAX_PRELOADED_BITMAP_PIXELS = 128 * 1024 * 1024;
-
-// The bitmaps that the preload of one canvas event holds against the budget.
-type PreloadedBitmaps = {
-  bitmaps: ImageBitmap[];
-  isReleased: boolean;
-  status: CanvasPreloadStatus;
-};
-
 export class Replayer {
   public wrapper: HTMLDivElement;
   public iframe: HTMLIFrameElement;
@@ -284,12 +267,6 @@ export class Replayer {
 
   private imageMap: Map<eventWithTime | string, HTMLImageElement> = new Map();
   private canvasEventMap: Map<eventWithTime, canvasMutationParam> = new Map();
-  private canvasEventsPreloading: Map<eventWithTime, PreloadedBitmaps> =
-    new Map();
-  private preloadedBitmapPixels = 0;
-  private canvasPreloadBudgetReached = false;
-  private bitmapPreloads = 0;
-  private bitmapPreloadWaiters: Array<() => void> = [];
 
   private mirror: Mirror = createMirror();
 
@@ -846,13 +823,6 @@ export class Replayer {
     // Clear maps to allow garbage collection
     this.imageMap.clear();
     this.canvasEventMap.clear();
-    // A sweep that still decodes must not fill the maps again.
-    this.canvasEventsPreloading.forEach((preloaded) =>
-      this.releasePreloadedBitmaps(preloaded),
-    );
-    this.canvasEventsPreloading.clear();
-    this.preloadedBitmapPixels = 0;
-    this.canvasPreloadBudgetReached = false;
 
     // Reset caches and mirrors
     this.mirror.reset();
@@ -1669,128 +1639,36 @@ export class Replayer {
     data: canvasMutationData,
     event: eventWithTime,
   ) {
-    // A snapshot rebuild starts a new sweep while an earlier one can still be
-    // decoding this event.
-    if (
-      this.canvasEventMap.has(event) ||
-      this.canvasEventsPreloading.has(event)
-    ) {
-      return;
-    }
-    const status: CanvasPreloadStatus = {
-      isUnchanged: true,
-      decodeBitmap: (decode) => this.preloadBitmap(decode, preloaded, data),
-    };
-    const preloaded: PreloadedBitmaps = {
-      bitmaps: [],
-      isReleased: false,
-      status,
-    };
-    this.canvasEventsPreloading.set(event, preloaded);
-    // An event with an unsupported argument stays out of canvasEventMap.
-    // Playback decodes it again and reports the failure through
-    // warnCanvasMutationFailed, so the preload does not reject unhandled.
-    try {
-      const commands = 'commands' in data ? data.commands : [data];
-      const api = canvasApiFor(data.type);
-      // Playback gives a setter its recorded value and reports a method that
-      // is not part of the canvas API, so neither is decoded here. Decoding
-      // can load an image, which a rejected command must not do.
-      const isDecoded = commands.map(
-        (c) => !c.setter && isCanvasApiMember(api, c.property, 'method'),
-      );
-      const recorded = commands.map((c, index) =>
-        isDecoded[index] ? c.args : [],
-      );
-      const decode = (argLists: unknown[][]) =>
-        deserializeArgLists(this.imageMap, null, argLists, status);
-      // Playback rejects the commands of a 2D event together, and each
-      // command of a WebGL event alone. Image loads follow the same groups.
-      const argLists =
-        api === '2d'
-          ? await decode(recorded)
-          : (await Promise.all(recorded.map((args) => decode([args])))).map(
-              ([args]) => args,
-            );
-      // An event with a bitmap left as recorded decodes during playback.
-      if (preloaded.isReleased) {
+    if (!this.canvasEventMap.has(event)) {
+      const status = {
+        isUnchanged: true,
+      };
+      // An event with an unsupported argument stays out of canvasEventMap.
+      // Playback decodes it again and reports the failure through
+      // warnCanvasMutationFailed, so the preload does not reject unhandled.
+      try {
+        if ('commands' in data) {
+          const commands = await Promise.all(
+            data.commands.map(async (c) => {
+              const args = await Promise.all(
+                c.args.map(deserializeArg(this.imageMap, null, status)),
+              );
+              return { ...c, args };
+            }),
+          );
+          if (status.isUnchanged === false)
+            this.canvasEventMap.set(event, { ...data, commands });
+        } else {
+          const args = await Promise.all(
+            data.args.map(deserializeArg(this.imageMap, null, status)),
+          );
+          if (status.isUnchanged === false)
+            this.canvasEventMap.set(event, { ...data, args });
+        }
+      } catch {
         return;
-      } else if (status.isUnchanged || status.skippedBitmap) {
-        this.releasePreloadedBitmaps(preloaded);
-      } else if ('commands' in data) {
-        this.canvasEventMap.set(event, {
-          ...data,
-          commands: data.commands.map((c, index) =>
-            isDecoded[index] ? { ...c, args: argLists[index] } : c,
-          ),
-        });
-      } else {
-        this.canvasEventMap.set(event, { ...data, args: argLists[0] });
-      }
-    } catch {
-      this.releasePreloadedBitmaps(preloaded);
-    } finally {
-      if (this.canvasEventsPreloading.get(event) === preloaded) {
-        this.canvasEventsPreloading.delete(event);
       }
     }
-  }
-
-  // Decoded bitmaps stay in canvasEventMap until the replayer is destroyed,
-  // and a decoded frame is far larger than the event that carries it. So the
-  // sweep decodes a few bitmaps at a time and stops at a pixel budget.
-  private async preloadBitmap(
-    decode: () => Promise<ImageBitmap>,
-    preloaded: PreloadedBitmaps,
-    data: canvasMutationData,
-  ): Promise<ImageBitmap | undefined> {
-    while (this.bitmapPreloads >= MAX_CONCURRENT_BITMAP_PRELOADS) {
-      await new Promise<void>((resolve) =>
-        this.bitmapPreloadWaiters.push(resolve),
-      );
-    }
-    if (this.canvasPreloadBudgetReached || preloaded.isReleased) {
-      // This bitmap leaves its place to the next one that waits.
-      this.bitmapPreloadWaiters.shift()?.();
-      return undefined;
-    }
-    this.bitmapPreloads++;
-    try {
-      const bitmap = await decode();
-      const pixels = bitmap.width * bitmap.height;
-      const isOverBudget =
-        this.preloadedBitmapPixels + pixels > MAX_PRELOADED_BITMAP_PIXELS;
-      if (isOverBudget && !this.canvasPreloadBudgetReached) {
-        this.canvasPreloadBudgetReached = true;
-        this.warnCanvasMutationFailed(
-          data,
-          new Error(
-            'Canvas preload reached its decoded bitmap budget. Later frames decode during playback.',
-          ),
-        );
-      }
-      // The event was dropped while this bitmap decoded.
-      if (isOverBudget || preloaded.isReleased) {
-        bitmap.close();
-        return undefined;
-      }
-      this.preloadedBitmapPixels += pixels;
-      preloaded.bitmaps.push(bitmap);
-      return bitmap;
-    } finally {
-      this.bitmapPreloads--;
-      this.bitmapPreloadWaiters.shift()?.();
-    }
-  }
-
-  private releasePreloadedBitmaps(preloaded: PreloadedBitmaps): void {
-    preloaded.isReleased = true;
-    preloaded.status.isCancelled = true;
-    for (const bitmap of preloaded.bitmaps) {
-      this.preloadedBitmapPixels -= bitmap.width * bitmap.height;
-      bitmap.close();
-    }
-    preloaded.bitmaps = [];
   }
 
   private applyIncremental(

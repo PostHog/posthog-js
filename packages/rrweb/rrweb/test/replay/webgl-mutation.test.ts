@@ -118,41 +118,6 @@ describe('webglMutation', () => {
     });
   });
 
-  describe('a mutation that names a member an integration added to the context prototype', () => {
-    it('is neither called nor assigned', async () => {
-      const helper = vi.fn();
-      const setViewerState = vi.fn();
-      class FakeWebGLContext {
-        helper(...args: unknown[]) {
-          helper(...args);
-        }
-        set viewerState(value: unknown) {
-          setViewerState(value);
-        }
-      }
-      const context = new FakeWebGLContext();
-      vi.spyOn(canvas, 'getContext').mockImplementation(
-        () => context as unknown as WebGLRenderingContext,
-      );
-      const errorHandler = vi.fn();
-      const replay = (mutation: Parameters<typeof webglMutation>[0]['mutation']) =>
-        webglMutation({
-          mutation,
-          type: CanvasContext.WebGL,
-          target: canvas,
-          imageMap: new Map(),
-          errorHandler,
-        });
-
-      await replay({ property: 'helper', args: [] });
-      await replay({ property: 'viewerState', args: ['recorded'], setter: true });
-
-      expect(helper).not.toHaveBeenCalled();
-      expect(setViewerState).not.toHaveBeenCalled();
-      expect(errorHandler).toHaveBeenCalledTimes(1);
-    });
-  });
-
   // A recording that starts after the page created its WebGL objects refers to
   // objects replay never saw. The command still runs with null, as before.
   it('reports a reference to a WebGL object that replay never created', async () => {

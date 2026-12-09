@@ -8,49 +8,21 @@ import {
 import webglMutation from './webgl';
 import canvas2DMutation from './2d';
 
-type CanvasMutationOptions = {
+export default async function canvasMutation({
+  event,
+  mutation,
+  target,
+  imageMap,
+  canvasEventMap,
+  errorHandler,
+}: {
   event: Parameters<Replayer['applyIncremental']>[0];
   mutation: canvasMutationData;
   target: HTMLCanvasElement;
   imageMap: Replayer['imageMap'];
   canvasEventMap: Replayer['canvasEventMap'];
   errorHandler: Replayer['warnCanvasMutationFailed'];
-};
-
-// The mutations of a canvas apply in the order replay starts them. Decoding
-// is async and its duration differs for each event, so without this a frame
-// that decodes slowly could draw over the frame that follows it.
-const lastMutation: WeakMap<HTMLCanvasElement, Promise<void>> = new WeakMap();
-
-export default function canvasMutation(
-  options: CanvasMutationOptions,
-): Promise<void> {
-  const previous = lastMutation.get(options.target) ?? Promise.resolve();
-  const applied = applyCanvasMutation(options, previous);
-  // A mutation that fails must not stop the ones after it, and it can fail
-  // before the earlier ones are applied.
-  const settled = applied.then(
-    () => undefined,
-    () => undefined,
-  );
-  lastMutation.set(
-    options.target,
-    previous.then(() => settled),
-  );
-  return applied;
-}
-
-async function applyCanvasMutation(
-  {
-    event,
-    mutation,
-    target,
-    imageMap,
-    canvasEventMap,
-    errorHandler,
-  }: CanvasMutationOptions,
-  previousMutation: Promise<void>,
-): Promise<void> {
+}): Promise<void> {
   try {
     const precomputedMutation: canvasMutationParam =
       canvasEventMap.get(event) || mutation;
@@ -64,8 +36,6 @@ async function applyCanvasMutation(
     }
 
     if ([CanvasContext.WebGL, CanvasContext.WebGL2].includes(mutation.type)) {
-      // A WebGL command can refer to an object that an earlier one created.
-      await previousMutation;
       for (let i = 0; i < commands.length; i++) {
         const command = commands[i];
         await webglMutation({
@@ -85,7 +55,6 @@ async function applyCanvasMutation(
       target,
       imageMap,
       errorHandler,
-      applyAfter: previousMutation,
     });
   } catch (error) {
     errorHandler(mutation, error);
