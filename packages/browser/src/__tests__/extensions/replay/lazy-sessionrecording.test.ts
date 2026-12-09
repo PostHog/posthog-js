@@ -6241,8 +6241,8 @@ describe('Lazy SessionRecording', () => {
                 })
             )
             expect(sessionRecording['_onBeforeUnload']).not.toBeNull()
-            // beforeunload, pagehide, offline, online
-            expect(windowAddEventListener).toHaveBeenCalledTimes(4)
+            // beforeunload, pagehide, offline, online, storage
+            expect(windowAddEventListener).toHaveBeenCalledTimes(5)
             expect(documentAddEventListener).toHaveBeenCalledWith(
                 'visibilitychange',
                 expect.any(Function),

@@ -4110,6 +4110,7 @@ export class PostHog implements PostHogInterface {
         // opted out by default that flips capturing back off, and nothing else surfaces it: events
         // are dropped with no error. Warn instead of failing silently.
         const wasCapturing = this.is_capturing()
+        const wasOptedOut = this.has_opted_out_capturing()
         this.exceptionObserver?.reset()
 
         if (!isConsentTransition) {
@@ -4214,6 +4215,10 @@ export class PostHog implements PostHogInterface {
         // cookieless opt-in transition), loadIfEnabled() waits and opt_in_capturing() loads it.
         if (this._lastRemoteConfig) {
             this.conversations?.onRemoteConfig(this._lastRemoteConfig)
+        }
+
+        if (!isConsentTransition && wasOptedOut) {
+            this._startReplayIfConsentAllows()
         }
 
         // Reload feature flags for the reset user, just like identify()
@@ -5400,6 +5405,15 @@ export class PostHog implements PostHogInterface {
     clear_opt_in_out_capturing(): void {
         this.consent.reset()
         this._sync_opt_out_with_persistence()
+        this._startReplayIfConsentAllows()
+    }
+
+    // An opt-out stops replay, so clearing the stored consent has to start it again when that allows
+    // capturing. When it does not, a running recorder stays: it holds what it recorded with consent.
+    private _startReplayIfConsentAllows(): void {
+        if (!this.has_opted_out_capturing()) {
+            this.sessionRecording?.startIfEnabledOrStop()
+        }
     }
 
     _is_bot(): boolean | undefined {

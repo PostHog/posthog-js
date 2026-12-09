@@ -837,6 +837,126 @@ describe('real-core reset rotation', () => {
             expect(shipped[beforeIndex + 1]?.type).toBe(FULL_SNAPSHOT_EVENT_TYPE)
         })
 
+        describe('data that reaches the recorder after consent returns', () => {
+            const network = (...requests: { name: string; timestamp?: number }[]) => ({
+                type: EventType.Plugin,
+                data: { plugin: 'rrweb/network@1', payload: { requests } },
+                timestamp: Date.now(),
+            })
+            const pointerBatch = (timeOffset: number) => ({
+                type: EventType.IncrementalSnapshot,
+                data: { source: IncrementalSource.MouseMove, positions: [{ x: 1, y: 1, id: 1, timeOffset }] },
+                timestamp: Date.now(),
+            })
+            const optOutAndIn: Record<string, (posthog: PostHog) => void> = {
+                'in this tab': (posthog) => {
+                    posthog.opt_out_capturing()
+                    posthog.opt_in_capturing({ captureEventName: false })
+                },
+                'in another tab': (posthog) => {
+                    posthog.consent.optInOut(false)
+                    _emit(marker('while-opted-out-elsewhere'))
+                    posthog.consent.optInOut(true)
+                    _emit(mouse())
+                },
+            }
+
+            it.each(Object.keys(optOutAndIn))(
+                'sends only the network records that started after an opt-out and opt-in %s',
+                async (where) => {
+                    const posthog = await setup()
+                    _emit(mouse())
+                    const before = Date.now() - 1000
+
+                    optOutAndIn[where](posthog)
+                    _emit(
+                        network(
+                            { name: 'https://example.com/earlier', timestamp: before },
+                            { name: 'https://example.com/untimed' },
+                            { name: 'https://example.com/later', timestamp: Date.now() + 1000 }
+                        )
+                    )
+                    _emit(network({ name: 'https://example.com/earlier-alone', timestamp: before }))
+                    await interactAndFlush(posthog)
+
+                    const shipped = shippedSnapshotText()
+                    expect(shipped).toContain('https://example.com/later')
+                    expect(shipped).not.toContain('https://example.com/earlier')
+                    expect(shipped).not.toContain('https://example.com/untimed')
+                }
+            )
+
+            it('keeps every network record when the visitor never opted out', async () => {
+                const posthog = await setup()
+                _emit(mouse())
+
+                _emit(network({ name: 'https://example.com/page-load', timestamp: Date.now() - 1000 }))
+                await interactAndFlush(posthog)
+
+                expect(shippedSnapshotText()).toContain('https://example.com/page-load')
+            })
+
+            it('drops a pointer batch of the stopped recording that arrives in the new one', async () => {
+                const posthog = await setup()
+                _emit(mouse())
+
+                optOutAndIn['in this tab'](posthog)
+                _emit(pointerBatch(-400))
+                await interactAndFlush(posthog)
+
+                const moves = captured
+                    .filter((c) => c.event === '$snapshot')
+                    .flatMap((c) => c.properties.$snapshot_data)
+                    .filter((e: any) => e.data?.source === IncrementalSource.MouseMove)
+                expect(moves).toEqual([])
+            })
+
+            it('drops a pointer batch when another tab opted out and back in between two events', async () => {
+                const posthog = await setup()
+                _emit(mouse())
+
+                posthog.consent.optInOut(false)
+                window.dispatchEvent(new StorageEvent('storage'))
+                posthog.consent.optInOut(true)
+                _emit(pointerBatch(0))
+                await interactAndFlush(posthog)
+
+                const shipped = captured
+                    .filter((c) => c.event === '$snapshot')
+                    .flatMap((c) => c.properties.$snapshot_data)
+                expect(shipped.filter((e: any) => e.data?.source === IncrementalSource.MouseMove)).toEqual([])
+                expect(shipped.filter((e: any) => e.type === FULL_SNAPSHOT_EVENT_TYPE)).toHaveLength(2)
+            })
+        })
+
+        it.each([
+            ['clear_opt_in_out_capturing()', (posthog: PostHog) => posthog.clear_opt_in_out_capturing()],
+            ['reset()', (posthog: PostHog) => posthog.reset()],
+        ])('starts a new recording when %s clears an opt-out', async (_name, clearConsent) => {
+            const posthog = await setup()
+            _emit(mouse())
+            posthog.opt_out_capturing()
+            expect(posthog.sessionRecording?.started).toBe(false)
+
+            clearConsent(posthog)
+
+            expect(posthog.has_opted_out_capturing()).toBe(false)
+            expect(posthog.sessionRecording?.started).toBe(true)
+            expect(recordCalls).toBe(2)
+        })
+
+        it('leaves recording stopped when clearing the stored consent still leaves the visitor opted out', async () => {
+            const posthog = await setup()
+            _emit(mouse())
+            posthog.opt_out_capturing()
+            posthog.set_config({ opt_out_capturing_by_default: true })
+
+            posthog.clear_opt_in_out_capturing()
+
+            expect(posthog.sessionRecording?.started).toBe(false)
+            expect(recordCalls).toBe(1)
+        })
+
         it('discards the held data when masking gets stricter while recording is stopped', async () => {
             const posthog = await setup()
             _emit(marker('recorded-unmasked'))
