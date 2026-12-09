@@ -51,7 +51,9 @@ describe('real-core reset rotation', () => {
     let _emit: any
     let recordCalls = 0
     let onRrwebStop: () => void = () => {}
-    let rrwebStops = 0
+    let rrwebCalls: string[] = []
+    let rrwebEmits: any[] = []
+    let rrwebRecording = false
     let captured: { event: string; properties: any }[] = []
     const instances = new Set<PostHog>()
     const recorders = new Set<LazyLoadedSessionRecording>()
@@ -85,7 +87,9 @@ describe('real-core reset rotation', () => {
     const installFakeRRweb = (): void => {
         recordCalls = 0
         onRrwebStop = () => {}
-        rrwebStops = 0
+        rrwebCalls = []
+        rrwebEmits = []
+        rrwebRecording = false
         holdCompression()
         assignableWindow.__PosthogExtensions__ = {}
         assignableWindow.__PosthogExtensions__.rrwebPlugins = { getRecordConsolePlugin: vi.fn() } as any
@@ -93,6 +97,9 @@ describe('real-core reset rotation', () => {
             assignableWindow.__PosthogExtensions__!.rrweb = {
                 record: vi.fn(({ emit }: any) => {
                     recordCalls++
+                    rrwebCalls.push('record')
+                    rrwebEmits.push(emit)
+                    rrwebRecording = true
                     _emit = emit
                     emit({
                         type: EventType.Meta,
@@ -101,7 +108,8 @@ describe('real-core reset rotation', () => {
                     })
                     emit({ type: EventType.FullSnapshot, data: {}, timestamp: Date.now() })
                     return () => {
-                        rrwebStops++
+                        rrwebCalls.push('stop')
+                        rrwebRecording = false
                         onRrwebStop()
                     }
                 }),
@@ -804,83 +812,221 @@ describe('real-core reset rotation', () => {
     })
 
     describe('several instances on one page', () => {
-        it('records the page only into the instance that started recording first', async () => {
-            installFakeRRweb()
-            const snapshotsBy = { first: [] as any[], second: [] as any[] }
-            const create = (into: any[]): Promise<PostHog> =>
-                createPosthogInstance(
-                    uuidv7(),
-                    {
-                        disable_session_recording: false,
-                        advanced_disable_flags: true,
-                        session_recording: { compress_events: false },
-                        before_send: (cr: any) => {
-                            if (cr?.event === '$snapshot') {
-                                into.push(...cr.properties.$snapshot_data)
-                            }
-                            return null
-                        },
-                    },
-                    { sessionRecording: { endpoint: '/s/' } } as any
-                )
-            const marker = (text: string) => ({
-                type: EventType.IncrementalSnapshot,
-                data: { source: IncrementalSource.Mutation, texts: [text], attributes: [], removes: [], adds: [] },
-                timestamp: Date.now(),
-            })
-            const flush = async (posthog: PostHog): Promise<void> => {
-                ;(posthog.sessionRecording as any)['_lazyLoadedSessionRecording']['_flushBuffer']()
-                await drain()
-            }
-
-            const first = await create(snapshotsBy.first)
-            await waitFor(() => expect(_emit).toBeDefined())
-            const second = await create(snapshotsBy.second)
-            await waitFor(() => expect((second.sessionRecording as any)['_lazyLoadedSessionRecording']).toBeDefined())
-
-            _emit(mouse())
-            _emit(marker('typed-into-the-page'))
-            expect(second.sessionRecording?.sdkDebugProperties.$sdk_debug_replay_rrweb_owned_by_other_instance).toBe(
-                true
-            )
-            second.stopSessionRecording()
-            _emit(marker('after-the-other-instance-stopped'))
-            await flush(first)
-            await flush(second)
-
-            expect(recordCalls).toBe(1)
-            expect(second.sessionRecordingStarted()).toBe(false)
-            expect(snapshotsBy.second).toEqual([])
-            expect(JSON.stringify(snapshotsBy.first)).toContain('typed-into-the-page')
-            expect(JSON.stringify(snapshotsBy.first)).toContain('after-the-other-instance-stopped')
+        const SAMPLED_OUT = { sampleRate: '0.00' }
+        let warn: ReturnType<typeof vi.spyOn>
+        beforeEach(() => {
+            warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         })
-
-        const createRecordingInstance = (remoteRecordingConfig: Record<string, any> = {}): Promise<PostHog> =>
+        const createRecordingInstance = (
+            remoteRecordingConfig: Record<string, any> = {},
+            snapshots?: any[]
+        ): Promise<PostHog> =>
             createPosthogInstance(
                 uuidv7(),
                 {
                     disable_session_recording: false,
                     advanced_disable_flags: true,
                     session_recording: { compress_events: false },
-                    before_send: () => null,
+                    before_send: (cr: any) => {
+                        if (cr?.event === '$snapshot') {
+                            snapshots?.push(...cr.properties.$snapshot_data)
+                        }
+                        return null
+                    },
                 },
                 { sessionRecording: { endpoint: '/s/', ...remoteRecordingConfig } } as any
             )
         const lazyRecorderOf = (posthog: PostHog): any =>
             (posthog.sessionRecording as any)['_lazyLoadedSessionRecording']
-        const createTwoInstances = async (
-            firstRemoteRecordingConfig: Record<string, any> = {},
-            afterFirstStarted: (first: PostHog) => void = () => {}
-        ): Promise<{ first: PostHog; second: PostHog }> => {
+        const rrwebOwner = (): unknown => assignableWindow.__PosthogExtensions__!.rrweb!.recorderOwner
+        // the second instance starts last
+        const createTwoInstances = async ({
+            secondRemoteRecordingConfig = {},
+            snapshotsBy,
+        }: {
+            secondRemoteRecordingConfig?: Record<string, any>
+            snapshotsBy?: { first: any[]; second: any[] }
+        } = {}): Promise<{ first: PostHog; second: PostHog }> => {
             installFakeRRweb()
-            const first = await createRecordingInstance(firstRemoteRecordingConfig)
+            const first = await createRecordingInstance({}, snapshotsBy?.first)
             await waitFor(() => expect(_emit).toBeDefined())
-            afterFirstStarted(first)
-            const second = await createRecordingInstance()
+            const second = await createRecordingInstance(secondRemoteRecordingConfig, snapshotsBy?.second)
             await waitFor(() => expect(lazyRecorderOf(second)).toBeDefined())
             return { first, second }
         }
-        const SAMPLED_OUT = { sampleRate: '0.00' }
+        const marker = (text: string) => ({
+            type: EventType.IncrementalSnapshot,
+            data: { source: IncrementalSource.Mutation, texts: [text], attributes: [], removes: [], adds: [] },
+            timestamp: Date.now(),
+        })
+        const startNewSession = (posthog: PostHog): void => {
+            posthog.sessionManager?.resetSessionId()
+            posthog.sessionManager?.checkAndGetSessionAndWindowId()
+        }
+
+        it('records the page only into the instance that started last', async () => {
+            const snapshotsBy = { first: [] as any[], second: [] as any[] }
+            const { first, second } = await createTwoInstances({ snapshotsBy })
+            const [emitToFirst, emitToSecond] = rrwebEmits
+            await drain()
+            snapshotsBy.first.length = 0
+
+            emitToSecond(mouse())
+            emitToSecond(marker('typed-into-the-page'))
+            // the first recorder's observers are gone; an event that still reached it must not ship
+            emitToFirst(marker('late-event-of-the-stopped-recorder'))
+            lazyRecorderOf(first)['_flushBuffer']()
+            lazyRecorderOf(second)['_flushBuffer']()
+            await drain()
+
+            // the first recorder had stopped before the second one called record()
+            expect(rrwebCalls).toEqual(['record', 'stop', 'record'])
+            expect(rrwebOwner()).toBe(lazyRecorderOf(second))
+            expect(first.sessionRecordingStarted()).toBe(false)
+            expect(second.sessionRecordingStarted()).toBe(true)
+            expect(JSON.stringify(snapshotsBy.second)).toContain('typed-into-the-page')
+            expect(snapshotsBy.first).toEqual([])
+            expect(first.sessionRecording?.sdkDebugProperties).toMatchObject({
+                $recording_status: 'disabled',
+                $sdk_debug_replay_rrweb_owned_by_other_instance: true,
+            })
+        })
+
+        it('gives the page to an instance that is waiting for a trigger', async () => {
+            const { first, second } = await createTwoInstances({
+                secondRemoteRecordingConfig: { ...SAMPLED_OUT, eventTriggers: ['not-sent-yet'] },
+            })
+
+            expect(second.sessionRecording?.status).toBe('buffering')
+            expect(second.sessionRecordingStarted()).toBe(true)
+            expect(first.sessionRecordingStarted()).toBe(false)
+        })
+
+        it('gives the page back to the first instance when its next session starts', async () => {
+            const { first, second } = await createTwoInstances()
+
+            startNewSession(first)
+
+            expect(rrwebCalls).toEqual(['record', 'stop', 'record', 'stop', 'record'])
+            expect(rrwebOwner()).toBe(lazyRecorderOf(first))
+            expect(first.sessionRecordingStarted()).toBe(true)
+            expect(second.sessionRecordingStarted()).toBe(false)
+        })
+
+        it('checks again on each new session of an instance that was refused on the one before', async () => {
+            const { first, second } = await createTwoInstances()
+            // this session of the first instance sends nothing, as a sampled-out one does
+            const sendsNothing = vi.spyOn(lazyRecorderOf(first), 'status', 'get').mockReturnValue('disabled')
+            startNewSession(first)
+            expect(first.sessionRecordingStarted()).toBe(false)
+            expect(second.sessionRecordingStarted()).toBe(true)
+
+            sendsNothing.mockRestore()
+            startNewSession(first)
+
+            expect(first.sessionRecordingStarted()).toBe(true)
+            expect(second.sessionRecordingStarted()).toBe(false)
+        })
+
+        it('leaves the page with the recording instance when the one that starts is sampled out', async () => {
+            const { first, second } = await createTwoInstances({ secondRemoteRecordingConfig: SAMPLED_OUT })
+
+            expect(rrwebCalls).toEqual(['record'])
+            expect(first.sessionRecordingStarted()).toBe(true)
+            expect(second.sessionRecordingStarted()).toBe(false)
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('sends no recording for this session'))
+            expect(second.sessionRecording?.sdkDebugProperties).toMatchObject({
+                $recording_status: 'disabled',
+                $sdk_debug_replay_rrweb_owned_by_other_instance: true,
+            })
+            expect(second.sessionRecording?.sdkDebugProperties.$sdk_debug_replay_flush_hold_reason).toBeUndefined()
+        })
+
+        it('checks again on the next session of an instance that was refused when it first started', async () => {
+            const { first, second } = await createTwoInstances({ secondRemoteRecordingConfig: SAMPLED_OUT })
+            expect(second.sessionRecordingStarted()).toBe(false)
+
+            // the next session of the second instance may send
+            vi.spyOn(lazyRecorderOf(second), 'status', 'get').mockReturnValue('active')
+            startNewSession(second)
+
+            expect(second.sessionRecordingStarted()).toBe(true)
+            expect(first.sessionRecordingStarted()).toBe(false)
+        })
+
+        it('does not start an instance that is stopped while the other recorder stops for it', async () => {
+            const { first, second } = await createTwoInstances()
+            onRrwebStop = () => {
+                onRrwebStop = () => {}
+                // a host callback that rrweb runs during the teardown of the second recorder
+                first.stopSessionRecording()
+            }
+
+            first.startSessionRecording()
+
+            expect(rrwebCalls).toEqual(['record', 'stop', 'record', 'stop'])
+            expect(first.sessionRecordingStarted()).toBe(false)
+            expect(second.sessionRecordingStarted()).toBe(false)
+        })
+
+        it('does not start an instance whose visitor opts out while the other recorder stops for it', async () => {
+            const { first, second } = await createTwoInstances()
+            onRrwebStop = () => {
+                onRrwebStop = () => {}
+                first.opt_out_capturing()
+            }
+
+            first.startSessionRecording()
+
+            expect(rrwebCalls).toEqual(['record', 'stop', 'record', 'stop'])
+            expect(first.sessionRecordingStarted()).toBe(false)
+            expect(second.sessionRecordingStarted()).toBe(false)
+        })
+
+        it('starts with the masking that was set while the other recorder stopped for it', async () => {
+            const { first } = await createTwoInstances()
+            onRrwebStop = () => {
+                onRrwebStop = () => {}
+                first.set_config({ session_recording: { compress_events: false, maskAllInputs: false } })
+            }
+
+            first.startSessionRecording()
+
+            const record = assignableWindow.__PosthogExtensions__!.rrweb!.record as any
+            expect(rrwebCalls).toEqual(['record', 'stop', 'record', 'stop', 'record'])
+            expect(record.mock.calls[2][0].maskAllInputs).toBe(false)
+        })
+
+        it('starts one recorder for an instance that is started again while the other recorder stops for it', async () => {
+            const { first, second } = await createTwoInstances()
+            onRrwebStop = () => {
+                onRrwebStop = () => {}
+                first.startSessionRecording()
+            }
+
+            first.startSessionRecording()
+
+            expect(rrwebCalls).toEqual(['record', 'stop', 'record', 'stop', 'record'])
+            expect(rrwebOwner()).toBe(lazyRecorderOf(first))
+            expect(first.sessionRecordingStarted()).toBe(true)
+            expect(second.sessionRecordingStarted()).toBe(false)
+            // the nested start was not refused, which would have removed what the outer start set up
+            expect(warn).not.toHaveBeenCalled()
+        })
+
+        it('leaves the page with the recording instance when the visitor opted out of the one that starts', async () => {
+            const { first, second } = await createTwoInstances()
+            second.opt_out_capturing()
+            startNewSession(first)
+            expect(rrwebOwner()).toBe(lazyRecorderOf(first))
+
+            lazyRecorderOf(second).start()
+
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('while the visitor is opted out'))
+            expect(rrwebOwner()).toBe(lazyRecorderOf(first))
+            expect(first.sessionRecordingStarted()).toBe(true)
+            expect(second.sessionRecordingStarted()).toBe(false)
+        })
 
         it('starts the recorder of a single instance whose session is sampled out', async () => {
             installFakeRRweb()
@@ -888,42 +1034,13 @@ describe('real-core reset rotation', () => {
             await waitFor(() => expect(_emit).toBeDefined())
 
             expect(posthog.sessionRecording?.status).toBe('disabled')
-            expect(recordCalls).toBe(1)
+            expect(rrwebCalls).toEqual(['record'])
             expect(posthog.sessionRecordingStarted()).toBe(true)
-            expect(rrwebStops).toBe(0)
         })
 
-        it('records into the second instance when the first one is sampled out', async () => {
-            const { first, second } = await createTwoInstances(SAMPLED_OUT)
-
-            expect(second.sessionRecordingStarted()).toBe(true)
-            expect(first.sessionRecordingStarted()).toBe(false)
-            // the first recorder was stopped before the second one started
-            expect(rrwebStops).toBe(1)
-            expect(recordCalls).toBe(2)
-            expect(assignableWindow.__PosthogExtensions__!.rrweb!.recorderOwner).toBe(lazyRecorderOf(second))
-        })
-
-        it('records into the second instance when the visitor opted out of the first one', async () => {
-            const { first, second } = await createTwoInstances({}, (first) => first.opt_out_capturing())
-
-            expect(second.sessionRecordingStarted()).toBe(true)
-            expect(first.sessionRecordingStarted()).toBe(false)
-            expect(rrwebStops).toBe(1)
-        })
-
-        it('keeps the page with a first instance that is waiting for a trigger', async () => {
-            const { first, second } = await createTwoInstances({ ...SAMPLED_OUT, eventTriggers: ['not-sent-yet'] })
-
-            expect(first.sessionRecording?.status).toBe('buffering')
-            expect(first.sessionRecordingStarted()).toBe(true)
-            expect(second.sessionRecordingStarted()).toBe(false)
-            expect(recordCalls).toBe(1)
-        })
-
-        it('keeps the page with a first instance whose recorder fails to stop when asked', async () => {
+        it('leaves the page with a recording instance whose recorder fails to stop', async () => {
             installFakeRRweb()
-            const first = await createRecordingInstance(SAMPLED_OUT)
+            const first = await createRecordingInstance()
             await waitFor(() => expect(_emit).toBeDefined())
             onRrwebStop = () => {
                 throw new Error('teardown did not finish')
@@ -933,76 +1050,65 @@ describe('real-core reset rotation', () => {
 
             expect(second.sessionRecordingStarted()).toBe(false)
             expect(recordCalls).toBe(1)
-            expect(assignableWindow.__PosthogExtensions__!.rrweb!.recorderOwner).toBe(lazyRecorderOf(first))
-        })
+            expect(rrwebOwner()).toBe(lazyRecorderOf(first))
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('that instance could not stop its recorder'))
 
-        it('does not take the page back when a new session of the first instance is sampled in', async () => {
-            const { first, second } = await createTwoInstances(SAMPLED_OUT)
-            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-            const remoteConfig = first.get_property('$session_recording_remote_config')
-            first.persistence?.register({ $session_recording_remote_config: { ...remoteConfig, sampleRate: 1 } })
-
-            first.sessionManager?.resetSessionId()
-            first.sessionManager?.checkAndGetSessionAndWindowId()
-
-            expect(warn).toHaveBeenCalledWith(expect.stringContaining('another PostHog instance on this page'))
-            expect(first.sessionRecordingStarted()).toBe(false)
-            expect(first.sessionRecording?.sdkDebugProperties.$recording_status).toBe('disabled')
-            expect(first.sessionRecording?.sdkDebugProperties.$sdk_debug_replay_rrweb_owned_by_other_instance).toBe(
-                true
-            )
-            expect(second.sessionRecordingStarted()).toBe(true)
-            expect(recordCalls).toBe(2)
-            expect(rrwebStops).toBe(1)
-        })
-
-        it('starts the first instance again on its next session when the page is free', async () => {
-            const { first, second } = await createTwoInstances(SAMPLED_OUT)
-            second.stopSessionRecording()
-
-            first.sessionManager?.resetSessionId()
-            first.sessionManager?.checkAndGetSessionAndWindowId()
-
-            expect(first.sessionRecordingStarted()).toBe(true)
-            expect(recordCalls).toBe(3)
-        })
-
-        it('keeps the page with the first instance when its recorder fails to stop', async () => {
-            const { first, second } = await createTwoInstances()
-            onRrwebStop = () => {
-                throw new Error('teardown did not finish')
-            }
-
-            first.stopSessionRecording()
-            second.startSessionRecording()
-
-            expect(recordCalls).toBe(1)
-            expect(second.sessionRecordingStarted()).toBe(false)
-
+            // the instance that keeps the page can still record it
             first.startSessionRecording()
 
             expect(first.sessionRecordingStarted()).toBe(true)
+            expect(second.sessionRecordingStarted()).toBe(false)
         })
 
-        it('lets another instance record only after the first recorder has finished stopping', async () => {
+        it('does not interrupt a recording instance that is restarting its recorder', async () => {
             const { first, second } = await createTwoInstances()
-            let secondStartedDuringStop: boolean | undefined
+            let secondStartedDuringRestart: boolean | undefined
+            let ownerDuringRestart: unknown
             onRrwebStop = () => {
                 onRrwebStop = () => {}
-                // a host callback that rrweb runs during its teardown
-                first.stopSessionRecording()
-                second.startSessionRecording()
-                secondStartedDuringStop = second.sessionRecordingStarted()
+                // a host callback that rrweb runs during the teardown
+                first.startSessionRecording()
+                secondStartedDuringRestart = first.sessionRecordingStarted()
+                ownerDuringRestart = rrwebOwner()
             }
 
-            first.stopSessionRecording()
+            startNewSession(second)
 
-            expect(secondStartedDuringStop).toBe(false)
-            expect(recordCalls).toBe(1)
-
-            second.startSessionRecording()
-
+            expect(secondStartedDuringRestart).toBe(false)
+            expect(ownerDuringRestart).toBe(lazyRecorderOf(second))
+            expect(rrwebOwner()).toBe(lazyRecorderOf(second))
             expect(second.sessionRecordingStarted()).toBe(true)
+            expect(first.sessionRecordingStarted()).toBe(false)
+        })
+
+        it('does not move the page between two started instances without a new start check', async () => {
+            const { first, second } = await createTwoInstances()
+            // rrweb's own flag: a stop clears it, and a recorder that finds it cleared restarts itself
+            const record = assignableWindow.__PosthogExtensions__!.rrweb!.record as any
+            record.isRecording = () => rrwebRecording
+            record.addCustomEvent = vi.fn(() => {
+                if (!rrwebRecording) {
+                    throw new Error('please add custom event after start recording')
+                }
+            })
+            vi.useFakeTimers()
+            try {
+                for (let minute = 0; minute < 30; minute++) {
+                    // each one makes both recorders try an rrweb method, which is what schedules a restart check
+                    document.dispatchEvent(new Event('visibilitychange'))
+                    window.dispatchEvent(new Event('online'))
+                    first.capture('$pageview')
+                    second.capture('$pageview')
+                    vi.advanceTimersByTime(60_000)
+                }
+            } finally {
+                vi.useRealTimers()
+            }
+
+            expect(record.addCustomEvent).toHaveBeenCalled()
+            expect(rrwebCalls).toEqual(['record', 'stop', 'record'])
+            expect(rrwebOwner()).toBe(lazyRecorderOf(second))
+            expect(first.sessionRecordingStarted()).toBe(false)
         })
 
         it('keeps the recording instance when the recorder bundle is evaluated again', async () => {

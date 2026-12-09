@@ -71,11 +71,11 @@
         "_callFlagsEndpoint",
         "_callbackFlavor",
         "_campaign_params_url",
+        "_canAskForRrweb",
         "_canCaptureJsonLd",
         "_canFlush",
         "_canParkPendingBuffer",
         "_canReuseHeldData",
-        "_canUseRrweb",
         "_canUseSessionStorage",
         "_cancelAllPendingTours",
         "_cancelEventToItems",
@@ -552,6 +552,7 @@
         "_lazyLoadedSessionRecording",
         "_lifecycleGeneration",
         "_linkedFlagMatching",
+        "_listenForNextSession",
         "_listenForReconnect",
         "_listenToReloadWindow",
         "_listenerDocument",
@@ -629,6 +630,7 @@
         "_networkPayloadCapture",
         "_nextFlushDelay",
         "_nextPollDelayMs",
+        "_nextSessionIdListener",
         "_noopLogger",
         "_notRateLimited",
         "_notifyActivationChanged",
@@ -1044,6 +1046,7 @@
         "_syncTraceparentTargetsForPatch",
         "_sync_opt_out_with_persistence",
         "_takeConsoleBuffer",
+        "_takeRrweb",
         "_teardown",
         "_theme",
         "_themeOverrides",
@@ -1113,6 +1116,7 @@
         "_warnIfHistoryAutocaptureMissing",
         "_warnIfVolatileIdentityWithoutStableId",
         "_warnOnBoundsConflict",
+        "_warnRrwebOwnedByOther",
         "_widgetInitGeneration",
         "_widgetRef",
         "_widgetSelectorListeners",
@@ -1128,7 +1132,6 @@
         "_writeActivationTimestamps",
         "_writeEntry",
         "_writeNow",
-        "_writeNowSplit",
-        "_yieldedSessionIdListener"
+        "_writeNowSplit"
     ]
 }
