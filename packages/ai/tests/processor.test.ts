@@ -137,6 +137,7 @@ describe('PostHogSpanProcessor batching', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    vi.unstubAllEnvs()
   })
 
   it('exports queued AI spans in one batch on forceFlush', async () => {
@@ -275,6 +276,76 @@ describe('PostHogSpanProcessor batching', () => {
 
     expect(exporter.export.mock.calls.map((call) => call[0].length)).toEqual([100, 50])
     vi.unstubAllEnvs()
+  })
+
+  async function flushWhileAnsweringExports(
+    processor: PostHogSpanProcessor,
+    pending: ExportCallback[]
+  ): Promise<unknown> {
+    let error: unknown
+    const flush = processor.forceFlush().catch((e) => {
+      error = e
+    })
+    while (pending.length) {
+      pending.shift()!({ code: 0 })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    await flush
+    return error
+  }
+
+  it('sends a full default-size flush while a batch is already in flight', async () => {
+    const exporter = mockExporter()
+    const pending: ExportCallback[] = []
+    exporter.export.mockImplementation((_spans: ReadableSpan[], callback: ExportCallback) => pending.push(callback))
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 100 + 2048; i++) {
+      processor.onEnd(makeSpan('gen_ai.chat'))
+    }
+    const error = await flushWhileAnsweringExports(processor, pending)
+
+    expect(error).toBeUndefined()
+    expect(exporter.export.mock.calls.reduce((sum, call) => sum + call[0].length, 0)).toBe(2148)
+  })
+
+  it('sizes the queue from OTEL_BSP_MAX_QUEUE_SIZE and sends a full flush of it', async () => {
+    vi.stubEnv('OTEL_BSP_MAX_QUEUE_SIZE', '4096')
+    const exporter = mockExporter()
+    const pending: ExportCallback[] = []
+    exporter.export.mockImplementation((_spans: ReadableSpan[], callback: ExportCallback) => pending.push(callback))
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 100 + 4096; i++) {
+      processor.onEnd(makeSpan('gen_ai.chat'))
+    }
+    const error = await flushWhileAnsweringExports(processor, pending)
+
+    expect(error).toBeUndefined()
+    expect(exporter.export.mock.calls.reduce((sum, call) => sum + call[0].length, 0)).toBe(4196)
+  })
+
+  it('settles forceFlush only after every batch is sent, even past the per-batch timeout', async () => {
+    vi.useFakeTimers()
+    const exporter = mockExporter()
+    let sent = 0
+    exporter.export.mockImplementation((spans: ReadableSpan[], callback: ExportCallback) => {
+      sent += spans.length
+      setTimeout(() => callback({ code: 0 }), 2000)
+    })
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 2000; i++) {
+      processor.onEnd(makeSpan('gen_ai.chat'))
+    }
+    let sentAtSettle = -1
+    const recordSettle = (): void => {
+      sentAtSettle = sent
+    }
+    void processor.forceFlush().then(recordSettle, recordSettle)
+    await vi.advanceTimersByTimeAsync(60000)
+
+    expect(sentAtSettle).toBe(2000)
   })
 
   it('rejects forceFlush when the export fails', async () => {

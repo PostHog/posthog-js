@@ -13,6 +13,7 @@ import { MAX_SPANS_PER_REQUEST } from './constants'
 import { SerialSpanExporter } from './serialExporter'
 
 const DEFAULT_OTEL_HOST = 'https://us.i.posthog.com'
+const DEFAULT_MAX_QUEUE_SIZE = 2048
 
 // Honors OTEL_BSP_MAX_EXPORT_BATCH_SIZE, but never past what /i/v0/ai/otel accepts per request.
 function maxExportBatchSize(): number {
@@ -20,6 +21,12 @@ function maxExportBatchSize(): number {
     Number(typeof process !== 'undefined' ? process.env?.OTEL_BSP_MAX_EXPORT_BATCH_SIZE : undefined)
   )
   return fromEnv >= 1 ? Math.min(fromEnv, MAX_SPANS_PER_REQUEST) : MAX_SPANS_PER_REQUEST
+}
+
+// Same resolution as BatchSpanProcessor's default, made explicit so SerialSpanExporter can size its cap to it.
+function maxQueueSize(): number {
+  const fromEnv = Math.floor(Number(typeof process !== 'undefined' ? process.env?.OTEL_BSP_MAX_QUEUE_SIZE : undefined))
+  return fromEnv >= 1 ? fromEnv : DEFAULT_MAX_QUEUE_SIZE
 }
 
 function normalizeToken(value?: unknown): string {
@@ -140,15 +147,18 @@ export class PostHogSpanProcessor implements SpanProcessor {
       this.inner = options._spanProcessor
     } else {
       const host = new URL(normalizeHost(options.host)).origin
+      const queueSize = maxQueueSize()
+      const batchSize = maxExportBatchSize()
       this.exporter = new SerialSpanExporter(
         new OTLPTraceExporter({
           url: `${host}/i/v0/ai/otel`,
           headers: {
             Authorization: `Bearer ${token}`,
           },
-        })
+        }),
+        queueSize + batchSize
       )
-      this.inner = new BatchSpanProcessor(this.exporter, { maxExportBatchSize: maxExportBatchSize() })
+      this.inner = new BatchSpanProcessor(this.exporter, { maxQueueSize: queueSize, maxExportBatchSize: batchSize })
     }
   }
 
@@ -179,9 +189,13 @@ export class PostHogSpanProcessor implements SpanProcessor {
   }
 
   // BatchSpanProcessor.forceFlush only drains its queue; a full batch it already exported on its own
-  // may still be in flight or queued in the exporter, so wait for the exporter too.
+  // may still be in flight or queued in the exporter, so wait for the exporter too, even when the
+  // flush rejects (a failed batch or its per-batch timeout) while later batches are still queued.
   async forceFlush(): Promise<void> {
-    await this.inner.forceFlush()
-    await this.exporter?.forceFlush()
+    try {
+      await this.inner.forceFlush()
+    } finally {
+      await this.exporter?.forceFlush()
+    }
   }
 }

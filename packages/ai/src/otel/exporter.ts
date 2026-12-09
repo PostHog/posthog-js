@@ -84,6 +84,7 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
   private readonly disabled: boolean
   private readonly privacyMode: boolean
   private readonly pendingExports = new Set<Promise<void>>()
+  private shutdownPromise?: Promise<void>
 
   constructor(options: PostHogTraceExporterOptions) {
     const token = normalizeToken(options.projectToken)
@@ -106,6 +107,10 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
   }
 
   override export(spans: ReadableSpan[], resultCallback: ExportResultCallback): void {
+    if (this.shutdownPromise) {
+      resultCallback({ code: EXPORT_FAILED, error: new Error('PostHog trace exporter is shut down') })
+      return
+    }
     if (this.disabled) {
       // Intentionally report success: missing or blank tokens disable exporting as a compatibility no-op.
       // Reporting failure would make OpenTelemetry treat every span as an export error.
@@ -127,9 +132,9 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
 
   // The base exporter only awaits requests already in flight, so shutdown and forceFlush
   // first wait for chunks that are not sent yet.
-  override async shutdown(): Promise<void> {
-    await Promise.all(this.pendingExports)
-    await super.shutdown()
+  override shutdown(): Promise<void> {
+    this.shutdownPromise ??= Promise.all(this.pendingExports).then(() => super.shutdown())
+    return this.shutdownPromise
   }
 
   override async forceFlush(): Promise<void> {

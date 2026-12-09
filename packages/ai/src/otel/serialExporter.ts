@@ -2,8 +2,6 @@ import type { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http'
 import type { ReadableSpan } from './types'
 
 const EXPORT_FAILED = 1
-// Same as BatchSpanProcessor's default maxQueueSize, so a slow backend can't grow memory without limit.
-const MAX_QUEUED_SPANS = 2048
 
 type ExportResultCallback = (result: { code: number; error?: Error }) => void
 
@@ -13,11 +11,21 @@ export class SerialSpanExporter {
   private tail: Promise<void> = Promise.resolve()
   private inFlight = 0
   private queuedSpans = 0
+  private shutdownPromise?: Promise<void>
 
-  constructor(private readonly inner: OTLPTraceExporter) {}
+  // maxQueuedSpans bounds memory when the backend is slow; it must fit a full flush of the
+  // processor's queue on top of a batch already in flight.
+  constructor(
+    private readonly inner: OTLPTraceExporter,
+    private readonly maxQueuedSpans: number
+  ) {}
 
   export(spans: ReadableSpan[], resultCallback: ExportResultCallback): void {
-    if (this.queuedSpans + spans.length > MAX_QUEUED_SPANS) {
+    if (this.shutdownPromise) {
+      resultCallback({ code: EXPORT_FAILED, error: new Error('PostHog span exporter is shut down') })
+      return
+    }
+    if (this.queuedSpans + spans.length > this.maxQueuedSpans) {
       resultCallback({ code: EXPORT_FAILED, error: new Error('PostHog span export queue is full, dropping spans') })
       return
     }
@@ -45,8 +53,8 @@ export class SerialSpanExporter {
     await this.inner.forceFlush()
   }
 
-  async shutdown(): Promise<void> {
-    await this.tail
-    await this.inner.shutdown()
+  shutdown(): Promise<void> {
+    this.shutdownPromise ??= this.tail.then(() => this.inner.shutdown())
+    return this.shutdownPromise
   }
 }

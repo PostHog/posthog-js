@@ -7,7 +7,7 @@ describe('SerialSpanExporter', () => {
       forceFlush: vi.fn().mockResolvedValue(undefined),
       shutdown: vi.fn().mockResolvedValue(undefined),
     }
-    const exporter = new SerialSpanExporter(inner as any)
+    const exporter = new SerialSpanExporter(inner as any, 2048)
     const batch = Array.from({ length: 10 }, () => ({}) as any)
     const results: { code: number }[] = []
 
@@ -34,7 +34,7 @@ describe('SerialSpanExporter', () => {
       forceFlush: vi.fn().mockResolvedValue(undefined),
       shutdown: vi.fn().mockResolvedValue(undefined),
     }
-    const exporter = new SerialSpanExporter(inner as any)
+    const exporter = new SerialSpanExporter(inner as any, 2048)
     const first = vi.fn()
     const second = vi.fn()
 
@@ -45,5 +45,30 @@ describe('SerialSpanExporter', () => {
     expect(first).toHaveBeenCalledWith({ code: 1, error })
     expect(second).toHaveBeenCalledWith({ code: 0 })
     expect(inner.forceFlush).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails exports once shutdown starts and shares one shutdown', async () => {
+    const pending: Array<(result: { code: number }) => void> = []
+    const inner = {
+      export: vi.fn((_spans: unknown, callback: (result: { code: number }) => void) => pending.push(callback)),
+      forceFlush: vi.fn().mockResolvedValue(undefined),
+      shutdown: vi.fn().mockResolvedValue(undefined),
+    }
+    const exporter = new SerialSpanExporter(inner as any, 2048)
+    const first = vi.fn()
+    const late = vi.fn()
+
+    exporter.export([{} as any], first)
+    const shutdown = exporter.shutdown()
+    expect(exporter.shutdown()).toBe(shutdown)
+    exporter.export([{} as any], late)
+
+    expect(late).toHaveBeenCalledWith(expect.objectContaining({ code: 1 }))
+    pending[0]({ code: 0 })
+    await shutdown
+
+    expect(first).toHaveBeenCalledWith({ code: 0 })
+    expect(inner.export).toHaveBeenCalledTimes(1)
+    expect(inner.shutdown).toHaveBeenCalledTimes(1)
   })
 })

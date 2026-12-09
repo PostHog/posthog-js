@@ -406,6 +406,25 @@ describe('PostHogTraceExporter request size limit', () => {
     expect(method === 'shutdown' ? getSuperShutdown() : getSuperForceFlush()).toHaveBeenCalledTimes(1)
   })
 
+  it('fails exports once shutdown starts without sending them, and shares one shutdown', async () => {
+    const pending: Array<(result: { code: number }) => void> = []
+    getSuperExport().mockImplementation((_spans, callback) => pending.push(callback))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    exporter.export(makeSpans(100), vi.fn())
+
+    const shutdown = exporter.shutdown()
+    expect(exporter.shutdown()).toBe(shutdown)
+    const late = vi.fn()
+    exporter.export(makeSpans(101), late)
+    expect(late).toHaveBeenCalledWith(expect.objectContaining({ code: 1 }))
+
+    pending[0]({ code: 0 })
+    await shutdown
+
+    expect(chunkSizes()).toEqual([100])
+    expect(getSuperShutdown()).toHaveBeenCalledTimes(1)
+  })
+
   it('reports a failed export when sending a later chunk throws', async () => {
     const error = new Error('send failed')
     const pending: Array<(result: { code: number }) => void> = []
