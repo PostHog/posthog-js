@@ -1,12 +1,17 @@
+// How long the clients' exit flushes can hold up a process that ends on its own. Matches posthog-dotnet.
+export const EXIT_FLUSH_TIMEOUT_MS = 5000
+
 // Shared through globalThis, so every client and every copy of this module in the process use one listener.
 // Bump the version in this key whenever the shape of what it holds changes.
 const STATE_KEY = Symbol.for('posthog-node.flush-on-exit.v1')
+
+type OnExit = (deadlineMs: number) => void
 
 type ExitFlushState = {
   // Weak, so a client per request that is never shut down can still be collected. A client with queued events
   // stays reachable through its flush timer.
   clients: Set<WeakRef<object>>
-  entries: WeakMap<object, { ref: WeakRef<object>; onExit: () => void }>
+  entries: WeakMap<object, { ref: WeakRef<object>; onExit: OnExit }>
   collected: FinalizationRegistry<WeakRef<object>>
   listener?: () => void
 }
@@ -37,24 +42,23 @@ function forget(state: ExitFlushState, ref: WeakRef<object>): void {
 }
 
 function onBeforeExit(state: ExitFlushState): void {
+  // One deadline for every client, so many clients can't each add the full timeout.
+  const deadlineMs = Date.now() + EXIT_FLUSH_TIMEOUT_MS
   for (const ref of [...state.clients]) {
     const client = ref.deref()
-    const onExit = client && state.entries.get(client)?.onExit
-    // The client leaves before its shutdown starts, so the `beforeExit` that follows the shutdown's own async work
-    // finds nothing left to do and the process exits.
-    forget(state, ref)
     if (client) {
-      state.entries.delete(client)
+      state.entries.get(client)?.onExit(deadlineMs)
     }
-    onExit?.()
   }
 }
 
 /**
- * Calls `onExit` once on `beforeExit`, which Node emits when nothing else keeps the process alive, so a script that
- * ends without calling `shutdown()` still sends what it queued. Node does not emit it on `process.exit()` or a signal.
+ * Calls `onExit` on each `beforeExit`, which Node emits when nothing else keeps the process alive, so a script that
+ * ends without calling `shutdown()` still sends what it queued. `onExit` must not throw, and must start no work when
+ * there is nothing new to send, or the process would never exit. Node does not emit `beforeExit` on `process.exit()`
+ * or a signal.
  */
-export function registerExitFlush(client: object, onExit: () => void): void {
+export function registerExitFlush(client: object, onExit: OnExit): void {
   const state = getState()
   if (state.entries.has(client)) {
     return
@@ -69,7 +73,7 @@ export function registerExitFlush(client: object, onExit: () => void): void {
   }
 }
 
-/** Drops the client's `beforeExit` hook, for a client the app shuts down itself. */
+/** Drops the client's `beforeExit` flush, for a client the app shuts down itself. */
 export function unregisterExitFlush(client: object): void {
   const state = getState()
   const entry = state.entries.get(client)

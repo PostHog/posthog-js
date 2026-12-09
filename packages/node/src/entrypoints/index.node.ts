@@ -16,17 +16,10 @@ import { gzipCompress } from '../gzip.node'
 import { hostOsResourceAttributes } from '../host-os.node'
 import { registerExitFlush, unregisterExitFlush } from '../flush-on-exit.node'
 
-// Bounds how long an unreachable or retrying endpoint can hold up a natural exit. Matches posthog-dotnet.
-const EXIT_SHUTDOWN_TIMEOUT_MS = 5000
-
 export class PostHog extends PostHogBackendClient {
   protected override registerExitFlush(): void {
     try {
-      registerExitFlush(this, () => {
-        this.shutdown(EXIT_SHUTDOWN_TIMEOUT_MS).catch((error) => {
-          this._logger.error('Failed to send queued events before exit:', error)
-        })
-      })
+      registerExitFlush(this, (deadlineMs) => void this.flushBeforeExit(deadlineMs))
     } catch (error) {
       this._logger.error('Failed to register the flush on exit:', error)
     }
@@ -36,7 +29,7 @@ export class PostHog extends PostHogBackendClient {
     try {
       unregisterExitFlush(this)
     } catch {
-      // The hook only sends what shutdown sends anyway.
+      // Shutdown sends everything the exit flush would.
     }
     return super._shutdown(shutdownTimeoutMs)
   }

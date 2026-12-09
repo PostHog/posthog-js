@@ -91,6 +91,11 @@ export class PostHogLogs {
     this._instance.setPersistedProperty(PostHogPersistedProperty.LogsQueue, [])
   }
 
+  /** @internal What is waiting to be sent, so a host can tell whether a flush has anything to do. */
+  get _pendingCount(): number {
+    return this._instance.getPersistedProperty<BufferedLogEntry[]>(PostHogPersistedProperty.LogsQueue)?.length ?? 0
+  }
+
   /** True while the endpoint's `Retry-After` window is open, so a host's automatic flush can skip logs. */
   get throttled(): boolean {
     return this._retryAfter.isOpen()

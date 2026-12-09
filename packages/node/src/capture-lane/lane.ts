@@ -241,6 +241,15 @@ export class CaptureLane {
     } while (this.queue.length > 0 && this.settledCount !== settledBefore && !this.abortController.signal.aborted)
   }
 
+  /** Ends a drain without discarding anything: what is still queued waits for the next flush. */
+  endDrain(): void {
+    clearTimeout(this.abortTimer)
+    this.abortTimer = undefined
+    if (this.abortController.signal.aborted) {
+      this.abortController = new AbortController()
+    }
+  }
+
   /**
    * Ends a shutdown: reports and discards what is still queued, and re-arms the lane so
    * calls made after shutdown still send.

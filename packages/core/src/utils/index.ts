@@ -83,6 +83,22 @@ export interface RetriableOptions {
   retryCount: number
   retryDelay: number
   retryCheck: (err: unknown) => boolean
+  /** Ends the wait between attempts early, so an aborted request doesn't keep the process alive. */
+  signal?: AbortSignal
+}
+
+function retryDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 export async function retriable<T>(fn: () => Promise<T>, props: RetriableOptions): Promise<T> {
@@ -91,7 +107,7 @@ export async function retriable<T>(fn: () => Promise<T>, props: RetriableOptions
   for (let i = 0; i < props.retryCount + 1; i++) {
     if (i > 0) {
       // don't wait when it's the last try
-      await new Promise<void>((r) => setTimeout(r, props.retryDelay))
+      await retryDelay(props.retryDelay, props.signal)
     }
 
     try {

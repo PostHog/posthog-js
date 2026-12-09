@@ -12,6 +12,7 @@ interface ChildResult {
   code: number | null
   stdout: string
   stderr: string
+  elapsedMs: number
 }
 
 async function readBody(req: IncomingMessage): Promise<string> {
@@ -22,17 +23,16 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-function runChild(host: string, clients: number): Promise<ChildResult> {
+function runChild(host: string, body: string): Promise<ChildResult> {
   const script = `
     import { PostHog } from 'posthog-node'
+    const options = { host: '${host}', disableCompression: true, fetchRetryCount: 0 }
     let beforeExits = 0
     process.on('beforeExit', () => beforeExits++)
     process.on('exit', () => console.log(JSON.stringify({ beforeExits, listeners: process.listenerCount('beforeExit') })))
-    for (let i = 0; i < ${clients}; i++) {
-      const posthog = new PostHog('phc_exit_flush_test', { host: '${host}', disableCompression: true, fetchRetryCount: 0 })
-      posthog.capture({ distinctId: 'exit-user', event: 'exit-event-' + i })
-    }
+    ${body}
   `
+  const startedAt = Date.now()
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--input-type=module', '-e', script], { cwd: packageRoot })
     let stdout = ''
@@ -40,27 +40,39 @@ function runChild(host: string, clients: number): Promise<ChildResult> {
     child.stdout.on('data', (chunk) => (stdout += chunk.toString()))
     child.stderr.on('data', (chunk) => (stderr += chunk.toString()))
     child.on('error', reject)
-    child.on('close', (code) => resolve({ code, stdout, stderr }))
+    child.on('close', (code) => resolve({ code, stdout, stderr, elapsedMs: Date.now() - startedAt }))
   })
 }
 
 describe('flush on natural exit', () => {
   let server: Server
   let host: string
-  let status: number
-  let requests: number
+  let respond: 'ok' | 'error' | 'never'
+  let eventRequests: number
   const delivered: { event: string }[] = []
 
   beforeEach(async () => {
     vi.useRealTimers()
-    status = 200
-    requests = 0
+    respond = 'ok'
+    eventRequests = 0
     delivered.length = 0
     server = createServer(async (req, res) => {
       const body = await readBody(req)
-      requests++
-      if (status !== 200) {
-        res.writeHead(status).end()
+      if (respond === 'never') {
+        return
+      }
+      if (req.url?.startsWith('/flags')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(
+          JSON.stringify({
+            flags: { beta: { key: 'beta', enabled: true, variant: null, failed: false, metadata: { id: 1 } } },
+            errorsWhileComputingFlags: false,
+          })
+        )
+        return
+      }
+      eventRequests++
+      if (respond === 'error') {
+        res.writeHead(500).end()
         return
       }
       delivered.push(...JSON.parse(body).batch)
@@ -71,29 +83,80 @@ describe('flush on natural exit', () => {
   })
 
   afterEach(async () => {
+    server.closeAllConnections()
     await new Promise((resolve) => server.close(resolve))
   })
 
   it('sends what every client queued when a script ends without shutdown', async () => {
-    const result = await runChild(host, 12)
+    const result = await runChild(
+      host,
+      `for (let i = 0; i < 12; i++) {
+        new PostHog('phc_exit_flush_test', options).capture({ distinctId: 'exit-user', event: 'exit-event-' + i })
+      }`
+    )
 
     expect(result.code).toBe(0)
     expect(result.stderr).not.toContain('MaxListenersExceededWarning')
     expect(delivered.map((event) => event.event).sort()).toEqual(
       Array.from({ length: 12 }, (_, i) => `exit-event-${i}`).sort()
     )
-    expect(JSON.parse(result.stdout)).toEqual({ beforeExits: 2, listeners: 1 })
+    expect(JSON.parse(result.stdout)).toEqual({ beforeExits: 2, listeners: 2 })
   }, 15_000)
 
-  it('exits after one attempt when the endpoint keeps failing', async () => {
-    status = 500
-
-    const result = await runChild(host, 1)
+  it('keeps the client working after beforeExit, and sends what it captures at the next exit', async () => {
+    const result = await runChild(
+      host,
+      `const posthog = new PostHog('phc_exit_flush_test', options)
+      posthog.capture({ distinctId: 'exit-user', event: 'first' })
+      process.once('beforeExit', () => setTimeout(async () => {
+        console.error('flag=' + (await posthog.isFeatureEnabled('beta', 'exit-user')))
+        posthog.capture({ distinctId: 'exit-user', event: 'second' })
+      }, 50))`
+    )
 
     expect(result.code).toBe(0)
-    expect(requests).toBe(1)
-    expect(JSON.parse(result.stdout)).toEqual({ beforeExits: 2, listeners: 1 })
+    expect(result.stderr).toContain('flag=true')
+    expect(delivered.map((event) => event.event)).toEqual(expect.arrayContaining(['first', 'second']))
+    expect(eventRequests).toBe(2)
   }, 15_000)
+
+  it('stops after one attempt when the endpoint keeps failing', async () => {
+    respond = 'error'
+
+    const result = await runChild(
+      host,
+      `new PostHog('phc_exit_flush_test', options).capture({ distinctId: 'exit-user', event: 'exit-event' })`
+    )
+
+    expect(result.code).toBe(0)
+    expect(eventRequests).toBe(1)
+    expect(JSON.parse(result.stdout)).toEqual({ beforeExits: 2, listeners: 2 })
+  }, 15_000)
+
+  it.each([
+    ['events, logs and metrics', `posthog.capture({ distinctId: 'exit-user', event: 'exit-event' })`],
+    ['only logs and metrics', ''],
+    ['spans, logs and metrics', `posthog.startSpan('exit-span').end()`],
+  ])(
+    'cancels sends at the deadline when the endpoint never answers, with %s queued',
+    async (_queued, capture) => {
+      respond = 'never'
+
+      const result = await runChild(
+        host,
+        `const posthog = new PostHog('phc_exit_flush_test', { ...options, fetchRetryCount: 3, traces: {} })
+      ${capture}
+      posthog.captureLog({ body: 'exit-log' })
+      posthog.metrics.count('exit-metric')`
+      )
+
+      expect(result.code).toBe(0)
+      expect(result.elapsedMs).toBeGreaterThanOrEqual(5000)
+      expect(result.elapsedMs).toBeLessThan(8000)
+      expect(JSON.parse(result.stdout)).toEqual({ beforeExits: 2, listeners: 2 })
+    },
+    20_000
+  )
 })
 
 describe('beforeExit listener', () => {

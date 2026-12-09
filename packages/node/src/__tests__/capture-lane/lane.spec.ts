@@ -634,5 +634,23 @@ describe('CaptureLane', () => {
       expect(batches.at(-1)).toEqual(['u2'])
       expect(lane.length).toBe(0)
     })
+
+    it('keeps what an aborted drain left and sends it on the next flush after endDrain', async () => {
+      const { lane, batches, localDrops, setBehavior } = makeLane({}, abortable)
+      lane.enqueue(msg(1))
+      const drain = lane.drain(Date.now() + 10)
+      await vi.advanceTimersByTimeAsync(10)
+      await drain
+      lane.endDrain()
+
+      expect(lane.length).toBe(1)
+      expect(localDrops).toEqual([])
+
+      setBehavior(accept)
+      await lane.flush()
+
+      expect(batches.at(-1)).toEqual(['u1'])
+      expect(lane.length).toBe(0)
+    })
   })
 })

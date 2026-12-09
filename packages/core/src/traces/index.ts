@@ -332,6 +332,11 @@ export class PostHogTraces {
     return this._contextManager.active() ?? null
   }
 
+  /** @internal What is waiting to be sent, so a host can tell whether a flush has anything to do. */
+  get _pendingCount(): number {
+    return this._queue.length
+  }
+
   /**
    * Drains the span queue in repeated passes: joining a single in-flight pass
    * would leave spans enqueued after its watermark behind.

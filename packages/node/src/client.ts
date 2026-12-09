@@ -31,6 +31,7 @@ import {
   raceWithTimeout,
   safeSetTimeout,
   SyncSpanContextManager,
+  trySafe,
 } from '@posthog/core'
 import type {
   Metrics,
@@ -125,6 +126,8 @@ import { resolveNodeLogsConfig } from './logs-config'
 // Standard local evaluation rate limit is 600 per minute (10 per second),
 // so the fastest a poller should ever be set is 100ms.
 const MINIMUM_POLLING_INTERVAL = 100
+// How long cancelled exit-flush sends get to hand their records back to the queues.
+const EXIT_FLUSH_SETTLE_MS = 1000
 const THIRTY_SECONDS = 30 * 1000
 const MAX_CACHE_SIZE = 50 * 1000
 
@@ -497,6 +500,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   private readonly _captureSettings: CaptureSettings
   private _emails?: EmailSender
   private _isShutdown = false
+  // What the last exit flush could not send. Another exit flush only runs once more than this is queued.
+  private _leftAfterExitFlush = 0
   /** Whether this client captures full AI content: see `enableFullAiCapture` in `PostHogOptions`. */
   public readonly enableFullAiCapture: boolean
   /** Whether PostHog AI integrations redact content: see `privacyMode` in `PostHogOptions`. */
@@ -4113,6 +4118,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     // ~1000ms by giving each phase a fresh full timeout.
     const shutdownDeadlineMs = Date.now() + (shutdownTimeoutMs ?? 30000)
     this._isShutdown = true
+    // An exit flush past its deadline must not cancel what shutdown sends.
+    this.resumeOtlpSends()
     // Sends that started before shutdown keep running alongside the flushes below, within the same budget.
     const emailsDrained = this._emails?.drain()
     // Logs drain alongside the other pipelines rather than ahead of them, so a stalled
@@ -4192,6 +4199,67 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       this._distinctIdHasSentFlagCalls.clear()
       this._experimentExposuresReported.clear()
       resolve?.()
+    }
+  }
+
+  /** Events, log records, metric series and spans waiting to be sent. */
+  private _pendingCount(): number {
+    let count =
+      (this._logs?._pendingCount ?? 0) + (this._metrics?._pendingCount ?? 0) + (this._traces?._pendingCount ?? 0)
+    for (const lane of this._captureLanes.values()) {
+      count += lane.length
+    }
+    return count
+  }
+
+  /**
+   * Sends what is queued, as a process ends on its own, without stopping the client: Node can still run more work
+   * after `beforeExit`. At `deadlineMs` the sends still in flight are cancelled and their records stay queued, so
+   * retries can't hold the process open. Skips the flush when nothing was queued since the last one, so a failing
+   * endpoint can't make each `beforeExit` start another. Never rejects.
+   */
+  protected async flushBeforeExit(deadlineMs: number): Promise<void> {
+    let deadlineTimer: ReturnType<typeof safeSetTimeout> | undefined
+    let drained: CaptureLane[] = []
+    let cancelled = false
+    try {
+      if (this._pendingCount() <= this._leftAfterExitFlush) {
+        return
+      }
+      drained = [...this._captureLanes.values()]
+      const logFailure = (error: unknown): void => this._logger.error('Failed to send queued data before exit:', error)
+      const flushes = Promise.all(
+        [
+          ...drained.map((lane) => lane.drain(deadlineMs)),
+          // flushInBackground, not flush: it re-arms the logs timer for what stays queued.
+          this._logs?.flushInBackground(),
+          this._metrics?.flush(),
+          this._traces?.flush(),
+        ].map((flush) => flush?.catch(logFailure))
+      )
+      const deadline = new Promise<'deadline'>((resolve) => {
+        deadlineTimer = safeSetTimeout(() => resolve('deadline'), Math.max(0, deadlineMs - Date.now()))
+      })
+      if ((await Promise.race([flushes, deadline])) === 'deadline' && !this._isShutdown) {
+        cancelled = true
+        this.cancelOtlpSends(new Error('PostHog exit flush deadline reached'))
+        // Cancelled sends settle at once, and what they return to the queues counts as left over.
+        await raceWithTimeout(flushes, EXIT_FLUSH_SETTLE_MS)
+      }
+    } catch (error) {
+      this._logger.error('Failed to send queued data before exit:', error)
+    } finally {
+      clearTimeout(deadlineTimer)
+      if (cancelled) {
+        this.resumeOtlpSends()
+      }
+      // A shutdown that started meanwhile owns the lanes' abort timers.
+      if (!this._isShutdown) {
+        for (const lane of drained) {
+          lane.endDrain()
+        }
+      }
+      this._leftAfterExitFlush = trySafe(() => this._pendingCount()) ?? Infinity
     }
   }
 
