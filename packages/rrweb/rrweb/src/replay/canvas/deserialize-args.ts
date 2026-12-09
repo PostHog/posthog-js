@@ -291,9 +291,15 @@ export async function deserializeArgLists(
   // Checked before any list decodes, so a later malformed list cannot throw
   // while the decode of an earlier one is still pending and unobserved.
   if (!argLists.every(Array.isArray)) throw unsupportedArg();
-  const decoded = await Promise.all(
-    argLists.map((args) => Promise.all((args as CanvasArg[]).map(decode))),
+  const pending = argLists.map((args) => (args as CanvasArg[]).map(decode));
+  // Every argument settles before the group rejects. A caller that limits
+  // decodes must not count a group as done while one of its bitmaps decodes.
+  await Promise.all(
+    pending.map((list) =>
+      Promise.all(list.map((arg) => arg.catch(() => undefined))),
+    ),
   );
+  const decoded = await Promise.all(pending.map((list) => Promise.all(list)));
   // The caller keeps nothing from a pass that skipped a bitmap, because
   // playback decodes the event again, and applies nothing once the work is
   // cancelled. No image loads in either case.
