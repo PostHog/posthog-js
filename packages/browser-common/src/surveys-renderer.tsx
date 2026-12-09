@@ -1765,6 +1765,9 @@ export function Questions({
         return initialInProgressState?.responses || {}
     })
     const [submissionBlocked, setSubmissionBlocked] = useState(false)
+    // A second submit can land before the confirmation renders (e.g. two auto-submitting taps in
+    // one tick); once the survey is completed, later submits are ignored so it completes once.
+    const isCompletedRef = useRef(false)
     const {
         previewPageIndex,
         onPopupSurveyDismissed,
@@ -1844,6 +1847,10 @@ export function Questions({
             return
         }
 
+        if (isCompletedRef.current) {
+            return
+        }
+
         if (!posthog.client?.canCapture) {
             setSubmissionBlocked(true)
             return
@@ -1907,6 +1914,8 @@ export function Questions({
                 questionSnapshots: newSnapshots,
             })
         }
+        // set after sending, so a capture that throws leaves the survey retryable
+        isCompletedRef.current = isSurveyCompleted
     }
 
     const onBackButtonClick = () => {
