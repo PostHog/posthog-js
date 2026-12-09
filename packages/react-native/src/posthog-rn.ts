@@ -34,11 +34,13 @@ import {
 import {
   AI_CAPTURE_ENDPOINT,
   ANALYTICS_CAPTURE_ENDPOINT,
+  AiEventCap,
   CaptureError,
   type CaptureDroppedEvent,
   V1CaptureSender,
   canonicalizeUuid,
   eventUuidv7,
+  resolveAiMaxEventBytes,
   serializeV1Event,
   wireProblem,
   type SerializedV1Event,
@@ -57,7 +59,6 @@ import {
 import {
   CaptureAiLane,
   type CaptureAiEventFiles,
-  CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES,
   CAPTURE_AI_DEFAULT_MAX_QUEUE_SIZE,
   CAPTURE_AI_DEFAULT_TIMEOUT_MS,
 } from './capture-ai-lane'
@@ -458,14 +459,15 @@ export interface PostHogOptions extends Omit<
   captureAiRequestTimeoutMs?: number
 
   /**
-   * Maximum size, in bytes, of a serialized {@link PostHog.captureAi} event. A larger event is sent without
-   * `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and `$ai_tools`, with
-   * `$ai_content_removal_reason: 'event_too_large'` and `$ai_event_bytes_before_removal` set, so its model, token and
-   * cost data still arrive. The SDK drops an event still over the limit, or with none of those properties, and
-   * `captureAi()` returns `undefined`. Use it to lower the limit: PostHog drops AI events
-   * whose properties are over 8 MiB, so a larger value, or a value of `0` or less, uses the default.
+   * The largest {@link PostHog.captureAi} event to send whole, in bytes of its serialized `properties`, as PostHog
+   * measures it. A larger event is sent without `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`,
+   * `$ai_output_state` and `$ai_tools`, with `$ai_content_removal_reason: 'event_too_large'` and
+   * `$ai_event_bytes_before_removal` set, so its model, token and cost data still arrive. The SDK drops an event still
+   * over the limit, or with none of those properties, and `captureAi()` returns `undefined`. PostHog tells the SDK your
+   * project's cap, which the SDK keeps across launches, and the SDK uses the lower of the two. A value above 48000000
+   * uses 48000000, and a value below 1 uses the default.
    *
-   * @default 8454144 (8 MiB plus 64 KiB for the rest of the event)
+   * @default your project's cap, 12000000 until PostHog names it
    */
   captureAiMaxEventBytes?: number
 
@@ -542,12 +544,26 @@ type CaptureAiOptions = PostHogCaptureOptions & { _captureAi?: true; _admission?
 // sdk-specs event-batcher: capture v1 requests carry at most 5 MiB of event bytes.
 const CAPTURE_V1_BATCH_BYTE_TARGET = 5 * 1024 * 1024
 
+// Outside PostHogPersistedProperty, so reset() keeps it and it never becomes an event property. The events storage
+// it lives in is the project token's own, so a client of another token never reads it.
+const AI_MAX_EVENT_BYTES_KEY = 'capture_ai_max_event_bytes'
+
+/** Printed whatever `debug` is. */
+const warnInConsole = (message: string): void => {
+  try {
+    console.warn(`[PostHog] ${message}`)
+  } catch {
+    // A throwing console must not break the caller, such as a send that got a response.
+  }
+}
+
 export class PostHog extends PostHogCoreBase {
   private _persistence: PostHogOptions['persistence']
   private _eventsStorage: PostHogRNStorage
   private _logsStorage: PostHogRNStorage
   private _aiEventFiles?: CaptureAiEventFiles
   private _aiLane: CaptureAiLane
+  private _aiEventCap: AiEventCap
   // Set while `_shutdown` runs: core's drain loop calls `flush()`, and the AI lane drains on its own there.
   private _shuttingDown = false
   private _captureAiSender?: V1CaptureSender
@@ -836,6 +852,10 @@ export class PostHog extends PostHogCoreBase {
       this._logsStorage = createLogsMemoryStorage()
     }
     this._analyticsCompression = options?.disableCompression ? 'none' : 'gzip'
+    this._aiEventCap = new AiEventCap(
+      resolveAiMaxEventBytes(options?.captureAiMaxEventBytes, warnInConsole),
+      warnInConsole
+    )
     this._aiLane = this._createCaptureAiLane(options)
     if (this.isDisabled) {
       this._aiLane.stop()
@@ -929,6 +949,13 @@ export class PostHog extends PostHogCoreBase {
     })
 
     const initAfterStorage = (): void => {
+      // A cap capture named while storage loaded is newer than the stored one, which the load put back.
+      const learnedWhileLoading = this._aiEventCap.learned
+      if (learnedWhileLoading === undefined) {
+        this._aiEventCap.observe(this._eventsStorage.getItem(AI_MAX_EVENT_BYTES_KEY))
+      } else {
+        this._eventsStorage.setItem(AI_MAX_EVENT_BYTES_KEY, learnedWhileLoading)
+      }
       // Clear flag overrides persisted by 4.x's overrideFeatureFlag().
       this.setPersistedProperty(PostHogPersistedProperty.OverrideFeatureFlags, null)
       // reset session id on app restart
@@ -1481,15 +1508,27 @@ export class PostHog extends PostHogCoreBase {
     this._captureAiSender ??= this._newCaptureV1Sender(
       AI_CAPTURE_ENDPOINT,
       this._captureAiCompression,
-      this._captureAiTimeoutMs
+      this._captureAiTimeoutMs,
+      (value) => this._learnAiEventCap(value)
     )
     return this._captureAiSender
+  }
+
+  /** Takes a cap capture named for this project, and stores it for the next launch when it changes. */
+  private _learnAiEventCap(value: unknown): void {
+    const before = this._aiEventCap.learned
+    this._aiEventCap.observe(value)
+    const learned = this._aiEventCap.learned
+    if (learned !== before) {
+      this._eventsStorage.setItem(AI_MAX_EVENT_BYTES_KEY, learned)
+    }
   }
 
   private _newCaptureV1Sender(
     path: typeof ANALYTICS_CAPTURE_ENDPOINT | typeof AI_CAPTURE_ENDPOINT,
     compression: 'gzip' | 'none',
-    requestTimeoutMs: number
+    requestTimeoutMs: number,
+    onMaxEventBytes?: (value: unknown) => void
   ): V1CaptureSender {
     // Printed whatever `debug` is, once per status: a 404 keeps every event queued and a 401 drops them. The
     // host is left out, so credentials in its userinfo, path or query never reach the console.
@@ -1505,11 +1544,7 @@ export class PostHog extends PostHogCoreBase {
         return
       }
       warnedStatuses.add(status)
-      try {
-        console.warn(`[PostHog] ${warning}`)
-      } catch {
-        // A throwing console must not turn the response into a failed send.
-      }
+      warnInConsole(warning)
     }
     return new V1CaptureSender(
       {
@@ -1540,6 +1575,7 @@ export class PostHog extends PostHogCoreBase {
           this._logger.warn(summary)
           this._emitCaptureError(error)
         },
+        onMaxEventBytes,
       }
     )
   }
@@ -1554,13 +1590,6 @@ export class PostHog extends PostHogCoreBase {
       this._logger.warn(`captureAiCompression "${String(compression)}" is not supported; using gzip.`)
     }
     this._captureAiTimeoutMs = positive(options?.captureAiRequestTimeoutMs) ?? CAPTURE_AI_DEFAULT_TIMEOUT_MS
-    let maxEventBytes = positive(options?.captureAiMaxEventBytes) ?? CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES
-    if (maxEventBytes > CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES) {
-      this._logger.warn(
-        `captureAiMaxEventBytes ${maxEventBytes} is over the ${CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES}-byte limit; using the limit.`
-      )
-      maxEventBytes = CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES
-    }
     const maxQueueSize = Math.max(
       1,
       Math.floor(positive(options?.captureAiMaxQueueSize) ?? CAPTURE_AI_DEFAULT_MAX_QUEUE_SIZE)
@@ -1573,7 +1602,7 @@ export class PostHog extends PostHogCoreBase {
         maxBatchSize: Math.max(this.flushAt, options?.maxBatchSize ?? DEFAULT_MAX_BATCH_SIZE),
         flushIntervalMs: options?.flushInterval ?? DEFAULT_FLUSH_INTERVAL_MS,
         maxQueueSize,
-        maxEventBytes: Math.floor(maxEventBytes),
+        maxEventBytes: () => this._aiEventCap.limit(),
       },
       () => this._getCaptureAiSender(),
       this._logger,
@@ -2281,10 +2310,11 @@ export class PostHog extends PostHogCoreBase {
    *
    * Takes the same arguments as `capture()` and goes through the same `before_send`. The event is
    * queued separately from other events. The SDK doesn't redact or truncate prompts, outputs or media,
-   * but an event over `captureAiMaxEventBytes` (8 MiB plus 64 KiB by default) is sent without
+   * but an event over the limit (your project's cap, or a lower `captureAiMaxEventBytes`) is sent without
    * `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and
-   * `$ai_tools`, and one still over it is dropped. PostHog drops an event sent here whose name
-   * doesn't start with `$ai_`. `capture()` never sends events here, even ones named `$ai_*`.
+   * `$ai_tools`, and one still over it is dropped. An event PostHog refuses as too large is sent once
+   * more without them. PostHog drops an event sent here whose name doesn't start with `$ai_`.
+   * `capture()` never sends events here, even ones named `$ai_*`.
    *
    * AI events use `flushAt`, `maxBatchSize` and `flushInterval` like other events, and
    * `captureAiCompression`, `captureAiMaxQueueSize` and `captureAiRequestTimeoutMs` instead of the analytics
@@ -2308,7 +2338,7 @@ export class PostHog extends PostHogCoreBase {
    * @param properties Properties attached only to this event
    * @param options Same options as `capture()`
    * @returns The event's UUID, or `undefined` if it wasn't queued: the SDK is disabled, opted out or
-   * shut down, the name is empty, `before_send` dropped it, or it's over `captureAiMaxEventBytes` even without its AI content. Before the SDK
+   * shut down, the name is empty, `before_send` dropped it, or it's over the limit even without its AI content. Before the SDK
    * finishes initializing it returns the UUID, and those checks run once initialization completes.
    */
   captureAi(event: string, properties?: PostHogEventProperties, options?: PostHogCaptureOptions): string | undefined {

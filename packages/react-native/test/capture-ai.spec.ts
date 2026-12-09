@@ -3,6 +3,8 @@ const { expoFiles } = vi.hoisted(() => ({
   expoFiles: {
     files: {} as Record<string, string>,
     readDelayMs: 0,
+    // Extra delay for files outside the cache directory, such as the events storage.
+    stateReadDelayMs: 0,
     failingReads: new Set<string>(),
     // Folders created; a folder holding a file also exists. A file written outside one fails, as on a device.
     directories: new Set<string>(['', 'cache/']),
@@ -59,8 +61,9 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
         this.path = directory.uri + name
       }
       async text(): Promise<string> {
-        if (expoFiles.readDelayMs > 0) {
-          await new Promise((resolve) => setTimeout(resolve, expoFiles.readDelayMs))
+        const delayMs = expoFiles.readDelayMs + (this.path.startsWith('cache/') ? 0 : expoFiles.stateReadDelayMs)
+        if (delayMs > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs))
         }
         expoFiles.read(this.path)
         const content = expoFiles.files[this.path]
@@ -135,6 +138,7 @@ describe('React Native captureAi', () => {
     requests = []
     cache = expoFiles.files = {}
     expoFiles.readDelayMs = 0
+    expoFiles.stateReadDelayMs = 0
     expoFiles.failingReads.clear()
     expoFiles.directories = new Set(['', 'cache/'])
     expoFiles.failingDirectoryCreates = 0
@@ -259,12 +263,14 @@ describe('React Native captureAi', () => {
     client.debug(true)
 
     try {
-      expect(client.captureAi('$ai_generation', { prompt: `SECRET-MARKER ${'x'.repeat(5000)}` })).toBeUndefined()
+      expect(client.captureAi('$ai_generation', { prompt: `SECRET-MARKER ${'x'.repeat(100_000)}` })).toBeUndefined()
       expect(client.captureAi('$ai_span', { name: 'small' })).toEqual(expect.any(String))
       await client.flush()
 
       const output = logs.flatMap((spy) => spy.mock.calls.map((args) => args.join(' '))).join('\n')
-      expect(output).toMatch(/Dropping AI event "\$ai_generation": \d+ bytes is over the 2000-byte limit/)
+      expect(output).toMatch(
+        /Dropping AI event "\$ai_generation": its \d+ bytes of properties are over the 2000-byte limit/
+      )
       expect(output).not.toContain('SECRET-MARKER')
       expect(sent(AI_PATH)).toEqual([['$ai_span']])
     } finally {
@@ -285,7 +291,7 @@ describe('React Native captureAi', () => {
 
     try {
       const uuid = client.captureAi('$ai_generation', {
-        $ai_input: [{ role: 'user', content: `SECRET-MARKER ${'x'.repeat(5000)}` }],
+        $ai_input: [{ role: 'user', content: `SECRET-MARKER ${'x'.repeat(100_000)}` }],
         $ai_output_choices: [{ role: 'assistant', content: 'reply' }],
         $ai_model: 'gpt',
         $ai_content_removal_reason: 'custom',
@@ -300,10 +306,12 @@ describe('React Native captureAi', () => {
       expect(event.properties).not.toHaveProperty('$ai_output_choices')
       expect(event.properties.$ai_model).toBe('gpt')
       expect(event.properties.$ai_content_removal_reason).toBe('event_too_large')
-      expect(event.properties.$ai_event_bytes_before_removal).toBeGreaterThan(5000)
+      expect(event.properties.$ai_event_bytes_before_removal).toBeGreaterThan(100_000)
       expect(errors).toEqual([])
       const output = logs.flatMap((spy) => spy.mock.calls.map((args) => args.join(' '))).join('\n')
-      expect(output).toMatch(/Removed the content of AI event "\$ai_generation": \d+ bytes is now \d+ bytes/)
+      expect(output).toMatch(
+        /Removed the content of AI event "\$ai_generation": its \d+ bytes of properties are now \d+ bytes/
+      )
       expect(output).not.toContain('SECRET-MARKER')
     } finally {
       await client.shutdown()
@@ -318,7 +326,7 @@ describe('React Native captureAi', () => {
     const errors: any[] = []
     client.on('error', (error) => errors.push(error))
 
-    expect(client.captureAi('$ai_generation', { $ai_input: 'small', blob: 'x'.repeat(5000) })).toBeUndefined()
+    expect(client.captureAi('$ai_generation', { $ai_input: 'small', blob: 'x'.repeat(100_000) })).toBeUndefined()
     await client.flush()
 
     expect(sent(AI_PATH)).toEqual([])
@@ -331,7 +339,7 @@ describe('React Native captureAi', () => {
     const errors: any[] = []
     client.on('error', (error) => errors.push(error))
 
-    expect(client.captureAi('$ai_generation', { blob: 'x'.repeat(5000) })).toBeUndefined()
+    expect(client.captureAi('$ai_generation', { blob: 'x'.repeat(100_000) })).toBeUndefined()
     const first = client.captureAi('$ai_span', { name: 'first' })
     client.captureAi('$ai_span', { name: 'second' })
 
@@ -350,16 +358,7 @@ describe('React Native captureAi', () => {
       throw new Error('listener failed')
     })
 
-    expect(() => client.captureAi('$ai_generation', { blob: 'x'.repeat(5000) })).not.toThrow()
-  })
-
-  it('uses the default limit when captureAiMaxEventBytes is above it', async () => {
-    const client = await newPostHog({ captureAiMaxEventBytes: 1024 * 1024 * 1024 })
-
-    expect(client.captureAi('$ai_generation', { blob: 'x'.repeat(1024 * 1024) })).toEqual(expect.any(String))
-    await client.flush()
-
-    expect(sent(AI_PATH)).toEqual([['$ai_generation']])
+    expect(() => client.captureAi('$ai_generation', { blob: 'x'.repeat(100_000) })).not.toThrow()
   })
 
   it('starts a new AI request before a batch would pass 5 MiB of event bytes', async () => {
@@ -730,9 +729,17 @@ describe('React Native captureAi', () => {
     expect(storedFiles()).toEqual([])
   })
 
-  it('drops and reports stored AI events over a captureAiMaxEventBytes lowered since they were queued', async () => {
-    await queueStoredAiEvents(3)
-    const [small, , large] = storedFiles()
+  it('strips or drops stored AI events over a captureAiMaxEventBytes lowered since they were queued', async () => {
+    respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
+    const earlier = await newPostHog({ flushAt: 10 })
+    earlier.captureAi('$ai_generation', { index: 0 })
+    const noContent = earlier.captureAi('$ai_generation', { index: 1, blob: 'x'.repeat(100_000) })
+    earlier.captureAi('$ai_generation', { index: 2, $ai_input: 'x'.repeat(100_000) })
+    await earlier.flush()
+    await earlier.shutdown()
+    posthog = undefined
+    respond = () => ({ status: 200, body: { results: {} } })
+    requests = []
     const client = new PostHog('test-token', {
       flushInterval: 0,
       preloadFeatureFlags: false,
@@ -748,13 +755,11 @@ describe('React Native captureAi', () => {
     await client.ready()
     await client.flush()
 
-    expect(requests.flatMap((request) => request.body.batch.map((event) => event.properties?.index))).toEqual([0])
-    expect(errors.flatMap((error) => error.drops ?? [])).toEqual([
-      { uuid: expect.any(String), details: 'event too large' },
-      { uuid: expect.any(String), details: 'event too large' },
-    ])
-    expect(storedFiles()).not.toContain(large)
-    expect(storedFiles()).not.toContain(small)
+    const sentEvents = requests.flatMap((request) => request.body.batch)
+    expect(sentEvents.map((event) => event.properties?.index)).toEqual([0, 2])
+    expect(sentEvents[1].properties).not.toHaveProperty('$ai_input')
+    expect(errors.flatMap((error) => error.drops ?? [])).toEqual([{ uuid: noContent, details: 'event too large' }])
+    expect(storedFiles()).toEqual([])
   })
 
   it('sends no AI events once shutdown() times out while stored events are being read', async () => {
@@ -1086,7 +1091,7 @@ describe('React Native captureAi', () => {
     vi.spyOn((client as any)._logger, 'warn').mockImplementation(() => {})
     const trigger = vi.spyOn(client as any, '_maybeActivateEventTrigger')
 
-    expect(client.captureAi('$ai_generation', { blob: 'x'.repeat(2500) })).toBeUndefined()
+    expect(client.captureAi('$ai_generation', { blob: 'x'.repeat(100_000) })).toBeUndefined()
     expect(trigger).not.toHaveBeenCalledWith('$ai_generation')
 
     client.captureAi('$ai_generation', { $ai_input: 'short' })
@@ -1098,7 +1103,7 @@ describe('React Native captureAi', () => {
     vi.spyOn((client as any)._logger, 'warn').mockImplementation(() => {})
     const triggerGroups = vi.spyOn(client as any, '_maybeActivateTriggerGroups')
 
-    expect(client.captureAi('$ai_generation', { blob: 'x'.repeat(2500) })).toBeUndefined()
+    expect(client.captureAi('$ai_generation', { blob: 'x'.repeat(100_000) })).toBeUndefined()
     expect(triggerGroups).not.toHaveBeenCalled()
 
     client.captureAi('$ai_generation', { $ai_input: 'short' })
@@ -1719,6 +1724,509 @@ describe('React Native captureAi', () => {
       await second.flush()
 
       expect(sent(AI_PATH)).toEqual([['$ai_span']])
+    })
+  })
+
+  describe('AI event cap learned from capture', () => {
+    const CONTENT_PROPERTIES = [
+      '$ai_input',
+      '$ai_output',
+      '$ai_output_choices',
+      '$ai_input_state',
+      '$ai_output_state',
+      '$ai_tools',
+    ]
+    let errors: any[]
+    let warn: ReturnType<typeof vi.spyOn>
+
+    beforeEach(() => {
+      errors = []
+      warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      warn.mockRestore()
+    })
+
+    const newClient = async (options: PostHogOptions = {}, token = 'test-token'): Promise<PostHog> => {
+      posthog = new PostHog(token, {
+        flushInterval: 0,
+        flushAt: 10,
+        preloadFeatureFlags: false,
+        captureAppLifecycleEvents: false,
+        captureAiCompression: 'none',
+        disableCompression: true,
+        ...options,
+      })
+      vi.spyOn((posthog as any)._logger, 'warn').mockImplementation(() => {})
+      posthog.on('error', (error) => errors.push(error))
+      await posthog.ready()
+      return posthog
+    }
+
+    /** Answers AI requests with `responses` in order, then with plain 200s. */
+    const answerAi = (...responses: CaptureResponse[]): void => {
+      respond = (request) =>
+        request.path === AI_PATH
+          ? (responses.shift() ?? { status: 200, body: { results: {} } })
+          : { status: 200, body: { results: {} } }
+    }
+
+    // Lower case on purpose: the header is read case-insensitively, and the fetch stub looks names up in lower case.
+    const capResponse = (
+      cap: string | undefined,
+      status = 200,
+      results: Record<string, unknown> = {}
+    ): CaptureResponse => ({
+      status,
+      body: { results },
+      headers: cap === undefined ? {} : { 'posthog-max-event-bytes': cap },
+    })
+
+    const tooBig = (limit: number, size: number): Record<string, unknown> => ({
+      result: 'drop',
+      details: 'ai_event_too_big',
+      limit,
+      size,
+    })
+
+    const captureOfSize = (client: PostHog, bytes: number, event = '$ai_generation'): string =>
+      client.captureAi(event, {
+        $ai_model: 'model-a',
+        $ai_input: 'x'.repeat(bytes),
+        $ai_output_choices: [{ role: 'assistant' }],
+      })!
+
+    /** Flushes one small event answered with `response`, so the client reads its header. */
+    const learnFrom = async (client: PostHog, response: CaptureResponse): Promise<void> => {
+      answerAi(response)
+      client.captureAi('$ai_span', {})
+      await client.flush()
+      answerAi()
+    }
+
+    const sentCopiesOf = (uuid: string): any[] =>
+      requests
+        .filter((request) => request.path === AI_PATH)
+        .flatMap((request) => request.body.batch)
+        .filter((event) => event.uuid === uuid)
+
+    const hasContent = (event: any): boolean => '$ai_input' in event.properties
+
+    const capWarnings = (): string[] =>
+      warn.mock.calls
+        .map((args: unknown[]) => args.join(' '))
+        .filter((message: string) => message.includes('captureAiMaxEventBytes'))
+
+    const storedEventOf = (uuid: string): { file: string; event: any } | undefined => {
+      const file = storedFiles().find((path) => path.endsWith(`_${uuid}.event`))
+      return file === undefined ? undefined : { file, event: JSON.parse(cache[file]) }
+    }
+
+    it('starts at 12000000 bytes and raises the limit to a larger cap from capture', async () => {
+      const client = await newClient()
+      const before = captureOfSize(client, 12_500_000)
+      await learnFrom(client, capResponse('13000000'))
+
+      const after = captureOfSize(client, 12_500_000)
+      await client.flush()
+
+      expect(sentCopiesOf(before).map(hasContent)).toEqual([false])
+      expect(sentCopiesOf(after).map(hasContent)).toEqual([true])
+      expect(errors).toEqual([])
+    })
+
+    it('lowers the limit to a smaller cap from capture, stripping a larger event before sending it', async () => {
+      const client = await newClient()
+      await learnFrom(client, capResponse('5000000'))
+
+      const uuid = captureOfSize(client, 6_000_000)
+      await client.flush()
+
+      const [sentEvent] = sentCopiesOf(uuid)
+      expect(sentCopiesOf(uuid)).toHaveLength(1)
+      expect(hasContent(sentEvent)).toBe(false)
+      expect(sentEvent.properties.$ai_content_removal_reason).toBe('event_too_large')
+      expect(sentEvent.properties.$ai_event_bytes_before_removal).toBeGreaterThan(6_000_000)
+    })
+
+    it.each([400, 402])('learns the cap from an HTTP %s response and drops the batch as before', async (status) => {
+      const client = await newClient()
+      await learnFrom(client, capResponse('5000000', status))
+
+      expect(errors).toHaveLength(1)
+      expect(String(errors[0].cause?.message)).toContain(`HTTP ${status}`)
+
+      const uuid = captureOfSize(client, 6_000_000)
+      await client.flush()
+      expect(sentCopiesOf(uuid).map(hasContent)).toEqual([false])
+    })
+
+    it('learns the cap from an HTTP 503 response and keeps the batch for the resend wait as before', async () => {
+      const client = await newClient()
+      await learnFrom(client, capResponse('5000000', 503))
+
+      expect(errors).toEqual([])
+      expect(storedFiles()).toHaveLength(1)
+
+      const uuid = captureOfSize(client, 6_000_000)
+      ;(client as any)._aiLane._resendAt = 0
+      await client.flush()
+      expect(sentCopiesOf(uuid).map(hasContent)).toEqual([false])
+    })
+
+    it.each(['', '12MB', '-1', '0', '999999', '48000001', '1e7'])('ignores a malformed cap %j', async (cap) => {
+      const client = await newClient()
+      await learnFrom(client, capResponse('13000000'))
+      await learnFrom(client, capResponse(cap))
+
+      const under = captureOfSize(client, 12_500_000)
+      const over = captureOfSize(client, 13_500_000)
+      await client.flush()
+
+      expect(sentCopiesOf(under).map(hasContent)).toEqual([true])
+      expect(sentCopiesOf(over).map(hasContent)).toEqual([false])
+    })
+
+    it('keeps the last learned cap when a response has no header', async () => {
+      const client = await newClient()
+      await learnFrom(client, capResponse('13000000'))
+      await learnFrom(client, capResponse(undefined))
+
+      const uuid = captureOfSize(client, 12_500_000)
+      await client.flush()
+
+      expect(sentCopiesOf(uuid).map(hasContent)).toEqual([true])
+    })
+
+    it('keeps a captureAiMaxEventBytes below the learned cap, without a warning', async () => {
+      const client = await newClient({ captureAiMaxEventBytes: 2_000_000 })
+      await learnFrom(client, capResponse('12000000'))
+
+      const uuid = captureOfSize(client, 3_000_000)
+      await client.flush()
+
+      expect(sentCopiesOf(uuid).map(hasContent)).toEqual([false])
+      expect(capWarnings()).toEqual([])
+    })
+
+    it('uses a captureAiMaxEventBytes above the starting cap until capture names a lower cap, warning once', async () => {
+      const client = await newClient({ captureAiMaxEventBytes: 30_000_000 })
+      const before = captureOfSize(client, 20_000_000)
+      await client.flush()
+      await learnFrom(client, capResponse('12000000'))
+      await learnFrom(client, capResponse('12000000'))
+
+      const after = captureOfSize(client, 20_000_000)
+      await client.flush()
+
+      expect(sentCopiesOf(before).map(hasContent)).toEqual([true])
+      expect(sentCopiesOf(after).map(hasContent)).toEqual([false])
+      expect(capWarnings()).toEqual([
+        "[PostHog] captureAiMaxEventBytes is 30000000 bytes but this project's cap is 12000000; larger AI events lose their content",
+      ])
+    })
+
+    it.each([0, -5, 0.5, Number.NaN, '5000000'])(
+      'treats a captureAiMaxEventBytes of %j as unset, with one log',
+      async (option) => {
+        const client = await newClient({ captureAiMaxEventBytes: option as number })
+        const uuid = captureOfSize(client, 11_000_000)
+        await client.flush()
+
+        expect(sentCopiesOf(uuid).map(hasContent)).toEqual([true])
+        expect(capWarnings()).toEqual([
+          '[PostHog] captureAiMaxEventBytes must be an integer from 1 to 48000000; using the default.',
+        ])
+      }
+    )
+
+    it('clamps a captureAiMaxEventBytes above 48000000 down to it, with one log', async () => {
+      const client = await newClient({ captureAiMaxEventBytes: 50_000_000 })
+      const under = captureOfSize(client, 47_000_000)
+      await client.flush()
+      const over = captureOfSize(client, 49_000_000)
+      await client.flush()
+
+      expect(sentCopiesOf(under).map(hasContent)).toEqual([true])
+      expect(sentCopiesOf(over).map(hasContent)).toEqual([false])
+      expect(capWarnings()).toEqual([
+        '[PostHog] captureAiMaxEventBytes must be an integer from 1 to 48000000; using 48000000.',
+      ])
+    })
+
+    it('sizes a stored event against a cap learned from an earlier batch of the same flush, rewriting its file', async () => {
+      const client = await newClient()
+      answerAi(capResponse('5000000'), { status: 503 })
+      client.captureAi('$ai_span', {})
+      const queued = captureOfSize(client, 6_000_000)
+      await client.flush()
+
+      expect(requests.filter((request) => request.path === AI_PATH)).toHaveLength(2)
+      expect(sentCopiesOf(queued).map(hasContent)).toEqual([false])
+      const stored = storedEventOf(queued)!
+      const [written, rewritten] = aiFileWrites().filter((file) => file.endsWith(`_${queued}.event`))
+      expect(rewritten).toBe(stored.file)
+      // The name's leading UUIDv7 keeps the event's place in the queue on the next launch.
+      expect(rewritten.slice(0, AI_DIR.length + 36)).toBe(written.slice(0, AI_DIR.length + 36))
+      expect(storedFiles()).toEqual([stored.file])
+      expect(hasContent(stored.event)).toBe(false)
+      expect(stored.event.properties.$ai_content_removal_reason).toBe('event_too_large')
+    })
+
+    describe('an event capture refuses for its size', () => {
+      it('is sent once more without its content, under the same uuid, and reported delivered', async () => {
+        const client = await newClient()
+        const uuid = captureOfSize(client, 11_000_000)
+        answerAi(capResponse(undefined, 200, { [uuid]: tooBig(10_000_000, 11_000_200) }))
+        await client.flush()
+
+        const [first, resent] = sentCopiesOf(uuid)
+        expect(sentCopiesOf(uuid)).toHaveLength(2)
+        expect(hasContent(first)).toBe(true)
+        for (const name of CONTENT_PROPERTIES) {
+          expect(resent.properties).not.toHaveProperty(name)
+        }
+        expect(resent.properties).toMatchObject({
+          $ai_model: 'model-a',
+          $ai_content_removal_reason: 'event_too_large',
+          $ai_event_bytes_before_removal: new TextEncoder().encode(JSON.stringify(first.properties)).length,
+        })
+        expect(errors).toEqual([])
+        expect(storedFiles()).toEqual([])
+
+        const next = captureOfSize(client, 11_000_000)
+        await client.flush()
+        expect(sentCopiesOf(next).map(hasContent)).toEqual([false])
+      })
+
+      it('is rewritten in its file when the resend is kept, and sent without its content on the next launch', async () => {
+        const earlier = await newClient()
+        const uuid = captureOfSize(earlier, 20_000)
+        let refused = false
+        respond = (request) => {
+          if (request.path !== AI_PATH) {
+            return { status: 200, body: { results: {} } }
+          }
+          if (refused) {
+            return { status: 503 }
+          }
+          refused = true
+          return capResponse(undefined, 200, { [uuid]: tooBig(10_000, 21_000) })
+        }
+        await earlier.flush()
+
+        const stored = storedEventOf(uuid)!
+        expect(hasContent(stored.event)).toBe(false)
+        expect(storedFiles()).toEqual([stored.file])
+
+        await earlier.shutdown()
+        posthog = undefined
+        answerAi()
+        requests = []
+        await newClient()
+        await posthog!.flush()
+        expect(sentCopiesOf(uuid).map(hasContent)).toEqual([false])
+        expect(errors).toEqual([])
+      })
+
+      it('is reported dropped when the resend is refused too, after exactly two sends', async () => {
+        const client = await newClient()
+        const uuid = captureOfSize(client, 11_000_000)
+        const refusal = capResponse(undefined, 200, { [uuid]: tooBig(10_000_000, 11_000_200) })
+        answerAi(refusal, refusal, refusal)
+        await client.flush()
+
+        expect(sentCopiesOf(uuid)).toHaveLength(2)
+        expect(errors.map((error) => error.drops)).toEqual([[{ uuid, details: 'ai_event_too_big' }]])
+        expect(storedFiles()).toEqual([])
+      })
+
+      it('is reported dropped without a resend when it has no content to remove', async () => {
+        const client = await newClient()
+        const uuid = client.captureAi('$ai_span', { pad: 'x'.repeat(100) })!
+        answerAi(capResponse(undefined, 200, { [uuid]: tooBig(50, 150) }))
+        await client.flush()
+
+        expect(sentCopiesOf(uuid)).toHaveLength(1)
+        expect(errors.map((error) => error.drops)).toEqual([[{ uuid, details: 'ai_event_too_big' }]])
+      })
+
+      it('is reported dropped without a resend when it is still over the limit without its content', async () => {
+        const client = await newClient()
+        const uuid = client.captureAi('$ai_generation', {
+          $ai_input: 'x'.repeat(1_000_000),
+          pad: 'y'.repeat(1_100_000),
+        })!
+        answerAi(capResponse(undefined, 200, { [uuid]: tooBig(1_000_000, 2_100_100) }))
+        await client.flush()
+
+        expect(sentCopiesOf(uuid)).toHaveLength(1)
+        expect(errors.map((error) => error.drops)).toEqual([[{ uuid, details: 'ai_event_too_big' }]])
+        expect(storedFiles()).toEqual([])
+      })
+
+      it('is sent once more without its content after a 413 for a request of only that event', async () => {
+        const client = await newClient()
+        const uuid = captureOfSize(client, 1000)
+        answerAi({ status: 413 })
+        await client.flush()
+
+        expect(sentCopiesOf(uuid).map(hasContent)).toEqual([true, false])
+        expect(errors).toEqual([])
+
+        const next = captureOfSize(client, 1000)
+        await client.flush()
+        expect(sentCopiesOf(next).map(hasContent)).toEqual([true])
+      })
+
+      it('leaves a 413 for a request of several events to halve the batch, with their content', async () => {
+        const client = await newClient()
+        const uuids = [captureOfSize(client, 1000), captureOfSize(client, 1000)]
+        answerAi({ status: 413 })
+        await client.flush()
+
+        expect(
+          requests.filter((request) => request.path === AI_PATH).map((request) => request.body.batch.map((e) => e.uuid))
+        ).toEqual([uuids, [uuids[0]], [uuids[1]]])
+        expect(uuids.flatMap((uuid) => sentCopiesOf(uuid).map(hasContent))).toEqual([true, true, true, true])
+        expect(errors).toEqual([])
+      })
+
+      it('is resent at once although the AI lane never retries within a request', async () => {
+        const client = await newClient()
+        const refused = captureOfSize(client, 20_000)
+        const other = captureOfSize(client, 20_000, '$ai_span')
+        answerAi(capResponse(undefined, 200, { [refused]: tooBig(10_000, 21_000) }))
+        await client.flush()
+
+        const batches = requests
+          .filter((request) => request.path === AI_PATH)
+          .map((request) => request.body.batch.map((event) => event.uuid))
+        expect(batches).toEqual([[refused, other], [refused]])
+        expect(errors).toEqual([])
+      })
+
+      it('waits with retry events and goes out with them after the resend wait', async () => {
+        const client = await newClient()
+        const refused = captureOfSize(client, 20_000)
+        const retried = captureOfSize(client, 20_000, '$ai_span')
+        answerAi(capResponse(undefined, 200, { [refused]: tooBig(10_000, 21_000), [retried]: { result: 'retry' } }))
+        await client.flush()
+
+        expect(sentCopiesOf(refused).map(hasContent)).toEqual([true])
+        expect(hasContent(storedEventOf(refused)!.event)).toBe(false)
+
+        ;(client as any)._aiLane._resendAt = 0
+        await client.flush()
+
+        const batches = requests
+          .filter((request) => request.path === AI_PATH)
+          .map((request) => request.body.batch.map((event) => event.uuid))
+        expect(batches).toEqual([
+          [refused, retried],
+          [refused, retried],
+        ])
+        expect(sentCopiesOf(refused).map(hasContent)).toEqual([true, false])
+        expect(errors).toEqual([])
+      })
+    })
+
+    describe('across launches', () => {
+      const learnAndShutDown = async (cap: string): Promise<void> => {
+        const earlier = await newClient()
+        await learnFrom(earlier, capResponse(cap))
+        await earlier.shutdown()
+        posthog = undefined
+        requests = []
+      }
+
+      it('starts a relaunch from the cap capture named before', async () => {
+        await learnAndShutDown('5000000')
+
+        const client = await newClient()
+        const uuid = captureOfSize(client, 6_000_000)
+        await client.flush()
+
+        expect(sentCopiesOf(uuid).map(hasContent)).toEqual([false])
+      })
+
+      it('keeps a cap learned while storage loaded over the one stored by an earlier launch', async () => {
+        const earlier = await newClient()
+        await learnFrom(earlier, capResponse('13000000'))
+        answerAi({ status: 503 })
+        earlier.captureAi('$ai_generation', {})
+        await earlier.flush()
+        respond = (request) => (request.path === AI_PATH ? { status: 503 } : { status: 200, body: { results: {} } })
+        await earlier.shutdown()
+        posthog = undefined
+        requests = []
+
+        // The earlier launch's AI event goes out on the lane's timer while the events storage is still loading.
+        answerAi(capResponse('5000000'))
+        expoFiles.stateReadDelayMs = 200
+        const client = await newClient({ flushInterval: 20 })
+        expect(requests.filter((request) => request.path === AI_PATH)).toHaveLength(1)
+        await client.shutdown()
+        posthog = undefined
+        expoFiles.stateReadDelayMs = 0
+
+        const relaunched = await newClient()
+        const uuid = captureOfSize(relaunched, 6_000_000)
+        await relaunched.flush()
+        expect(sentCopiesOf(uuid).map(hasContent)).toEqual([false])
+      })
+
+      it('ignores a stored cap below 1000000 bytes', async () => {
+        await learnAndShutDown('5000000')
+        const [stateFile] = Object.keys(cache).filter((path) => cache[path].includes('capture_ai_max_event_bytes'))
+        cache[stateFile] = cache[stateFile].replace('5000000', '999999')
+
+        const client = await newClient()
+        const uuid = captureOfSize(client, 2_000_000)
+        await client.flush()
+
+        expect(sentCopiesOf(uuid).map(hasContent)).toEqual([true])
+      })
+
+      it('keeps the cap for its project token, so a client with another token does not use it', async () => {
+        await learnAndShutDown('5000000')
+
+        const client = await newClient({}, 'other-token')
+        const uuid = captureOfSize(client, 6_000_000)
+        await client.flush()
+
+        expect(sentCopiesOf(uuid).map(hasContent)).toEqual([true])
+      })
+
+      it('keeps the cap through reset(), and never sends it as an event property', async () => {
+        const client = await newClient()
+        await learnFrom(client, capResponse('5000000'))
+        client.capture('before_reset')
+        const beforeReset = captureOfSize(client, 6_000_000)
+        client.reset()
+        client.capture('after_reset')
+        const afterReset = captureOfSize(client, 6_000_000)
+        await client.flush()
+
+        expect([beforeReset, afterReset].flatMap((uuid) => sentCopiesOf(uuid).map(hasContent))).toEqual([false, false])
+        const sentProperties = requests.flatMap((request) =>
+          request.body.batch.map((event) => JSON.stringify(event.properties ?? {}))
+        )
+        expect(sentProperties.length).toBeGreaterThan(4)
+        for (const properties of sentProperties) {
+          expect(properties).not.toMatch(/max_?event_?bytes/i)
+          expect(properties).not.toContain('5000000')
+        }
+
+        await client.shutdown()
+        posthog = undefined
+        requests = []
+        const relaunched = await newClient()
+        const next = captureOfSize(relaunched, 6_000_000)
+        await relaunched.flush()
+        expect(sentCopiesOf(next).map(hasContent)).toEqual([false])
+      })
     })
   })
 })

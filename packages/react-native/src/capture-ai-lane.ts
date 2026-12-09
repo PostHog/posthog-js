@@ -1,6 +1,7 @@
 import { safeSetTimeout, uuidv7, type Logger, type PostHogEventProperties } from '@posthog/core'
 import {
   canonicalizeUuid,
+  removeAiContent,
   serializeV1Event,
   utf8Length,
   wireProblem,
@@ -12,18 +13,6 @@ import {
 } from '@posthog/core/capture-v1'
 import type { ExpoFileStorage } from './native-deps'
 
-// The properties capture_ai removes from an event over the size cap, so the rest of it is still sent.
-const AI_CONTENT_PROPERTIES = [
-  '$ai_input',
-  '$ai_output',
-  '$ai_output_choices',
-  '$ai_input_state',
-  '$ai_output_state',
-  '$ai_tools',
-]
-
-/** Capture drops AI events whose properties are over 8 MiB; the whole-event measure allows 64 KiB for the rest. */
-export const CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES = 8 * 1024 * 1024 + 64 * 1024
 export const CAPTURE_AI_DEFAULT_MAX_QUEUE_SIZE = 100
 export const CAPTURE_AI_DEFAULT_TIMEOUT_MS = 60_000
 const CAPTURE_AI_MAX_QUEUE_BYTES = 50 * 1024 * 1024
@@ -39,7 +28,11 @@ export interface CaptureAiLaneSettings {
   maxBatchSize: number
   flushIntervalMs: number
   maxQueueSize: number
-  maxEventBytes: number
+  /**
+   * The largest serialized `properties` an event can have to be sent whole, as capture measures them. Read as each
+   * event is queued and as each batch is built.
+   */
+  maxEventBytes: () => number
 }
 
 /**
@@ -59,10 +52,10 @@ const heldFilesByProjectToken = new Map<string, Set<string>>()
 
 /** A file's name before the suffix: a fresh UUIDv7, then the event's size, properties size and uuid. */
 const FILE_NAME =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}_(\d+)_(\d+)_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
+  /^([0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12})_(\d+)_(\d+)_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
 
-const fileName = ({ uuid, bytes, propertiesBytes }: QueuedAiEvent): string =>
-  `${uuidv7()}_${bytes}_${propertiesBytes}_${uuid}`
+const fileName = ({ uuid, bytes, propertiesBytes }: QueuedAiEvent, order: string = uuidv7()): string =>
+  `${order}_${bytes}_${propertiesBytes}_${uuid}`
 
 /** A queued event. With files, its `json` is let go once its file is written, and read back when its batch is sent. */
 type QueuedAiEvent = Omit<SerializedV1Event, 'json'> & { json?: string }
@@ -144,15 +137,19 @@ export class CaptureAiLane {
       return drop('invalid event')
     }
     let event: SerializedV1Event
-    const { maxEventBytes, flushAt } = this._settings
+    const { flushAt } = this._settings
+    const maxEventBytes = this._settings.maxEventBytes()
     try {
       event = serializeV1Event({ ...message, uuid })
-      const stripped = event.bytes > maxEventBytes ? removeAiContent(message, event.propertiesBytes) : undefined
+      const stripped =
+        event.propertiesBytes > maxEventBytes ? removeAiContent(message, event.propertiesBytes) : undefined
       if (stripped) {
-        const before = event.bytes
+        const before = event.propertiesBytes
         event = serializeV1Event({ ...stripped, uuid })
-        if (event.bytes <= maxEventBytes) {
-          this._logger.warn(`Removed the content of AI event "${name}": ${before} bytes is now ${event.bytes} bytes.`)
+        if (event.propertiesBytes <= maxEventBytes) {
+          this._logger.warn(
+            `Removed the content of AI event "${name}": its ${before} bytes of properties are now ${event.propertiesBytes} bytes.`
+          )
         }
       }
     } catch (e) {
@@ -161,8 +158,10 @@ export class CaptureAiLane {
       this._logger.error(`Dropping AI event "${name}": it could not be serialized (${errorType}).`)
       return drop('unserializable event')
     }
-    if (event.bytes > maxEventBytes) {
-      this._logger.warn(`Dropping AI event "${name}": ${event.bytes} bytes is over the ${maxEventBytes}-byte limit.`)
+    if (event.propertiesBytes > maxEventBytes) {
+      this._logger.warn(
+        `Dropping AI event "${name}": its ${event.propertiesBytes} bytes of properties are over the ${maxEventBytes}-byte limit.`
+      )
       return drop('event too large')
     }
 
@@ -282,7 +281,7 @@ export class CaptureAiLane {
       if (queued.length === 0) {
         break
       }
-      const { batch, retried } = await this._readBatch(queued)
+      const { batch, retried, refitted } = await this._readBatch(queued)
       if (this._stopped) {
         return
       }
@@ -297,11 +296,12 @@ export class CaptureAiLane {
       const kept = await this._sender().send([...batch.keys()], {
         signal: sendAbort.signal,
         keepUnsent: true,
-        // A batch missing an unreadable event is no longer the same request.
-        retryOf: exactResend && batch.size === queued.length ? resend.request : undefined,
+        // A batch missing an unreadable event, or with an event stripped since, is no longer the same request.
+        retryOf: exactResend && batch.size === queued.length && !refitted ? resend.request : undefined,
         onDeferred: (reason) => {
           deferral = reason
         },
+        stripAiContent: (event) => this._stripRefused(event, batch.get(event)),
       })
       this._sendAbort = undefined
       const keptEvents = new Set(kept)
@@ -378,19 +378,26 @@ export class CaptureAiLane {
    * The batch's events as sent, each with its queued event. Events whose file is missing or cut off are dropped from
    * the queue. An event whose read threw moves to the back of the queue to be read again, and is dropped once
    * reading it has failed `MAX_FILE_READ_ATTEMPTS` times; `retried` lists those still queued to be read again. An
-   * event evicted while its read was pending stays out of the queue.
+   * event evicted while its read was pending stays out of the queue. An event over the limit, which can have fallen
+   * since the event was queued, is stripped of its AI content and stored again (`refitted`), or dropped when still over
+   * it.
    */
-  private async _readBatch(
-    queued: QueuedAiEvent[]
-  ): Promise<{ batch: Map<SerializedV1Event, QueuedAiEvent>; retried: QueuedAiEvent[] }> {
+  private async _readBatch(queued: QueuedAiEvent[]): Promise<{
+    batch: Map<SerializedV1Event, QueuedAiEvent>
+    retried: QueuedAiEvent[]
+    refitted: boolean
+  }> {
     const jsons = await Promise.all(queued.map((item) => item.json ?? this._readFile(item)))
     const batch = new Map<SerializedV1Event, QueuedAiEvent>()
     if (this._stopped) {
-      return { batch, retried: [] }
+      return { batch, retried: [], refitted: false }
     }
+    const maxEventBytes = this._settings.maxEventBytes()
     const stillQueued = new Set(this._events)
     const unreadable = new Set<QueuedAiEvent>()
+    const tooLarge = new Set<QueuedAiEvent>()
     const retried: QueuedAiEvent[] = []
+    let refitted = false
     queued.forEach((item, i) => {
       const json = jsons[i]
       if (json === READ_FAILED) {
@@ -404,18 +411,79 @@ export class CaptureAiLane {
       } else if (json === undefined) {
         unreadable.add(item)
       } else {
-        batch.set({ uuid: item.uuid, json, bytes: item.bytes, propertiesBytes: item.propertiesBytes }, item)
+        const event = { uuid: item.uuid, json, bytes: item.bytes, propertiesBytes: item.propertiesBytes }
+        if (event.propertiesBytes <= maxEventBytes) {
+          batch.set(event, item)
+          return
+        }
+        const stripped = withoutAiContent(event)
+        if (!stripped || stripped.propertiesBytes > maxEventBytes) {
+          // An event evicted while its read was pending was reported then.
+          if (stillQueued.has(item)) {
+            tooLarge.add(item)
+          }
+          return
+        }
+        this._logger.warn(
+          `Removed the content of a queued AI event: its ${event.propertiesBytes} bytes of properties are now ${stripped.propertiesBytes} bytes.`
+        )
+        this._replaceStored(item, stripped)
+        batch.set(stripped, item)
+        refitted = true
       }
     })
     if (unreadable.size > 0) {
       this._logger.warn(`Dropping ${unreadable.size} stored AI event(s) that could not be read back.`)
     }
-    if (unreadable.size > 0 || retried.length > 0) {
+    if (tooLarge.size > 0) {
+      this._logger.warn(`Dropping ${tooLarge.size} queued AI event(s) over the ${maxEventBytes}-byte limit.`)
+    }
+    if (unreadable.size > 0 || tooLarge.size > 0 || retried.length > 0) {
       const moved = new Set(retried)
       // In memory only: after a relaunch the folder's order puts them back where they were captured.
-      this._setQueue([...this._events.filter((item) => !unreadable.has(item) && !moved.has(item)), ...retried])
+      this._setQueue([
+        ...this._events.filter((item) => !unreadable.has(item) && !tooLarge.has(item) && !moved.has(item)),
+        ...retried,
+      ])
     }
-    return { batch, retried }
+    if (tooLarge.size > 0) {
+      this._onLocalDrops([...tooLarge].map(({ uuid }) => ({ uuid, details: 'event too large' })))
+    }
+    return { batch, retried, refitted }
+  }
+
+  /**
+   * Strips an event capture refused for its size, in place, as the sender tracks the batch's events by identity, and
+   * stores it again so a relaunch sends what was resent. Undefined when it has no AI content, or is still over the
+   * limit without it, so it is reported dropped rather than uploaded only to be refused again.
+   */
+  private _stripRefused(event: SerializedV1Event, item: QueuedAiEvent | undefined): SerializedV1Event | undefined {
+    const stripped = item && withoutAiContent(event)
+    if (!stripped || stripped.propertiesBytes > this._settings.maxEventBytes()) {
+      return undefined
+    }
+    this._logger.warn(
+      `Removed the content of an AI event PostHog refused as too large: its ${event.propertiesBytes} bytes of properties are now ${stripped.propertiesBytes} bytes.`
+    )
+    this._replaceStored(item, stripped)
+    return Object.assign(event, stripped)
+  }
+
+  /**
+   * Replaces a queued event with its stripped copy. Its file is written again under a name that keeps its place in the
+   * queue, then the old file is deleted, so a crash between the two leaves a copy of the event rather than none.
+   */
+  private _replaceStored(item: QueuedAiEvent, stripped: SerializedV1Event): void {
+    const file = this._fileNames.get(item)
+    Object.assign(item, stripped)
+    if (!this._files || !this._loaded || file === undefined) {
+      return
+    }
+    const renamed = fileName(item, FILE_NAME.exec(file)![1])
+    this._fileNames.set(item, renamed)
+    this._heldFiles()?.add(renamed)
+    this._storeFile(item, renamed)
+    this._removeFile(file)
   }
 
   private _scheduleFlush(): void {
@@ -468,7 +536,6 @@ export class CaptureAiLane {
 
   private async _load(): Promise<void> {
     const restored: QueuedAiEvent[] = []
-    const tooLarge: CaptureDroppedEvent[] = []
     try {
       if (this._files) {
         const held = this._heldFiles()!
@@ -482,25 +549,13 @@ export class CaptureAiLane {
             continue
           }
           held.add(file)
-          const [, bytes, propertiesBytes, uuid] = FILE_NAME.exec(file)!
-          // An earlier launch can have queued it under a higher `captureAiMaxEventBytes`.
-          if (Number(bytes) > this._settings.maxEventBytes) {
-            tooLarge.push({ uuid, details: 'event too large' })
-            this._removeFile(file)
-            continue
-          }
+          const [, , bytes, propertiesBytes, uuid] = FILE_NAME.exec(file)!
           const item: QueuedAiEvent = { uuid, bytes: Number(bytes), propertiesBytes: Number(propertiesBytes) }
           this._fileNames.set(item, file)
           restored.push(item)
         }
       }
     } finally {
-      if (tooLarge.length > 0) {
-        this._logger.warn(
-          `Dropping ${tooLarge.length} stored AI event(s) over the ${this._settings.maxEventBytes}-byte limit.`
-        )
-        this._onLocalDrops(tooLarge)
-      }
       this._loaded = true
       // Events captured while stored events loaded go after the earlier launch's, and get their files now.
       if (!this._stopped && (restored.length > 0 || this._events.length > 0)) {
@@ -589,13 +644,19 @@ export class CaptureAiLane {
         this._fileNames.set(event, file)
         this._heldFiles()?.add(file)
         // Only events captured this launch are without a file, and they still hold their JSON.
-        void this._writeFile(file, event.json!).then((stored) => {
-          if (stored) {
-            event.json = undefined
-          }
-        })
+        this._storeFile(event, file)
       }
     }
+  }
+
+  /** Writes the event's JSON to `file`, then lets go of it unless a stripped copy has replaced it meanwhile. */
+  private _storeFile(event: QueuedAiEvent, file: string): void {
+    const json = event.json!
+    void this._writeFile(file, json).then((stored) => {
+      if (stored && event.json === json) {
+        event.json = undefined
+      }
+    })
   }
 
   /** Resolves true once `json` is in the file, or false when the write failed or the file was deleted first. */
@@ -659,25 +720,23 @@ export class CaptureAiLane {
   }
 }
 
-/**
- * A copy of the message without its AI content properties, marked with why and how many `properties` bytes it had, or
- * undefined when it has none of them.
- */
-function removeAiContent(message: PostHogEventProperties, propertiesBytes: number): PostHogEventProperties | undefined {
-  const properties = message.properties
-  if (typeof properties !== 'object' || properties === null) {
+/** The serialized event without its AI content, or undefined when it has none or cannot be read. */
+function withoutAiContent(event: SerializedV1Event): SerializedV1Event | undefined {
+  let stripped: PostHogEventProperties | undefined
+  try {
+    stripped = removeAiContent(JSON.parse(event.json), event.propertiesBytes)
+  } catch {
     return undefined
   }
-  if (!AI_CONTENT_PROPERTIES.some((key) => key in properties)) {
+  if (!stripped) {
     return undefined
   }
-  const kept = Object.fromEntries(Object.entries(properties).filter(([key]) => !AI_CONTENT_PROPERTIES.includes(key)))
+  // `properties` keeps its place as the last key, as `serializeV1Event` writes it.
+  const json = JSON.stringify(stripped)
   return {
-    ...message,
-    properties: {
-      ...kept,
-      $ai_content_removal_reason: 'event_too_large',
-      $ai_event_bytes_before_removal: propertiesBytes,
-    },
+    uuid: event.uuid,
+    json,
+    bytes: utf8Length(json),
+    propertiesBytes: utf8Length(JSON.stringify(stripped.properties)),
   }
 }
