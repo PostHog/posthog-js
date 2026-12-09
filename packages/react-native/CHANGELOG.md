@@ -1,5 +1,13 @@
 # posthog-react-native
 
+## 5.2.0
+
+### Minor Changes
+
+- [#6026](https://github.com/PostHog/posthog-js/pull/6026) [`3f49e46`](https://github.com/PostHog/posthog-js/commit/3f49e4607fbd0797e3ba85a46c95975fb9002cdc) Thanks [@ioannisj](https://github.com/ioannisj)! - Send `$feature_flag_called` for the session replay trigger group flags, once per flag key and value on each app launch however many groups name the flag, unless `sendFeatureFlagEvent` is off. A user whose SDK evaluates a group flag now counts as exposed to an experiment on that flag. Until `/flags` responds, the first report of a launch can carry a cached flag value.
+
+  The session replay linked flag (`linkedFlag`) is now reported as called by the JavaScript layer too, `false` included, while session replay is enabled. Until the app runs native SDK versions in which the embedded native SDK skips its own linked flag report under React Native, both the JavaScript layer and the native SDK report it, so the flag gets two `$feature_flag_called` events, one per layer. (2026-12-09)
+
 ## 5.1.1
 
 ### Patch Changes

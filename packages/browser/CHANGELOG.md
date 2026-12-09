@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.458.1
+
+### Patch Changes
+
+- [#6117](https://github.com/PostHog/posthog-js/pull/6117) [`3f547bc`](https://github.com/PostHog/posthog-js/commit/3f547bca482d125829c187e9d4e55a82f11823b8) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Fix a Firefox page freeze of about 10 seconds when session replay records canvases (`recordCanvas`) and the page hands a canvas to a Web Worker after recording has started; in Firefox those canvases are no longer recorded
+  (2026-12-09)
+
 ## 1.458.0
 
 ### Minor Changes
