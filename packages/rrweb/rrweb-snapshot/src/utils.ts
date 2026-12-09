@@ -154,12 +154,18 @@ export function escapeImportStatement(rule: CSSImportRule): string {
 // An `@import`'s layer, supports() and media conditions apply to the rules it
 // imports, so they wrap the inlined text. An `@import` left in that text (an
 // unreadable nested sheet) is invalid inside the block and ignored on replay.
-function inlineImport(rule: CSSImportRule, css: string | null): string | null {
-  const { layerName, supportsText, media } = rule;
-  if (!css) return css;
+// So is `@namespace`, which would drop its rules too: such a sheet stays as is.
+// `mediaText` is the only condition a page can change after load.
+function inlineImport(
+  rule: CSSImportRule,
+  css: string | null,
+  mediaText = rule.media.mediaText,
+): string | null {
+  const { layerName, supportsText } = rule;
+  if (!css || css.includes('@namespace')) return css;
   if (layerName != null) css = `@layer ${layerName}{${css}}`;
   if (supportsText) css = `@supports (${supportsText}){${css}}`;
-  if (media.length) css = `@media ${media.mediaText}{${css}}`;
+  if (mediaText) css = `@media ${mediaText}{${css}}`;
   return css;
 }
 
@@ -446,6 +452,7 @@ type CapturedImport = {
   sheet: CSSStyleSheet;
   rules: CSSRule[];
   sheetHref: string | null;
+  mediaText: string;
 } | null;
 
 export function createStylesheetTextCursor(
@@ -501,7 +508,12 @@ export function createStylesheetTextCursor(
           sheetHref = imported.ownerNode.baseURI;
         }
         const snapshot = Array.from(importedRules);
-        capturedImports.set(rule, { sheet: imported, rules: snapshot, sheetHref });
+        capturedImports.set(rule, {
+          sheet: imported,
+          rules: snapshot,
+          sheetHref,
+          mediaText: rule.media.mediaText,
+        });
         walk.push({ sheet: imported, rules: snapshot, index: 0 });
       } catch (e) {
         // unreadable (e.g. cross-origin): traversal keeps the statement fallback
@@ -622,8 +634,10 @@ export function createStylesheetTextCursor(
     try {
       let importStringified: string | null;
       try {
+        const captured = capturedImports.get(rule);
         importStringified =
-          inlineImport(rule, nested) || escapeImportStatement(rule);
+          (captured && inlineImport(rule, nested, captured.mediaText)) ||
+          escapeImportStatement(rule);
       } catch (e) {
         importStringified = rule.cssText;
       }

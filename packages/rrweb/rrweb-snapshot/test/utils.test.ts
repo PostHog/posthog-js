@@ -462,6 +462,45 @@ describe('utils', () => {
             '@import url("https://fonts.example/f.css");.box { width: 200px; }}',
         );
       });
+
+      it('leaves a sheet that declares a namespace unwrapped', () => {
+        const svg = sheetOf(
+          [
+            { cssText: '@namespace svg url("http://www.w3.org/2000/svg");' },
+            { cssText: 'svg|circle { fill: red; }' },
+          ],
+          'https://example.com/icons.css',
+        );
+        const sheet = sheetOf(
+          [importOf(svg, { layerName: 'icons' })],
+          'https://example.com/main.css',
+        );
+        expect(stringify(sheet)).toBe(
+          '@namespace svg url("http://www.w3.org/2000/svg");' +
+            'svg|circle { fill: red; }',
+        );
+      });
+    });
+
+    it('wraps with the conditions the import had when the cursor was created', () => {
+      const rule = importOf(
+        sheetOf(
+          Array.from({ length: 5 }, (_, i) => ({ cssText: `.r${i} {}` })),
+          'https://example.com/imported.css',
+        ),
+        { mediaText: 'screen' },
+      );
+      const sheet = sheetOf([rule], 'https://example.com/main.css');
+      const singlePass = stringifyStylesheet(sheet);
+
+      const cursor = createStylesheetTextCursor(sheet);
+      expect(cursor.advance(1)).toBe(false);
+      (rule as CSSImportRule).media.mediaText = 'print';
+      while (!cursor.advance(1)) {
+        // drain
+      }
+      expect(cursor.text()).toBe(singlePass);
+      expect(singlePass).toMatch(/^@media screen\{/);
     });
   });
 
