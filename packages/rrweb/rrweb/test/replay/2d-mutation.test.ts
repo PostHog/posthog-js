@@ -328,6 +328,38 @@ describe('canvas2DMutation', () => {
     ]);
   });
 
+  it('rejects an event with an unsupported argument only after its bitmap decodes', async () => {
+    const context = Object.create({ drawImage: vi.fn() }) as CanvasRenderingContext2D;
+    vi.spyOn(canvas, 'getContext').mockImplementation(() => context);
+    (global as any).createImageBitmap = vi.fn(
+      () => new Promise((resolve) => setTimeout(() => resolve('frame'), 1000)),
+    );
+    let isRejected = false;
+    const mutation = canvas2DMutation({
+      event: {} as Parameters<Replayer['applyIncremental']>[0],
+      mutations: [
+        {
+          property: 'drawImage',
+          args: [
+            { rr_type: 'ImageBitmap', args: [{ rr_type: 'Blob', data: [] }] },
+            { rr_type: 'UnexpectedGlobal', args: [] },
+          ],
+        },
+      ],
+      target: canvas,
+      imageMap: new Map(),
+      errorHandler: () => {},
+    }).catch(() => {
+      isRejected = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(isRejected).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    await mutation;
+    expect(isRejected).toBe(true);
+  });
+
   it('applies a mutation after an earlier slow one when the mutation between them fails', async () => {
     const applied: string[] = [];
     const context = Object.create({
