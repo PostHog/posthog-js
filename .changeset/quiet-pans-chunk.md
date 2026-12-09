@@ -3,4 +3,4 @@
 'posthog-js': patch
 ---
 
-perf: reduce main-thread blocking when gzipping large request bodies in Firefox
+Reduce main-thread blocking when gzipping large request bodies in Firefox
