@@ -26,6 +26,7 @@ import {
   newSessionId,
 } from './extensions/session'
 import { validateServerBuild } from './extensions/server-build'
+import { warnIfVulnerableMcpSdk } from './extensions/sdk-advisories'
 import { instrumentLowLevelServer } from './extensions/instrument-lowlevel'
 import { instrumentHighLevelServer } from './extensions/instrument-highlevel'
 import { getFeedbackToolDescriptor, resolveCollectFeedbackOptions } from './extensions/feedback'
@@ -103,6 +104,7 @@ function instrument(server: unknown, posthog: PostHog, options: MCPAnalyticsOpti
 
     setServerTrackingData(lowLevelServer, mcpAnalyticsData)
     setupTrackedServer(validatedServer, lowLevelServer, logger)
+    warnIfVulnerableMcpSdk(validatedServer, options?.logger ? logger : undefined)
 
     return createAnalyticsHandle(lowLevelServer)
   } catch (error) {
