@@ -291,6 +291,43 @@ describe('canvas2DMutation', () => {
     expect(applied).not.toHaveBeenCalled();
   });
 
+  it('decodes only a few frames of a canvas ahead of the frame that waits to apply', async () => {
+    const context = Object.create({ drawImage: vi.fn() }) as CanvasRenderingContext2D;
+    vi.spyOn(canvas, 'getContext').mockImplementation(() => context);
+    let decoded = 0;
+    const createImageBitmapMock = vi.fn(() => {
+      const frame = decoded++;
+      // The first frame is the slow one, so the others wait for it to apply.
+      return new Promise((resolve) => setTimeout(() => resolve(frame), frame === 0 ? 1000 : 1));
+    });
+    (global as any).createImageBitmap = createImageBitmapMock;
+    const frames = Array.from({ length: 10 }, () =>
+      canvasMutation({
+        event: {} as eventWithTime as Parameters<Replayer['applyIncremental']>[0],
+        mutation: {
+          source: 9,
+          id: 1,
+          type: CanvasContext['2D'],
+          property: 'drawImage',
+          args: [{ rr_type: 'ImageBitmap', args: [{ rr_type: 'Blob', data: [] }] }, 0, 0],
+        },
+        target: canvas,
+        imageMap: new Map(),
+        canvasEventMap: new Map() as unknown as Replayer['canvasEventMap'],
+        errorHandler: () => {},
+      }),
+    );
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(createImageBitmapMock).toHaveBeenCalledTimes(4);
+
+    await vi.advanceTimersByTimeAsync(2000);
+    await Promise.all(frames);
+    expect(vi.mocked(context.drawImage).mock.calls.map(([frame]) => frame)).toEqual([
+      0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
+    ]);
+  });
+
   it('applies a mutation after an earlier slow one when the mutation between them fails', async () => {
     const applied: string[] = [];
     const context = Object.create({
