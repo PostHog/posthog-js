@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.8.4
+
+### Patch Changes
+
+- [#5993](https://github.com/PostHog/posthog-js/pull/5993) [`d864878`](https://github.com/PostHog/posthog-js/commit/d8648783c559b32a87deba8f2a04b1642104d147) Thanks [@andehen](https://github.com/andehen)! - Local evaluation of version 1 flags reads dates as the flags service does: when the flag definitions name the project's timezone, a date without a UTC offset, in a filter or a person property, and a relative date filter are read in that timezone. Without a timezone, dates are read as before.
+  (2026-12-09)
+
 ## 6.8.3
 
 ### Patch Changes
