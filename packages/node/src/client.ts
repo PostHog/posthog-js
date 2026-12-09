@@ -674,7 +674,13 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     this.errorTracking = new ErrorTracking(this, normalizedOptions, this._logger)
     this._distinctIdHasSentFlagCalls = new Map()
     this.maxCacheSize = normalizedOptions.maxCacheSize || MAX_CACHE_SIZE
+    if (!this.disabled) {
+      this.registerExitFlush()
+    }
   }
+
+  /** Arranges to send what is still queued when the process exits on its own. Only the Node entrypoint can. */
+  protected registerExitFlush(): void {}
 
   /** Queues the event on its capture lane instead of the core queue. */
   protected override enqueue(
