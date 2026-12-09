@@ -5,6 +5,7 @@
 import { waitForPromises } from '@posthog/core/testing'
 import { PostHogPersistedProperty } from '@posthog/core'
 import { PostHog } from '../src'
+import type { PostHogOptions } from '../src/types'
 
 describe('PostHogWeb', () => {
   let fetch: vi.Mock
@@ -98,14 +99,18 @@ describe('PostHogWeb', () => {
 
   describe('page teardown', () => {
     let hidePage: () => void
+    let showPage: () => void
 
-    // Keeps each client's pagehide handler to itself, so clients from other tests don't send.
-    const newClient = (): PostHog => {
+    // Keeps each client's lifecycle handlers to itself, so clients from other tests don't send.
+    const newClient = (options: PostHogOptions = { persistence: 'memory' }): PostHog => {
       const addEventListener = vi.spyOn(window, 'addEventListener').mockImplementation(() => {})
-      const posthog = new PostHog('TEST_API_KEY', { flushAt: 20, preloadFeatureFlags: false, persistence: 'memory' })
-      const handler = addEventListener.mock.calls.find(([type]) => type === 'pagehide')?.[1] as EventListener
+      const posthog = new PostHog('TEST_API_KEY', { flushAt: 20, preloadFeatureFlags: false, ...options })
+      const handler = (type: string): EventListener =>
+        addEventListener.mock.calls.find(([t]) => t === type)?.[1] as EventListener
+      const [onPageHide, onPageShow] = [handler('pagehide'), handler('pageshow')]
       addEventListener.mockRestore()
-      hidePage = () => handler(new Event('pagehide'))
+      hidePage = () => onPageHide(new Event('pagehide'))
+      showPage = () => onPageShow(new Event('pageshow'))
       return posthog
     }
     const queuedEvents = (posthog: PostHog): string[] =>
@@ -211,6 +216,57 @@ describe('PostHogWeb', () => {
       hidePage()
 
       expect(batchRequests().map((r) => r.events)).toEqual([['page_close']])
+    })
+
+    it('sends events captured and flushed after pagehide the same way, until pageshow', async () => {
+      const posthog = newClient()
+      hidePage()
+      posthog.capture('late')
+
+      await posthog.flush()
+
+      expect(batchRequests()).toEqual([{ init: expect.objectContaining({ keepalive: true }), events: ['late'] }])
+
+      showPage()
+      posthog.capture('after_return')
+      await posthog.flush()
+
+      expect(batchRequests()[1].events).toEqual(['after_return'])
+      expect(batchRequests()[1].init.keepalive).toBeUndefined()
+    })
+
+    it.each([408, 429, 503])('puts events back and releases the response after HTTP %i', async (status) => {
+      const posthog = newClient()
+      const cancel = vi.fn(() => Promise.resolve())
+      fetch.mockResolvedValueOnce({ status, body: { cancel } })
+      posthog.capture('page_close')
+
+      hidePage()
+      await waitForPromises()
+
+      expect(queuedEvents(posthog)).toEqual(['page_close'])
+      expect(cancel).toHaveBeenCalled()
+    })
+
+    it('keeps changes another tab saved after this tab cached the shared state', () => {
+      const posthog = newClient({ persistence: 'localStorage', persistence_name: 'unload-tabs' })
+      posthog.capture('page_close')
+      const stored = JSON.parse(localStorage.getItem('ph_unload-tabs')!)
+      localStorage.setItem('ph_unload-tabs', JSON.stringify({ ...stored, [PostHogPersistedProperty.OptedOut]: true }))
+
+      hidePage()
+
+      expect(JSON.parse(localStorage.getItem('ph_unload-tabs')!)[PostHogPersistedProperty.OptedOut]).toBe(true)
+    })
+
+    it('stops listening for page lifecycle events after shutdown', async () => {
+      const posthog = newClient()
+      const removeEventListener = vi.spyOn(window, 'removeEventListener')
+
+      await posthog.shutdown()
+
+      expect(removeEventListener.mock.calls.map(([type]) => type)).toEqual(['pagehide', 'pageshow'])
+      removeEventListener.mockRestore()
     })
 
     it('constructs where window has no addEventListener', () => {

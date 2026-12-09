@@ -18,6 +18,8 @@ export class PostHog extends PostHogCore {
   private _lastPathname: string = ''
   private _disableCaptureUrlHashes: boolean
   private _maxQueueSize: number
+  private _unloading = false
+  private _lifecycleListeners: [string, () => void][] = []
 
   constructor(apiKey: string, options?: PostHogOptions) {
     super(apiKey, options)
@@ -39,7 +41,19 @@ export class PostHog extends PostHogCore {
     // before it reaches the network.
     const browserWindow = this.getWindow()
     if (typeof browserWindow?.addEventListener === 'function') {
-      browserWindow.addEventListener('pagehide', () => this.sendQueueOnUnload())
+      this._lifecycleListeners = [
+        [
+          'pagehide',
+          () => {
+            this._unloading = true
+            this.sendQueueOnUnload()
+          },
+        ],
+        ['pageshow', () => (this._unloading = false)],
+      ]
+      for (const [type, listener] of this._lifecycleListeners) {
+        browserWindow.addEventListener(type, listener)
+      }
     }
 
     if (options?.captureHistoryEvents && typeof window !== 'undefined') {
@@ -86,6 +100,25 @@ export class PostHog extends PostHogCore {
   }
 
   /**
+   * Between `pagehide` and `pageshow`, flushing hands the queue to the browser the same way, so events
+   * an app captures and flushes in its own `pagehide` listener still go out.
+   */
+  flush(): Promise<void> {
+    if (this._unloading) {
+      this.sendQueueOnUnload()
+      return Promise.resolve()
+    }
+    return super.flush()
+  }
+
+  async _shutdown(shutdownTimeoutMs?: number): Promise<void> {
+    for (const [type, listener] of this._lifecycleListeners.splice(0)) {
+      this.getWindow()?.removeEventListener(type, listener)
+    }
+    return super._shutdown(shutdownTimeoutMs)
+  }
+
+  /**
    * Hands the queue to the browser in one uncompressed `keepalive` request, within the keepalive byte
    * budget. Events past the budget stay queued for the next visit. Handed-off events leave the queue,
    * since the page is usually gone before the response arrives; a page that survives (back/forward
@@ -96,6 +129,9 @@ export class PostHog extends PostHogCore {
       return
     }
     try {
+      // Another tab may have changed the shared state since this tab cached it, and the write below
+      // saves the whole state.
+      this._storageCache = undefined
       const stored = this.getPersistedProperty<PostHogQueueItem[]>(PostHogPersistedProperty.Queue) || []
       const queue = stored.filter(
         (item) => typeof item?.message === 'object' && item.message !== null && !Array.isArray(item.message)
@@ -131,7 +167,10 @@ export class PostHog extends PostHogCore {
       this.fetch(`${this.host}${this.getBatchEndpointPath('default')}`, init)
         .then(
           (res) => {
-            if (res.status >= 200 && res.status < 300) {
+            void Promise.resolve(res.body?.cancel()).catch(() => {})
+            if (res.status === 408 || res.status === 429 || res.status >= 500) {
+              this.restoreToQueue([...sent])
+            } else if (res.status >= 200 && res.status < 300) {
               this._events.emit(
                 'flush',
                 [...sent].map((item) => item.message)
