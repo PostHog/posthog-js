@@ -89,8 +89,23 @@ describe('Surveys: double submit', () => {
 
         fireEvent.input(screen.getByRole('textbox'), { target: { value: 'because' } })
         const submit = screen.getByRole('button', { name: 'Submit' })
-        expect(() => fireEvent.click(submit)).toThrow('listener failed')
-        fireEvent.click(submit)
+        // the browser reports a listener's exception on window; catch it here so it isn't unhandled
+        const reported: unknown[] = []
+        const onError = (event: ErrorEvent) => {
+            event.preventDefault()
+            reported.push(event.error)
+        }
+        // preventDefault needs a non-passive listener, which the addEventListener helper never registers
+        // oxlint-disable-next-line posthog-js/no-add-event-listener
+        window.addEventListener('error', onError)
+        try {
+            fireEvent.click(submit)
+            fireEvent.click(submit)
+        } finally {
+            window.removeEventListener('error', onError)
+        }
+
+        expect(reported).toEqual([expect.objectContaining({ message: 'listener failed' })])
 
         const sends = capture.mock.calls.filter(([event]) => event === SurveyEventName.SENT)
         expect(sends).toHaveLength(2)
