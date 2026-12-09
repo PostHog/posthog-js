@@ -320,7 +320,13 @@ export type SendLogsBatchOutcome =
        */
       measuredLocally?: boolean
     }
-  | { kind: 'retry-later'; error: unknown; retryAfterMs?: number }
+  | {
+      kind: 'retry-later'
+      error: unknown
+      retryAfterMs?: number
+      /** The send was cancelled locally, as at a process-exit deadline, so the endpoint did not refuse it. */
+      cancelled?: true
+    }
   | { kind: 'fatal'; error: unknown }
 
 /**
@@ -339,7 +345,13 @@ type SendOtlpBatchOutcome =
        */
       measuredLocally?: boolean
     }
-  | { kind: 'retry-later'; error: unknown; retryAfterMs?: number }
+  | {
+      kind: 'retry-later'
+      error: unknown
+      retryAfterMs?: number
+      /** The send was cancelled locally, as at a process-exit deadline, so the endpoint did not refuse it. */
+      cancelled?: true
+    }
   | { kind: 'fatal'; error: unknown }
 
 export enum QuotaLimitedFeature {
@@ -2066,7 +2078,12 @@ export abstract class PostHogCoreStateless {
       }
       if (isPostHogFetchRetryableError(err)) {
         const retryAfterMs = err instanceof PostHogFetchHttpError ? err.retryAfterMs : undefined
-        return { kind: 'retry-later', error: err, ...(retryAfterMs !== undefined && { retryAfterMs }) }
+        return {
+          kind: 'retry-later',
+          error: err,
+          ...(retryAfterMs !== undefined && { retryAfterMs }),
+          ...(signal.aborted && { cancelled: true as const }),
+        }
       }
       return { kind: 'fatal', error: err }
     }

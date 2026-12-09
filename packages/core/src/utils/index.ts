@@ -88,6 +88,9 @@ export interface RetriableOptions {
 }
 
 function retryDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.resolve()
+  }
   return new Promise<void>((resolve) => {
     const onAbort = (): void => {
       clearTimeout(timer)
@@ -108,6 +111,9 @@ export async function retriable<T>(fn: () => Promise<T>, props: RetriableOptions
     if (i > 0) {
       // don't wait when it's the last try
       await retryDelay(props.retryDelay, props.signal)
+      if (props.signal?.aborted) {
+        throw lastError
+      }
     }
 
     try {

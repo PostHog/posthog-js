@@ -25,7 +25,7 @@ describe('cancelling OTLP sends', () => {
     await vi.advanceTimersByTimeAsync(0)
     cancel()
 
-    expect(await pending).toMatchObject({ kind: 'retry-later' })
+    expect(await pending).toMatchObject({ kind: 'retry-later', cancelled: true })
     expect(mocks.fetch).toHaveBeenCalledTimes(1)
   })
 

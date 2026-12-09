@@ -963,6 +963,11 @@ export class PostHogTraces {
           continue
         }
 
+        if (outcome.kind === 'retry-later' && outcome.cancelled) {
+          // Not the endpoint's failure, so it costs the batch none of its retries.
+          return removed
+        }
+
         if (outcome.kind === 'retry-later') {
           this._consecutiveFlushFailures++
           this._flushJitter = drawJitter()
