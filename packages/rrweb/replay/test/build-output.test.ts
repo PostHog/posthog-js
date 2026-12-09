@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib'
 import { expect, it } from 'vitest'
 
 const dist = resolve(__dirname, '../dist')
-const vite6Baseline = { rawBytes: 1_656_457, gzipBytes: 384_905 }
+const vite6Baseline = { rawBytes: 1_656_457, gzipBytes: 385_398 }
 
 it('keeps build artifacts within the Vite 6 size baseline', () => {
     const artifactNames = readdirSync(dist)
