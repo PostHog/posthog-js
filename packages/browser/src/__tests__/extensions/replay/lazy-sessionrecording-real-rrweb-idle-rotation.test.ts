@@ -178,6 +178,7 @@ async function createHarness({
         sessionManager,
         sessionRecording,
         is_capturing: () => true,
+        _inCookielessMode: () => false,
         _lastMarkedUserActivity: 0,
     }
     const markUserActivity = (reason: string) =>
