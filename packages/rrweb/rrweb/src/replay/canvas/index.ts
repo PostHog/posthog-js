@@ -25,17 +25,17 @@ const lastMutation: WeakMap<HTMLCanvasElement, Promise<void>> = new WeakMap();
 export default function canvasMutation(
   options: CanvasMutationOptions,
 ): Promise<void> {
-  const applied = applyCanvasMutation(
-    options,
-    lastMutation.get(options.target) ?? Promise.resolve(),
+  const previous = lastMutation.get(options.target) ?? Promise.resolve();
+  const applied = applyCanvasMutation(options, previous);
+  // A mutation that fails must not stop the ones after it, and it can fail
+  // before the earlier ones are applied.
+  const settled = applied.then(
+    () => undefined,
+    () => undefined,
   );
-  // A mutation that rejected must not stop the ones after it.
   lastMutation.set(
     options.target,
-    applied.then(
-      () => undefined,
-      () => undefined,
-    ),
+    previous.then(() => settled),
   );
   return applied;
 }

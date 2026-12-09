@@ -280,7 +280,8 @@ export class Replayer {
 
   private imageMap: Map<eventWithTime | string, HTMLImageElement> = new Map();
   private canvasEventMap: Map<eventWithTime, canvasMutationParam> = new Map();
-  private canvasEventsPreloading: Set<eventWithTime> = new Set();
+  private canvasEventsPreloading: Map<eventWithTime, PreloadedBitmaps> =
+    new Map();
   private preloadedBitmapPixels = 0;
   private canvasPreloadBudgetReached = false;
   private bitmapPreloads = 0;
@@ -841,6 +842,11 @@ export class Replayer {
     // Clear maps to allow garbage collection
     this.imageMap.clear();
     this.canvasEventMap.clear();
+    // A sweep that still decodes must not fill the maps again.
+    this.canvasEventsPreloading.forEach((preloaded) =>
+      this.releasePreloadedBitmaps(preloaded),
+    );
+    this.canvasEventsPreloading.clear();
     this.preloadedBitmapPixels = 0;
     this.canvasPreloadBudgetReached = false;
 
@@ -1667,8 +1673,8 @@ export class Replayer {
     ) {
       return;
     }
-    this.canvasEventsPreloading.add(event);
     const preloaded: PreloadedBitmaps = { bitmaps: [], isReleased: false };
+    this.canvasEventsPreloading.set(event, preloaded);
     const status: CanvasPreloadStatus = {
       isUnchanged: true,
       decodeBitmap: (decode) => this.preloadBitmap(decode, preloaded, data),
@@ -1699,7 +1705,9 @@ export class Replayer {
               ([args]) => args,
             );
       // An event with a bitmap left as recorded decodes during playback.
-      if (status.isUnchanged || status.skippedBitmap) {
+      if (preloaded.isReleased) {
+        return;
+      } else if (status.isUnchanged || status.skippedBitmap) {
         this.releasePreloadedBitmaps(preloaded);
       } else if ('commands' in data) {
         this.canvasEventMap.set(event, {
@@ -1714,7 +1722,9 @@ export class Replayer {
     } catch {
       this.releasePreloadedBitmaps(preloaded);
     } finally {
-      this.canvasEventsPreloading.delete(event);
+      if (this.canvasEventsPreloading.get(event) === preloaded) {
+        this.canvasEventsPreloading.delete(event);
+      }
     }
   }
 

@@ -234,6 +234,38 @@ describe('canvas2DMutation', () => {
     ]);
   });
 
+  it('applies a mutation after an earlier slow one when the mutation between them fails', async () => {
+    const applied: string[] = [];
+    const context = Object.create({
+      drawImage: () => applied.push('drawImage'),
+      fillRect: () => applied.push('fillRect'),
+      putImageData: () => applied.push('putImageData'),
+    }) as CanvasRenderingContext2D;
+    vi.spyOn(canvas, 'getContext').mockImplementation(() => context);
+    (global as any).createImageBitmap = vi.fn(
+      () => new Promise((resolve) => setTimeout(() => resolve('frame'), 1000)),
+    );
+    const replay = (property: string, args: unknown[]) =>
+      canvasMutation({
+        event: {} as eventWithTime as Parameters<Replayer['applyIncremental']>[0],
+        mutation: { source: 9, id: 1, type: CanvasContext['2D'], property, args },
+        target: canvas,
+        imageMap: new Map(),
+        canvasEventMap: new Map() as unknown as Replayer['canvasEventMap'],
+        errorHandler: () => {},
+      });
+
+    const mutations = [
+      replay('drawImage', [{ rr_type: 'ImageBitmap', args: [{ rr_type: 'Blob', data: [] }] }, 0, 0]),
+      replay('putImageData', [{ rr_type: 'UnexpectedGlobal', args: [] }, 0, 0]),
+      replay('fillRect', [0, 0, 1, 1]),
+    ];
+    await vi.advanceTimersByTimeAsync(2000);
+    await Promise.all(mutations);
+
+    expect(applied).toEqual(['drawImage', 'fillRect']);
+  });
+
   // A downscaled capture records a small source frame but the canvas's true display
   // dimensions as the drawImage destination, so replay must stretch the small frame back
   // to those display dimensions — this is what keeps playback the right size and aspect

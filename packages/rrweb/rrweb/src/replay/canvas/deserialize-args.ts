@@ -294,9 +294,9 @@ export async function deserializeArgLists(
 // A malformed or unsupported argument rejects. The dispatchers report it
 // through their error handler and skip the mutation (for 2D, the commands of
 // that event), and playback continues.
-// A recorded image is supported as an argument, or in a list of arguments,
-// and not inside the data of another type. The recorder never writes one
-// there, and the types that take data reject it.
+// A recorded image or bitmap is supported as an argument, or in a list of
+// arguments, and not inside the data of another type. The recorder never
+// writes one there, and the types that take data reject it.
 function deserializeArgAtDepth(
   ctx: CanvasContextOrNull,
   preload: CanvasPreloadStatus | undefined,
@@ -323,7 +323,7 @@ function deserializeArgAtDepth(
     if (arg && typeof arg === 'object' && 'rr_type' in arg) {
       if (preload) preload.isUnchanged = false;
       if (arg.rr_type === 'ImageBitmap' && 'args' in arg) {
-        if (!Array.isArray(arg.args)) throw unsupportedArg();
+        if (!Array.isArray(arg.args) || !allowImage) throw unsupportedArg();
         const bitmapArgs = arg.args;
         const decodeBitmap = async (): Promise<ImageBitmap> => {
           const args = (await decodeData(bitmapArgs)) as unknown[];
@@ -346,9 +346,9 @@ function deserializeArgAtDepth(
         }
         return bitmap;
       } else if ('index' in arg) {
-        if (preload || ctx === null) return arg; // we are preloading, ctx is unknown
         const { rr_type: name, index } = arg;
         if (!isNonNegativeInteger(index)) throw unsupportedArg();
+        if (preload || ctx === null) return arg; // we are preloading, ctx is unknown
         return lookupVariable(ctx, name, index, missingReferences);
       } else if ('args' in arg) {
         const { rr_type: name, args } = arg;
