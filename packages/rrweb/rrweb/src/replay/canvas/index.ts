@@ -22,23 +22,36 @@ type CanvasMutationOptions = {
 // The mutations of a canvas apply in the order replay starts them. Decoding
 // is async and its duration differs for each event, so without this a frame
 // that decodes slowly could draw over the frame that follows it.
-const lastMutation: WeakMap<HTMLCanvasElement, Promise<void>> = new WeakMap();
+//
+// A mutation that waits to apply holds its decoded arguments, so only a few
+// mutations of a canvas may be decoded and not yet applied. This list holds
+// the last of them, each settled when it and all earlier ones are done.
+const MAX_MUTATIONS_DECODED_AHEAD = 4;
+const lastMutations: WeakMap<HTMLCanvasElement, Promise<void>[]> =
+  new WeakMap();
 
 export default function canvasMutation(
   options: CanvasMutationOptions,
 ): Promise<void> {
-  const previous = lastMutation.get(options.target) ?? Promise.resolve();
-  const applied = applyCanvasMutation(options, previous);
+  let last = lastMutations.get(options.target);
+  if (!last) {
+    last = [];
+    lastMutations.set(options.target, last);
+  }
+  const previous = last[last.length - 1] ?? Promise.resolve();
+  const applied = applyCanvasMutation(
+    options,
+    last.length < MAX_MUTATIONS_DECODED_AHEAD ? Promise.resolve() : last[0],
+    previous,
+  );
   // A mutation that fails must not stop the ones after it, and it can fail
   // before the earlier ones are applied.
   const settled = applied.then(
     () => undefined,
     () => undefined,
   );
-  lastMutation.set(
-    options.target,
-    previous.then(() => settled),
-  );
+  last.push(previous.then(() => settled));
+  if (last.length > MAX_MUTATIONS_DECODED_AHEAD) last.shift();
   return applied;
 }
 
@@ -52,9 +65,11 @@ async function applyCanvasMutation(
     errorHandler,
     work,
   }: CanvasMutationOptions,
+  decodeAfter: Promise<void>,
   previousMutation: Promise<void>,
 ): Promise<void> {
   try {
+    await decodeAfter;
     const precomputedMutation: canvasMutationParam =
       canvasEventMap.get(event) || mutation;
 
