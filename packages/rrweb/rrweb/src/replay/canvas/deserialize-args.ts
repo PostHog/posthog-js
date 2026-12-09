@@ -272,6 +272,9 @@ export async function deserializeArgLists(
     0,
     true,
   );
+  // Checked before any list decodes, so a later malformed list cannot throw
+  // while the decode of an earlier one is still pending and unobserved.
+  if (!argLists.every(Array.isArray)) throw unsupportedArg();
   const decoded = await Promise.all(
     argLists.map((args) => Promise.all((args as CanvasArg[]).map(decode))),
   );

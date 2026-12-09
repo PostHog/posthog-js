@@ -148,6 +148,36 @@ describe('canvas2DMutation', () => {
     expect(errorHandler).toHaveBeenCalledTimes(1);
   });
 
+  it('rejects an event once when one command is unsupported and a later one has no argument list', async () => {
+    const context = Object.create({
+      fillRect: vi.fn(),
+      putImageData: vi.fn(),
+    }) as CanvasRenderingContext2D;
+    vi.spyOn(canvas, 'getContext').mockImplementation(() => context);
+    const createImageBitmapMock = vi.fn();
+    (global as any).createImageBitmap = createImageBitmapMock;
+
+    await expect(
+      canvas2DMutation({
+        event: {} as Parameters<Replayer['applyIncremental']>[0],
+        mutations: [
+          {
+            property: 'putImageData',
+            args: [{ rr_type: 'ImageBitmap', args: [{ rr_type: 'Blob', data: [] }] }],
+          },
+          { property: 'fillRect', args: null as unknown as unknown[] },
+        ],
+        target: canvas,
+        imageMap: new Map(),
+        errorHandler: () => {},
+      }),
+    ).rejects.toThrow('Unsupported canvas argument');
+
+    // No argument of the event starts to decode.
+    expect(createImageBitmapMock).not.toHaveBeenCalled();
+    expect(context.putImageData).not.toHaveBeenCalled();
+  });
+
   it('does not load a recorded image when another command of the event is unsupported', async () => {
     const context = Object.create({
       drawImage: vi.fn(),
