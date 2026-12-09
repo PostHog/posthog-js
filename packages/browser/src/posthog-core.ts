@@ -223,7 +223,8 @@ const REQUIRED_REPLAY_PROPERTIES = [
 const EVENTS_WITHOUT_REPLAY_DEBUG_PROPERTIES = ['$feature_flag_called', '$$heatmap', '$snapshot']
 const REPLAY_DEBUG_PROPERTIES_INTERVAL_MS = 30_000
 const USER_ACTIVITY_THROTTLE_MS = 1000
-// a label such as voice_turn. Free text, like a transcript, fails it and stays off the unmasked marker
+// a label such as voice_turn. A sentence fails it and stays off the unmasked marker, but one word, a name
+// or a number passes, so the docs still tell callers to pass a fixed label
 const USER_ACTIVITY_REASON_PATTERN = /^[\w.-]{1,64}$/
 const isReplayDebugEvent = (eventName: string): boolean =>
     eventName.charAt(0) === '$' && !includes(EVENTS_WITHOUT_REPLAY_DEBUG_PROPERTIES, eventName)
@@ -4742,8 +4743,9 @@ export class PostHog implements PostHogInterface {
      * voiceAgent.on('audio_chunk', () => posthog.markUserActivity('agent_speech'))
      * ```
      *
-     * @param reason - optional label shown on the recording timeline, such as `voice_turn`: up to 64 letters, digits,
-     * `_`, `.` or `-`. Any other value is dropped, because replay masking does not apply to it.
+     * @param reason - optional label shown on the recording timeline: up to 64 letters, digits, `_`, `.` or `-`.
+     * Any other value is dropped. Replay masking does not apply to it, and the format check cannot tell a label from
+     * a name or a number, so pass a fixed label such as `voice_turn`, never what the user said or who they are.
      */
     markUserActivity(reason?: string): void {
         // a page that is not visible (a background tab, or a prerender) shows nothing worth recording.

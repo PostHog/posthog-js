@@ -549,7 +549,8 @@ export interface PostHog {
      * ```
      *
      * @param reason - Optional label shown on the recording timeline: up to 64 letters, digits, `_`, `.` or `-`.
-     * Any other value is dropped, because replay masking does not apply to it.
+     * Any other value is dropped. Replay masking does not apply to it, and the format check cannot tell a label from
+     * a name or a number, so pass a fixed label such as `voice_turn`, never what the user said or who they are.
      */
     markUserActivity(reason?: string): void
 
