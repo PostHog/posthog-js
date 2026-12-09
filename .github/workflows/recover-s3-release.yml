@@ -225,10 +225,14 @@ jobs:
                   echo "toolbar-matrix=$toolbar_matrix" >> "$GITHUB_OUTPUT"
                   echo "upload-matrix=$upload_matrix" >> "$GITHUB_OUTPUT"
 
-            - name: Resolve toolbar source repository name
+            - name: Validate toolbar source repository
               id: toolbar-repo
               run: |
-                  name="${TOOLBAR_SOURCE_REPO#*/}"
+                  if [[ ! "$TOOLBAR_SOURCE_REPO" =~ ^PostHog/[A-Za-z0-9._-]+$ ]]; then
+                      echo "::error::POSTHOG_MONOREPO must be PostHog/<repo>."
+                      exit 1
+                  fi
+                  name="${TOOLBAR_SOURCE_REPO#PostHog/}"
                   if [ "$TOOLBAR_SOURCE_REPO" != "PostHog/posthog" ]; then
                       echo "::add-mask::$name"
                   fi
@@ -236,6 +240,7 @@ jobs:
 
             - name: Get toolbar source token
               id: toolbar-token
+              if: env.TOOLBAR_SOURCE_REPO != 'PostHog/posthog'
               uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
               with:
                   client-id: ${{ secrets.toolbar_source_app_id }}
@@ -247,7 +252,7 @@ jobs:
             - name: Resolve trusted toolbar source commit
               id: toolbar
               env:
-                  GH_TOKEN: ${{ steps.toolbar-token.outputs.token }}
+                  GH_TOKEN: ${{ steps.toolbar-token.outputs.token || github.token }}
                   INPUT_TOOLBAR_SHA: ${{ inputs.toolbar_sha }}
               run: |
                   set -euo pipefail
@@ -286,7 +291,7 @@ jobs:
                       echo "### S3 recovery approval requested for posthog-js@$TARGET_VERSION"
                       echo
                       echo "- SDK source: [\`$SOURCE_SHA\`](https://github.com/PostHog/posthog-js/commit/$SOURCE_SHA) (\`posthog-js@$SOURCE_VERSION\`)"
-                      echo "- Toolbar source: [\`$TOOLBAR_SHA\`](https://github.com/$TOOLBAR_SOURCE_REPO/commit/$TOOLBAR_SHA)"
+                      echo "- Toolbar source: [\`$TOOLBAR_SOURCE_REPO@$TOOLBAR_SHA\`](https://github.com/$TOOLBAR_SOURCE_REPO/commit/$TOOLBAR_SHA)"
                       echo "- Regions: \`$REGION\`"
                       echo "- Update latest CDN aliases: \`$UPDATE_LATEST_ALIASES\`"
                       echo "- Existing immutable assets may be overwritten: \`$FORCE_OVERWRITE\`"
@@ -320,7 +325,7 @@ jobs:
                   details=$(printf '%s\n' \
                       ":bufo-hotdog-rocket: <!subteam^$SLACK_USER_GROUP_ID> S3 recovery approval needed for posthog-js@$TARGET_VERSION" \
                       "• SDK source: <https://github.com/PostHog/posthog-js/commit/$SOURCE_SHA|$SOURCE_SHA> (posthog-js@$SOURCE_VERSION)" \
-                      "• Toolbar source: <https://github.com/$TOOLBAR_SOURCE_REPO/commit/$TOOLBAR_SHA|$TOOLBAR_SHA>" \
+                      "• Toolbar source: <https://github.com/$TOOLBAR_SOURCE_REPO/commit/$TOOLBAR_SHA|$TOOLBAR_SOURCE_REPO@$TOOLBAR_SHA>" \
                       "• Regions: $REGION" \
                       "• Update latest aliases: $UPDATE_LATEST_ALIASES" \
                       "• Force overwrite immutable assets: $FORCE_OVERWRITE" \
@@ -442,10 +447,14 @@ jobs:
             TOOLBAR_PUBLIC_PATH: https://${{ matrix.region.host }}/static/${{ inputs.target_version }}/
             TOOLBAR_SOURCE_REPO: ${{ secrets.toolbar_source_repository || 'PostHog/posthog' }}
         steps:
-            - name: Resolve toolbar source repository name
+            - name: Validate toolbar source repository
               id: toolbar-repo
               run: |
-                  name="${TOOLBAR_SOURCE_REPO#*/}"
+                  if [[ ! "$TOOLBAR_SOURCE_REPO" =~ ^PostHog/[A-Za-z0-9._-]+$ ]]; then
+                      echo "::error::POSTHOG_MONOREPO must be PostHog/<repo>."
+                      exit 1
+                  fi
+                  name="${TOOLBAR_SOURCE_REPO#PostHog/}"
                   if [ "$TOOLBAR_SOURCE_REPO" != "PostHog/posthog" ]; then
                       echo "::add-mask::$name"
                   fi
@@ -453,6 +462,7 @@ jobs:
 
             - name: Get toolbar source token
               id: toolbar-token
+              if: env.TOOLBAR_SOURCE_REPO != 'PostHog/posthog'
               uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
               with:
                   client-id: ${{ secrets.toolbar_source_app_id }}
@@ -467,7 +477,7 @@ jobs:
                   repository: ${{ env.TOOLBAR_SOURCE_REPO }}
                   ref: ${{ needs.validate.outputs.toolbar-sha }}
                   fetch-depth: 1
-                  token: ${{ steps.toolbar-token.outputs.token }}
+                  token: ${{ steps.toolbar-token.outputs.token || github.token }}
                   persist-credentials: false
 
             - name: Setup Node.js
@@ -512,6 +522,9 @@ jobs:
                   rm -f frontend/dist/*.map
                   if [ -d frontend/dist/toolbar ]; then
                       find frontend/dist/toolbar -type f -name '*.map' -delete
+                  fi
+                  if [ -d frontend/dist/assets ]; then
+                      find frontend/dist/assets -type f -name '*.map' -delete
                   fi
                   echo '✓ normalized toolbar outputs:'
                   ls -la frontend/dist/toolbar.js frontend/dist/toolbar.css

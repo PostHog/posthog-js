@@ -33,12 +33,30 @@ jobs:
             POSTHOG_MONOREPO: ${{ secrets.POSTHOG_MONOREPO || 'PostHog/posthog' }}
 
         steps:
+            - name: Validate monorepo repository
+              run: |
+                  if [[ ! "$POSTHOG_MONOREPO" =~ ^PostHog/[A-Za-z0-9._-]+$ ]]; then
+                      echo "::error::POSTHOG_MONOREPO must be PostHog/<repo>."
+                      exit 1
+                  fi
+
+            - name: Resolve monorepo repository name
+              id: monorepo
+              run: |
+                  name="${POSTHOG_MONOREPO#PostHog/}"
+                  if [ "$POSTHOG_MONOREPO" != "PostHog/posthog" ]; then
+                      echo "::add-mask::$name"
+                  fi
+                  echo "name=$name" >> "$GITHUB_OUTPUT"
+
             - name: Get upgrader token
               id: upgrader
-              uses: getsentry/action-github-app-token@5c1e90706fe007857338ac1bfbd7a4177db2f789 # v4.0.0
+              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
               with:
-                  app_id: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_APP_ID }}
-                  private_key: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_PRIVATE_KEY }}
+                  client-id: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_APP_ID }}
+                  private-key: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_PRIVATE_KEY }}
+                  owner: PostHog
+                  repositories: ${{ steps.monorepo.outputs.name }}
 
             - name: Check out main repo
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -306,7 +324,7 @@ jobs:
                         "ref": "${{ github.ref }}",
                         "repository": "${{ github.repository }}",
                         "sdk": "posthog-js",
-                        "targetRepository": "${{ secrets.POSTHOG_MONOREPO || 'PostHog/posthog' }}",
+                        "targetRepository": ${{ toJSON(secrets.POSTHOG_MONOREPO || 'PostHog/posthog') }},
                         "jobName": "posthog-upgrade",
                         "packageName": "${{ github.event.inputs.package_name }}",
                         "packageVersion": "${{ github.event.inputs.package_version || 'unknown' }}",

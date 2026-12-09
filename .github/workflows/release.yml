@@ -1384,10 +1384,14 @@ jobs:
         env:
             TOOLBAR_SOURCE_REPO: ${{ secrets.POSTHOG_MONOREPO || 'PostHog/posthog' }}
         steps:
-            - name: Resolve toolbar source repository name
+            - name: Validate toolbar source repository
               id: toolbar-repo
               run: |
-                  name="${TOOLBAR_SOURCE_REPO#*/}"
+                  if [[ ! "$TOOLBAR_SOURCE_REPO" =~ ^PostHog/[A-Za-z0-9._-]+$ ]]; then
+                      echo "::error::POSTHOG_MONOREPO must be PostHog/<repo>."
+                      exit 1
+                  fi
+                  name="${TOOLBAR_SOURCE_REPO#PostHog/}"
                   if [ "$TOOLBAR_SOURCE_REPO" != "PostHog/posthog" ]; then
                       echo "::add-mask::$name"
                   fi
@@ -1395,6 +1399,7 @@ jobs:
 
             - name: Get toolbar source token
               id: toolbar-token
+              if: env.TOOLBAR_SOURCE_REPO != 'PostHog/posthog'
               uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
               with:
                   client-id: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_APP_ID }}
@@ -1411,7 +1416,7 @@ jobs:
                   repository: ${{ env.TOOLBAR_SOURCE_REPO }}
                   ref: master
                   fetch-depth: 1
-                  token: ${{ steps.toolbar-token.outputs.token }}
+                  token: ${{ steps.toolbar-token.outputs.token || github.token }}
                   persist-credentials: false
 
             - name: Record toolbar source commit
@@ -1452,10 +1457,14 @@ jobs:
             TOOLBAR_PUBLIC_PATH: https://${{ matrix.region.host }}/static/${{ needs.version-bump.outputs.version }}/
             TOOLBAR_SOURCE_REPO: ${{ secrets.POSTHOG_MONOREPO || 'PostHog/posthog' }}
         steps:
-            - name: Resolve toolbar source repository name
+            - name: Validate toolbar source repository
               id: toolbar-repo
               run: |
-                  name="${TOOLBAR_SOURCE_REPO#*/}"
+                  if [[ ! "$TOOLBAR_SOURCE_REPO" =~ ^PostHog/[A-Za-z0-9._-]+$ ]]; then
+                      echo "::error::POSTHOG_MONOREPO must be PostHog/<repo>."
+                      exit 1
+                  fi
+                  name="${TOOLBAR_SOURCE_REPO#PostHog/}"
                   if [ "$TOOLBAR_SOURCE_REPO" != "PostHog/posthog" ]; then
                       echo "::add-mask::$name"
                   fi
@@ -1463,6 +1472,7 @@ jobs:
 
             - name: Get toolbar source token
               id: toolbar-token
+              if: env.TOOLBAR_SOURCE_REPO != 'PostHog/posthog'
               uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
               with:
                   client-id: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_APP_ID }}
@@ -1477,7 +1487,7 @@ jobs:
                   repository: ${{ env.TOOLBAR_SOURCE_REPO }}
                   ref: ${{ needs.resolve-toolbar-source.outputs.commit-sha }}
                   fetch-depth: 1
-                  token: ${{ steps.toolbar-token.outputs.token }}
+                  token: ${{ steps.toolbar-token.outputs.token || github.token }}
                   persist-credentials: false
 
             - name: Setup Node.js
@@ -1554,6 +1564,9 @@ jobs:
                   rm -f frontend/dist/*.map
                   if [ -d frontend/dist/toolbar ]; then
                       find frontend/dist/toolbar -type f -name '*.map' -delete
+                  fi
+                  if [ -d frontend/dist/assets ]; then
+                      find frontend/dist/assets -type f -name '*.map' -delete
                   fi
                   echo "✓ normalized toolbar outputs:"
                   ls -la frontend/dist/toolbar.js frontend/dist/toolbar.css
@@ -1655,9 +1668,9 @@ jobs:
                         "packageVersion": "${{ steps.release-failure-metadata.outputs.package_version || 'unknown' }}",
                         "actionUrl": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
                         "region": "${{ matrix.region.name }}",
-                        "sourceRepository": "${{ secrets.POSTHOG_MONOREPO || 'PostHog/posthog' }}",
+                        "sourceRepository": ${{ toJSON(secrets.POSTHOG_MONOREPO || 'PostHog/posthog') }},
                         "alertText": ":rotating_light: Failed to build toolbar for ${{ steps.release-failure-metadata.outputs.package_ref }} (${{ matrix.region.name }}) :rotating_light:",
-                        "alertContext": "The PostHog/posthog toolbar bundle failed to build for the SDK CDN release."
+                        "alertContext": "The toolbar bundle failed to build for the SDK CDN release."
                       }
 
     upload-s3-immutable:
