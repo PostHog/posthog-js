@@ -8,21 +8,41 @@ import {
 import webglMutation from './webgl';
 import canvas2DMutation from './2d';
 
-export default async function canvasMutation({
-  event,
-  mutation,
-  target,
-  imageMap,
-  canvasEventMap,
-  errorHandler,
-}: {
+type CanvasMutationOptions = {
   event: Parameters<Replayer['applyIncremental']>[0];
   mutation: canvasMutationData;
   target: HTMLCanvasElement;
   imageMap: Replayer['imageMap'];
   canvasEventMap: Replayer['canvasEventMap'];
   errorHandler: Replayer['warnCanvasMutationFailed'];
-}): Promise<void> {
+};
+
+// The mutations of a canvas apply in the order replay starts them. Decoding
+// is async and its duration differs for each event, so without this a frame
+// that decodes slowly could draw over the frame that follows it.
+const lastMutation: WeakMap<HTMLCanvasElement, Promise<void>> = new WeakMap();
+
+export default function canvasMutation(
+  options: CanvasMutationOptions,
+): Promise<void> {
+  const apply = () => applyCanvasMutation(options);
+  // A mutation that rejected must not stop the ones after it.
+  const applied = (lastMutation.get(options.target) ?? Promise.resolve()).then(
+    apply,
+    apply,
+  );
+  lastMutation.set(options.target, applied);
+  return applied;
+}
+
+async function applyCanvasMutation({
+  event,
+  mutation,
+  target,
+  imageMap,
+  canvasEventMap,
+  errorHandler,
+}: CanvasMutationOptions): Promise<void> {
   try {
     const precomputedMutation: canvasMutationParam =
       canvasEventMap.get(event) || mutation;

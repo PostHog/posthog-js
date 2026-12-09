@@ -214,13 +214,14 @@ type CanvasContextOrNull =
   | WebGL2RenderingContext
   | null;
 
-// What a preload pass reports back, and how it limits the work.
+// What a preload pass reports back, and how its caller limits the work.
 export type CanvasPreloadStatus = {
   isUnchanged: boolean;
-  // Every ImageBitmap the pass decoded, so the caller can count their size.
-  bitmaps?: ImageBitmap[];
-  // Leaves a recorded ImageBitmap as recorded, and sets skippedBitmap.
-  skipBitmaps?: boolean;
+  // Runs the decode of one recorded ImageBitmap, or resolves to undefined to
+  // leave it as recorded. The decoder then sets skippedBitmap.
+  decodeBitmap?: (
+    decode: () => Promise<ImageBitmap>,
+  ) => Promise<ImageBitmap | undefined>;
   skippedBitmap?: boolean;
 };
 
@@ -323,22 +324,26 @@ function deserializeArgAtDepth(
       if (preload) preload.isUnchanged = false;
       if (arg.rr_type === 'ImageBitmap' && 'args' in arg) {
         if (!Array.isArray(arg.args)) throw unsupportedArg();
-        if (preload?.skipBitmaps) {
+        const bitmapArgs = arg.args;
+        const decodeBitmap = async (): Promise<ImageBitmap> => {
+          const args = (await decodeData(bitmapArgs)) as unknown[];
+          // The recorder builds an ImageBitmap from a Blob only. Refusing any
+          // other argument keeps recorded resize options from sizing the bitmap.
+          if (!args.every((value) => value instanceof Blob)) {
+            throw unsupportedArg();
+          }
+          // oxlint-disable-next-line prefer-spread
+          return await createImageBitmap.apply(
+            null,
+            args as unknown as Parameters<typeof createImageBitmap>,
+          );
+        };
+        if (!preload?.decodeBitmap) return await decodeBitmap();
+        const bitmap = await preload.decodeBitmap(decodeBitmap);
+        if (!bitmap) {
           preload.skippedBitmap = true;
           return arg;
         }
-        const args = (await decodeData(arg.args)) as unknown[];
-        // The recorder builds an ImageBitmap from a Blob only. Refusing any
-        // other argument keeps recorded resize options from sizing the bitmap.
-        if (!args.every((value) => value instanceof Blob)) {
-          throw unsupportedArg();
-        }
-        // oxlint-disable-next-line prefer-spread
-        const bitmap = await createImageBitmap.apply(
-          null,
-          args as unknown as Parameters<typeof createImageBitmap>,
-        );
-        preload?.bitmaps?.push(bitmap);
         return bitmap;
       } else if ('index' in arg) {
         if (preload || ctx === null) return arg; // we are preloading, ctx is unknown

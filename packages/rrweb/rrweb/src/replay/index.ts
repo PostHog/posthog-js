@@ -243,8 +243,11 @@ function isSameSerializedTree(a: unknown, b: unknown): boolean {
 // Limits for the canvas preload sweep. The pixel budget is about 512 MiB of
 // decoded RGBA frames. Past it, playback decodes each frame when it applies
 // the event, which is the path every frame takes before the sweep reaches it.
-const CANVAS_PRELOAD_CONCURRENCY = 4;
+const MAX_CONCURRENT_BITMAP_PRELOADS = 4;
 const MAX_PRELOADED_BITMAP_PIXELS = 128 * 1024 * 1024;
+
+// The bitmaps that the preload of one canvas event holds against the budget.
+type PreloadedBitmaps = { bitmaps: ImageBitmap[]; isReleased: boolean };
 
 export class Replayer {
   public wrapper: HTMLDivElement;
@@ -277,8 +280,11 @@ export class Replayer {
 
   private imageMap: Map<eventWithTime | string, HTMLImageElement> = new Map();
   private canvasEventMap: Map<eventWithTime, canvasMutationParam> = new Map();
+  private canvasEventsPreloading: Set<eventWithTime> = new Set();
   private preloadedBitmapPixels = 0;
   private canvasPreloadBudgetReached = false;
+  private bitmapPreloads = 0;
+  private bitmapPreloadWaiters: Array<() => void> = [];
 
   private mirror: Mirror = createMirror();
 
@@ -1613,13 +1619,15 @@ export class Replayer {
    * pause when there are some canvas drawImage args need to be loaded
    */
   private async preloadAllImages(): Promise<void[]> {
-    const canvasEvents: canvasEventWithTime[] = [];
+    const promises: Promise<void>[] = [];
     for (const event of this.service.state.context.events) {
       if (
         event.type === EventType.IncrementalSnapshot &&
         event.data.source === IncrementalSource.CanvasMutation
       ) {
-        canvasEvents.push(event as canvasEventWithTime);
+        promises.push(
+          this.deserializeAndPreloadCanvasEvents(event.data, event),
+        );
         const commands =
           'commands' in event.data ? event.data.commands : [event.data];
         // A malformed event must not stop the sweep before later events.
@@ -1631,18 +1639,7 @@ export class Replayer {
         }
       }
     }
-    // A few events decode at a time, so the sweep cannot hold every frame of
-    // a recording in flight and can stop decoding once the budget is spent.
-    let next = 0;
-    const decodeNext = async (): Promise<void> => {
-      while (next < canvasEvents.length) {
-        const event = canvasEvents[next++];
-        await this.deserializeAndPreloadCanvasEvents(event.data, event);
-      }
-    };
-    return Promise.all(
-      Array.from({ length: CANVAS_PRELOAD_CONCURRENCY }, decodeNext),
-    );
+    return Promise.all(promises);
   }
 
   private preloadImages(data: canvasMutationCommand, event: eventWithTime) {
@@ -1662,11 +1659,19 @@ export class Replayer {
     data: canvasMutationData,
     event: eventWithTime,
   ) {
-    if (this.canvasEventMap.has(event)) return;
+    // A snapshot rebuild starts a new sweep while an earlier one can still be
+    // decoding this event.
+    if (
+      this.canvasEventMap.has(event) ||
+      this.canvasEventsPreloading.has(event)
+    ) {
+      return;
+    }
+    this.canvasEventsPreloading.add(event);
+    const preloaded: PreloadedBitmaps = { bitmaps: [], isReleased: false };
     const status: CanvasPreloadStatus = {
       isUnchanged: true,
-      bitmaps: [],
-      skipBitmaps: this.canvasPreloadBudgetReached,
+      decodeBitmap: (decode) => this.preloadBitmap(decode, preloaded, data),
     };
     // An event with an unsupported argument stays out of canvasEventMap.
     // Playback decodes it again and reports the failure through
@@ -1686,19 +1691,10 @@ export class Replayer {
         commands.map((c, index) => (isDecoded[index] ? c.args : [])),
         status,
       );
-      const bitmaps = status.bitmaps ?? [];
-      // Another sweep can decode the same event while this one waits, and
-      // an event with a bitmap left as recorded decodes during playback.
-      const isKept =
-        !status.isUnchanged &&
-        !status.skippedBitmap &&
-        !this.canvasEventMap.has(event) &&
-        this.reserveBitmapPixels(bitmaps, data);
-      if (!isKept) {
-        bitmaps.forEach((bitmap) => bitmap.close());
-        return;
-      }
-      if ('commands' in data) {
+      // An event with a bitmap left as recorded decodes during playback.
+      if (status.isUnchanged || status.skippedBitmap) {
+        this.releasePreloadedBitmaps(preloaded);
+      } else if ('commands' in data) {
         this.canvasEventMap.set(event, {
           ...data,
           commands: data.commands.map((c, index) =>
@@ -1709,34 +1705,66 @@ export class Replayer {
         this.canvasEventMap.set(event, { ...data, args: argLists[0] });
       }
     } catch {
-      return;
+      this.releasePreloadedBitmaps(preloaded);
+    } finally {
+      this.canvasEventsPreloading.delete(event);
     }
   }
 
   // Decoded bitmaps stay in canvasEventMap until the replayer is destroyed,
-  // and a decoded frame is far larger than the event that carries it.
-  private reserveBitmapPixels(
-    bitmaps: ImageBitmap[],
+  // and a decoded frame is far larger than the event that carries it. So the
+  // sweep decodes a few bitmaps at a time and stops at a pixel budget.
+  private async preloadBitmap(
+    decode: () => Promise<ImageBitmap>,
+    preloaded: PreloadedBitmaps,
     data: canvasMutationData,
-  ): boolean {
-    const pixels = bitmaps.reduce(
-      (total, bitmap) => total + bitmap.width * bitmap.height,
-      0,
-    );
-    if (this.preloadedBitmapPixels + pixels <= MAX_PRELOADED_BITMAP_PIXELS) {
-      this.preloadedBitmapPixels += pixels;
-      return true;
-    }
-    if (!this.canvasPreloadBudgetReached) {
-      this.canvasPreloadBudgetReached = true;
-      this.warnCanvasMutationFailed(
-        data,
-        new Error(
-          'Canvas preload reached its decoded bitmap budget. Later frames decode during playback.',
-        ),
+  ): Promise<ImageBitmap | undefined> {
+    while (this.bitmapPreloads >= MAX_CONCURRENT_BITMAP_PRELOADS) {
+      await new Promise<void>((resolve) =>
+        this.bitmapPreloadWaiters.push(resolve),
       );
     }
-    return false;
+    if (this.canvasPreloadBudgetReached || preloaded.isReleased) {
+      // This bitmap leaves its place to the next one that waits.
+      this.bitmapPreloadWaiters.shift()?.();
+      return undefined;
+    }
+    this.bitmapPreloads++;
+    try {
+      const bitmap = await decode();
+      const pixels = bitmap.width * bitmap.height;
+      const isOverBudget =
+        this.preloadedBitmapPixels + pixels > MAX_PRELOADED_BITMAP_PIXELS;
+      if (isOverBudget && !this.canvasPreloadBudgetReached) {
+        this.canvasPreloadBudgetReached = true;
+        this.warnCanvasMutationFailed(
+          data,
+          new Error(
+            'Canvas preload reached its decoded bitmap budget. Later frames decode during playback.',
+          ),
+        );
+      }
+      // The event was dropped while this bitmap decoded.
+      if (isOverBudget || preloaded.isReleased) {
+        bitmap.close();
+        return undefined;
+      }
+      this.preloadedBitmapPixels += pixels;
+      preloaded.bitmaps.push(bitmap);
+      return bitmap;
+    } finally {
+      this.bitmapPreloads--;
+      this.bitmapPreloadWaiters.shift()?.();
+    }
+  }
+
+  private releasePreloadedBitmaps(preloaded: PreloadedBitmaps): void {
+    preloaded.isReleased = true;
+    for (const bitmap of preloaded.bitmaps) {
+      this.preloadedBitmapPixels -= bitmap.width * bitmap.height;
+      bitmap.close();
+    }
+    preloaded.bitmaps = [];
   }
 
   private applyIncremental(

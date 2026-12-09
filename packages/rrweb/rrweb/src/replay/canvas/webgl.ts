@@ -3,6 +3,7 @@ import {
   CanvasContext,
   type canvasMutationCommand,
 } from '@posthog/rrweb-types';
+import { canvasApiFor } from './api-members';
 import {
   canvasContextMember,
   deserializeArgLists,
@@ -92,7 +93,7 @@ export default async function webglMutation({
     if (mutation.setter) {
       const setter = canvasContextMember(
         ctx,
-        'webgl',
+        canvasApiFor(type),
         mutation.property,
         'setter',
       );
@@ -101,7 +102,7 @@ export default async function webglMutation({
     }
     const original = canvasContextMember(
       ctx,
-      'webgl',
+      canvasApiFor(type),
       mutation.property,
       'method',
     );

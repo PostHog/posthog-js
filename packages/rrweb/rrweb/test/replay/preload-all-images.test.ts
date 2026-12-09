@@ -71,11 +71,14 @@ describe('preloadAllImages', () => {
     expect((replayer as any).imageMap.has('http://example.com')).toBe(true);
   });
 
-  it('does not load the image of a command that is not a canvas API method', async () => {
+  it.each([
+    ['is not a canvas API method', 'helper'],
+    ['belongs to another context type', 'texImage3D'],
+  ])('does not load the image of a command whose method %s', async (_, property) => {
     const unknownMethod = canvasMutationEventWithArgs([
       { rr_type: 'HTMLImageElement', src: 'http://example.com' },
     ]);
-    (unknownMethod.data as { property: string }).property = 'helper';
+    (unknownMethod.data as { property: string }).property = property;
     replayer.service.state.context.events = [unknownMethod];
 
     await (replayer as any).preloadAllImages();
@@ -97,32 +100,30 @@ describe('preloadAllImages', () => {
   });
 
   describe('recorded bitmap frames', () => {
-    const frameEvent = (): eventWithTime => ({
+    const frameEvent = (frames = 1): eventWithTime => ({
       timestamp: 100,
       type: EventType.IncrementalSnapshot,
       data: {
         source: IncrementalSource.CanvasMutation,
         id: 1,
         type: CanvasContext['2D'],
-        commands: [
-          {
-            property: 'drawImage',
-            args: [
-              {
-                rr_type: 'ImageBitmap',
-                args: [
-                  {
-                    rr_type: 'Blob',
-                    data: [{ rr_type: 'ArrayBuffer', base64: 'AQIABA==' }],
-                    type: 'image/webp',
-                  },
-                ],
-              },
-              0,
-              0,
-            ],
-          },
-        ],
+        commands: Array.from({ length: frames }, () => ({
+          property: 'drawImage',
+          args: [
+            {
+              rr_type: 'ImageBitmap',
+              args: [
+                {
+                  rr_type: 'Blob',
+                  data: [{ rr_type: 'ArrayBuffer', base64: 'AQIABA==' }],
+                  type: 'image/webp',
+                },
+              ],
+            },
+            0,
+            0,
+          ],
+        })),
       },
     });
     const originalCreateImageBitmap = (global as any).createImageBitmap;
@@ -130,7 +131,7 @@ describe('preloadAllImages', () => {
       (global as any).createImageBitmap = originalCreateImageBitmap;
     });
 
-    it('decodes a few events at a time', async () => {
+    it('decodes a few bitmaps at a time, across events and inside one event', async () => {
       let decoding = 0;
       let mostDecoding = 0;
       (global as any).createImageBitmap = vi.fn(async () => {
@@ -139,7 +140,7 @@ describe('preloadAllImages', () => {
         decoding--;
         return { width: 1, height: 1, close: () => {} };
       });
-      const events = Array.from({ length: 12 }, frameEvent);
+      const events = [frameEvent(6), ...Array.from({ length: 6 }, () => frameEvent())];
       replayer.service.state.context.events = events;
 
       await (replayer as any).preloadAllImages();
@@ -160,7 +161,7 @@ describe('preloadAllImages', () => {
       const warn = vi
         .spyOn(replayer as any, 'warnCanvasMutationFailed')
         .mockImplementation(() => {});
-      const events = Array.from({ length: 12 }, frameEvent);
+      const events = Array.from({ length: 12 }, () => frameEvent());
       replayer.service.state.context.events = events;
 
       await (replayer as any).preloadAllImages();
@@ -172,6 +173,22 @@ describe('preloadAllImages', () => {
       const decoded = createImageBitmapMock.mock.calls.length;
       expect(close).toHaveBeenCalledTimes(decoded - 2);
       expect(decoded).toBeLessThan(events.length);
+    });
+
+    it('does not decode an event again while an earlier sweep still decodes it', async () => {
+      const createImageBitmapMock = vi.fn(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        return { width: 1, height: 1, close: () => {} };
+      });
+      (global as any).createImageBitmap = createImageBitmapMock;
+      replayer.service.state.context.events = [frameEvent()];
+
+      await Promise.all([
+        (replayer as any).preloadAllImages(),
+        (replayer as any).preloadAllImages(),
+      ]);
+
+      expect(createImageBitmapMock).toHaveBeenCalledTimes(1);
     });
   });
 

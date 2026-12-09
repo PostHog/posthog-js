@@ -192,6 +192,45 @@ describe('canvas2DMutation', () => {
     expect(context.drawImage).not.toHaveBeenCalled();
   });
 
+  it('applies the frames of a canvas in order when an earlier frame decodes more slowly', async () => {
+    const context = Object.create({ drawImage: vi.fn() }) as CanvasRenderingContext2D;
+    vi.spyOn(canvas, 'getContext').mockImplementation(() => context);
+    const decodeTimes = [1000, 10];
+    const bitmaps = ['slow first frame', 'fast second frame'];
+    (global as any).createImageBitmap = vi.fn(() => {
+      const bitmap = bitmaps.shift();
+      return new Promise((resolve) => setTimeout(() => resolve(bitmap), decodeTimes.shift()));
+    });
+    const replayFrame = () =>
+      canvasMutation({
+        event: {} as eventWithTime as Parameters<Replayer['applyIncremental']>[0],
+        mutation: {
+          source: 9,
+          id: 1,
+          type: CanvasContext['2D'],
+          property: 'drawImage',
+          args: [
+            { rr_type: 'ImageBitmap', args: [{ rr_type: 'Blob', data: [], type: 'image/webp' }] },
+            0,
+            0,
+          ],
+        },
+        target: canvas,
+        imageMap: new Map(),
+        canvasEventMap: new Map() as unknown as Replayer['canvasEventMap'],
+        errorHandler: () => {},
+      });
+
+    const frames = [replayFrame(), replayFrame()];
+    await vi.advanceTimersByTimeAsync(2000);
+    await Promise.all(frames);
+
+    expect(vi.mocked(context.drawImage).mock.calls.map(([bitmap]) => bitmap)).toEqual([
+      'slow first frame',
+      'fast second frame',
+    ]);
+  });
+
   // A downscaled capture records a small source frame but the canvas's true display
   // dimensions as the drawImage destination, so replay must stretch the small frame back
   // to those display dimensions — this is what keeps playback the right size and aspect
