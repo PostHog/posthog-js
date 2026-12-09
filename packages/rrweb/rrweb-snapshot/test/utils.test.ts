@@ -463,6 +463,14 @@ describe('utils', () => {
         );
       });
 
+      it('leaves a sheet unwrapped when its layer name may need escaping', () => {
+        const sheet = sheetOf(
+          [importOf(imported(), { layerName: '\\31 x' })],
+          'https://example.com/main.css',
+        );
+        expect(stringify(sheet)).toBe('.box { width: 200px; }');
+      });
+
       it('leaves a sheet that declares a namespace unwrapped', () => {
         const svg = sheetOf(
           [
