@@ -471,6 +471,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _rrwebRecordingAtLastFailure: boolean | undefined = undefined
     private _rrwebLiveRecorders = 0
     private _optedOutWhileRecording = false
+    // the stored time of the last opt-out that this recorder has taken into account
+    private _handledOptOutAt: number | undefined
+    private readonly _createdAt = Date.now()
     private _resumedAfterOptOutAt: number | undefined = undefined
     // set while rrweb's record() runs, because it emits Meta and FullSnapshot before it returns its stop handle
     private _rrwebStartInProgress: { stopRequested: boolean; startRequested: boolean } | undefined = undefined
@@ -575,6 +578,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // An older core does not provide visibility history. Preserve its unload behavior
         // rather than treating a currently hidden document as one that was never visible.
         this._documentWasEverVisible = documentWasEverVisible ?? true
+        // an opt-out from before this recorder existed is not about anything it records
+        this._handledOptOutAt = this._storedOptOutAt()
 
         // we know there's a sessionManager, so don't need to start without a session id
         const { sessionId, windowId, sessionStartTimestamp } = this._sessionManager.checkAndGetSessionAndWindowId()
@@ -1632,9 +1637,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     stop(preserveStyleRuleSourceHandoff = false) {
         this._stopGeneration += 1
-        if (this._instance.has_opted_out_capturing()) {
-            this._optedOutWhileRecording = true
-        }
+        this._checkOptOut()
         // Stop rrweb first: its teardown synchronously flushes any deferred
         // stylesheet mutations through the emit path, and they must reach the
         // buffer (or the compression queue, checked next) before the final
@@ -2180,6 +2183,31 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             : processEvent()
     }
 
+    private _storedOptOutAt(): number | undefined {
+        // a core older than this recorder does not store the time
+        const at = this._instance.consent?.optedOutAt?.()
+        return isNumber(at) ? at : undefined
+    }
+
+    // Says whether the visitor is opted out now, and marks the recording as interrupted when they
+    // are, or when the stored time of the last opt-out changed: another tab can opt out and back in
+    // between two checks. The time is only compared for a change, never for order, because the clock
+    // can be set back; a time from before this recorder existed is a stale value coming back.
+    private _checkOptOut(): boolean {
+        const optedOut = this._instance.has_opted_out_capturing()
+        const at = this._storedOptOutAt()
+        if (at !== this._handledOptOutAt) {
+            this._handledOptOutAt = at
+            if (!isUndefined(at) && at >= this._createdAt) {
+                this._optedOutWhileRecording = true
+            }
+        }
+        if (optedOut) {
+            this._optedOutWhileRecording = true
+        }
+        return optedOut
+    }
+
     // rrweb stamps an event when it emits it, but a pointer batch and a network record carry
     // earlier times of their own. Says whether the event must be dropped for holding data from
     // before the given time; network records from before it are removed from an event that stays
@@ -2213,8 +2241,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // opt-out in another tab reaches this one only through the shared consent store. An event seen
         // while opted out is dropped before it is buffered or compressed. Anything already buffered or
         // compressing passed this check before the opt-out, so it stays, and _flushBuffer holds it.
-        if (this._instance.has_opted_out_capturing()) {
-            this._optedOutWhileRecording = true
+        if (this._checkOptOut()) {
             return
         }
         if (this._optedOutWhileRecording) {
@@ -2966,12 +2993,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._onBeforeUnload()
     }
 
-    // another tab can opt out and back in between two events here, and the next event
-    // would not show it, so note an opt-out when the shared consent store changes
+    // notes an opt-out from another tab when it happens, without waiting for the next event
     private _onStorage = (): void => {
-        if (this._instance.has_opted_out_capturing()) {
-            this._optedOutWhileRecording = true
-        }
+        this._checkOptOut()
     }
 
     private _onOffline = (): void => {
@@ -3168,7 +3192,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
         this._rrwebStartAttempted = true
-        if (this._optedOutWhileRecording && !this._instance.has_opted_out_capturing()) {
+        if (!this._checkOptOut() && this._optedOutWhileRecording) {
             // a new rrweb recorder takes its own full snapshot, so it is the resume. A timer or a
             // request of the stopped recorder, and the page's earlier performance entries, can still
             // reach this one

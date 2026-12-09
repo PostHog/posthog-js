@@ -2035,6 +2035,7 @@ export interface PostHogConfig {
     /**
      * Determines the key for the cookie / local storage used to store the information about whether users are opted in/out of capturing.
      * When `null`, we used a key based on your token.
+     * An opt-out also stores its time under the same key with `_out_at` appended, in the same cookie / local storage.
      *
      * @default null
      * @see `ConsentManager._storageKey`

@@ -927,6 +927,61 @@ describe('real-core reset rotation', () => {
                 expect(shipped.filter((e: any) => e.data?.source === IncrementalSource.MouseMove)).toEqual([])
                 expect(shipped.filter((e: any) => e.type === FULL_SNAPSHOT_EVENT_TYPE)).toHaveLength(2)
             })
+
+            describe('when another tab opted out and back in and this tab saw neither', () => {
+                const shippedEvents = (): any[] =>
+                    captured.filter((c) => c.event === '$snapshot').flatMap((c) => c.properties.$snapshot_data)
+                const moves = () => shippedEvents().filter((e: any) => e.data?.source === IncrementalSource.MouseMove)
+                const fullSnapshots = () => shippedEvents().filter((e: any) => e.type === FULL_SNAPSHOT_EVENT_TYPE)
+                const consentKey = (posthog: PostHog) => `__ph_opt_in_out_${posthog.config.token}`
+
+                afterEach(() => {
+                    document.cookie.split(';').forEach((cookie) => {
+                        document.cookie = `${cookie.split('=')[0]}=;expires=Thu, 01 Jan 1970 00:00:00 GMT`
+                    })
+                })
+
+                it.each(['localStorage', 'cookie'] as const)(
+                    'drops a pointer batch and resumes from a full snapshot, with consent kept in %s',
+                    async (opt_out_capturing_persistence_type) => {
+                        const posthog = await setup({ opt_out_capturing_persistence_type })
+                        _emit(mouse())
+
+                        posthog.consent.optInOut(false)
+                        posthog.consent.optInOut(true)
+                        _emit(pointerBatch(-400))
+                        await interactAndFlush(posthog)
+
+                        expect(moves()).toEqual([])
+                        expect(fullSnapshots()).toHaveLength(2)
+                    }
+                )
+
+                it('ignores a stored opt-out time from before this recording existed', async () => {
+                    const posthog = await setup()
+                    _emit(mouse())
+
+                    window.localStorage.setItem(`${consentKey(posthog)}_out_at`, String(Date.now() - 60_000))
+                    _emit(pointerBatch(0))
+                    await interactAndFlush(posthog)
+
+                    expect(moves()).toHaveLength(1)
+                    expect(fullSnapshots()).toHaveLength(1)
+                })
+
+                it('behaves as before when the other tab runs a version that does not store the time', async () => {
+                    const posthog = await setup()
+                    _emit(mouse())
+
+                    window.localStorage.setItem(consentKey(posthog), '0')
+                    window.localStorage.setItem(consentKey(posthog), '1')
+                    _emit(pointerBatch(0))
+                    await interactAndFlush(posthog)
+
+                    expect(moves()).toHaveLength(1)
+                    expect(fullSnapshots()).toHaveLength(1)
+                })
+            })
         })
 
         it.each([
