@@ -404,6 +404,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
      */
     private _queuedRRWebEvents: QueuedRRWebEvent[] = []
     private _isIdle: boolean | 'unknown' = 'unknown'
+    private _activityMarkPayloads = new WeakSet<object>()
     // events rrweb observed while confirmed idle are dropped, not buffered, so the
     // player's mirror no longer matches the live DOM; when > 0 only a fresh full
     // snapshot stops later incrementals referencing state the player never saw.
@@ -2881,9 +2882,17 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return false
         }
         // apps the visitor drives without DOM input (voice, for example) report activity through
-        // markUserActivity, which arrives here as this marker and takes the same path as a click
+        // markUserActivity, which arrives here as this marker and takes the same path as a click.
+        // The tag alone is not enough: rrweb also emits here the custom events a recorded iframe
+        // relays and the ones another PostHog instance on the page adds, so only the marker this
+        // recorder was handed counts
         if (event.type === EventType.Custom) {
-            return event.data?.tag === USER_ACTIVITY_EVENT_TAG
+            const payload = event.data?.payload
+            return (
+                event.data?.tag === USER_ACTIVITY_EVENT_TAG &&
+                isObject(payload) &&
+                this._activityMarkPayloads.has(payload)
+            )
         }
         return (
             event.type === INCREMENTAL_SNAPSHOT_EVENT_TYPE &&
@@ -3370,6 +3379,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     tryAddCustomEvent(tag: string, payload: any): boolean {
+        if (tag === USER_ACTIVITY_EVENT_TAG && isObject(payload)) {
+            this._activityMarkPayloads.add(payload)
+        }
         return this._tryAddCustomEvent(tag, payload)
     }
 }
