@@ -441,6 +441,69 @@ describe('utils', () => {
       expect(cursor.text()).toBe(singlePass);
     });
 
+    it('preserves layer(), supports(), and media queries when inlining @import rules in both passes', () => {
+      const makeImport = (
+        rules: CSSRule[],
+        opts: {
+          href: string;
+          layerName?: string | null;
+          supportsText?: string | null;
+          mediaText?: string;
+        },
+      ) =>
+        ({
+          styleSheet: makeSheet(rules, opts.href),
+          cssText: `@import url("${opts.href}");`,
+          href: opts.href,
+          media: opts.mediaText
+            ? { length: 1, mediaText: opts.mediaText }
+            : { length: 0 },
+          layerName: opts.layerName ?? null,
+          supportsText: opts.supportsText ?? null,
+        }) as unknown as CSSRule;
+
+      const sheet = makeSheet([
+        makeImport(makeRules(2, 'quasar'), {
+          href: 'https://example.com/quasar.css',
+          layerName: 'quasar',
+        }),
+        makeImport(makeRules(1, 'anon'), {
+          href: 'https://example.com/anon.css',
+          layerName: '',
+        }),
+        makeImport(makeRules(1, 'print-only'), {
+          href: 'https://example.com/print.css',
+          mediaText: 'print',
+        }),
+        makeImport(makeRules(1, 'combo'), {
+          href: 'https://example.com/combo.css',
+          layerName: 'framework.base',
+          supportsText: 'display: grid',
+          mediaText: 'screen and (min-width: 768px)',
+        }),
+      ]);
+
+      const singlePass = stringifyStylesheet(sheet)!;
+      expect(singlePass).toContain(
+        '@layer quasar {.quasar0 { background: url("https://example.com/img/quasar0.png"); }.quasar1 { background: url("https://example.com/img/quasar1.png"); }}',
+      );
+      expect(singlePass).toContain(
+        '@layer {.anon0 { background: url("https://example.com/img/anon0.png"); }}',
+      );
+      expect(singlePass).toContain(
+        '@media print {.print-only0 { background: url("https://example.com/img/print-only0.png"); }}',
+      );
+      expect(singlePass).toContain(
+        '@media screen and (min-width: 768px) {@supports (display: grid) {@layer framework.base {.combo0 { background: url("https://example.com/img/combo0.png"); }}}}',
+      );
+
+      const cursor = createStylesheetTextCursor(sheet);
+      while (!cursor.advance(1)) {
+        // step slice-by-slice across all inlined @import frames
+      }
+      expect(cursor.text()).toBe(singlePass);
+    });
+
     it('terminates on cyclic @import graphs, falling back to the import statement', () => {
       const parentRules: unknown[] = [...makeRules(3, 'parent')];
       const parent = makeSheet(parentRules, 'https://example.com/parent.css');

@@ -184,14 +184,32 @@ export function stringifyStylesheet(s: CSSStyleSheet): string | null {
   }
 }
 
+export function wrapInlinedImport(css: string, rule: CSSImportRule): string {
+  let wrapped = css;
+  if (rule.layerName === '') {
+    wrapped = `@layer {${wrapped}}`;
+  } else if (rule.layerName) {
+    wrapped = `@layer ${rule.layerName} {${wrapped}}`;
+  }
+  if (rule.supportsText) {
+    wrapped = `@supports (${rule.supportsText}) {${wrapped}}`;
+  }
+  if (rule.media?.length && rule.media.mediaText) {
+    wrapped = `@media ${rule.media.mediaText} {${wrapped}}`;
+  }
+  return wrapped;
+}
+
 export function stringifyRule(rule: CSSRule, sheetHref: string | null): string {
   if (isCSSImportRule(rule)) {
-    let importStringified;
+    let inlined: string | null = null;
+    let importStringified: string;
     try {
+      // for same-origin stylesheets,
+      // we can access the imported stylesheet rules directly
+      inlined = stringifyStylesheet(rule.styleSheet);
       importStringified =
-        // for same-origin stylesheets,
-        // we can access the imported stylesheet rules directly
-        stringifyStylesheet(rule.styleSheet) ||
+        inlined ||
         // work around browser issues with the raw string `@import url(...)` statement
         escapeImportStatement(rule);
     } catch (error) {
@@ -204,12 +222,15 @@ export function stringifyRule(rule: CSSRule, sheetHref: string | null): string {
     try {
       if (importStringified && rule.styleSheet?.href) {
         // url()s within the imported stylesheet are relative to _that_ sheet's href
-        return absolutifyURLs(importStringified, rule.styleSheet.href);
+        importStringified = absolutifyURLs(
+          importStringified,
+          rule.styleSheet.href,
+        );
       }
     } catch {
       // swallow this, we'll return null
     }
-    return importStringified;
+    return inlined ? wrapInlinedImport(importStringified, rule) : importStringified;
   } else {
     let ruleStringified = getStyleRuleSource(rule);
     if (ruleStringified === undefined && hasStyleRuleSourceChildren(rule)) {
@@ -608,6 +629,7 @@ export function createStylesheetTextCursor(
     nested: string | null,
   ): void {
     try {
+      const didInline = Boolean(nested);
       let importStringified: string | null;
       try {
         importStringified = nested || escapeImportStatement(rule);
@@ -626,7 +648,11 @@ export function createStylesheetTextCursor(
         // swallow and keep the unabsolutified text, as `stringifyRule` does
       }
       if (importStringified) {
-        parent.parts.push(importStringified);
+        parent.parts.push(
+          didInline
+            ? wrapInlinedImport(importStringified, rule)
+            : importStringified,
+        );
       }
       parent.index += 1;
     } catch (e) {
