@@ -152,6 +152,7 @@ jobs:
             slack_bot_token: ${{ secrets.SLACK_CLIENT_LIBRARIES_BOT_TOKEN }}
             toolbar_source_app_id: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_APP_ID }}
             toolbar_source_private_key: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_PRIVATE_KEY }}
+            toolbar_source_repository: ${{ secrets.POSTHOG_MONOREPO }}
 
     check-changesets:
         permissions:
@@ -1381,11 +1382,16 @@ jobs:
         outputs:
             commit-sha: ${{ steps.source.outputs.commit-sha }}
         env:
-            TOOLBAR_SOURCE_REPO: ${{ vars.POSTHOG_MONOREPO || 'PostHog/posthog' }}
+            TOOLBAR_SOURCE_REPO: ${{ secrets.POSTHOG_MONOREPO || 'PostHog/posthog' }}
         steps:
             - name: Resolve toolbar source repository name
               id: toolbar-repo
-              run: echo "name=${TOOLBAR_SOURCE_REPO#*/}" >> "$GITHUB_OUTPUT"
+              run: |
+                  name="${TOOLBAR_SOURCE_REPO#*/}"
+                  if [ "$TOOLBAR_SOURCE_REPO" != "PostHog/posthog" ]; then
+                      echo "::add-mask::$name"
+                  fi
+                  echo "name=$name" >> "$GITHUB_OUTPUT"
 
             - name: Get toolbar source token
               id: toolbar-token
@@ -1444,11 +1450,16 @@ jobs:
             # is required (posthog/posthog's frontend/toolbar-config.mjs adds
             # it defensively, but we set it correctly here too).
             TOOLBAR_PUBLIC_PATH: https://${{ matrix.region.host }}/static/${{ needs.version-bump.outputs.version }}/
-            TOOLBAR_SOURCE_REPO: ${{ vars.POSTHOG_MONOREPO || 'PostHog/posthog' }}
+            TOOLBAR_SOURCE_REPO: ${{ secrets.POSTHOG_MONOREPO || 'PostHog/posthog' }}
         steps:
             - name: Resolve toolbar source repository name
               id: toolbar-repo
-              run: echo "name=${TOOLBAR_SOURCE_REPO#*/}" >> "$GITHUB_OUTPUT"
+              run: |
+                  name="${TOOLBAR_SOURCE_REPO#*/}"
+                  if [ "$TOOLBAR_SOURCE_REPO" != "PostHog/posthog" ]; then
+                      echo "::add-mask::$name"
+                  fi
+                  echo "name=$name" >> "$GITHUB_OUTPUT"
 
             - name: Get toolbar source token
               id: toolbar-token
@@ -1644,7 +1655,7 @@ jobs:
                         "packageVersion": "${{ steps.release-failure-metadata.outputs.package_version || 'unknown' }}",
                         "actionUrl": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
                         "region": "${{ matrix.region.name }}",
-                        "sourceRepository": "${{ vars.POSTHOG_MONOREPO || 'PostHog/posthog' }}",
+                        "sourceRepository": "${{ secrets.POSTHOG_MONOREPO || 'PostHog/posthog' }}",
                         "alertText": ":rotating_light: Failed to build toolbar for ${{ steps.release-failure-metadata.outputs.package_ref }} (${{ matrix.region.name }}) :rotating_light:",
                         "alertContext": "The PostHog/posthog toolbar bundle failed to build for the SDK CDN release."
                       }

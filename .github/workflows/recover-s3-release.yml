@@ -45,6 +45,9 @@ on:
             toolbar_source_private_key:
                 description: 'GitHub App private key used to read the toolbar source repository'
                 required: true
+            toolbar_source_repository:
+                description: 'Toolbar source repository; uses PostHog/posthog when empty'
+                required: false
         outputs:
             source-sha:
                 description: 'Validated posthog-js source commit'
@@ -63,7 +66,7 @@ jobs:
             toolbar-matrix: ${{ steps.regions.outputs.toolbar-matrix }}
             upload-matrix: ${{ steps.regions.outputs.upload-matrix }}
         env:
-            TOOLBAR_SOURCE_REPO: ${{ vars.POSTHOG_MONOREPO || 'PostHog/posthog' }}
+            TOOLBAR_SOURCE_REPO: ${{ secrets.toolbar_source_repository || 'PostHog/posthog' }}
         steps:
             - name: Checkout recovery tooling
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -224,7 +227,12 @@ jobs:
 
             - name: Resolve toolbar source repository name
               id: toolbar-repo
-              run: echo "name=${TOOLBAR_SOURCE_REPO#*/}" >> "$GITHUB_OUTPUT"
+              run: |
+                  name="${TOOLBAR_SOURCE_REPO#*/}"
+                  if [ "$TOOLBAR_SOURCE_REPO" != "PostHog/posthog" ]; then
+                      echo "::add-mask::$name"
+                  fi
+                  echo "name=$name" >> "$GITHUB_OUTPUT"
 
             - name: Get toolbar source token
               id: toolbar-token
@@ -305,7 +313,7 @@ jobs:
                   SOURCE_VERSION: ${{ needs.validate.outputs.source-version }}
                   TARGET_VERSION: ${{ inputs.target_version }}
                   TOOLBAR_SHA: ${{ needs.validate.outputs.toolbar-sha }}
-                  TOOLBAR_SOURCE_REPO: ${{ vars.POSTHOG_MONOREPO || 'PostHog/posthog' }}
+                  TOOLBAR_SOURCE_REPO: ${{ secrets.toolbar_source_repository || 'PostHog/posthog' }}
                   UPDATE_LATEST_ALIASES: ${{ inputs.update_latest_aliases }}
               run: |
                   set -euo pipefail
@@ -432,11 +440,16 @@ jobs:
                 region: ${{ fromJSON(needs.validate.outputs.toolbar-matrix) }}
         env:
             TOOLBAR_PUBLIC_PATH: https://${{ matrix.region.host }}/static/${{ inputs.target_version }}/
-            TOOLBAR_SOURCE_REPO: ${{ vars.POSTHOG_MONOREPO || 'PostHog/posthog' }}
+            TOOLBAR_SOURCE_REPO: ${{ secrets.toolbar_source_repository || 'PostHog/posthog' }}
         steps:
             - name: Resolve toolbar source repository name
               id: toolbar-repo
-              run: echo "name=${TOOLBAR_SOURCE_REPO#*/}" >> "$GITHUB_OUTPUT"
+              run: |
+                  name="${TOOLBAR_SOURCE_REPO#*/}"
+                  if [ "$TOOLBAR_SOURCE_REPO" != "PostHog/posthog" ]; then
+                      echo "::add-mask::$name"
+                  fi
+                  echo "name=$name" >> "$GITHUB_OUTPUT"
 
             - name: Get toolbar source token
               id: toolbar-token
