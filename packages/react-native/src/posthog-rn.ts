@@ -596,6 +596,7 @@ export class PostHog extends PostHogCoreBase {
   private _isShutDown = false
   // Serializes re-arm evaluations so concurrent flags reloads don't interleave.
   private _sessionReplayEvalChain: Promise<void> = Promise.resolve()
+  private _pendingReplayFlagReports: Set<string> | undefined
   // Serializes every JS->native command (identity, consent, push) so they reach native in
   // call order. See _enqueueNative.
   private _nativeChain: Promise<void> = Promise.resolve()
@@ -3710,9 +3711,26 @@ export class PostHog extends PostHogCoreBase {
     }
   }
 
-  // Opted out, nothing is reported or queued: the replay evaluation that optIn() runs reports what still applies.
+  // The report runs before_send, which can reset, opt out, or stop replay, so it waits until the current step
+  // on the replay chain has applied its decision. Shut down, opted out or stopped by then, nothing is reported:
+  // the replay evaluation that optIn() runs reports what still applies.
   private _reportReplayFlagsCalled(keys: Iterable<string>): void {
-    if (this._isReplayExplicitlyStopped() || this.optedOut) {
+    const scheduled = this._pendingReplayFlagReports !== undefined
+    this._pendingReplayFlagReports ??= new Set()
+    for (const key of keys) {
+      this._pendingReplayFlagReports.add(key)
+    }
+    if (!scheduled) {
+      this._sessionReplayEvalChain = this._sessionReplayEvalChain
+        .catch(() => {})
+        .then(() => this._flushReplayFlagReports())
+    }
+  }
+
+  private _flushReplayFlagReports(): void {
+    const keys = this._pendingReplayFlagReports ?? []
+    this._pendingReplayFlagReports = undefined
+    if (this._isShutDown || this._isReplayExplicitlyStopped() || this.optedOut) {
       return
     }
     for (const key of keys) {
@@ -5130,15 +5148,12 @@ export class PostHog extends PostHogCoreBase {
       // A recording the app started keeps its groups armed: they set its minimum duration, and a
       // group activating later can lower it. So does a start they hold, which a matching event
       // resumes. Otherwise the groups only gate a start, so disarm them.
-      const appWantsRecording = (): boolean =>
-        (this._sessionReplayStartedByApp || this._manualRecordingStartRequest?.heldByGroups === true) && !this.optedOut
-      const decision =
-        triggerGroups !== null && appWantsRecording() ? this._evaluateTriggerGroups(triggerGroups, false) : null
-      // The group flag report runs before_send, which can stop the recording or opt out. Then this
-      // decision is stale: the stop that call queued, or the one below, ends native and clears the minimum.
-      const appRecordingGroups = decision !== null && appWantsRecording()
-      const reportChangedIntent = decision !== null && !appRecordingGroups
+      const appRecordingGroups =
+        triggerGroups !== null &&
+        (this._sessionReplayStartedByApp || this._manualRecordingStartRequest?.heldByGroups === true) &&
+        !this.optedOut
       if (appRecordingGroups) {
+        const decision = this._evaluateTriggerGroups(triggerGroups, false)
         if (decision.shouldRecord) {
           await this._syncNativeMinimumDuration(decision)
         } else {
@@ -5156,7 +5171,7 @@ export class PostHog extends PostHogCoreBase {
         this._sessionReplayTriggerGroups = null
         this._unregisterTriggerGroupsDebugProperties()
       }
-      if (restoreAppRecording && !reportChangedIntent && !this.optedOut) {
+      if (restoreAppRecording) {
         await this._syncNativeMinimumDuration(null)
         await this._restoreAppRecording()
       } else {
@@ -5173,7 +5188,7 @@ export class PostHog extends PostHogCoreBase {
           stopped = await this._stopSessionRecording(this.optedOut)
         }
         // After the stop: lowering the minimum while recording would release the held buffer.
-        if (!appRecordingGroups && (stopped === true || (stopped === undefined && !reportChangedIntent))) {
+        if (!appRecordingGroups && stopped !== false) {
           await this._syncNativeMinimumDuration(null)
         }
       }

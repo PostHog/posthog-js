@@ -86,6 +86,54 @@ describe('PostHog RN session replay v1 linked flag as called', () => {
 
   const linked = (linkedFlag: any): any => ({ linkedFlag, endpoint: '/s/' })
 
+  it('does not start native for the next user when before_send resets during the linked flag report', async () => {
+    const order: string[] = []
+    let armed = false
+    currentSessionRecording = linked('replay-flag')
+    currentFlags = {}
+    await start({
+      before_send: (event: any) => {
+        if (armed && event?.event === '$feature_flag_called' && event.properties?.$feature_flag === 'replay-flag') {
+          armed = false
+          order.push('action')
+          currentFlags = {}
+          posthog.reset()
+        }
+        return event
+      },
+    })
+    replay.startRecording.mockImplementation(async () => {
+      order.push('start')
+    })
+    armed = true
+    currentFlags = { 'replay-flag': true }
+    await posthog.reloadFeatureFlagsAsync()
+    await wait(300)
+    expect(order.slice(order.indexOf('action'))).toEqual(['action'])
+  })
+
+  it('sends no flag report after shutdown()', async () => {
+    let reportedAfterShutdown = 0
+    let shutDown = false
+    currentSessionRecording = linked('replay-flag')
+    currentFlags = {}
+    await start({
+      before_send: (event: any) => {
+        if (shutDown && event?.event === '$feature_flag_called') {
+          reportedAfterShutdown++
+        }
+        return event
+      },
+    })
+    currentFlags = { 'replay-flag': true }
+    await posthog.reloadFeatureFlagsAsync()
+    const shutdown = posthog.shutdown()
+    shutDown = true
+    await shutdown
+    await wait(300)
+    expect(reportedAfterShutdown).toBe(0)
+  })
+
   it('reports an enabled linked flag once and records', async () => {
     currentSessionRecording = linked('replay-flag')
     currentFlags = { 'replay-flag': true }
@@ -189,6 +237,8 @@ describe('PostHog RN session replay v1 linked flag as called', () => {
     await posthog.reloadFeatureFlagsAsync()
 
     await waitForExpect(2000, () => expect(recordingEnabled()).toBe(true))
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Failed to report the flag call for constructor'))
+    await waitForExpect(2000, () =>
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Failed to report the flag call for constructor'))
+    )
   })
 })

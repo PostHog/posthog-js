@@ -2415,6 +2415,43 @@ describe('PostHog RN session replay v2 trigger groups', () => {
         expect(replay.stopRecording).not.toHaveBeenCalled()
       })
 
+      it('does not start native for the next user when before_send resets during the group flag report', async () => {
+        const order: string[] = []
+        currentFlags = {}
+        currentSessionRecording = v2Config([slowGroup])
+        await warmup()
+        let armed = false
+        posthog = newPostHog({
+          ...replayOnlyOptions,
+          before_send: (event: any) => {
+            if (armed && event?.event === '$feature_flag_called' && event.properties?.$feature_flag === 'replay-flag') {
+              armed = false
+              order.push('action:' + event.properties?.$feature_flag_response)
+              currentFlags = {}
+              posthog.reset()
+            }
+            return event
+          },
+        })
+        await posthog.ready()
+        await settle()
+        replay.startRecording.mockImplementation(async () => {
+          order.push('start')
+          nativeRecording = true
+        })
+        replay.stopRecording.mockImplementation(async () => {
+          order.push('stop')
+          nativeRecording = false
+        })
+        armed = true
+        currentFlags = { 'replay-flag': true }
+        await posthog.reloadFeatureFlagsAsync()
+        await settle()
+        await wait(200)
+        await settle()
+        expect(order.slice(order.indexOf('action:true'))).not.toContain('start')
+      })
+
       it('is cleared when the config drops the groups', async () => {
         currentFlags = { 'replay-flag': true }
         await launch(v2Config([slowGroup]))
