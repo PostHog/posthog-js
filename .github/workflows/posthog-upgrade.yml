@@ -29,6 +29,8 @@ jobs:
             contents: read
         name: Upgrade PostHog Package
         runs-on: ubuntu-latest
+        env:
+            POSTHOG_MONOREPO: ${{ vars.POSTHOG_MONOREPO || 'PostHog/posthog' }}
 
         steps:
             - name: Get upgrader token
@@ -41,7 +43,7 @@ jobs:
             - name: Check out main repo
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  repository: 'PostHog/posthog'
+                  repository: ${{ vars.POSTHOG_MONOREPO || 'PostHog/posthog' }}
                   token: ${{ steps.upgrader.outputs.token }}
 
             - name: Setup Node.js
@@ -186,7 +188,7 @@ jobs:
                   TITLE_PREFIX="chore(deps): Update ${PACKAGE_NAME} to "
                   PR_TITLE="${TITLE_PREFIX}${PACKAGE_VERSION}"
                   EXISTING=$(gh pr list \
-                      --repo PostHog/posthog \
+                      --repo "$POSTHOG_MONOREPO" \
                       --state open \
                       --limit 100 \
                       --json title,number,headRefName,headRepositoryOwner \
@@ -207,7 +209,7 @@ jobs:
                   # on its own, and an unreadable status falls through to the safe branch.
                   QUEUED=""
                   if [ -n "$EXISTING_PR" ]; then
-                      if TRUNK_STATUS=$(gh api "repos/PostHog/posthog/issues/${EXISTING_PR}/comments?per_page=100" \
+                      if TRUNK_STATUS=$(gh api "repos/${POSTHOG_MONOREPO}/issues/${EXISTING_PR}/comments?per_page=100" \
                           --jq '[.[] | select(.user.login == "trunk-io[bot]") | .body] | last // ""'); then
                           QUEUED=$(printf '%s' "$TRUNK_STATUS" \
                               | grep -oE "Running tests on this pull request|waiting to start tests" | head -n 1 || true)
@@ -277,7 +279,7 @@ jobs:
                   PR_TITLE: ${{ steps.generate-pr-details.outputs.title }}
               run: |
                   gh pr edit "$PR_NUMBER" \
-                      --repo PostHog/posthog \
+                      --repo "$POSTHOG_MONOREPO" \
                       --title "$PR_TITLE" \
                       --body "$PR_BODY"
 
@@ -287,7 +289,7 @@ jobs:
                   GH_TOKEN: ${{ steps.upgrader.outputs.token }}
                   PR_NUMBER: ${{ steps.main-repo-pr.outputs.pull-request-number }}
               run: |
-                  gh pr edit "$PR_NUMBER" --repo PostHog/posthog --add-reviewer PostHog/client-libraries-approvers --add-reviewer PostHog/team-client-libraries
+                  gh pr edit "$PR_NUMBER" --repo "$POSTHOG_MONOREPO" --add-reviewer PostHog/client-libraries-approvers --add-reviewer PostHog/team-client-libraries
 
             # https://us.posthog.com/project/11213/functions/019ae9c0-03ee-0000-2f32-971f64be8ffe
             - name: Send failure event to PostHog
@@ -304,7 +306,7 @@ jobs:
                         "ref": "${{ github.ref }}",
                         "repository": "${{ github.repository }}",
                         "sdk": "posthog-js",
-                        "targetRepository": "PostHog/posthog",
+                        "targetRepository": "${{ vars.POSTHOG_MONOREPO || 'PostHog/posthog' }}",
                         "jobName": "posthog-upgrade",
                         "packageName": "${{ github.event.inputs.package_name }}",
                         "packageVersion": "${{ github.event.inputs.package_version || 'unknown' }}",
