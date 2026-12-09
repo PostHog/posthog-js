@@ -126,3 +126,19 @@ test('follows package self-references when checking the root types for optional 
     )
     assert.deepEqual(violations, ['sdk: root types import optional peer @opentelemetry/api'])
 })
+
+test('treats the node type reference as a Node.js built-in', () => {
+    const types = '/// <reference types="node" />\nexport declare const b: Buffer\n'
+    assert.deepEqual(check({ types: 'dist/index.d.ts', engines: { node: '>=22' } }, { 'dist/index.d.ts': types }), [])
+    assert.deepEqual(check({ types: 'dist/index.d.ts' }, { 'dist/index.d.ts': types }), [
+        'sdk: types import Node.js built-in node without engines.node',
+    ])
+})
+
+test('accepts optional dependencies, in the root types too', () => {
+    const violations = check(
+        { types: 'dist/index.d.ts', optionalDependencies: { vite: '1' } },
+        { 'dist/index.d.ts': "import type { A } from 'vite'\nexport type T = A\n" }
+    )
+    assert.deepEqual(violations, [])
+})

@@ -171,10 +171,14 @@ function checkPackageDeclarations(packageRoot) {
         ...Object.keys(packageJson.dependencies ?? {}),
         ...peers.filter((name) => !optionalPeers.has(name)),
     ])
-    const declared = new Set([...required, ...peers])
+    const declared = new Set([...required, ...peers, ...Object.keys(packageJson.optionalDependencies ?? {})])
     const isRequired = (name) => required.has(name) || required.has(typesPackageOf(name))
     const isDeclared = (name) => declared.has(name) || declared.has(typesPackageOf(name))
-    const isBuiltin = (specifier) => specifier.startsWith('node:') || builtins.has(packageNameOf(specifier))
+    const isOptionalPeer = (name) =>
+        !isRequired(name) && (optionalPeers.has(name) || optionalPeers.has(typesPackageOf(name)))
+    // `/// <reference types="node" />` pulls in the same built-in types as a `node:` import.
+    const isBuiltin = (specifier) =>
+        specifier === 'node' || specifier.startsWith('node:') || builtins.has(packageNameOf(specifier))
 
     const { root, all, resolveSelfReference } = declarationEntrypoints(packageRoot, packageJson)
     const violations = new Map()
@@ -197,7 +201,7 @@ function checkPackageDeclarations(packageRoot) {
     // Optional peers are fine behind a subpath that only their users import, but not in the root entry.
     for (const [specifier, file] of bareImportsReachableFrom(root, resolveSelfReference)) {
         const name = packageNameOf(specifier)
-        if (name !== packageJson.name && isDeclared(name) && !isRequired(name)) {
+        if (name !== packageJson.name && isOptionalPeer(name)) {
             report(`root types import optional peer ${name}`, file)
         }
     }
