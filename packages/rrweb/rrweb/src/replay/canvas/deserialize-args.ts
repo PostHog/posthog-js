@@ -74,20 +74,29 @@ type ArgsDecoder = (args: unknown[], decodeNested: DecodeNested) => unknown;
 // up enumerable properties that a page added to the array, and JSON turns NaN
 // and Infinity into null. A list is required: a length instead of a list
 // would make the replayer allocate memory that the event does not carry.
-// Primitive entries keep the typed array constructor's own conversion. Any
-// other entry becomes NaN before the constructor sees it, because converting
-// an array or object to a number recurses through its contents outside the
-// depth limit.
-function recordedValueList(values: unknown): unknown[] | undefined {
-  if (!Array.isArray(values)) return undefined;
-  return values.map((value) =>
-    value === null ||
-    typeof value === 'number' ||
-    typeof value === 'string' ||
-    typeof value === 'boolean'
-      ? value
-      : NaN,
-  );
+// Primitive entries keep the typed array's own number conversion. Any other
+// entry becomes NaN, because converting an array or object to a number
+// recurses through its contents outside the depth limit. Entries go straight
+// into the typed array, so a large payload is not also held as a second list.
+function typedArrayDecoder(
+  TypedArray: new (length: number) => { [index: number]: number },
+): ArgsDecoder {
+  return ([values]) => {
+    if (!Array.isArray(values)) throw unsupportedArg();
+    const decoded = new TypedArray(values.length);
+    for (let index = 0; index < values.length; index++) {
+      const value: unknown = values[index];
+      decoded[index] = (
+        value === null ||
+        typeof value === 'number' ||
+        typeof value === 'string' ||
+        typeof value === 'boolean'
+          ? value
+          : NaN
+      ) as number;
+    }
+    return decoded;
+  };
 }
 
 function isNonNegativeInteger(value: unknown): value is number {
@@ -99,16 +108,6 @@ function isNonNegativeInteger(value: unknown): value is number {
 // could clear a texture silently instead of reaching the error handler.
 function unsupportedArg(): Error {
   return new Error('Unsupported canvas argument');
-}
-
-function typedArrayDecoder(
-  TypedArray: new (values: ArrayLike<number>) => unknown,
-): ArgsDecoder {
-  return ([values]) => {
-    const list = recordedValueList(values);
-    if (!list) throw unsupportedArg();
-    return new TypedArray(list as ArrayLike<number>);
-  };
 }
 
 // One decoder for each type that the recorder's serializeArg emits in the
