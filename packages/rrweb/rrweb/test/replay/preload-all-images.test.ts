@@ -45,6 +45,16 @@ describe('preloadAllImages', () => {
     );
   });
 
+  it('leaves an event with an unsupported argument for playback to report', async () => {
+    const malformed = canvasMutationEventWithArgs([
+      { rr_type: 'UnexpectedGlobal', args: [] },
+    ]);
+    replayer.service.state.context.events = [malformed];
+
+    await expect((replayer as any).preloadAllImages()).resolves.toBeDefined();
+    expect((replayer as any).canvasEventMap.has(malformed)).toBe(false);
+  });
+
   it('should preload image', () => {
     replayer.service.state.context.events = [
       canvasMutationEventWithArgs([
@@ -67,15 +77,12 @@ describe('preloadAllImages', () => {
   it('should preload nested image', async () => {
     replayer.service.state.context.events = [
       canvasMutationEventWithArgs([
-        {
-          rr_type: 'Array',
-          args: [
-            {
-              rr_type: 'HTMLImageElement',
-              src: 'http://example.com',
-            },
-          ],
-        },
+        [
+          {
+            rr_type: 'HTMLImageElement',
+            src: 'http://example.com',
+          },
+        ],
       ]),
     ];
 

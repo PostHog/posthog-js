@@ -1638,23 +1638,30 @@ export class Replayer {
       const status = {
         isUnchanged: true,
       };
-      if ('commands' in data) {
-        const commands = await Promise.all(
-          data.commands.map(async (c) => {
-            const args = await Promise.all(
-              c.args.map(deserializeArg(this.imageMap, null, status)),
-            );
-            return { ...c, args };
-          }),
-        );
-        if (status.isUnchanged === false)
-          this.canvasEventMap.set(event, { ...data, commands });
-      } else {
-        const args = await Promise.all(
-          data.args.map(deserializeArg(this.imageMap, null, status)),
-        );
-        if (status.isUnchanged === false)
-          this.canvasEventMap.set(event, { ...data, args });
+      // An event with an unsupported argument stays out of canvasEventMap.
+      // Playback decodes it again and reports the failure through
+      // warnCanvasMutationFailed, so the preload does not reject unhandled.
+      try {
+        if ('commands' in data) {
+          const commands = await Promise.all(
+            data.commands.map(async (c) => {
+              const args = await Promise.all(
+                c.args.map(deserializeArg(this.imageMap, null, status)),
+              );
+              return { ...c, args };
+            }),
+          );
+          if (status.isUnchanged === false)
+            this.canvasEventMap.set(event, { ...data, commands });
+        } else {
+          const args = await Promise.all(
+            data.args.map(deserializeArg(this.imageMap, null, status)),
+          );
+          if (status.isUnchanged === false)
+            this.canvasEventMap.set(event, { ...data, args });
+        }
+      } catch {
+        return;
       }
     }
   }
