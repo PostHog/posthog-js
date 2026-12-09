@@ -8,7 +8,7 @@ import { applySurveyTranslation } from '@posthog/core/surveys'
 import { SurveyPopup } from '../../src/surveys-renderer'
 import { SurveyQuestionType, SurveyType } from '../../src/survey-constants'
 import type { Survey, SurveyQuestion } from '../../src/types/surveys'
-import { sendSurveyEvent } from '../../src/surveys/surveys-extension-utils'
+import { sendSurveyEvent, setInProgressSurveyState } from '../../src/surveys/surveys-extension-utils'
 
 vi.mock('../../src/surveys/surveys-extension-utils', async (importOriginal) => ({
     ...(await importOriginal<typeof import('../../src/surveys/surveys-extension-utils')>()),
@@ -139,6 +139,29 @@ describe('Surveys: skip button', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Submit' }))
         expect(sendSurveyEvent).toHaveBeenCalledTimes(1)
         expect(lastResponses()).toEqual({ $survey_response_q1: null, $survey_response_q2: 'because' })
+    })
+
+    test('with partial responses, skipping before a prefilled but unsent later answer sends nothing', () => {
+        const survey: Survey = {
+            ...buildSurvey({ type: SurveyQuestionType.Open, question: 'Why?', id: 'q1', optional: true }),
+            questions: [
+                { type: SurveyQuestionType.Open, question: 'Why?', id: 'q1', optional: true },
+                { type: SurveyQuestionType.Open, question: 'How?', id: 'q2' },
+            ],
+            enable_partial_responses: true,
+        }
+        setInProgressSurveyState(survey, {
+            surveySubmissionId: 'prefilled-submission',
+            responses: { $survey_response_q2: 'prefilled' },
+            lastQuestionIndex: 0,
+            visitedIndices: [],
+            hasSentAnswer: false,
+        })
+
+        render(<SurveyPopup survey={survey} removeSurveyFromFocus={vi.fn()} isPopup posthog={host as any} />)
+        fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+
+        expect(sendSurveyEvent).not.toHaveBeenCalled()
     })
 
     test('Skip discards an answer already given', () => {
