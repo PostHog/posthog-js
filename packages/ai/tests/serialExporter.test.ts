@@ -1,6 +1,25 @@
 import { SerialSpanExporter } from '../src/otel/serialExporter'
 
 describe('SerialSpanExporter', () => {
+  it('rejects exports past the queued span limit while a slow export is in flight', () => {
+    const inner = {
+      export: vi.fn(),
+      forceFlush: vi.fn().mockResolvedValue(undefined),
+      shutdown: vi.fn().mockResolvedValue(undefined),
+    }
+    const exporter = new SerialSpanExporter(inner as any)
+    const batch = Array.from({ length: 10 }, () => ({}) as any)
+    const results: { code: number }[] = []
+
+    for (let i = 0; i < 300; i++) {
+      exporter.export(batch, (result) => results.push(result))
+    }
+
+    expect(results).toHaveLength(96)
+    expect(results.every((result) => result.code === 1)).toBe(true)
+    expect(inner.export).toHaveBeenCalledTimes(1)
+  })
+
   it('reports a throwing export as failed and still sends the next one', async () => {
     const error = new Error('boom')
     const inner = {
