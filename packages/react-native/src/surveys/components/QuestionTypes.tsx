@@ -457,7 +457,6 @@ export function MultipleChoiceQuestion({
                   style={{ flexGrow: 1, color: choiceTextColor, fontFamily: getFontFamily(appearance) }}
                 >
                   {choice}
-                  {isOpenChoice ? ':' : ''}
                 </Text>
                 <View style={styles.rightCheckArea}>{isSelected && <CheckSVG />}</View>
               </Pressable>
