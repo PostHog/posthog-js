@@ -151,6 +151,18 @@ export function escapeImportStatement(rule: CSSImportRule): string {
   return statement.join(' ') + ';';
 }
 
+// An `@import`'s layer, supports() and media conditions apply to the rules it
+// imports, so they wrap the inlined text. An `@import` left in that text (an
+// unreadable nested sheet) is invalid inside the block and ignored on replay.
+function inlineImport(rule: CSSImportRule, css: string | null): string | null {
+  const { layerName, supportsText, media } = rule;
+  if (!css) return css;
+  if (layerName != null) css = `@layer ${layerName}{${css}}`;
+  if (supportsText) css = `@supports (${supportsText}){${css}}`;
+  if (media.length) css = `@media ${media.mediaText}{${css}}`;
+  return css;
+}
+
 // `stringifyStylesheet` recurses into `@import`ed sheets, so only the outermost
 // call owns the wall-clock measurement - otherwise nested sheets get counted twice.
 let stringifyStylesheetDepth = 0;
@@ -191,7 +203,7 @@ export function stringifyRule(rule: CSSRule, sheetHref: string | null): string {
       importStringified =
         // for same-origin stylesheets,
         // we can access the imported stylesheet rules directly
-        stringifyStylesheet(rule.styleSheet) ||
+        inlineImport(rule, stringifyStylesheet(rule.styleSheet)) ||
         // work around browser issues with the raw string `@import url(...)` statement
         escapeImportStatement(rule);
     } catch (error) {
@@ -610,7 +622,8 @@ export function createStylesheetTextCursor(
     try {
       let importStringified: string | null;
       try {
-        importStringified = nested || escapeImportStatement(rule);
+        importStringified =
+          inlineImport(rule, nested) || escapeImportStatement(rule);
       } catch (e) {
         importStringified = rule.cssText;
       }

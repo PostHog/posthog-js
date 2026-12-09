@@ -370,6 +370,101 @@ describe('utils', () => {
     });
   });
 
+  describe('inlining a conditional @import', () => {
+    const importOf = (
+      sheet: CSSStyleSheet,
+      conditions: {
+        layerName?: string | null;
+        supportsText?: string | null;
+        mediaText?: string;
+      },
+      href = 'imported.css',
+    ) => {
+      const mediaText = conditions.mediaText ?? '';
+      return {
+        styleSheet: sheet,
+        cssText: `@import url("${href}");`,
+        href,
+        media: { length: mediaText ? 1 : 0, mediaText },
+        layerName: conditions.layerName ?? null,
+        supportsText: conditions.supportsText ?? null,
+      } as unknown as CSSRule;
+    };
+    const sheetOf = (cssRules: unknown[], href: string | null) =>
+      ({ cssRules, href }) as unknown as CSSStyleSheet;
+    const imported = () =>
+      sheetOf(
+        [{ cssText: '.box { width: 200px; }' }],
+        'https://example.com/imported.css',
+      );
+    const viaCursor = (sheet: CSSStyleSheet) => {
+      const cursor = createStylesheetTextCursor(sheet);
+      while (!cursor.advance(1)) {
+        // drain
+      }
+      return cursor.text();
+    };
+
+    describe.each([
+      ['stringifyStylesheet', stringifyStylesheet],
+      ['createStylesheetTextCursor', viaCursor],
+    ])('%s', (_, stringify) => {
+      it.each([
+        [{ layerName: 'base' }, '@layer base{.box { width: 200px; }}'],
+        [{ layerName: '' }, '@layer {.box { width: 200px; }}'],
+        [{ mediaText: 'print' }, '@media print{.box { width: 200px; }}'],
+        [
+          { supportsText: 'display: grid' },
+          '@supports (display: grid){.box { width: 200px; }}',
+        ],
+        [
+          {
+            layerName: 'base',
+            supportsText: 'display: grid',
+            mediaText: 'print',
+          },
+          '@media print{@supports (display: grid){@layer base{' +
+            '.box { width: 200px; }}}}',
+        ],
+        [{}, '.box { width: 200px; }'],
+      ])(
+        'keeps the conditions %j on the inlined rules',
+        (conditions, expected) => {
+          const sheet = sheetOf(
+            [
+              importOf(imported(), conditions),
+              { cssText: 'div { width: 400px; }' },
+            ],
+            'https://example.com/main.css',
+          );
+          expect(stringify(sheet)).toBe(expected + 'div { width: 400px; }');
+        },
+      );
+
+      it('wraps a conditional import that follows an inlined one', () => {
+        const nested = sheetOf(
+          [
+            { cssText: '@import url("https://fonts.example/f.css");' },
+            { cssText: '.box { width: 200px; }' },
+          ],
+          'https://example.com/nested.css',
+        );
+        const reset = sheetOf(
+          [{ cssText: '.r { margin: 0px; }' }],
+          'https://example.com/reset.css',
+        );
+        const sheet = sheetOf(
+          [importOf(reset, {}), importOf(nested, { layerName: 'base' })],
+          'https://example.com/main.css',
+        );
+        expect(stringify(sheet)).toBe(
+          '.r { margin: 0px; }@layer base{' +
+            '@import url("https://fonts.example/f.css");.box { width: 200px; }}',
+        );
+      });
+    });
+  });
+
   describe('createStylesheetTextCursor', () => {
     const makeRules = (count: number, prefix = 'r') =>
       Array.from({ length: count }, (_, i) => ({
