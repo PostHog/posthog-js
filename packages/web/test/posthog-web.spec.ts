@@ -248,6 +248,18 @@ describe('PostHogWeb', () => {
       expect(cancel).toHaveBeenCalled()
     })
 
+    it('sends events this tab cached but storage did not keep', () => {
+      const posthog = newClient({ persistence: 'localStorage', persistence_name: 'unload-dropped' })
+      posthog.capture('stored')
+      const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {})
+      posthog.capture('page_close')
+
+      hidePage()
+
+      setItem.mockRestore()
+      expect(batchRequests().map((r) => r.events)).toEqual([['stored', 'page_close']])
+    })
+
     it('keeps changes another tab saved after this tab cached the shared state', () => {
       const posthog = newClient({ persistence: 'localStorage', persistence_name: 'unload-tabs' })
       posthog.capture('page_close')

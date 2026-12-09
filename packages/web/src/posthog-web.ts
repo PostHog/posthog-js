@@ -130,9 +130,12 @@ export class PostHog extends PostHogCore {
     }
     try {
       // Another tab may have changed the shared state since this tab cached it, and the write below
-      // saves the whole state.
+      // saves the whole state. The cached queue can hold events storage dropped (cookie size, quota).
+      const cachedQueue: PostHogQueueItem[] = this._storageCache?.[PostHogPersistedProperty.Queue] || []
       this._storageCache = undefined
-      const stored = this.getPersistedProperty<PostHogQueueItem[]>(PostHogPersistedProperty.Queue) || []
+      const storedQueue = this.getPersistedProperty<PostHogQueueItem[]>(PostHogPersistedProperty.Queue) || []
+      const storedUuids = new Set(storedQueue.map((item) => item?.message?.uuid))
+      const stored = [...storedQueue, ...cachedQueue.filter((item) => !storedUuids.has(item?.message?.uuid))]
       const queue = stored.filter(
         (item) => typeof item?.message === 'object' && item.message !== null && !Array.isArray(item.message)
       )
