@@ -50,6 +50,7 @@ const mutation = () => ({
 describe('real-core reset rotation', () => {
     let _emit: any
     let recordCalls = 0
+    let onRrwebStop: () => void = () => {}
     let captured: { event: string; properties: any }[] = []
     const instances = new Set<PostHog>()
     const recorders = new Set<LazyLoadedSessionRecording>()
@@ -82,6 +83,7 @@ describe('real-core reset rotation', () => {
 
     const installFakeRRweb = (): void => {
         recordCalls = 0
+        onRrwebStop = () => {}
         holdCompression()
         assignableWindow.__PosthogExtensions__ = {}
         assignableWindow.__PosthogExtensions__.rrwebPlugins = { getRecordConsolePlugin: vi.fn() } as any
@@ -96,7 +98,7 @@ describe('real-core reset rotation', () => {
                         timestamp: Date.now(),
                     })
                     emit({ type: EventType.FullSnapshot, data: {}, timestamp: Date.now() })
-                    return () => {}
+                    return () => onRrwebStop()
                 }),
                 version: 'fake',
                 wasMaxDepthReached: vi.fn(() => false),
@@ -846,6 +848,64 @@ describe('real-core reset rotation', () => {
             expect(snapshotsBy.second).toEqual([])
             expect(JSON.stringify(snapshotsBy.first)).toContain('typed-into-the-page')
             expect(JSON.stringify(snapshotsBy.first)).toContain('after-the-other-instance-stopped')
+        })
+
+        const createRecordingInstance = (): Promise<PostHog> =>
+            createPosthogInstance(
+                uuidv7(),
+                {
+                    disable_session_recording: false,
+                    advanced_disable_flags: true,
+                    session_recording: { compress_events: false },
+                    before_send: () => null,
+                },
+                { sessionRecording: { endpoint: '/s/' } } as any
+            )
+        const createTwoInstances = async (): Promise<{ first: PostHog; second: PostHog }> => {
+            installFakeRRweb()
+            const first = await createRecordingInstance()
+            await waitFor(() => expect(_emit).toBeDefined())
+            const second = await createRecordingInstance()
+            await waitFor(() => expect((second.sessionRecording as any)['_lazyLoadedSessionRecording']).toBeDefined())
+            return { first, second }
+        }
+
+        it('keeps the page with the first instance when its recorder fails to stop', async () => {
+            const { first, second } = await createTwoInstances()
+            onRrwebStop = () => {
+                throw new Error('teardown did not finish')
+            }
+
+            first.stopSessionRecording()
+            second.startSessionRecording()
+
+            expect(recordCalls).toBe(1)
+            expect(second.sessionRecordingStarted()).toBe(false)
+
+            first.startSessionRecording()
+
+            expect(first.sessionRecordingStarted()).toBe(true)
+        })
+
+        it('lets another instance record only after the first recorder has finished stopping', async () => {
+            const { first, second } = await createTwoInstances()
+            let secondStartedDuringStop: boolean | undefined
+            onRrwebStop = () => {
+                onRrwebStop = () => {}
+                // a host callback that rrweb runs during its teardown
+                first.stopSessionRecording()
+                second.startSessionRecording()
+                secondStartedDuringStop = second.sessionRecordingStarted()
+            }
+
+            first.stopSessionRecording()
+
+            expect(secondStartedDuringStop).toBe(false)
+            expect(recordCalls).toBe(1)
+
+            second.startSessionRecording()
+
+            expect(second.sessionRecordingStarted()).toBe(true)
         })
 
         it('keeps the recording instance when the recorder bundle is evaluated again', async () => {

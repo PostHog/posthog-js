@@ -472,6 +472,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _rrwebRecordingAtLastFailure: boolean | undefined = undefined
     private _rrwebLiveRecorders = 0
     private _hasWarnedRrwebOwnedByOther = false
+    private _rrwebStopInProgress: listenerHandler | undefined = undefined
     // set while rrweb's record() runs, because it emits Meta and FullSnapshot before it returns its stop handle
     private _rrwebStartInProgress: { stopRequested: boolean; startRequested: boolean } | undefined = undefined
     private _lastRrwebRestartAt: number | undefined = undefined
@@ -1553,18 +1554,32 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     private _stopRrwebRecorder(stopRrweb: listenerHandler): void {
-        this._rrwebLiveRecorders -= 1
+        // rrweb's teardown runs host callbacks, and one of them can stop this recorder again. The
+        // call already running finishes the teardown, so the nested one must not report it as done.
+        if (this._rrwebStopInProgress === stopRrweb) {
+            return
+        }
+        const outerStop = this._rrwebStopInProgress
+        this._rrwebStopInProgress = stopRrweb
         try {
             stopRrweb()
+            this._rrwebLiveRecorders -= 1
         } catch (e) {
+            // still counted as live: the teardown may not have reached rrweb's observers
             logger.warn('could not stop rrweb', e)
         }
-        this._releaseRrweb()
+        this._rrwebStopInProgress = outerStop
+        if (!outerStop) {
+            this._releaseRrweb()
+        }
     }
 
+    // Another instance may record only once none of this instance's recorders can still be observing
+    // the page, because those observers apply this instance's masking. A recorder whose stop threw
+    // stays counted, so this instance then keeps rrweb for the rest of the page.
     private _releaseRrweb(): void {
         const rrweb = getRRWeb()
-        if (rrweb?.recorderOwner === this) {
+        if (rrweb?.recorderOwner === this && this._rrwebLiveRecorders <= 0) {
             rrweb.recorderOwner = undefined
         }
     }
@@ -1581,7 +1596,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             console.warn(
                 LOGGER_PREFIX +
                     ' Session recording did not start because another PostHog instance on this page is already recording. ' +
-                    'Only one instance can record a page at a time.'
+                    'Only one instance can record a page at a time, and this one does not start by itself when the other stops.'
             )
         }
         return false

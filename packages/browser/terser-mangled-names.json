@@ -885,6 +885,7 @@
         "_rrwebRestarts",
         "_rrwebStartAttempted",
         "_rrwebStartInProgress",
+        "_rrwebStopInProgress",
         "_runBeforeSend",
         "_runWithPreparedSiteAppElements",
         "_safeTrackFullSnapshotCost",
