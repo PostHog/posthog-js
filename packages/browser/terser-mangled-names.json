@@ -1007,6 +1007,7 @@
         "_stopRecordingProducers",
         "_stopRrweb",
         "_stopRrwebRecorder",
+        "_stopWaitingForNextSession",
         "_storage",
         "_storageKey",
         "_storageMigrationInProgress",
@@ -1120,6 +1121,7 @@
         "_writeActivationTimestamps",
         "_writeEntry",
         "_writeNow",
-        "_writeNowSplit"
+        "_writeNowSplit",
+        "_yieldedSessionIdListener"
     ]
 }

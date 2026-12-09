@@ -22,7 +22,7 @@ test.describe('Session recording - two named instances on one page', () => {
         // the second instance warns once it has its config and declines to record
         const secondDeclined = page.waitForEvent('console', {
             predicate: (message) =>
-                message.text().includes('another PostHog instance on this page is already recording'),
+                message.text().includes('another PostHog instance on this page is using the session recorder'),
         })
         await page.evaluate(() => {
             const win = window as WindowWithSecondInstance
@@ -64,5 +64,63 @@ test.describe('Session recording - two named instances on one page', () => {
         expect(second).not.toContain('fresh-typed-value')
         expect(second).toBe('[]')
         expect(await page.evaluate(() => (window as any).posthog.second.sessionRecordingStarted())).toBe(false)
+    })
+
+    test('records into the second instance when the first one is sampled out', async ({ page, context }) => {
+        await start(
+            {
+                options: { session_recording: { compress_events: false, sampleRate: 0 } },
+                flagsResponseOverrides: { sessionRecording: { endpoint: '/ses/' }, autocapture_opt_out: true },
+                url: './playground/cypress/index.html',
+            },
+            page,
+            context
+        )
+        // a sampled-out instance still starts its recorder
+        await expect
+            .poll(() => page.evaluate(() => (window as WindowWithPostHog).posthog?.sessionRecordingStarted()))
+            .toBe(true)
+
+        await page.evaluate(() => {
+            const win = window as WindowWithSecondInstance
+            win.secondInstanceEvents = []
+            win.posthog?.init(
+                'second token',
+                {
+                    api_host: 'https://localhost:1234',
+                    opt_out_useragent_filter: true,
+                    session_recording: { compress_events: false, maskAllInputs: false },
+                    before_send: (event) => {
+                        if (event) {
+                            win.secondInstanceEvents!.push(event)
+                        }
+                        return null
+                    },
+                },
+                'second'
+            )
+        })
+        await expect
+            .poll(() => page.evaluate(() => (window as any).posthog.second.sessionRecordingStarted()))
+            .toBe(true)
+
+        await page.mouse.move(40, 40)
+        await page.locator('[data-cy-input]').type('typed-after-handover')
+
+        const secondSnapshotText = () =>
+            page.evaluate(() =>
+                JSON.stringify(
+                    ((window as WindowWithSecondInstance).secondInstanceEvents || [])
+                        .filter((e) => e.event === '$snapshot')
+                        .map((e) => e.properties.$snapshot_data)
+                )
+            )
+        await expect.poll(secondSnapshotText, { timeout: 10000 }).toContain('typed-after-handover')
+
+        expect(await page.evaluate(() => (window as WindowWithPostHog).posthog?.sessionRecordingStarted())).toBe(false)
+        const firstSnapshots = await page.evaluate(() =>
+            ((window as WindowWithPostHog).capturedEvents || []).filter((e) => e.event === '$snapshot')
+        )
+        expect(firstSnapshots).toEqual([])
     })
 })

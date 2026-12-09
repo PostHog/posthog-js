@@ -473,6 +473,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _rrwebLiveRecorders = 0
     private _hasWarnedRrwebOwnedByOther = false
     private _rrwebStopInProgress: listenerHandler | undefined = undefined
+    private _yieldedSessionIdListener: (() => void) | undefined = undefined
     // set while rrweb's record() runs, because it emits Meta and FullSnapshot before it returns its stop handle
     private _rrwebStartInProgress: { stopRequested: boolean; startRequested: boolean } | undefined = undefined
     private _lastRrwebRestartAt: number | undefined = undefined
@@ -1584,10 +1585,66 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
     }
 
-    // returns false, with a one-time warning, while another instance on the page is recording
+    private _stopWaitingForNextSession(): void {
+        this._yieldedSessionIdListener?.()
+        this._yieldedSessionIdListener = undefined
+    }
+
+    /**
+     * Another instance on the page calls this when it wants to record. This instance stops its
+     * recorder, which releases rrweb, only when it is certain to send nothing for the current
+     * session: the visitor opted out, or the status is DISABLED. DISABLED is never a waiting state:
+     * a pending URL trigger, event trigger or linked flag reports BUFFERING, and a blocked URL
+     * reports PAUSED, and those need the recorder running. Only a new session, new remote config,
+     * an opt-in or an explicit override changes the outcome, and each of those runs a start check.
+     *
+     * The caller can be a recorder from another bundle, so this name must not be mangled.
+     */
+    yieldRrwebIfNotSending(): void {
+        if (
+            !this._stopRrweb ||
+            this._rrwebStartInProgress ||
+            this._rrwebStopInProgress ||
+            this._isRestartingForSessionIdChange ||
+            this._isRestartingRrweb
+        ) {
+            return
+        }
+        if (!this._instance.has_opted_out_capturing() && this.status !== DISABLED) {
+            return
+        }
+        logger.info('stopping so that another PostHog instance on this page can record')
+        this.stop()
+        // stop() removed the session listeners, so listen for the next session here, as the forced
+        // idle reset does. The restart it runs is refused while another instance records the page.
+        if (isFunction(this._sessionManager.onSessionId)) {
+            this._yieldedSessionIdListener = this._sessionManager.onSessionId((sessionId, windowId, changeReason) => {
+                // onSessionId calls back at once with the current ids and no reason
+                if (!changeReason) {
+                    return
+                }
+                this._stopWaitingForNextSession()
+                this._onSessionIdCallback(sessionId, windowId, changeReason)
+            })
+        }
+    }
+
+    // returns false, with a one-time warning, while another instance on the page keeps rrweb
     private _canUseRrweb(): boolean {
         if (!rrwebOwnedByOther(this)) {
             return true
+        }
+        // an owner that sends nothing for its session stops here, before this instance starts
+        const owner = getRRWeb()?.recorderOwner as { yieldRrwebIfNotSending?: unknown } | undefined
+        if (isFunction(owner?.yieldRrwebIfNotSending)) {
+            try {
+                owner.yieldRrwebIfNotSending()
+            } catch (e) {
+                logger.warn('the other PostHog instance could not release the recorder', e)
+            }
+            if (!rrwebOwnedByOther(this)) {
+                return true
+            }
         }
         if (!this._hasWarnedRrwebOwnedByOther) {
             this._hasWarnedRrwebOwnedByOther = true
@@ -1595,8 +1652,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             // oxlint-disable-next-line no-console
             console.warn(
                 LOGGER_PREFIX +
-                    ' Session recording did not start because another PostHog instance on this page is already recording. ' +
-                    'Only one instance can record a page at a time, and this one does not start by itself when the other stops.'
+                    ' Session recording did not start because another PostHog instance on this page is using the session recorder. ' +
+                    'Only one instance can use it at a time, and this one does not start by itself when the other stops.'
             )
         }
         return false
@@ -1649,6 +1706,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     stop(preserveStyleRuleSourceHandoff = false) {
+        this._stopWaitingForNextSession()
         if (this._instance.has_opted_out_capturing()) {
             this.discardHeldDataOnStop()
         }
@@ -1941,6 +1999,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     discard({ discardProducerEvents = false }: { discardProducerEvents?: boolean } = {}) {
+        this._stopWaitingForNextSession()
         this._heldBufferCarriedAcrossStop = undefined
         if (
             discardProducerEvents &&
@@ -3064,7 +3123,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     get sdkDebugProperties(): Properties {
         return {
-            $recording_status: this.status,
+            // a recorder that another instance keeps from starting sends nothing, whatever its own sampling
+            // says. Only the reported value changes: a stop that is still draining reads `status` to ship its tail.
+            $recording_status: !this.isStarted && rrwebOwnedByOther(this) ? DISABLED : this.status,
             // "active" does not mean "uploading": a held epoch keeps its buffer until the user
             // interacts, and only this property tells a held session from a shipping one
             $sdk_debug_replay_flush_hold_reason: this._flushHoldReason,
