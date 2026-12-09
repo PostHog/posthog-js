@@ -224,6 +224,31 @@ describe('PostHogSpanProcessor batching', () => {
     expect(flushed).toBe(true)
   })
 
+  it('sends one batch at a time so flushes stay under the concurrent export limit', async () => {
+    const exporter = mockExporter()
+    let inFlight = 0
+    let maxInFlight = 0
+    exporter.export.mockImplementation((_spans: ReadableSpan[], callback: ExportCallback) => {
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      queueMicrotask(() => {
+        inFlight--
+        callback({ code: 0 })
+      })
+    })
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 350; i++) {
+      processor.onEnd(makeSpan(`gen_ai.chat.${i}`))
+    }
+    await processor.forceFlush()
+
+    expect(maxInFlight).toBe(1)
+    const batches: ReadableSpan[][] = exporter.export.mock.calls.map((call) => call[0])
+    expect(batches.map((batch) => batch.length)).toEqual([100, 100, 100, 50])
+    expect(batches.flat().map((span) => span.name)).toEqual(Array.from({ length: 350 }, (_, i) => `gen_ai.chat.${i}`))
+  })
+
   it('honors a smaller OTEL_BSP_MAX_EXPORT_BATCH_SIZE', async () => {
     vi.stubEnv('OTEL_BSP_MAX_EXPORT_BATCH_SIZE', '2')
     const exporter = mockExporter()
