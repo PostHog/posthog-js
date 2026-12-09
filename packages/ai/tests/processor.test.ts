@@ -194,6 +194,34 @@ describe('PostHogSpanProcessor batching', () => {
     expect(batches.flat().map((span) => span.name)).toEqual(Array.from({ length: 150 }, (_, i) => `gen_ai.chat.${i}`))
   })
 
+  it('honors a smaller OTEL_BSP_MAX_EXPORT_BATCH_SIZE', async () => {
+    vi.stubEnv('OTEL_BSP_MAX_EXPORT_BATCH_SIZE', '2')
+    const exporter = mockExporter()
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 5; i++) {
+      processor.onEnd(makeSpan(`gen_ai.chat.${i}`))
+    }
+    await processor.forceFlush()
+
+    expect(exporter.export.mock.calls.map((call) => call[0].length)).toEqual([2, 2, 1])
+    vi.unstubAllEnvs()
+  })
+
+  it('caps a larger OTEL_BSP_MAX_EXPORT_BATCH_SIZE at the 100-span endpoint limit', async () => {
+    vi.stubEnv('OTEL_BSP_MAX_EXPORT_BATCH_SIZE', '512')
+    const exporter = mockExporter()
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 150; i++) {
+      processor.onEnd(makeSpan(`gen_ai.chat.${i}`))
+    }
+    await processor.forceFlush()
+
+    expect(exporter.export.mock.calls.map((call) => call[0].length)).toEqual([100, 50])
+    vi.unstubAllEnvs()
+  })
+
   it('rejects forceFlush when the export fails', async () => {
     mockExporter(1)
     const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })

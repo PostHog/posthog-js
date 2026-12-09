@@ -13,6 +13,14 @@ import { MAX_SPANS_PER_REQUEST } from './constants'
 
 const DEFAULT_OTEL_HOST = 'https://us.i.posthog.com'
 
+// Honors OTEL_BSP_MAX_EXPORT_BATCH_SIZE, but never past what /i/v0/ai/otel accepts per request.
+function maxExportBatchSize(): number {
+  const fromEnv = Math.floor(
+    Number(typeof process !== 'undefined' ? process.env?.OTEL_BSP_MAX_EXPORT_BATCH_SIZE : undefined)
+  )
+  return fromEnv >= 1 ? Math.min(fromEnv, MAX_SPANS_PER_REQUEST) : MAX_SPANS_PER_REQUEST
+}
+
 function normalizeToken(value?: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
@@ -136,7 +144,7 @@ export class PostHogSpanProcessor implements SpanProcessor {
           Authorization: `Bearer ${token}`,
         },
       })
-      this.inner = new BatchSpanProcessor(exporter, { maxExportBatchSize: MAX_SPANS_PER_REQUEST })
+      this.inner = new BatchSpanProcessor(exporter, { maxExportBatchSize: maxExportBatchSize() })
     }
   }
 
