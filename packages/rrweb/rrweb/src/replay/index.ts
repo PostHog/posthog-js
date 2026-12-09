@@ -96,6 +96,7 @@ import canvasMutation from './canvas';
 import {
   deserializeArgLists,
   type CanvasPreloadStatus,
+  type CanvasWork,
 } from './canvas/deserialize-args';
 import { canvasApiFor, isCanvasApiMember } from './canvas/api-members';
 import { MediaManager } from './media';
@@ -247,11 +248,7 @@ const MAX_CONCURRENT_BITMAP_PRELOADS = 4;
 const MAX_PRELOADED_BITMAP_PIXELS = 128 * 1024 * 1024;
 
 // The bitmaps that the preload of one canvas event holds against the budget.
-type PreloadedBitmaps = {
-  bitmaps: ImageBitmap[];
-  isReleased: boolean;
-  status: CanvasPreloadStatus;
-};
+type PreloadedBitmaps = { bitmaps: ImageBitmap[]; isReleased: boolean };
 
 export class Replayer {
   public wrapper: HTMLDivElement;
@@ -286,10 +283,14 @@ export class Replayer {
   private canvasEventMap: Map<eventWithTime, canvasMutationParam> = new Map();
   private canvasEventsPreloading: Map<eventWithTime, PreloadedBitmaps> =
     new Map();
+  private canvasWork: CanvasWork = { isCancelled: false };
   private preloadedBitmapPixels = 0;
-  private canvasPreloadBudgetReached = false;
+  // The size of the smallest bitmap that did not fit the budget, 0 for none.
+  private unfitBitmapPixels = 0;
+  private hasWarnedOfBitmapBudget = false;
   private bitmapPreloads = 0;
   private bitmapPreloadWaiters: Array<() => void> = [];
+  private nextBitmapPreloadWaiter = 0;
 
   private mirror: Mirror = createMirror();
 
@@ -432,6 +433,7 @@ export class Replayer {
               imageMap: this.imageMap,
               canvasEventMap: this.canvasEventMap,
               errorHandler: this.warnCanvasMutationFailed.bind(this),
+              work: this.canvasWork,
             });
           },
           applyInput: this.applyInput.bind(this),
@@ -846,13 +848,12 @@ export class Replayer {
     // Clear maps to allow garbage collection
     this.imageMap.clear();
     this.canvasEventMap.clear();
-    // A sweep that still decodes must not fill the maps again.
+    // Canvas work that still decodes must not fill the maps again.
+    this.canvasWork.isCancelled = true;
     this.canvasEventsPreloading.forEach((preloaded) =>
       this.releasePreloadedBitmaps(preloaded),
     );
     this.canvasEventsPreloading.clear();
-    this.preloadedBitmapPixels = 0;
-    this.canvasPreloadBudgetReached = false;
 
     // Reset caches and mirrors
     this.mirror.reset();
@@ -1679,13 +1680,9 @@ export class Replayer {
     }
     const status: CanvasPreloadStatus = {
       isUnchanged: true,
-      decodeBitmap: (decode) => this.preloadBitmap(decode, preloaded, data),
+      decodeBitmap: (decode) => this.preloadBitmap(decode, preloaded),
     };
-    const preloaded: PreloadedBitmaps = {
-      bitmaps: [],
-      isReleased: false,
-      status,
-    };
+    const preloaded: PreloadedBitmaps = { bitmaps: [], isReleased: false };
     this.canvasEventsPreloading.set(event, preloaded);
     // An event with an unsupported argument stays out of canvasEventMap.
     // Playback decodes it again and reports the failure through
@@ -1703,7 +1700,14 @@ export class Replayer {
         isDecoded[index] ? c.args : [],
       );
       const decode = (argLists: unknown[][]) =>
-        deserializeArgLists(this.imageMap, null, argLists, status);
+        deserializeArgLists(
+          this.imageMap,
+          null,
+          argLists,
+          status,
+          undefined,
+          this.canvasWork,
+        );
       // Playback rejects the commands of a 2D event together, and each
       // command of a WebGL event alone. Image loads follow the same groups.
       const argLists =
@@ -1742,36 +1746,40 @@ export class Replayer {
   private async preloadBitmap(
     decode: () => Promise<ImageBitmap>,
     preloaded: PreloadedBitmaps,
-    data: canvasMutationData,
   ): Promise<ImageBitmap | undefined> {
-    while (this.bitmapPreloads >= MAX_CONCURRENT_BITMAP_PRELOADS) {
+    while (
+      this.bitmapPreloads >= MAX_CONCURRENT_BITMAP_PRELOADS &&
+      !this.isBitmapBudgetSpent()
+    ) {
       await new Promise<void>((resolve) =>
         this.bitmapPreloadWaiters.push(resolve),
       );
     }
-    if (this.canvasPreloadBudgetReached || preloaded.isReleased) {
+    if (this.isBitmapBudgetSpent() || preloaded.isReleased) {
       // This bitmap leaves its place to the next one that waits.
-      this.bitmapPreloadWaiters.shift()?.();
+      this.wakeBitmapPreload();
       return undefined;
     }
     this.bitmapPreloads++;
     try {
       const bitmap = await decode();
       const pixels = bitmap.width * bitmap.height;
-      const isOverBudget =
-        this.preloadedBitmapPixels + pixels > MAX_PRELOADED_BITMAP_PIXELS;
-      if (isOverBudget && !this.canvasPreloadBudgetReached) {
-        this.canvasPreloadBudgetReached = true;
-        this.warnCanvasMutationFailed(
-          data,
-          new Error(
-            'Canvas preload reached its decoded bitmap budget. Later frames decode during playback.',
-          ),
-        );
-      }
       // The event was dropped while this bitmap decoded.
-      if (isOverBudget || preloaded.isReleased) {
+      if (preloaded.isReleased) {
         bitmap.close();
+        return undefined;
+      }
+      if (this.preloadedBitmapPixels + pixels > MAX_PRELOADED_BITMAP_PIXELS) {
+        bitmap.close();
+        this.unfitBitmapPixels = Math.min(
+          this.unfitBitmapPixels || pixels,
+          pixels,
+        );
+        // The message carries no event, because an event holds frame data.
+        if (!this.hasWarnedOfBitmapBudget) {
+          this.hasWarnedOfBitmapBudget = true;
+          this.warn('Canvas preload reached its bitmap budget');
+        }
         return undefined;
       }
       this.preloadedBitmapPixels += pixels;
@@ -1779,13 +1787,35 @@ export class Replayer {
       return bitmap;
     } finally {
       this.bitmapPreloads--;
-      this.bitmapPreloadWaiters.shift()?.();
+      this.wakeBitmapPreload();
     }
+  }
+
+  // Bitmaps are skipped while the smallest one that did not fit still does
+  // not fit. Space that a dropped event gives back opens the budget again.
+  private isBitmapBudgetSpent(): boolean {
+    return (
+      this.unfitBitmapPixels > 0 &&
+      this.preloadedBitmapPixels + this.unfitBitmapPixels >
+        MAX_PRELOADED_BITMAP_PIXELS
+    );
+  }
+
+  // Waiters leave by index, because a long recording queues one for each
+  // bitmap and removing each from the front of the list would copy the rest.
+  private wakeBitmapPreload(): void {
+    const wake = this.bitmapPreloadWaiters[this.nextBitmapPreloadWaiter];
+    if (!wake) return;
+    this.nextBitmapPreloadWaiter++;
+    if (this.nextBitmapPreloadWaiter === this.bitmapPreloadWaiters.length) {
+      this.bitmapPreloadWaiters = [];
+      this.nextBitmapPreloadWaiter = 0;
+    }
+    wake();
   }
 
   private releasePreloadedBitmaps(preloaded: PreloadedBitmaps): void {
     preloaded.isReleased = true;
-    preloaded.status.isCancelled = true;
     for (const bitmap of preloaded.bitmaps) {
       this.preloadedBitmapPixels -= bitmap.width * bitmap.height;
       bitmap.close();
@@ -2063,6 +2093,7 @@ export class Replayer {
             imageMap: this.imageMap,
             canvasEventMap: this.canvasEventMap,
             errorHandler: this.warnCanvasMutationFailed.bind(this),
+            work: this.canvasWork,
           });
         }
         break;

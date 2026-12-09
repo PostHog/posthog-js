@@ -7,6 +7,7 @@ import { canvasApiFor } from './api-members';
 import {
   canvasContextMember,
   deserializeArgLists,
+  type CanvasWork,
   variableListFor,
   WebGLVariableConstructorsNames,
 } from './deserialize-args';
@@ -75,12 +76,14 @@ export default async function webglMutation({
   type,
   imageMap,
   errorHandler,
+  work,
 }: {
   mutation: canvasMutationCommand;
   target: HTMLCanvasElement;
   type: CanvasContext;
   imageMap: Replayer['imageMap'];
   errorHandler: Replayer['warnCanvasMutationFailed'];
+  work?: CanvasWork;
 }): Promise<void> {
   try {
     const ctx = getContext(target, type);
@@ -117,7 +120,9 @@ export default async function webglMutation({
       [mutation.args],
       undefined,
       missingReferences,
+      work,
     );
+    if (work?.isCancelled) return;
     // Reported before the call, because methods whose object parameter is not
     // nullable throw on the missing object and would hide the cause. A handler
     // that throws must not stop a command that replay can still apply.

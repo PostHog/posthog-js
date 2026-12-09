@@ -7,6 +7,7 @@ import {
 } from '@posthog/rrweb-types';
 import webglMutation from './webgl';
 import canvas2DMutation from './2d';
+import type { CanvasWork } from './deserialize-args';
 
 type CanvasMutationOptions = {
   event: Parameters<Replayer['applyIncremental']>[0];
@@ -15,6 +16,7 @@ type CanvasMutationOptions = {
   imageMap: Replayer['imageMap'];
   canvasEventMap: Replayer['canvasEventMap'];
   errorHandler: Replayer['warnCanvasMutationFailed'];
+  work?: CanvasWork;
 };
 
 // The mutations of a canvas apply in the order replay starts them. Decoding
@@ -48,6 +50,7 @@ async function applyCanvasMutation(
     imageMap,
     canvasEventMap,
     errorHandler,
+    work,
   }: CanvasMutationOptions,
   previousMutation: Promise<void>,
 ): Promise<void> {
@@ -66,7 +69,7 @@ async function applyCanvasMutation(
     if ([CanvasContext.WebGL, CanvasContext.WebGL2].includes(mutation.type)) {
       // A WebGL command can refer to an object that an earlier one created.
       await previousMutation;
-      for (let i = 0; i < commands.length; i++) {
+      for (let i = 0; i < commands.length && !work?.isCancelled; i++) {
         const command = commands[i];
         await webglMutation({
           mutation: command,
@@ -74,6 +77,7 @@ async function applyCanvasMutation(
           target,
           imageMap,
           errorHandler,
+          work,
         });
       }
       return;
@@ -86,6 +90,7 @@ async function applyCanvasMutation(
       imageMap,
       errorHandler,
       applyAfter: previousMutation,
+      work,
     });
   } catch (error) {
     errorHandler(mutation, error);

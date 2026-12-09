@@ -223,9 +223,11 @@ export type CanvasPreloadStatus = {
     decode: () => Promise<ImageBitmap>,
   ) => Promise<ImageBitmap | undefined>;
   skippedBitmap?: boolean;
-  // Set by the caller when it no longer wants the result.
-  isCancelled?: boolean;
 };
+
+// Owned by the replayer, which cancels it when it is destroyed. Canvas work
+// that finishes later must not load an image or fill a map again.
+export type CanvasWork = { isCancelled: boolean };
 
 // Stands for a recorded image until every argument that was decoded with it
 // is known to be supported. Creating the image starts a request for its URL,
@@ -279,6 +281,7 @@ export async function deserializeArgLists(
   argLists: unknown[][],
   preload?: CanvasPreloadStatus,
   missingReferences?: string[],
+  work?: CanvasWork,
 ): Promise<any[][]> {
   const decode = deserializeArgAtDepth(
     ctx,
@@ -293,9 +296,10 @@ export async function deserializeArgLists(
   const decoded = await Promise.all(
     argLists.map((args) => Promise.all((args as CanvasArg[]).map(decode))),
   );
-  // The caller keeps nothing from a pass that skipped a bitmap or was
-  // cancelled, and playback decodes the event again, so no image loads here.
-  if (preload?.skippedBitmap || preload?.isCancelled) return decoded;
+  // The caller keeps nothing from a pass that skipped a bitmap, because
+  // playback decodes the event again, and applies nothing once the work is
+  // cancelled. No image loads in either case.
+  if (preload?.skippedBitmap || work?.isCancelled) return decoded;
   return decoded.map((args) => loadImages(imageMap, args) as any[]);
 }
 
