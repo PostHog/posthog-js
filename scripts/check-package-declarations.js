@@ -42,12 +42,13 @@ function listFiles(directory, files = []) {
     return files
 }
 
-// Matches a `*` subpath pattern the way Node and TypeScript do: `*` may span directories.
+// Matches a `*` subpath pattern the way Node and TypeScript do: `*` may span directories, and every `*` stands for the same text.
 function expandTarget(directory, target, files) {
     const file = path.resolve(directory, target)
     if (!target.includes('*')) return fs.existsSync(file) ? [file] : []
-    const [prefix, suffix] = file.split('*')
-    return files.filter((candidate) => candidate.startsWith(prefix) && candidate.endsWith(suffix))
+    const [first, ...rest] = file.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    const pattern = new RegExp(`^${first}(.+)${rest.join('\\1')}$`)
+    return files.filter((candidate) => pattern.test(candidate))
 }
 
 function resolveRelativeDeclaration(fromFile, specifier) {
@@ -148,7 +149,7 @@ function declarationEntrypoints(packageRoot, packageJson) {
             const [prefix, suffix] = key.split('*')
             if (!subpath.startsWith(prefix) || !subpath.endsWith(suffix)) continue
             const match = subpath.slice(prefix.length, subpath.length - suffix.length)
-            return targets.flatMap((target) => expandTarget(packageRoot, target.replace('*', match), files))
+            return targets.flatMap((target) => expandTarget(packageRoot, target.replaceAll('*', match), files))
         }
         return []
     }

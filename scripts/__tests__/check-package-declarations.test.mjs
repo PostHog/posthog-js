@@ -142,3 +142,29 @@ test('accepts optional dependencies, in the root types too', () => {
     )
     assert.deepEqual(violations, [])
 })
+
+test('substitutes the same match for every wildcard in a declaration export target', () => {
+    const violations = check(
+        { exports: { './utils/*': { types: './dist/*/*.d.ts' } } },
+        {
+            'dist/url/url.d.ts': "import type { A } from 'vite'\nexport type T = A\n",
+            'dist/url/other.d.ts': "import type { B } from 'react'\nexport type T = B\n",
+        }
+    )
+    assert.deepEqual(violations, ['sdk: types import undeclared package vite'])
+})
+
+test('follows self-references through a repeated wildcard export target', () => {
+    const violations = check(
+        {
+            exports: { '.': { types: './dist/index.d.ts' }, './utils/*': { types: './dist/*/*.d.ts' } },
+            peerDependencies: { '@opentelemetry/api': '^1' },
+            peerDependenciesMeta: { '@opentelemetry/api': { optional: true } },
+        },
+        {
+            'dist/index.d.ts': "export * from 'sdk/utils/otel'\n",
+            'dist/otel/otel.d.ts': "import type { Span } from '@opentelemetry/api'\nexport type S = Span\n",
+        }
+    )
+    assert.deepEqual(violations, ['sdk: root types import optional peer @opentelemetry/api'])
+})
