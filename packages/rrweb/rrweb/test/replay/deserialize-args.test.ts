@@ -192,6 +192,19 @@ describe('deserializeArg', () => {
     expect(createImageBitmapMock).not.toHaveBeenCalled();
   });
 
+  it('does not decode an ImageBitmap in the data of another ImageBitmap', async () => {
+    const createImageBitmapMock = vi.fn();
+    (global as any).createImageBitmap = createImageBitmapMock;
+    const bitmap = { rr_type: 'ImageBitmap', args: [{ rr_type: 'Blob', data: [] }] };
+    await expect(
+      deserializeArg(
+        new Map(),
+        context,
+      )({ rr_type: 'ImageBitmap', args: [bitmap] } as CanvasArg),
+    ).rejects.toThrow('Unsupported canvas argument');
+    expect(createImageBitmapMock).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['a typed array given a length', { rr_type: 'Float32Array', args: [4] }],
     [
