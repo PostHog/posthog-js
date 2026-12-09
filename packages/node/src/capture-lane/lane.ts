@@ -102,8 +102,8 @@ export class CaptureLane {
   private abortController = new AbortController()
   private abortTimer?: ReturnType<typeof safeSetTimeout>
   private localDrops = emptyTally()
-  // Events that reached a final outcome, so a drain can tell whether a cycle moved anything.
-  private settledCount = 0
+  // Events the server accepted, so a drain stops once a pass delivers nothing.
+  private acceptedCount = 0
 
   constructor(config: CaptureLaneConfig, hooks: CaptureLaneHooks) {
     this.config = config
@@ -229,16 +229,16 @@ export class CaptureLane {
   }
 
   /**
-   * Flushes until the queue is empty, a cycle settles nothing (every send was requeued),
-   * or `deadlineMs` passes. At the deadline, in-flight and later sends are aborted.
+   * Flushes until the queue is empty, a cycle gets no event accepted (a failure stops progress), or `deadlineMs`
+   * passes. At the deadline, in-flight and later sends are aborted.
    */
   async drain(deadlineMs: number): Promise<void> {
     this.abortAt(deadlineMs)
-    let settledBefore: number
+    let acceptedBefore: number
     do {
-      settledBefore = this.settledCount
+      acceptedBefore = this.acceptedCount
       await this.flush()
-    } while (this.queue.length > 0 && this.settledCount !== settledBefore && !this.abortController.signal.aborted)
+    } while (this.queue.length > 0 && this.acceptedCount !== acceptedBefore && !this.abortController.signal.aborted)
   }
 
   /** Ends a drain without discarding anything: what is still queued waits for the next flush. */
@@ -296,14 +296,16 @@ export class CaptureLane {
         taken += batch.length
         let unsent: QueuedEvent[]
         try {
-          unsent = await this.hooks.sender.send(batch, { signal: this.abortController.signal, keepUnsent: true })
+          unsent = await this.hooks.sender.send(batch, {
+            signal: this.abortController.signal,
+            keepUnsent: true,
+            onAccepted: (count) => (this.acceptedCount += count),
+          })
         } catch (error) {
           // An unexpected sender failure is final for the batch, like any other non-network failure.
-          this.settledCount += batch.length
           this.safely(() => this.hooks.onError(error))
           continue
         }
-        this.settledCount += batch.length - unsent.length
         const requeued = new Set(unsent)
         for (const event of batch) {
           if (!requeued.has(event)) {

@@ -8,7 +8,11 @@ import { type SerializedV1Event, serializeV1Event } from '@posthog/core/capture-
 
 type SendBehavior = (events: SerializedV1Event[], options: V1SendOptions) => Promise<SerializedV1Event[]>
 
-const accept: SendBehavior = () => Promise.resolve([])
+const accept: SendBehavior = (events, { onAccepted }) => {
+  onAccepted?.(events.length)
+  return Promise.resolve([])
+}
+const reject: SendBehavior = () => Promise.resolve([])
 const keepAll: SendBehavior = (events) => Promise.resolve(events)
 
 function msg(id: string | number, properties: PostHogEventProperties = {}): PostHogEventProperties {
@@ -617,6 +621,19 @@ describe('CaptureLane', () => {
 
       expect(send).toHaveBeenCalledTimes(1)
       expect(lane.length).toBe(1)
+    })
+
+    it('stops draining when a cycle gets nothing accepted, even as failures queue new events', async () => {
+      const { lane, send, setBehavior } = makeLane()
+      setBehavior((events, options) => {
+        lane.enqueue(msg(`error-${send.mock.calls.length}`))
+        return reject(events, options)
+      })
+      lane.enqueue(msg(1))
+
+      await lane.drain(Date.now() + 1000)
+
+      expect(send).toHaveBeenCalledTimes(1)
     })
 
     it('sends again after shutdown finishes', async () => {

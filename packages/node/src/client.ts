@@ -126,8 +126,8 @@ import { resolveNodeLogsConfig } from './logs-config'
 // Standard local evaluation rate limit is 600 per minute (10 per second),
 // so the fastest a poller should ever be set is 100ms.
 const MINIMUM_POLLING_INTERVAL = 100
-// How long cancelled exit-flush sends get to hand their records back to the queues.
-const EXIT_FLUSH_SETTLE_MS = 1000
+// The end of an exit flush's budget kept for cancelled sends to hand their records back to the queues.
+const EXIT_FLUSH_SETTLE_MS = 500
 const THIRTY_SECONDS = 30 * 1000
 const MAX_CACHE_SIZE = 50 * 1000
 
@@ -4226,11 +4226,13 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       if (this._pendingCount() <= this._leftAfterExitFlush) {
         return
       }
+      // Sends stop early enough that settling still ends by `deadlineMs`.
+      const sendDeadlineMs = deadlineMs - EXIT_FLUSH_SETTLE_MS
       drained = [...this._captureLanes.values()]
       const logFailure = (error: unknown): void => this._logger.error('Failed to send queued data before exit:', error)
       const flushes = Promise.all(
         [
-          ...drained.map((lane) => lane.drain(deadlineMs)),
+          ...drained.map((lane) => lane.drain(sendDeadlineMs)),
           // flushInBackground, not flush: it re-arms the logs timer for what stays queued.
           this._logs?.flushInBackground(),
           this._metrics?.flush(),
@@ -4238,13 +4240,13 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         ].map((flush) => flush?.catch(logFailure))
       )
       const deadline = new Promise<'deadline'>((resolve) => {
-        deadlineTimer = safeSetTimeout(() => resolve('deadline'), Math.max(0, deadlineMs - Date.now()))
+        deadlineTimer = safeSetTimeout(() => resolve('deadline'), Math.max(0, sendDeadlineMs - Date.now()))
       })
       if ((await Promise.race([flushes, deadline])) === 'deadline' && !this._isShutdown) {
         cancelled = true
         this.cancelOtlpSends(new Error('PostHog exit flush deadline reached'))
         // Cancelled sends settle at once, and what they return to the queues counts as left over.
-        await raceWithTimeout(flushes, EXIT_FLUSH_SETTLE_MS)
+        await raceWithTimeout(flushes, Math.max(0, deadlineMs - Date.now()))
       }
     } catch (error) {
       this._logger.error('Failed to send queued data before exit:', error)

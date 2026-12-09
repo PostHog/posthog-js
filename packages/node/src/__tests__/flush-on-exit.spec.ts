@@ -134,6 +134,28 @@ describe('flush on natural exit', () => {
   }, 15_000)
 
   it.each([
+    ['the exit flush', ''],
+    ['shutdown()', 'await posthog.shutdown()'],
+  ])(
+    'stops %s when an error handler captures each failure',
+    async (_drain, end) => {
+      respond = 'error'
+
+      const result = await runChild(
+        host,
+        `const posthog = new PostHog('phc_exit_flush_test', options)
+      posthog.on('error', () => posthog.capture({ distinctId: 'exit-user', event: 'failure' }))
+      posthog.capture({ distinctId: 'exit-user', event: 'exit-event' })
+      ${end}`
+      )
+
+      expect(result.code).toBe(0)
+      expect(eventRequests).toBeLessThanOrEqual(3)
+    },
+    15_000
+  )
+
+  it.each([
     ['events, logs and metrics', `posthog.capture({ distinctId: 'exit-user', event: 'exit-event' })`],
     ['only logs and metrics', ''],
     ['spans, logs and metrics', `posthog.startSpan('exit-span').end()`],
@@ -151,8 +173,8 @@ describe('flush on natural exit', () => {
       )
 
       expect(result.code).toBe(0)
-      expect(result.elapsedMs).toBeGreaterThanOrEqual(5000)
-      expect(result.elapsedMs).toBeLessThan(8000)
+      expect(result.elapsedMs).toBeGreaterThanOrEqual(4000)
+      expect(result.elapsedMs).toBeLessThan(5500)
       expect(JSON.parse(result.stdout)).toEqual({ beforeExits: 2, listeners: 2 })
     },
     20_000
