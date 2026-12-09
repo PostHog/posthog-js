@@ -33,14 +33,8 @@ interface SourcemapsConfig {
    * `HOG_PERSONAL_API_KEY`, or a `hog auth login` on the machine.
    */
   personalApiKey?: string
-  /** @deprecated Use projectId instead */
-  envId?: string
   projectId?: string
-  /** @deprecated Use releaseVersion instead */
-  version?: string
   releaseVersion?: string
-  /** @deprecated Use releaseName instead */
-  project?: string
   releaseName?: string
   build?: string | number
   logLevel?: LogLevel
@@ -100,6 +94,30 @@ export default defineNuxtModule<ModuleOptions>({
     const resolver = createResolver(import.meta.url)
     const normalizedPublicKey = normalizeApiKey(options.publicKey)
     const normalizedHost = normalizeHost(options.host)
+    // `nuxt prepare` runs on install, where a config error must not fail the install.
+    const unsupported = nuxt.options._prepare
+      ? []
+      : findUnsupportedOptions(
+          { clientConfig: options.clientConfig, serverConfig: options.serverConfig },
+          'posthogConfig'
+        )
+    const functionOptions = unsupported.filter((option) => option.kind === 'function').map((option) => option.path)
+    const nonPlainOptions = unsupported.filter((option) => option.kind !== 'function')
+    if (functionOptions.length > 0 || nonPlainOptions.length > 0) {
+      const problems: string[] = []
+      if (functionOptions.length > 0) {
+        problems.push(
+          `[PostHog] ${functionOptions.join(', ')} cannot be a function. Nuxt serializes module options to JSON, so a function set in nuxt.config is dropped and never runs. Remove it from posthogConfig.`
+        )
+      }
+      if (nonPlainOptions.length > 0) {
+        const paths = nonPlainOptions.map((option) => `${option.path} (${option.kind})`).join(', ')
+        problems.push(
+          `[PostHog] ${paths} cannot be a class instance or other non-plain object. Nuxt serializes module options to JSON, which keeps only plain data, so a class instance loses its methods and a RegExp becomes an empty object. Pass plain objects. In autocapture.url_allowlist and autocapture.url_ignorelist, write the pattern as a string. Flags such as i are not kept, so put both cases of each letter in the pattern. For other options a string is an exact value, so a RegExp cannot be set in posthogConfig.`
+        )
+      }
+      throw new Error(problems.join(' '))
+    }
     addPlugin({ src: resolver.resolve('./runtime/vue-plugin'), mode: 'client' })
     const nitroPlugin = Number.parseInt(getNuxtVersion(nuxt), 10) >= 5 ? 'nitro-plugin-v3' : 'nitro-plugin-v2'
     addServerPlugin(resolver.resolve(`./runtime/${nitroPlugin}`))
@@ -123,6 +141,7 @@ export default defineNuxtModule<ModuleOptions>({
     }
 
     const sourcemapsConfig = options.sourcemaps
+    assertNoRemovedSourcemapOptions(sourcemapsConfig)
     const deleteAfterUpload = sourcemapsConfig.deleteAfterUpload ?? true
     let publicDir: string | undefined
     let serverDir: string | undefined
@@ -158,7 +177,7 @@ export default defineNuxtModule<ModuleOptions>({
       const cliBinaryPath = resolveCliBinaryPath(options.cliBinaryPath || undefined)
       const cliEnv = buildHogEnv({
         host: normalizedHost,
-        projectId: sourcemapsConfig.projectId ?? sourcemapsConfig.envId,
+        projectId: sourcemapsConfig.projectId,
         personalApiKey: normalizePersonalApiKey(sourcemapsConfig.personalApiKey),
         logLevel: sourcemapsConfig.logLevel,
       })
@@ -251,6 +270,20 @@ export default defineNuxtModule<ModuleOptions>({
   },
 })
 
+type UnsupportedOption = { path: string; kind: string }
+
+function findUnsupportedOptions(value: unknown, path: string): UnsupportedOption[] {
+  if (typeof value === 'function') return [{ path, kind: 'function' }]
+  if (value === null || typeof value !== 'object') return []
+  if (!Array.isArray(value)) {
+    const prototype = Object.getPrototypeOf(value)
+    if (prototype !== null && Object.getPrototypeOf(prototype) !== null) {
+      return [{ path, kind: value.constructor?.name || 'object' }]
+    }
+  }
+  return Object.entries(value).flatMap(([key, child]) => findUnsupportedOptions(child, `${path}.${key}`))
+}
+
 // Maps named after a sibling file, outside node_modules, as hog's `--delete-after` finds them.
 async function findSourcemaps(directory: string) {
   const files = await readdir(directory, { recursive: true })
@@ -286,15 +319,27 @@ async function deleteSourcemaps(directory: string) {
   }
 }
 
+/** A JavaScript config can still pass options removed in 2.0.0, which would otherwise be ignored. */
+function assertNoRemovedSourcemapOptions(sourcemapsConfig: SourcemapsConfig) {
+  const replacements = { envId: 'projectId', version: 'releaseVersion', project: 'releaseName' }
+  for (const [removed, replacement] of Object.entries(replacements)) {
+    if (removed in sourcemapsConfig) {
+      throw new Error(
+        `[PostHog] sourcemaps.${removed} was removed in @posthog/nuxt 2.0.0. Rename it to sourcemaps.${replacement}.`
+      )
+    }
+  }
+}
+
 function getReleaseArgs(sourcemapsConfig: SourcemapsConfig) {
   const processOptions: string[] = []
 
-  const releaseName = sourcemapsConfig.releaseName ?? sourcemapsConfig.project
+  const releaseName = sourcemapsConfig.releaseName
   if (releaseName) {
     processOptions.push('--release-name', releaseName)
   }
 
-  const releaseVersion = sourcemapsConfig.releaseVersion ?? sourcemapsConfig.version
+  const releaseVersion = sourcemapsConfig.releaseVersion
   if (releaseVersion) {
     processOptions.push('--release-version', releaseVersion)
   }

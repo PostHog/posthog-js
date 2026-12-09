@@ -515,6 +515,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _pendingCompressionEvents: QueuedCompressionEvent[] = []
     private _queuedCompressionEvents: number = 0
     private _compressionQueueGeneration: number = 0
+    // bumped by stop() and discard() so a start() whose setup runs host code that stops recording bails out
+    private _stopGeneration = 0
     private _isStoppingAfterCompression: boolean = false
 
     private _removePageViewCaptureHook: (() => void) | undefined = undefined
@@ -1251,7 +1253,14 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // Initialize the appropriate strategy based on config version
         const isV2 = config?.version === 2 && config?.triggerGroups && config.triggerGroups.length > 0
 
+        const stopGeneration = this._stopGeneration
+        // V1 reuses the shared matchers, so stopping it would drop live linked-flag tracking
+        if (this._strategy instanceof V2TriggerGroupStrategy) {
+            this._strategy.stop()
+        }
         if (isV2) {
+            // V2 never reads the shared V1 matcher, so a listener it still holds would outlive the switch.
+            this._linkedFlagMatching.stop()
             this._strategy = new V2TriggerGroupStrategy(
                 this._instance,
                 this._urlTriggerMatching,
@@ -1272,7 +1281,20 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
 
         // Let the strategy configure itself
-        this._strategy.onRemoteConfig(config)
+        const strategy = this._strategy
+        strategy.onRemoteConfig(config)
+        // a linked flag read captures $feature_flag_called, whose hooks can stop recording mid-setup
+        // opt-out only marks held data for discard, so stop to discard it
+        if (stopGeneration === this._stopGeneration && this._instance.has_opted_out_capturing()) {
+            this.stop()
+        }
+        if (stopGeneration !== this._stopGeneration) {
+            // drops matchers set up after the stop, unless a nested start() has since taken over
+            if (this._strategy === strategy) {
+                strategy.stop()
+            }
+            return
+        }
 
         // Setup event trigger listeners via strategy
         this._removeEventTriggerCaptureHook?.()
@@ -1313,6 +1335,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
         // Let strategy make sampling decisions
         this._strategy.makeSamplingDecisions(this.sessionId)
+        if (stopGeneration === this._stopGeneration && this._instance.has_opted_out_capturing()) {
+            this.stop()
+        }
+        if (stopGeneration !== this._stopGeneration) {
+            return
+        }
         this._startRecorder()
 
         // a stop inside record()'s first emits leaves nothing to attach listeners to
@@ -1585,6 +1613,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     stop(preserveStyleRuleSourceHandoff = false) {
+        this._stopGeneration += 1
         if (this._instance.has_opted_out_capturing()) {
             this.discardHeldDataOnStop()
         }
@@ -1875,6 +1904,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     discard({ discardProducerEvents = false }: { discardProducerEvents?: boolean } = {}) {
+        this._stopGeneration += 1
         this._heldBufferCarriedAcrossStop = undefined
         if (
             discardProducerEvents &&

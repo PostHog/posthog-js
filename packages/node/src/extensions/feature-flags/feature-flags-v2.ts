@@ -348,7 +348,8 @@ function readConfig(filters: unknown): ConfigV2 {
     throw unsupported('aggregation_group_type_index')
   }
   const defaultValue = required(document, 'default_value')
-  if (defaultValue !== null && !VALUE_CHECKS[returnType](defaultValue)) {
+  // A boolean flag's default is true or false. Another flag's default may be null.
+  if ((defaultValue !== null || returnType === 'boolean') && !VALUE_CHECKS[returnType](defaultValue)) {
     throw malformed('default_value')
   }
   const rules = array(document, 'rules', MAX_RULES).map((rule) => readRule(rule, returnType))
@@ -662,8 +663,7 @@ function checkUnreadFields(prop: Record<string, unknown>): void {
 /** Checks a filter value against its operator, and reads what the operator compares with. */
 function readOperand(operator: string, value: unknown): Operand {
   if (NUMBER_OPERATORS.has(operator)) {
-    if (typeof value === 'string' || isNumber(value)) {
-      // A string that is not a number is an evaluation error, not a parse error.
+    if (isNumber(value) || (typeof value === 'string' && isNumberFilterText(value))) {
       return toNumber(value)
     }
   } else if (SEMVER_COMPARISON_OPERATORS.has(operator) || SEMVER_RANGE_OPERATORS.has(operator)) {
@@ -1045,10 +1045,7 @@ function matchNumber(predicate: Predicate, value: unknown): boolean {
   if (number === null) {
     throw invalidProperty(`The person property '${predicate.key}' is not a number`)
   }
-  const operand = predicate.operand as number | null
-  if (operand === null) {
-    throw invalidProperty(`The filter value for '${predicate.key}' is not a number`)
-  }
+  const operand = predicate.operand as number
   switch (predicate.operator) {
     case 'gt':
       return number > operand
@@ -1075,6 +1072,15 @@ function parseNumberText(text: string): number {
     return text.startsWith('-') ? -Infinity : Infinity
   }
   return Number(text)
+}
+
+// The string a `gt`, `gte`, `lt` or `lte` filter may hold, from the contract's config schema: the
+// decimal numbers of NUMBER_PATTERN, without infinity and NaN.
+const NUMBER_FILTER_PATTERN = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/
+
+/** Whether a number filter's string holds a finite decimal number. `"1e999"` reads as infinity. */
+function isNumberFilterText(text: string): boolean {
+  return NUMBER_FILTER_PATTERN.test(text) && Number.isFinite(Number(text))
 }
 
 /** Reads a JSON number or a numeric string as binary64, or `null` for anything else. */

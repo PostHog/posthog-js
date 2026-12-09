@@ -10,6 +10,8 @@ import {
 } from '../extensions/mcp-payloads'
 import { redactRandomSecrets } from '../extensions/random-secrets'
 
+const NAMES = 'checkout_latency_seconds_p95.orders_shipped_within_30_days.http_server_duration_p99.'
+
 describe('buildCapturedMcpParameters', () => {
   it('captures useful tool-call inputs without transport internals or duplicated intent', () => {
     const parameters = buildCapturedMcpParameters({
@@ -102,6 +104,22 @@ describe('buildCapturedMcpParameters', () => {
     ['a random key ending a sentence', 'Use aB3dE5gH7jK9mN1pQ3sT5vW7xY9z. Then go', 'Use [redacted]. Then go'],
     ['a path', '/Users/ada/src/Project2/index.ts', undefined],
     ['an ordinary JSON member', '{"user": "ada"}', undefined],
+    ['a snake_case name with a number', 'orders_shipped_within_30_days', undefined],
+    ['a snake_case name with a percentile', 'checkout_latency_seconds_p95', undefined],
+    ['a dotted metric name', 'http.server.duration_p99', undefined],
+    ['a dated model id', 'claude-sonnet-4-20250514', undefined],
+    ['names joined up to 256 characters', NAMES.repeat(3), undefined],
+    ['names joined past 256 characters', NAMES.repeat(4), '[redacted].'],
+    ['a random key split by underscores', 'k3x9_q7m2_z8w4_p1v6_r5t0', '[redacted]'],
+    ['a random key with digits between letters', 'a1b2c3d4e5_f6g7h8i9j0k1', '[redacted]'],
+    ['a mixed-case key split by dashes', 'Xkmp-qrvt-wzab-cdef-7', '[redacted]'],
+    ['a generated passphrase', 'Trout.Cobalt.Ample.Pivot9', '[redacted]'],
+    ['a generated passphrase without a digit', 'Trout-Cobalt-Ample-Pivot', '[redacted]'],
+    ['a passphrase with digits on its words', 'vortex17-jigsaw4-quartz8-nymph29', '[redacted]'],
+    ['a version followed by random letters', 'v2_zqkmtvfjbdnrxwspghycuelaoski', '[redacted]'],
+    ['a key of groups starting with a digit', '7kqzv-3mxpt-9brnw-2zflq', '[redacted]'],
+    ['an uppercase key split by dashes', 'ABCDE-12345-FGHIJ-67890', '[redacted]'],
+    ['a recovery code of numbers with letters', '948307qx-260581vm-793214bz-609528wk', '[redacted]'],
   ])('masks %s as it should, in arguments and a response', (_name, text, masked = text) => {
     expect(buildCapturedMcpParameters({ method: 'tools/call', params: { name: 't', arguments: { text } } })).toEqual({
       request: { method: 'tools/call', params: { name: 't', arguments: { text: masked } } },
