@@ -32,8 +32,6 @@
         "_applyVariantForFlag",
         "_areWeOnline",
         "_armFlushTimer",
-        "_arrived",
-        "_arrivedCount",
         "_asRequiredConfig",
         "_attachThemeStyle",
         "_autoSubmitPrefilledResponses",

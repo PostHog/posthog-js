@@ -104,7 +104,6 @@ export class CaptureLane {
   private localDrops = emptyTally()
   // Events the server accepted, so a drain stops once a pass delivers nothing.
   private acceptedCount = 0
-  private arrivedCount = 0
 
   constructor(config: CaptureLaneConfig, hooks: CaptureLaneHooks) {
     this.config = config
@@ -116,13 +115,12 @@ export class CaptureLane {
     return this.queue.length
   }
 
-  /** Events ever queued, and events the server accepted, so a host can tell new events and progress apart. */
-  get counts(): { arrived: number; accepted: number } {
-    return { arrived: this.arrivedCount, accepted: this.acceptedCount }
+  /** Events the server has accepted, so a host can tell whether sending made progress. */
+  get accepted(): number {
+    return this.acceptedCount
   }
 
   enqueue(message: PostHogEventProperties): void {
-    this.arrivedCount++
     const checked = this.check(message)
     if ('drop' in checked) {
       this.recordLocalDrop(checked.uuid, checked.drop)
@@ -300,6 +298,10 @@ export class CaptureLane {
     try {
       while (taken < budget && this.queue.length > 0) {
         const batch = this.takeBatch()
+        if (batch.length === 0) {
+          // A batch size that takes nothing (not a positive number) would otherwise spin here forever.
+          break
+        }
         taken += batch.length
         let unsent: QueuedEvent[]
         try {

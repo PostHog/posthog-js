@@ -11,6 +11,8 @@ type ExitFlushState = {
   // Weak, so a client per request that is never shut down can still be collected. A client with queued events
   // stays reachable through its flush timer.
   clients: Set<WeakRef<object>>
+  // Held strongly: clients with no flush timer, which nothing else keeps alive while they hold queued events.
+  pinned: Set<object>
   entries: WeakMap<object, { ref: WeakRef<object>; onExit: OnExit }>
   collected: FinalizationRegistry<WeakRef<object>>
   listener?: () => void
@@ -24,6 +26,7 @@ function getState(): ExitFlushState {
   if (!state) {
     const created: ExitFlushState = {
       clients: new Set(),
+      pinned: new Set(),
       entries: new WeakMap(),
       collected: new FinalizationRegistry((ref) => forget(created, ref)),
     }
@@ -58,10 +61,13 @@ function onBeforeExit(state: ExitFlushState): void {
  * there is nothing new to send, or the process would never exit. Node does not emit `beforeExit` on `process.exit()`
  * or a signal.
  */
-export function registerExitFlush(client: object, onExit: OnExit): void {
+export function registerExitFlush(client: object, onExit: OnExit, { pin = false } = {}): void {
   const state = getState()
   if (state.entries.has(client)) {
     return
+  }
+  if (pin) {
+    state.pinned.add(client)
   }
   const ref = new WeakRef(client)
   state.entries.set(client, { ref, onExit })
@@ -77,6 +83,7 @@ export function registerExitFlush(client: object, onExit: OnExit): void {
 export function unregisterExitFlush(client: object): void {
   const state = getState()
   const entry = state.entries.get(client)
+  state.pinned.delete(client)
   if (entry) {
     state.entries.delete(client)
     forget(state, entry.ref)

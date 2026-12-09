@@ -19,7 +19,10 @@ import { registerExitFlush, unregisterExitFlush } from '../flush-on-exit.node'
 export class PostHog extends PostHogBackendClient {
   protected override registerExitFlush(): void {
     try {
-      registerExitFlush(this, (deadlineMs) => void this.flushBeforeExit(deadlineMs))
+      // With `flushInterval: 0` no timer keeps a client with queued events alive until the exit flush.
+      registerExitFlush(this, (deadlineMs) => void this.flushBeforeExit(deadlineMs), {
+        pin: this.options.flushInterval === 0,
+      })
     } catch (error) {
       this._logger.error('Failed to register the flush on exit:', error)
     }

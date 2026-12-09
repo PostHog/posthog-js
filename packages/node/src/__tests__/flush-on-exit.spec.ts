@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process'
 import { type IncomingMessage, type Server, createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { PostHog } from '@/entrypoints/index.node'
 
@@ -23,7 +24,7 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-function runChild(host: string, body: string): Promise<ChildResult> {
+function runChild(host: string, body: string, nodeArgs: string[] = []): Promise<ChildResult> {
   const script = `
     import { PostHog } from 'posthog-node'
     const options = { host: '${host}', disableCompression: true, fetchRetryCount: 0 }
@@ -34,7 +35,7 @@ function runChild(host: string, body: string): Promise<ChildResult> {
   `
   const startedAt = Date.now()
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--input-type=module', '-e', script], { cwd: packageRoot })
+    const child = spawn(process.execPath, [...nodeArgs, '--input-type=module', '-e', script], { cwd: packageRoot })
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (chunk) => (stdout += chunk.toString()))
@@ -47,8 +48,9 @@ function runChild(host: string, body: string): Promise<ChildResult> {
 describe('flush on natural exit', () => {
   let server: Server
   let host: string
-  let respond: 'ok' | 'error' | 'never'
+  let respond: 'ok' | 'error' | 'never' | 'drop-first' | 'slow' | 'throttle-logs'
   let eventRequests: number
+  let logRequests: number
   const delivered: { event: string }[] = []
   const logBodies: string[] = []
 
@@ -56,12 +58,19 @@ describe('flush on natural exit', () => {
     vi.useRealTimers()
     respond = 'ok'
     eventRequests = 0
+    logRequests = 0
     delivered.length = 0
     logBodies.length = 0
     server = createServer(async (req, res) => {
       const body = await readBody(req)
       if (respond === 'never') {
         return
+      }
+      if (respond === 'slow') {
+        await sleep(6000)
+        if (req.socket.destroyed) {
+          return
+        }
       }
       if (req.url?.startsWith('/flags')) {
         res.writeHead(200, { 'Content-Type': 'application/json' }).end(
@@ -72,12 +81,25 @@ describe('flush on natural exit', () => {
         )
         return
       }
-      if (req.url?.startsWith('/i/v1/logs') && respond === 'ok') {
+      if (req.url?.startsWith('/i/v1/logs')) {
+        logRequests++
+        if (respond === 'throttle-logs') {
+          res.writeHead(429, { 'Retry-After': '60' }).end()
+          return
+        }
         logBodies.push(body)
         res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}')
         return
       }
+      if (!req.url?.startsWith('/i/v1/analytics')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end('{}')
+        return
+      }
       eventRequests++
+      if (respond === 'drop-first' && eventRequests === 1) {
+        req.socket.destroy()
+        return
+      }
       if (respond === 'error') {
         res.writeHead(500).end()
         return
@@ -138,6 +160,92 @@ describe('flush on natural exit', () => {
     expect(result.code).toBe(0)
     expect(logBodies.join()).toContain('first-log')
     expect(logBodies.join()).toContain('second-log')
+  }, 15_000)
+
+  it('sends what is captured after an exit flush that delivered nothing, once sending recovers', async () => {
+    respond = 'drop-first'
+
+    const result = await runChild(
+      host,
+      `const posthog = new PostHog('phc_exit_flush_test', { ...options, flushInterval: 200 })
+      posthog.capture({ distinctId: 'exit-user', event: 'first' })
+      process.once('beforeExit', () => setTimeout(() => posthog.capture({ distinctId: 'exit-user', event: 'late' }), 1000))`
+    )
+
+    expect(result.code).toBe(0)
+    expect(delivered.map((event) => event.event)).toEqual(['first', 'late'])
+  }, 15_000)
+
+  it('stops when an error listener captures each failure asynchronously', async () => {
+    respond = 'error'
+
+    const result = await runChild(
+      host,
+      `const posthog = new PostHog('phc_exit_flush_test', options)
+      posthog.on('error', () => posthog.captureException(new Error('send failed'), 'exit-user'))
+      posthog.capture({ distinctId: 'exit-user', event: 'exit-event' })`
+    )
+
+    expect(result.code).toBe(0)
+    expect(eventRequests).toBeLessThanOrEqual(3)
+  }, 15_000)
+
+  it('sends nothing queued before an opt-out', async () => {
+    const result = await runChild(
+      host,
+      `const posthog = new PostHog('phc_exit_flush_test', options)
+      posthog.capture({ distinctId: 'exit-user', event: 'exit-event' })
+      posthog.metrics.count('exit-metric')
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      await posthog.optOut()`
+    )
+
+    expect(result.code).toBe(0)
+    expect(eventRequests).toBe(0)
+  }, 15_000)
+
+  it('leaves logs alone while the endpoint asks to wait', async () => {
+    respond = 'throttle-logs'
+
+    const result = await runChild(
+      host,
+      `const posthog = new PostHog('phc_exit_flush_test', options)
+      posthog.captureLog({ body: 'exit-log' })
+      await posthog.flush()`
+    )
+
+    expect(result.code).toBe(0)
+    expect(logRequests).toBe(1)
+  }, 15_000)
+
+  it('lets a shutdown started during the exit flush send with its own timeout', async () => {
+    respond = 'slow'
+
+    const result = await runChild(
+      host,
+      `const posthog = new PostHog('phc_exit_flush_test', { ...options, requestTimeout: 20000 })
+      posthog.capture({ distinctId: 'exit-user', event: 'exit-event' })
+      posthog.metrics.count('exit-metric')
+      process.once('beforeExit', () => posthog.shutdown())`
+    )
+
+    expect(result.code).toBe(0)
+    expect(delivered.map((event) => event.event)).toEqual(['exit-event'])
+  }, 20_000)
+
+  it('sends what an unreferenced client without a flush timer queued, even after garbage collection', async () => {
+    const result = await runChild(
+      host,
+      `;(() => {
+        new PostHog('phc_exit_flush_test', { ...options, flushInterval: 0 }).capture({ distinctId: 'exit-user', event: 'exit-event' })
+      })()
+      await new Promise((resolve) => setTimeout(resolve, 10))
+      globalThis.gc()`,
+      ['--expose-gc']
+    )
+
+    expect(result.code).toBe(0)
+    expect(delivered.map((event) => event.event)).toEqual(['exit-event'])
   }, 15_000)
 
   it('stops after one attempt when the endpoint keeps failing', async () => {

@@ -636,6 +636,15 @@ describe('CaptureLane', () => {
       expect(send).toHaveBeenCalledTimes(1)
     })
 
+    it('ends a flush whose batch size takes nothing', async () => {
+      const { lane, send } = makeLane({ maxBatchSize: NaN })
+      lane.enqueue(msg(1))
+
+      await lane.drain(Date.now() + 1000)
+
+      expect(send).not.toHaveBeenCalled()
+    })
+
     it('sends again after shutdown finishes', async () => {
       const { lane, batches, setBehavior } = makeLane({}, abortable)
       lane.enqueue(msg(1))

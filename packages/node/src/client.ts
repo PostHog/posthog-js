@@ -31,7 +31,6 @@ import {
   raceWithTimeout,
   safeSetTimeout,
   SyncSpanContextManager,
-  trySafe,
 } from '@posthog/core'
 import type {
   Metrics,
@@ -500,8 +499,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   private readonly _captureSettings: CaptureSettings
   private _emails?: EmailSender
   private _isShutdown = false
-  // How the last exit flush ended: the records that had arrived by then, and whether it delivered anything.
-  private _lastExitFlush = { arrived: 0, delivered: true }
+  // Batches and events delivered when the last exit flush started. Undefined until the first one.
+  private _deliveredAtLastExitFlush?: number
   /** Whether this client captures full AI content: see `enableFullAiCapture` in `PostHogOptions`. */
   public readonly enableFullAiCapture: boolean
   /** Whether PostHog AI integrations redact content: see `privacyMode` in `PostHogOptions`. */
@@ -4120,6 +4119,9 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     this._isShutdown = true
     // An exit flush past its deadline must not cancel what shutdown sends.
     this.resumeOtlpSends()
+    for (const lane of this._captureLanes.values()) {
+      lane.endDrain()
+    }
     // Sends that started before shutdown keep running alongside the flushes below, within the same budget.
     const emailsDrained = this._emails?.drain()
     // Logs drain alongside the other pipelines rather than ahead of them, so a stalled
@@ -4202,16 +4204,13 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     }
   }
 
-  /** Records ever queued across events, logs, metrics and spans, and what the endpoints accepted. */
-  private _exitFlushCounts(): { arrived: number; delivered: number } {
-    let arrived =
-      (this._logs?._arrivedCount ?? 0) + (this._metrics?._arrivedCount ?? 0) + (this._traces?._arrivedCount ?? 0)
+  /** Events, and logs, metrics and traces batches, the endpoints have accepted. */
+  private _deliveredCount(): number {
     let delivered = this.otlpBatchesSent
     for (const lane of this._captureLanes.values()) {
-      arrived += lane.counts.arrived
-      delivered += lane.counts.accepted
+      delivered += lane.accepted
     }
-    return { arrived, delivered }
+    return delivered
   }
 
   /** Events, log records, metric series and spans waiting to be sent. */
@@ -4227,23 +4226,24 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   /**
    * Sends what is queued, as a process ends on its own, without stopping the client: Node can still run more work
    * after `beforeExit`. At `deadlineMs` the sends still in flight are cancelled and their records stay queued, so
-   * retries can't hold the process open. Runs again only for records that arrived after the last exit flush, or when
-   * that flush delivered something, so a failing endpoint can't make each `beforeExit` start another. Never rejects.
+   * retries can't hold the process open. After the first, it runs only when something was delivered since the last
+   * one started, so a failing endpoint can't make each `beforeExit` start another, even when an `'error'` listener
+   * captures each failure. Skips a queue the endpoint asked to wait, and anything once the user opted out.
+   * Never rejects.
    */
   protected async flushBeforeExit(deadlineMs: number): Promise<void> {
     let deadlineTimer: ReturnType<typeof safeSetTimeout> | undefined
     let drained: CaptureLane[] = []
     let cancelled = false
-    let before: { arrived: number; delivered: number } | undefined
     try {
-      const last = this._lastExitFlush
-      if (this._pendingCount() === 0) {
+      if (this.optedOut || this._pendingCount() === 0) {
         return
       }
-      before = this._exitFlushCounts()
-      if (before.arrived === last.arrived && !last.delivered) {
+      const delivered = this._deliveredCount()
+      if (this._deliveredAtLastExitFlush !== undefined && delivered === this._deliveredAtLastExitFlush) {
         return
       }
+      this._deliveredAtLastExitFlush = delivered
       // Sends stop early enough that settling still ends by `deadlineMs`.
       const sendDeadlineMs = deadlineMs - EXIT_FLUSH_SETTLE_MS
       drained = [...this._captureLanes.values()]
@@ -4252,9 +4252,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         [
           ...drained.map((lane) => lane.drain(sendDeadlineMs)),
           // flushInBackground, not flush: it re-arms the logs timer for what stays queued.
-          this._logs?.flushInBackground(),
-          this._metrics?.flush(),
-          this._traces?.flush(),
+          this._logs?.throttled ? undefined : this._logs?.flushInBackground(),
+          // flushCoalesced, not flush: it starts nothing while a failed send is backing off.
+          this._metrics?.flushCoalesced(),
+          this._traces?.throttled ? undefined : this._traces?.flush(),
         ].map((flush) => flush?.catch(logFailure))
       )
       const deadline = new Promise<'deadline'>((resolve) => {
@@ -4278,10 +4279,6 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
         for (const lane of drained) {
           lane.endDrain()
         }
-      }
-      const after = trySafe(() => this._exitFlushCounts())
-      if (before && after) {
-        this._lastExitFlush = { arrived: after.arrived, delivered: after.delivered > before.delivered }
       }
     }
   }
