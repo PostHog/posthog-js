@@ -86,6 +86,28 @@ describe('preloadAllImages', () => {
     expect((replayer as any).imageMap.size).toBe(0);
   });
 
+  it('loads the image of a WebGL command when another command of the event is unsupported', async () => {
+    const event = canvasMutationEventWithArgs([]);
+    event.data = {
+      source: IncrementalSource.CanvasMutation,
+      id: 1,
+      type: CanvasContext.WebGL,
+      commands: [
+        {
+          property: 'texImage2D',
+          args: [{ rr_type: 'HTMLImageElement', src: 'http://example.com' }],
+        },
+        { property: 'bufferData', args: [{ rr_type: 'UnexpectedGlobal', args: [] }] },
+      ],
+    };
+    replayer.service.state.context.events = [event];
+
+    await (replayer as any).preloadAllImages();
+
+    expect((replayer as any).imageMap.has('http://example.com')).toBe(true);
+    expect((replayer as any).canvasEventMap.has(event)).toBe(false);
+  });
+
   it('does not load an image when another argument of the event is unsupported', async () => {
     replayer.service.state.context.events = [
       canvasMutationEventWithArgs([

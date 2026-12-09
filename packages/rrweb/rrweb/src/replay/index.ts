@@ -1685,12 +1685,19 @@ export class Replayer {
       const isDecoded = commands.map(
         (c) => !c.setter && isCanvasApiMember(api, c.property, 'method'),
       );
-      const argLists = await deserializeArgLists(
-        this.imageMap,
-        null,
-        commands.map((c, index) => (isDecoded[index] ? c.args : [])),
-        status,
+      const recorded = commands.map((c, index) =>
+        isDecoded[index] ? c.args : [],
       );
+      const decode = (argLists: unknown[][]) =>
+        deserializeArgLists(this.imageMap, null, argLists, status);
+      // Playback rejects the commands of a 2D event together, and each
+      // command of a WebGL event alone. Image loads follow the same groups.
+      const argLists =
+        api === '2d'
+          ? await decode(recorded)
+          : (await Promise.all(recorded.map((args) => decode([args])))).map(
+              ([args]) => args,
+            );
       // An event with a bitmap left as recorded decodes during playback.
       if (status.isUnchanged || status.skippedBitmap) {
         this.releasePreloadedBitmaps(preloaded);

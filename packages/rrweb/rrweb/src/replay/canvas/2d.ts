@@ -8,12 +8,16 @@ export default async function canvasMutation({
   target,
   imageMap,
   errorHandler,
+  applyAfter,
 }: {
   event: Parameters<Replayer['applyIncremental']>[0];
   mutations: canvasMutationCommand[];
   target: HTMLCanvasElement;
   imageMap: Replayer['imageMap'];
   errorHandler: Replayer['warnCanvasMutationFailed'];
+  // The earlier mutation of this canvas. This one decodes at once and
+  // applies after it.
+  applyAfter?: Promise<void>;
 }): Promise<void> {
   const ctx = target.getContext('2d');
 
@@ -35,6 +39,7 @@ export default async function canvasMutation({
     ctx,
     mutations.map((mutation, index) => (methods[index] ? mutation.args : [])),
   );
+  await applyAfter;
   // step 2 apply all mutations
   args.forEach((args, index) => {
     const mutation = mutations[index];

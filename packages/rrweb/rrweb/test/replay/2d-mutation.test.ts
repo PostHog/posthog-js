@@ -222,6 +222,9 @@ describe('canvas2DMutation', () => {
       });
 
     const frames = [replayFrame(), replayFrame()];
+    // The second frame does not wait for the first one to decode.
+    await vi.advanceTimersByTimeAsync(0);
+    expect((global as any).createImageBitmap).toHaveBeenCalledTimes(2);
     await vi.advanceTimersByTimeAsync(2000);
     await Promise.all(frames);
 

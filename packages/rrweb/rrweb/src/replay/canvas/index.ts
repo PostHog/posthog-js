@@ -25,24 +25,32 @@ const lastMutation: WeakMap<HTMLCanvasElement, Promise<void>> = new WeakMap();
 export default function canvasMutation(
   options: CanvasMutationOptions,
 ): Promise<void> {
-  const apply = () => applyCanvasMutation(options);
-  // A mutation that rejected must not stop the ones after it.
-  const applied = (lastMutation.get(options.target) ?? Promise.resolve()).then(
-    apply,
-    apply,
+  const applied = applyCanvasMutation(
+    options,
+    lastMutation.get(options.target) ?? Promise.resolve(),
   );
-  lastMutation.set(options.target, applied);
+  // A mutation that rejected must not stop the ones after it.
+  lastMutation.set(
+    options.target,
+    applied.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
   return applied;
 }
 
-async function applyCanvasMutation({
-  event,
-  mutation,
-  target,
-  imageMap,
-  canvasEventMap,
-  errorHandler,
-}: CanvasMutationOptions): Promise<void> {
+async function applyCanvasMutation(
+  {
+    event,
+    mutation,
+    target,
+    imageMap,
+    canvasEventMap,
+    errorHandler,
+  }: CanvasMutationOptions,
+  previousMutation: Promise<void>,
+): Promise<void> {
   try {
     const precomputedMutation: canvasMutationParam =
       canvasEventMap.get(event) || mutation;
@@ -56,6 +64,8 @@ async function applyCanvasMutation({
     }
 
     if ([CanvasContext.WebGL, CanvasContext.WebGL2].includes(mutation.type)) {
+      // A WebGL command can refer to an object that an earlier one created.
+      await previousMutation;
       for (let i = 0; i < commands.length; i++) {
         const command = commands[i];
         await webglMutation({
@@ -75,6 +85,7 @@ async function applyCanvasMutation({
       target,
       imageMap,
       errorHandler,
+      applyAfter: previousMutation,
     });
   } catch (error) {
     errorHandler(mutation, error);
