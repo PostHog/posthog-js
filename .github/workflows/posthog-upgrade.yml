@@ -30,19 +30,13 @@ jobs:
         name: Upgrade PostHog Package
         runs-on: ubuntu-latest
         env:
-            POSTHOG_MONOREPO: ${{ secrets.POSTHOG_MONOREPO || 'PostHog/posthog' }}
+            POSTHOG_MONOREPO: ${{ vars.DEV_REPO || 'PostHog/posthog' }}
 
         steps:
-            - name: Check the repository is an approved source
-              if: env.POSTHOG_MONOREPO != 'PostHog/posthog' && env.POSTHOG_MONOREPO != vars.DEV_REPO
-              run: |
-                  echo "::error::POSTHOG_MONOREPO must be PostHog/posthog or match the DEV_REPO variable."
-                  exit 1
-
             - name: Validate monorepo repository
               run: |
                   if [[ ! "$POSTHOG_MONOREPO" =~ ^PostHog/[A-Za-z0-9._-]+$ ]]; then
-                      echo "::error::POSTHOG_MONOREPO must be PostHog/<repo>."
+                      echo "::error::The DEV_REPO variable must be PostHog/<repo>."
                       exit 1
                   fi
 
@@ -50,9 +44,6 @@ jobs:
               id: monorepo
               run: |
                   name="${POSTHOG_MONOREPO#PostHog/}"
-                  if [ "$POSTHOG_MONOREPO" != "PostHog/posthog" ]; then
-                      echo "::add-mask::$name"
-                  fi
                   echo "name=$name" >> "$GITHUB_OUTPUT"
 
             - name: Get upgrader token
@@ -67,7 +58,7 @@ jobs:
             - name: Check out main repo
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  repository: ${{ secrets.POSTHOG_MONOREPO || 'PostHog/posthog' }}
+                  repository: ${{ vars.DEV_REPO || 'PostHog/posthog' }}
                   token: ${{ steps.upgrader.outputs.token }}
 
             - name: Setup Node.js
@@ -330,7 +321,7 @@ jobs:
                         "ref": "${{ github.ref }}",
                         "repository": "${{ github.repository }}",
                         "sdk": "posthog-js",
-                        "targetRepository": ${{ toJSON(secrets.POSTHOG_MONOREPO || 'PostHog/posthog') }},
+                        "targetRepository": ${{ toJSON(vars.DEV_REPO || 'PostHog/posthog') }},
                         "jobName": "posthog-upgrade",
                         "packageName": "${{ github.event.inputs.package_name }}",
                         "packageVersion": "${{ github.event.inputs.package_version || 'unknown' }}",
