@@ -41,6 +41,14 @@ function buildReleaseArgs(config: ResolvedPluginConfig): string[] {
 }
 
 /**
+ * Whether hog exited 3: a person has to act first, such as running `hog auth login`. A build can't,
+ * so the plugins skip the upload instead of failing the build.
+ */
+export function hogNeedsPerson(error: unknown): boolean {
+    return (error as { exitCode?: unknown } | undefined)?.exitCode === 3
+}
+
+/**
  * Build CLI arguments for `hog error-tracking <command>`.
  */
 export function buildSourcemapCliArgs(
@@ -102,7 +110,7 @@ export async function runSourcemapCli(
  * id for injection into the chunks. Returns undefined when nothing identifies a release: hog
  * prints nothing and exits zero for a build with no release name/version and no git or CI
  * metadata to derive them from, which is a build that ships without a release rather than a
- * failure.
+ * failure. Also undefined when hog needs a person, such as a login: the upload then skips too.
  */
 export async function resolveReleaseId(config: ResolvedPluginConfig): Promise<string | undefined> {
     const args = ['error-tracking', 'release', ...buildReleaseArgs(config)]
@@ -110,6 +118,11 @@ export async function resolveReleaseId(config: ResolvedPluginConfig): Promise<st
         cwd: process.cwd(),
         env: buildHogEnv(config),
     })
+
+    if (code === 3) {
+        process.stderr.write(stderr)
+        return undefined
+    }
 
     if (code !== 0) {
         throw new Error(`hog error-tracking release failed with code ${code}.\n${stderr.trim()}`)

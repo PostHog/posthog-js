@@ -3,7 +3,7 @@ import type { Nitro, NitroConfig } from 'nitropack/types'
 import type { PostHogConfig } from 'posthog-js'
 import type { PostHogOptions } from 'posthog-node'
 import type {} from 'nuxt/app'
-import { buildHogEnv, hogStdio, resolveCliBinaryPath, spawnLocal } from '@posthog/plugin-utils'
+import { buildHogEnv, hogNeedsPerson, hogStdio, resolveCliBinaryPath, spawnLocal } from '@posthog/plugin-utils'
 import { sep } from 'node:path'
 import { existsSync } from 'node:fs'
 import { readdir, rm } from 'node:fs/promises'
@@ -255,7 +255,8 @@ export default defineNuxtModule<ModuleOptions>({
       // A throwing close hook skips the close hooks after it, such as the one that disposes Nitro's
       // storage, so the build fails once every close hook has run.
       nuxt.hooks.afterEach((event: { name: string }) => {
-        if (event.name !== 'close' || !sourcemapsError) return
+        // A build can't log in, so a hog that needs a person never fails it.
+        if (event.name !== 'close' || !sourcemapsError || hogNeedsPerson(sourcemapsError)) return
         const error = sourcemapsError
         sourcemapsError = undefined
         const message = error instanceof Error ? error.message : String(error)

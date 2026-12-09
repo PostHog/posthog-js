@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { buildHogEnv } from '@posthog/plugin-utils'
+import { buildHogEnv, hogNeedsPerson } from '@posthog/plugin-utils'
 
 // Normalize CRLF → LF so the single-line and end-of-line regexes below work
 // identically on Windows and POSIX checkouts.
@@ -90,13 +90,20 @@ function loadModule({
     buildHogEnv: (options) => buildHogEnv(options, {}),
     resolveCliBinaryPath: (configured) => configured ?? '/fake/hog',
     hogStdio: () => 'inherit',
+    hogNeedsPerson,
     spawnLocal: async (bin, args, { env }) => {
       spawnCalls.push({ bin, args: [...args], env })
       if (failPublicUpload && args.includes('upload') && args.includes(publicDir)) {
-        if (failPublicUpload !== 'once' || publicUploadAttempts++ === 0) throw new Error('public upload failed')
+        if (failPublicUpload !== 'once' || publicUploadAttempts++ === 0) {
+          throw Object.assign(new Error('public upload failed'), {
+            exitCode: failPublicUpload === 'needs-person' ? 3 : 1,
+          })
+        }
       }
       if (failServerUpload && args.includes('upload') && args.includes(serverDir)) {
-        throw new Error('server upload failed')
+        throw Object.assign(new Error('server upload failed'), {
+          exitCode: failServerUpload === 'needs-person' ? 3 : 1,
+        })
       }
       return { code: 0 }
     },
@@ -590,6 +597,16 @@ for (const failure of [{ failPublicUpload: true }, { failServerUpload: true }]) 
     undefined
   )
 }
+
+// A build can't log in, so when hog needs a person (exit 3) the build passes even with failOnError
+// on, and the public maps are still deleted so they don't ship.
+const needsPerson = await runLifecycle({
+  ssr: true,
+  failPublicUpload: 'needs-person',
+  failServerUpload: 'needs-person',
+})
+assert.equal(needsPerson.closeError, undefined, 'hog needs a person: expected the build to pass')
+assert.equal(needsPerson.deletedFiles.length, 2)
 
 // With the maps kept, the close-hook retry decides: a successful retry passes the build.
 const retried = await runLifecycle({

@@ -1,5 +1,6 @@
 import type { NextConfig } from 'next'
 import { PosthogWebpackPlugin, PluginConfig, resolveConfig, ResolvedPluginConfig } from '@posthog/webpack-plugin'
+import { hogNeedsPerson } from '@posthog/plugin-utils'
 import * as utils from './utils'
 import { deleteSourceMapFiles, SourceMapListingError, stripDanglingSourceMapComments } from './strip-sourcemap-comments'
 import { injectServerRelease } from './inject-server-release'
@@ -199,7 +200,8 @@ function withCompilerConfig(
           if (!nativeDebugIdsEnabled) await stripDanglingSourceMapComments(config.distDir)
         }
         const errorMessage = error instanceof Error ? error.message : String(error)
-        if (posthogConfig.sourcemaps.failOnError) {
+        // A build can't log in, so a hog that needs a person never fails it.
+        if (posthogConfig.sourcemaps.failOnError && !hogNeedsPerson(error)) {
           throw new Error(
             `PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): ${errorMessage}`
           )

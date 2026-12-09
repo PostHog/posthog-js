@@ -9,6 +9,7 @@ import {
     createChunkIdSnippet,
     createChunkIdComment,
     determineChunkIdFromSource,
+    hogNeedsPerson,
 } from '@posthog/plugin-utils'
 import path from 'node:path'
 import fs from 'node:fs/promises'
@@ -359,15 +360,23 @@ export default function posthogRollupPlugin(userOptions: PostHogRollupPluginOpti
                 // `error-tracking process` (which rewrites the files on disk) is not
                 // needed and would invalidate SRI hashes and content-hashed
                 // file names.
-                await runSourcemapCli(posthogOptions, {
-                    filePaths: [...filePaths, ...mapDirectories],
-                    command: 'upload',
-                })
+                try {
+                    await runSourcemapCli(posthogOptions, {
+                        filePaths: [...filePaths, ...mapDirectories],
+                        command: 'upload',
+                    })
+                } catch (error) {
+                    if (!hogNeedsPerson(error)) throw error
+                    console.warn(
+                        '[posthog-rollup-plugin] Source maps were not uploaded, because hog needs you to act first (see its message above), such as running `hog auth login`. The build continues.'
+                    )
+                }
 
                 // `--delete-after` also rewrites the .js files, so the plugin
-                // deletes the maps itself. Only reached when the upload
-                // succeeded — a throw above keeps the maps around. Cleanup
-                // failures must not fail the (successful) build.
+                // deletes the maps itself. Reached when the upload succeeded or
+                // was skipped, since the build goes on either way. A failed upload
+                // throws above and keeps the maps around. Cleanup failures must
+                // not fail the build.
                 if (posthogOptions.sourcemaps.deleteAfterUpload) {
                     const results = await Promise.allSettled(mapPaths.map((mapPath) => fs.rm(mapPath, { force: true })))
                     results.forEach((result, index) => {

@@ -528,6 +528,25 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
     }
   )
 
+  it('deletes unuploaded maps and keeps building when hog needs a person, even with failOnError', async () => {
+    vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
+    vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
+    vi.spyOn(utils, 'processSourceMaps').mockRejectedValue(
+      Object.assign(new Error('Command failed with code 3'), { exitCode: 3 })
+    )
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await fs.writeFile(path.join(distDir, 'static/app.js.map'), '{}')
+    const config = await resolveNextConfig(
+      {},
+      { ...pluginConfig, sourcemaps: { ...pluginConfig.sourcemaps, failOnError: true } }
+    )
+
+    await expect(config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })).resolves.toBeUndefined()
+
+    await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
+  })
+
   async function turbopackHookWithCacheReadError(upload: 'fails' | 'succeeds', code: string, distDirOverride?: string) {
     vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
     vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)

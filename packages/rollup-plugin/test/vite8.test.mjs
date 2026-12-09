@@ -257,3 +257,31 @@ test('lets generateBundle hooks that run after the swap read the final snippet, 
     const snippet = createChunkIdSnippet(CHUNK_ID_COMMENT.exec(chunk.code)?.[1], 'release-a')
     assert.deepEqual(seen, { 'normal-before': snippet, 'pre-after': snippet })
 })
+
+test('keeps building and ships no maps when hog has no credentials', async (t) => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-rollup-plugin-vite-'))
+    t.after(() => fs.rm(root, { recursive: true, force: true }))
+
+    // Exits the way hog does when nobody is logged in and no key is set.
+    const cliPath = path.join(root, 'hog.mjs')
+    await fs.writeFile(cliPath, '#!/usr/bin/env node\nprocess.exit(process.argv.includes("--version") ? 0 : 3)\n')
+    await fs.chmod(cliPath, 0o755)
+    await fs.writeFile(path.join(root, 'index.html'), '<script type="module" src="/src.ts"></script>')
+    await fs.writeFile(path.join(root, 'src.ts'), 'console.log("app")')
+    t.mock.method(console, 'warn', () => {})
+
+    await build({
+        configFile: false,
+        root,
+        logLevel: 'silent',
+        plugins: [posthogRollupPlugin({ projectId: '1', cliBinaryPath: cliPath })],
+        build: { outDir: 'dist', minify: 'oxc' },
+    })
+
+    const assets = await fs.readdir(path.join(root, 'dist', 'assets'))
+    assert.deepEqual(
+        assets.filter((file) => file.endsWith('.map')),
+        [],
+        'maps that were not uploaded must not ship'
+    )
+})

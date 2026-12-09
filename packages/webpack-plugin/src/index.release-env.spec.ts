@@ -284,6 +284,25 @@ describe('build-time releases with chunk-hashed webpack runtimes (#5332)', () =>
         expect((await context.loadLazy()).default).toBe('unchanged lazy module')
     })
 
+    it('keeps building and ships no maps when hog needs a person, such as a login', async () => {
+        vi.mocked(resolveReleaseId).mockResolvedValue(undefined)
+        vi.mocked(runSourcemapCli).mockRejectedValue(
+            Object.assign(new Error('Command failed with code 3'), { exitCode: 3 })
+        )
+        const outputPath = path.join(directory, 'dist')
+
+        await compile({
+            mode: 'production',
+            context: directory,
+            entry: './entry.js',
+            devtool: false,
+            output: { path: outputPath, filename: '[name].js', chunkFilename: '[name].js' },
+            plugins: [new PosthogWebpackPlugin(resolveConfig({ projectId: '1', cliBinaryPath: 'mock-cli' }))],
+        })
+
+        expect((await fs.readdir(outputPath)).filter((file) => file.endsWith('.map'))).toEqual([])
+    })
+
     it('does not change release injection for standalone webpack consumers', async () => {
         vi.mocked(resolveReleaseId).mockResolvedValue('legacy-release')
         const result = await build('compiled-release', false, true, false)

@@ -8,6 +8,7 @@ import {
     createChunkIdSnippet,
     createChunkIdComment,
     determineChunkIdFromSource,
+    hogNeedsPerson,
 } from '@posthog/plugin-utils'
 import webpack from 'webpack'
 import path from 'path'
@@ -243,7 +244,8 @@ export class PosthogWebpackPlugin {
                 // Maps that were neither uploaded nor deleted would ship, so this fails even with
                 // failOnError: false. Watch builds are local and must keep rebuilding.
                 if (error instanceof SourceMapCleanupError && !compiler.watchMode) return callback(error)
-                if (failOnError) {
+                // A build can't log in, so a hog that needs a person never fails it.
+                if (failOnError && !hogNeedsPerson(error)) {
                     return callback(
                         new Error(
                             `PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): ${errorMessage}`
