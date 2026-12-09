@@ -150,6 +150,8 @@ jobs:
             force_overwrite: ${{ inputs.force_overwrite }}
         secrets:
             slack_bot_token: ${{ secrets.SLACK_CLIENT_LIBRARIES_BOT_TOKEN }}
+            toolbar_source_app_id: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_APP_ID }}
+            toolbar_source_private_key: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_PRIVATE_KEY }}
 
     check-changesets:
         permissions:
@@ -1378,22 +1380,47 @@ jobs:
             contents: read
         outputs:
             commit-sha: ${{ steps.source.outputs.commit-sha }}
+        env:
+            TOOLBAR_SOURCE_REPO: ${{ vars.DEV_REPO || 'PostHog/posthog' }}
         steps:
+            - name: Validate toolbar source repository
+              id: toolbar-repo
+              run: |
+                  if [[ ! "$TOOLBAR_SOURCE_REPO" =~ ^PostHog/[A-Za-z0-9._-]+$ ]]; then
+                      echo "::error::The DEV_REPO variable must be PostHog/<repo>."
+                      exit 1
+                  fi
+                  name="${TOOLBAR_SOURCE_REPO#PostHog/}"
+                  echo "name=$name" >> "$GITHUB_OUTPUT"
+
+            - name: Get toolbar source token
+              id: toolbar-token
+              if: env.TOOLBAR_SOURCE_REPO != 'PostHog/posthog'
+              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+              with:
+                  client-id: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_APP_ID }}
+                  private-key: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_PRIVATE_KEY }}
+                  owner: PostHog
+                  repositories: ${{ steps.toolbar-repo.outputs.name }}
+                  permission-contents: read
+
             # Resolve mutable master once so both regional bundles use exactly
-            # the same reviewed PostHog/posthog source commit.
-            - name: Checkout posthog/posthog
+            # the same reviewed toolbar source commit.
+            - name: Checkout toolbar source
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  repository: PostHog/posthog
+                  repository: ${{ env.TOOLBAR_SOURCE_REPO }}
                   ref: master
                   fetch-depth: 1
+                  token: ${{ steps.toolbar-token.outputs.token || github.token }}
+                  persist-credentials: false
 
             - name: Record toolbar source commit
               id: source
               run: |
                   toolbar_sha=$(git rev-parse HEAD)
                   echo "commit-sha=$toolbar_sha" >> "$GITHUB_OUTPUT"
-                  echo "Toolbar source: \`PostHog/posthog@$toolbar_sha\`" >> "$GITHUB_STEP_SUMMARY"
+                  echo "Toolbar source: \`$TOOLBAR_SOURCE_REPO@$toolbar_sha\`" >> "$GITHUB_STEP_SUMMARY"
 
     build-toolbar:
         # Build the toolbar bundle from one resolved posthog/posthog@master commit per region.
@@ -1424,13 +1451,37 @@ jobs:
             # is required (posthog/posthog's frontend/toolbar-config.mjs adds
             # it defensively, but we set it correctly here too).
             TOOLBAR_PUBLIC_PATH: https://${{ matrix.region.host }}/static/${{ needs.version-bump.outputs.version }}/
+            TOOLBAR_SOURCE_REPO: ${{ vars.DEV_REPO || 'PostHog/posthog' }}
         steps:
-            - name: Checkout posthog/posthog
+            - name: Validate toolbar source repository
+              id: toolbar-repo
+              run: |
+                  if [[ ! "$TOOLBAR_SOURCE_REPO" =~ ^PostHog/[A-Za-z0-9._-]+$ ]]; then
+                      echo "::error::The DEV_REPO variable must be PostHog/<repo>."
+                      exit 1
+                  fi
+                  name="${TOOLBAR_SOURCE_REPO#PostHog/}"
+                  echo "name=$name" >> "$GITHUB_OUTPUT"
+
+            - name: Get toolbar source token
+              id: toolbar-token
+              if: env.TOOLBAR_SOURCE_REPO != 'PostHog/posthog'
+              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+              with:
+                  client-id: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_APP_ID }}
+                  private-key: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_PRIVATE_KEY }}
+                  owner: PostHog
+                  repositories: ${{ steps.toolbar-repo.outputs.name }}
+                  permission-contents: read
+
+            - name: Checkout toolbar source
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  repository: PostHog/posthog
+                  repository: ${{ env.TOOLBAR_SOURCE_REPO }}
                   ref: ${{ needs.resolve-toolbar-source.outputs.commit-sha }}
                   fetch-depth: 1
+                  token: ${{ steps.toolbar-token.outputs.token || github.token }}
+                  persist-credentials: false
 
             - name: Setup Node.js
               uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -1507,6 +1558,9 @@ jobs:
                   if [ -d frontend/dist/toolbar ]; then
                       find frontend/dist/toolbar -type f -name '*.map' -delete
                   fi
+                  if [ -d frontend/dist/assets ]; then
+                      find frontend/dist/assets -type f -name '*.map' -delete
+                  fi
                   echo "✓ normalized toolbar outputs:"
                   ls -la frontend/dist/toolbar.js frontend/dist/toolbar.css
 
@@ -1535,7 +1589,7 @@ jobs:
                   if ! grep -arq "$TOOLBAR_PUBLIC_PATH" "${targets[@]}"; then
                       echo "❌ toolbar bundle does not contain TOOLBAR_PUBLIC_PATH='$TOOLBAR_PUBLIC_PATH'"
                       echo "   searched: ${targets[*]}"
-                      echo "   posthog/posthog@$(git rev-parse HEAD) may not honour the env var yet."
+                      echo "   $TOOLBAR_SOURCE_REPO@$(git rev-parse HEAD) may not honour the env var yet."
                       exit 1
                   fi
                   count_files() { if [ -d "$1" ]; then find "$1" -type f | wc -l | tr -d ' '; else echo 0; fi; }
@@ -1546,7 +1600,7 @@ jobs:
                   echo "  toolbar.css:         $(wc -c < frontend/dist/toolbar.css) bytes"
                   echo "  assets/:             $(count_files frontend/dist/assets) files"
                   echo "  toolbar/:            $(count_files frontend/dist/toolbar) files"
-                  echo "  built from:          PostHog/posthog@$(git rev-parse HEAD)"
+                  echo "  built from:          $TOOLBAR_SOURCE_REPO@$(git rev-parse HEAD)"
 
             - name: Upload toolbar artifact
               uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1607,9 +1661,9 @@ jobs:
                         "packageVersion": "${{ steps.release-failure-metadata.outputs.package_version || 'unknown' }}",
                         "actionUrl": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
                         "region": "${{ matrix.region.name }}",
-                        "sourceRepository": "PostHog/posthog",
+                        "sourceRepository": ${{ toJSON(vars.DEV_REPO || 'PostHog/posthog') }},
                         "alertText": ":rotating_light: Failed to build toolbar for ${{ steps.release-failure-metadata.outputs.package_ref }} (${{ matrix.region.name }}) :rotating_light:",
-                        "alertContext": "The PostHog/posthog toolbar bundle failed to build for the SDK CDN release."
+                        "alertContext": "The toolbar bundle failed to build for the SDK CDN release."
                       }
 
     upload-s3-immutable:
