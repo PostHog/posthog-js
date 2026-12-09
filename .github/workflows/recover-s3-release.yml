@@ -443,7 +443,13 @@ jobs:
         steps:
             - name: Validate toolbar source repository
               id: toolbar-repo
+              env:
+                  TOOLBAR_SHA: ${{ needs.validate.outputs.toolbar-sha }}
               run: |
+                  if [[ ! "$TOOLBAR_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+                      echo "::error::The validated toolbar commit is missing."
+                      exit 1
+                  fi
                   if [[ ! "$TOOLBAR_SOURCE_REPO" =~ ^PostHog/[A-Za-z0-9._-]+$ ]]; then
                       echo "::error::The DEV_REPO variable must be PostHog/<repo>."
                       exit 1
