@@ -10,6 +10,7 @@ import {
     createChunkIdComment,
     determineChunkIdFromSource,
     hogMissingCredentials,
+    MISSING_CREDENTIALS_WARNING,
 } from '@posthog/plugin-utils'
 import path from 'node:path'
 import fs from 'node:fs/promises'
@@ -369,9 +370,7 @@ export default function posthogRollupPlugin(userOptions: PostHogRollupPluginOpti
                 } catch (error) {
                     if (!hogMissingCredentials(error, posthogOptions)) throw error
                     uploaded = false
-                    console.warn(
-                        '[posthog-rollup-plugin] Source maps were not uploaded, because hog found no credentials (see its message above). Run `hog auth login`, or set HOG_PERSONAL_API_KEY where the build runs. The build continues.'
-                    )
+                    console.warn(`[posthog-rollup-plugin] ${MISSING_CREDENTIALS_WARNING}`)
                 }
 
                 // `--delete-after` also rewrites the .js files, so the plugin

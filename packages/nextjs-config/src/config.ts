@@ -1,6 +1,6 @@
 import type { NextConfig } from 'next'
 import { PosthogWebpackPlugin, PluginConfig, resolveConfig, ResolvedPluginConfig } from '@posthog/webpack-plugin'
-import { hogMissingCredentials } from '@posthog/plugin-utils'
+import { hogMissingCredentials, MISSING_CREDENTIALS_WARNING } from '@posthog/plugin-utils'
 import * as utils from './utils'
 import { deleteSourceMapFiles, SourceMapListingError, stripDanglingSourceMapComments } from './strip-sourcemap-comments'
 import { injectServerRelease } from './inject-server-release'
@@ -199,9 +199,13 @@ function withCompilerConfig(
           }
           if (!nativeDebugIdsEnabled) await stripDanglingSourceMapComments(config.distDir)
         }
+        // A build can't log in, so missing credentials never fail it.
+        if (hogMissingCredentials(error, posthogConfig)) {
+          console.warn(`[@posthog/nextjs-config] ${MISSING_CREDENTIALS_WARNING}`)
+          return
+        }
         const errorMessage = error instanceof Error ? error.message : String(error)
-        // A build can't log in, so a hog that needs a person never fails it.
-        if (posthogConfig.sourcemaps.failOnError && !hogMissingCredentials(error, posthogConfig)) {
+        if (posthogConfig.sourcemaps.failOnError) {
           throw new Error(
             `PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): ${errorMessage}`
           )

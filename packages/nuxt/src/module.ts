@@ -3,7 +3,14 @@ import type { Nitro, NitroConfig } from 'nitropack/types'
 import type { PostHogConfig } from 'posthog-js'
 import type { PostHogOptions } from 'posthog-node'
 import type {} from 'nuxt/app'
-import { buildHogEnv, hogMissingCredentials, hogStdio, resolveCliBinaryPath, spawnLocal } from '@posthog/plugin-utils'
+import {
+  buildHogEnv,
+  hogMissingCredentials,
+  hogStdio,
+  MISSING_CREDENTIALS_WARNING,
+  resolveCliBinaryPath,
+  spawnLocal,
+} from '@posthog/plugin-utils'
 import { sep } from 'node:path'
 import { existsSync } from 'node:fs'
 import { readdir, rm } from 'node:fs/promises'
@@ -43,8 +50,9 @@ interface SourcemapsConfig {
   /**
    * Fail the build when PostHog cannot process or upload the sourcemaps, for example because the
    * personal API key is invalid. Defaults to `true`; set it to `false` to log the error and continue the build.
-   * A build that gives hog no credentials (no personal API key, no `hog auth login`, no CI trust) skips
-   * the upload and continues either way.
+   * A build that gives hog no credentials (no personal API key, no `hog auth login`, no CI trust policy that
+   * covers the run) skips the upload and continues either way. That includes a CI run whose trust policy
+   * stopped matching, which hog can't tell from a run the policy leaves out, such as a pull request.
    */
   failOnError?: boolean
 }
@@ -197,6 +205,14 @@ export default defineNuxtModule<ModuleOptions>({
     }
 
     const cliRunner = hogRunner()
+    // hog prints why it stopped, so a skip for missing credentials only adds that the build continues.
+    const logSourcemapsError = (context: string, error: unknown) => {
+      if (hogMissingCredentials(error, hogEnvOptions)) {
+        console.warn(`[PostHog] ${MISSING_CREDENTIALS_WARNING}`)
+      } else {
+        console.error(context, error)
+      }
+    }
 
     nuxt.hook('nitro:build:public-assets', async () => {
       isBuildProcess = true
@@ -220,7 +236,7 @@ export default defineNuxtModule<ModuleOptions>({
         publicSourcemapsUploaded = true
       } catch (error) {
         publicSourcemapsError = error
-        console.error('Failed to process public sourcemaps:', error)
+        logSourcemapsError('Failed to process public sourcemaps:', error)
         // Nitro lists the maps in its public-asset manifest after this hook, so they cannot be
         // deleted later without breaking the server (#4275). Delete them now so they don't ship.
         if (deleteAfterUpload) {
@@ -246,7 +262,7 @@ export default defineNuxtModule<ModuleOptions>({
         }
       } catch (error) {
         serverSourcemapsError = error
-        console.error(`Failed to process or upload server sourcemaps (${serverDir}):`, error)
+        logSourcemapsError(`Failed to process or upload server sourcemaps (${serverDir}):`, error)
         // hog deletes maps only after it uploads them.
         if (deleteAfterUpload) {
           const undeleted = await deleteSourcemaps(serverDir)
@@ -259,7 +275,7 @@ export default defineNuxtModule<ModuleOptions>({
           publicSourcemapsError = undefined
         } catch (error) {
           publicSourcemapsError = error
-          console.error(`Failed to upload public sourcemaps (${publicDir}):`, error)
+          logSourcemapsError(`Failed to upload public sourcemaps (${publicDir}):`, error)
         }
       }
     })

@@ -9,6 +9,7 @@ import {
     createChunkIdComment,
     determineChunkIdFromSource,
     hogMissingCredentials,
+    MISSING_CREDENTIALS_WARNING,
 } from '@posthog/plugin-utils'
 import webpack from 'webpack'
 import path from 'path'
@@ -245,13 +246,18 @@ export class PosthogWebpackPlugin {
                     await this.processSourceMaps(stats.compilation, this.resolvedConfig)
                 }
             } catch (error) {
+                // A build can't log in, so missing credentials never fail it. A failed cleanup throws
+                // SourceMapCleanupError instead, which is handled below.
+                if (hogMissingCredentials(error, this.resolvedConfig)) {
+                    this.logger.warn(MISSING_CREDENTIALS_WARNING)
+                    return callback()
+                }
                 const errorMessage = error instanceof Error ? error.message : error
                 this.logger.error('Error running PostHog webpack plugin:', errorMessage)
                 // Maps that were neither uploaded nor deleted would ship, so this fails even with
                 // failOnError: false. Watch builds are local and must keep rebuilding.
                 if (error instanceof SourceMapCleanupError && !compiler.watchMode) return callback(error)
-                // A build can't log in, so a hog that needs a person never fails it.
-                if (failOnError && !hogMissingCredentials(error, this.resolvedConfig)) {
+                if (failOnError) {
                     return callback(
                         new Error(
                             `PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): ${errorMessage}`

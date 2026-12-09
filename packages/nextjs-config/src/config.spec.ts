@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 import type { NextConfig } from 'next'
 import * as utils from './utils'
 import { PosthogWebpackPlugin, type PluginConfig } from '@posthog/webpack-plugin'
-import { installedHogPath } from '@posthog/plugin-utils'
+import { installedHogPath, MISSING_CREDENTIALS_WARNING } from '@posthog/plugin-utils'
 import { withPostHogConfig } from './config'
 
 vi.mock('next/package.json', () => ({ default: { version: '16.3.8' } }))
@@ -557,6 +557,8 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
       await expect(runHook({ failOnError: true })).resolves.toBeUndefined()
 
       await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
+      expect(console.warn).toHaveBeenCalledWith(`[@posthog/nextjs-config] ${MISSING_CREDENTIALS_WARNING}`)
+      expect(console.error).not.toHaveBeenCalled()
     })
 
     it('fails with failOnError when the build gave hog a key, since the key needs fixing', async () => {

@@ -125,4 +125,42 @@ describe('when hog finds no credentials', () => {
         const config = await keyless(3, overrides)
         expect(hogMissingCredentials(await upload(config), config, env)).toBe(false)
     })
+
+    describe('with HOG_DOTENV_FILE', () => {
+        async function dotenvFile(contents: string): Promise<string> {
+            const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-plugin-utils-'))
+            const file = path.join(dir, '.env')
+            await fs.writeFile(file, contents)
+            return file
+        }
+
+        it.each([
+            ['a key', 'HOG_HOST=https://eu.posthog.com\nHOG_PERSONAL_API_KEY=phx_file\n'],
+            ['a quoted key', '# hog\r\n HOG_PERSONAL_API_KEY = "phx_file"\r\n'],
+        ])('counts %s in the file as credentials', async (_case, contents) => {
+            const config = await keyless(3)
+            const env = { HOG_DOTENV_FILE: await dotenvFile(contents) }
+            expect(hogMissingCredentials(await upload(config), config, env)).toBe(false)
+        })
+
+        it.each([
+            ['no key', 'HOG_HOST=https://eu.posthog.com\n# HOG_PERSONAL_API_KEY=phx_file\n'],
+            ['an empty key', 'HOG_PERSONAL_API_KEY=phx_file\nHOG_PERSONAL_API_KEY=""\n'],
+        ])('finds no credentials in a file with %s', async (_case, contents) => {
+            const config = await keyless(3)
+            const env = { HOG_DOTENV_FILE: await dotenvFile(contents) }
+            expect(hogMissingCredentials(await upload(config), config, env)).toBe(true)
+        })
+
+        it('finds no credentials when the file does not exist, since hog then skips it', async () => {
+            const config = await keyless(3)
+            const env = { HOG_DOTENV_FILE: path.join(os.tmpdir(), 'posthog-plugin-utils-missing', '.env') }
+            expect(hogMissingCredentials(await upload(config), config, env)).toBe(true)
+        })
+
+        it('fails release resolution on exit 3 when the inherited file holds a key', async () => {
+            vi.stubEnv('HOG_DOTENV_FILE', await dotenvFile('HOG_PERSONAL_API_KEY=phx_file\n'))
+            await expect(resolveReleaseId(await keyless(3))).rejects.toThrow('code 3')
+        })
+    })
 })

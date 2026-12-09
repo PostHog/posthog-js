@@ -15,7 +15,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { buildHogEnv, hogMissingCredentials } from '@posthog/plugin-utils'
+import { buildHogEnv, hogMissingCredentials, MISSING_CREDENTIALS_WARNING } from '@posthog/plugin-utils'
 
 // Normalize CRLF → LF so the single-line and end-of-line regexes below work
 // identically on Windows and POSIX checkouts.
@@ -23,7 +23,7 @@ const source = readFileSync(new URL('../src/module.ts', import.meta.url), 'utf8'
 
 const executableSource = source
   // Strip every static import — all type-only or replaced by injected stubs below.
-  .replace(/^import .*$/gm, '')
+  .replace(/^import [^'"]*'[^']+'$/gm, '')
   // Strip `declare module '...' { ... }` augmentation blocks (type-only).
   .replace(/^declare module [^{]*\{[\s\S]+?^\}\n/gm, '')
   // Strip `interface Foo { ... }` and `export interface Foo { ... }` blocks.
@@ -44,6 +44,7 @@ const executableSource = source
   .replace('const problems: string[] = []', 'const problems = []')
   .replace(/(let \w*[sS]ourcemapsError): unknown/g, '$1')
   .replace('(event: { name: string })', '(event)')
+  .replace('(context: string, error: unknown)', '(context, error)')
   .replace(/\): string \{/g, ') {')
   .replace(/\): boolean \{/g, ') {')
   .replace(/let (outputDir|publicDir|serverDir): string \| undefined/g, 'let $1')
@@ -90,6 +91,7 @@ function loadModule({
   spawnCalls = [],
 } = {}) {
   const deletedFiles = []
+  const logs = { error: [], warn: [] }
   let publicUploadAttempts = 0
   const pluginCalls = []
   const serverPluginCalls = []
@@ -105,6 +107,7 @@ function loadModule({
     hogStdio: () => 'inherit',
     // The real check, without the environment of whoever runs the test.
     hogMissingCredentials: (error, config) => hogMissingCredentials(error, config, {}),
+    MISSING_CREDENTIALS_WARNING,
     spawnLocal: async (bin, args, { env }) => {
       spawnCalls.push({ bin, args: [...args], env })
       if (args.includes('upload') && args.includes(publicDir)) {
@@ -125,11 +128,11 @@ function loadModule({
     sep: '/',
     fileURLToPath: (u) => u,
     dirname: (p) => p,
-    console: { error: () => {}, warn: () => {} },
+    console: { error: (...args) => logs.error.push(args), warn: (...args) => logs.warn.push(args) },
   }
   const factory = new Function(...Object.keys(stubs), executableSource)
   const mod = factory(...Object.values(stubs))
-  return { mod, spawnCalls, deletedFiles, pluginCalls, serverPluginCalls }
+  return { mod, spawnCalls, deletedFiles, logs, pluginCalls, serverPluginCalls }
 }
 
 async function runRegistration({ nuxtVersion, compatibilityVersion }) {
@@ -309,6 +312,7 @@ async function runLifecycle({
     mod,
     spawnCalls: calls,
     deletedFiles,
+    logs,
   } = loadModule({
     files,
     spawnCalls,
@@ -387,7 +391,7 @@ async function runLifecycle({
     closeError ??= error
   }
 
-  return Object.assign(calls, { deletedFiles, closeError, laterCloseHookRan })
+  return Object.assign(calls, { deletedFiles, logs, closeError, laterCloseHookRan })
 }
 
 function findCall(calls, op, directory) {
@@ -624,6 +628,9 @@ assert.deepEqual(noCredentials.deletedFiles.sort(), [
   '/build/.output/server/_nuxt/entry.css.map',
   '/build/.output/server/_nuxt/entry.js.map',
 ])
+// A build that passes logs no errors: hog prints why it stopped, and the module says the build continues.
+assert.deepEqual(noCredentials.logs.error, [])
+assert.ok(noCredentials.logs.warn.some(([line]) => String(line).includes(MISSING_CREDENTIALS_WARNING)))
 
 // With a key, exit 3 means the key needs fixing, such as a missing scope, so failOnError decides.
 const rejectedKey = await runLifecycle({ ssr: true, failPublicUpload: 'needs-person' })
