@@ -351,6 +351,38 @@ describe(`SessionRecording utility functions`, () => {
             expect(estimateSize(data)).toBe(14)
         })
 
+        it('only stringifies once, without a replacer, for non-circular data', () => {
+            const stringifySpy = vi.spyOn(JSON, 'stringify')
+
+            try {
+                expect(estimateSize({ text: 'hello' })).toBe(16)
+                expect(stringifySpy).toHaveBeenCalledTimes(1)
+                expect(stringifySpy.mock.calls[0]).toHaveLength(1)
+            } finally {
+                stringifySpy.mockRestore()
+            }
+        })
+
+        it('sizes circular data with circular markers', () => {
+            const data: Record<string, unknown> = { text: 'hello' }
+            data.self = data
+
+            expect(estimateSize(data)).toBe(new Blob(['{"text":"hello","self":"[Circular]"}']).size)
+        })
+
+        it('does not retry with a replacer when the data is too large to stringify', () => {
+            const stringifySpy = vi.spyOn(JSON, 'stringify').mockImplementation(() => {
+                throw new RangeError('Invalid string length')
+            })
+
+            try {
+                expect(estimateSize({ text: 'hello' })).toBe(UNSTRINGIFIABLE_EVENT_SIZE)
+                expect(stringifySpy).toHaveBeenCalledTimes(1)
+            } finally {
+                stringifySpy.mockRestore()
+            }
+        })
+
         it('reports a failure instead of throwing when the data is too large to stringify', () => {
             const stringifySpy = vi.spyOn(JSON, 'stringify').mockImplementation(() => {
                 throw new RangeError('Invalid string length')

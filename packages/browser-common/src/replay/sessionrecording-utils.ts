@@ -46,12 +46,22 @@ function estimateStringBytes(data: string): number {
 export const UNSTRINGIFIABLE_EVENT_SIZE = -1
 
 export function estimateSize(sizeable: unknown): number {
+    let stringifiedData: string | undefined
     try {
-        const stringifiedData = JSON.stringify(sizeable, circularReferenceReplacer())
-        return stringifiedData ? estimateStringBytes(stringifiedData) : 0
-    } catch {
-        return UNSTRINGIFIABLE_EVENT_SIZE
+        // a replacer callback is expensive on large snapshots and circular data is rare
+        stringifiedData = JSON.stringify(sizeable)
+    } catch (e) {
+        // retrying an over-long string would only build it up to the engine limit again
+        if (e instanceof RangeError) {
+            return UNSTRINGIFIABLE_EVENT_SIZE
+        }
+        try {
+            stringifiedData = JSON.stringify(sizeable, circularReferenceReplacer())
+        } catch {
+            return UNSTRINGIFIABLE_EVENT_SIZE
+        }
     }
+    return stringifiedData ? estimateStringBytes(stringifiedData) : 0
 }
 
 // Lightweight size estimate for compressed events without allocating a JSON string.
