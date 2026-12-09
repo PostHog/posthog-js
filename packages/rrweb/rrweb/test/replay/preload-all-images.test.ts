@@ -58,6 +58,7 @@ describe('preloadAllImages', () => {
   it('keeps preloading later events after a drawImage command without arguments', async () => {
     const malformed = canvasMutationEventWithArgs([]);
     (malformed.data as { property: string }).property = 'drawImage';
+    (malformed.data as { type: CanvasContext }).type = CanvasContext['2D'];
     delete (malformed.data as { args?: unknown }).args;
     replayer.service.state.context.events = [
       malformed,
