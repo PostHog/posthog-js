@@ -225,6 +225,12 @@ jobs:
                   echo "toolbar-matrix=$toolbar_matrix" >> "$GITHUB_OUTPUT"
                   echo "upload-matrix=$upload_matrix" >> "$GITHUB_OUTPUT"
 
+            - name: Check the repository is an approved source
+              if: env.TOOLBAR_SOURCE_REPO != 'PostHog/posthog' && env.TOOLBAR_SOURCE_REPO != vars.DEV_REPO
+              run: |
+                  echo "::error::POSTHOG_MONOREPO must be PostHog/posthog or match the DEV_REPO variable."
+                  exit 1
+
             - name: Validate toolbar source repository
               id: toolbar-repo
               run: |
@@ -447,6 +453,12 @@ jobs:
             TOOLBAR_PUBLIC_PATH: https://${{ matrix.region.host }}/static/${{ inputs.target_version }}/
             TOOLBAR_SOURCE_REPO: ${{ secrets.toolbar_source_repository || 'PostHog/posthog' }}
         steps:
+            - name: Check the repository is an approved source
+              if: env.TOOLBAR_SOURCE_REPO != 'PostHog/posthog' && env.TOOLBAR_SOURCE_REPO != vars.DEV_REPO
+              run: |
+                  echo "::error::POSTHOG_MONOREPO must be PostHog/posthog or match the DEV_REPO variable."
+                  exit 1
+
             - name: Validate toolbar source repository
               id: toolbar-repo
               run: |

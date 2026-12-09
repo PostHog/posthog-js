@@ -33,6 +33,12 @@ jobs:
             POSTHOG_MONOREPO: ${{ secrets.POSTHOG_MONOREPO || 'PostHog/posthog' }}
 
         steps:
+            - name: Check the repository is an approved source
+              if: env.POSTHOG_MONOREPO != 'PostHog/posthog' && env.POSTHOG_MONOREPO != vars.DEV_REPO
+              run: |
+                  echo "::error::POSTHOG_MONOREPO must be PostHog/posthog or match the DEV_REPO variable."
+                  exit 1
+
             - name: Validate monorepo repository
               run: |
                   if [[ ! "$POSTHOG_MONOREPO" =~ ^PostHog/[A-Za-z0-9._-]+$ ]]; then
