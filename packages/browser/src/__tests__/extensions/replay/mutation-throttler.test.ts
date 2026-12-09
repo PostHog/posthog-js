@@ -217,24 +217,23 @@ describe('MutationThrottler', () => {
             }
         })
 
-        test('keeps an oversized iframe attach event', () => {
-            const attach = eventOfRoughSize(2000)
+        const attachOfRoughSize = (chars: number): eventWithTime => {
+            const attach = eventOfRoughSize(chars)
             ;(attach.data as Partial<mutationData> & { isAttachIframe?: true }).isAttachIframe = true
+            return attach
+        }
+
+        const attachOfBytes = (bytes: number): eventWithTime =>
+            attachOfRoughSize(bytes - estimateCompressedEventSize(attachOfRoughSize(0)))
+
+        test('keeps an iframe attach event larger than the bucket', () => {
+            const attach = attachOfBytes(1500)
 
             expect(throttler.throttleMutations(attach)).toBe(attach)
             expect(onDroppedOversizedMutation).not.toHaveBeenCalled()
         })
 
         describe('iframe attach events', () => {
-            const attachOfRoughSize = (chars: number): eventWithTime => {
-                const attach = eventOfRoughSize(chars)
-                ;(attach.data as Partial<mutationData> & { isAttachIframe?: true }).isAttachIframe = true
-                return attach
-            }
-
-            const attachOfBytes = (bytes: number): eventWithTime =>
-                attachOfRoughSize(bytes - estimateCompressedEventSize(attachOfRoughSize(0)))
-
             test('a stored-copy attach the size of the bucket does not block the fresh attach right after it', () => {
                 const stored = attachOfBytes(1000)
                 const fresh = attachOfBytes(1000)
@@ -257,40 +256,56 @@ describe('MutationThrottler', () => {
                 expect(throttler.throttleMutations(attachOfBytes(400))).toBeDefined()
             })
 
-            test('an attach event passes when the balance is exactly 0', () => {
-                throttler['_byteTokens'] = 0
-                const attach = attachOfBytes(300)
+            test.each([
+                ['passes when it exactly fits the balance plus one bucket', 2000, true],
+                ['is dropped one byte past the balance plus one bucket', 2001, false],
+            ])('an attach event %s', (_name, bytes, expectKept) => {
+                const kept = throttler.throttleMutations(attachOfBytes(bytes))
 
-                expect(throttler.throttleMutations(attach)).toBe(attach)
+                expect(Boolean(kept)).toBe(expectKept)
+                expect(throttler['_byteTokens']).toBe(expectKept ? -1000 : 1000)
             })
 
             test('an attach event is dropped when the balance is exactly one bucket in debt', () => {
                 throttler['_byteTokens'] = -1000
 
-                expect(throttler.throttleMutations(attachOfBytes(300))).toBeUndefined()
+                expect(throttler.throttleMutations(attachOfRoughSize(0))).toBeUndefined()
                 expect(onDroppedOversizedMutation).toHaveBeenCalledTimes(1)
             })
 
-            test('a dropped attach event schedules a resync', () => {
-                throttler.throttleMutations(attachOfRoughSize(2000))
-                throttler.throttleMutations(attachOfRoughSize(2000))
+            test('an attach that exceeds the balance plus one bucket is dropped, then passes after a refill', () => {
+                throttler.throttleMutations(attachOfBytes(1500))
+                expect(throttler['_byteTokens']).toBe(-500)
+                expect(throttler.throttleMutations(attachOfBytes(600))).toBeUndefined()
+
+                vi.advanceTimersByTime(60_000)
+
+                expect(throttler.throttleMutations(attachOfBytes(600))).toBeDefined()
+            })
+
+            test('an attach larger than the balance plus one bucket is dropped and leaves the balance untouched', () => {
+                expect(throttler.throttleMutations(attachOfBytes(200_000))).toBeUndefined()
+
+                expect(onDroppedOversizedMutation).toHaveBeenCalledTimes(1)
+                expect(throttler['_byteTokens']).toBe(1000)
+                expect(throttler.throttleMutations(eventOfRoughSize(50))).toBeDefined()
+            })
+
+            test('a stored and fresh attach pair larger than the bucket keeps only the stored copy and resyncs', () => {
+                const stored = attachOfBytes(1500)
+                const fresh = attachOfBytes(1500)
+
+                expect(throttler.throttleMutations(stored)).toBe(stored)
+                expect(throttler.throttleMutations(fresh)).toBeUndefined()
+                expect(throttler['_byteTokens']).toBe(-500)
 
                 vi.runOnlyPendingTimers()
 
                 expect(requestFullSnapshot).toHaveBeenCalledTimes(1)
             })
 
-            test('an attach event passes again once the balance is positive after a refill', () => {
-                throttler.throttleMutations(attachOfRoughSize(2000))
-                expect(throttler.throttleMutations(attachOfRoughSize(300))).toBeUndefined()
-
-                vi.advanceTimersByTime(60_000)
-
-                expect(throttler.throttleMutations(attachOfRoughSize(300))).toBeDefined()
-            })
-
             test('a negative balance refills toward the bucket size without exceeding it', () => {
-                throttler.throttleMutations(attachOfRoughSize(2000))
+                throttler.throttleMutations(attachOfBytes(1500))
                 expect(throttler['_byteTokens']).toBeLessThan(0)
 
                 vi.advanceTimersByTime(10 * 60_000)

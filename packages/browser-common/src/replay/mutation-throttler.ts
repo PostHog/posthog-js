@@ -155,11 +155,11 @@ export class MutationThrottler {
 
         this._refillByteBudget()
         const eventBytes = estimateCompressedEventSize(event)
-        // The player rebuilds a cross-origin iframe from its attach event alone, and a parent checkout emits
-        // the stored copy then the fresh one, so an attach may overdraw by up to one bucket. A child sets
-        // the flag, so that debt is the cap.
+        // The player rebuilds a cross-origin iframe from its attach event alone, so an attach may borrow up to
+        // one bucket: enough for a checkout's stored and fresh copies when each fits in a bucket. A child can
+        // set the flag, so the bound covers the whole charge, not only the starting balance.
         const exceedsBudget = data.isAttachIframe
-            ? this._byteTokens <= -this._bytesBucketSize
+            ? eventBytes > this._byteTokens + this._bytesBucketSize
             : eventBytes > this._byteTokens
         if (exceedsBudget) {
             this._options.onDroppedOversizedMutation?.(eventBytes)
