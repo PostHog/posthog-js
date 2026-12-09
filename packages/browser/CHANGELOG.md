@@ -1,5 +1,21 @@
 # posthog-js
 
+## 1.458.3
+
+### Patch Changes
+
+- [#6103](https://github.com/PostHog/posthog-js/pull/6103) [`f09ccda`](https://github.com/PostHog/posthog-js/commit/f09ccda607723eb89076d5655a01b8a019f92809) Thanks [@ksvat](https://github.com/ksvat)! - Decode only the canvas argument types the recorder produces during replay, and apply only canvas context methods and properties.
+  (2026-12-09)
+
+- [#6107](https://github.com/PostHog/posthog-js/pull/6107) [`3e4ce0f`](https://github.com/PostHog/posthog-js/commit/3e4ce0f6dfde6bc8dfef8406ae20dff50433d750) Thanks [@ksvat](https://github.com/ksvat)! - Apply only the canvas API's own methods and setters during canvas replay, and report recorded WebGL references to objects that replay never created.
+  (2026-12-09)
+
+- [`f06586f`](https://github.com/PostHog/posthog-js/commit/f06586f7ee396e00e70a78f69096ec5bd1641372) Thanks [@ksvat](https://github.com/ksvat)! - Load a recorded canvas image during replay only when every argument of its command is supported.
+  (2026-12-09)
+
+- [#6129](https://github.com/PostHog/posthog-js/pull/6129) [`8d21903`](https://github.com/PostHog/posthog-js/commit/8d21903fc375d1e8216d90c5bf19e719a52ae146) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Fix session replay dropping the `layer()`, `supports()` and media conditions of a same-origin `@import`, which made layered or print-only stylesheets apply differently in the replay than on the page. An imported sheet that itself imports a cross-origin sheet, or declares `@namespace`, is still recorded without its conditions, so the nested sheet keeps loading in the replay.
+  (2026-12-09)
+
 ## 1.458.2
 
 ### Patch Changes

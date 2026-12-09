@@ -1,5 +1,12 @@
 # posthog-ai
 
+## 8.24.4
+
+### Patch Changes
+
+- [#6136](https://github.com/PostHog/posthog-js/pull/6136) [`80fdfa5`](https://github.com/PostHog/posthog-js/commit/80fdfa5e524cd7d4c667afe6ec2978738407c544) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - Fix Gemini `generateContentStream` time to first token ignoring streamed thought parts, so `$ai_time_to_first_token` no longer includes the whole thinking phase when `includeThoughts` is on.
+  (2026-12-09)
+
 ## 8.24.3
 
 ### Patch Changes
