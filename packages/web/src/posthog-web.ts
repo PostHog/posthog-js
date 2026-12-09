@@ -178,6 +178,8 @@ export class PostHog extends PostHogCore {
                 'flush',
                 [...sent].map((item) => item.message)
               )
+            } else {
+              this._logger.error(`Queued events sent on unload were rejected with HTTP ${res.status}`)
             }
           },
           () => this.restoreToQueue([...sent])

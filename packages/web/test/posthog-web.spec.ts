@@ -219,7 +219,7 @@ describe('PostHogWeb', () => {
     })
 
     it('sends events captured and flushed after pagehide the same way, until pageshow', async () => {
-      const posthog = newClient()
+      const posthog = newClient({ persistence: 'memory', disableCompression: true })
       hidePage()
       posthog.capture('late')
 
@@ -246,6 +246,44 @@ describe('PostHogWeb', () => {
 
       expect(queuedEvents(posthog)).toEqual(['page_close'])
       expect(cancel).toHaveBeenCalled()
+    })
+
+    it('drops events after HTTP 400 without putting them back', async () => {
+      const posthog = newClient()
+      fetch.mockResolvedValueOnce({ status: 400 })
+      posthog.capture('page_close')
+
+      hidePage()
+      await waitForPromises()
+
+      expect(queuedEvents(posthog)).toEqual([])
+    })
+
+    it('puts back one copy of an event the queue already holds again', async () => {
+      const posthog = newClient()
+      fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      posthog.capture('page_close')
+      const queue = posthog.getPersistedProperty<any[]>(PostHogPersistedProperty.Queue)!
+
+      hidePage()
+      posthog.setPersistedProperty(PostHogPersistedProperty.Queue, queue)
+      await waitForPromises()
+
+      expect(queuedEvents(posthog)).toEqual(['page_close'])
+    })
+
+    it('keeps the restored queue within maxQueueSize', async () => {
+      const posthog = newClient({ persistence: 'memory', flushAt: 3, maxQueueSize: 3 })
+      fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      posthog.capture('page_close_1')
+      posthog.capture('page_close_2')
+
+      hidePage()
+      posthog.capture('after_1')
+      posthog.capture('after_2')
+      await waitForPromises()
+
+      expect(queuedEvents(posthog)).toEqual(['page_close_2', 'after_1', 'after_2'])
     })
 
     it('sends events this tab cached but storage did not keep', () => {
