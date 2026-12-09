@@ -13,6 +13,7 @@ import {
     UNSTRINGIFIABLE_EVENT_SIZE,
 } from '@posthog/browser-common/replay/sessionrecording-utils'
 import { largeString, threeMBAudioURI, threeMBImageURI } from '../test_data/sessionrecording-utils-test-data'
+import { jsonStringify } from '@posthog/browser-common/utils/request-utils'
 import type { eventWithTime } from '@posthog/browser-common/replay/rrweb-types'
 
 describe(`SessionRecording utility functions`, () => {
@@ -351,11 +352,15 @@ describe(`SessionRecording utility functions`, () => {
             expect(estimateSize(data)).toBe(14)
         })
 
-        it('only stringifies once, without a replacer, for non-circular data', () => {
+        const fullSnapshot = (data: Record<string, unknown>) => ({ type: 2, data, timestamp: 1 })
+
+        it('stringifies a full snapshot once, without a replacer', () => {
+            const event = fullSnapshot({ text: 'hello' })
+            const expectedSize = new Blob([JSON.stringify(event)]).size
             const stringifySpy = vi.spyOn(JSON, 'stringify')
 
             try {
-                expect(estimateSize({ text: 'hello' })).toBe(16)
+                expect(estimateSize(event)).toBe(expectedSize)
                 expect(stringifySpy).toHaveBeenCalledTimes(1)
                 expect(stringifySpy.mock.calls[0]).toHaveLength(1)
             } finally {
@@ -363,23 +368,51 @@ describe(`SessionRecording utility functions`, () => {
             }
         })
 
-        it('sizes circular data with circular markers', () => {
+        it('sizes a circular full snapshot with circular markers', () => {
             const data: Record<string, unknown> = { text: 'hello' }
             data.self = data
 
-            expect(estimateSize(data)).toBe(new Blob(['{"text":"hello","self":"[Circular]"}']).size)
+            expect(estimateSize(fullSnapshot(data))).toBe(
+                new Blob(['{"type":2,"data":{"text":"hello","self":"[Circular]"},"timestamp":1}']).size
+            )
         })
 
-        it('does not retry with a replacer when the data is too large to stringify', () => {
+        it('does not retry a full snapshot with a replacer when it is too large to stringify', () => {
             const stringifySpy = vi.spyOn(JSON, 'stringify').mockImplementation(() => {
                 throw new RangeError('Invalid string length')
             })
 
             try {
-                expect(estimateSize({ text: 'hello' })).toBe(UNSTRINGIFIABLE_EVENT_SIZE)
+                expect(estimateSize(fullSnapshot({ text: 'hello' }))).toBe(UNSTRINGIFIABLE_EVENT_SIZE)
                 expect(stringifySpy).toHaveBeenCalledTimes(1)
             } finally {
                 stringifySpy.mockRestore()
+            }
+        })
+
+        it('reports a failure for a custom event nested too deeply for the request encoder', () => {
+            let payload: Record<string, unknown> = {}
+            const root = payload
+            for (let i = 0; i < 200_000; i++) {
+                payload.child = {}
+                payload = payload.child as Record<string, unknown>
+            }
+            const event = { type: 5, data: { tag: 'deep', payload: root }, timestamp: 1 }
+
+            expect(() => jsonStringify(event)).toThrow(RangeError)
+            expect(estimateSize(event)).toBe(UNSTRINGIFIABLE_EVENT_SIZE)
+        })
+
+        it('reports a failure instead of throwing when the size cannot be measured', () => {
+            const OriginalBlob = globalThis.Blob
+            globalThis.Blob = function () {
+                throw new Error('Blob unavailable')
+            } as unknown as typeof Blob
+
+            try {
+                expect(estimateSize({ text: 'hello' })).toBe(UNSTRINGIFIABLE_EVENT_SIZE)
+            } finally {
+                globalThis.Blob = OriginalBlob
             }
         })
 
