@@ -1,6 +1,6 @@
 {
   "name": "@posthog/mcp",
-  "version": "1.14.2",
+  "version": "1.14.3",
   "bugs": {
     "url": "https://github.com/PostHog/posthog-js/issues"
   },

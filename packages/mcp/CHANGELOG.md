@@ -1,5 +1,12 @@
 # @posthog/mcp
 
+## 1.14.3
+
+### Patch Changes
+
+- [#6135](https://github.com/PostHog/posthog-js/pull/6135) [`2995a15`](https://github.com/PostHog/posthog-js/commit/2995a15b610140787691f20d8ed1ffa5797d5af6) Thanks [@AyobamiH](https://github.com/AyobamiH)! - An `isError` tool result whose text starts with an error name, such as `TypeError: ...`, is now reported with type `Error` and its full text, the same as when error-message capture is off. Error-tracking groups for these failures may change after upgrading.
+  (2026-12-10)
+
 ## 1.14.2
 
 ### Patch Changes
