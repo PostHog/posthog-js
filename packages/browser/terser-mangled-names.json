@@ -33,6 +33,7 @@
         "_areWeOnline",
         "_armFlushTimer",
         "_asRequiredConfig",
+        "_attachAllowance",
         "_attachThemeStyle",
         "_autoSubmitPrefilledResponses",
         "_automaticDisplayDispose",
