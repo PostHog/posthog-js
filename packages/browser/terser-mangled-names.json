@@ -37,6 +37,7 @@
         "_attachThemeStyle",
         "_autoSubmitPrefilledResponses",
         "_automaticDisplayDispose",
+        "_awaitingIdentityTickets",
         "_backgroundFlushPromise",
         "_baseEventProperties",
         "_beforeUnloadListener",

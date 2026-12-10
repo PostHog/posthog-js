@@ -185,6 +185,22 @@ describe('config', () => {
                     undefined,
                     'https://app.example.com/ingest',
                 ],
+                [
+                    {
+                        // a trailing slash on the reverse proxy path
+                        name: 'https://app.example.com/ingest/api/conversations/v1/widget/tickets?identity_hash=abc',
+                    },
+                    undefined,
+                    'https://app.example.com/ingest/',
+                ],
+                [
+                    {
+                        // a trailing slash on a relative reverse proxy path
+                        name: 'https://app.posthog.com/ingest/s/?_=123',
+                    },
+                    undefined,
+                    '/ingest/',
+                ],
             ])('ignores ingestion and Conversations widget paths', (capturedRequest, expected, apiHost?: string) => {
                 const networkOptions = buildNetworkRequestOptions(
                     { ...defaultConfig(), api_host: apiHost || 'https://us.posthog.com' },

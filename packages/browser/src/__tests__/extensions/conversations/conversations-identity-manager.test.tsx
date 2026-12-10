@@ -285,6 +285,33 @@ describe('ConversationsManager Identity Verification', () => {
             expect(url).not.toContain('other-organization-hash')
             expect(url).not.toContain('identity_exp_organization')
         })
+
+        it.each([
+            ['a string', '1893456000'],
+            ['a decimal', 1893456000.5],
+            ['zero', 0],
+            ['negative', -1],
+        ])('should forward a claim without its expiry when expires_at is %s', async (_case, expiresAt) => {
+            ;(mockPosthog as any).config.identity_distinct_id = 'user_123'
+            ;(mockPosthog as any).config.identity_hash = 'abc123hash'
+            ;(mockPosthog as any).config.identity_claims = {
+                email: { value: 'viewer@example.com', hash: 'email-claim-hash', expires_at: expiresAt },
+            }
+
+            manager = new ConversationsManager(mockConfig, mockPosthog)
+            vi.clearAllMocks()
+
+            await act(async () => {
+                await manager.getTickets()
+            })
+
+            const call = (mockPosthog._send_request as VitestMock).mock.calls.find(
+                (c: any) => c[0].url?.includes('/widget/tickets') && c[0].method === 'GET'
+            )
+            const url = call[0].url as string
+            expect(url).toContain('identity_hash_email=email-claim-hash')
+            expect(url).not.toContain('identity_exp_email')
+        })
     })
 
     describe('setIdentity / clearIdentity', () => {
@@ -339,6 +366,34 @@ describe('ConversationsManager Identity Verification', () => {
             await lateSignedLoad
             expect(manager['_tickets']).toEqual([])
             expect(manager['_unreadCount']).toBe(0)
+        })
+
+        it('should not adopt a ticket that the previous identity created when its response is late', async () => {
+            const defaultSendRequest = (mockPosthog._send_request as VitestMock).getMockImplementation()!
+            let respondToSend: (response: any) => void = () => {}
+            ;(mockPosthog._send_request as VitestMock).mockImplementation((options) => {
+                if (options.method === 'POST' && options.url.endsWith('/widget/message')) {
+                    respondToSend = options.callback
+                    return
+                }
+                defaultSendRequest(options)
+            })
+            ;(mockPosthog as any).config.identity_distinct_id = 'user_456'
+            ;(mockPosthog as any).config.identity_hash = 'def456hash'
+            manager.setIdentity()
+
+            const sent = manager.sendMessage('Sent by the signed-in user')
+            delete (mockPosthog as any).config.identity_distinct_id
+            delete (mockPosthog as any).config.identity_hash
+            manager.clearIdentity()
+            respondToSend({
+                statusCode: 200,
+                json: { ticket_id: 'ticket-signed', message_id: 'msg-1', created_at: '2023-01-01T00:00:00Z' },
+            })
+
+            await expect(sent).resolves.toMatchObject({ ticket_id: 'ticket-signed' })
+            expect(manager.getCurrentTicketId()).toBeNull()
+            expect(manager['_persistence'].loadTicketId()).toBeNull()
         })
 
         it('should use widget_session_id after clearIdentity', async () => {

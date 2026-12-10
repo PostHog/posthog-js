@@ -173,9 +173,8 @@ const ignorePostHogPaths = (
 
     // we need to account for api host config as e.g. pathname could be /ingest/s/ and we want to ignore that
     let replaceValue = apiHostConfig.indexOf('http') === 0 ? convertToURL(apiHostConfig)?.pathname : apiHostConfig
-    if (replaceValue === '/') {
-        replaceValue = ''
-    }
+    // The request router trims a trailing slash from api_host before it builds a URL, so the path prefix has none.
+    replaceValue = replaceValue?.replace(/\/$/, '')
     const pathname = url?.pathname.replace(replaceValue || '', '')
 
     if (url && pathname && POSTHOG_PATHS_TO_IGNORE.some((path) => pathname.indexOf(path) === 0)) {

@@ -157,6 +157,9 @@ export class ConversationsManager {
     // Bumped by setIdentity() and clearIdentity(), so a ticket list fetched for the
     // previous identity is dropped instead of shown to the next one.
     private _identityGeneration: number = 0
+    // True from an identity change until a ticket list loads for the new identity. An empty list stops the
+    // tickets view from polling, so this keeps the loop alive when the load after the change fails.
+    private _awaitingIdentityTickets: boolean = false
     // View state management for ticket list vs message view
     private _currentView: WidgetView = 'messages'
     private _tickets: Ticket[] = []
@@ -274,6 +277,7 @@ export class ConversationsManager {
                 logger.warn('Failed to capture session context', error)
             }
 
+            const identityGeneration = this._identityGeneration
             this._host._sendRequest({
                 path: '/api/conversations/v1/widget/message',
                 method: 'POST',
@@ -296,6 +300,20 @@ export class ConversationsManager {
 
                     const data = response.json as SendMessageResponse
 
+                    // Track message sent
+                    this._host._capture('$conversations_message_sent', {
+                        ticketId: data.ticket_id,
+                        isNewTicket: isNewTicket,
+                        messageLength: message.length,
+                    })
+
+                    // The ticket belongs to the identity that sent the message. The server refuses that
+                    // ticket for a different identity, so it must not become the current ticket.
+                    if (identityGeneration !== this._identityGeneration) {
+                        resolve(data)
+                        return
+                    }
+
                     // Update current ticket ID if this was a new ticket
                     // This happens when: 1) No ticket existed, or 2) User forced new ticket creation
                     if (isNewTicket && data.ticket_id) {
@@ -306,13 +324,6 @@ export class ConversationsManager {
                             forced: newTicket === true,
                         })
                     }
-
-                    // Track message sent
-                    this._host._capture('$conversations_message_sent', {
-                        ticketId: data.ticket_id,
-                        isNewTicket: isNewTicket,
-                        messageLength: message.length,
-                    })
 
                     // Update last message timestamp
                     this._lastMessageTimestamp = data.created_at
@@ -551,6 +562,7 @@ export class ConversationsManager {
     private async _restoreFromToken(restoreToken: string): Promise<RestoreFromTokenResponse> {
         const token = this._config.token
         const generation = this._lifecycleGeneration
+        const identityGeneration = this._identityGeneration
 
         const payload: RestoreFromTokenPayload = {
             restore_token: restoreToken,
@@ -602,15 +614,20 @@ export class ConversationsManager {
             return data
         }
 
-        this._lastMessageTimestamp = null
-        this._unreadCount = 0
-
         // Apply the canonical widget_session_id from the server if provided
         if (data.widget_session_id) {
             this._widgetSessionId = data.widget_session_id
             this._persistence.setWidgetSessionId(data.widget_session_id)
             this._skipInitialTicketsFetch = false
         }
+
+        // The restored tickets belong to the widget session, not to an identity that was set during the restore.
+        if (identityGeneration !== this._identityGeneration) {
+            return data
+        }
+
+        this._lastMessageTimestamp = null
+        this._unreadCount = 0
 
         if (data.migrated_ticket_ids?.length) {
             const ticketId = data.migrated_ticket_ids[0]!
@@ -836,7 +853,11 @@ export class ConversationsManager {
         }
 
         try {
+            const identityGeneration = this._identityGeneration
             const response = await this.markAsRead(this._currentTicketId)
+            if (identityGeneration !== this._identityGeneration) {
+                return
+            }
             this._unreadCount = response.unread_count
             // Update the widget to reflect the new unread count
             this._widgetRef?.setUnreadCount(0)
@@ -957,6 +978,7 @@ export class ConversationsManager {
             if (identityGeneration !== this._identityGeneration) {
                 return
             }
+            this._awaitingIdentityTickets = false
             this._tickets = response.results
             this._showTicketList = this._computeShowTicketList(response.results)
             this._widgetRef?.updateTickets(response.results, this._showTicketList)
@@ -1277,7 +1299,8 @@ export class ConversationsManager {
 
     /**
      * Whether the current view has anything worth polling for. Messages view
-     * needs an active ticket; tickets view needs at least one ticket. The
+     * needs an active ticket; tickets view needs at least one ticket, or a
+     * ticket list that has not loaded yet after an identity change. The
      * restore-request view never polls.
      */
     private _hasSomethingToPoll(): boolean {
@@ -1287,7 +1310,7 @@ export class ConversationsManager {
         if (this._currentView === 'messages') {
             return !!this._currentTicketId
         }
-        return this._tickets.length > 0
+        return this._tickets.length > 0 || this._awaitingIdentityTickets
     }
 
     /**
@@ -1697,6 +1720,7 @@ export class ConversationsManager {
 
     private _resetConversationState(): void {
         this._identityGeneration++
+        this._awaitingIdentityTickets = true
         this._currentTicketId = null
         this._persistence.clearTicketId()
         this._lastMessageTimestamp = null
@@ -1721,6 +1745,7 @@ export class ConversationsManager {
                 return
             }
 
+            this._awaitingIdentityTickets = false
             const view = this._applyTicketsToState(response.results)
             this._widgetRef?.updateTickets(response.results, this._showTicketList)
             this._widgetRef?.setUnreadCount(this._unreadCount)
