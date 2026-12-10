@@ -1,5 +1,12 @@
 # posthog-ai
 
+## 8.24.5
+
+### Patch Changes
+
+- [#6139](https://github.com/PostHog/posthog-js/pull/6139) [`a2a6d0e`](https://github.com/PostHog/posthog-js/commit/a2a6d0ef9f584687959478f9ffb57ed1c0cd0600) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - Fix Gemini Interactions dropping thought summaries: `thought` steps are now captured as `reasoning` in `$ai_output_choices`, and streamed `thought_summary` deltas start `$ai_time_to_first_token`.
+  (2026-12-10)
+
 ## 8.24.4
 
 ### Patch Changes
