@@ -54,12 +54,16 @@ jobs:
                   private-key: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_PRIVATE_KEY }}
                   owner: PostHog
                   repositories: ${{ steps.monorepo.outputs.name }}
+                  permission-contents: write
+                  permission-pull-requests: write
+                  permission-members: read
 
             - name: Check out main repo
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   repository: ${{ vars.DEV_REPO || 'PostHog/posthog' }}
                   token: ${{ steps.upgrader.outputs.token }}
+                  persist-credentials: false
 
             - name: Setup Node.js
               uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

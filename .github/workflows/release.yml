@@ -319,13 +319,14 @@ jobs:
               with:
                   client-id: ${{ secrets.GH_APP_POSTHOG_JS_RELEASER_APP_ID }}
                   private-key: ${{ secrets.GH_APP_POSTHOG_JS_RELEASER_PRIVATE_KEY }} # Secrets available only inside the `NPM Release` environment, requires approval from a maintainer
+                  permission-contents: write
 
             - name: Checkout repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: ${{ needs.release-context.outputs.branch }}
                   fetch-depth: 0
-                  token: ${{ steps.releaser.outputs.token }}
+                  persist-credentials: false
 
             - name: Update to latest ${{ needs.release-context.outputs.branch }} before generating release artifacts
               env:
@@ -347,7 +348,7 @@ jobs:
               run: |
                   pnpm bump
               env:
-                  GITHUB_TOKEN: ${{ steps.releaser.outputs.token }}
+                  GITHUB_TOKEN: ${{ github.token }}
 
             - name: Generate Markdown SDK references
               env:
@@ -539,6 +540,7 @@ jobs:
               with:
                   ref: ${{ needs.recover-posthog-js-s3.outputs.source-sha || needs.version-bump.outputs.commit-hash }}
                   fetch-depth: 0
+                  persist-credentials: false
 
             - name: Setup environment
               uses: ./.github/actions/setup
@@ -639,9 +641,10 @@ jobs:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   PACKAGE_NAME: ${{ matrix.package.name }}
                   PACKAGE_VERSION: ${{ steps.check-package-version.outputs.committed-version }}
+                  RELEASE_SHA: ${{ needs.recover-posthog-js-s3.outputs.source-sha || needs.version-bump.outputs.commit-hash }}
               run: |
                   set -euo pipefail
-                  release_sha=$(git rev-parse HEAD)
+                  release_sha="$RELEASE_SHA"
                   tag="$PACKAGE_NAME@$PACKAGE_VERSION"
                   encoded_tag=$(jq -rn --arg tag "$tag" '$tag | @uri')
                   create_error=$(mktemp)
@@ -674,9 +677,10 @@ jobs:
                   MAINTENANCE: ${{ needs.release-context.outputs.maintenance }}
                   PACKAGE_NAME: ${{ matrix.package.name }}
                   PACKAGE_VERSION: ${{ steps.check-package-version.outputs.committed-version }}
+                  RELEASE_SHA: ${{ needs.recover-posthog-js-s3.outputs.source-sha || needs.version-bump.outputs.commit-hash }}
               run: |
                   set -euo pipefail
-                  release_sha=$(git rev-parse HEAD)
+                  release_sha="$RELEASE_SHA"
                   tag="$PACKAGE_NAME@$PACKAGE_VERSION"
                   # A maintenance release must not become the repository's latest release.
                   latest_option=()
