@@ -89,6 +89,8 @@ dependencies {
       prefer "4.2.3"
     }
   }
+  // Sets PostHog up from AndroidManifest keys before Application.onCreate.
+  implementation "androidx.startup:startup-runtime:1.1.1"
 
   testImplementation "junit:junit:4.13.2"
   testImplementation "org.json:json:20250517"
