@@ -229,9 +229,27 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         }
     }
 
-    /// The config of the running shared instance when the plugin set it up, otherwise `nil`.
+    private static var _bridgesIdentity = true
+
+    /// Whether JS identity and consent are written to the shared instance. `false` once a JS reload
+    /// brings a different project token, so the new project's user never reaches the old project.
+    private static var bridgesIdentity: Bool {
+        get {
+            configLock.lock()
+            defer { configLock.unlock() }
+            return _bridgesIdentity
+        }
+        set {
+            configLock.lock()
+            defer { configLock.unlock() }
+            _bridgesIdentity = newValue
+        }
+    }
+
+    /// The config of the running shared instance when the plugin set it up and JS identity follows
+    /// it, otherwise `nil`.
     private static func runningConfig() -> PostHogConfig? {
-        isSharedInstanceSetUp ? ownConfig : nil
+        isSharedInstanceSetUp && bridgesIdentity ? ownConfig : nil
     }
 
     private static let appBeforeSendLock = NSLock()
@@ -491,6 +509,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             return
         }
         PosthogReactNativePlugin.ownConfig = config
+        PosthogReactNativePlugin.bridgesIdentity = true
 
         setIdentify(storageManager, distinctId: distinctId, anonymousId: anonymousId)
 
@@ -642,13 +661,16 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         nativeErrorTrackingAutocapture: Bool,
         pushConfig: [String: Any]
     ) {
+        if let config = PosthogReactNativePlugin.ownConfig, config.projectToken != projectToken {
+            PosthogReactNativePlugin.bridgesIdentity = false
+            hedgeLog("PostHog is already running natively with a different project token than the one passed to posthog-react-native, so it keeps its own identity and settings until the app restarts.")
+            return
+        }
+        PosthogReactNativePlugin.bridgesIdentity = true
         if pushConfig["pushIdentityProviderEnabled"] as? Bool == true {
             PosthogReactNativePlugin.pushInstance = self
         }
         if let config = PosthogReactNativePlugin.runningConfig() {
-            if config.projectToken != projectToken {
-                hedgeLog("PostHog was set up natively with a different project token than the one passed to posthog-react-native. Native events, such as crashes, push opens and session replay, go to the native project. Use the same project token in both.")
-            }
             if nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture {
                 hedgeLog("PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
             }
@@ -756,6 +778,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         distinctId: String, anonymousId: String, resolve: RCTPromiseResolveBlock,
         reject _: RCTPromiseRejectBlock
     ) {
+        guard PosthogReactNativePlugin.bridgesIdentity else {
+            resolve(nil)
+            return
+        }
         PostHogSDK.shared.reset()
         // Native reset() mints its own anonymous id; overwrite it with the JS one so the two SDKs
         // stay on the same identity. Must run after reset(), which needs the pre-reset distinctId

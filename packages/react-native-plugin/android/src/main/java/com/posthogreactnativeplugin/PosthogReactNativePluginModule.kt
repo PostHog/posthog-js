@@ -203,6 +203,7 @@ class PosthogReactNativePluginModule(
           if (PostHog.getConfig<PostHogConfig>() === config) {
             PosthogReactNativePlugin.ownConfig = config
           }
+          PosthogReactNativePlugin.bridgesIdentity = true
 
           setIdentify(config.cachePreferences, distinctId, anonymousId)
 
@@ -242,17 +243,20 @@ class PosthogReactNativePluginModule(
     nativeErrorTrackingAutocapture: Boolean,
     pushConfig: ReadableMap?,
   ) {
+    val config = PostHog.getConfig<PostHogConfig>() ?: return
+    if (config.projectToken != projectToken) {
+      PosthogReactNativePlugin.bridgesIdentity = false
+      Log.w(
+        POSTHOG_TAG,
+        "PostHog is already running natively with a different project token than the one passed to posthog-react-native, " +
+          "so it keeps its own identity and settings until the app restarts.",
+      )
+      return
+    }
+    PosthogReactNativePlugin.bridgesIdentity = true
     val pushIdentityProviderEnabled = getBoolean(pushConfig, "pushIdentityProviderEnabled", false)
     if (pushIdentityProviderEnabled) {
       pushModule = this
-    }
-    val config = PostHog.getConfig<PostHogConfig>() ?: return
-    if (config.projectToken != projectToken) {
-      Log.w(
-        POSTHOG_TAG,
-        "PostHog was set up natively with a different project token than the one passed to posthog-react-native. " +
-          "Native events, such as crashes, push opens and session replay, go to the native project. Use the same project token in both.",
-      )
     }
     val ownConfig = PosthogReactNativePlugin.ownConfig
     if (ownConfig != null && ownConfig === config) {
@@ -362,7 +366,9 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
-      setIdentify(PostHog.getConfig<PostHogConfig>()?.cachePreferences, distinctId, anonymousId)
+      if (PosthogReactNativePlugin.bridgesIdentity) {
+        setIdentify(PostHog.getConfig<PostHogConfig>()?.cachePreferences, distinctId, anonymousId)
+      }
     } catch (e: Throwable) {
       logError("identify", e)
     } finally {
@@ -379,6 +385,7 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       PostHog.reset()
       // Native reset() mints its own anonymous id; overwrite it with the JS one so the two
       // SDKs stay on the same identity. Must run after reset(), which needs the pre-reset
