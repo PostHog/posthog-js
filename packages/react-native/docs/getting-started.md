@@ -12,6 +12,8 @@ Then wrap your app in `PostHogProvider` with your project token and host from yo
 npm install posthog-react-native
 ```
 
+Install the storage and device peer dependencies listed in the [install guide](https://posthog.com/docs/product-analytics/installation/react-native) for Expo or bare React Native. On React Native Web and macOS, use `@react-native-async-storage/async-storage` rather than `expo-file-system`.
+
 ## Initialize
 
 Wrap your app in `PostHogProvider`.
@@ -75,6 +77,79 @@ export function App() {
 - If you run a website and mobile app together, [group them in one project](https://posthog.com/docs/settings/projects) to track users across platforms.
 - If a firewall or WAF blocks PostHog requests, allowlist PostHog's public IPs listed in the [webhook IP allowlist](https://posthog.com/docs/data-pipelines/destinations/webhook).
 
+## Label autocaptured views
+
+Enable touch autocapture on `PostHogProvider` to capture `$autocapture` events with a view hierarchy snapshot for its children. By default, PostHog names touched elements from the React component `displayName` or `name`.
+
+Set `ph-label` to override an element's label, or add `ph-no-capture` to ignore the entire touch event whenever that prop appears anywhere in the touched view's ancestor hierarchy.
+
+```tsx
+<View ph-label="my-special-label" />
+<View ph-no-capture>Sensitive view here</View>
+```
+
+When `captureScreens` is enabled, PostHog tracks only the screen name by default. Pass `navigation` to `autocapture` to transform names or select route params, returning `undefined` from `routeToProperties` for sensitive screens.
+
+```tsx
+<PostHogProvider
+  projectToken="<ph_project_token>"
+  autocapture={{
+    captureTouches: true,
+    captureScreens: true,
+    navigation: {
+      routeToName: (name, params) => (params?.id ? `${name}/${params.id}` : name),
+      routeToProperties: (name, params) => (name === 'SensitiveScreen' ? undefined : params),
+    },
+  }}
+>
+  <YourApp />
+</PostHogProvider>
+```
+
+## Filter with before_send
+
+Pass `before_send` via `PostHogProvider`'s `options` prop or `new PostHog(...)` to edit, redact, or drop JavaScript events before they queue. Return the event to send it, or `null` to drop it.
+
+```tsx
+const IGNORED_SCREENS = new Set(['Splash', 'Debug'])
+
+<PostHogProvider
+  projectToken="<ph_project_token>"
+  options={{
+    host: 'https://us.i.posthog.com',
+    before_send: (event) => {
+      // Filter autocaptured screens (swap to an allowlist to keep only listed screens)
+      if (event?.event === '$screen') {
+        const screenName = event.properties?.['$screen_name'] as string | undefined
+        return screenName && IGNORED_SCREENS.has(screenName) ? null : event
+      }
+
+      // Redact sensitive properties
+      if (event?.properties?.email) {
+        event.properties.email = '***'
+      }
+
+      // Customize or suppress $exception events
+      if (event?.event === '$exception') {
+        const exception = (event.properties?.['$exception_list'] as Array<{ type?: string }> | undefined)?.[0]
+        if (exception?.type === 'IgnoredError') {
+          return null
+        }
+        event.properties = { ...event.properties, $exception_fingerprint: 'MyCustomGroup' }
+      }
+
+      return event
+    },
+  }}
+>
+  <YourApp />
+</PostHogProvider>
+```
+
+To inspect events during debugging without sending them, log `event?.event` and `event?.properties` in `before_send` and return `null`.
+
+`before_send` runs only on events captured in JavaScript. Native events captured by `@posthog/react-native-plugin` (native crash reports from the previous launch, push notification opens, and session replay) never reach it, though fatal JavaScript errors sent natively pass through both. Use `PosthogReactNativePlugin.addBeforeSend` in Swift or Kotlin to [filter native events](https://posthog.com/docs/error-tracking/installation/react-native#filtering-native-events-with-addbeforesend).
+
 ## Choose an iOS dependency path for the native plugin
 
 The optional `@posthog/react-native-plugin` package needs `posthog-ios`. Choose one path to resolve it.
@@ -86,11 +161,16 @@ The optional `@posthog/react-native-plugin` package needs `posthog-ios`. Choose 
 
 The full path uses React Native's experimental integration without CocoaPods. Every native dependency in your app must support it. `--deintegrate` removes CocoaPods from the iOS project, so commit or back up the project first. PostHog verifies this path with an iOS-only React Native 0.87.1 app and React Native Community CLI 20.2.0. It is not verified with Expo.
 
-Both paths need an iOS 15 or later deployment target.
+Both paths need an iOS 15 or later deployment target (macOS 12 or later for React Native macOS apps).
 
 ## Minimum versions
 
+- `evaluationContexts` needs 4.21.0 or later.
+- Logs (`captureLog`, `logger`, `flushLogs`) need 4.44.0 or later.
 - `disableRemoteFeatureFlags` needs 4.49.0 or later.
+- Push notification options (`capturePushNotificationSubscriptions`, `capturePushNotificationOpened`, `pushIdentityProvider`) need 4.62.0 or later.
+- `androidNdkCrashes` needs 4.78.0 or later (and `@posthog/react-native-plugin` 3.0.0 or later on SDK 5.x).
+- `setAppLanguage()` needs 4.86.0 or later.
 
 ## Upgrade from an older major
 

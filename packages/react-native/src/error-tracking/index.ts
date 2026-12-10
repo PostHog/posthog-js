@@ -50,9 +50,15 @@ interface AutocaptureOptions {
   unhandledRejections?: boolean
   console?: boolean | LogLevel[]
   /**
-   * Enables native iOS/Android/macOS crash autocapture through the optional native plugin.
-   * On Android this covers Java/Kotlin crashes; native C/C++ (NDK) crashes are enabled with
-   * `androidNdkCrashes`. On Apple platforms it covers signal crashes too.
+   * Enables native iOS, Android, and macOS crash autocapture through `@posthog/react-native-plugin`.
+   *
+   * On iOS and macOS, this covers every native crash: uncaught Objective-C exceptions, Mach exceptions,
+   * and signals such as `SIGSEGV` and `SIGABRT`, including crashes in C/C++ code. On Android, this covers
+   * Java and Kotlin crashes only. Enable `androidNdkCrashes` for Android C/C++ (NDK) crashes.
+   *
+   * Gated by your project's **Enable exception autocapture** setting. Upload native debug symbols at build
+   * time for readable stack traces: https://posthog.com/docs/error-tracking/upload-source-maps/react-native#native-crash-symbolication
+   *
    * Disabled by default. Requires `@posthog/react-native-plugin`.
    */
   nativeCrashes?: boolean

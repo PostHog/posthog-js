@@ -25,7 +25,15 @@ export type PostHogCaptureOptions = PostHogCaptureOptionsWithEventOptions & {
 }
 
 export type PostHogAutocaptureNavigationTrackerOptions = {
+  /**
+   * Maps a route name and params to the `$screen_name` sent on `$screen` events.
+   * Defaults to the route name as given.
+   */
   routeToName?: (name: string, params: any) => string
+  /**
+   * Selects which route params to attach as properties on `$screen` events.
+   * Return `undefined` to omit params on sensitive screens. By default, no params are sent.
+   */
   routeToProperties?: (name: string, params: any) => Record<string, any>
 }
 
@@ -90,23 +98,27 @@ export type PostHogRageClickConfig = {
 
 export type PostHogAutocaptureOptions = {
   /**
-   * Enable autocapture of touch events.
+   * Enable autocapture of touch events for children of `PostHogProvider`, capturing a snapshot of the
+   * React view hierarchy as a `$autocapture` event.
    *
-   * On React Native Web this also captures `click` events — mouse, trackpad, keyboard
-   * activation and programmatic clicks — emitted with `$event_type: 'click'`, since
-   * browsers fire `touchend` only for touch input.
+   * On React Native Web this also captures `click` events (mouse, trackpad, keyboard activation, and
+   * programmatic clicks) emitted with `$event_type: 'click'`, since browsers fire `touchend` only for
+   * touch input.
    *
    * @default false
    */
   captureTouches?: boolean
   /**
-   * Custom prop name used to label elements for autocapture
+   * Custom prop name used to label elements for autocapture, such as `<View ph-label="my-special-label" />`.
+   * Without this prop, PostHog names touched elements from the React component `displayName` or `name`.
    *
    * @default 'ph-label'
    */
   customLabelProp?: string
   /**
-   * Prop name used to prevent autocapture on an element and its children
+   * Prop name used to prevent autocapture on an element and its children, such as `<View ph-no-capture>`.
+   * If this prop appears anywhere in the touched element's ancestor hierarchy, the entire touch event
+   * is ignored.
    *
    * @default 'ph-no-capture'
    */
@@ -139,11 +151,13 @@ export type PostHogAutocaptureOptions = {
    *
    * For @react-navigation/native v6 and below, wrap `PostHogProvider` within `NavigationContainer`.
    *
-   * For @react-navigation/native v7 and above, because of a library change, you'll need to capture screens manually and disable this option.
-   *  You can use the `onStateChange` callback from `NavigationContainer` to capture screens with [`PostHog.screen`](#posthogscreen).
-   *  You can use the `usePostHog()` hook or your own `PostHog` instance to capture screens.
-   *  Since `captureScreens` is disabled, the navigation mutation object is ignored.
-   *  See: https://reactnavigation.org/docs/screen-tracking/
+   * For @react-navigation/native v7 and above, React Navigation restricts navigation hooks such as
+   * `useNavigationState` to components rendered inside a Screen belonging to a Navigator. Automatic
+   * screen capture fails when `PostHogProvider` renders outside a screen context, so disable this
+   * option and call [`PostHog.screen`](#posthogscreen) manually from `NavigationContainer`'s
+   * `onStateChange` callback (or inside each screen). You can use the `usePostHog()` hook or your own
+   * `PostHog` instance. Since `captureScreens` is disabled, the navigation mutation object is ignored.
+   * See: https://reactnavigation.org/docs/screen-tracking/
    *
    * For expo-router, expo-router uses @react-navigation/native, but does not expose `NavigationContainer`, so capture screens manually and disable this option.
    *  expo-router always has access to a URL, so you can pass the URL to [`PostHog.screen`](#posthogscreen).
@@ -155,10 +169,10 @@ export type PostHogAutocaptureOptions = {
    */
   captureScreens?: boolean
   /**
-   * Used for mutating the screen name and properties
-   * Only used if captureScreens is true
+   * Customizes the screen name and properties on autocaptured `$screen` events.
+   * Only used when `captureScreens` is `true`. By default, only the screen name is tracked without params.
    *
-   * @default Default to the route name and params
+   * @default Tracks only the route name, without params
    */
   navigation?: PostHogAutocaptureNavigationTrackerOptions
 }

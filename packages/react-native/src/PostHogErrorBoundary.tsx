@@ -10,8 +10,11 @@ export type PostHogErrorBoundaryFallbackProps = {
 }
 
 export type PostHogErrorBoundaryProps = {
+  /** Child components protected by the error boundary. */
   children?: React.ReactNode | (() => React.ReactNode)
+  /** Component or element rendered when a child throws during render. Receives `{ error, componentStack, resetError }`. */
   fallback?: React.ReactNode | FunctionComponent<PostHogErrorBoundaryFallbackProps>
+  /** Custom properties (or a function returning them from the error) added to the captured `$exception` event. */
   additionalProperties?: Properties | ((error: unknown) => Properties)
 }
 
@@ -34,6 +37,28 @@ const isFunction = (f: any): f is (...args: any[]) => any => typeof f === 'funct
  *
  * React also logs render errors to the console, so with console capture enabled each render error is captured twice.
  * Set `errorTracking: { autocapture: { console: [] } }` to avoid this.
+ *
+ * @example
+ * ```tsx
+ * import { PostHogProvider, PostHogErrorBoundary } from 'posthog-react-native'
+ * import { View, Text } from 'react-native'
+ *
+ * const Fallback = ({ error }: { error: unknown }) => (
+ *   <View>
+ *     <Text>{error instanceof Error ? error.message : String(error)}</Text>
+ *   </View>
+ * )
+ *
+ * export function App() {
+ *   return (
+ *     <PostHogProvider projectToken="<ph_project_token>">
+ *       <PostHogErrorBoundary fallback={Fallback} additionalProperties={{ screen: 'home' }}>
+ *         <YourApp />
+ *       </PostHogErrorBoundary>
+ *     </PostHogProvider>
+ *   )
+ * }
+ * ```
  */
 export class PostHogErrorBoundary extends React.Component<PostHogErrorBoundaryProps, PostHogErrorBoundaryState> {
   static contextType = PostHogContext
