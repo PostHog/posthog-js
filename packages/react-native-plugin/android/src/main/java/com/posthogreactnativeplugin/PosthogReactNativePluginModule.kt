@@ -268,8 +268,9 @@ class PosthogReactNativePluginModule(
       if (pushIdentityProviderEnabled && ownConfig.pushIdentityProvider == null) {
         ownConfig.pushIdentityProvider = bridgingPushIdentityProvider
       }
-      // Only the plugin's own recorder: its masking settings were just applied.
-      if (sessionReplayEnabled) {
+      // Only the plugin's own recorder, whose masking settings were just applied, and never while
+      // opted out: JS arms replay even then, so a later opt-in can start it.
+      if (sessionReplayEnabled && !(optOut ?: PostHog.isOptOut())) {
         PostHog.startSessionReplay(resumeCurrent = true)
       } else {
         PostHog.stopSessionReplay()

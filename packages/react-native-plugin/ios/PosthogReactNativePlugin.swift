@@ -704,8 +704,9 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 setIdentify(storageManager, distinctId: distinctId, anonymousId: anonymousId)
             }
             #if os(iOS)
-                // Only the plugin's own recorder: its masking settings were just applied.
-                if sessionReplayEnabled {
+                // Only the plugin's own recorder, whose masking settings were just applied, and never
+                // while opted out: JS arms replay even then, so a later opt-in can start it.
+                if sessionReplayEnabled, !(optOut ?? PostHogSDK.shared.isOptOut()) {
                     PostHogSDK.shared.startSessionRecording(resumeCurrent: true)
                 } else {
                     PostHogSDK.shared.stopSessionRecording()
