@@ -3,7 +3,7 @@
     "version": "0.1.0",
     "private": true,
     "type": "module",
-    "packageManager": "pnpm@11.7.0",
+    "packageManager": "pnpm@11.29.0",
     "scripts": {
         "build": "tsc --noEmit",
         "start": "tsx index.ts",

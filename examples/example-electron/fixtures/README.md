@@ -26,7 +26,7 @@ Build the example first, then:
 ```sh
 cd packaging
 pnpm install --ignore-scripts
-pnpm --version                        # 11.7.0
+pnpm --version                        # 11.29.0
 pnpm config get minimumReleaseAge     # 10080
 node node_modules/electron/install.js # explicit binary installation, no broad lifecycle approval
 pnpm test:forge
@@ -41,7 +41,7 @@ These are unsigned/unnotarized unpacked applications, not installer, signing, na
 
 ### Dependency pins and CI
 
-New tooling is isolated to the packaging workspace: `@electron-forge/core@8.0.1` (published 2026-09-29) and `electron-builder@26.11.0` (2026-05-19). Older Forge 7/Builder 26.0 pins used a git-hosted node-gyp dependency rejected by `blockExoticSubdeps`; the selected mature pins need no policy exception. The workspace retains a seven-day cooldown and pnpm 11.7.0. The existing example esbuild is reused to build assets; no SDK or root lockfile dependency changes are required.
+New tooling is isolated to the packaging workspace: `@electron-forge/core@8.0.1` (published 2026-09-29) and `electron-builder@26.11.0` (2026-05-19). Older Forge 7/Builder 26.0 pins used a git-hosted node-gyp dependency rejected by `blockExoticSubdeps`; the selected mature pins need no policy exception. The workspace retains a seven-day cooldown and pnpm 11.29.0. The existing example esbuild is reused to build assets; no SDK or root lockfile dependency changes are required.
 
 `.github/workflows/electron-platform.yml` builds/packs the SDK graph once, transfers those tarballs to native macOS/Windows/Linux runners, and tests exact Electron `41.0.2`, `42.4.0` and `43.0.0` (published 2026-03-13, 2026-06-09 and 2026-06-30). Each cell runs original plain/ASAR, runtime profiles, Forge and Builder. Installs suppress dependency scripts and explicitly run Electron's installer. Linux uses Xvfb; jobs have read-only contents permission and use no fork secrets.
 
@@ -49,4 +49,4 @@ To reproduce another version locally, run `pnpm add --save-dev --save-exact elec
 
 ### Actual local validation
 
-macOS arm64, Node 24.21.0, pnpm 11.7.0: Electron **41.0.2, 42.4.0 and 43.0.0** each passed plain, ASAR, composed, scheme, partitions, combined-ASAR, Forge-packaged and Builder-packaged runs (24 distinct runtime/packager cases; 15 asserted wire events per run). The mock receiver's two tests also passed. Windows/Linux remain CI-only gates, not claimed local results; signing, notarization and installers were deliberately not run.
+macOS arm64, Node 24.21.0, pnpm 11.29.0: Electron **41.0.2, 42.4.0 and 43.0.0** each passed plain, ASAR, composed, scheme, partitions, combined-ASAR, Forge-packaged and Builder-packaged runs (24 distinct runtime/packager cases; 15 asserted wire events per run). The mock receiver's two tests also passed. Windows/Linux remain CI-only gates, not claimed local results; signing, notarization and installers were deliberately not run.

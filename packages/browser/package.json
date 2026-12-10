@@ -9,7 +9,7 @@
     "author": "engineering@posthog.com",
     "license": "(Apache-2.0 AND MIT)",
     "homepage": "https://posthog.com/docs/libraries/js",
-    "packageManager": "pnpm@10.33.0",
+    "packageManager": "pnpm@10.34.9",
     "scripts": {
         "check-types": "pnpm typecheck && pnpm test:typecheck",
         "clean": "rimraf lib dist react/dist",

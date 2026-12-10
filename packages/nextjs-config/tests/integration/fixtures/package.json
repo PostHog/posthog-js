@@ -1,7 +1,7 @@
 {
   "name": "posthog-nextjs-integration-fixtures",
   "private": true,
-  "packageManager": "pnpm@11.7.0",
+  "packageManager": "pnpm@11.29.0",
   "dependencies": {
     "core-js": "3.49.0",
     "cross-spawn": "7.0.6",

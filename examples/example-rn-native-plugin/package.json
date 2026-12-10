@@ -1,6 +1,6 @@
 {
     "name": "posthog-react-native-plugin-example",
-    "packageManager": "pnpm@11.7.0",
+    "packageManager": "pnpm@11.29.0",
     "version": "0.0.1",
     "private": true,
     "scripts": {

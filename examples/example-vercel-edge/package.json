@@ -2,7 +2,7 @@
     "name": "example-vercel-edge",
     "private": true,
     "type": "module",
-    "packageManager": "pnpm@11.7.0",
+    "packageManager": "pnpm@11.29.0",
     "scripts": {
         "vercel:dev": "vercel dev",
         "vercel:build": "vercel build",
