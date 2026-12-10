@@ -1651,7 +1651,8 @@ export class ConversationsManager {
         const claims = identity.claims
         if (claims) {
             Object.entries(claims).forEach(([field, claim]) => {
-                const isReservedField = field === 'distinct_id' || field === 'hash' || field.startsWith('hash_')
+                const isReservedField =
+                    field === 'distinct_id' || field === 'hash' || field.startsWith('hash_') || field.startsWith('exp_')
                 if (
                     field &&
                     !isReservedField &&
@@ -1663,6 +1664,11 @@ export class ConversationsManager {
                 ) {
                     fields[`identity_${field}`] = claim.value
                     fields[`identity_hash_${field}`] = claim.hash
+                    // The server signs the expiry into the hash and ignores a claim that arrives without it.
+                    const expiresAt = claim.expires_at
+                    if (isNumber(expiresAt) && expiresAt > 0 && expiresAt % 1 === 0) {
+                        fields[`identity_exp_${field}`] = String(expiresAt)
+                    }
                 }
             })
         }

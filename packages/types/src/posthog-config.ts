@@ -1872,9 +1872,10 @@ export interface PostHogConfig {
      *
      * Claims are forwarded to products such as conversations only when
      * `identity_distinct_id` and `identity_hash` are also present. Claim
-     * verification and consumption happen server-side.
+     * verification and consumption happen server-side. Pass `expires_at`
+     * (a Unix timestamp in seconds) when the server signs the claim with an expiry.
      */
-    identity_claims?: Record<string, { value: string; hash: string }>
+    identity_claims?: Record<string, { value: string; hash: string; expires_at?: number }>
 
     /**
      * Determines whether PostHog should disable web experiments.

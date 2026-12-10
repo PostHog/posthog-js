@@ -259,6 +259,7 @@ describe('ConversationsManager Identity Verification', () => {
                 distinct_id: { value: 'other-user', hash: 'other-user-hash' },
                 hash: { value: 'other-base-hash', hash: 'hash-claim-hash' },
                 hash_organization: { value: 'other-organization-hash', hash: 'nested-hash-claim-hash' },
+                exp_organization: { value: '1893456000', hash: 'expiry-claim-hash' },
             }
 
             manager = new ConversationsManager(mockConfig, mockPosthog)
@@ -282,6 +283,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(url).not.toContain('other-user')
             expect(url).not.toContain('other-base-hash')
             expect(url).not.toContain('other-organization-hash')
+            expect(url).not.toContain('identity_exp_organization')
         })
     })
 
@@ -338,7 +340,7 @@ describe('ConversationsManager Identity Verification', () => {
             ;(mockPosthog as any).config.identity_distinct_id = 'user_123'
             ;(mockPosthog as any).config.identity_hash = 'abc123hash'
             ;(mockPosthog as any).config.identity_claims = {
-                email: { value: 'viewer@example.com', hash: 'email-claim-hash' },
+                email: { value: 'viewer@example.com', hash: 'email-claim-hash', expires_at: 1893456000 },
                 organization: { value: 'posthog', hash: 'organization-claim-hash' },
             }
             manager = new ConversationsManager(mockConfig, mockPosthog)
@@ -359,8 +361,10 @@ describe('ConversationsManager Identity Verification', () => {
             expect(data.identity_hash).toBe('abc123hash')
             expect(data.identity_email).toBe('viewer@example.com')
             expect(data.identity_hash_email).toBe('email-claim-hash')
+            expect(data.identity_exp_email).toBe('1893456000')
             expect(data.identity_organization).toBe('posthog')
             expect(data.identity_hash_organization).toBe('organization-claim-hash')
+            expect(data.identity_exp_organization).toBeUndefined()
             expect(data.distinct_id).toBe('user_123')
             expect(data.widget_session_id).toBeUndefined()
         })
@@ -379,6 +383,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(url).toContain('identity_hash=abc123hash')
             expect(url).toContain('identity_email=viewer%40example.com')
             expect(url).toContain('identity_hash_email=email-claim-hash')
+            expect(url).toContain('identity_exp_email=1893456000')
             expect(url).toContain('identity_organization=posthog')
             expect(url).toContain('identity_hash_organization=organization-claim-hash')
             expect(url).not.toContain('widget_session_id')
@@ -398,6 +403,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(data.identity_hash).toBe('abc123hash')
             expect(data.identity_email).toBe('viewer@example.com')
             expect(data.identity_hash_email).toBe('email-claim-hash')
+            expect(data.identity_exp_email).toBe('1893456000')
             expect(data.identity_organization).toBe('posthog')
             expect(data.identity_hash_organization).toBe('organization-claim-hash')
             expect(data.widget_session_id).toBeUndefined()
@@ -417,6 +423,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(url).toContain('identity_hash=abc123hash')
             expect(url).toContain('identity_email=viewer%40example.com')
             expect(url).toContain('identity_hash_email=email-claim-hash')
+            expect(url).toContain('identity_exp_email=1893456000')
             expect(url).toContain('identity_organization=posthog')
             expect(url).toContain('identity_hash_organization=organization-claim-hash')
             expect(url).not.toContain('widget_session_id')
