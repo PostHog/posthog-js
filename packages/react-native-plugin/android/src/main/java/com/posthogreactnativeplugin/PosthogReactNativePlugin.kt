@@ -14,8 +14,8 @@ object PosthogReactNativePlugin {
   internal var ownConfig: PostHogAndroidConfig? = null
 
   /**
-   * Whether JS identity and consent are written to the shared instance. `false` once a JS reload
-   * brings a different project token, so the new project's user never reaches the old project.
+   * Whether JS identity, consent, the session id and the app language are written to the shared
+   * instance. `false` once a JS reload brings another project, so its state never reaches the old one.
    */
   @Volatile
   internal var bridgesIdentity: Boolean = true

@@ -201,15 +201,16 @@ private var isSharedInstanceSetUp: Bool {
     !PostHogSDK.shared.getAnonymousId().isEmpty
 }
 
+/// Whether native holds an identified user other than the JS one, rather than an anonymous user or the
+/// same person moving from anonymous to identified.
+func isAnotherUser(_ nativeDistinctId: String, nativeAnonymousId: String, distinctId: String, anonymousId: String) -> Bool {
+    !nativeDistinctId.isEmpty && nativeDistinctId != nativeAnonymousId && !distinctId.isEmpty
+        && nativeDistinctId != distinctId && nativeDistinctId != anonymousId
+}
+
 // A nil identity token sends the request unauthenticated, which a project requiring
 // identity verification rejects server-side. Log the reason so that failure is greppable
 // and distinct from a host that deliberately returned nil.
-/// Whether the JS identity belongs to someone other than the native one, rather than the same person
-/// moving from anonymous to identified.
-func isAnotherUser(_ nativeDistinctId: String, distinctId: String, anonymousId: String) -> Bool {
-    !nativeDistinctId.isEmpty && !distinctId.isEmpty && nativeDistinctId != distinctId && nativeDistinctId != anonymousId
-}
-
 private func declinePushIdentity(_ completion: (String?) -> Void, _ reason: String) {
     hedgeLog("Push subscription will be sent unauthenticated: \(reason)")
     completion(nil)
@@ -237,8 +238,8 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
 
     private static var _bridgesIdentity = true
 
-    /// Whether JS identity and consent are written to the shared instance. `false` once a JS reload
-    /// brings a different project token, so the new project's user never reaches the old project.
+    /// Whether JS identity, consent, the session id and the app language are written to the shared
+    /// instance. `false` once a JS reload brings another project, so its state never reaches the old one.
     private static var bridgesIdentity: Bool {
         get {
             configLock.lock()
@@ -384,8 +385,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         let host = sdkOptions["host"] as? String ?? PostHogConfig.defaultHost
         let debug = sdkOptions["debug"] as? Bool ?? false
 
-        PostHogSessionManager.shared.setSessionId(sessionId)
-
         let distinctId = sdkOptions["distinctId"] as? String ?? ""
         let anonymousId = sdkOptions["anonymousId"] as? String ?? ""
         let jsOptedOut = sdkOptions["optOut"] as? Bool ?? false
@@ -403,16 +402,26 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             }
         }
 
+        // posthog-ios ignores a second setup(), so when the shared instance is already running, such
+        // as after a JS reload, use it instead of building a config it would reject, unless it
+        // belongs to another project.
+        let adopting = isSharedInstanceSetUp
+        if adopting {
+            PosthogReactNativePlugin.bridgesIdentity = Self.isSameProjectAsRunning(projectToken: projectToken, host: host)
+            guard PosthogReactNativePlugin.bridgesIdentity else {
+                hedgeLog("PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, so it keeps its own identity and settings until the app restarts.")
+                resolve(nil)
+                return
+            }
+        }
+
+        PostHogSessionManager.shared.setSessionId(sessionId)
         // Set before setup so the push open setup captures on a cold launch carries it. The shared
         // instance keeps it across setup, and nil clears a value an earlier JS client left.
         PostHogSDK.shared.setAppLanguage(sdkOptions["appLanguage"] as? String)
 
-        // posthog-ios ignores a second setup(), so when the shared instance is already running, such
-        // as after a JS reload, use it instead of building a config it would reject.
-        if isSharedInstanceSetUp {
+        if adopting {
             adoptRunningInstance(
-                projectToken: projectToken,
-                host: host,
                 distinctId: distinctId,
                 anonymousId: anonymousId,
                 optOut: sdkOptions["optOut"] as? Bool,
@@ -657,8 +666,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     /// request headers, stay as the earlier setup left them. Replay masking follows JS, since
     /// posthog-ios reads it when recording starts.
     private func adoptRunningInstance(
-        projectToken: String,
-        host: String,
         distinctId: String,
         anonymousId: String,
         optOut: Bool?,
@@ -669,14 +676,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         nativeErrorTrackingAutocapture: Bool,
         pushConfig: [String: Any]
     ) {
-        if let config = PosthogReactNativePlugin.ownConfig,
-           config.projectToken != projectToken || !Self.sameHost(config.host, host)
-        {
-            PosthogReactNativePlugin.bridgesIdentity = false
-            hedgeLog("PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, so it keeps its own identity and settings until the app restarts.")
-            return
-        }
-        PosthogReactNativePlugin.bridgesIdentity = true
         if pushConfig["pushIdentityProviderEnabled"] as? Bool == true {
             PosthogReactNativePlugin.pushInstance = self
         }
@@ -684,7 +683,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             if nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture {
                 hedgeLog("PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
             }
-            if !sdkVersion.isEmpty {
+            if !sdkVersion.isEmpty, postHogVersion != sdkVersion {
                 postHogVersion = sdkVersion
             }
             PosthogReactNativePlugin.applySessionReplayConfig(
@@ -693,7 +692,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             if pushConfig["pushIdentityProviderEnabled"] as? Bool == true, config.pushIdentityProvider == nil {
                 config.pushIdentityProvider = PosthogReactNativePlugin.makePushIdentityProvider()
             }
-            if isAnotherUser(PostHogSDK.shared.getDistinctId(), distinctId: distinctId, anonymousId: anonymousId) {
+            if isAnotherUser(
+                PostHogSDK.shared.getDistinctId(), nativeAnonymousId: PostHogSDK.shared.getAnonymousId(),
+                distinctId: distinctId, anonymousId: anonymousId
+            ) {
                 // A logout or account switch while JS reloaded: reset() unregisters the previous user's
                 // push subscription, so it must run before the new ids are written.
                 PostHogSDK.shared.reset()
@@ -710,11 +712,20 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 }
             #endif
         } else {
+            // Unlike Android, identity doesn't follow JS here: posthog-ios keeps an app-owned
+            // instance's config, and so its storage, private.
             hedgeLog("PostHog was set up by app code, not @posthog/react-native-plugin, so native events keep their own identity and replay settings.")
         }
         if let optOut {
             PosthogReactNativePlugin.applyOptOut(optOut)
         }
+    }
+
+    /// Whether the running shared instance is the project JS asks for. Only the plugin's own instance
+    /// can be checked: posthog-ios keeps an app-owned instance's config private.
+    private static func isSameProjectAsRunning(projectToken: String, host: String) -> Bool {
+        guard let config = ownConfig else { return true }
+        return config.projectToken == projectToken && sameHost(config.host, host)
     }
 
     private static func sameHost(_ running: URL, _ host: String) -> Bool {
@@ -738,6 +749,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     ) {
         if sessionId.isEmpty {
             hedgeLog("Invalid empty sessionId provided.")
+            resolve(nil)
+            return
+        }
+        guard PosthogReactNativePlugin.bridgesIdentity else {
             resolve(nil)
             return
         }
@@ -833,11 +848,14 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     // Runtime consent changes must reach native: it persists its own opt-out flag and only
     // reads the JS value at setup(), so a refreshed APNs token could otherwise auto-register
     // after the user opted out. optIn() also reinstalls the integrations opt-out removed.
-    // Also stored for early setup on the next launch, even before native is set up.
     @objc(setOptOut:resolve:reject:)
     func setOptOut(
         optOut: Bool, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
+        guard PosthogReactNativePlugin.bridgesIdentity else {
+            resolve(nil)
+            return
+        }
         PosthogReactNativePlugin.applyOptOut(optOut)
         resolve(nil)
     }
@@ -952,6 +970,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     func setAppLanguage(
         language: String?, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
+        guard PosthogReactNativePlugin.bridgesIdentity else {
+            resolve(nil)
+            return
+        }
         PostHogSDK.shared.setAppLanguage(language)
         resolve(nil)
     }

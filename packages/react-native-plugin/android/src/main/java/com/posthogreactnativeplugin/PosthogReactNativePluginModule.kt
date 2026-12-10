@@ -105,7 +105,6 @@ class PosthogReactNativePluginModule(
       Runnable {
         try {
           val uuid = UUID.fromString(sessionId)
-          PostHogSessionManager.setSessionId(uuid)
 
           val context = this.reactApplicationContext
           val projectToken = getString(sdkOptions, "projectToken", "")
@@ -134,16 +133,28 @@ class PosthogReactNativePluginModule(
               ?.filterValues { it is String }
               ?.mapValues { it.value as String }
 
+          // posthog-android ignores a second setup(), so when the shared instance is already running,
+          // such as after a JS reload, use it instead, unless it belongs to another project.
+          val adopting = isSharedInstanceSetUp()
+          if (adopting) {
+            PosthogReactNativePlugin.bridgesIdentity = isSameProjectAsRunning(projectToken, host)
+            if (!PosthogReactNativePlugin.bridgesIdentity) {
+              Log.w(
+                POSTHOG_TAG,
+                "PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, " +
+                  "so it keeps its own identity and settings until the app restarts.",
+              )
+              return@Runnable
+            }
+          }
+
+          PostHogSessionManager.setSessionId(uuid)
           // Set before setup so the cold-start push open captured below carries it. The shared
           // instance keeps it across setup, and an empty value clears one an earlier JS client left.
           PostHog.setAppLanguage(getString(sdkOptions, "appLanguage", ""))
 
-          // posthog-android ignores a second setup(), so when the shared instance is already running,
-          // such as after a JS reload, use it instead.
-          if (isSharedInstanceSetUp()) {
+          if (adopting) {
             adoptRunningInstance(
-              projectToken = projectToken,
-              host = host,
               distinctId = distinctId,
               anonymousId = anonymousId,
               optOut = if (hasKey(sdkOptions, "optOut")) theOptOut else null,
@@ -233,8 +244,6 @@ class PosthogReactNativePluginModule(
    * follows JS too, since posthog-android reads it while recording.
    */
   private fun adoptRunningInstance(
-    projectToken: String,
-    host: String,
     distinctId: String,
     anonymousId: String,
     optOut: Boolean?,
@@ -246,16 +255,6 @@ class PosthogReactNativePluginModule(
     pushConfig: ReadableMap?,
   ) {
     val config = PostHog.getConfig<PostHogConfig>() ?: return
-    if (config.projectToken != projectToken || config.host.trimEnd('/').lowercase() != host.trimEnd('/').lowercase()) {
-      PosthogReactNativePlugin.bridgesIdentity = false
-      Log.w(
-        POSTHOG_TAG,
-        "PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, " +
-          "so it keeps its own identity and settings until the app restarts.",
-      )
-      return
-    }
-    PosthogReactNativePlugin.bridgesIdentity = true
     val pushIdentityProviderEnabled = getBoolean(pushConfig, "pushIdentityProviderEnabled", false)
     if (pushIdentityProviderEnabled) {
       pushModule = this
@@ -276,6 +275,7 @@ class PosthogReactNativePluginModule(
         PostHog.stopSessionReplay()
       }
     } else {
+      // Unlike iOS, which can't reach an app-owned instance's storage, identity still follows JS here.
       Log.w(
         POSTHOG_TAG,
         "PostHog was set up natively before React Native, not by @posthog/react-native-plugin, so its settings and " +
@@ -285,7 +285,7 @@ class PosthogReactNativePluginModule(
     if (nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture) {
       Log.w(POSTHOG_TAG, "PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
     }
-    if (isAnotherUser(PostHog.distinctId(), distinctId, anonymousId)) {
+    if (isAnotherUser(PostHog.distinctId(), PostHog.getAnonymousId(), distinctId, anonymousId)) {
       // A logout or account switch while JS reloaded: reset() unregisters the previous user's
       // push subscription, so it must run before the new ids are written.
       PostHog.reset()
@@ -296,8 +296,22 @@ class PosthogReactNativePluginModule(
       false -> PostHog.optIn()
       null -> {}
     }
-    // No cold-start push open capture: the earlier setup already captured that tap, from a previous
-    // JS load or with the native integration it installed before the launch Activity.
+    // App code may have set PostHog up after the launch Activity was created; native dedupes the tap by message id.
+    (config as? PostHogAndroidConfig)?.let { captureColdStartPushOpenIfNeeded(it) }
+  }
+
+  /**
+   * Whether the running shared instance is the project JS asks for. The host counts only on the
+   * plugin's own instance, where a different one means JS switched hosts: an app's own instance can
+   * reach the same project through a proxy or another regional host.
+   */
+  private fun isSameProjectAsRunning(
+    projectToken: String,
+    host: String,
+  ): Boolean {
+    val config = PostHog.getConfig<PostHogConfig>() ?: return false
+    if (config.projectToken != projectToken) return false
+    return PosthogReactNativePlugin.ownConfig !== config || isSameHost(config.host, host)
   }
 
   @ReactMethod
@@ -306,6 +320,7 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       val uuid = UUID.fromString(sessionId)
       PostHogSessionManager.setSessionId(uuid)
       PostHog.startSession()
@@ -423,6 +438,7 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       if (optOut) {
         PostHog.optOut()
       } else {
@@ -459,6 +475,7 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       PostHog.setAppLanguage(language)
     } catch (e: Throwable) {
       logError("setAppLanguage", e)
@@ -996,14 +1013,26 @@ private fun hasKey(
 ): Boolean = runCatching { map != null && map.hasKey(key) && !map.isNull(key) }.getOrDefault(false)
 
 /**
- * Whether the JS identity belongs to someone other than the native one, rather than the same person
- * moving from anonymous to identified.
+ * Whether native holds an identified user other than the JS one, rather than an anonymous user or the
+ * same person moving from anonymous to identified.
  */
 internal fun isAnotherUser(
   nativeDistinctId: String,
+  nativeAnonymousId: String,
   distinctId: String,
   anonymousId: String,
-): Boolean = nativeDistinctId.isNotEmpty() && distinctId.isNotEmpty() && nativeDistinctId != distinctId && nativeDistinctId != anonymousId
+): Boolean =
+  nativeDistinctId.isNotEmpty() &&
+    nativeDistinctId != nativeAnonymousId &&
+    distinctId.isNotEmpty() &&
+    nativeDistinctId != distinctId &&
+    nativeDistinctId != anonymousId
+
+/** Whether two host URLs are the same, ignoring case and trailing slashes. */
+internal fun isSameHost(
+  running: String,
+  host: String,
+): Boolean = running.trimEnd('/').equals(host.trimEnd('/'), ignoreCase = true)
 
 internal fun getBoolean(
   map: ReadableMap?,

@@ -524,10 +524,31 @@ class PosthogReactNativePluginModuleTest {
 
   @Test
   fun `a different user after reload is another user, an anonymous login or the same user is not`() {
-    assertTrue(isAnotherUser("user-a", distinctId = "anon-2", anonymousId = "anon-2"))
-    assertTrue(isAnotherUser("user-a", distinctId = "user-b", anonymousId = "anon-1"))
-    assertFalse(isAnotherUser("anon-1", distinctId = "user-b", anonymousId = "anon-1"))
-    assertFalse(isAnotherUser("user-a", distinctId = "user-a", anonymousId = "anon-1"))
-    assertFalse(isAnotherUser("", distinctId = "user-a", anonymousId = "anon-1"))
+    assertTrue(isAnotherUser("user-a", "anon-1", distinctId = "anon-2", anonymousId = "anon-2"))
+    assertTrue(isAnotherUser("user-a", "anon-1", distinctId = "user-b", anonymousId = "anon-1"))
+    assertFalse(isAnotherUser("anon-1", "anon-1", distinctId = "user-b", anonymousId = "anon-1"))
+    assertFalse(isAnotherUser("user-a", "anon-1", distinctId = "user-a", anonymousId = "anon-1"))
+    assertFalse(isAnotherUser("", "", distinctId = "user-a", anonymousId = "anon-1"))
+  }
+
+  @Test
+  fun `an anonymous native user is never another user`() {
+    assertFalse(isAnotherUser("anon-native", "anon-native", distinctId = "anon-js", anonymousId = "anon-js"))
+    assertFalse(isAnotherUser("anon-1", "anon-1", distinctId = "anon-2", anonymousId = "anon-2"))
+    assertFalse(isAnotherUser("anon-native", "anon-native", distinctId = "user-b", anonymousId = "anon-js"))
+  }
+
+  @Test
+  fun `hosts match regardless of case and trailing slashes`() {
+    assertTrue(isSameHost("https://us.i.posthog.com", "https://us.i.posthog.com"))
+    assertTrue(isSameHost("https://us.i.posthog.com/", "https://us.i.posthog.com"))
+    assertTrue(isSameHost("https://US.i.PostHog.com", "https://us.i.posthog.com//"))
+  }
+
+  @Test
+  fun `different hosts don't match`() {
+    assertFalse(isSameHost("https://us.i.posthog.com", "https://eu.i.posthog.com"))
+    assertFalse(isSameHost("https://us.i.posthog.com", "https://proxy.example.com"))
+    assertFalse(isSameHost("http://us.i.posthog.com", "https://us.i.posthog.com"))
   }
 }

@@ -2,4 +2,4 @@
 '@posthog/react-native-plugin': patch
 ---
 
-Keep native events on the JS user's identity and consent, and push identity tokens working, after a JS reload
+Keep native identity, consent, session replay and push following JS after a JS reload or when PostHog was set up natively first, and leave a native instance from another project untouched
