@@ -9,8 +9,31 @@ import { isPrivacyModeEnabled, type PrivacyModeGate } from '../privacyMode'
 import { captureContext, withRequestContext, type CapturedContext, type PostHogContextSource } from './requestContext'
 import { isAISpan } from './spans'
 import { warnIfPostHogAiGatewayOtelAttributes } from '../gatewayWarning'
+import { MAX_SPANS_PER_REQUEST } from './constants'
+import { SerialSpanExporter } from './serialExporter'
 
 const DEFAULT_OTEL_HOST = 'https://us.i.posthog.com'
+const DEFAULT_MAX_QUEUE_SIZE = 2048
+const DEFAULT_EXPORT_TIMEOUT_MILLIS = 30000
+
+function positiveIntFromEnv(name: string): number | undefined {
+  const value = Math.floor(Number(typeof process !== 'undefined' ? process.env?.[name] : undefined))
+  return value >= 1 ? value : undefined
+}
+
+// Honors OTEL_BSP_MAX_EXPORT_BATCH_SIZE, but never past what /i/v0/ai/otel accepts per request.
+function maxExportBatchSize(): number {
+  return Math.min(positiveIntFromEnv('OTEL_BSP_MAX_EXPORT_BATCH_SIZE') ?? MAX_SPANS_PER_REQUEST, MAX_SPANS_PER_REQUEST)
+}
+
+function exportTimeoutMillis(): number {
+  return positiveIntFromEnv('OTEL_BSP_EXPORT_TIMEOUT') ?? DEFAULT_EXPORT_TIMEOUT_MILLIS
+}
+
+// Same resolution as BatchSpanProcessor's default, made explicit so SerialSpanExporter can size its cap to it.
+function maxQueueSize(): number {
+  return positiveIntFromEnv('OTEL_BSP_MAX_QUEUE_SIZE') ?? DEFAULT_MAX_QUEUE_SIZE
+}
 
 function normalizeToken(value?: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
@@ -111,6 +134,7 @@ class NoopSpanProcessor implements SpanProcessor {
  */
 export class PostHogSpanProcessor implements SpanProcessor {
   private readonly inner: SpanProcessor
+  private readonly exporter?: SerialSpanExporter
   private readonly client?: PostHogContextSource & PrivacyModeGate
   private readonly privacyMode: boolean = false
   private readonly capturedContexts = new WeakMap<ReadableSpan, CapturedContext>()
@@ -129,13 +153,25 @@ export class PostHogSpanProcessor implements SpanProcessor {
       this.inner = options._spanProcessor
     } else {
       const host = new URL(normalizeHost(options.host)).origin
-      const exporter = new OTLPTraceExporter({
-        url: `${host}/i/v0/ai/otel`,
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
+      const queueSize = maxQueueSize()
+      const batchSize = maxExportBatchSize()
+      this.exporter = new SerialSpanExporter(
+        new OTLPTraceExporter({
+          url: `${host}/i/v0/ai/otel`,
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }),
+        queueSize + batchSize
+      )
+      // BatchSpanProcessor starts every batch's export timer when it hands the batch over, but
+      // SerialSpanExporter sends them one at a time, so the timer covers every batch that can be queued.
+      const queuedBatches = Math.ceil((queueSize + batchSize) / batchSize)
+      this.inner = new BatchSpanProcessor(this.exporter, {
+        maxQueueSize: queueSize,
+        maxExportBatchSize: batchSize,
+        exportTimeoutMillis: queuedBatches * exportTimeoutMillis(),
       })
-      this.inner = new BatchSpanProcessor(exporter)
     }
   }
 
@@ -161,11 +197,23 @@ export class PostHogSpanProcessor implements SpanProcessor {
     }
   }
 
-  shutdown(): Promise<void> {
-    return this.inner.shutdown()
+  // BatchSpanProcessor skips exporter.shutdown() when its final flush rejects.
+  async shutdown(): Promise<void> {
+    try {
+      await this.inner.shutdown()
+    } finally {
+      await this.exporter?.shutdown()
+    }
   }
 
-  forceFlush(): Promise<void> {
-    return this.inner.forceFlush()
+  // BatchSpanProcessor.forceFlush only drains its queue; a full batch it already exported on its own
+  // may still be in flight or queued in the exporter, so wait for the exporter too, even when the
+  // flush rejects (a failed batch or its per-batch timeout) while later batches are still queued.
+  async forceFlush(): Promise<void> {
+    try {
+      await this.inner.forceFlush()
+    } finally {
+      await this.exporter?.forceFlush()
+    }
   }
 }
