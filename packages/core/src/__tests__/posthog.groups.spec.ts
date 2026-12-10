@@ -60,6 +60,31 @@ describe('PostHog Core', () => {
       })
     })
 
+    it('should keep flag group properties when the same key changes type', async () => {
+      posthog.group('company', 42)
+      posthog.setGroupPropertiesForFlags({ company: { plan: 'enterprise' } })
+      posthog.group('company', '42')
+      await waitForPromises()
+
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.GroupProperties)).toEqual({
+        company: { plan: 'enterprise' },
+      })
+    })
+
+    it.each([
+      ['capture', (client: PostHogCoreTestClient) => client.capture('view', { $groups: { company: 'company-b' } })],
+      ['identify', (client: PostHogCoreTestClient) => client.identify('id-1', { $groups: { company: 'company-b' } })],
+    ])('should keep flag group properties when %s() carries $groups in the legacy order', async (_, call) => {
+      posthog.group('company', 'company-a')
+      posthog.setGroupPropertiesForFlags({ company: { plan: 'enterprise' } })
+      call(posthog)
+      await waitForPromises()
+
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.GroupProperties)).toEqual({
+        company: { plan: 'enterprise' },
+      })
+    })
+
     it('should call groupIdentify if including props', async () => {
       posthog.group('other', 'team', { foo: 'bar' })
       await waitForPromises()
