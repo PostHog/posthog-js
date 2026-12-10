@@ -172,7 +172,7 @@ including when another open tab of your site stores new flags.
 Don't call `reloadFeatureFlags()` inside this callback: each reload in one tab triggers the callback in the other tabs,
 which can send flag requests in a loop.
 
-The callback receives `(flags, flagVariants, { errorsLoading })`. `errorsLoading` is `true` if the flag request errored or timed out (`feature_flag_request_timeout_ms`), and `false` or `undefined` on success.
+The callback receives `(flags, flagVariants, context)`. `context?.errorsLoading` is `true` if the flag request errored or timed out (`feature_flag_request_timeout_ms`), and `false` or `undefined` on success. `context` is omitted when the callback runs immediately from cached flags.
 
 #### Parameters
 
@@ -189,7 +189,7 @@ A function that can be called to unsubscribe the listener. Used by `useEffect` w
 #### Example
 
 ```js
-posthog.onFeatureFlags(function(featureFlags, featureFlagsVariants, { errorsLoading }) {
+posthog.onFeatureFlags(function (featureFlags, featureFlagsVariants, { errorsLoading } = {}) {
     // do something
 })
 ```

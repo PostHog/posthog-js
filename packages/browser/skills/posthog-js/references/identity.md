@@ -25,11 +25,15 @@ Learn more about [identifying users](https://posthog.com/docs/product-analytics/
 
 #### Remarks
 
-By default, PostHog assigns each user a randomly generated `distinct_id`. Call `identify()` after login to replace that ID with a stable ID from your auth system rather than an email or display name (use email only as a fallback if it's unique). Never pass shared literals like `"anonymous"` or `"user"`, which the SDK rejects as placeholder IDs. When no ID is available, skip `identify()` and keep the anonymous distinct ID. Call `posthog.reset()` on logout so the next user doesn't inherit the previous identity.
+By default, PostHog assigns each user a randomly generated `distinct_id`. Call `identify()` after login to replace that ID with a stable ID from your auth system rather than an email or display name.
+
+Use email only as a fallback if it's unique. Never pass shared literals like `"anonymous"` or `"user"`, which pool many people onto one person and corrupt their data.
+
+When no ID is available, skip `identify()` and keep the anonymous distinct ID. Call `posthog.reset()` on logout, so the next user doesn't inherit the previous identity.
 
 `identify()` is for analytics and creates person profiles. It's distinct from `setIdentity()`, which is for Support HMAC identity verification.
 
-Under `person_profiles: 'identified_only'` (the default), calling `identify`, `alias`, `setPersonProperties`, `unsetPersonProperties`, `setGroupPropertiesForFlags`, `createPersonProfile`, `setInternalOrTestUser`, or `group` with properties creates a person profile for the user. Calling `setPersonPropertiesForFlags` doesn't create a person profile.
+Under `person_profiles: 'identified_only'` (the default), calling `identify`, `alias`, `group`, `setPersonProperties`, `unsetPersonProperties`, `setGroupPropertiesForFlags`, `createPersonProfile`, or `setInternalOrTestUser` creates a person profile for the user. Calling `setPersonPropertiesForFlags` doesn't create a person profile.
 
 #### Examples
 

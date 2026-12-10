@@ -37,6 +37,10 @@ The snippet loads the latest SDK and calls `init`, so you can skip the package i
 
 For ES5 support (such as Internet Explorer 11), replace `/static/array.js` in the snippet with `/static/array.full.es5.js`.
 
+To pin the snippet version, change `/static/array.js` in its `p.src` line to `/static/1/array.js` or `/static/<SDK_VERSION>/array.js` and keep the rest unchanged. Minor pins like `/static/1.380/array.js` return 404.
+
+Change the path back to `/static/array.js` to unpin. Snippet paths don't affect npm installs.
+
 For TypeScript types with the `<script>` tag, install `@posthog/types@1` and declare `window.posthog`:
 
 ```bash
@@ -45,7 +49,7 @@ npm install @posthog/types@1
 
 ```ts
 // posthog.d.ts
-import type { PostHog, PostHogConfig, Properties } from '@posthog/types'
+import type { PostHog } from '@posthog/types'
 
 declare global {
     interface Window {
@@ -56,7 +60,9 @@ declare global {
 export {}
 ```
 
-You can also use `Partial<PostHogConfig>` and `Properties` from `@posthog/types` to type config objects and event properties. You don't need `@posthog/types` when installing `posthog-js`, `posthog-node`, `posthog-react-native`, or `@posthog/react` from npm, because their types are bundled. `posthog-js-lite` ships different types.
+You can also import `PostHogConfig` (as `Partial<PostHogConfig>`) and `Properties` from `@posthog/types` to type config objects and event properties.
+
+`posthog-js`, `posthog-node`, `posthog-react-native`, and `@posthog/react` bundle their own types on npm, so you don't need `@posthog/types` when installing them. `posthog-js-lite` ships different types.
 
 ### Install with a package manager
 

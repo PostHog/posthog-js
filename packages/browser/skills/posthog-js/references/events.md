@@ -35,7 +35,7 @@ You can capture arbitrary object-like values as events. [Learn about capture bes
 To send a critical event right before page navigation or reload, pass `{ transport: 'sendBeacon', send_instantly: true }`.
 Passing `transport: 'sendBeacon'` alone chooses the transport without bypassing the batch queue, so add `send_instantly: true` when you can't wait for the flush interval.
 
-The browser SDK doesn't expose a public `flush()` method for custom events. With `request_batching` enabled, queued events flush with `navigator.sendBeacon` on page unload, though the browser and network control final delivery and send order isn't guaranteed.
+The browser SDK doesn't expose a public `flush()` method for custom events. With `request_batching` enabled, queued events flush with `navigator.sendBeacon` (when available and `disable_beacon` isn't `true`) on page unload. The browser and network control final delivery, and send order isn't guaranteed.
 
 #### Examples
 
