@@ -133,6 +133,7 @@ class PosthogReactNativePluginModule(
               ?.filterValues { it is String }
               ?.mapValues { it.value as String }
 
+          writeOptOutMirror(context, theOptOut)
           // posthog-android ignores a second setup(), so when the shared instance is already running,
           // such as after a JS reload, use it instead, unless it belongs to another project.
           val adopting = isSharedInstanceSetUp()
@@ -281,7 +282,7 @@ class PosthogReactNativePluginModule(
       Log.w(
         POSTHOG_TAG,
         "PostHog was set up natively before React Native, not by @posthog/react-native-plugin, so its settings and " +
-          "session handling are the native app's.",
+          "session handling are the native app's. Set it up through the plugin's AndroidManifest keys instead.",
       )
     }
     if (nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture) {
@@ -440,6 +441,8 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      // Also stored for early setup on the next launch, even before native is set up.
+      writeOptOutMirror(reactApplicationContext, optOut)
       // Withdrawing consent always reaches native, even an instance from another project.
       if (!PosthogReactNativePlugin.bridgesIdentity && !optOut) return
       if (optOut) {
@@ -451,6 +454,22 @@ class PosthogReactNativePluginModule(
       logError("setOptOut", e)
     } finally {
       promise.resolve(null)
+    }
+  }
+
+  /**
+   * Resolves whether the shared instance is set up, such as at launch from AndroidManifest keys, so
+   * JS knows to set it up even when no JS feature needs native.
+   */
+  @ReactMethod
+  override fun isNativeSetUp(promise: Promise) {
+    try {
+      // Only an instance the plugin set up: JS must not take over one the app's own code set up.
+      val ownConfig = PosthogReactNativePlugin.ownConfig
+      promise.resolve(isSharedInstanceSetUp() && ownConfig != null && ownConfig === PostHog.getConfig<PostHogConfig>())
+    } catch (e: Throwable) {
+      logError("isNativeSetUp", e)
+      promise.resolve(false)
     }
   }
 

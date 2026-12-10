@@ -1,2 +1,17 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
+
+  <application>
+    <!-- Does nothing unless the app's manifest has com.posthog.posthog.PROJECT_TOKEN. To remove it,
+         add this provider with tools:node="remove" on the meta-data to the app's manifest. -->
+    <provider
+      android:name="androidx.startup.InitializationProvider"
+      android:authorities="${applicationId}.androidx-startup"
+      android:exported="false"
+      tools:node="merge">
+      <meta-data
+        android:name="com.posthogreactnativeplugin.PostHogEarlySetupInitializer"
+        android:value="androidx.startup" />
+    </provider>
+  </application>
 </manifest>
