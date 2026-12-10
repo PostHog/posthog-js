@@ -824,6 +824,9 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
       // Get persisted groups
       const existingGroups = this.props.$groups || {}
 
+      // Flag properties describe the previous key, so drop them before the reload below
+      this.removeGroupPropertiesForReplacedKeys(existingGroups as PostHogGroupProperties, groups)
+
       this.register({
         $groups: {
           ...(existingGroups as PostHogGroupProperties),
@@ -835,6 +838,23 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
         this.reloadFeatureFlags()
       }
     })
+  }
+
+  private removeGroupPropertiesForReplacedKeys(
+    existingGroups: PostHogGroupProperties,
+    newGroups: PostHogGroupProperties
+  ): void {
+    const properties = this.getPersistedProperty<Record<string, JsonType>>(PostHogPersistedProperty.GroupProperties)
+    const staleTypes = Object.keys(newGroups).filter(
+      (type) => type in existingGroups && existingGroups[type] !== newGroups[type] && type in (properties || {})
+    )
+    if (!staleTypes.length) {
+      return
+    }
+
+    const remaining = { ...properties }
+    staleTypes.forEach((type) => delete remaining[type])
+    this.setPersistedProperty(PostHogPersistedProperty.GroupProperties, remaining)
   }
 
   group(

@@ -5,6 +5,7 @@ import {
   parseBody,
   waitForPromises,
 } from '@/testing'
+import { PostHogPersistedProperty } from '@/types'
 
 describe('PostHog Core', () => {
   let posthog: PostHogCoreTestClient
@@ -39,6 +40,23 @@ describe('PostHog Core', () => {
           posthog: 'team-2',
           other: 'foo',
         },
+      })
+    })
+
+    it('should drop flag group properties only for groups whose key is replaced', async () => {
+      posthog.group('company', 'company-a')
+      posthog.setGroupPropertiesForFlags({
+        company: { plan: 'enterprise' },
+        project: { tier: 'pro' },
+        team: { size: 'small' },
+      })
+      posthog.group('project', 'project-a')
+      posthog.group('company', 'company-b')
+      await waitForPromises()
+
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.GroupProperties)).toEqual({
+        project: { tier: 'pro' },
+        team: { size: 'small' },
       })
     })
 
