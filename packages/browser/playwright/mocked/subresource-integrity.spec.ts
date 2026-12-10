@@ -39,7 +39,6 @@ const baseConfig = {
     disable_surveys: false,
     disable_surveys_automatic_display: true,
     disable_conversations: true,
-    disable_product_tours: true,
     capture_performance: false,
 }
 

@@ -72,7 +72,7 @@ export const ErrorTrackingExtensions = {
     exceptions: PostHogExceptions,
 } as const satisfies ExtensionClasses
 
-/** In-app product tours. Includes feature flags for targeting. */
+/** @deprecated Product tours has been removed. `productTours` is a no-op stub; feature flags still load. */
 export const ProductToursExtensions = {
     productTours: PostHogProductTours,
     featureFlags: PostHogFeatureFlags,

@@ -116,7 +116,7 @@ Most SDK API information is already bundled locally below. Read only the topic f
 | `./references/surveys.md` | Fetch, match, render, and manage in-app surveys | `posthog.displaySurvey(surveyId, options?)`, `posthog.getActiveMatchingSurveys(callback, forceReload?)`, `posthog.getSurveys(callback, forceReload?)`, `posthog.onSurveysLoaded(callback)`, `posthog.onActiveMatchingSurveysChanged(callback)`, and 2 more |
 | `./references/privacy.md` | Opt in, opt out, and query explicit consent state | `posthog.opt_in_capturing(options?)`, `posthog.opt_out_capturing()`, `posthog.has_opted_in_capturing()`, `posthog.has_opted_out_capturing()`, `posthog.is_capturing()`, and 2 more |
 | `./references/utils.md` | Samplers, toolbar, early access features, and helper utilities | `sampleByDistinctId(percent)`, `sampleBySessionId(percent)`, `sampleByEvent(eventNames, percent)`, `posthog.on(event, cb)`, `posthog.getEarlyAccessFeatures(callback, force_reload?, stages?)`, and 5 more |
-| `./references/types.md` | Exported and referenced SDK types, interfaces, and enums | `ActionStepStringMatching`, `ActionStepType`, `BasicSurveyQuestion`, `CaptureOptions`, `Compression`, and 78 more |
+| `./references/types.md` | Exported and referenced SDK types, interfaces, and enums | `ActionStepStringMatching`, `ActionStepType`, `BasicSurveyQuestion`, `CaptureOptions`, `Compression`, and 79 more |
 | `./references/persistence.md` | Storage modes, cookies, cross-subdomain sync, and consent storage | `persistence`, `cookieWinsOnConflict`, `cookie_persisted_properties` |
 | `./references/security.md` | Version pinning, Subresource Integrity (SRI), CSP, nonces, and no-external bundles | `require_subresource_integrity`, `disable_external_dependency_loading` |
 <!-- END GENERATED INDEX -->
