@@ -223,6 +223,21 @@ describe('PosthogWebpackPlugin', () => {
         }
     )
 
+    it('deletes a map that output.sourceMapFilename put elsewhere after a failed upload', async () => {
+        await fs.mkdir(path.join(outputDirectory, 'maps'))
+        await fs.writeFile(path.join(outputDirectory, 'maps/app.js.map'), '{}')
+        runSourcemapCliMock.mockRejectedValueOnce(new Error('upload failed'))
+        const compilation = createCompilation(outputDirectory, [{ files: new Set(['app.js']) }], [], {
+            sourceMap: 'maps/app.js.map',
+        })
+
+        await expect(new PosthogWebpackPlugin(config, true).processSourceMaps(compilation, config)).rejects.toThrow(
+            'upload failed'
+        )
+
+        expect(await exists(path.join(outputDirectory, 'maps/app.js.map'))).toBe(false)
+    })
+
     it('logs JavaScript map deletion failures without failing the successful upload', async () => {
         await fs.writeFile(path.join(outputDirectory, 'app.js.map'), '{}')
         const originalRm = fs.rm.bind(fs)
