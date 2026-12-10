@@ -33,7 +33,9 @@ The capture result containing event data, or undefined if capture failed
 You can capture arbitrary object-like values as events. [Learn about capture best practices](https://posthog.com/docs/product-analytics/capture-events.md)
 
 To send a critical event right before page navigation or reload, pass `{ transport: 'sendBeacon', send_instantly: true }`.
-Passing `transport: 'sendBeacon'` alone chooses the transport without bypassing the batch queue, so add `send_instantly: true` when you cannot wait for the flush interval.
+Passing `transport: 'sendBeacon'` alone chooses the transport without bypassing the batch queue, so add `send_instantly: true` when you can't wait for the flush interval.
+
+The browser SDK doesn't expose a public `flush()` method for custom events. With `request_batching` enabled, queued events flush with `navigator.sendBeacon` on page unload, though the browser and network control final delivery and send order isn't guaranteed.
 
 #### Examples
 
@@ -71,8 +73,8 @@ Registers super properties that are included with all events.
 
 #### Remarks
 
-Super properties are stored in persistence and automatically added to every event you capture.
-These values will overwrite any existing super properties with the same keys.
+Super properties are stored in persistence and automatically added to every event you capture, including `$pageview` and autocaptured clicks.
+These values overwrite any existing super properties with the same keys. They attach to events only, rather than setting person or group properties.
 
 #### Examples
 
@@ -192,8 +194,7 @@ Removes a super property from persistent storage.
 
 #### Remarks
 
-This will stop the property from being automatically included in future events.
-The property will be permanently removed from the user's profile.
+This stops the super property from being included in future events and removes it from browser persistence. It doesn't change person properties.
 
 #### Example
 

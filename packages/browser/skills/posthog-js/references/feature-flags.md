@@ -108,6 +108,8 @@ from the remote `/flags` response.
 By default, this method emits the `$feature_flag_called` event, and also `$experiment_exposure` when a
 config version 2 experiment split supplies the value.
 
+To populate the flag's Usage tab charts, capture `$feature_view` with `{ feature_flag: key }` on view and `$feature_interaction` with `{ feature_flag: key, $set: { ['$feature_interaction/' + key]: true } }` on interaction (or use `<PostHogFeature>` in `@posthog/react`). PostHog checks for these events periodically, so the charts don't appear immediately.
+
 #### Parameters
 
 | Parameter | Type | Description |
@@ -163,11 +165,14 @@ onFeatureFlags(callback: FeatureFlagsCallback): () => void;
 ```
 
 Register an event listener that runs when feature flags become available or when they change.
+Flags are fetched in the background on page load and cached in persistence, so they're available immediately on repeat visits but not on a user's first visit.
 If there are flags, the listener is called immediately in addition to being called on future changes.
-Note that this is not called only when we fetch feature flags from the server, but also when they change in the browser,
+Note that this isn't called only when PostHog fetches feature flags from the server, but also when they change in the browser,
 including when another open tab of your site stores new flags.
-Do not call `reloadFeatureFlags()` inside this callback: each reload in one tab triggers the callback in the other tabs,
+Don't call `reloadFeatureFlags()` inside this callback: each reload in one tab triggers the callback in the other tabs,
 which can send flag requests in a loop.
+
+The callback receives `(flags, flagVariants, { errorsLoading })`. `errorsLoading` is `true` if the flag request errored or timed out (`feature_flag_request_timeout_ms`), and `false` or `undefined` on success.
 
 #### Parameters
 
@@ -210,7 +215,9 @@ setPersonPropertiesForFlags(properties: Properties, reloadFeatureFlags?: boolean
 ```
 
 Sometimes, you might want to evaluate feature flags using properties that haven't been ingested yet,
-or were set incorrectly earlier. You can do so by setting properties the flag depends on with these calls:
+or were set incorrectly earlier. You can do so by setting properties the flag depends on with these calls.
+
+Successive calls are additive and persist until you call `resetPersonPropertiesForFlags()` or `reset()`. Calling `identify()` with person properties also adds those properties automatically. Unlike `setPersonProperties()`, this doesn't create a person profile under `person_profiles: 'identified_only'`.
 
 #### Parameters
 
@@ -263,9 +270,9 @@ setGroupPropertiesForFlags(properties: object, reloadFeatureFlags?: boolean): vo
 ```
 
 Set override group properties for feature flags.
-This is used when dealing with new groups / where you don't want to wait for ingestion
+This is used when dealing with new groups or when you don't want to wait for ingestion
 to update properties.
-Takes in an object, the key of which is the group type.
+Takes in an object keyed by group type. Properties are attached to the active group set via `posthog.group()`, so you don't pass group keys here. Calling `posthog.group()` with properties adds them automatically, and switching to a different group key via `posthog.group()` resets these overrides for that group type. Under `person_profiles: 'identified_only'`, calling this enables person processing.
 
 #### Parameters
 
@@ -321,6 +328,8 @@ Manually update feature flag values without making a network request.
 This is useful when you have feature flag values from an external source
 (e.g., server-side evaluation, edge middleware) and want to inject them
 into the client SDK.
+
+To supply all flags from your own backend, set `advanced_disable_feature_flags: true` so `identify()`, `group()`, and `setPersonProperties()` don't fetch flags from PostHog. Pass `bootstrap` for values needed on first load before `updateFlags()` runs. Surveys depend on feature flags internally, so set `advanced_only_evaluate_survey_feature_flags: true` instead if you use surveys.
 
 #### Parameters
 

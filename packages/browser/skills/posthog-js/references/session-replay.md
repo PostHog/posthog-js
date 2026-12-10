@@ -17,6 +17,8 @@ startSessionRecording(override?:
 
 Turns session recording on and sets `disable_session_recording` to `false`.
 
+In project settings, you can also configure URL triggers (to start or pause recording on matching URLs) and event triggers (which start recording immediately before PostHog queues a matching event).
+
 #### Parameters
 
 | Parameter | Type | Description |
@@ -90,8 +92,8 @@ Returns the Replay url for the current session.
 | Parameter | Type | Description |
 | ------ | ------ | ------ |
 | `options?` | \{ `timestampLookBack?`: `number`; `withTimestamp?`: `boolean`; \} | Options for the URL. |
-| `options.timestampLookBack?` | `number` | How many seconds to look back for the timestamp. |
-| `options.withTimestamp?` | `boolean` | Whether to include the timestamp in the URL. |
+| `options.timestampLookBack?` | `number` | How many seconds to look back for the timestamp. Defaults to `10`. |
+| `options.withTimestamp?` | `boolean` | Whether to include the timestamp in the URL. Defaults to `false`. |
 
 #### Returns
 

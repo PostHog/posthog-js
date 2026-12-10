@@ -4,9 +4,11 @@ The [JavaScript SDK](https://posthog.com/docs/libraries/js.md) runs with the sam
 
 ## Pin and update SDK versions
 
-If you need to review SDK changes before deployment, follow [snippet versioning](https://posthog.com/docs/libraries/js/config.md#html-snippet-and-script-versioning) for CDN installations or the [package-manager lockfile guidance](https://posthog.com/docs/health-checks/keeping-sdks-current.md#npm-and-package-manager-lockfiles) for npm installations. Use an exact dependency version, commit the lockfile, and enforce frozen installs in CI.
+If you need to review SDK changes before deployment, follow [snippet versioning](https://posthog.com/docs/libraries/js/config.md#pin-html-snippet-versions) for CDN installations or the [package-manager lockfile guidance](https://posthog.com/docs/health-checks/keeping-sdks-current.md#npm-and-package-manager-lockfiles) for npm installations. Use an exact dependency version, commit the lockfile, and enforce frozen installs in CI.
 
-Version pins select releases; they don't verify the bytes returned by a CDN or proxy. The token-specific `/array/<token>/config.js` script isn't pinned by `strict_script_versioning`. From `posthog-js` 1.451.0, the SDK only loads it when [JS snippets](https://posthog.com/docs/js-snippets.md) are enabled with `opt_in_site_apps: true`.
+To pin the HTML snippet, change `/static/array.js` in its `p.src` line to `/static/1/array.js` (major pin) or `/static/<SDK_VERSION>/array.js` (exact pin), keeping the rest of the snippet unchanged. Minor pins like `/static/1.380/array.js` return 404. Change the path back to `/static/array.js` to resume automatic v1 updates.
+
+Version pins select releases. They don't verify the bytes returned by a CDN or proxy. The token-specific `/array/<token>/config.js` script isn't pinned by `strict_script_versioning`. From `posthog-js` 1.451.0, the SDK only loads it when [JS snippets](https://posthog.com/docs/js-snippets.md) are enabled with `opt_in_site_apps: true`.
 
 Review and deploy updates regularly so pins don't prevent security fixes from reaching your users. See [keeping SDKs current](https://posthog.com/docs/health-checks/keeping-sdks-current.md).
 
@@ -14,7 +16,7 @@ Review and deploy updates regularly so pins don't prevent security fixes from re
 
 `array.js` is only the initial SDK bundle. Features load extra scripts on demand, including `recorder.js` for [Session Replay](https://posthog.com/docs/session-replay.md), `surveys.js` for [Surveys](https://posthog.com/docs/surveys.md), and `toolbar.js` for the [toolbar](https://posthog.com/docs/toolbar.md).
 
-By default, these scripts use query-string compatibility URLs such as `/static/recorder.js?v=1.380.0`. Enable `strict_script_versioning: true` whenever your asset host or reverse proxy serves versioned `/static/<SDK_VERSION>/*` paths so feature scripts load from exact version paths such as `/static/1.380.0/recorder.js`:
+By default, `strict_script_versioning` is `'fallback'`, which tries exact version paths such as `/static/1.380.0/recorder.js` first and retries with `/static/recorder.js?v=1.380.0` if that fails. Enable `strict_script_versioning: true` whenever your asset host or reverse proxy serves `/static/<SDK_VERSION>/*` paths so feature scripts load strictly from the same SDK version as `array.js`:
 
 ```js
 posthog.init('<ph_project_token>', {
@@ -25,6 +27,10 @@ posthog.init('<ph_project_token>', {
 ```
 
 Versioned paths select a release rather than verifying bytes. To verify extension scripts against hashes built into the SDK, also enable [`require_subresource_integrity: true`](#require-integrity-for-extension-scripts).
+
+If you use a reverse proxy, route `/static/*` through your proxy to keep asset requests first-party and avoid ad blockers. Use `asset_host` (set to `https://us-assets.i.posthog.com` or `https://eu-assets.i.posthog.com`) only when your custom proxy doesn't route `/static/*`. Forward all paths your site requests: `/static/array.js`, `/static/1/array.js`, `/static/<SDK_VERSION>/array.js`, `/static/<SDK_VERSION>/<asset>.js`, `/static/<asset>.js?v=<SDK_VERSION>`, `/array/<token>/config`, `/array/<token>/config.js`, and API paths (`/e`, `/flags`, `/decide`, `/s`).
+
+Avoid long cache TTLs on moving paths (`/static/array.js`, `/static/1/array.js`). Exact versioned paths (`/static/<SDK_VERSION>/array.js`, `/static/<SDK_VERSION>/recorder.js`) are immutable and safe to cache aggressively. If extension scripts return 404 with `strict_script_versioning: true`, forward `/static/<SDK_VERSION>/<asset>.js` on your proxy or set `strict_script_versioning: false`.
 
 ## Use Subresource Integrity with a pinned script
 
