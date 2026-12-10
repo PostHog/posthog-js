@@ -49,4 +49,4 @@ To reproduce another version locally, run `pnpm add --save-dev --save-exact elec
 
 ### Actual local validation
 
-macOS arm64, Node 24.21.0, pnpm 11.29.0: Electron **41.0.2, 42.4.0 and 43.0.0** each passed plain, ASAR, composed, scheme, partitions, combined-ASAR, Forge-packaged and Builder-packaged runs (24 distinct runtime/packager cases; 15 asserted wire events per run). The mock receiver's two tests also passed. Windows/Linux remain CI-only gates, not claimed local results; signing, notarization and installers were deliberately not run.
+macOS arm64, Node 24.21.0, pnpm 11.7.0: Electron **41.0.2, 42.4.0 and 43.0.0** each passed plain, ASAR, composed, scheme, partitions, combined-ASAR, Forge-packaged and Builder-packaged runs (24 distinct runtime/packager cases; 15 asserted wire events per run). The mock receiver's two tests also passed. Windows/Linux remain CI-only gates, not claimed local results; signing, notarization and installers were deliberately not run.
