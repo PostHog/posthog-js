@@ -25,12 +25,15 @@ Learn more about [identifying users](https://posthog.com/docs/product-analytics/
 
 #### Remarks
 
-By default, PostHog assigns each user a randomly generated `distinct_id`. Use this method to
-replace that ID with your own unique identifier (like a user ID from your database).
+By default, PostHog assigns each user a randomly generated `distinct_id`. Call `identify()` after login to replace that ID with a stable ID from your auth system rather than an email or display name.
 
-Under `person_profiles: 'identified_only'` (the default), calling `identify`, `alias`, `group`,
-`setPersonProperties`, or `createPersonProfile` creates a person profile for the user.
-Calling `setPersonPropertiesForFlags` or `setGroupPropertiesForFlags` does not create a person profile.
+Use email only as a fallback if it's unique. Never pass shared literals like `"anonymous"` or `"user"`, which pool many people onto one person and corrupt their data.
+
+When no ID is available, skip `identify()` and keep the anonymous distinct ID. Call `posthog.reset()` on logout, so the next user doesn't inherit the previous identity.
+
+`identify()` is for analytics and creates person profiles. It's distinct from `setIdentity()`, which is for Support HMAC identity verification.
+
+Under `person_profiles: 'identified_only'` (the default), calling `identify`, `alias`, `group`, `setPersonProperties`, `unsetPersonProperties`, `setGroupPropertiesForFlags`, `createPersonProfile`, or `setInternalOrTestUser` creates a person profile for the user. Calling `setPersonPropertiesForFlags` doesn't create a person profile.
 
 #### Examples
 
@@ -68,6 +71,7 @@ Resets all user data and starts a fresh session.
 This clears:
 - Session ID and super properties
 - User identification (sets new random distinct_id)
+- Group analytics associations and group flag overrides
 - Cached data and consent settings
 
 ⚠️ **Warning**: because consent is cleared, `reset()` returns the instance to the default
@@ -131,8 +135,8 @@ Learn more about [identifying users](https://posthog.com/docs/product-analytics/
 
 #### Remarks
 
-Updates user properties that are stored with the person profile in PostHog.
-If `person_profiles` is set to `identified_only` and no profile exists, this will create one.
+Sends a `$set` event to update user properties stored on the person profile in PostHog. You can also set person properties alongside any custom event by passing `$set` and `$set_once` inside `posthog.capture()`.
+If `person_profiles` is set to `identified_only` and no profile exists, this creates one.
 
 #### Examples
 

@@ -35,6 +35,35 @@ The snippet loads the latest SDK and calls `init`, so you can skip the package i
 </script>
 ```
 
+For ES5 support (such as Internet Explorer 11), replace `/static/array.js` in the snippet with `/static/array.full.es5.js`.
+
+To pin the snippet version, change `/static/array.js` in its `p.src` line to `/static/1/array.js` or `/static/<SDK_VERSION>/array.js` and keep the rest unchanged. Minor pins like `/static/1.380/array.js` return 404.
+
+Change the path back to `/static/array.js` to unpin. Snippet paths don't affect npm installs.
+
+For TypeScript types with the `<script>` tag, install `@posthog/types@1` and declare `window.posthog`:
+
+```bash
+npm install @posthog/types@1
+```
+
+```ts
+// posthog.d.ts
+import type { PostHog } from '@posthog/types'
+
+declare global {
+    interface Window {
+        posthog?: PostHog
+    }
+}
+
+export {}
+```
+
+You can also import `PostHogConfig` (as `Partial<PostHogConfig>`) and `Properties` from `@posthog/types` to type config objects and event properties.
+
+`posthog-js`, `posthog-node`, `posthog-react-native`, and `@posthog/react` bundle their own types on npm, so you don't need `@posthog/types` when installing them. `posthog-js-lite` ships different types.
+
 ### Install with a package manager
 
 ```bash
@@ -98,6 +127,10 @@ The initialized `PostHog` instance
 
 Call `posthog.init()` once on page load. If your app already knows the signed-in user at startup,
 call `posthog.identify()` inside the `loaded` callback.
+
+At startup, the SDK fetches project remote config (unless already on the page) and evaluates feature flags via `/flags`. `capture()` calls after `init()` don't wait for those responses. In DevTools Network panel, filter by `api_host`. Without a reverse proxy, scripts and remote config load from the regional assets host (such as `us-assets.i.posthog.com`), and `/flags` uses `flags_api_host` if set.
+
+Attribution (UTM and campaign parameters) is read from the URL when an event is captured, and the initial URL is stored on the user's first captured event. Calling `init()` after client-side navigation away from the landing URL loses those URL parameters, though client-side navigation doesn't change `document.referrer`. If you disable `capture_pageview`, capture a custom event on landing to keep attribution. To delay Session Replay while keeping attribution, initialize on page load with `disable_session_recording: true` and call `posthog.startSessionRecording()` later (project settings and consent still apply).
 
 When you initialize extra named instances via the third `name` parameter, each instance is attached
 to `posthog[name]` and returned directly. Disable `autocapture: false` on secondary instances so clicks
@@ -164,6 +197,8 @@ Enables or disables debug mode for detailed logging.
 
 Debug mode logs all PostHog calls to the browser console for troubleshooting.
 Can also be enabled by adding `?__posthog_debug=true` to the URL.
+
+Bundled apps (such as React or Vue) usually don't expose `window.posthog`. To run SDK methods from DevTools in Chrome or Firefox (not Safari), initialize with `debug: true`, find `[PostHog.js] Starting in debug mode` in the console, expand the logged object, and right-click `this` to pick **Store as global variable** (creates `temp1` in Chrome or `temp0` in Firefox).
 
 #### Examples
 
