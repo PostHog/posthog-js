@@ -1,5 +1,15 @@
 # posthog-js
 
+## 1.458.5
+
+### Patch Changes
+
+- [#6109](https://github.com/PostHog/posthog-js/pull/6109) [`8bcb037`](https://github.com/PostHog/posthog-js/commit/8bcb037ca22538355bc34224951efa411aa5ac1b) Thanks [@gantoine](https://github.com/gantoine)! - Skipping an optional survey question now records no answer (`null`) for every question type, instead of `""` for open text and `[]` for multiple choice. Blank text and empty lists no longer count as answers, so a survey dismissed or abandoned after only skipping is no longer reported as partially completed. With partial responses enabled, no in-progress `survey sent` event is sent until a question has an answer.
+  (2026-12-10)
+- Updated dependencies [[`8bcb037`](https://github.com/PostHog/posthog-js/commit/8bcb037ca22538355bc34224951efa411aa5ac1b)]:
+  - @posthog/core@1.72.2
+  - @posthog/browser-common@0.16.2
+
 ## 1.458.4
 
 ### Patch Changes

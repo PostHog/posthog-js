@@ -1,6 +1,6 @@
 {
   "name": "posthog-react-native",
-  "version": "5.2.0",
+  "version": "5.2.1",
   "bugs": {
     "url": "https://github.com/PostHog/posthog-js/issues"
   },
