@@ -35,6 +35,29 @@ The snippet loads the latest SDK and calls `init`, so you can skip the package i
 </script>
 ```
 
+For ES5 support (such as Internet Explorer 11), replace `/static/array.js` in the snippet with `/static/array.full.es5.js`.
+
+For TypeScript types with the `<script>` tag, install `@posthog/types@1` and declare `window.posthog`:
+
+```bash
+npm install @posthog/types@1
+```
+
+```ts
+// posthog.d.ts
+import type { PostHog, PostHogConfig, Properties } from '@posthog/types'
+
+declare global {
+    interface Window {
+        posthog?: PostHog
+    }
+}
+
+export {}
+```
+
+You can also use `Partial<PostHogConfig>` and `Properties` from `@posthog/types` to type config objects and event properties. You don't need `@posthog/types` when installing `posthog-js`, `posthog-node`, `posthog-react-native`, or `@posthog/react` from npm, because their types are bundled. `posthog-js-lite` ships different types.
+
 ## Install with a package manager
 
 ```bash
