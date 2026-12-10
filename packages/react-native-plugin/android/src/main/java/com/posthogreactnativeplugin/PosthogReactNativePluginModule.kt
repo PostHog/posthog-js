@@ -143,9 +143,10 @@ class PosthogReactNativePluginModule(
           if (isSharedInstanceSetUp()) {
             adoptRunningInstance(
               projectToken = projectToken,
+              host = host,
               distinctId = distinctId,
               anonymousId = anonymousId,
-              optOut = theOptOut,
+              optOut = if (hasKey(sdkOptions, "optOut")) theOptOut else null,
               sdkVersion = theSdkVersion,
               sessionReplayEnabled = sessionReplayEnabled,
               sdkReplayConfig = sdkReplayConfig,
@@ -233,9 +234,10 @@ class PosthogReactNativePluginModule(
    */
   private fun adoptRunningInstance(
     projectToken: String,
+    host: String,
     distinctId: String,
     anonymousId: String,
-    optOut: Boolean,
+    optOut: Boolean?,
     sdkVersion: String,
     sessionReplayEnabled: Boolean,
     sdkReplayConfig: ReadableMap?,
@@ -244,11 +246,11 @@ class PosthogReactNativePluginModule(
     pushConfig: ReadableMap?,
   ) {
     val config = PostHog.getConfig<PostHogConfig>() ?: return
-    if (config.projectToken != projectToken) {
+    if (config.projectToken != projectToken || config.host.trimEnd('/').lowercase() != host.trimEnd('/').lowercase()) {
       PosthogReactNativePlugin.bridgesIdentity = false
       Log.w(
         POSTHOG_TAG,
-        "PostHog is already running natively with a different project token than the one passed to posthog-react-native, " +
+        "PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, " +
           "so it keeps its own identity and settings until the app restarts.",
       )
       return
@@ -267,6 +269,12 @@ class PosthogReactNativePluginModule(
       if (pushIdentityProviderEnabled && ownConfig.pushIdentityProvider == null) {
         ownConfig.pushIdentityProvider = bridgingPushIdentityProvider
       }
+      // Only the plugin's own recorder: its masking settings were just applied.
+      if (sessionReplayEnabled) {
+        PostHog.startSessionReplay(resumeCurrent = true)
+      } else {
+        PostHog.stopSessionReplay()
+      }
     } else {
       Log.w(
         POSTHOG_TAG,
@@ -278,9 +286,10 @@ class PosthogReactNativePluginModule(
       Log.w(POSTHOG_TAG, "PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
     }
     setIdentify(config.cachePreferences, distinctId, anonymousId)
-    if (optOut) PostHog.optOut() else PostHog.optIn()
-    if (sessionReplayEnabled) {
-      PostHog.startSessionReplay(resumeCurrent = true)
+    when (optOut) {
+      true -> PostHog.optOut()
+      false -> PostHog.optIn()
+      null -> {}
     }
     // No cold-start push open capture: the earlier setup already captured that tap, from a previous
     // JS load or with the native integration it installed before the launch Activity.

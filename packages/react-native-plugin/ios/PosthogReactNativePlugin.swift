@@ -406,9 +406,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         if isSharedInstanceSetUp {
             adoptRunningInstance(
                 projectToken: projectToken,
+                host: host,
                 distinctId: distinctId,
                 anonymousId: anonymousId,
-                optOut: jsOptedOut,
+                optOut: sdkOptions["optOut"] as? Bool,
                 sdkVersion: sdkVersion,
                 sessionReplayEnabled: sessionReplayEnabled,
                 sdkReplayConfig: sdkReplayConfig,
@@ -651,9 +652,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     /// posthog-ios reads it when recording starts.
     private func adoptRunningInstance(
         projectToken: String,
+        host: String,
         distinctId: String,
         anonymousId: String,
-        optOut: Bool,
+        optOut: Bool?,
         sdkVersion: String,
         sessionReplayEnabled: Bool,
         sdkReplayConfig: [String: Any],
@@ -661,9 +663,11 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         nativeErrorTrackingAutocapture: Bool,
         pushConfig: [String: Any]
     ) {
-        if let config = PosthogReactNativePlugin.ownConfig, config.projectToken != projectToken {
+        if let config = PosthogReactNativePlugin.ownConfig,
+           config.projectToken != projectToken || !Self.sameHost(config.host, host)
+        {
             PosthogReactNativePlugin.bridgesIdentity = false
-            hedgeLog("PostHog is already running natively with a different project token than the one passed to posthog-react-native, so it keeps its own identity and settings until the app restarts.")
+            hedgeLog("PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, so it keeps its own identity and settings until the app restarts.")
             return
         }
         PosthogReactNativePlugin.bridgesIdentity = true
@@ -686,15 +690,27 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             if let storageManager = config.storageManager {
                 setIdentify(storageManager, distinctId: distinctId, anonymousId: anonymousId)
             }
+            #if os(iOS)
+                // Only the plugin's own recorder: its masking settings were just applied.
+                if sessionReplayEnabled {
+                    PostHogSDK.shared.startSessionRecording(resumeCurrent: true)
+                } else {
+                    PostHogSDK.shared.stopSessionRecording()
+                }
+            #endif
         } else {
-            hedgeLog("PostHog was set up by app code, not @posthog/react-native-plugin, so native events keep their own identity.")
+            hedgeLog("PostHog was set up by app code, not @posthog/react-native-plugin, so native events keep their own identity and replay settings.")
         }
-        PosthogReactNativePlugin.applyOptOut(optOut)
-        #if os(iOS)
-            if sessionReplayEnabled {
-                PostHogSDK.shared.startSessionRecording(resumeCurrent: true)
-            }
-        #endif
+        if let optOut {
+            PosthogReactNativePlugin.applyOptOut(optOut)
+        }
+    }
+
+    private static func sameHost(_ running: URL, _ host: String) -> Bool {
+        func normalized(_ value: String) -> String {
+            value.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
+        return normalized(running.absoluteString) == normalized(host)
     }
 
     private static func applyOptOut(_ optOut: Bool) {
