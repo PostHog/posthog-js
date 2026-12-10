@@ -98,6 +98,7 @@ function buildCaptureEvent(event: Event): PostHogCaptureEvent {
   addCommonEventProperties(event, properties)
   addCustomEventProperties(event, properties)
   addServerBuildProperty(event, properties)
+  addClientCapabilitiesProperty(event, properties)
 
   return {
     event: event.eventName ?? BUILT_IN_EVENT_NAME_BY_TYPE[event.eventType],
@@ -258,8 +259,23 @@ function addCommonEventProperties(event: Event, properties: Record<string, unkno
 function addCustomEventProperties(event: Event, properties: Record<string, unknown>): void {
   if (event.properties) {
     for (const [key, value] of Object.entries(event.properties)) {
-      properties[key] = value
+      // The SDK owns this one: a host value would forge what the client declared,
+      // and would reach `$exception`, which copies the custom properties.
+      if (key !== PostHogMCPAnalyticsProperty.ClientCapabilities) {
+        properties[key] = value
+      }
     }
+  }
+}
+
+/**
+ * `[]` is sent: it says the request declared no optional capability, where an
+ * absent property says it did not declare them this way. Never on `$exception`,
+ * since the failed call's own event already carries it.
+ */
+function addClientCapabilitiesProperty(event: Event, properties: Record<string, unknown>): void {
+  if (Array.isArray(event.clientCapabilities)) {
+    properties[PostHogMCPAnalyticsProperty.ClientCapabilities] = event.clientCapabilities
   }
 }
 
