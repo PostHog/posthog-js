@@ -31,10 +31,11 @@ export type PostHogAutocaptureNavigationTrackerOptions = {
    */
   routeToName?: (name: string, params: any) => string
   /**
-   * Selects which route params to attach as properties on `$screen` events.
-   * Return `undefined` to omit params on sensitive screens. By default, no params are sent.
+   * Selects which route params to attach as properties on `$screen` events. Sends no params by default.
+   *
+   * `name` is the screen name returned by `routeToName`. Return `undefined` to omit params on sensitive screens.
    */
-  routeToProperties?: (name: string, params: any) => Record<string, any>
+  routeToProperties?: (name: string, params: any) => Record<string, any> | undefined
 }
 
 /** Per-call settings for reading a feature flag. */

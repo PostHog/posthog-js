@@ -46,8 +46,20 @@ function fatalMessageKey(error: unknown): string {
 
 // user provided configuration
 interface AutocaptureOptions {
+  /**
+   * Captures uncaught JavaScript exceptions as `$exception` events.
+   * Disabled by default (`true` when `errorTracking.autocapture` is `true`).
+   */
   uncaughtExceptions?: boolean
+  /**
+   * Captures unhandled promise rejections as `$exception` events.
+   * Disabled by default (`true` when `errorTracking.autocapture` is `true`).
+   */
   unhandledRejections?: boolean
+  /**
+   * Captures `console` calls at the given log levels as `$exception` events.
+   * `true` captures `['error']`. Disabled by default.
+   */
   console?: boolean | LogLevel[]
   /**
    * Enables native iOS, Android, and macOS crash autocapture through `@posthog/react-native-plugin`.

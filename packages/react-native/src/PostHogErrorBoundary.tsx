@@ -12,7 +12,7 @@ export type PostHogErrorBoundaryFallbackProps = {
 export type PostHogErrorBoundaryProps = {
   /** Child components protected by the error boundary. */
   children?: React.ReactNode | (() => React.ReactNode)
-  /** Component or element rendered when a child throws during render. Receives `{ error, componentStack, resetError }`. */
+  /** Component or element rendered when a child throws during render. A fallback component receives `{ error, componentStack, resetError }`. */
   fallback?: React.ReactNode | FunctionComponent<PostHogErrorBoundaryFallbackProps>
   /** Custom properties (or a function returning them from the error) added to the captured `$exception` event. */
   additionalProperties?: Properties | ((error: unknown) => Properties)

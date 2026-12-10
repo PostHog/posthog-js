@@ -289,6 +289,22 @@ export interface PostHogOptions extends Omit<
    */
   maxBatchSize?: number
   /**
+   * Maximum retry count for non-event HTTP requests such as logs and surveys.
+   *
+   * Feature flag requests use `featureFlagsRequestMaxRetries`. Event capture requests ignore this
+   * option and retry queued events with backoff up to 30 seconds.
+   *
+   * @default 3
+   */
+  fetchRetryCount?: number
+  /**
+   * Delay in milliseconds between retries for non-event HTTP requests (logs, surveys, and feature flags).
+   * Event capture requests ignore this option and retry queued events with backoff up to 30 seconds.
+   *
+   * @default 3000
+   */
+  fetchRetryDelay?: number
+  /**
    * Storage backend for persisted state and queued events.
    * `'file'` picks the best available storage (`customStorage`, `expo-file-system`, or
    * `@react-native-async-storage/async-storage`), falling back to in-memory storage during web SSR.
@@ -540,9 +556,11 @@ export interface PostHogOptions extends Omit<
    * an array of functions that run in order. Return the event to send it, or `null` to drop it. A
    * hook that throws also drops the event.
    *
-   * Common uses include filtering autocaptured `$screen` events by `$screen_name`, dropping or
-   * logging events locally, redacting sensitive properties, overriding `$exception_fingerprint` on
-   * `$exception` events, and suppressing exception types via `$exception_list[0].type`.
+   * Use it to filter autocaptured `$screen` events by `$screen_name` or drop specific events by
+   * `event.event`. You can also log events locally or redact sensitive properties.
+   *
+   * On `$exception` events, you can add custom properties, override `$exception_fingerprint`, or
+   * drop matching `$exception_list[0].type` entries.
    *
    * Runs only on events captured in JavaScript. Native events captured by
    * `@posthog/react-native-plugin` (native crashes from the previous launch, push notification
@@ -567,8 +585,9 @@ export interface PostHogOptions extends Omit<
    * `featureFlagPayloads`) at initialization so they're available before the first `/flags` request
    * finishes.
    *
-   * Bootstrapped identity doesn't overwrite persisted identity, and persisted flags take precedence
-   * over bootstrapped flags. The first complete `/flags` response replaces bootstrapped flags.
+   * Bootstrapped identity doesn't overwrite a persisted `distinctId`, or a persisted `anonymousId`
+   * when `isIdentifiedId` isn't set. Persisted flags take precedence over bootstrapped flags, and
+   * the first complete `/flags` response replaces bootstrapped flags.
    * See https://posthog.com/docs/libraries/bootstrapping
    */
   bootstrap?: PostHogCoreOptions['bootstrap']
@@ -3261,6 +3280,9 @@ export class PostHog extends PostHogCoreBase {
    *
    * Include `$set` or `$set_once` inside `properties` to update person properties alongside the
    * event. `$set_once` sets a property only if the user doesn't already have it set.
+   *
+   * `$set` and `$set_once` take effect only once a person profile exists under the default
+   * `personProfiles: 'identified_only'`, such as after `identify()` or `setPersonProperties()`.
    *
    * {@label Capture}
    *
