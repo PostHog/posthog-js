@@ -170,7 +170,22 @@ describe('config', () => {
                     undefined,
                     'https://app.posthog.com/ingest',
                 ],
-            ])('ignores ingestion paths', (capturedRequest, expected, apiHost?: string) => {
+                [
+                    {
+                        name: 'https://us.posthog.com/api/conversations/v1/widget/tickets?identity_hash=abc&identity_hash_email=def',
+                    },
+                    undefined,
+                    undefined,
+                ],
+                [
+                    {
+                        // the widget calls through a reverse proxy too
+                        name: 'https://app.example.com/ingest/api/conversations/v1/widget/message',
+                    },
+                    undefined,
+                    'https://app.example.com/ingest',
+                ],
+            ])('ignores ingestion and Conversations widget paths', (capturedRequest, expected, apiHost?: string) => {
                 const networkOptions = buildNetworkRequestOptions(
                     { ...defaultConfig(), api_host: apiHost || 'https://us.posthog.com' },
                     {}

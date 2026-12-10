@@ -97,6 +97,7 @@ import { PostHog } from '../../../posthog-core'
 import {
     NetworkRecordOptions,
     PerformanceCaptureConfig,
+    PostHogConfig,
     Properties,
     SessionIdChangedCallback,
     SessionRecordingOptions,
@@ -3601,9 +3602,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             activePlugins: activePlugins.map((p) => p?.name),
         })
 
-        this._tryAddCustomEvent('$posthog_config', {
-            config: this._instance.config,
-        })
+        // The signed identity and its claims authorize Conversations requests, so they stay out of the recording.
+        const config: Partial<PostHogConfig> = { ...this._instance.config }
+        delete config.identity_distinct_id
+        delete config.identity_hash
+        delete config.identity_claims
+        this._tryAddCustomEvent('$posthog_config', { config })
     }
 
     tryAddCustomEvent(tag: string, payload: any): boolean {

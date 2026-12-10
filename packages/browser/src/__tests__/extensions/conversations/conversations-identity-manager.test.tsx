@@ -304,6 +304,43 @@ describe('ConversationsManager Identity Verification', () => {
             expect(ticketCalls.length).toBeGreaterThan(0)
         })
 
+        it('should drop the previous identity tickets on clearIdentity, including a late response', async () => {
+            const signedTicket = {
+                id: 'ticket-signed',
+                status: 'open',
+                unread_count: 2,
+                last_message: 'Private preview',
+            }
+            const pendingTicketCallbacks: ((response: any) => void)[] = []
+            ;(mockPosthog._send_request as VitestMock).mockImplementation((options) => {
+                if (options.url.includes('/widget/tickets') && options.method === 'GET') {
+                    pendingTicketCallbacks.push(options.callback)
+                }
+            })
+            const respondWithSignedTicket = (callback: (response: any) => void) =>
+                callback({ statusCode: 200, json: { results: [signedTicket], has_more: false } })
+            ;(mockPosthog as any).config.identity_distinct_id = 'user_456'
+            ;(mockPosthog as any).config.identity_hash = 'def456hash'
+            manager.setIdentity()
+            respondWithSignedTicket(pendingTicketCallbacks.shift()!)
+            await flushPromises()
+            expect(manager['_tickets']).toEqual([signedTicket])
+
+            const lateSignedLoad = manager['_loadTickets']()
+            const lateSignedCallback = pendingTicketCallbacks.pop()!
+            delete (mockPosthog as any).config.identity_distinct_id
+            delete (mockPosthog as any).config.identity_hash
+            manager.clearIdentity()
+
+            expect(manager['_tickets']).toEqual([])
+            expect(manager['_unreadCount']).toBe(0)
+
+            respondWithSignedTicket(lateSignedCallback)
+            await lateSignedLoad
+            expect(manager['_tickets']).toEqual([])
+            expect(manager['_unreadCount']).toBe(0)
+        })
+
         it('should use widget_session_id after clearIdentity', async () => {
             ;(mockPosthog as any).config.identity_distinct_id = 'user_456'
             ;(mockPosthog as any).config.identity_hash = 'def456hash'

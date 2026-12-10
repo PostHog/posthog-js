@@ -154,6 +154,9 @@ export class ConversationsManager {
     // awaiting a request and stops if it changed, so a manager torn down mid-request
     // doesn't persist state, render, or start polling afterwards.
     private _lifecycleGeneration: number = 0
+    // Bumped by setIdentity() and clearIdentity(), so a ticket list fetched for the
+    // previous identity is dropped instead of shown to the next one.
+    private _identityGeneration: number = 0
     // View state management for ticket list vs message view
     private _currentView: WidgetView = 'messages'
     private _tickets: Ticket[] = []
@@ -949,7 +952,11 @@ export class ConversationsManager {
      */
     private async _loadTickets(): Promise<void> {
         try {
+            const identityGeneration = this._identityGeneration
             const response = await this.getTickets()
+            if (identityGeneration !== this._identityGeneration) {
+                return
+            }
             this._tickets = response.results
             this._showTicketList = this._computeShowTicketList(response.results)
             this._widgetRef?.updateTickets(response.results, this._showTicketList)
@@ -1689,18 +1696,28 @@ export class ConversationsManager {
     }
 
     private _resetConversationState(): void {
+        this._identityGeneration++
         this._currentTicketId = null
         this._persistence.clearTicketId()
         this._lastMessageTimestamp = null
         this._widgetRef?.clearMessages(true)
+        this._tickets = []
+        this._showTicketList = false
+        this._unreadCount = 0
+        this._widgetRef?.updateTickets([], false)
+        this._widgetRef?.setUnreadCount(0)
     }
 
     private async _loadTicketsAndReconcileView(): Promise<void> {
         try {
             const identityBefore = this._host._getIdentity()?.distinctId
+            const identityGeneration = this._identityGeneration
             const response = await this.getTickets()
 
-            if (this._host._getIdentity()?.distinctId !== identityBefore) {
+            if (
+                this._host._getIdentity()?.distinctId !== identityBefore ||
+                identityGeneration !== this._identityGeneration
+            ) {
                 return
             }
 
