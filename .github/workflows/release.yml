@@ -319,13 +319,14 @@ jobs:
               with:
                   client-id: ${{ secrets.GH_APP_POSTHOG_JS_RELEASER_APP_ID }}
                   private-key: ${{ secrets.GH_APP_POSTHOG_JS_RELEASER_PRIVATE_KEY }} # Secrets available only inside the `NPM Release` environment, requires approval from a maintainer
+                  permission-contents: write
 
             - name: Checkout repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: ${{ needs.release-context.outputs.branch }}
                   fetch-depth: 0
-                  token: ${{ steps.releaser.outputs.token }}
+                  persist-credentials: false
 
             - name: Update to latest ${{ needs.release-context.outputs.branch }} before generating release artifacts
               env:
@@ -347,7 +348,7 @@ jobs:
               run: |
                   pnpm bump
               env:
-                  GITHUB_TOKEN: ${{ steps.releaser.outputs.token }}
+                  GITHUB_TOKEN: ${{ github.token }}
 
             - name: Generate Markdown SDK references
               env:
