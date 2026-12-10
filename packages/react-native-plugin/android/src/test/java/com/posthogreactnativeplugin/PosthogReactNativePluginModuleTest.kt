@@ -521,4 +521,13 @@ class PosthogReactNativePluginModuleTest {
     assertTrue(threw)
     assertEquals(0, laterCalls)
   }
+
+  @Test
+  fun `a different user after reload is another user, an anonymous login or the same user is not`() {
+    assertTrue(isAnotherUser("user-a", distinctId = "anon-2", anonymousId = "anon-2"))
+    assertTrue(isAnotherUser("user-a", distinctId = "user-b", anonymousId = "anon-1"))
+    assertFalse(isAnotherUser("anon-1", distinctId = "user-b", anonymousId = "anon-1"))
+    assertFalse(isAnotherUser("user-a", distinctId = "user-a", anonymousId = "anon-1"))
+    assertFalse(isAnotherUser("", distinctId = "user-a", anonymousId = "anon-1"))
+  }
 }

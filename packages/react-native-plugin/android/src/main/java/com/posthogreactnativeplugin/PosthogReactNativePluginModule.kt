@@ -285,6 +285,11 @@ class PosthogReactNativePluginModule(
     if (nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture) {
       Log.w(POSTHOG_TAG, "PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
     }
+    if (isAnotherUser(PostHog.distinctId(), distinctId, anonymousId)) {
+      // A logout or account switch while JS reloaded: reset() unregisters the previous user's
+      // push subscription, so it must run before the new ids are written.
+      PostHog.reset()
+    }
     setIdentify(config.cachePreferences, distinctId, anonymousId)
     when (optOut) {
       true -> PostHog.optOut()
@@ -989,6 +994,16 @@ private fun hasKey(
   map: ReadableMap?,
   key: String,
 ): Boolean = runCatching { map != null && map.hasKey(key) && !map.isNull(key) }.getOrDefault(false)
+
+/**
+ * Whether the JS identity belongs to someone other than the native one, rather than the same person
+ * moving from anonymous to identified.
+ */
+internal fun isAnotherUser(
+  nativeDistinctId: String,
+  distinctId: String,
+  anonymousId: String,
+): Boolean = nativeDistinctId.isNotEmpty() && distinctId.isNotEmpty() && nativeDistinctId != distinctId && nativeDistinctId != anonymousId
 
 internal fun getBoolean(
   map: ReadableMap?,

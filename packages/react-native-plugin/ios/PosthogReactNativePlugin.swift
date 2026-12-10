@@ -204,6 +204,12 @@ private var isSharedInstanceSetUp: Bool {
 // A nil identity token sends the request unauthenticated, which a project requiring
 // identity verification rejects server-side. Log the reason so that failure is greppable
 // and distinct from a host that deliberately returned nil.
+/// Whether the JS identity belongs to someone other than the native one, rather than the same person
+/// moving from anonymous to identified.
+func isAnotherUser(_ nativeDistinctId: String, distinctId: String, anonymousId: String) -> Bool {
+    !nativeDistinctId.isEmpty && !distinctId.isEmpty && nativeDistinctId != distinctId && nativeDistinctId != anonymousId
+}
+
 private func declinePushIdentity(_ completion: (String?) -> Void, _ reason: String) {
     hedgeLog("Push subscription will be sent unauthenticated: \(reason)")
     completion(nil)
@@ -686,6 +692,11 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             )
             if pushConfig["pushIdentityProviderEnabled"] as? Bool == true, config.pushIdentityProvider == nil {
                 config.pushIdentityProvider = PosthogReactNativePlugin.makePushIdentityProvider()
+            }
+            if isAnotherUser(PostHogSDK.shared.getDistinctId(), distinctId: distinctId, anonymousId: anonymousId) {
+                // A logout or account switch while JS reloaded: reset() unregisters the previous user's
+                // push subscription, so it must run before the new ids are written.
+                PostHogSDK.shared.reset()
             }
             if let storageManager = config.storageManager {
                 setIdentify(storageManager, distinctId: distinctId, anonymousId: anonymousId)
