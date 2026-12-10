@@ -85,10 +85,14 @@ Set `ph-label` to override an element's label, or add `ph-no-capture` to ignore 
 
 ```tsx
 <View ph-label="my-special-label" />
-<View ph-no-capture>Sensitive view here</View>
+<View ph-no-capture>
+  <Text>Sensitive view here</Text>
+</View>
 ```
 
-When `captureScreens` is enabled, PostHog tracks only the screen name by default. Pass `navigation` to `autocapture` to transform names or select route params, returning `undefined` from `routeToProperties` for sensitive screens.
+When `captureScreens` is enabled, PostHog tracks only the screen name by default. Pass `navigation` to `autocapture` to transform names or attach route params.
+
+`routeToProperties` receives the screen name returned by `routeToName`. Return `undefined` to omit params on sensitive screens.
 
 ```tsx
 <PostHogProvider
@@ -97,7 +101,7 @@ When `captureScreens` is enabled, PostHog tracks only the screen name by default
     captureTouches: true,
     captureScreens: true,
     navigation: {
-      routeToName: (name, params) => (params?.id ? `${name}/${params.id}` : name),
+      routeToName: (name, params) => (name !== 'SensitiveScreen' && params?.id ? `${name}/${params.id}` : name),
       routeToProperties: (name, params) => (name === 'SensitiveScreen' ? undefined : params),
     },
   }}
@@ -135,7 +139,11 @@ const IGNORED_SCREENS = new Set(['Splash', 'Debug'])
         if (exception?.type === 'IgnoredError') {
           return null
         }
-        event.properties = { ...event.properties, $exception_fingerprint: 'MyCustomGroup' }
+        event.properties = {
+          ...event.properties,
+          custom_property: 'custom_value',
+          $exception_fingerprint: 'MyCustomGroup',
+        }
       }
 
       return event
@@ -148,7 +156,9 @@ const IGNORED_SCREENS = new Set(['Splash', 'Debug'])
 
 To inspect events during debugging without sending them, log `event?.event` and `event?.properties` in `before_send` and return `null`.
 
-`before_send` runs only on events captured in JavaScript. Native events captured by `@posthog/react-native-plugin` (native crash reports from the previous launch, push notification opens, and session replay) never reach it, though fatal JavaScript errors sent natively pass through both. Use `PosthogReactNativePlugin.addBeforeSend` in Swift or Kotlin to [filter native events](https://posthog.com/docs/error-tracking/installation/react-native#filtering-native-events-with-addbeforesend).
+`before_send` runs only on events captured in JavaScript. Native events from `@posthog/react-native-plugin` (native crash reports from the previous launch, push notification opens, and session replay) never reach it.
+
+Fatal JavaScript errors sent natively pass through both hooks. Use `PosthogReactNativePlugin.addBeforeSend` in Swift or Kotlin to [filter native events](https://posthog.com/docs/error-tracking/installation/react-native#filtering-native-events-with-addbeforesend).
 
 ## Choose an iOS dependency path for the native plugin
 
@@ -165,18 +175,20 @@ Both paths need an iOS 15 or later deployment target (macOS 12 or later for Reac
 
 ## Minimum versions
 
-- `evaluationContexts` needs 4.21.0 or later.
-- Logs (`captureLog`, `logger`, `flushLogs`) need 4.44.0 or later.
-- `disableRemoteFeatureFlags` needs 4.49.0 or later.
-- Push notification options (`capturePushNotificationSubscriptions`, `capturePushNotificationOpened`, `pushIdentityProvider`) need 4.62.0 or later.
-- `androidNdkCrashes` needs 4.78.0 or later (and `@posthog/react-native-plugin` 3.0.0 or later on SDK 5.x).
-- `setAppLanguage()` needs 4.86.0 or later.
+| Feature                                                                                                        | Minimum version                                                 |
+| -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `evaluationContexts`                                                                                           | 4.21.0                                                          |
+| Logs (`captureLog`, `logger`, `flushLogs`)                                                                     | 4.44.0                                                          |
+| `disableRemoteFeatureFlags`                                                                                    | 4.49.0                                                          |
+| Push options (`capturePushNotificationSubscriptions`, `capturePushNotificationOpened`, `pushIdentityProvider`) | 4.62.0 and `@posthog/react-native-plugin` (3.0.0 on 5.x)        |
+| `androidNdkCrashes`                                                                                            | 4.78.0 and `@posthog/react-native-plugin` 2.12.0 (3.0.0 on 5.x) |
+| `setAppLanguage()`                                                                                             | 4.86.0                                                          |
 
 ## Upgrade from an older major
 
 | From  | Change                                                                                                                                                                                                                                                                                                     |
 | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1.x.x | Replace `PostHog.setup(...)` with `new PostHog(token, options)` or `PostHogProvider`. `PostHogProvider` replaces `captureApplicationLifecycleEvents` and `recordScreenViews`. Remove `captureDeepLinks`, `android`, and `iOS`.                                                                             |
+| 1.x.x | Replace `PostHog.setup(...)` with `new PostHog(token, options)` or `PostHogProvider`. Call methods on the instance rather than the `PostHog` class. `PostHogProvider` replaces `captureApplicationLifecycleEvents` and `recordScreenViews`. Remove `captureDeepLinks`, `android`, and `iOS`.               |
 | 2.x.x | Replace `await PostHog.initAsync(...)` with `new PostHog(token, options)`.                                                                                                                                                                                                                                 |
 | 3.x.x | Rename `captureNativeAppLifecycleEvents` and `autocapture={{ captureLifecycleEvents: true }}` to `captureAppLifecycleEvents`. Remove `captureMode` and `maskPhotoLibraryImages`. Call `setPersonPropertiesForFlags` and `setGroupPropertiesForFlags` in place of `personProperties` and `groupProperties`. |
 | 4.x.x | See the [migration guide](https://github.com/PostHog/posthog-js/blob/main/packages/react-native/MIGRATION.md).                                                                                                                                                                                             |
