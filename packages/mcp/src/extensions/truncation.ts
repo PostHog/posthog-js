@@ -470,9 +470,11 @@ function truncateToSize(event: MutableEvent): MutableEvent {
       ? truncated
       : truncateLargestFields(shortenRoundNames(smallest), MAX_EVENT_BYTES)
   // An optional property that is dropped whole, never shortened: a cut token
-  // would name a capability the client never declared.
+  // would name a capability the client never declared. Dropped only when that
+  // makes the event fit, since an absent property says the request declared none.
   if (fitted.clientCapabilities !== undefined && jsonByteSize(fitted) > MAX_EVENT_BYTES) {
-    return truncateToSize({ ...event, clientCapabilities: undefined })
+    const without = truncateToSize({ ...event, clientCapabilities: undefined })
+    return jsonByteSize(without) <= MAX_EVENT_BYTES ? without : fitted
   }
   return fitted
 }

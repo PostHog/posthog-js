@@ -16,7 +16,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js'
 
 import { instrument, PostHogMCP } from '../index'
-import { clientCapabilityTokens } from '../extensions/client-capabilities'
+import { clientCapabilityTokens, readClientCapabilities } from '../extensions/client-capabilities'
 import { PostHogMCPAnalyticsProperty } from '../extensions/constants'
 import { MCPAnalyticsEventType } from '../extensions/event-types'
 import { processMcpEvent } from '../extensions/sink'
@@ -123,6 +123,31 @@ describe('the token rule', () => {
   })
 })
 
+// --- where it is read -------------------------------------------------------
+
+describe('reading the current request', () => {
+  const request = (meta?: Record<string, unknown>) => ({
+    method: 'tools/call',
+    params: { name: 'search_docs', _meta: meta },
+  })
+  const ctx = (envelope: Record<string, unknown>) => ({ mcpReq: { envelope } }) as never
+
+  it('prefers the envelope MCP SDK v2 moved the key to', () => {
+    expect(readClientCapabilities(request({ [KEY]: { roots: {} } }), ctx({ [KEY]: { sampling: {} } }))).toEqual([
+      'sampling',
+    ])
+  })
+
+  it('reads _meta when the envelope does not hold the key', () => {
+    const envelope = ctx({ 'io.modelcontextprotocol/protocolVersion': MODERN })
+    expect(readClientCapabilities(request({ [KEY]: { roots: {} } }), envelope)).toEqual(['roots'])
+  })
+
+  it('gives nothing for an envelope value that is not an object, without falling back to _meta', () => {
+    expect(readClientCapabilities(request({ [KEY]: { roots: {} } }), ctx({ [KEY]: null }))).toBeUndefined()
+  })
+})
+
 // --- the event builder ------------------------------------------------------
 
 async function payloads(event: McpEvent): Promise<Record<string, Record<string, unknown>>> {
@@ -172,6 +197,10 @@ describe('the event builder', () => {
     // Something that cannot shrink leaves no room for them: they go whole.
     const crowded: McpEvent = { clientCapabilities: tokens, serverBuild: 'b'.repeat(100_000) }
     expect((await payloads(crowded)).$mcp_tool_call).not.toHaveProperty(PROPERTY)
+
+    // Where dropping them would not make the event fit either, they are kept.
+    const unfit: McpEvent = { clientCapabilities: tokens, serverBuild: 'b'.repeat(110_000) }
+    expect((await payloads(unfit)).$mcp_tool_call[PROPERTY]).toEqual(tokens)
   })
 })
 
@@ -324,6 +353,19 @@ describe('MCP SDK v2 over streamable HTTP', () => {
     const call = sent('$mcp_tool_call')[0].properties
     expect(call[PROPERTY]).toEqual(['elicitation', 'elicitation.form'])
     expect(call).not.toHaveProperty('$mcp_parameters')
+  })
+
+  it("records a legacy initialize's _meta, not its params.capabilities", async () => {
+    const initialize = {
+      protocolVersion: LEGACY,
+      capabilities: { roots: {} },
+      clientInfo: { name: 'legacy', version: '1.0.0' },
+      _meta: { [KEY]: { elicitation: {} } },
+    }
+    await post(v2LowLevel(), 'initialize', initialize, undefined)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(sent('$mcp_initialize')[0].properties[PROPERTY]).toEqual(['elicitation', 'elicitation.form'])
   })
 
   it('puts it on the failed call and not on its exception', async () => {
