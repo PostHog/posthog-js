@@ -1,5 +1,12 @@
 # @posthog/mcp
 
+## 1.14.2
+
+### Patch Changes
+
+- [#6126](https://github.com/PostHog/posthog-js/pull/6126) [`bfb4c35`](https://github.com/PostHog/posthog-js/commit/bfb4c3575d4b837ffb4bd832c0063cc0948c21f5) Thanks [@marandaneto](https://github.com/marandaneto)! - `instrument()` now logs a warning when a high-level `McpServer` comes from an MCP SDK release with known security advisories (`@modelcontextprotocol/sdk` before 1.32.0 or `@modelcontextprotocol/server` before 2.3.0). Instrumentation still proceeds, and the supported peer versions are unchanged.
+  (2026-12-10)
+
 ## 1.14.1
 
 ### Patch Changes
