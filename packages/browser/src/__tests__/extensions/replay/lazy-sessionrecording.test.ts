@@ -2248,14 +2248,14 @@ describe('Lazy SessionRecording', () => {
                         )
                     })
 
-                    it('discards the held data when stopped by an opt-out', () => {
+                    it('keeps the held data when stopped by an opt-out', () => {
                         vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
                         emitInactiveEvent(startingTimestamp + 100, 'unknown')
                         vi.spyOn(posthog, 'has_opted_out_capturing').mockReturnValue(true)
 
                         lazy().stop()
 
-                        expect(lazy()['_heldBufferCarriedAcrossStop']).toBeUndefined()
+                        expect(lazy()['_heldBufferCarriedAcrossStop']).toBeDefined()
                     })
 
                     it('does not ship the held epoch from before an opt-out during start after a later opt-in', () => {
@@ -6241,8 +6241,8 @@ describe('Lazy SessionRecording', () => {
                 })
             )
             expect(sessionRecording['_onBeforeUnload']).not.toBeNull()
-            // beforeunload, pagehide, offline, online
-            expect(windowAddEventListener).toHaveBeenCalledTimes(4)
+            // beforeunload, pagehide, offline, online, storage
+            expect(windowAddEventListener).toHaveBeenCalledTimes(5)
             expect(documentAddEventListener).toHaveBeenCalledWith(
                 'visibilitychange',
                 expect.any(Function),

@@ -7096,6 +7096,7 @@
                         "storage": {
                             "local": {
                                 "__ph_opt_in_out_phc_COMPAT": "1",
+                                "__ph_opt_in_out_phc_COMPAT_out_at": "1704067200000",
                                 "ph_phc_COMPAT_posthog": {
                                     "$active_feature_flags": [
                                         "compat-enabled",
@@ -79495,6 +79496,7 @@
                         "storage": {
                             "local": {
                                 "__ph_opt_in_out_phc_COMPAT": "1",
+                                "__ph_opt_in_out_phc_COMPAT_out_at": "1704067200000",
                                 "ph_phc_COMPAT_posthog": {
                                     "$active_feature_flags": [
                                         "compat-enabled",
@@ -92113,6 +92115,7 @@
                         "storage": {
                             "local": {
                                 "__ph_opt_in_out_phc_COMPAT": "1",
+                                "__ph_opt_in_out_phc_COMPAT_out_at": "1704067200000",
                                 "ph_phc_COMPAT_posthog": {
                                     "$active_feature_flags": [
                                         "compat-enabled",
@@ -164560,6 +164563,7 @@
                         "storage": {
                             "local": {
                                 "__ph_opt_in_out_phc_COMPAT": "1",
+                                "__ph_opt_in_out_phc_COMPAT_out_at": "1704067200000",
                                 "ph_phc_COMPAT_posthog": {
                                     "$active_feature_flags": [
                                         "compat-enabled",
@@ -177178,6 +177182,7 @@
                         "storage": {
                             "local": {
                                 "__ph_opt_in_out_phc_COMPAT": "1",
+                                "__ph_opt_in_out_phc_COMPAT_out_at": "1704067200000",
                                 "ph_phc_COMPAT_posthog": {
                                     "$active_feature_flags": [
                                         "compat-enabled",
@@ -249637,6 +249642,7 @@
                         "storage": {
                             "local": {
                                 "__ph_opt_in_out_phc_COMPAT": "1",
+                                "__ph_opt_in_out_phc_COMPAT_out_at": "1704067200000",
                                 "ph_phc_COMPAT_posthog": {
                                     "$active_feature_flags": [
                                         "compat-enabled",
