@@ -210,6 +210,106 @@ describe('Gemini Interactions API', () => {
     expect((posthog.capture as vi.Mock).mock.calls[0][0].properties.$ai_input_tokens).toBe(4)
   })
 
+  test('captures thought summaries as reasoning', async () => {
+    const { posthog, gemini } = setup()
+    provider.create.mockResolvedValue({
+      ...textInteraction,
+      steps: [
+        {
+          type: 'thought',
+          signature: 'c2ln',
+          summary: [
+            { type: 'text', text: 'Rayleigh scattering. ' },
+            { type: 'text', text: 'Shorter wavelengths scatter more.' },
+          ],
+        },
+        { type: 'thought', signature: 'c2ln' },
+        { type: 'model_output', content: [{ type: 'text', text: 'Because of Rayleigh scattering.' }] },
+      ],
+    })
+
+    await gemini.interactions.create({
+      model: 'gemini-3.8-flash',
+      input: 'Why is the sky blue?',
+      generation_config: { thinking_level: 'high', thinking_summaries: 'auto' },
+    })
+
+    expect(captured(posthog).properties.$ai_output_choices).toEqual([
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'Rayleigh scattering. Shorter wavelengths scatter more.' },
+          { type: 'text', text: 'Because of Rayleigh scattering.' },
+        ],
+      },
+    ])
+  })
+
+  test('captures streamed thought summaries and starts the time to first token at the first one', async () => {
+    const { posthog, gemini } = setup()
+    let now = 1_000
+    const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      provider.create.mockResolvedValue(
+        (async function* () {
+          yield {
+            event_type: 'interaction.created',
+            interaction: { id: 'v1_thought_stream', model: 'gemini-3.8-flash', status: 'in_progress' },
+          }
+          yield { event_type: 'step.start', index: 0, step: { type: 'thought' } }
+          now = 1_200
+          yield {
+            event_type: 'step.delta',
+            index: 0,
+            delta: { type: 'thought_summary', content: { type: 'text', text: 'Rayleigh ' } },
+          }
+          now = 3_000
+          yield {
+            event_type: 'step.delta',
+            index: 0,
+            delta: { type: 'thought_summary', content: { type: 'text', text: 'scattering.' } },
+          }
+          yield { event_type: 'step.delta', index: 0, delta: { type: 'thought_signature', signature: 'c2ln' } }
+          yield { event_type: 'step.stop', index: 0 }
+          yield { event_type: 'step.start', index: 1, step: { type: 'model_output' } }
+          now = 6_000
+          yield { event_type: 'step.delta', index: 1, delta: { type: 'text', text: 'Because of scattering.' } }
+          yield { event_type: 'step.stop', index: 1 }
+          now = 7_000
+          yield {
+            event_type: 'interaction.completed',
+            interaction: { id: 'v1_thought_stream', model: 'gemini-3.8-flash', status: 'completed' },
+          }
+        })()
+      )
+
+      const stream = await gemini.interactions.create({
+        model: 'gemini-3.8-flash',
+        input: 'Why is the sky blue?',
+        stream: true,
+        generation_config: { thinking_level: 'high', thinking_summaries: 'auto' },
+      })
+      for await (const _event of stream) {
+        // drain
+      }
+    } finally {
+      dateNow.mockRestore()
+    }
+
+    const { properties } = captured(posthog)
+    expect(properties.$ai_output_choices).toEqual([
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'Rayleigh scattering.' },
+          { type: 'text', text: 'Because of scattering.' },
+        ],
+      },
+    ])
+    expect(properties.$ai_time_to_first_token).toBe(0.2)
+    expect(properties.$ai_latency).toBe(6)
+  })
+
   test('records the actual Interactions generation settings', async () => {
     const { posthog, gemini } = setup()
     provider.create.mockResolvedValue(textInteraction)
