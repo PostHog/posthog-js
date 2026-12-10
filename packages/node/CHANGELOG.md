@@ -1,5 +1,28 @@
 # posthog-node
 
+## 6.9.0
+
+### Minor Changes
+
+- [#5968](https://github.com/PostHog/posthog-js/pull/5968) [`8cee98d`](https://github.com/PostHog/posthog-js/commit/8cee98dcd4a60b71294fdac7db9268086c1242bb) Thanks [@ablaszkiewicz](https://github.com/ablaszkiewicz)! - Send the debug IDs of Bun bundles and compiled executables with exceptions, so error tracking can use source maps uploaded with the PostHog CLI.
+  (2026-12-10)
+
+- [#5968](https://github.com/PostHog/posthog-js/pull/5968) [`8cee98d`](https://github.com/PostHog/posthog-js/commit/8cee98dcd4a60b71294fdac7db9268086c1242bb) Thanks [@ablaszkiewicz](https://github.com/ablaszkiewicz)! - With `enableExceptionAutocapture`, capture the errors that `Bun.serve` handlers throw, with the request's properties. A `captureException` call for the same error in the app's `error` handler wins. An async `error` handler is waited for, for up to a minute, so a `captureException` call after an `await` wins too. The exception rate limiter applies, in buckets apart from those of process errors, so request errors never use up the buckets that process errors need. Request errors of every type also share one bucket: a burst of 99, then 100 every ten seconds. While clients for more than one project have exception autocapture on, these errors are not captured automatically.
+  (2026-12-10)
+
+### Patch Changes
+
+- [#5968](https://github.com/PostHog/posthog-js/pull/5968) [`8cee98d`](https://github.com/PostHog/posthog-js/commit/8cee98dcd4a60b71294fdac7db9268086c1242bb) Thanks [@ablaszkiewicz](https://github.com/ablaszkiewicz)! - Keep the exception rate limiter's buckets in a `Map`, so an exception named `__proto__` counts like any other name and never reaches `Object.prototype`. A new `maxBuckets` option caps the keys with a bucket of their own, and posthog-node uses it, so exception names that come from requests can't grow memory: exceptions past the first 1000 types, or with a type longer than 200 characters, share one bucket.
+  (2026-12-10)
+
+- [#5968](https://github.com/PostHog/posthog-js/pull/5968) [`8cee98d`](https://github.com/PostHog/posthog-js/commit/8cee98dcd4a60b71294fdac7db9268086c1242bb) Thanks [@ablaszkiewicz](https://github.com/ablaszkiewicz)! - When a visitor's consent cookie opts out, the exception `createReactRouterErrorHandler` captures for their request takes no property or option from the active context, `register()` or `registerOptions()`, and no trace or span ID from the active span, since any of those can identify the visitor.
+  (2026-12-10)
+
+- [#5968](https://github.com/PostHog/posthog-js/pull/5968) [`8cee98d`](https://github.com/PostHog/posthog-js/commit/8cee98dcd4a60b71294fdac7db9268086c1242bb) Thanks [@ablaszkiewicz](https://github.com/ablaszkiewicz)! - Parse stack frames after a multiline error message, so a line of the message, such as request input, is never read as a frame.
+  (2026-12-10)
+- Updated dependencies [[`8cee98d`](https://github.com/PostHog/posthog-js/commit/8cee98dcd4a60b71294fdac7db9268086c1242bb), [`8cee98d`](https://github.com/PostHog/posthog-js/commit/8cee98dcd4a60b71294fdac7db9268086c1242bb), [`8cee98d`](https://github.com/PostHog/posthog-js/commit/8cee98dcd4a60b71294fdac7db9268086c1242bb)]:
+  - @posthog/core@1.73.0
+
 ## 6.8.4
 
 ### Patch Changes

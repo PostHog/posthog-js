@@ -1,6 +1,7 @@
 import { context, trace, TraceFlags, type Span, type SpanContext } from '@opentelemetry/api'
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks'
 import { PostHog } from '@/entrypoints/index.node'
+import { captureRequestException } from '@/extensions/request-exception'
 
 const traceId = '4bf92f3577b34da6a3ce929d0e0e4736'
 const spanId = '00f067aa0ba902b7'
@@ -129,6 +130,27 @@ describe('exception trace context', () => {
       $trace_id: traceId,
       $span_id: spanId,
     })
+  })
+
+  // A trace or span ID would link the event to the request's traces and logs.
+  it('leaves the IDs off a request exception for a visitor who opted out', async () => {
+    const events: any[] = []
+    client.on('capture', (event) => events.push(event))
+    const request = new Request('https://shop.example/checkout', {
+      headers: { cookie: '__ph_opt_in_out_test-token=0' },
+    })
+
+    await withSpan({ traceId, spanId, traceFlags: TraceFlags.SAMPLED }, async () => {
+      await captureRequestException(client, new Error('Payment declined'), request, {
+        source: 'react_router.handle_error',
+      })
+      await client.flush()
+    })
+
+    const event = events.find((event) => event.event === '$exception')
+    expect(event?.properties).toMatchObject({ $exception_source: 'react_router.handle_error' })
+    expect(event?.properties).not.toHaveProperty('$trace_id')
+    expect(event?.properties).not.toHaveProperty('$span_id')
   })
 
   it('does not add trace IDs to other events', async () => {

@@ -283,6 +283,31 @@ describe('Surveys: back button', () => {
         expect(lastCall.responses).not.toHaveProperty('$survey_response_q2')
     })
 
+    test('skipping a question answered before going back replaces the earlier partial response', async () => {
+        const survey = {
+            ...baseSurvey,
+            enable_partial_responses: true,
+            questions: [
+                { type: SurveyQuestionType.Open, question: 'Question 1', id: 'q1', optional: true },
+                { type: SurveyQuestionType.Open, question: 'Question 2', id: 'q2' },
+            ],
+        }
+        render(<SurveyPopup survey={survey} removeSurveyFromFocus={vi.fn()} isPopup posthog={host as any} />)
+
+        fireEvent.input(screen.getByRole('textbox'), { target: { value: 'withdrawn' } })
+        fireEvent.click(screen.getByRole('button', { name: /^submit$/i }))
+        await waitFor(() => expect(screen.getByText('Question 2')).toBeVisible())
+        fireEvent.click(screen.getByRole('button', { name: /go to previous question/i }))
+        await waitFor(() => expect(screen.getByText('Question 1')).toBeVisible())
+
+        mockedSendSurveyEvent.mockClear()
+        fireEvent.click(screen.getByRole('button', { name: 'Skip' }))
+        await waitFor(() => expect(screen.getByText('Question 2')).toBeVisible())
+
+        expect(mockedSendSurveyEvent).toHaveBeenCalledOnce()
+        expect(mockedSendSurveyEvent.mock.calls[0][0].responses).toEqual({ $survey_response_q1: null })
+    })
+
     test('uses custom backButtonText from appearance', async () => {
         const survey = {
             ...baseSurvey,

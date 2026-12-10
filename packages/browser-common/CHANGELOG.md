@@ -1,5 +1,30 @@
 # @posthog/browser-common
 
+## 0.16.3
+
+### Patch Changes
+
+- [#6102](https://github.com/PostHog/posthog-js/pull/6102) [`66a4ed5`](https://github.com/PostHog/posthog-js/commit/66a4ed50f3c652eccf536d303658907f6dbdc894) Thanks [@ioannisj](https://github.com/ioannisj)! - Fix stale cross-origin iframe content in session replay after a full snapshot; the page and the iframe both need this SDK version. In standalone @posthog/rrweb, events relayed from cross-origin iframes no longer count toward checkoutEveryNth.
+  (2026-12-10)
+
+## 0.16.2
+
+### Patch Changes
+
+- [#6109](https://github.com/PostHog/posthog-js/pull/6109) [`8bcb037`](https://github.com/PostHog/posthog-js/commit/8bcb037ca22538355bc34224951efa411aa5ac1b) Thanks [@gantoine](https://github.com/gantoine)! - Skipping an optional survey question now records no answer (`null`) for every question type, instead of `""` for open text and `[]` for multiple choice. Blank text and empty lists no longer count as answers, so a survey dismissed or abandoned after only skipping is no longer reported as partially completed. With partial responses enabled, no in-progress `survey sent` event is sent until a question has an answer.
+  (2026-12-10)
+- Updated dependencies [[`8bcb037`](https://github.com/PostHog/posthog-js/commit/8bcb037ca22538355bc34224951efa411aa5ac1b)]:
+  - @posthog/core@1.72.2
+
+## 0.16.1
+
+### Patch Changes
+
+- [#6118](https://github.com/PostHog/posthog-js/pull/6118) [`26b5a33`](https://github.com/PostHog/posthog-js/commit/26b5a3325292c2142a4e1728d04e5effb867b17f) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Fix surveys sending two completed `survey sent` events when a visitor quickly taps two auto-submitting choices or double-clicks Submit.
+  (2026-12-09)
+- Updated dependencies [[`318b6b9`](https://github.com/PostHog/posthog-js/commit/318b6b985b56c309da4ae24c1f99f44451115157)]:
+  - @posthog/core@1.72.1
+
 ## 0.16.0
 
 ### Minor Changes

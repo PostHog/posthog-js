@@ -105,6 +105,18 @@ describe('captureException', () => {
       expect(result.$exception_list[0].value).toBe('tool blew up')
     })
 
+    it('does not infer a thrown exception type from result text', () => {
+      const result = captureException({
+        content: [{ type: 'text', text: 'TypeError: tool blew up' }],
+        isError: true,
+      })
+      expect(result.$exception_list[0]).toMatchObject({
+        type: 'Error',
+        value: 'TypeError: tool blew up',
+        mechanism: { synthetic: true },
+      })
+    })
+
     it('joins multiple text parts', () => {
       const result = captureException({
         content: [

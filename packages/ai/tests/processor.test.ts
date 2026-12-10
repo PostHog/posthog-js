@@ -9,10 +9,11 @@ vi.mock('@opentelemetry/exporter-trace-otlp-http', () => ({
 
 type ExportCallback = (result: { code: number; error?: Error }) => void
 
-function mockExporter(code = 0): { export: vi.Mock; shutdown: vi.Mock } {
+function mockExporter(code = 0): { export: vi.Mock; shutdown: vi.Mock; forceFlush: vi.Mock } {
   const exporter = {
     export: vi.fn((_spans: ReadableSpan[], callback: ExportCallback) => callback({ code })),
     shutdown: vi.fn().mockResolvedValue(undefined),
+    forceFlush: vi.fn().mockResolvedValue(undefined),
   }
   vi.mocked(OTLPTraceExporter).mockImplementation(function () {
     return exporter
@@ -136,6 +137,7 @@ describe('PostHogSpanProcessor batching', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+    vi.unstubAllEnvs()
   })
 
   it('exports queued AI spans in one batch on forceFlush', async () => {
@@ -172,12 +174,231 @@ describe('PostHogSpanProcessor batching', () => {
     const exporter = mockExporter()
     const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
 
-    for (let i = 0; i < 512; i++) {
+    for (let i = 0; i < 100; i++) {
       processor.onEnd(makeSpan('gen_ai.chat'))
     }
 
     expect(exporter.export).toHaveBeenCalledTimes(1)
-    expect(exporter.export.mock.calls[0][0]).toHaveLength(512)
+    expect(exporter.export.mock.calls[0][0]).toHaveLength(100)
+  })
+
+  it('keeps each export within the 100-span endpoint limit', async () => {
+    const exporter = mockExporter()
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 150; i++) {
+      processor.onEnd(makeSpan(`gen_ai.chat.${i}`))
+    }
+    await processor.forceFlush()
+
+    const batches: ReadableSpan[][] = exporter.export.mock.calls.map((call) => call[0])
+    expect(batches.map((batch) => batch.length)).toEqual([100, 50])
+    expect(batches.flat().map((span) => span.name)).toEqual(Array.from({ length: 150 }, (_, i) => `gen_ai.chat.${i}`))
+  })
+
+  it('waits on forceFlush for a full batch that was exported automatically', async () => {
+    const exporter = mockExporter()
+    let release!: () => void
+    const sent = new Promise<void>((resolve) => (release = resolve))
+    exporter.export.mockImplementation((_spans: ReadableSpan[], callback: ExportCallback) => {
+      void sent.then(() => callback({ code: 0 }))
+    })
+    exporter.forceFlush.mockImplementation(() => sent)
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 100; i++) {
+      processor.onEnd(makeSpan('gen_ai.chat'))
+    }
+    expect(exporter.export).toHaveBeenCalledTimes(1)
+
+    let flushed = false
+    const flush = processor.forceFlush().then(() => {
+      flushed = true
+    })
+    for (let i = 0; i < 10; i++) {
+      await Promise.resolve()
+    }
+    expect(flushed).toBe(false)
+
+    release()
+    await flush
+    expect(flushed).toBe(true)
+  })
+
+  it('sends one batch at a time so flushes stay under the concurrent export limit', async () => {
+    const exporter = mockExporter()
+    let inFlight = 0
+    let maxInFlight = 0
+    exporter.export.mockImplementation((_spans: ReadableSpan[], callback: ExportCallback) => {
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      queueMicrotask(() => {
+        inFlight--
+        callback({ code: 0 })
+      })
+    })
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 350; i++) {
+      processor.onEnd(makeSpan(`gen_ai.chat.${i}`))
+    }
+    await processor.forceFlush()
+
+    expect(maxInFlight).toBe(1)
+    const batches: ReadableSpan[][] = exporter.export.mock.calls.map((call) => call[0])
+    expect(batches.map((batch) => batch.length)).toEqual([100, 100, 100, 50])
+    expect(batches.flat().map((span) => span.name)).toEqual(Array.from({ length: 350 }, (_, i) => `gen_ai.chat.${i}`))
+  })
+
+  it('honors a smaller OTEL_BSP_MAX_EXPORT_BATCH_SIZE', async () => {
+    vi.stubEnv('OTEL_BSP_MAX_EXPORT_BATCH_SIZE', '2')
+    const exporter = mockExporter()
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 5; i++) {
+      processor.onEnd(makeSpan(`gen_ai.chat.${i}`))
+    }
+    await processor.forceFlush()
+
+    expect(exporter.export.mock.calls.map((call) => call[0].length)).toEqual([2, 2, 1])
+    vi.unstubAllEnvs()
+  })
+
+  it('caps a larger OTEL_BSP_MAX_EXPORT_BATCH_SIZE at the 100-span endpoint limit', async () => {
+    vi.stubEnv('OTEL_BSP_MAX_EXPORT_BATCH_SIZE', '512')
+    const exporter = mockExporter()
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 150; i++) {
+      processor.onEnd(makeSpan(`gen_ai.chat.${i}`))
+    }
+    await processor.forceFlush()
+
+    expect(exporter.export.mock.calls.map((call) => call[0].length)).toEqual([100, 50])
+    vi.unstubAllEnvs()
+  })
+
+  async function flushWhileAnsweringExports(
+    processor: PostHogSpanProcessor,
+    pending: ExportCallback[]
+  ): Promise<unknown> {
+    let error: unknown
+    const flush = processor.forceFlush().catch((e) => {
+      error = e
+    })
+    while (pending.length) {
+      pending.shift()!({ code: 0 })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    await flush
+    return error
+  }
+
+  it('sends a full default-size flush while a batch is already in flight', async () => {
+    const exporter = mockExporter()
+    const pending: ExportCallback[] = []
+    exporter.export.mockImplementation((_spans: ReadableSpan[], callback: ExportCallback) => pending.push(callback))
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 100 + 2048; i++) {
+      processor.onEnd(makeSpan('gen_ai.chat'))
+    }
+    const error = await flushWhileAnsweringExports(processor, pending)
+
+    expect(error).toBeUndefined()
+    expect(exporter.export.mock.calls.reduce((sum, call) => sum + call[0].length, 0)).toBe(2148)
+  })
+
+  it('sizes the queue from OTEL_BSP_MAX_QUEUE_SIZE and sends a full flush of it', async () => {
+    vi.stubEnv('OTEL_BSP_MAX_QUEUE_SIZE', '4096')
+    const exporter = mockExporter()
+    const pending: ExportCallback[] = []
+    exporter.export.mockImplementation((_spans: ReadableSpan[], callback: ExportCallback) => pending.push(callback))
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 100 + 4096; i++) {
+      processor.onEnd(makeSpan('gen_ai.chat'))
+    }
+    const error = await flushWhileAnsweringExports(processor, pending)
+
+    expect(error).toBeUndefined()
+    expect(exporter.export.mock.calls.reduce((sum, call) => sum + call[0].length, 0)).toBe(4196)
+  })
+
+  it('settles forceFlush only after every batch is sent, even past the per-batch timeout', async () => {
+    vi.useFakeTimers()
+    const exporter = mockExporter()
+    let sent = 0
+    exporter.export.mockImplementation((spans: ReadableSpan[], callback: ExportCallback) => {
+      sent += spans.length
+      setTimeout(() => callback({ code: 0 }), 2000)
+    })
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 2000; i++) {
+      processor.onEnd(makeSpan('gen_ai.chat'))
+    }
+    let sentAtSettle = -1
+    const recordSettle = (): void => {
+      sentAtSettle = sent
+    }
+    void processor.forceFlush().then(recordSettle, recordSettle)
+    await vi.advanceTimersByTimeAsync(60000)
+
+    expect(sentAtSettle).toBe(2000)
+  })
+
+  it('resolves shutdown only after every batch is sent and the exporter is shut down', async () => {
+    vi.useFakeTimers()
+    const exporter = mockExporter()
+    let sent = 0
+    exporter.export.mockImplementation((spans: ReadableSpan[], callback: ExportCallback) => {
+      sent += spans.length
+      setTimeout(() => callback({ code: 0 }), 2000)
+    })
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 2000; i++) {
+      processor.onEnd(makeSpan('gen_ai.chat'))
+    }
+    let settled = { outcome: '', sent: -1, shutdownCalls: -1 }
+    const record = (outcome: string) => (): void => {
+      settled = { outcome, sent, shutdownCalls: exporter.shutdown.mock.calls.length }
+    }
+    void processor.shutdown().then(record('resolved'), record('rejected'))
+    await vi.advanceTimersByTimeAsync(60000)
+
+    expect(settled).toEqual({ outcome: 'resolved', sent: 2000, shutdownCalls: 1 })
+  })
+
+  it('scales the per-batch timeout from OTEL_BSP_EXPORT_TIMEOUT', async () => {
+    vi.stubEnv('OTEL_BSP_EXPORT_TIMEOUT', '100')
+    vi.useFakeTimers()
+    const exporter = mockExporter()
+    exporter.export.mockImplementation((_spans: ReadableSpan[], callback: ExportCallback) => {
+      setTimeout(() => callback({ code: 0 }), 5000)
+    })
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+    processor.onEnd(makeSpan('gen_ai.chat'))
+
+    let outcome = ''
+    void processor.forceFlush().then(
+      () => (outcome = 'resolved'),
+      () => (outcome = 'rejected')
+    )
+    await vi.advanceTimersByTimeAsync(6000)
+
+    expect(outcome).toBe('rejected')
+    vi.unstubAllEnvs()
+  })
+
+  it('shuts the exporter down even when a batch fails during shutdown', async () => {
+    const exporter = mockExporter(1)
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+    processor.onEnd(makeSpan('gen_ai.chat'))
+
+    await expect(processor.shutdown()).rejects.toBeDefined()
+    expect(exporter.shutdown).toHaveBeenCalledTimes(1)
   })
 
   it('rejects forceFlush when the export fails', async () => {

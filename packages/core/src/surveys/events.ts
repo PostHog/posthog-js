@@ -1,6 +1,6 @@
 import { SurveyWithIteration } from './keys'
 import { SurveyResponses, SurveyResponseValue } from '../types'
-import { isArray, isNullish, isUndefined } from '../utils'
+import { isArray, isNullish, isString, isUndefined } from '../utils'
 
 export const SURVEY_LANGUAGE_PROPERTY = '$survey_language'
 
@@ -64,7 +64,7 @@ export function recordSurveyAnswer(
   // $survey_questions[].question in sent/dismissed events reflects the language
   // the user saw when they answered, not the language active at event-fire time.
   return {
-    responses: { ...responses, [getSurveyResponseKey(questionId)]: response },
+    responses: { ...responses, [getSurveyResponseKey(questionId)]: isSurveyAnswer(response) ? response : null },
     questionSnapshots: question?.id ? { ...questionSnapshots, [question.id]: question.question } : questionSnapshots,
   }
 }
@@ -96,8 +96,21 @@ export function buildSurveyResponseEventProperties({
   }
 }
 
+function isSurveyAnswer(response: SurveyResponseValue | undefined): boolean {
+  if (isNullish(response)) {
+    return false
+  }
+  if (isString(response)) {
+    return response.trim() !== ''
+  }
+  if (isArray(response)) {
+    return response.length > 0
+  }
+  return true
+}
+
 export function surveyHasResponses(responses: SurveyResponses = {}): boolean {
-  return Object.values(responses).some((response) => !isNullish(response))
+  return Object.values(responses).some(isSurveyAnswer)
 }
 
 export function getSurveyInteractionProperty(survey: SurveyWithIteration, action: string): string {

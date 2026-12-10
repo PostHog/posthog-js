@@ -1,5 +1,26 @@
 # posthog-ai
 
+## 8.24.6
+
+### Patch Changes
+
+- [#6106](https://github.com/PostHog/posthog-js/pull/6106) [`dfa8b89`](https://github.com/PostHog/posthog-js/commit/dfa8b8912e0b969834845f187743b9ef0524a461) Thanks [@ioannisj](https://github.com/ioannisj)! - Keep OpenTelemetry exports to PostHog at 100 AI spans per request, so large flushes are no longer rejected.
+  (2026-12-10)
+
+## 8.24.5
+
+### Patch Changes
+
+- [#6139](https://github.com/PostHog/posthog-js/pull/6139) [`a2a6d0e`](https://github.com/PostHog/posthog-js/commit/a2a6d0ef9f584687959478f9ffb57ed1c0cd0600) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - Fix Gemini Interactions dropping thought summaries: `thought` steps are now captured as `reasoning` in `$ai_output_choices`, and streamed `thought_summary` deltas start `$ai_time_to_first_token`.
+  (2026-12-10)
+
+## 8.24.4
+
+### Patch Changes
+
+- [#6136](https://github.com/PostHog/posthog-js/pull/6136) [`80fdfa5`](https://github.com/PostHog/posthog-js/commit/80fdfa5e524cd7d4c667afe6ec2978738407c544) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - Fix Gemini `generateContentStream` time to first token ignoring streamed thought parts, so `$ai_time_to_first_token` no longer includes the whole thinking phase when `includeThoughts` is on.
+  (2026-12-09)
+
 ## 8.24.3
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # posthog-js-lite
 
+## 4.14.4
+
+### Patch Changes
+
+- [#6128](https://github.com/PostHog/posthog-js/pull/6128) [`da0e787`](https://github.com/PostHog/posthog-js/commit/da0e7879665a6c93c94f1416a7c15bce94438420) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Send queued events when the page unloads (navigation, reload or tab close), so batched events captured just before leaving are much less likely to be lost
+  (2026-12-09)
+
 ## 4.14.3
 
 ### Patch Changes

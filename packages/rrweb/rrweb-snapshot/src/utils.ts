@@ -151,6 +151,31 @@ export function escapeImportStatement(rule: CSSImportRule): string {
   return statement.join(' ') + ';';
 }
 
+// An `@import`'s layer, supports() and media conditions apply to the rules it
+// imports, so they wrap the inlined text. `@import` (an unreadable nested
+// sheet) and `@namespace` are invalid inside a block and would be dropped on
+// replay with the rules they bring, so text holding either stays unwrapped, as
+// does a layer name that may need escaping (see `CSS_LAYER_NAME`).
+// `mediaText` is the only condition a page can change after load.
+function inlineImport(
+  rule: CSSImportRule,
+  css: string | null,
+  mediaText = rule.media.mediaText,
+): string | null {
+  const { layerName, supportsText } = rule;
+  if (
+    !css ||
+    /@(import|namespace)/.test(css) ||
+    (layerName && !CSS_LAYER_NAME.test(layerName))
+  ) {
+    return css;
+  }
+  if (layerName != null) css = `@layer ${layerName}{${css}}`;
+  if (supportsText) css = `@supports (${supportsText}){${css}}`;
+  if (mediaText) css = `@media ${mediaText}{${css}}`;
+  return css;
+}
+
 // `stringifyStylesheet` recurses into `@import`ed sheets, so only the outermost
 // call owns the wall-clock measurement - otherwise nested sheets get counted twice.
 let stringifyStylesheetDepth = 0;
@@ -191,7 +216,7 @@ export function stringifyRule(rule: CSSRule, sheetHref: string | null): string {
       importStringified =
         // for same-origin stylesheets,
         // we can access the imported stylesheet rules directly
-        stringifyStylesheet(rule.styleSheet) ||
+        inlineImport(rule, stringifyStylesheet(rule.styleSheet)) ||
         // work around browser issues with the raw string `@import url(...)` statement
         escapeImportStatement(rule);
     } catch (error) {
@@ -434,6 +459,7 @@ type CapturedImport = {
   sheet: CSSStyleSheet;
   rules: CSSRule[];
   sheetHref: string | null;
+  mediaText: string;
 } | null;
 
 export function createStylesheetTextCursor(
@@ -489,7 +515,12 @@ export function createStylesheetTextCursor(
           sheetHref = imported.ownerNode.baseURI;
         }
         const snapshot = Array.from(importedRules);
-        capturedImports.set(rule, { sheet: imported, rules: snapshot, sheetHref });
+        capturedImports.set(rule, {
+          sheet: imported,
+          rules: snapshot,
+          sheetHref,
+          mediaText: rule.media.mediaText,
+        });
         walk.push({ sheet: imported, rules: snapshot, index: 0 });
       } catch (e) {
         // unreadable (e.g. cross-origin): traversal keeps the statement fallback
@@ -610,7 +641,10 @@ export function createStylesheetTextCursor(
     try {
       let importStringified: string | null;
       try {
-        importStringified = nested || escapeImportStatement(rule);
+        const captured = capturedImports.get(rule);
+        importStringified =
+          (captured && inlineImport(rule, nested, captured.mediaText)) ||
+          escapeImportStatement(rule);
       } catch (e) {
         importStringified = rule.cssText;
       }

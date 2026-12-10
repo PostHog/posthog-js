@@ -77,6 +77,9 @@ export interface StackFrame {
   addr_mode?: string
   vars?: { [key: string]: JsonType }
   chunk_id?: string
+  // The runtime already applied this chunk's source map to the frame, so the server must not map the
+  // position again and only reads source lines from the chunk's uploaded map.
+  mapped_chunk_id?: string
 }
 
 export interface CoercingContext extends EventHint {

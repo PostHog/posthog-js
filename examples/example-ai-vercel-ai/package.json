@@ -2,7 +2,7 @@
     "name": "example-ai-vercel-ai",
     "version": "0.1.0",
     "private": true,
-    "packageManager": "pnpm@10.33.0",
+    "packageManager": "pnpm@10.34.9",
     "scripts": {
         "generate": "tsx generate-text.ts",
         "stream": "tsx stream-text.ts",

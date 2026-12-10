@@ -1,5 +1,60 @@
 # posthog-js
 
+## 1.458.6
+
+### Patch Changes
+
+- [#6102](https://github.com/PostHog/posthog-js/pull/6102) [`66a4ed5`](https://github.com/PostHog/posthog-js/commit/66a4ed50f3c652eccf536d303658907f6dbdc894) Thanks [@ioannisj](https://github.com/ioannisj)! - Fix stale cross-origin iframe content in session replay after a full snapshot; the page and the iframe both need this SDK version. In standalone @posthog/rrweb, events relayed from cross-origin iframes no longer count toward checkoutEveryNth.
+  (2026-12-10)
+- Updated dependencies [[`66a4ed5`](https://github.com/PostHog/posthog-js/commit/66a4ed50f3c652eccf536d303658907f6dbdc894)]:
+  - @posthog/browser-common@0.16.3
+
+## 1.458.5
+
+### Patch Changes
+
+- [#6109](https://github.com/PostHog/posthog-js/pull/6109) [`8bcb037`](https://github.com/PostHog/posthog-js/commit/8bcb037ca22538355bc34224951efa411aa5ac1b) Thanks [@gantoine](https://github.com/gantoine)! - Skipping an optional survey question now records no answer (`null`) for every question type, instead of `""` for open text and `[]` for multiple choice. Blank text and empty lists no longer count as answers, so a survey dismissed or abandoned after only skipping is no longer reported as partially completed. With partial responses enabled, no in-progress `survey sent` event is sent until a question has an answer.
+  (2026-12-10)
+- Updated dependencies [[`8bcb037`](https://github.com/PostHog/posthog-js/commit/8bcb037ca22538355bc34224951efa411aa5ac1b)]:
+  - @posthog/core@1.72.2
+  - @posthog/browser-common@0.16.2
+
+## 1.458.4
+
+### Patch Changes
+
+- [#6104](https://github.com/PostHog/posthog-js/pull/6104) [`5f95ec2`](https://github.com/PostHog/posthog-js/commit/5f95ec231f52f00587f9f75c6eb08e532ef24b0a) Thanks [@ksvat](https://github.com/ksvat)! - Keep session replay from one PostHog instance out of another instance's recording when two record the same page
+  (2026-12-10)
+
+## 1.458.3
+
+### Patch Changes
+
+- [#6103](https://github.com/PostHog/posthog-js/pull/6103) [`f09ccda`](https://github.com/PostHog/posthog-js/commit/f09ccda607723eb89076d5655a01b8a019f92809) Thanks [@ksvat](https://github.com/ksvat)! - Decode only the canvas argument types the recorder produces during replay, and apply only canvas context methods and properties.
+  (2026-12-09)
+
+- [#6107](https://github.com/PostHog/posthog-js/pull/6107) [`3e4ce0f`](https://github.com/PostHog/posthog-js/commit/3e4ce0f6dfde6bc8dfef8406ae20dff50433d750) Thanks [@ksvat](https://github.com/ksvat)! - Apply only the canvas API's own methods and setters during canvas replay, and report recorded WebGL references to objects that replay never created.
+  (2026-12-09)
+
+- [`f06586f`](https://github.com/PostHog/posthog-js/commit/f06586f7ee396e00e70a78f69096ec5bd1641372) Thanks [@ksvat](https://github.com/ksvat)! - Load a recorded canvas image during replay only when every argument of its command is supported.
+  (2026-12-09)
+
+- [#6129](https://github.com/PostHog/posthog-js/pull/6129) [`8d21903`](https://github.com/PostHog/posthog-js/commit/8d21903fc375d1e8216d90c5bf19e719a52ae146) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Fix session replay dropping the `layer()`, `supports()` and media conditions of a same-origin `@import`, which made layered or print-only stylesheets apply differently in the replay than on the page. An imported sheet that itself imports a cross-origin sheet, or declares `@namespace`, is still recorded without its conditions, so the nested sheet keeps loading in the replay.
+  (2026-12-09)
+
+## 1.458.2
+
+### Patch Changes
+
+- [#6124](https://github.com/PostHog/posthog-js/pull/6124) [`318b6b9`](https://github.com/PostHog/posthog-js/commit/318b6b985b56c309da4ae24c1f99f44451115157) Thanks [@marandaneto](https://github.com/marandaneto)! - Reduce main-thread blocking when gzipping large request bodies in Firefox
+  (2026-12-09)
+
+- [#6118](https://github.com/PostHog/posthog-js/pull/6118) [`26b5a33`](https://github.com/PostHog/posthog-js/commit/26b5a3325292c2142a4e1728d04e5effb867b17f) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Fix surveys sending two completed `survey sent` events when a visitor quickly taps two auto-submitting choices or double-clicks Submit.
+  (2026-12-09)
+- Updated dependencies [[`318b6b9`](https://github.com/PostHog/posthog-js/commit/318b6b985b56c309da4ae24c1f99f44451115157), [`26b5a33`](https://github.com/PostHog/posthog-js/commit/26b5a3325292c2142a4e1728d04e5effb867b17f)]:
+  - @posthog/core@1.72.1
+  - @posthog/browser-common@0.16.1
+
 ## 1.458.1
 
 ### Patch Changes
