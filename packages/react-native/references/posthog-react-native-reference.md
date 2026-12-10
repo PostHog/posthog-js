@@ -157,6 +157,8 @@ Then wrap your app in `PostHogProvider` with your project token and host from yo
 npm install posthog-react-native
 ```
 
+Install the storage and device peer dependencies listed in the [install guide](https://posthog.com/docs/product-analytics/installation/react-native) for Expo or bare React Native. On React Native Web and macOS, use `@react-native-async-storage/async-storage` rather than `expo-file-system`.
+
 ### Initialize
 
 Wrap your app in `PostHogProvider`.
@@ -220,6 +222,89 @@ export function App() {
 - If you run a website and mobile app together, [group them in one project](https://posthog.com/docs/settings/projects) to track users across platforms.
 - If a firewall or WAF blocks PostHog requests, allowlist PostHog's public IPs listed in the [webhook IP allowlist](https://posthog.com/docs/data-pipelines/destinations/webhook).
 
+### Label autocaptured views
+
+Enable touch autocapture on `PostHogProvider` to capture `$autocapture` events with a view hierarchy snapshot for its children. By default, PostHog names touched elements from the React component `displayName` or `name`.
+
+Set `ph-label` to override an element's label, or add `ph-no-capture` to ignore the entire touch event whenever that prop appears anywhere in the touched view's ancestor hierarchy.
+
+```tsx
+<View ph-label="my-special-label" />
+<View ph-no-capture>
+  <Text>Sensitive view here</Text>
+</View>
+```
+
+When `captureScreens` is enabled, PostHog tracks only the screen name by default. Pass `navigation` to `autocapture` to transform names or attach route params.
+
+`routeToProperties` receives the screen name returned by `routeToName`. Return `undefined` to omit params on sensitive screens.
+
+```tsx
+<PostHogProvider
+  projectToken="<ph_project_token>"
+  autocapture={{
+    captureTouches: true,
+    captureScreens: true,
+    navigation: {
+      routeToName: (name, params) => (name !== 'SensitiveScreen' && params?.id ? `${name}/${params.id}` : name),
+      routeToProperties: (name, params) => (name === 'SensitiveScreen' ? undefined : params),
+    },
+  }}
+>
+  <YourApp />
+</PostHogProvider>
+```
+
+### Filter with before_send
+
+Pass `before_send` via `PostHogProvider`'s `options` prop or `new PostHog(...)` to edit, redact, or drop JavaScript events before they queue. Return the event to send it, or `null` to drop it.
+
+```tsx
+const IGNORED_SCREENS = new Set(['Splash', 'Debug'])
+
+<PostHogProvider
+  projectToken="<ph_project_token>"
+  options={{
+    host: 'https://us.i.posthog.com',
+    before_send: (event) => {
+      // Filter autocaptured screens (swap to an allowlist to keep only listed screens)
+      if (event?.event === '$screen') {
+        const screenName = event.properties?.['$screen_name'] as string | undefined
+        return screenName && IGNORED_SCREENS.has(screenName) ? null : event
+      }
+
+      // Redact sensitive properties
+      if (event?.properties?.email) {
+        event.properties.email = '***'
+      }
+
+      // Customize or suppress $exception events
+      if (event?.event === '$exception') {
+        const exception = (event.properties?.['$exception_list'] as Array<{ type?: string }> | undefined)?.[0]
+        if (exception?.type === 'IgnoredError') {
+          return null
+        }
+        event.properties = {
+          ...event.properties,
+          custom_property: 'custom_value',
+          $exception_fingerprint: 'MyCustomGroup',
+        }
+      }
+
+      return event
+    },
+  }}
+>
+  <YourApp />
+</PostHogProvider>
+```
+
+To inspect events during debugging without sending them, log `event?.event` and `event?.properties` in `before_send` and return `null`.
+
+`before_send` runs only on events captured in JavaScript. Native events from `@posthog/react-native-plugin` (native crash reports from the previous launch, push notification opens, and session replay) never reach it.
+
+Fatal JavaScript errors sent natively pass through both hooks. Use `PosthogReactNativePlugin.addBeforeSend` in Swift or Kotlin to [filter native events](https://posthog.com/docs/error-tracking/installation/react-native#filtering-native-events-with-addbeforesend).
+
 ### Choose an iOS dependency path for the native plugin
 
 The optional `@posthog/react-native-plugin` package needs `posthog-ios`. Choose one path to resolve it.
@@ -231,17 +316,24 @@ The optional `@posthog/react-native-plugin` package needs `posthog-ios`. Choose 
 
 The full path uses React Native's experimental integration without CocoaPods. Every native dependency in your app must support it. `--deintegrate` removes CocoaPods from the iOS project, so commit or back up the project first. PostHog verifies this path with an iOS-only React Native 0.87.1 app and React Native Community CLI 20.2.0. It is not verified with Expo.
 
-Both paths need an iOS 15 or later deployment target.
+Both paths need an iOS 15 or later deployment target (macOS 12 or later for React Native macOS apps).
 
 ### Minimum versions
 
-- `disableRemoteFeatureFlags` needs 4.49.0 or later.
+| Feature                                                                                                        | Minimum version                                                 |
+| -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `evaluationContexts`                                                                                           | 4.21.0                                                          |
+| Logs (`captureLog`, `logger`, `flushLogs`)                                                                     | 4.44.0                                                          |
+| `disableRemoteFeatureFlags`                                                                                    | 4.49.0                                                          |
+| Push options (`capturePushNotificationSubscriptions`, `capturePushNotificationOpened`, `pushIdentityProvider`) | 4.62.0 and `@posthog/react-native-plugin` (3.0.0 on 5.x)        |
+| `androidNdkCrashes`                                                                                            | 4.78.0 and `@posthog/react-native-plugin` 2.12.0 (3.0.0 on 5.x) |
+| `setAppLanguage()`                                                                                             | 4.86.0                                                          |
 
 ### Upgrade from an older major
 
 | From  | Change                                                                                                                                                                                                                                                                                                     |
 | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1.x.x | Replace `PostHog.setup(...)` with `new PostHog(token, options)` or `PostHogProvider`. `PostHogProvider` replaces `captureApplicationLifecycleEvents` and `recordScreenViews`. Remove `captureDeepLinks`, `android`, and `iOS`.                                                                             |
+| 1.x.x | Replace `PostHog.setup(...)` with `new PostHog(token, options)` or `PostHogProvider`. Call methods on the instance rather than the `PostHog` class. `PostHogProvider` replaces `captureApplicationLifecycleEvents` and `recordScreenViews`. Remove `captureDeepLinks`, `android`, and `iOS`.               |
 | 2.x.x | Replace `await PostHog.initAsync(...)` with `new PostHog(token, options)`.                                                                                                                                                                                                                                 |
 | 3.x.x | Rename `captureNativeAppLifecycleEvents` and `autocapture={{ captureLifecycleEvents: true }}` to `captureAppLifecycleEvents`. Remove `captureMode` and `maskPhotoLibraryImages`. Call `setPersonPropertiesForFlags` and `setGroupPropertiesForFlags` in place of `personProperties` and `groupProperties`. |
 | 4.x.x | See the [migration guide](https://github.com/PostHog/posthog-js/blob/main/packages/react-native/MIGRATION.md).                                                                                                                                                                                             |
@@ -377,6 +469,12 @@ export function MyApp() {
 
 Captures an event.
 
+Include `$set` or `$set_once` inside `properties` to update person properties alongside the
+event. `$set_once` sets a property only if the user doesn't already have it set.
+
+`$set` and `$set_once` take effect only once a person profile exists under the default
+`personProfiles: 'identified_only'`, such as after `identify()` or `setPersonProperties()`.
+
 #### Parameters
 
 | Parameter | Type | Description |
@@ -393,6 +491,14 @@ Captures an event.
 
 ```js
 posthog.capture('signed_up', { plan: 'pro' })
+```
+
+```js
+// Set person properties alongside an event
+posthog.capture('signed_up', {
+  $set: { plan: 'pro' },
+  $set_once: { initial_referrer: 'app_store' },
+})
 ```
 
 ```js
@@ -446,7 +552,10 @@ successful HTTP status does not mean every event was accepted.
 
 > **identify**(`distinctId`, `properties?`, `options?`): `void`
 
-Associates events with a specific user. Learn more about [identifying users](https://posthog.com/docs/product-analytics/identify)
+Associates events with a specific user. Call `identify()` as soon as you can, typically right
+after login, to link all previously tracked anonymous events to the user. Passed person
+properties are also cached automatically for feature flag evaluation. Learn more about
+[identifying users](https://posthog.com/docs/product-analytics/identify).
 
 #### Parameters
 
@@ -707,7 +816,9 @@ and `$expo_is_embedded_launch` for enabled updates outside development mode. Unk
 are omitted.
 These exception-only fields are separate from the static app metadata controlled by
 `customAppProperties`, including the existing `$app_version` and `$app_build`.
-Override these fields with `additionalProperties`, or remove them using `before_send`.
+Override these fields with `additionalProperties`, or remove them using `before_send`. You can
+also use `before_send` to override `$exception_fingerprint` for custom grouping, or return `null`
+to drop exceptions matching `event.properties?.['$exception_list']?.[0]?.type`.
 
 #### Parameters
 
@@ -748,6 +859,29 @@ Captures errors thrown while rendering its children and shows `fallback` in thei
 
 React also logs render errors to the console, so with console capture enabled each render error is captured twice.
 Set `errorTracking: { autocapture: { console: [] } }` to avoid this.
+
+#### Example
+
+```tsx
+import { PostHogProvider, PostHogErrorBoundary } from 'posthog-react-native'
+import { View, Text } from 'react-native'
+
+const Fallback = ({ error }: { error: unknown }) => (
+  <View>
+    <Text>{error instanceof Error ? error.message : String(error)}</Text>
+  </View>
+)
+
+export function App() {
+  return (
+    <PostHogProvider projectToken="<ph_project_token>">
+      <PostHogErrorBoundary fallback={Fallback} additionalProperties={{ screen: 'home' }}>
+        <YourApp />
+      </PostHogErrorBoundary>
+    </PostHogProvider>
+  )
+}
+```
 
 #### Extends
 
@@ -1055,7 +1189,9 @@ Returns `undefined` when no evaluation is available, such as before flags load, 
 first load, or for a key that isn't in the loaded flags.
 
 Globally inactive flags are omitted from remote responses, so they read as `undefined` rather
-than `false`.
+than `false`. Cached flag values persist in device storage with no TTL until a successful reload
+updates them or `reset()` clears them, so returning users may read cached values until the
+startup refresh finishes.
 
 #### Parameters
 
@@ -1220,8 +1356,9 @@ Any actual internal use case for the session_id should be handled by the session
 
 Associates the current user with a group.
 
-Group analytics allows you to associate the events for that person's session with a group (e.g. teams, organizations, etc.).
-This is a paid feature and is not available on the open-source or free cloud plan.
+Group analytics associates the events for a person's session with a group (such as a team or
+organization). Passed group properties are automatically cached for feature flag evaluation.
+This is a paid feature and isn't available on the open-source or free cloud plan.
 
 #### Parameters
 
@@ -1517,9 +1654,11 @@ posthog.optOut()
 
 Registers super properties that are sent with every event.
 
-Super properties are properties associated with events that are set once and then sent with every capture call.
-They persist across sessions and are stored locally. A registered `$process_person_profile` is left off
-`$identify`, `$create_alias`, `$merge_dangerously`, `$groupidentify`, `$set` and `$set_once` events.
+Super properties attach to every captured event, including `$screen`, autocaptured touches, and
+custom events. They persist across sessions in local storage. This sets event properties only,
+not person properties. Use `setPersonProperties()` or `$set`/`$set_once` to set person properties.
+A registered `$process_person_profile` is left off `$identify`, `$create_alias`,
+`$merge_dangerously`, `$groupidentify`, `$set`, and `$set_once` events.
 
 #### Parameters
 
@@ -2112,14 +2251,20 @@ posthog.unregister('icecream pref')
 
 > **autocapture**(`eventType`, `elements`, `properties?`, `options?`): `void`
 
+Captures a `$autocapture` interaction event with a snapshot of the touched view hierarchy.
+
+`PostHogProvider` calls this automatically for touches on its children when `captureTouches` is
+enabled in `autocapture`. Configure element labels (`ph-label`), exclusions (`ph-no-capture`),
+and captured props through `PostHogAutocaptureOptions`.
+
 #### Parameters
 
-| Parameter | Type |
-| ------ | ------ |
-| `eventType` | `string` |
-| `elements` | `PostHogAutocaptureElement`[] |
-| `properties?` | `PostHogEventProperties` |
-| `options?` | `PostHogCaptureOptions` |
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `eventType` | `string` | Interaction type such as `'touch'` or `'click'` |
+| `elements` | `PostHogAutocaptureElement`[] | Captured React view hierarchy snapshot |
+| `properties?` | `PostHogEventProperties` | Optional properties attached to the `$autocapture` event |
+| `options?` | `PostHogCaptureOptions` | Optional capture options |
 
 #### Returns
 
@@ -2520,10 +2665,10 @@ Sync with plugin-server/src/types.ts
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="property-androidndkcrashes"></a> `androidNdkCrashes?` | `boolean` | Enables autocapture of native C/C++ (NDK) crashes on Android, through the optional native plugin. Requires Android 12 (API 31) or later and exception autocapture enabled in the project's error tracking settings. An NDK crash kills the process immediately, so it is captured on the next app launch from the records the OS kept, which means properties such as `$app_version` and the identity describe that launch rather than the crash. The first launch after enabling this also captures the native crashes the OS still holds from before. For readable stack traces, upload the app's `.so` debug symbols. With Expo, set `uploadNativeSymbols` on the `posthog-react-native/expo` config plugin: https://posthog.com/docs/error-tracking/upload-source-maps/react-native#native-crash-symbolication Ignored on other platforms. Disabled by default. Requires `@posthog/react-native-plugin`. |
-| <a id="property-console"></a> `console?` | `boolean` \| `LogLevel`[] | - |
-| <a id="property-nativecrashes"></a> `nativeCrashes?` | `boolean` | Enables native iOS/Android/macOS crash autocapture through the optional native plugin. On Android this covers Java/Kotlin crashes; native C/C++ (NDK) crashes are enabled with `androidNdkCrashes`. On Apple platforms it covers signal crashes too. Disabled by default. Requires `@posthog/react-native-plugin`. |
-| <a id="property-uncaughtexceptions"></a> `uncaughtExceptions?` | `boolean` | - |
-| <a id="property-unhandledrejections"></a> `unhandledRejections?` | `boolean` | - |
+| <a id="property-console"></a> `console?` | `boolean` \| `LogLevel`[] | Captures `console` calls at the given log levels as `$exception` events. `true` captures `['error']`. Disabled by default. |
+| <a id="property-nativecrashes"></a> `nativeCrashes?` | `boolean` | Enables native iOS, Android, and macOS crash autocapture through `@posthog/react-native-plugin`. On iOS and macOS, this covers every native crash: uncaught Objective-C exceptions, Mach exceptions, and signals such as `SIGSEGV` and `SIGABRT`, including crashes in C/C++ code. On Android, this covers Java and Kotlin crashes only. Enable `androidNdkCrashes` for Android C/C++ (NDK) crashes. Gated by your project's **Enable exception autocapture** setting. Upload native debug symbols at build time for readable stack traces: https://posthog.com/docs/error-tracking/upload-source-maps/react-native#native-crash-symbolication Disabled by default. Requires `@posthog/react-native-plugin`. |
+| <a id="property-uncaughtexceptions"></a> `uncaughtExceptions?` | `boolean` | Captures uncaught JavaScript exceptions as `$exception` events. Disabled by default (`true` when `errorTracking.autocapture` is `true`). |
+| <a id="property-unhandledrejections"></a> `unhandledRejections?` | `boolean` | Captures unhandled promise rejections as `$exception` events. Disabled by default (`true` when `errorTracking.autocapture` is `true`). |
 
 ### `BasicSurveyQuestion`
 
@@ -2937,10 +3082,10 @@ Log capture types
 
 #### Properties
 
-| Property | Type |
-| ------ | ------ |
-| <a id="routetoname"></a> `routeToName?` | (`name`, `params`) => `string` |
-| <a id="routetoproperties"></a> `routeToProperties?` | (`name`, `params`) => `Record`\<`string`, `any`\> |
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="routetoname"></a> `routeToName?` | (`name`, `params`) => `string` | Maps a route name and params to the `$screen_name` sent on `$screen` events. Defaults to the route name as given. |
+| <a id="routetoproperties"></a> `routeToProperties?` | (`name`, `params`) => `Record`\<`string`, `any`\> \| `undefined` | Selects which route params to attach as properties on `$screen` events. Sends no params by default. `name` is the screen name returned by `routeToName`. Return `undefined` to omit params on sensitive screens. |
 
 ### `PostHogAutocaptureOptions`
 
@@ -2950,13 +3095,13 @@ Log capture types
 
 | Property | Type | Description |
 | ------ | ------ | ------ |
-| <a id="capturescreens"></a> `captureScreens?` | `boolean` | Capture the screen name (or route name) and properties Only used for expo-router, @react-navigation/native and react-native-navigation For react-native-navigation, call `initReactNativeNavigation` before using this option. For @react-navigation/native v6 and below, wrap `PostHogProvider` within `NavigationContainer`. For @react-navigation/native v7 and above, because of a library change, you'll need to capture screens manually and disable this option. You can use the `onStateChange` callback from `NavigationContainer` to capture screens with [`PostHog.screen`](#posthogscreen). You can use the `usePostHog()` hook or your own `PostHog` instance to capture screens. Since `captureScreens` is disabled, the navigation mutation object is ignored. See: https://reactnavigation.org/docs/screen-tracking/ For expo-router, expo-router uses @react-navigation/native, but does not expose `NavigationContainer`, so capture screens manually and disable this option. expo-router always has access to a URL, so you can pass the URL to [`PostHog.screen`](#posthogscreen). You can use the `usePostHog()` hook or your own `PostHog` instance to capture screens. Since `captureScreens` is disabled, the navigation mutation object is ignored. See: https://docs.expo.dev/router/reference/screen-tracking/ **Default** `true` |
-| <a id="capturetouches"></a> `captureTouches?` | `boolean` | Enable autocapture of touch events. On React Native Web this also captures `click` events — mouse, trackpad, keyboard activation and programmatic clicks — emitted with `$event_type: 'click'`, since browsers fire `touchend` only for touch input. **Default** `false` |
-| <a id="customlabelprop"></a> `customLabelProp?` | `string` | Custom prop name used to label elements for autocapture **Default** `'ph-label'` |
+| <a id="capturescreens"></a> `captureScreens?` | `boolean` | Capture the screen name (or route name) and properties Only used for expo-router, @react-navigation/native and react-native-navigation For react-native-navigation, call `initReactNativeNavigation` before using this option. For @react-navigation/native v6 and below, wrap `PostHogProvider` within `NavigationContainer`. For @react-navigation/native v7 and above, React Navigation restricts navigation hooks such as `useNavigationState` to components rendered inside a Screen belonging to a Navigator. Automatic screen capture fails when `PostHogProvider` renders outside a screen context, so disable this option and call [`PostHog.screen`](#posthogscreen) manually from `NavigationContainer`'s `onStateChange` callback (or inside each screen). You can use the `usePostHog()` hook or your own `PostHog` instance. Since `captureScreens` is disabled, the navigation mutation object is ignored. See: https://reactnavigation.org/docs/screen-tracking/ For expo-router, expo-router uses @react-navigation/native, but does not expose `NavigationContainer`, so capture screens manually and disable this option. expo-router always has access to a URL, so you can pass the URL to [`PostHog.screen`](#posthogscreen). You can use the `usePostHog()` hook or your own `PostHog` instance to capture screens. Since `captureScreens` is disabled, the navigation mutation object is ignored. See: https://docs.expo.dev/router/reference/screen-tracking/ **Default** `true` |
+| <a id="capturetouches"></a> `captureTouches?` | `boolean` | Enable autocapture of touch events for children of `PostHogProvider`, capturing a snapshot of the React view hierarchy as a `$autocapture` event. On React Native Web this also captures `click` events (mouse, trackpad, keyboard activation, and programmatic clicks) emitted with `$event_type: 'click'`, since browsers fire `touchend` only for touch input. **Default** `false` |
+| <a id="customlabelprop"></a> `customLabelProp?` | `string` | Custom prop name used to label elements for autocapture, such as `<View ph-label="my-special-label" />`. Without this prop, PostHog names touched elements from the React component `displayName` or `name`. **Default** `'ph-label'` |
 | <a id="ignorelabels"></a> `ignoreLabels?` | `string`[] | List of element labels to ignore during autocapture **Default** `[]` |
 | <a id="maxelementscaptured"></a> `maxElementsCaptured?` | `number` | Maximum number of elements to capture in the component tree hierarchy **Default** `20` |
-| <a id="navigation"></a> `navigation?` | `PostHogAutocaptureNavigationTrackerOptions` | Used for mutating the screen name and properties Only used if captureScreens is true **Default** `Default to the route name and params` |
-| <a id="nocaptureprop"></a> `noCaptureProp?` | `string` | Prop name used to prevent autocapture on an element and its children **Default** `'ph-no-capture'` |
+| <a id="navigation"></a> `navigation?` | `PostHogAutocaptureNavigationTrackerOptions` | Customizes the screen name and properties on autocaptured `$screen` events. Only used when `captureScreens` is `true`. By default, only the screen name is tracked without params. **Default** `Tracks only the route name, without params` |
+| <a id="nocaptureprop"></a> `noCaptureProp?` | `string` | Prop name used to prevent autocapture on an element and its children, such as `<View ph-no-capture>`. If this prop appears anywhere in the touched element's ancestor hierarchy, the entire touch event is ignored. **Default** `'ph-no-capture'` |
 | <a id="propstocapture"></a> `propsToCapture?` | `string`[] | List of prop names to capture from elements **Default** `['style', 'testID', 'accessibilityLabel', 'ph-label', 'children']` |
 
 ### `PostHogCaptureOptions`
@@ -2970,19 +3115,6 @@ Options for a call that sends an event, such as `capture()`, `identify()` or `al
 | Name | Type | Description |
 | ------ | ------ | ------ |
 | `options?` | `EventOptions` | Settings that tell PostHog how to process the event. `before_send` can change them through the event's `options`. |
-
-### `PostHogCaptureOptions`
-
-> **PostHogCaptureOptions** = `object`
-
-#### Properties
-
-| Property | Type | Description |
-| ------ | ------ | ------ |
-| <a id="_originatedfromcaptureexception"></a> `_originatedFromCaptureException?` | `boolean` | Internal flag set by captureException() to indicate this $exception event originated from the proper exception capture path. Used to warn users who call capture('$exception') directly. |
-| <a id="disablegeoip"></a> `disableGeoip?` | `boolean` | - |
-| <a id="timestamp-2"></a> `timestamp?` | `Date` | If provided, overrides the auto-generated timestamp. UTC is preferred; non-UTC input is converted to UTC. |
-| <a id="uuid-1"></a> `uuid?` | `string` | If provided overrides the auto-generated event UUID. Must be a valid UUID. |
 
 ### `PostHogCoreOptions`
 
@@ -3071,11 +3203,11 @@ Options for a call that sends an event, such as `capture()`, `identify()` or `al
 
 #### Properties
 
-| Property | Type |
-| ------ | ------ |
-| <a id="additionalproperties"></a> `additionalProperties?` | `Properties` \| ((`error`) => `Properties`) |
-| <a id="children"></a> `children?` | `React.ReactNode` \| (() => `React.ReactNode`) |
-| <a id="fallback"></a> `fallback?` | `React.ReactNode` \| `FunctionComponent`\<`PostHogErrorBoundaryFallbackProps`\> |
+| Property | Type | Description |
+| ------ | ------ | ------ |
+| <a id="additionalproperties"></a> `additionalProperties?` | `Properties` \| ((`error`) => `Properties`) | Custom properties (or a function returning them from the error) added to the captured `$exception` event. |
+| <a id="children"></a> `children?` | `React.ReactNode` \| (() => `React.ReactNode`) | Child components protected by the error boundary. |
+| <a id="fallback"></a> `fallback?` | `React.ReactNode` \| `FunctionComponent`\<`PostHogErrorBoundaryFallbackProps`\> | Component or element rendered when a child throws during render. A fallback component receives `{ error, componentStack, resetError }`. |
 
 ### `PostHogErrorBoundaryState`
 
@@ -3187,9 +3319,9 @@ Props for the PostHogMaskView component.
 
 | Property | Type | Description | Overrides | Inherited from |
 | ------ | ------ | ------ | ------ | ------ |
-| <a id="property-addtracingheaders"></a> `addTracingHeaders?` | `string`[] | A list of hostnames for which to inject PostHog tracing headers (X-POSTHOG-DISTINCT-ID, X-POSTHOG-SESSION-ID) on outgoing `fetch` requests. Use this to link requests made from your app to session replays and LLM traces in PostHog. When set, the global `fetch` is patched on initialization and the headers are added to requests whose hostname matches one of the entries. Hostnames match exactly, so pass hostnames only, without a protocol or path. Requires the SDK to wire up `patchFetchForTracingHeaders` against this option (currently supported in posthog-react-native). | - | `Omit.addTracingHeaders` |
-| <a id="property-before_send"></a> `before_send?` | `BeforeSendFn` \| `BeforeSendFn`[] | Allows modification or dropping of events before they're sent to PostHog. If an array is provided, the functions are run in order. If a function returns null, the event will be dropped. | - | `Omit.before_send` |
-| <a id="property-bootstrap"></a> `bootstrap?` | `object` | Option to bootstrap the library with given distinctId and feature flags | - | `Omit.bootstrap` |
+| <a id="property-addtracingheaders"></a> `addTracingHeaders?` | `string`[] | Hostnames to inject `X-POSTHOG-DISTINCT-ID` and `X-POSTHOG-SESSION-ID` headers on for outgoing global `fetch` requests, linking React Native requests to backend events, errors, session replays, and LLM traces. Hostnames match exactly, so pass hostnames only without protocol or path (for example `['api.example.com']`). Headers are added only when those values are available. | `Omit.addTracingHeaders` | - |
+| <a id="property-before_send"></a> `before_send?` | `BeforeSendFn` \| `BeforeSendFn`[] | Modifies, filters, or drops JavaScript events before they're queued. Pass a single function or an array of functions that run in order. Return the event to send it, or `null` to drop it. A hook that throws also drops the event. Use it to filter autocaptured `$screen` events by `$screen_name` or drop specific events by `event.event`. You can also log events locally or redact sensitive properties. On `$exception` events, you can add custom properties, override `$exception_fingerprint`, or drop matching `$exception_list[0].type` entries. Runs only on events captured in JavaScript. Native events captured by `@posthog/react-native-plugin` (native crashes from the previous launch, push notification opens, and session replay) never reach it, though fatal JavaScript errors sent natively pass through both. Use `PosthogReactNativePlugin.addBeforeSend` in Swift or Kotlin to filter native events: https://posthog.com/docs/error-tracking/installation/react-native#filtering-native-events-with-addbeforesend | `Omit.before_send` | - |
+| <a id="property-bootstrap"></a> `bootstrap?` | `object` | Seeds identity (`distinctId`, `isIdentifiedId`) and feature flags (`featureFlags`, `featureFlagPayloads`) at initialization so they're available before the first `/flags` request finishes. Bootstrapped identity doesn't overwrite a persisted `distinctId`, or a persisted `anonymousId` when `isIdentifiedId` isn't set. Persisted flags take precedence over bootstrapped flags, and the first complete `/flags` response replaces bootstrapped flags. See https://posthog.com/docs/libraries/bootstrapping | `Omit.bootstrap` | - |
 | `bootstrap.distinctId?` | `string` | - | - | - |
 | `bootstrap.featureFlagPayloads?` | `Record`\<`string`, `JsonType`\> | - | - | - |
 | `bootstrap.featureFlags?` | `Record`\<`string`, `FeatureFlagValue`\> | - | - | - |
@@ -3215,8 +3347,8 @@ Props for the PostHogMaskView component.
 | <a id="property-evaluationcontexts"></a> `evaluationContexts?` | readonly `string`[] | Evaluation contexts for feature flags. When set, only feature flags that have at least one matching evaluation tag will be evaluated for this SDK instance. Feature flags with no evaluation tags will always be evaluated. Examples: ['production', 'web', 'mobile'] **Default** `undefined` | - | `Omit.evaluationContexts` |
 | <a id="property-featureflagsrequestmaxretries"></a> `featureFlagsRequestMaxRetries?` | `number` | How many times feature flag requests retry after a transient network error. Set to 0 to disable feature flag request retries. **Default** `1` | - | `Omit.featureFlagsRequestMaxRetries` |
 | <a id="property-featureflagsrequesttimeoutms"></a> `featureFlagsRequestTimeoutMs?` | `number` | Timeout in milliseconds for feature flag calls **Default** `10000 for stateful clients, 3000 for stateless` | - | `Omit.featureFlagsRequestTimeoutMs` |
-| <a id="property-fetchretrycount"></a> `fetchRetryCount?` | `number` | How many times we will retry HTTP requests **Default** `3` | - | `Omit.fetchRetryCount` |
-| <a id="property-fetchretrydelay"></a> `fetchRetryDelay?` | `number` | The delay between HTTP request retries in milliseconds **Default** `3000` | - | `Omit.fetchRetryDelay` |
+| <a id="property-fetchretrycount"></a> `fetchRetryCount?` | `number` | Maximum retry count for non-event HTTP requests such as logs and surveys. Feature flag requests use `featureFlagsRequestMaxRetries`. Event capture requests ignore this option and retry queued events with backoff up to 30 seconds. **Default** `3` | `Omit.fetchRetryCount` | - |
+| <a id="property-fetchretrydelay"></a> `fetchRetryDelay?` | `number` | Delay in milliseconds between retries for non-event HTTP requests (logs, surveys, and feature flags). Event capture requests ignore this option and retry queued events with backoff up to 30 seconds. **Default** `3000` | `Omit.fetchRetryDelay` | - |
 | <a id="property-flushat"></a> `flushAt?` | `number` | The number of events to queue before sending to PostHog (flushing) **Default** `20` | - | `Omit.flushAt` |
 | <a id="property-flushinterval"></a> `flushInterval?` | `number` | The interval in milliseconds between periodic flushes **Default** `30000` | `Omit.flushInterval` | - |
 | <a id="property-historicalmigration"></a> `historicalMigration?` | `boolean` | Special flag to indicate ingested data is for a historical migration **Default** `false` | - | `Omit.historicalMigration` |
@@ -3225,7 +3357,7 @@ Props for the PostHogMaskView component.
 | <a id="property-maxbatchsize"></a> `maxBatchSize?` | `number` | The maximum number of queued messages to be flushed as part of a single batch (must be higher than `flushAt`) **Default** `50` | `Omit.maxBatchSize` | - |
 | <a id="property-maxqueuesize"></a> `maxQueueSize?` | `number` | The maximum number of cached messages either in memory or on the local storage (must be higher than `flushAt`) When the queue is full, the SDK drops the oldest event first. **Default** `1000` | - | `Omit.maxQueueSize` |
 | <a id="property-overridedisplaylanguage"></a> `overrideDisplayLanguage?` | `string` \| `null` | Overrides the language used when rendering translated survey copy. When unset, the SDK falls back to the persisted person property `language` and then the device locale. | - | - |
-| <a id="property-persistence"></a> `persistence?` | `"memory"` \| `"file"` | Allows you to provide the storage type. 'file' will try to load the best available storage, the provided 'customStorage', 'customAsyncStorage' or in-memory storage. Events captured offline stay in the queue. A flush that fails with a network error keeps them and retries later. With 'file', the queue is stored on the device and survives an app restart. **Default** `'file'` | - | - |
+| <a id="property-persistence"></a> `persistence?` | `"memory"` \| `"file"` | Storage backend for persisted state and queued events. `'file'` picks the best available storage (`customStorage`, `expo-file-system`, or `@react-native-async-storage/async-storage`), falling back to in-memory storage during web SSR. Events captured offline stay in the queue. A flush that fails with a network error keeps them and retries later. With `'file'`, the queue is stored on the device and survives an app restart. **Default** `'file'` | - | - |
 | <a id="property-personprofiles"></a> `personProfiles?` | `"always"` \| `"identified_only"` \| `"never"` | Determines when to create Person Profiles for users. - 'always': Always create a person profile for every user (anonymous and identified). - 'identified_only': Only create a person profile when the user is identified via identify(), alias(), or group(). Events captured before identification will NOT have person profiles and will be anonymous events. - 'never': Never create person profiles. identify(), alias(), and group() will be no-ops. **Default** `'identified_only'` **Examples** `// Only create profiles when users are identified (recommended for most apps) const posthog = new PostHog('<api_key>', { personProfiles: 'identified_only', }) // Later when user logs in: posthog.identify('user-123', { email: 'user@example.com' })` `// Always create profiles (for apps where you want to track all users) const posthog = new PostHog('<api_key>', { personProfiles: 'always', })` `// Never create profiles (anonymous analytics only) const posthog = new PostHog('<api_key>', { personProfiles: 'never', })` | - | `Omit.personProfiles` |
 | <a id="property-preloadfeatureflags"></a> `preloadFeatureFlags?` | `boolean` | Whether to load feature flags when initialized or not **Default** `true` | - | `Omit.preloadFeatureFlags` |
 | <a id="property-pushidentityprovider"></a> `pushIdentityProvider?` | `PostHogPushIdentityProvider` | Mints a signed identity-verification token for push subscription requests. Only needed when your PostHog project requires identity verification for push. Requires `@posthog/react-native-plugin`. Called with the current `distinctId` and `appId`. Mint on your backend (HS256, `sub` = distinctId, an `app_id` claim, `aud` = `posthog:push_identity`), never in the app. Return `null` to send the request unauthenticated; a slow or throwing implementation does the same after 10 seconds. | - | - |
