@@ -438,6 +438,7 @@
         "_host",
         "_hostnamesForPatch",
         "_identityFields",
+        "_identityGeneration",
         "_ignore",
         "_ignoreClick",
         "_ignoreCommon",
