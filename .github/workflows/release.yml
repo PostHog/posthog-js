@@ -540,6 +540,7 @@ jobs:
               with:
                   ref: ${{ needs.recover-posthog-js-s3.outputs.source-sha || needs.version-bump.outputs.commit-hash }}
                   fetch-depth: 0
+                  persist-credentials: false
 
             - name: Setup environment
               uses: ./.github/actions/setup
