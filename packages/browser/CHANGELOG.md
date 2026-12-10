@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.458.4
+
+### Patch Changes
+
+- [#6104](https://github.com/PostHog/posthog-js/pull/6104) [`5f95ec2`](https://github.com/PostHog/posthog-js/commit/5f95ec231f52f00587f9f75c6eb08e532ef24b0a) Thanks [@ksvat](https://github.com/ksvat)! - Keep session replay from one PostHog instance out of another instance's recording when two record the same page
+  (2026-12-10)
+
 ## 1.458.3
 
 ### Patch Changes
