@@ -136,6 +136,7 @@ export class ConversationsManager {
     // SECURITY: widget_session_id is the key for access control
     // This is a random UUID that only this browser knows
     private _widgetSessionId: string
+    private _sessionHandoverPending: boolean = true
     // True when this page load generated the widget_session_id, so the first ticket list
     // fetch at boot can only return nothing. Cleared once it has been used or by restore.
     private _skipInitialTicketsFetch: boolean
@@ -229,7 +230,7 @@ export class ConversationsManager {
             const name = userTraits?.name || personTraits.name || null
             const email = userTraits?.email || personTraits.email || null
 
-            const identity = this._identityFields()
+            const identity = this._identityRequestFields()
             const payload: Partial<SendMessagePayload> = {
                 message: message.trim(),
                 traits: {
@@ -356,15 +357,10 @@ export class ConversationsManager {
 
         // oxlint-disable-next-line compat/compat
         return new Promise((resolve, reject) => {
-            const identity = this._identityFields()
+            const identity = this._identityRequestFields()
             const queryParams: Record<string, string> = {
                 limit: '50',
-            }
-
-            if (identity) {
-                Object.assign(queryParams, identity)
-            } else {
-                queryParams.widget_session_id = this._widgetSessionId
+                ...(identity || { widget_session_id: this._widgetSessionId }),
             }
 
             if (after) {
@@ -419,7 +415,7 @@ export class ConversationsManager {
 
         // oxlint-disable-next-line compat/compat
         return new Promise((resolve, reject) => {
-            const identity = this._identityFields()
+            const identity = this._identityRequestFields()
             const data = identity || { widget_session_id: this._widgetSessionId }
 
             this._host._sendRequest({
@@ -610,6 +606,8 @@ export class ConversationsManager {
         }
 
         if (data.migrated_ticket_ids?.length) {
+            // The link may have moved tickets into this browser's existing session.
+            this._persistence.markWidgetSessionRestored()
             const ticketId = data.migrated_ticket_ids[0]!
             this._currentTicketId = ticketId
             this._persistence.saveTicketId(ticketId)
@@ -1497,16 +1495,11 @@ export class ConversationsManager {
     async getTickets(options?: GetTicketsOptions): Promise<GetTicketsResponse> {
         const token = this._config.token
 
-        const identity = this._identityFields()
+        const identity = this._identityRequestFields()
         const queryParams: Record<string, string> = {
             limit: String(options?.limit ?? 20),
             offset: String(options?.offset ?? 0),
-        }
-
-        if (identity) {
-            Object.assign(queryParams, identity)
-        } else {
-            queryParams.widget_session_id = this._widgetSessionId
+            ...(identity || { widget_session_id: this._widgetSessionId }),
         }
 
         if (options?.status) {
@@ -1635,6 +1628,26 @@ export class ConversationsManager {
         return this._widgetSessionId
     }
 
+    private _identityRequestFields(): Record<string, string> | null {
+        const fields = this._identityFields()
+        // The first identity request after load or setIdentity() also carries the anonymous session,
+        // so the server hands over the tickets this browser opened before the user was identified.
+        // Sending it once keeps the session out of later request URLs.
+        if (fields && this._sessionHandoverPending) {
+            this._sessionHandoverPending = false
+            const owner = this._persistence.getWidgetSessionOwner()
+            // The session was already handed to someone else, possibly on an earlier page load.
+            if (owner && owner !== fields.identity_distinct_id) {
+                this._rotateWidgetSession()
+            }
+            if (!this._persistence.isRestoredWidgetSession()) {
+                fields.widget_session_id = this._widgetSessionId
+            }
+            this._persistence.setWidgetSessionOwner(fields.identity_distinct_id!)
+        }
+        return fields
+    }
+
     private _identityFields(): Record<string, string> | null {
         const identity = this._host._getIdentity()
         const id = identity?.distinctId
@@ -1671,15 +1684,23 @@ export class ConversationsManager {
     }
 
     setIdentity(): void {
+        this._sessionHandoverPending = true
         this._resetConversationState()
         this._widgetRef?.setIdentityMode(true)
         void this._loadTicketsAndReconcileView()
     }
 
     clearIdentity(): void {
+        this._sessionHandoverPending = false
+        // The session may hold tickets the verified user claimed, so the next visitor gets a new one.
+        this._rotateWidgetSession()
         this._resetConversationState()
         this._widgetRef?.setIdentityMode(false)
         void this._loadTicketsAndReconcileView()
+    }
+
+    private _rotateWidgetSession(): void {
+        this._widgetSessionId = this._persistence.rotateWidgetSessionId()
     }
 
     private _resetConversationState(): void {

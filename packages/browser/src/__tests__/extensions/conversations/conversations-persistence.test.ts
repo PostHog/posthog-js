@@ -129,6 +129,61 @@ describe('ConversationsPersistence', () => {
 
             expect(readStorage()?.widgetSessionId).toBe('restored-session-id-123')
             expect(persistence.getOrCreateWidgetSessionId()).toBe('restored-session-id-123')
+            expect(persistence.isRestoredWidgetSession()).toBe(true)
+        })
+
+        it('should keep a restored widget_session_id marked when storage writes fail', () => {
+            ;(window.localStorage.setItem as VitestMock).mockImplementation(() => {
+                throw new Error('QuotaExceededError')
+            })
+
+            persistence.setWidgetSessionId('restored-session-id-123')
+
+            expect(persistence.isRestoredWidgetSession()).toBe(true)
+        })
+
+        it('should keep the restored mark in a tab that loaded the restored session when another tab rotates', () => {
+            new ConversationsPersistence(mockPosthog).setWidgetSessionId('restored-session-id-123')
+            const tabWithRestoredSession = new ConversationsPersistence(mockPosthog)
+            expect(tabWithRestoredSession.getOrCreateWidgetSessionId()).toBe('restored-session-id-123')
+
+            new ConversationsPersistence(mockPosthog).rotateWidgetSessionId()
+
+            expect(tabWithRestoredSession.isRestoredWidgetSession()).toBe(true)
+        })
+
+        it('should see a restore that another tab made into the session this tab holds', () => {
+            const sessionId = persistence.getOrCreateWidgetSessionId()
+            const otherTab = new ConversationsPersistence(mockPosthog)
+            otherTab.getOrCreateWidgetSessionId()
+
+            otherTab.markWidgetSessionRestored()
+
+            expect(persistence.getOrCreateWidgetSessionId()).toBe(sessionId)
+            expect(persistence.isRestoredWidgetSession()).toBe(true)
+        })
+
+        it('should not bring back the old widget_session_id on the next load when rotation cannot be stored', () => {
+            const oldSessionId = persistence.getOrCreateWidgetSessionId()
+            ;(window.localStorage.setItem as VitestMock).mockImplementation(() => {
+                throw new Error('QuotaExceededError')
+            })
+
+            persistence.rotateWidgetSessionId()
+
+            expect(new ConversationsPersistence(mockPosthog).getOrCreateWidgetSessionId()).not.toBe(oldSessionId)
+        })
+
+        it('should rotate a restored widget_session_id into a new, unrestored one and keep other state', () => {
+            persistence.setWidgetSessionId('restored-session-id-123')
+            persistence.saveWidgetState('open')
+
+            const rotated = persistence.rotateWidgetSessionId()
+
+            expect(rotated).not.toBe('restored-session-id-123')
+            expect(persistence.getOrCreateWidgetSessionId()).toBe(rotated)
+            expect(persistence.isRestoredWidgetSession()).toBe(false)
+            expect(persistence.loadWidgetState()).toBe('open')
         })
 
         it('should generate new widget_session_id after clearing', () => {

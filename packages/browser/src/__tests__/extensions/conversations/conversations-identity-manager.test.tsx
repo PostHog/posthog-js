@@ -5,6 +5,12 @@ import { PostHog } from '../../../posthog-core'
 import '@testing-library/jest-dom'
 import { act } from '@testing-library/preact'
 
+const persistenceState: { restored: boolean; rotations: number; owner: string | null } = {
+    restored: false,
+    rotations: 0,
+    owner: null,
+}
+
 vi.mock('../../../extensions/conversations/external/persistence', () => {
     return {
         ConversationsPersistence: vi.fn().mockImplementation(() => {
@@ -13,6 +19,19 @@ vi.mock('../../../extensions/conversations/external/persistence', () => {
                 getOrCreateWidgetSessionId: vi.fn().mockReturnValue('test-widget-session-id'),
                 isNewWidgetSession: vi.fn().mockReturnValue(false),
                 setWidgetSessionId: vi.fn(),
+                isRestoredWidgetSession: vi.fn(() => persistenceState.restored),
+                markWidgetSessionRestored: vi.fn(() => {
+                    persistenceState.restored = true
+                }),
+                getWidgetSessionOwner: vi.fn(() => persistenceState.owner),
+                setWidgetSessionOwner: vi.fn((owner: string) => {
+                    persistenceState.owner = owner
+                }),
+                rotateWidgetSessionId: vi.fn(() => {
+                    persistenceState.owner = null
+                    persistenceState.restored = false
+                    return `rotated-widget-session-id-${++persistenceState.rotations}`
+                }),
                 loadTicketId: vi.fn(() => storedTicketId),
                 saveTicketId: vi.fn((ticketId: string) => {
                     storedTicketId = ticketId
@@ -44,6 +63,9 @@ describe('ConversationsManager Identity Verification', () => {
     })
 
     beforeEach(() => {
+        persistenceState.restored = false
+        persistenceState.rotations = 0
+        persistenceState.owner = null
         document.body.innerHTML = ''
         localStorage.clear()
         vi.clearAllMocks()
@@ -153,7 +175,7 @@ describe('ConversationsManager Identity Verification', () => {
             const url = call[0].url as string
             expect(url).toContain('identity_distinct_id=user_123')
             expect(url).toContain('identity_hash=abc123hash')
-            expect(url).not.toContain('widget_session_id')
+            expect(url).toContain(`widget_session_id=${manager.getWidgetSessionId()}`)
         })
 
         it('should skip restore token when identity config is set', async () => {
@@ -302,6 +324,60 @@ describe('ConversationsManager Identity Verification', () => {
             expect(ticketCalls.length).toBeGreaterThan(0)
         })
 
+        const lastTicketsUrl = (): string => {
+            const calls = (mockPosthog._send_request as VitestMock).mock.calls.filter(
+                (c: any) => c[0].url?.includes('/widget/tickets') && c[0].method === 'GET'
+            )
+            return calls[calls.length - 1][0].url as string
+        }
+
+        it.each([
+            ['the first login keeps the session and hands it over', false, null, null, 'test-widget-session-id'],
+            ['a session from a restore link is not handed over', true, null, null, null],
+            ['switching users hands over a new session', false, 'user_123', null, 'rotated-widget-session-id-1'],
+            [
+                'a session handed to another user on an earlier load is rotated',
+                false,
+                null,
+                'user_123',
+                'rotated-widget-session-id-1',
+            ],
+        ])('setIdentity: %s', (_name, restored, previousIdentity, storedOwner, expectedHandover) => {
+            persistenceState.restored = restored
+            persistenceState.owner = storedOwner
+            if (previousIdentity) {
+                ;(mockPosthog as any).config.identity_distinct_id = previousIdentity
+                ;(mockPosthog as any).config.identity_hash = 'abc123hash'
+                manager.setIdentity()
+            }
+            ;(mockPosthog as any).config.identity_distinct_id = 'user_456'
+            ;(mockPosthog as any).config.identity_hash = 'def456hash'
+            vi.clearAllMocks()
+
+            manager.setIdentity()
+
+            const url = lastTicketsUrl()
+            expect(url).toContain('identity_distinct_id=user_456')
+            if (expectedHandover) {
+                expect(url).toContain(`widget_session_id=${expectedHandover}`)
+            } else {
+                expect(url).not.toContain('widget_session_id')
+            }
+        })
+
+        it('should give the next anonymous visitor a new session after clearIdentity', () => {
+            ;(mockPosthog as any).config.identity_distinct_id = 'user_456'
+            ;(mockPosthog as any).config.identity_hash = 'def456hash'
+            manager.setIdentity()
+            delete (mockPosthog as any).config.identity_distinct_id
+            delete (mockPosthog as any).config.identity_hash
+
+            manager.clearIdentity()
+
+            expect(manager.getWidgetSessionId()).toBe('rotated-widget-session-id-1')
+            expect(lastTicketsUrl()).toContain('widget_session_id=rotated-widget-session-id-1')
+        })
+
         it('should use widget_session_id after clearIdentity', async () => {
             ;(mockPosthog as any).config.identity_distinct_id = 'user_456'
             ;(mockPosthog as any).config.identity_hash = 'def456hash'
@@ -345,7 +421,7 @@ describe('ConversationsManager Identity Verification', () => {
             vi.clearAllMocks()
         })
 
-        it('sendMessage should include identity fields instead of widget_session_id', async () => {
+        it('sendMessage should include identity fields and the widget_session_id', async () => {
             await act(async () => {
                 await manager.sendMessage('Hello!')
             })
@@ -362,7 +438,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(data.identity_organization).toBe('posthog')
             expect(data.identity_hash_organization).toBe('organization-claim-hash')
             expect(data.distinct_id).toBe('user_123')
-            expect(data.widget_session_id).toBeUndefined()
+            expect(data.widget_session_id).toBe(manager.getWidgetSessionId())
         })
 
         it('getMessages should include identity fields in query params', async () => {
@@ -381,7 +457,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(url).toContain('identity_hash_email=email-claim-hash')
             expect(url).toContain('identity_organization=posthog')
             expect(url).toContain('identity_hash_organization=organization-claim-hash')
-            expect(url).not.toContain('widget_session_id')
+            expect(url).toContain(`widget_session_id=${manager.getWidgetSessionId()}`)
         })
 
         it('markAsRead should include identity fields in body', async () => {
@@ -400,7 +476,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(data.identity_hash_email).toBe('email-claim-hash')
             expect(data.identity_organization).toBe('posthog')
             expect(data.identity_hash_organization).toBe('organization-claim-hash')
-            expect(data.widget_session_id).toBeUndefined()
+            expect(data.widget_session_id).toBe(manager.getWidgetSessionId())
         })
 
         it('getTickets should include identity fields in query params', async () => {
@@ -419,7 +495,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(url).toContain('identity_hash_email=email-claim-hash')
             expect(url).toContain('identity_organization=posthog')
             expect(url).toContain('identity_hash_organization=organization-claim-hash')
-            expect(url).not.toContain('widget_session_id')
+            expect(url).toContain(`widget_session_id=${manager.getWidgetSessionId()}`)
         })
     })
 
@@ -456,6 +532,7 @@ describe('ConversationsManager Identity Verification', () => {
                     identity_distinct_id: 'user_123',
                     identity_hash: 'abc123hash',
                     distinct_id: 'user_123',
+                    widget_session_id: 'test-widget-session-id',
                 })
             )
             expect(sendMessageCall.data.identity_email).toBeUndefined()
