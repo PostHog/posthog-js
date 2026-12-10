@@ -348,6 +348,59 @@ describe('PostHogSpanProcessor batching', () => {
     expect(sentAtSettle).toBe(2000)
   })
 
+  it('resolves shutdown only after every batch is sent and the exporter is shut down', async () => {
+    vi.useFakeTimers()
+    const exporter = mockExporter()
+    let sent = 0
+    exporter.export.mockImplementation((spans: ReadableSpan[], callback: ExportCallback) => {
+      sent += spans.length
+      setTimeout(() => callback({ code: 0 }), 2000)
+    })
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 2000; i++) {
+      processor.onEnd(makeSpan('gen_ai.chat'))
+    }
+    let settled = { outcome: '', sent: -1, shutdownCalls: -1 }
+    const record = (outcome: string) => (): void => {
+      settled = { outcome, sent, shutdownCalls: exporter.shutdown.mock.calls.length }
+    }
+    void processor.shutdown().then(record('resolved'), record('rejected'))
+    await vi.advanceTimersByTimeAsync(60000)
+
+    expect(settled).toEqual({ outcome: 'resolved', sent: 2000, shutdownCalls: 1 })
+  })
+
+  it('scales the per-batch timeout from OTEL_BSP_EXPORT_TIMEOUT', async () => {
+    vi.stubEnv('OTEL_BSP_EXPORT_TIMEOUT', '100')
+    vi.useFakeTimers()
+    const exporter = mockExporter()
+    exporter.export.mockImplementation((_spans: ReadableSpan[], callback: ExportCallback) => {
+      setTimeout(() => callback({ code: 0 }), 5000)
+    })
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+    processor.onEnd(makeSpan('gen_ai.chat'))
+
+    let outcome = ''
+    void processor.forceFlush().then(
+      () => (outcome = 'resolved'),
+      () => (outcome = 'rejected')
+    )
+    await vi.advanceTimersByTimeAsync(6000)
+
+    expect(outcome).toBe('rejected')
+    vi.unstubAllEnvs()
+  })
+
+  it('shuts the exporter down even when a batch fails during shutdown', async () => {
+    const exporter = mockExporter(1)
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+    processor.onEnd(makeSpan('gen_ai.chat'))
+
+    await expect(processor.shutdown()).rejects.toBeDefined()
+    expect(exporter.shutdown).toHaveBeenCalledTimes(1)
+  })
+
   it('rejects forceFlush when the export fails', async () => {
     mockExporter(1)
     const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })

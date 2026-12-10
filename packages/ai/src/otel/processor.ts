@@ -14,19 +14,25 @@ import { SerialSpanExporter } from './serialExporter'
 
 const DEFAULT_OTEL_HOST = 'https://us.i.posthog.com'
 const DEFAULT_MAX_QUEUE_SIZE = 2048
+const DEFAULT_EXPORT_TIMEOUT_MILLIS = 30000
+
+function positiveIntFromEnv(name: string): number | undefined {
+  const value = Math.floor(Number(typeof process !== 'undefined' ? process.env?.[name] : undefined))
+  return value >= 1 ? value : undefined
+}
 
 // Honors OTEL_BSP_MAX_EXPORT_BATCH_SIZE, but never past what /i/v0/ai/otel accepts per request.
 function maxExportBatchSize(): number {
-  const fromEnv = Math.floor(
-    Number(typeof process !== 'undefined' ? process.env?.OTEL_BSP_MAX_EXPORT_BATCH_SIZE : undefined)
-  )
-  return fromEnv >= 1 ? Math.min(fromEnv, MAX_SPANS_PER_REQUEST) : MAX_SPANS_PER_REQUEST
+  return Math.min(positiveIntFromEnv('OTEL_BSP_MAX_EXPORT_BATCH_SIZE') ?? MAX_SPANS_PER_REQUEST, MAX_SPANS_PER_REQUEST)
+}
+
+function exportTimeoutMillis(): number {
+  return positiveIntFromEnv('OTEL_BSP_EXPORT_TIMEOUT') ?? DEFAULT_EXPORT_TIMEOUT_MILLIS
 }
 
 // Same resolution as BatchSpanProcessor's default, made explicit so SerialSpanExporter can size its cap to it.
 function maxQueueSize(): number {
-  const fromEnv = Math.floor(Number(typeof process !== 'undefined' ? process.env?.OTEL_BSP_MAX_QUEUE_SIZE : undefined))
-  return fromEnv >= 1 ? fromEnv : DEFAULT_MAX_QUEUE_SIZE
+  return positiveIntFromEnv('OTEL_BSP_MAX_QUEUE_SIZE') ?? DEFAULT_MAX_QUEUE_SIZE
 }
 
 function normalizeToken(value?: unknown): string {
@@ -158,7 +164,14 @@ export class PostHogSpanProcessor implements SpanProcessor {
         }),
         queueSize + batchSize
       )
-      this.inner = new BatchSpanProcessor(this.exporter, { maxQueueSize: queueSize, maxExportBatchSize: batchSize })
+      // BatchSpanProcessor starts every batch's export timer when it hands the batch over, but
+      // SerialSpanExporter sends them one at a time, so the timer covers every batch that can be queued.
+      const queuedBatches = Math.ceil((queueSize + batchSize) / batchSize)
+      this.inner = new BatchSpanProcessor(this.exporter, {
+        maxQueueSize: queueSize,
+        maxExportBatchSize: batchSize,
+        exportTimeoutMillis: queuedBatches * exportTimeoutMillis(),
+      })
     }
   }
 
@@ -184,8 +197,13 @@ export class PostHogSpanProcessor implements SpanProcessor {
     }
   }
 
-  shutdown(): Promise<void> {
-    return this.inner.shutdown()
+  // BatchSpanProcessor skips exporter.shutdown() when its final flush rejects.
+  async shutdown(): Promise<void> {
+    try {
+      await this.inner.shutdown()
+    } finally {
+      await this.exporter?.shutdown()
+    }
   }
 
   // BatchSpanProcessor.forceFlush only drains its queue; a full batch it already exported on its own
