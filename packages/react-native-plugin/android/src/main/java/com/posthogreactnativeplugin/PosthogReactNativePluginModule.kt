@@ -144,6 +144,7 @@ class PosthogReactNativePluginModule(
                 "PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, " +
                   "so it keeps its own identity and settings until the app restarts.",
               )
+              if (theOptOut) PostHog.optOut()
               return@Runnable
             }
           }
@@ -439,7 +440,8 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
-      if (!PosthogReactNativePlugin.bridgesIdentity) return
+      // Withdrawing consent always reaches native, even an instance from another project.
+      if (!PosthogReactNativePlugin.bridgesIdentity && !optOut) return
       if (optOut) {
         PostHog.optOut()
       } else {

@@ -410,6 +410,9 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             PosthogReactNativePlugin.bridgesIdentity = Self.isSameProjectAsRunning(projectToken: projectToken, host: host)
             guard PosthogReactNativePlugin.bridgesIdentity else {
                 hedgeLog("PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, so it keeps its own identity and settings until the app restarts.")
+                if jsOptedOut {
+                    PostHogSDK.shared.optOut()
+                }
                 resolve(nil)
                 return
             }
@@ -853,7 +856,8 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     func setOptOut(
         optOut: Bool, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
-        guard PosthogReactNativePlugin.bridgesIdentity else {
+        // Withdrawing consent always reaches native, even an instance from another project.
+        guard PosthogReactNativePlugin.bridgesIdentity || optOut else {
             resolve(nil)
             return
         }
