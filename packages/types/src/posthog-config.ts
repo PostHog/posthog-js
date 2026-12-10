@@ -49,14 +49,14 @@ export interface AutocaptureConfig {
 
     /**
      * List of DOM events to allow autocapture on, e.g. ['click', 'change', 'submit'].
-     * An empty array allows no events, and `undefined` allows all events.
+     * An empty array allows no events, and `undefined` allows all default autocapture events (`click`, `change`, and `submit`).
      */
     dom_event_allowlist?: DomAutocaptureEvents[]
 
     /**
      * List of DOM elements to allow autocapture on
      * e.g. ['a', 'button', 'form', 'input', 'select', 'textarea', 'label']
-     * An empty array allows no elements, and `undefined` allows all elements.
+     * An empty array allows no elements, and `undefined` keeps the default autocapture element rules.
      *
      * We consider the tree of elements from the root to the target element of the click event
      * so for the tree `div > div > button > svg`
@@ -95,7 +95,7 @@ export interface AutocaptureConfig {
     /**
      * Exclude certain element attributes from autocapture
      * E.g. ['aria-label'] or ['data-attr-pii'].
-     * Both an empty array and `undefined` capture all attributes.
+     * Both an empty array and `undefined` ignore no attributes here (`mask_all_element_attributes` and built-in sensitive-element rules still apply).
      */
     element_attribute_ignorelist?: string[]
 
@@ -1473,7 +1473,7 @@ export interface PostHogConfig {
      * This is intended for customers who use a reverse proxy and need custom paths.
      * The proxy must map the rewritten paths back to the canonical PostHog paths and preserve query parameters.
      *
-     * Requires `posthog-js` 1.416.0 or later. The callback receives a fully resolved `URL` after the SDK selects `api_host`, `flags_api_host`, or the asset host. If a host setting includes a path prefix (such as `api_host: '/ingest'`), `url.pathname` includes that prefix. Standard paths map to the API host (`/i/v0/e/*`, `/e/*`, `/s/*`, `/flags/*`) and the asset host (`/array/*`, `/static/*`). This option doesn't replace `api_host`, `flags_api_host`, `asset_host`, or `ui_host`.
+     * Requires `posthog-js` 1.416.0 or later. The callback receives a fully resolved `URL` after the SDK selects `api_host`, `flags_api_host`, or the asset host. Mutate and return that `URL`, or return a new `URL`. If a host setting includes a path prefix (such as `api_host: '/ingest'`), `url.pathname` includes that prefix. Standard paths map to the API host (`/i/v0/e/*`, `/e/*`, `/s/*`, `/flags/*`) and the asset host (`/array/*`, `/static/*`). This option doesn't replace `api_host`, `flags_api_host`, `asset_host`, or `ui_host`.
      *
      * UI links are not rewritten.
      *
@@ -1833,9 +1833,13 @@ export interface PostHogConfig {
     /**
      * Metrics-specific configuration options for the `posthog.metrics` API (`count`, `gauge`, and `histogram`, available from `posthog-js` 1.399.0).
      *
-     * Supports `serviceName` (default `'unknown_service'`, maps to `service.name`), `environment` (`deployment.environment`), `serviceVersion` (`service.version`), `resourceAttributes` (overrides the named fields), `flushIntervalMs` (default `60000` ms in browser), `maxSeriesPerFlush` (default `1000`, excess series dropped with one warning), `beforeSend` (return `null` to drop a sample), and `network`.
+     * Supports `serviceName` (default `'unknown_service'`, maps to `service.name`), `environment` (`deployment.environment`), `serviceVersion` (`service.version`), `resourceAttributes` (overrides the named fields), `flushIntervalMs` (default `60000` ms in browser), `maxSeriesPerFlush` (default `1000`, excess series dropped with one warning), `beforeSend` (function or array of functions, return `null` to drop a sample), and `network`.
      *
-     * Set `network: true` or `{ name, attributes }` to record HTTP and HTTPS `fetch` and `XMLHttpRequest` durations as a histogram (default name `'http.client.request.duration'`, excluding requests to PostHog). Default attributes follow OpenTelemetry HTTP client conventions (`http.request.method`, `server.address`, `server.port`, `url.scheme`, `url.template`, `http.response.status_code`, `error.type`), with `url.template` replacing all-digit and UUID-like segments with `:id`. From `posthog-js` 1.447.0, `posthog.metrics.histogram()` also accepts a `bounds` option for bucket boundaries.
+     * Set `network: true` or `{ name, attributes }` to record HTTP and HTTPS `fetch` and `XMLHttpRequest` durations as a histogram. The default name is `'http.client.request.duration'`, or pass a function and return a falsy value to skip a request. Requests to PostHog are excluded.
+     *
+     * Default attributes follow OpenTelemetry HTTP client conventions (`http.request.method`, `server.address`, `server.port`, `url.scheme`, `url.template`, `http.response.status_code`, `error.type`). The default `url.template` replaces all-digit and UUID-like path segments with `:id` and keeps prefixed or suffixed IDs like `order-123` or `38217.pdf`. Override it in `attributes(request, response)` if needed, and keep values low-cardinality.
+     *
+     * From `posthog-js` 1.447.0, `posthog.metrics.histogram()` also accepts a `bounds` option for bucket boundaries.
      *
      * @default undefined
      */
@@ -1956,7 +1960,7 @@ export interface PostHogConfig {
      * paths. Dynamic assets like remote config (`/array/<token>/config` and `/array/<token>/config.js`) continue to use the regular
      * asset host derived from `api_host`.
      *
-     * Prefer routing `/static/*` through your reverse proxy to keep asset requests first-party and avoid ad blockers. Use `asset_host` (for example `https://us-assets.i.posthog.com` or `https://eu-assets.i.posthog.com`) only when your custom reverse proxy doesn't route `/static/*`.
+     * Prefer routing `/static/*` through your reverse proxy to keep asset requests first-party and avoid ad blockers. Use `asset_host` (for example `https://us-assets.i.posthog.com` or `https://eu-assets.i.posthog.com`) only when your custom reverse proxy doesn't route `/static/*`. A full reverse proxy forwards `/static/*` (including versioned and `?v=` scripts), `/array/<token>/config` (JSON, from 1.451.0), `/array/<token>/config.js`, and API paths (`/i/v0/e`, `/e`, `/flags`, `/decide`, `/s`).
      *
      * @default null
      */
@@ -2111,7 +2115,7 @@ export interface PostHogConfig {
 
     /**
      * Determines whether PostHog should batch requests to the PostHog API.
-     * When enabled, events flush on an interval (default 3 seconds) and queued events attempt to flush via `navigator.sendBeacon` on page unload, though delivery and send order aren't guaranteed.
+     * When enabled, events flush on an interval (default 3 seconds) and queued events attempt to flush via `navigator.sendBeacon` (when available and `disable_beacon` isn't `true`) on page unload, though delivery and send order aren't guaranteed. Set to `false` to send every event immediately without queueing.
      *
      * @default true
      */
@@ -2176,7 +2180,7 @@ export interface PostHogConfig {
      *
      * When `defaults` is `'2026-08-29'` or later, this defaults to `true`.
      *
-     * Requires `posthog-js` 1.418.0 or later.
+     * Requires `posthog-js` 1.418.0 or later. Replaces the deprecated `__preview_cookie_wins_on_conflict` option.
      *
      * @default false
      */
@@ -2330,6 +2334,8 @@ export interface PostHogConfig {
      * will be evaluated for this SDK instance. Feature flags with no evaluation tags
      * will always be evaluated.
      *
+     * Available in `posthog-js` 1.331.0 or later (replaces the deprecated `evaluation_environments` option from 1.269.0).
+     *
      * Examples: ['production', 'web', 'checkout']
      *
      * @default undefined
@@ -2389,7 +2395,7 @@ export interface PostHogConfig {
     /**
      * How many times to retry a `/flags` request before giving up.
      *
-     * Only failures that are plausibly transient are retried: HTTP 502 and 504, and a
+     * Only failures that are plausibly transient are retried (after 500 ms): HTTP 502 and 504, and a
      * request that timed out. Every other status is terminal, as is a transport failure
      * that is not a timeout — in a browser those are usually an ad blocker, an extension
      * or CORS, which the status-zero circuit breaker already handles, so retrying them
@@ -2485,7 +2491,7 @@ export interface PostHogConfig {
     get_device_id: (uuid: string) => string
 
     /**
-     * Function or array of functions called immediately before sending each event to the server.
+     * Function or array of functions called immediately before sending each event to the server (available in `posthog-js` 1.187.0 or later).
      * Edit `event.properties`, `event.$set`, or `event.$set_once` to redact data, or return `null` to drop the event (for example, to avoid sending events in local development).
      * When provided as an array, functions run in order and any function returning `null` drops the event.
      *
@@ -2644,7 +2650,7 @@ export interface PostHogConfig {
      * There are three options:
      * - `person_profiles: 'always'` - we will process persons data for all events
      * - `person_profiles: 'never'` - we won't process persons for any event. This means that anonymous users will not be merged once they sign up or login, so you lose the ability to create funnels that track users from anonymous to identified. All events (including `$identify`) will be sent with `$process_person_profile: False`.
-     * - `person_profiles: 'identified_only'` _(default)_ - we will only process persons when you call `posthog.identify`, `posthog.alias`, `posthog.setPersonProperties`, `posthog.unsetPersonProperties`, `posthog.setGroupPropertiesForFlags`, `posthog.createPersonProfile`, `posthog.setInternalOrTestUser`, or `posthog.group` with group properties. Calling `posthog.setPersonPropertiesForFlags` doesn't create a person profile. Anonymous users won't get person profiles.
+     * - `person_profiles: 'identified_only'` _(default)_ - we will only process persons when you call `posthog.identify`, `posthog.alias`, `posthog.group`, `posthog.setPersonProperties`, `posthog.unsetPersonProperties`, `posthog.setGroupPropertiesForFlags`, `posthog.createPersonProfile`, or `posthog.setInternalOrTestUser`. Calling `posthog.setPersonPropertiesForFlags` doesn't create a person profile. Anonymous users won't get person profiles.
      *
      * @default 'identified_only'
      */
@@ -2765,7 +2771,7 @@ export interface PostHogConfig {
      * Hostnames for which PostHog injects tracing headers (`X-POSTHOG-DISTINCT-ID`, `X-POSTHOG-SESSION-ID`, `X-POSTHOG-WINDOW-ID`) on matching `fetch` and `XMLHttpRequest` calls.
      * Pass hostnames only (such as `api.example.com` or `localhost`), not full URLs with protocols, paths, ports, or wildcard subdomains.
      * Used to link frontend sessions to backend events, logs, errors, and traces (see https://posthog.com/docs/llm-analytics/link-session-replay).
-     * Deprecated aliases: `addTracingHeaders` and `__add_tracing_headers`.
+     * Requires `posthog-js` 1.380.0 or later. Deprecated aliases: `addTracingHeaders` and `__add_tracing_headers`.
      */
     tracing_headers?: string[]
 

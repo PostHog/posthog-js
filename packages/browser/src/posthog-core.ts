@@ -1889,7 +1889,7 @@ export class PostHog implements PostHogInterface {
      * To send a critical event right before page navigation or reload, pass `{ transport: 'sendBeacon', send_instantly: true }`.
      * Passing `transport: 'sendBeacon'` alone chooses the transport without bypassing the batch queue, so add `send_instantly: true` when you can't wait for the flush interval.
      *
-     * The browser SDK doesn't expose a public `flush()` method for custom events. With `request_batching` enabled, queued events flush with `navigator.sendBeacon` on page unload, though the browser and network control final delivery and send order isn't guaranteed.
+     * The browser SDK doesn't expose a public `flush()` method for custom events. With `request_batching` enabled, queued events flush with `navigator.sendBeacon` (when available and `disable_beacon` isn't `true`) on page unload. The browser and network control final delivery, and send order isn't guaranteed.
      *
      * @example
      * ```js
@@ -3185,7 +3185,7 @@ export class PostHog implements PostHogInterface {
      * Don't call `reloadFeatureFlags()` inside this callback: each reload in one tab triggers the callback in the other tabs,
      * which can send flag requests in a loop.
      *
-     * The callback receives `(flags, flagVariants, { errorsLoading })`. `errorsLoading` is `true` if the flag request errored or timed out (`feature_flag_request_timeout_ms`), and `false` or `undefined` on success.
+     * The callback receives `(flags, flagVariants, context)`. `context?.errorsLoading` is `true` if the flag request errored or timed out (`feature_flag_request_timeout_ms`), and `false` or `undefined` on success. `context` is omitted when the callback runs immediately from cached flags.
      *
      * {@label Feature flags}
      *
@@ -3193,7 +3193,7 @@ export class PostHog implements PostHogInterface {
      *
      * @example
      * ```js
-     * posthog.onFeatureFlags(function(featureFlags, featureFlagsVariants, { errorsLoading }) {
+     * posthog.onFeatureFlags(function (featureFlags, featureFlagsVariants, { errorsLoading } = {}) {
      *     // do something
      * })
      * ```
@@ -3523,11 +3523,15 @@ export class PostHog implements PostHogInterface {
      * {@label Identification}
      *
      * @remarks
-     * By default, PostHog assigns each user a randomly generated `distinct_id`. Call `identify()` after login to replace that ID with a stable ID from your auth system rather than an email or display name (use email only as a fallback if it's unique). Never pass shared literals like `"anonymous"` or `"user"`, which the SDK rejects as placeholder IDs. When no ID is available, skip `identify()` and keep the anonymous distinct ID. Call `posthog.reset()` on logout so the next user doesn't inherit the previous identity.
+     * By default, PostHog assigns each user a randomly generated `distinct_id`. Call `identify()` after login to replace that ID with a stable ID from your auth system rather than an email or display name.
+     *
+     * Use email only as a fallback if it's unique. Never pass shared literals like `"anonymous"` or `"user"`, which pool many people onto one person and corrupt their data.
+     *
+     * When no ID is available, skip `identify()` and keep the anonymous distinct ID. Call `posthog.reset()` on logout, so the next user doesn't inherit the previous identity.
      *
      * `identify()` is for analytics and creates person profiles. It's distinct from `setIdentity()`, which is for Support HMAC identity verification.
      *
-     * Under `person_profiles: 'identified_only'` (the default), calling `identify`, `alias`, `setPersonProperties`, `unsetPersonProperties`, `setGroupPropertiesForFlags`, `createPersonProfile`, `setInternalOrTestUser`, or `group` with properties creates a person profile for the user. Calling `setPersonPropertiesForFlags` doesn't create a person profile.
+     * Under `person_profiles: 'identified_only'` (the default), calling `identify`, `alias`, `group`, `setPersonProperties`, `unsetPersonProperties`, `setGroupPropertiesForFlags`, `createPersonProfile`, or `setInternalOrTestUser` creates a person profile for the user. Calling `setPersonPropertiesForFlags` doesn't create a person profile.
      *
      * @example
      * ```js
