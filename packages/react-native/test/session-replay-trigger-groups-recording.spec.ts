@@ -3212,7 +3212,7 @@ describe('PostHog RN session replay v2 trigger groups', () => {
         let configFails = true
         const respond = (window.fetch as any).getMockImplementation() as (url: string) => Promise<unknown>
         ;(globalThis as any).window.fetch = vi.fn(async (url: string) => {
-          if (configFails && url.includes('/config')) {
+          if (configFails && (url.includes('/config') || url.includes('/flags'))) {
             throw new Error('offline')
           }
           return respond(url)
@@ -3233,7 +3233,7 @@ describe('PostHog RN session replay v2 trigger groups', () => {
         let configFails = true
         const respond = (window.fetch as any).getMockImplementation() as (url: string) => Promise<unknown>
         ;(globalThis as any).window.fetch = vi.fn(async (url: string) => {
-          if (configFails && url.includes('/config')) {
+          if (configFails && (url.includes('/config') || url.includes('/flags'))) {
             throw new Error('offline')
           }
           return respond(url)
