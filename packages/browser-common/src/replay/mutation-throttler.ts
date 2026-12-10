@@ -159,7 +159,7 @@ export class MutationThrottler {
         const eventBytes = estimateCompressedEventSize(event)
         // The player rebuilds a cross-origin iframe from its attach event alone, so an attach may borrow up to
         // one bucket per full snapshot beyond the shared balance (a checkout's stored and fresh copies). The borrow
-        // comes from its own allowance so host mutations are never starved; a child can set the flag, so it is bounded.
+        // comes from its own allowance, so the shared balance never goes into debt; a child can set the flag, so it is bounded.
         const fromShared = data.isAttachIframe ? Math.min(eventBytes, this._byteTokens) : eventBytes
         const borrowed = eventBytes - fromShared
         if (data.isAttachIframe ? borrowed > this._attachAllowance : eventBytes > this._byteTokens) {
