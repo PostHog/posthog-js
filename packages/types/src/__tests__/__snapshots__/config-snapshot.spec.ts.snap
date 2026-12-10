@@ -452,7 +452,7 @@ exports[`config > snapshot > for PostHogConfig 1`] = `
   ],
   \\"identity_claims\\": [
     \\"undefined\\",
-    \\"Record<string, { value: string; hash: string; }>\\"
+    \\"Record<string, { value: string; hash: string; expires_at?: number | undefined; }>\\"
   ],
   \\"disable_web_experiments\\": [
     \\"false\\",
