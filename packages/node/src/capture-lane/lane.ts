@@ -48,6 +48,8 @@ export interface CaptureLaneHooks {
   onAiContentRemoved?: (event: string, bytesBeforeRemoval: number, bytesAfterRemoval: number, limit: number) => void
   /** Each flush the lane starts on its own, from its timer or `flushAt`. */
   onBackgroundFlush?: (flush: Promise<void>) => void
+  /** A lane without a flush timer holds queued events (`true`) or has none left (`false`). */
+  onHoldingWithoutTimer?: (holding: boolean) => void
   logger: Logger
   now?: () => number
 }
@@ -104,6 +106,7 @@ export class CaptureLane {
   private localDrops = emptyTally()
   // Events the server accepted, so a drain stops once a pass delivers nothing.
   private acceptedCount = 0
+  private holdingWithoutTimer = false
 
   constructor(config: CaptureLaneConfig, hooks: CaptureLaneHooks) {
     this.config = config
@@ -138,6 +141,7 @@ export class CaptureLane {
     } else {
       this.armFlushTimer()
     }
+    this.reportHolding()
   }
 
   /** Sends one event now, without queueing. Delivery failures are reported, not thrown. */
@@ -267,6 +271,7 @@ export class CaptureLane {
     if (this.abortController.signal.aborted) {
       this.abortController = new AbortController()
     }
+    this.reportHolding()
   }
 
   private startFlush(): Promise<void> {
@@ -337,6 +342,15 @@ export class CaptureLane {
       if (this.queue.length > 0) {
         this.armFlushTimer()
       }
+      this.reportHolding()
+    }
+  }
+
+  private reportHolding(): void {
+    const holding = !this.config.flushIntervalMs && this.queue.length > 0
+    if (holding !== this.holdingWithoutTimer) {
+      this.holdingWithoutTimer = holding
+      this.safely(() => this.hooks.onHoldingWithoutTimer?.(holding))
     }
   }
 

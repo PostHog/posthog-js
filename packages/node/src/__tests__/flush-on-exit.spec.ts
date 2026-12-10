@@ -233,6 +233,29 @@ describe('flush on natural exit', () => {
     expect(delivered.map((event) => event.event)).toEqual(['exit-event'])
   }, 20_000)
 
+  it('lets flushed clients without a flush timer be collected', async () => {
+    const result = await runChild(
+      host,
+      `let collected = 0
+      const registry = new FinalizationRegistry(() => collected++)
+      for (let i = 0; i < 50; i++) {
+        const posthog = new PostHog('phc_exit_flush_test', { ...options, flushAt: 1, flushInterval: 0 })
+        posthog.capture({ distinctId: 'exit-user', event: 'exit-event' })
+        await posthog.flush()
+        registry.register(posthog, undefined)
+      }
+      for (let i = 0; i < 5; i++) {
+        globalThis.gc()
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      console.error('collected=' + collected)`,
+      ['--expose-gc']
+    )
+
+    expect(result.code).toBe(0)
+    expect(Number(/collected=(\d+)/.exec(result.stderr)?.[1])).toBeGreaterThan(40)
+  }, 15_000)
+
   it('sends what an unreferenced client without a flush timer queued, even after garbage collection', async () => {
     const result = await runChild(
       host,

@@ -14,17 +14,22 @@ import type { CaptureCompressor } from '@posthog/core/capture-v1'
 import { zlibCompressor } from '../compression.node'
 import { gzipCompress } from '../gzip.node'
 import { hostOsResourceAttributes } from '../host-os.node'
-import { registerExitFlush, unregisterExitFlush } from '../flush-on-exit.node'
+import { holdForExitFlush, registerExitFlush, unregisterExitFlush } from '../flush-on-exit.node'
 
 export class PostHog extends PostHogBackendClient {
   protected override registerExitFlush(): void {
     try {
-      // With `flushInterval: 0` no timer keeps a client with queued events alive until the exit flush.
-      registerExitFlush(this, (deadlineMs) => void this.flushBeforeExit(deadlineMs), {
-        pin: this.options.flushInterval === 0,
-      })
+      registerExitFlush(this, (deadlineMs) => void this.flushBeforeExit(deadlineMs))
     } catch (error) {
       this._logger.error('Failed to register the flush on exit:', error)
+    }
+  }
+
+  protected override holdForExitFlush(holding: boolean): void {
+    try {
+      holdForExitFlush(this, holding)
+    } catch (error) {
+      this._logger.error('Failed to keep the client for the flush on exit:', error)
     }
   }
 

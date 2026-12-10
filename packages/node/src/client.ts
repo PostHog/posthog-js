@@ -501,6 +501,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   private _isShutdown = false
   // Batches and events delivered when the last exit flush started. Undefined until the first one.
   private _deliveredAtLastExitFlush?: number
+  // Capture lanes without a flush timer that hold queued events.
+  private _lanesHoldingWithoutTimer = 0
   /** Whether this client captures full AI content: see `enableFullAiCapture` in `PostHogOptions`. */
   public readonly enableFullAiCapture: boolean
   /** Whether PostHog AI integrations redact content: see `privacyMode` in `PostHogOptions`. */
@@ -685,6 +687,12 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
 
   /** Arranges to send what is still queued when the process exits on its own. Only the Node entrypoint can. */
   protected registerExitFlush(): void {}
+
+  /**
+   * Keeps the client alive for the exit flush while a capture lane without a flush timer holds events, since no timer
+   * does. Only the Node entrypoint has an exit flush.
+   */
+  protected holdForExitFlush(_holding: boolean): void {}
 
   /** Queues the event on its capture lane instead of the core queue. */
   protected override enqueue(
@@ -1034,6 +1042,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
             `[PostHog] Event ${event} has ${bytesBeforeRemoval} bytes of properties, over the ${limit} byte limit for AI events, so it is sent without its content (${bytesAfterRemoval} bytes)`
           ),
         onBackgroundFlush: (flush) => this._onLaneBackgroundFlush(flush),
+        onHoldingWithoutTimer: (holding) => {
+          this._lanesHoldingWithoutTimer += holding ? 1 : -1
+          this.holdForExitFlush(this._lanesHoldingWithoutTimer > 0)
+        },
         logger: this._logger,
       })
       this._captureLanes.set(endpoint, lane)
