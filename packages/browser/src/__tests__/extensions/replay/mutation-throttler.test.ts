@@ -243,12 +243,12 @@ describe('MutationThrottler', () => {
                 expect(onDroppedOversizedMutation).not.toHaveBeenCalled()
             })
 
-            test('a flood of attach events is bounded to one extra bucket of debt, then dropped until refill', () => {
+            test('a flood of attach events is bounded to one extra bucket borrowed, then dropped until refill', () => {
                 const results = Array.from({ length: 50 }, () => throttler.throttleMutations(attachOfBytes(400)))
 
                 expect(results.filter(Boolean)).toHaveLength(5)
                 expect(results.slice(0, 5).every(Boolean)).toBe(true)
-                expect(throttler['_byteTokens']).toBe(-1000)
+                expect(throttler['_byteTokens']).toBe(0)
                 expect(onDroppedOversizedMutation).toHaveBeenCalledTimes(45)
 
                 vi.advanceTimersByTime(20_000)
@@ -263,19 +263,20 @@ describe('MutationThrottler', () => {
                 const kept = throttler.throttleMutations(attachOfBytes(bytes))
 
                 expect(Boolean(kept)).toBe(expectKept)
-                expect(throttler['_byteTokens']).toBe(expectKept ? -1000 : 1000)
+                expect(throttler['_byteTokens']).toBe(expectKept ? 0 : 1000)
             })
 
-            test('an attach event is dropped when the balance is exactly one bucket in debt', () => {
-                throttler['_byteTokens'] = -1000
+            test('an attach event is dropped when the allowance is spent and the shared balance is empty', () => {
+                throttler['_byteTokens'] = 0
+                throttler['_attachAllowance'] = 0
 
                 expect(throttler.throttleMutations(attachOfRoughSize(0))).toBeUndefined()
                 expect(onDroppedOversizedMutation).toHaveBeenCalledTimes(1)
             })
 
-            test('an attach that exceeds the balance plus one bucket is dropped, then passes after a refill', () => {
+            test('an attach is dropped once the allowance is spent, then passes after a refill', () => {
                 throttler.throttleMutations(attachOfBytes(1500))
-                expect(throttler['_byteTokens']).toBe(-500)
+                expect(throttler['_byteTokens']).toBe(0)
                 expect(throttler.throttleMutations(attachOfBytes(600))).toBeUndefined()
 
                 vi.advanceTimersByTime(60_000)
@@ -297,16 +298,35 @@ describe('MutationThrottler', () => {
 
                 expect(throttler.throttleMutations(stored)).toBe(stored)
                 expect(throttler.throttleMutations(fresh)).toBeUndefined()
-                expect(throttler['_byteTokens']).toBe(-500)
+                expect(throttler['_byteTokens']).toBe(0)
 
                 vi.runOnlyPendingTimers()
 
                 expect(requestFullSnapshot).toHaveBeenCalledTimes(1)
             })
 
-            test('a negative balance refills toward the bucket size without exceeding it', () => {
+            test('an attach borrow never takes the shared balance below zero, so host mutations recover on the normal refill', () => {
+                expect(throttler.throttleMutations(attachOfBytes(1610))).toBeDefined()
+                expect(throttler['_byteTokens']).toBeGreaterThanOrEqual(0)
+
+                vi.advanceTimersByTime(2000)
+
+                expect(throttler.throttleMutations(eventOfRoughSize(50))).toBeDefined()
+                expect(throttler['_byteTokens']).toBeGreaterThanOrEqual(0)
+            })
+
+            test('reset() restores the attach allowance once per full snapshot', () => {
+                expect(throttler.throttleMutations(attachOfBytes(2000))).toBeDefined()
+                expect(throttler.throttleMutations(attachOfBytes(500))).toBeUndefined()
+
+                throttler.reset()
+
+                expect(throttler.throttleMutations(attachOfBytes(1000))).toBeDefined()
+            })
+
+            test('the balance left empty by an attach borrow refills toward the bucket size without exceeding it', () => {
                 throttler.throttleMutations(attachOfBytes(1500))
-                expect(throttler['_byteTokens']).toBeLessThan(0)
+                expect(throttler['_byteTokens']).toBe(0)
 
                 vi.advanceTimersByTime(10 * 60_000)
                 throttler.throttleMutations(eventOfRoughSize(10))

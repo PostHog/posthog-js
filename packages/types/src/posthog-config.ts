@@ -1031,7 +1031,7 @@ export interface SessionRecordingOptions {
     /**
      * ADVANCED: the sustained mutation byte budget, in bytes per second.
      * Mutation events beyond the budget are dropped and the recording resyncs with a full snapshot.
-     * An iframe attach event may borrow up to one burst allowance beyond the remaining budget.
+     * An iframe attach event may borrow up to one burst allowance per full snapshot beyond the remaining budget.
      * Only takes effect when `__mutationBytesBucketSize` is set.
      * Normally only altered alongside posthog support guidance.
      *
