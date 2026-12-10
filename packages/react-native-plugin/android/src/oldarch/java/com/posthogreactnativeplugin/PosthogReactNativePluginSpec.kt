@@ -104,6 +104,8 @@ abstract class PosthogReactNativePluginSpec(
     promise: Promise,
   )
 
+  abstract fun isNativeSetUp(promise: Promise)
+
   abstract fun addListener(eventName: String?)
 
   abstract fun removeListeners(count: Double)

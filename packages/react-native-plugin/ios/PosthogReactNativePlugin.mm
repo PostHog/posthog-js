@@ -82,6 +82,9 @@ RCT_EXTERN_METHOD(capturePushNotificationOpened:(NSDictionary)properties
                  resolve:(RCTPromiseResolveBlock)resolve
                  reject:(RCTPromiseRejectBlock)reject)
 
+RCT_EXTERN_METHOD(isNativeSetUp:(RCTPromiseResolveBlock)resolve
+                  reject:(RCTPromiseRejectBlock)reject)
+
 RCT_EXTERN_METHOD(providePushIdentityToken:(NSString)requestId
                  token:(NSString)token
                  resolve:(RCTPromiseResolveBlock)resolve
@@ -120,13 +123,15 @@ RCT_EXTERN_METHOD(providePushIdentityToken:(NSString)requestId
 #import <UIKit/UIKit.h>
 
 // Implemented in PosthogReactNativePlugin.swift.
-@interface PosthogReactNativePlugin (PushNotificationOpenPrewarm)
+@interface PosthogReactNativePlugin (LaunchHooks)
 + (void)prewarmPushNotificationOpenCapture;
++ (void)setupEarlyFromInfoPlist;
 @end
 
-// A notification tap that cold-launches the app is delivered right after launch, long before JS
-// reaches setup(), and native modules are created lazily, so no module code runs in time. This
-// runs at image load, like the RCT_EXTERN_MODULE registration above, so the host app needs no code.
+// A notification tap that cold-launches the app, or an App Intent the system launches it for, runs
+// right after launch, long before JS reaches setup(), and native modules are created lazily, so no
+// module code runs in time. This runs at image load, like the RCT_EXTERN_MODULE registration above,
+// so the host app needs no code. The prewarm goes first, so setup can replay the held tap.
 __attribute__((constructor)) static void PosthogReactNativePluginObserveLaunch(void)
 {
   [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification
@@ -134,6 +139,7 @@ __attribute__((constructor)) static void PosthogReactNativePluginObserveLaunch(v
                                                      queue:nil
                                                 usingBlock:^(__unused NSNotification *notification) {
                                                   [PosthogReactNativePlugin prewarmPushNotificationOpenCapture];
+                                                  [PosthogReactNativePlugin setupEarlyFromInfoPlist];
                                                 }];
 }
 #endif
