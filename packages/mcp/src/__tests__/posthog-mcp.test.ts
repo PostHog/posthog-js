@@ -1083,17 +1083,16 @@ describe('PostHogMCP', () => {
     ])('masks %s in a message', async (_name, message, secrets) => {
       posthog.captureInputRequired({
         toolName: 'send_invoice',
+        // A generated `$session_id` is random hex and can hold a short secret such as '555'.
+        sessionId: 'ses_test',
         inputRequests: { confirm: { method: 'elicitation/create', params: { mode: 'form', message } } },
       })
       await tick()
 
-      // Only the request: a random `$session_id` can hold a short secret such as '555'.
-      const requests = JSON.stringify(
-        onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties[PostHogMCPAnalyticsProperty.InputRequests]
-      )
-      expect(requests).toContain('redacted')
+      const properties = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties
+      expect(JSON.stringify(properties[PostHogMCPAnalyticsProperty.InputRequests])).toContain('redacted')
       for (const secret of secrets) {
-        expect(requests).not.toContain(secret)
+        expect(JSON.stringify(properties)).not.toContain(secret)
       }
     })
 
