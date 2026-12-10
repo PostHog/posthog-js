@@ -12,6 +12,10 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 From 1.0.0, `@posthog/mcp` follows semver for its API and for the events it sends. A minor or patch release doesn't rename or remove a `$mcp_*` event or property, change its type, or change which requests send an event, so saved insights keep working across upgrades. It may add events and properties, and redact more of a captured value. The rules come from the [MCP analytics spec](https://github.com/PostHog/sdk-specs/blob/main/openspec/specs/mcp-analytics/spec.md), section "Event schema stability".
 
+## MCP SDK versions
+
+`@posthog/mcp` supports `@modelcontextprotocol/sdk` 1.26.0 or later and `@modelcontextprotocol/server` 2.0.0 or later. Releases before `@modelcontextprotocol/sdk` 1.32.0 and `@modelcontextprotocol/server` 2.3.0 have known security advisories, so upgrade to those versions or later. When `instrument()` sees a high-level `McpServer` from an older release, it logs one warning per process and keeps instrumenting the server. A low-level `Server` can't be checked, so it never gets the warning.
+
 ## Stateless & multi-pod servers
 
 On stateless deployments the SDK mints the `Mcp-Session-Id` response header at `initialize`
