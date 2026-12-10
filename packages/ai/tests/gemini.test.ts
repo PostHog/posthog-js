@@ -475,6 +475,76 @@ describe('PostHogGemini - Jest test suite', () => {
     })
   })
 
+  describe('streamed SDK chunks', () => {
+    // Chunks built from the SDK class, whose `text` getter calls console.warn
+    // for non-text parts and for more than one candidate.
+    const sdkChunk = async (candidates: any[]) => {
+      const { GenerateContentResponse } = await vi.importActual<typeof import('@google/genai')>('@google/genai')
+      return Object.assign(new GenerateContentResponse(), {
+        candidates,
+        usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 3, totalTokenCount: 8 },
+      })
+    }
+
+    test.each([
+      {
+        name: 'text and a function call',
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [{ text: 'Checking.' }, { functionCall: { name: 'getWeather', args: { city: 'Paris' } } }],
+            },
+          },
+        ],
+        text: 'Checking.',
+      },
+      {
+        name: 'text and inline data',
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [{ text: 'Here it is.' }, { inlineData: { mimeType: 'image/png', data: 'AAAA' } }],
+            },
+          },
+        ],
+        text: 'Here it is.',
+      },
+      {
+        name: 'two candidates',
+        candidates: [
+          { content: { role: 'model', parts: [{ text: 'First.' }] } },
+          { content: { role: 'model', parts: [{ text: 'Second.' }] } },
+        ],
+        text: 'First.',
+      },
+    ])('a chunk with $name is captured without a console warning', async ({ candidates, text }) => {
+      const chunks = [
+        await sdkChunk(candidates),
+        await sdkChunk([{ content: { role: 'model', parts: [] }, finishReason: 'STOP' }]),
+      ]
+      ;(client as any).client.models.generateContentStream = mockGenerateContentStream(chunks)
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      try {
+        for await (const _chunk of client.models.generateContentStream({
+          model: 'gemini-2.5-flash',
+          contents: 'What is the weather in Paris?',
+          posthogDistinctId: 'test-id',
+        })) {
+          // consume
+        }
+        expect(warn).not.toHaveBeenCalled()
+      } finally {
+        warn.mockRestore()
+      }
+
+      const properties = (mockPostHogClient.capture as vi.Mock).mock.calls[0][0].properties
+      const content = properties['$ai_output_choices'][0].content
+      expect(content.find((block: any) => block.type === 'text')?.text).toBe(text)
+    })
+  })
+
   test('preserves output inline data when the client enables multimodal capture', async () => {
     const base64Data = 'A'.repeat(2000)
     ;(client as any).client.models.generateContent = vi.fn().mockResolvedValue({
