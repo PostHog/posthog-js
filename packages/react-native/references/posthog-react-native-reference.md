@@ -230,10 +230,14 @@ Set `ph-label` to override an element's label, or add `ph-no-capture` to ignore 
 
 ```tsx
 <View ph-label="my-special-label" />
-<View ph-no-capture>Sensitive view here</View>
+<View ph-no-capture>
+  <Text>Sensitive view here</Text>
+</View>
 ```
 
-When `captureScreens` is enabled, PostHog tracks only the screen name by default. Pass `navigation` to `autocapture` to transform names or select route params, returning `undefined` from `routeToProperties` for sensitive screens.
+When `captureScreens` is enabled, PostHog tracks only the screen name by default. Pass `navigation` to `autocapture` to transform names or attach route params.
+
+`routeToProperties` receives the screen name returned by `routeToName`. Return `undefined` to omit params on sensitive screens.
 
 ```tsx
 <PostHogProvider
@@ -242,7 +246,7 @@ When `captureScreens` is enabled, PostHog tracks only the screen name by default
     captureTouches: true,
     captureScreens: true,
     navigation: {
-      routeToName: (name, params) => (params?.id ? `${name}/${params.id}` : name),
+      routeToName: (name, params) => (name !== 'SensitiveScreen' && params?.id ? `${name}/${params.id}` : name),
       routeToProperties: (name, params) => (name === 'SensitiveScreen' ? undefined : params),
     },
   }}
@@ -280,7 +284,11 @@ const IGNORED_SCREENS = new Set(['Splash', 'Debug'])
         if (exception?.type === 'IgnoredError') {
           return null
         }
-        event.properties = { ...event.properties, $exception_fingerprint: 'MyCustomGroup' }
+        event.properties = {
+          ...event.properties,
+          custom_property: 'custom_value',
+          $exception_fingerprint: 'MyCustomGroup',
+        }
       }
 
       return event
@@ -293,7 +301,9 @@ const IGNORED_SCREENS = new Set(['Splash', 'Debug'])
 
 To inspect events during debugging without sending them, log `event?.event` and `event?.properties` in `before_send` and return `null`.
 
-`before_send` runs only on events captured in JavaScript. Native events captured by `@posthog/react-native-plugin` (native crash reports from the previous launch, push notification opens, and session replay) never reach it, though fatal JavaScript errors sent natively pass through both. Use `PosthogReactNativePlugin.addBeforeSend` in Swift or Kotlin to [filter native events](https://posthog.com/docs/error-tracking/installation/react-native#filtering-native-events-with-addbeforesend).
+`before_send` runs only on events captured in JavaScript. Native events from `@posthog/react-native-plugin` (native crash reports from the previous launch, push notification opens, and session replay) never reach it.
+
+Fatal JavaScript errors sent natively pass through both hooks. Use `PosthogReactNativePlugin.addBeforeSend` in Swift or Kotlin to [filter native events](https://posthog.com/docs/error-tracking/installation/react-native#filtering-native-events-with-addbeforesend).
 
 ### Choose an iOS dependency path for the native plugin
 
@@ -310,18 +320,20 @@ Both paths need an iOS 15 or later deployment target (macOS 12 or later for Reac
 
 ### Minimum versions
 
-- `evaluationContexts` needs 4.21.0 or later.
-- Logs (`captureLog`, `logger`, `flushLogs`) need 4.44.0 or later.
-- `disableRemoteFeatureFlags` needs 4.49.0 or later.
-- Push notification options (`capturePushNotificationSubscriptions`, `capturePushNotificationOpened`, `pushIdentityProvider`) need 4.62.0 or later.
-- `androidNdkCrashes` needs 4.78.0 or later (and `@posthog/react-native-plugin` 3.0.0 or later on SDK 5.x).
-- `setAppLanguage()` needs 4.86.0 or later.
+| Feature                                                                                                        | Minimum version                                                 |
+| -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `evaluationContexts`                                                                                           | 4.21.0                                                          |
+| Logs (`captureLog`, `logger`, `flushLogs`)                                                                     | 4.44.0                                                          |
+| `disableRemoteFeatureFlags`                                                                                    | 4.49.0                                                          |
+| Push options (`capturePushNotificationSubscriptions`, `capturePushNotificationOpened`, `pushIdentityProvider`) | 4.62.0 and `@posthog/react-native-plugin` (3.0.0 on 5.x)        |
+| `androidNdkCrashes`                                                                                            | 4.78.0 and `@posthog/react-native-plugin` 2.12.0 (3.0.0 on 5.x) |
+| `setAppLanguage()`                                                                                             | 4.86.0                                                          |
 
 ### Upgrade from an older major
 
 | From  | Change                                                                                                                                                                                                                                                                                                     |
 | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1.x.x | Replace `PostHog.setup(...)` with `new PostHog(token, options)` or `PostHogProvider`. `PostHogProvider` replaces `captureApplicationLifecycleEvents` and `recordScreenViews`. Remove `captureDeepLinks`, `android`, and `iOS`.                                                                             |
+| 1.x.x | Replace `PostHog.setup(...)` with `new PostHog(token, options)` or `PostHogProvider`. Call methods on the instance rather than the `PostHog` class. `PostHogProvider` replaces `captureApplicationLifecycleEvents` and `recordScreenViews`. Remove `captureDeepLinks`, `android`, and `iOS`.               |
 | 2.x.x | Replace `await PostHog.initAsync(...)` with `new PostHog(token, options)`.                                                                                                                                                                                                                                 |
 | 3.x.x | Rename `captureNativeAppLifecycleEvents` and `autocapture={{ captureLifecycleEvents: true }}` to `captureAppLifecycleEvents`. Remove `captureMode` and `maskPhotoLibraryImages`. Call `setPersonPropertiesForFlags` and `setGroupPropertiesForFlags` in place of `personProperties` and `groupProperties`. |
 | 4.x.x | See the [migration guide](https://github.com/PostHog/posthog-js/blob/main/packages/react-native/MIGRATION.md).                                                                                                                                                                                             |
@@ -459,6 +471,9 @@ Captures an event.
 
 Include `$set` or `$set_once` inside `properties` to update person properties alongside the
 event. `$set_once` sets a property only if the user doesn't already have it set.
+
+`$set` and `$set_once` take effect only once a person profile exists under the default
+`personProfiles: 'identified_only'`, such as after `identify()` or `setPersonProperties()`.
 
 #### Parameters
 
@@ -2650,10 +2665,10 @@ Sync with plugin-server/src/types.ts
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="property-androidndkcrashes"></a> `androidNdkCrashes?` | `boolean` | Enables autocapture of native C/C++ (NDK) crashes on Android, through the optional native plugin. Requires Android 12 (API 31) or later and exception autocapture enabled in the project's error tracking settings. An NDK crash kills the process immediately, so it is captured on the next app launch from the records the OS kept, which means properties such as `$app_version` and the identity describe that launch rather than the crash. The first launch after enabling this also captures the native crashes the OS still holds from before. For readable stack traces, upload the app's `.so` debug symbols. With Expo, set `uploadNativeSymbols` on the `posthog-react-native/expo` config plugin: https://posthog.com/docs/error-tracking/upload-source-maps/react-native#native-crash-symbolication Ignored on other platforms. Disabled by default. Requires `@posthog/react-native-plugin`. |
-| <a id="property-console"></a> `console?` | `boolean` \| `LogLevel`[] | - |
+| <a id="property-console"></a> `console?` | `boolean` \| `LogLevel`[] | Captures `console` calls at the given log levels as `$exception` events. `true` captures `['error']`. Disabled by default. |
 | <a id="property-nativecrashes"></a> `nativeCrashes?` | `boolean` | Enables native iOS, Android, and macOS crash autocapture through `@posthog/react-native-plugin`. On iOS and macOS, this covers every native crash: uncaught Objective-C exceptions, Mach exceptions, and signals such as `SIGSEGV` and `SIGABRT`, including crashes in C/C++ code. On Android, this covers Java and Kotlin crashes only. Enable `androidNdkCrashes` for Android C/C++ (NDK) crashes. Gated by your project's **Enable exception autocapture** setting. Upload native debug symbols at build time for readable stack traces: https://posthog.com/docs/error-tracking/upload-source-maps/react-native#native-crash-symbolication Disabled by default. Requires `@posthog/react-native-plugin`. |
-| <a id="property-uncaughtexceptions"></a> `uncaughtExceptions?` | `boolean` | - |
-| <a id="property-unhandledrejections"></a> `unhandledRejections?` | `boolean` | - |
+| <a id="property-uncaughtexceptions"></a> `uncaughtExceptions?` | `boolean` | Captures uncaught JavaScript exceptions as `$exception` events. Disabled by default (`true` when `errorTracking.autocapture` is `true`). |
+| <a id="property-unhandledrejections"></a> `unhandledRejections?` | `boolean` | Captures unhandled promise rejections as `$exception` events. Disabled by default (`true` when `errorTracking.autocapture` is `true`). |
 
 ### `BasicSurveyQuestion`
 
@@ -3070,7 +3085,7 @@ Log capture types
 | Property | Type | Description |
 | ------ | ------ | ------ |
 | <a id="routetoname"></a> `routeToName?` | (`name`, `params`) => `string` | Maps a route name and params to the `$screen_name` sent on `$screen` events. Defaults to the route name as given. |
-| <a id="routetoproperties"></a> `routeToProperties?` | (`name`, `params`) => `Record`\<`string`, `any`\> | Selects which route params to attach as properties on `$screen` events. Return `undefined` to omit params on sensitive screens. By default, no params are sent. |
+| <a id="routetoproperties"></a> `routeToProperties?` | (`name`, `params`) => `Record`\<`string`, `any`\> \| `undefined` | Selects which route params to attach as properties on `$screen` events. Sends no params by default. `name` is the screen name returned by `routeToName`. Return `undefined` to omit params on sensitive screens. |
 
 ### `PostHogAutocaptureOptions`
 
@@ -3192,7 +3207,7 @@ Options for a call that sends an event, such as `capture()`, `identify()` or `al
 | ------ | ------ | ------ |
 | <a id="additionalproperties"></a> `additionalProperties?` | `Properties` \| ((`error`) => `Properties`) | Custom properties (or a function returning them from the error) added to the captured `$exception` event. |
 | <a id="children"></a> `children?` | `React.ReactNode` \| (() => `React.ReactNode`) | Child components protected by the error boundary. |
-| <a id="fallback"></a> `fallback?` | `React.ReactNode` \| `FunctionComponent`\<`PostHogErrorBoundaryFallbackProps`\> | Component or element rendered when a child throws during render. Receives `{ error, componentStack, resetError }`. |
+| <a id="fallback"></a> `fallback?` | `React.ReactNode` \| `FunctionComponent`\<`PostHogErrorBoundaryFallbackProps`\> | Component or element rendered when a child throws during render. A fallback component receives `{ error, componentStack, resetError }`. |
 
 ### `PostHogErrorBoundaryState`
 
@@ -3305,8 +3320,8 @@ Props for the PostHogMaskView component.
 | Property | Type | Description | Overrides | Inherited from |
 | ------ | ------ | ------ | ------ | ------ |
 | <a id="property-addtracingheaders"></a> `addTracingHeaders?` | `string`[] | Hostnames to inject `X-POSTHOG-DISTINCT-ID` and `X-POSTHOG-SESSION-ID` headers on for outgoing global `fetch` requests, linking React Native requests to backend events, errors, session replays, and LLM traces. Hostnames match exactly, so pass hostnames only without protocol or path (for example `['api.example.com']`). Headers are added only when those values are available. | `Omit.addTracingHeaders` | - |
-| <a id="property-before_send"></a> `before_send?` | `BeforeSendFn` \| `BeforeSendFn`[] | Modifies, filters, or drops JavaScript events before they're queued. Pass a single function or an array of functions that run in order. Return the event to send it, or `null` to drop it. A hook that throws also drops the event. Common uses include filtering autocaptured `$screen` events by `$screen_name`, dropping or logging events locally, redacting sensitive properties, overriding `$exception_fingerprint` on `$exception` events, and suppressing exception types via `$exception_list[0].type`. Runs only on events captured in JavaScript. Native events captured by `@posthog/react-native-plugin` (native crashes from the previous launch, push notification opens, and session replay) never reach it, though fatal JavaScript errors sent natively pass through both. Use `PosthogReactNativePlugin.addBeforeSend` in Swift or Kotlin to filter native events: https://posthog.com/docs/error-tracking/installation/react-native#filtering-native-events-with-addbeforesend | `Omit.before_send` | - |
-| <a id="property-bootstrap"></a> `bootstrap?` | `object` | Seeds identity (`distinctId`, `isIdentifiedId`) and feature flags (`featureFlags`, `featureFlagPayloads`) at initialization so they're available before the first `/flags` request finishes. Bootstrapped identity doesn't overwrite persisted identity, and persisted flags take precedence over bootstrapped flags. The first complete `/flags` response replaces bootstrapped flags. See https://posthog.com/docs/libraries/bootstrapping | `Omit.bootstrap` | - |
+| <a id="property-before_send"></a> `before_send?` | `BeforeSendFn` \| `BeforeSendFn`[] | Modifies, filters, or drops JavaScript events before they're queued. Pass a single function or an array of functions that run in order. Return the event to send it, or `null` to drop it. A hook that throws also drops the event. Use it to filter autocaptured `$screen` events by `$screen_name` or drop specific events by `event.event`. You can also log events locally or redact sensitive properties. On `$exception` events, you can add custom properties, override `$exception_fingerprint`, or drop matching `$exception_list[0].type` entries. Runs only on events captured in JavaScript. Native events captured by `@posthog/react-native-plugin` (native crashes from the previous launch, push notification opens, and session replay) never reach it, though fatal JavaScript errors sent natively pass through both. Use `PosthogReactNativePlugin.addBeforeSend` in Swift or Kotlin to filter native events: https://posthog.com/docs/error-tracking/installation/react-native#filtering-native-events-with-addbeforesend | `Omit.before_send` | - |
+| <a id="property-bootstrap"></a> `bootstrap?` | `object` | Seeds identity (`distinctId`, `isIdentifiedId`) and feature flags (`featureFlags`, `featureFlagPayloads`) at initialization so they're available before the first `/flags` request finishes. Bootstrapped identity doesn't overwrite a persisted `distinctId`, or a persisted `anonymousId` when `isIdentifiedId` isn't set. Persisted flags take precedence over bootstrapped flags, and the first complete `/flags` response replaces bootstrapped flags. See https://posthog.com/docs/libraries/bootstrapping | `Omit.bootstrap` | - |
 | `bootstrap.distinctId?` | `string` | - | - | - |
 | `bootstrap.featureFlagPayloads?` | `Record`\<`string`, `JsonType`\> | - | - | - |
 | `bootstrap.featureFlags?` | `Record`\<`string`, `FeatureFlagValue`\> | - | - | - |
@@ -3332,8 +3347,8 @@ Props for the PostHogMaskView component.
 | <a id="property-evaluationcontexts"></a> `evaluationContexts?` | readonly `string`[] | Evaluation contexts for feature flags. When set, only feature flags that have at least one matching evaluation tag will be evaluated for this SDK instance. Feature flags with no evaluation tags will always be evaluated. Examples: ['production', 'web', 'mobile'] **Default** `undefined` | - | `Omit.evaluationContexts` |
 | <a id="property-featureflagsrequestmaxretries"></a> `featureFlagsRequestMaxRetries?` | `number` | How many times feature flag requests retry after a transient network error. Set to 0 to disable feature flag request retries. **Default** `1` | - | `Omit.featureFlagsRequestMaxRetries` |
 | <a id="property-featureflagsrequesttimeoutms"></a> `featureFlagsRequestTimeoutMs?` | `number` | Timeout in milliseconds for feature flag calls **Default** `10000 for stateful clients, 3000 for stateless` | - | `Omit.featureFlagsRequestTimeoutMs` |
-| <a id="property-fetchretrycount"></a> `fetchRetryCount?` | `number` | How many times we will retry HTTP requests **Default** `3` | - | `Omit.fetchRetryCount` |
-| <a id="property-fetchretrydelay"></a> `fetchRetryDelay?` | `number` | The delay between HTTP request retries in milliseconds **Default** `3000` | - | `Omit.fetchRetryDelay` |
+| <a id="property-fetchretrycount"></a> `fetchRetryCount?` | `number` | Maximum retry count for non-event HTTP requests such as logs and surveys. Feature flag requests use `featureFlagsRequestMaxRetries`. Event capture requests ignore this option and retry queued events with backoff up to 30 seconds. **Default** `3` | `Omit.fetchRetryCount` | - |
+| <a id="property-fetchretrydelay"></a> `fetchRetryDelay?` | `number` | Delay in milliseconds between retries for non-event HTTP requests (logs, surveys, and feature flags). Event capture requests ignore this option and retry queued events with backoff up to 30 seconds. **Default** `3000` | `Omit.fetchRetryDelay` | - |
 | <a id="property-flushat"></a> `flushAt?` | `number` | The number of events to queue before sending to PostHog (flushing) **Default** `20` | - | `Omit.flushAt` |
 | <a id="property-flushinterval"></a> `flushInterval?` | `number` | The interval in milliseconds between periodic flushes **Default** `30000` | `Omit.flushInterval` | - |
 | <a id="property-historicalmigration"></a> `historicalMigration?` | `boolean` | Special flag to indicate ingested data is for a historical migration **Default** `false` | - | `Omit.historicalMigration` |
