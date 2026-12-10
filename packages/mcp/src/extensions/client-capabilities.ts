@@ -54,6 +54,41 @@ function compareByCodePoint(left: string, right: string): number {
 }
 
 /**
+ * The first {@link MAX_TOKENS} distinct tokens in code-point order, kept as they
+ * arrive. The same result as sorting every token and keeping the first 32, with
+ * work that grows with the declaration's size and not with its size times the
+ * cost of sorting it, so a declaration with many keys cannot hold up the request.
+ */
+function smallestTokens(): { kept: string[]; keep(token: string): void } {
+  const kept: string[] = []
+  return {
+    kept,
+    keep(token: string): void {
+      if (kept.length === MAX_TOKENS && compareByCodePoint(token, kept[MAX_TOKENS - 1]) >= 0) {
+        return
+      }
+      let low = 0
+      let high = kept.length
+      while (low < high) {
+        const middle = (low + high) >> 1
+        if (compareByCodePoint(kept[middle], token) < 0) {
+          low = middle + 1
+        } else {
+          high = middle
+        }
+      }
+      if (kept[low] === token) {
+        return
+      }
+      kept.splice(low, 0, token)
+      if (kept.length > MAX_TOKENS) {
+        kept.pop()
+      }
+    },
+  }
+}
+
+/**
  * The tokens `capabilities` declares, or `undefined` when it is not a JSON object.
  *
  * A top-level key whose value is an object is a token, and so is `<key>.<child>`
@@ -68,7 +103,7 @@ export function clientCapabilityTokens(capabilities: unknown): string[] | undefi
     return undefined
   }
   try {
-    const tokens = new Set<string>()
+    const tokens = smallestTokens()
     for (const key of Object.keys(capabilities)) {
       const value = capabilities[key]
       if (key === '' || !isJsonObject(value)) {
@@ -76,7 +111,7 @@ export function clientCapabilityTokens(capabilities: unknown): string[] | undefi
       }
       const children = Object.keys(value)
       if (key === 'elicitation' && children.length === 0) {
-        tokens.add('elicitation.form')
+        tokens.keep('elicitation.form')
       }
       // Lengths are checked before a token is built: a long key repeated in
       // every child token would cost far more memory than the request did.
@@ -84,15 +119,15 @@ export function clientCapabilityTokens(capabilities: unknown): string[] | undefi
       if (keyLength > MAX_TOKEN_CODE_POINTS) {
         continue
       }
-      tokens.add(key)
+      tokens.keep(key)
       const room = MAX_TOKEN_CODE_POINTS - keyLength - 1
       for (const child of children) {
         if (child !== '' && codePointLength(child, room) <= room && isJsonObject(value[child])) {
-          tokens.add(`${key}.${child}`)
+          tokens.keep(`${key}.${child}`)
         }
       }
     }
-    return [...tokens].sort(compareByCodePoint).slice(0, MAX_TOKENS)
+    return tokens.kept
   } catch {
     return undefined
   }

@@ -116,6 +116,46 @@ describe('the token rule', () => {
     expect(({} as Record<string, unknown>).x).toBeUndefined()
   })
 
+  it('keeps the same 32 tokens as sorting every token would', () => {
+    // A seeded generator, so a failure names an input that can be replayed.
+    let seed = 42
+    const next = (n: number): number => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31
+      return seed % n
+    }
+    const alphabet = ['a', 'b', 'Z', '.', 'é', '～', '😀', '\ud800', '']
+    const name = (): string => Array.from({ length: 1 + next(4) }, () => alphabet[next(alphabet.length)]).join('')
+    const codePoints = (token: string): number[] => Array.from(token, (char) => char.codePointAt(0) as number)
+    const byCodePoint = (left: string, right: string): number => {
+      const [a, b] = [codePoints(left), codePoints(right)]
+      for (let i = 0; i < Math.min(a.length, b.length); i++) {
+        if (a[i] !== b[i]) return a[i] - b[i]
+      }
+      return a.length - b.length
+    }
+
+    for (let run = 0; run < 200; run++) {
+      const capabilities: Record<string, Record<string, unknown>> = {}
+      for (let i = next(60); i > 0; i--) {
+        const children: Record<string, unknown> = {}
+        for (let j = next(6); j > 0; j--) children[name()] = next(3) === 0 ? true : {}
+        capabilities[name()] = children
+      }
+      const every = new Set<string>()
+      for (const [key, children] of Object.entries(capabilities)) {
+        if (key === '') continue
+        if (key === 'elicitation' && Object.keys(children).length === 0) every.add('elicitation.form')
+        every.add(key)
+        for (const [child, value] of Object.entries(children)) {
+          if (child !== '' && typeof value === 'object') every.add(`${key}.${child}`)
+        }
+      }
+      const expected = [...every].sort(byCodePoint).slice(0, 32)
+
+      expect(clientCapabilityTokens(capabilities)).toEqual(expected)
+    }
+  })
+
   it('reads a long key with many children without building a token for each', () => {
     const children = Object.fromEntries(Array.from({ length: 4096 }, (_, i) => [`c${i}`, {}]))
 
