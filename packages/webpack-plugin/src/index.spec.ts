@@ -314,4 +314,22 @@ describe('PosthogWebpackPlugin', () => {
         expect(runSourcemapCliMock).toHaveBeenCalledTimes(1)
         expect(await exists(sourceMap)).toBe(false)
     })
+
+    it('deletes the maps of files a later afterEmit tap renames', async () => {
+        const renamedMap = path.join(outputDirectory, 'static/chunks/app.rev.js.map')
+        await fs.mkdir(path.dirname(renamedMap), { recursive: true })
+        const { compiler } = createCompiler(undefined)
+        new PosthogWebpackPlugin(config, true).apply(compiler)
+        const [[, afterEmit]] = vi.mocked(compiler.hooks.afterEmit.tapPromise).mock.calls
+        const [[, done]] = vi.mocked(compiler.hooks.done.tapAsync).mock.calls
+        const chunk = { files: new Set(['static/chunks/app.js']) }
+        const compilation = createCompilation(outputDirectory, [chunk], [])
+
+        await afterEmit(compilation)
+        chunk.files = new Set(['static/chunks/app.rev.js'])
+        await fs.writeFile(renamedMap, '{}')
+
+        await new Promise((resolve) => done({ compilation } as webpack.Stats, resolve))
+        expect(await exists(renamedMap)).toBe(false)
+    })
 })

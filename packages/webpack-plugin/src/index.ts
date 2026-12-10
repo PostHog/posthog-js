@@ -33,6 +33,16 @@ function relatedSourceMaps(asset: Readonly<webpack.Asset> | undefined): string[]
     return Array.isArray(related) ? related : related ? [related] : []
 }
 
+// webpack replaces emitted sources with SizeOnlySource before `done`.
+// Asset info survives emission and content-hash renames.
+function chunkIdFiles(compilation: webpack.Compilation): string[] {
+    return Array.from(compilation.chunks).flatMap((chunk) =>
+        Array.from(chunk.files).filter(
+            (file) => JS_CHUNK_REGEX.test(file) && compilation.getAsset(file)?.info.posthogChunkId
+        )
+    )
+}
+
 // Keep hashbangs and directives ahead of the snippet, including ASI line breaks inside comments.
 function findSnippetInsertionPoint(code: string): number {
     const trivia = /^(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\r\n\u2028\u2029]*(?:[\r\n\u2028\u2029]|$))*/
@@ -313,24 +323,17 @@ export class PosthogWebpackPlugin {
 
         const filePaths: string[] = []
         const mapDirectories = new Set<string>()
-        chunkArray.forEach((chunk) =>
-            chunk.files.forEach((file) => {
-                if (!JS_CHUNK_REGEX.test(file)) return
-                const asset = compilation.getAsset(file)
-                // webpack replaces emitted sources with SizeOnlySource before `done`.
-                // Asset info survives emission and content-hash renames.
-                if (!asset?.info.posthogChunkId) return
-                const filePath = path.resolve(outputDirectory, file)
-                filePaths.push(filePath)
+        for (const file of chunkIdFiles(compilation)) {
+            const filePath = path.resolve(outputDirectory, file)
+            filePaths.push(filePath)
 
-                // hog follows a map's sourceMappingURL only into the selected paths, so a map that
-                // output.sourceMapFilename puts in another directory adds that directory.
-                for (const mapFile of relatedSourceMaps(asset)) {
-                    const mapDirectory = path.dirname(path.resolve(outputDirectory, mapFile))
-                    if (mapDirectory !== path.dirname(filePath)) mapDirectories.add(mapDirectory)
-                }
-            })
-        )
+            // hog follows a map's sourceMappingURL only into the selected paths, so a map that
+            // output.sourceMapFilename puts in another directory adds that directory.
+            for (const mapFile of relatedSourceMaps(compilation.getAsset(file))) {
+                const mapDirectory = path.dirname(path.resolve(outputDirectory, mapFile))
+                if (mapDirectory !== path.dirname(filePath)) mapDirectories.add(mapDirectory)
+            }
+        }
 
         if (filePaths.length > 0) {
             // Files are final: `process` and `--delete-after` rewrite JS and invalidate SRI.
@@ -359,8 +362,15 @@ export class PosthogWebpackPlugin {
         }
 
         if (config.sourcemaps.deleteAfterUpload) {
-            const { filePaths } = upload
-            await this.deleteCssSourceMaps(compilation, compilation.outputOptions.path)
+            const outputDirectory = compilation.outputOptions.path
+            // An afterEmit tap after the upload can rename the files, so the final names are deleted too.
+            const filePaths = [
+                ...new Set([
+                    ...upload.filePaths,
+                    ...chunkIdFiles(compilation).map((file) => path.resolve(outputDirectory, file)),
+                ]),
+            ]
+            await this.deleteCssSourceMaps(compilation, outputDirectory)
             const results = await Promise.allSettled(filePaths.map((file) => fs.rm(`${file}.map`, { force: true })))
             results.forEach((result, index) => {
                 if (result.status === 'rejected') {
