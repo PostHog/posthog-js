@@ -35,7 +35,7 @@ import {
     SURVEY_CAPTURING_DISABLED,
 } from './utils/survey-utils'
 import { isArray, isNull, isNumber, isUndefined } from '@posthog/core'
-import { recordSurveyAnswer } from '@posthog/core/surveys'
+import { recordSurveyAnswer, surveyHasResponses } from '@posthog/core/surveys'
 import type { Properties } from '@posthog/types'
 import { ConfirmationMessage } from './surveys/components/ConfirmationMessage'
 import { IntroScreen } from './surveys/components/IntroScreen'
@@ -701,7 +701,7 @@ export class SurveyManager {
         surveyLanguage?: string | null
     ): void {
         const { responses, submissionId, isSurveyCompleted, skippedResponses } = result
-        const shouldAutoSubmitPrefilled = Object.keys(skippedResponses).length > 0 && survey.enable_partial_responses
+        const shouldAutoSubmitPrefilled = surveyHasResponses(skippedResponses) && survey.enable_partial_responses
         if (shouldAutoSubmitPrefilled || isSurveyCompleted) {
             sendSurveyEvent({
                 responses: isSurveyCompleted ? responses : skippedResponses,
@@ -787,6 +787,7 @@ export class SurveyManager {
                 // Mark auto-advanced questions visited so a manual submit doesn't prune their answers.
                 visitedIndices: skippedIndices,
                 surveyLanguage,
+                hasSentAnswer: !!survey.enable_partial_responses && surveyHasResponses(skippedResponses),
             })
 
             logger.info('[Survey Prefill] Stored prefilled responses in localStorage')
@@ -1796,6 +1797,9 @@ export function Questions({
             (index) => index >= 0 && index < survey.questions.length
         )
     })
+    const [hasSentAnswer, setHasSentAnswer] = useState(
+        () => initialInProgressState?.hasSentAnswer ?? surveyHasResponses(initialInProgressState?.responses)
+    )
     const [questionSnapshots, setQuestionSnapshots] = useState<Record<string, string>>(() => {
         const inProgressSurveyData = getInProgressSurveyState(survey)
         return inProgressSurveyData?.questionSnapshots ?? {}
@@ -1871,9 +1875,30 @@ export function Questions({
         setQuestionsResponses(newResponses)
         setQuestionSnapshots(newSnapshots)
 
-        const nextStep = getNextSurveyStep(survey, displayQuestionIndex, res)
+        const nextStep = getNextSurveyStep(
+            survey,
+            displayQuestionIndex,
+            newResponses[getSurveyResponseKey(questionId)] ?? null
+        )
         const isSurveyCompleted = nextStep === SurveyQuestionBranchingType.End
         const newVisitedIndices = [...visitedIndices, displayQuestionIndex]
+
+        // Only emit responses for questions actually on the path the user took. This prunes
+        // ghost answers from branches the user abandoned by backing up and choosing differently.
+        const visitedResponseKeys = new Set(
+            newVisitedIndices
+                .map((i) => surveyQuestions[i]?.id)
+                .filter((id): id is string => !!id)
+                .map((id) => getSurveyResponseKey(id))
+        )
+        const responsesOnPath = Object.fromEntries(
+            Object.entries(newResponses).filter(([key]) => visitedResponseKeys.has(key))
+        )
+        const pathHasAnswer = surveyHasResponses(responsesOnPath)
+        const shouldSendEvent =
+            isSurveyCompleted || (!!survey.enable_partial_responses && (hasSentAnswer || pathHasAnswer))
+        const newHasSentAnswer = hasSentAnswer || (shouldSendEvent && pathHasAnswer)
+        setHasSentAnswer(newHasSentAnswer)
 
         if (!isSurveyCompleted) {
             setVisitedIndices(newVisitedIndices)
@@ -1886,23 +1911,11 @@ export function Questions({
                 visitedIndices: newVisitedIndices,
                 surveyLanguage,
                 questionSnapshots: newSnapshots,
+                hasSentAnswer: newHasSentAnswer,
             })
         }
 
-        // If partial responses are enabled, send the survey sent event with with the responses,
-        // otherwise only send the event when the survey is completed
-        if (survey.enable_partial_responses || isSurveyCompleted) {
-            // Only emit responses for questions actually on the path the user took. This prunes
-            // ghost answers from branches the user abandoned by backing up and choosing differently.
-            const visitedResponseKeys = new Set(
-                newVisitedIndices
-                    .map((i) => surveyQuestions[i]?.id)
-                    .filter((id): id is string => !!id)
-                    .map((id) => getSurveyResponseKey(id))
-            )
-            const responsesOnPath = Object.fromEntries(
-                Object.entries(newResponses).filter(([key]) => visitedResponseKeys.has(key))
-            )
+        if (shouldSendEvent) {
             sendSurveyEvent({
                 responses: responsesOnPath,
                 survey,
@@ -1939,6 +1952,7 @@ export function Questions({
             visitedIndices: newVisitedIndices,
             surveyLanguage,
             questionSnapshots,
+            hasSentAnswer,
         })
     }
 

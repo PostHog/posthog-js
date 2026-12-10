@@ -19,10 +19,10 @@ const { capture } = vi.hoisted(() => ({ capture: vi.fn() }))
 vi.mock('../src/hooks/usePostHog', () => ({ usePostHog: () => ({ capture }) }))
 vi.mock('../src/surveys/components/QuestionTypes', async () => {
   const React = await vi.importActual<typeof import('react')>('react')
-  const Question = ({ question, onSubmit }: { question: SurveyQuestion; onSubmit: (value: string) => void }) =>
+  const Question = ({ question, onSubmit }: { question: SurveyQuestion; onSubmit: (value: string | null) => void }) =>
     React.createElement(
       'button',
-      { 'data-testid': question.id, onClick: () => onSubmit(`answer-${question.id}`) },
+      { 'data-testid': question.id, onClick: () => onSubmit(question.optional ? null : `answer-${question.id}`) },
       question.question
     )
   return {
@@ -308,6 +308,29 @@ it('does not duplicate partial or final events when a question submits twice bef
   expect(capture).toHaveBeenCalledTimes(3)
   expect(complete).toHaveBeenCalledOnce()
   expect(capture.mock.calls.map(([, props]) => props.$survey_completed)).toEqual([false, false, true])
+})
+
+it('holds partial responses until a question has an answer', () => {
+  const survey = makeSurvey(false, {
+    enable_partial_responses: true,
+    questions: [
+      { id: 'q1', type: SurveyQuestionType.Open, question: 'q1', optional: true },
+      { id: 'q2', type: SurveyQuestionType.Open, question: 'q2' },
+      { id: 'q3', type: SurveyQuestionType.Open, question: 'q3' },
+    ] as SurveyQuestion[],
+  })
+  const ui = render(<Questions survey={survey} appearance={defaultSurveyAppearance} onSubmit={vi.fn()} />)
+
+  fireEvent.click(ui.getByTestId('q1'))
+  expect(capture).not.toHaveBeenCalled()
+
+  fireEvent.click(ui.getByTestId('q2'))
+  expect(capture).toHaveBeenCalledOnce()
+  expect(capture.mock.lastCall?.[1]).toMatchObject({
+    $survey_completed: false,
+    $survey_response_q1: null,
+    $survey_response_q2: 'answer-q2',
+  })
 })
 
 it('restores shuffled question order without reshuffling after restart', () => {
