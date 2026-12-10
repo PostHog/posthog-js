@@ -237,6 +237,38 @@ describe('gzip', () => {
       expect(webCompress).toEqual(nodeCompress)
     })
 
+    it('writes large input in 64 KiB chunks and still produces valid gzip', async () => {
+      const input = JSON.stringify({ data: 'é'.repeat(100_000) })
+      const inputBytes = new TextEncoder().encode(input)
+      const NativeCompressionStream = globalThis.CompressionStream
+      const chunkSizes: number[] = []
+      ;(globalThis as any).CompressionStream = vi.fn(() => {
+        const stream = new NativeCompressionStream('gzip')
+        const writer = stream.writable.getWriter()
+        return {
+          readable: stream.readable,
+          writable: {
+            getWriter: () => ({
+              write: (chunk: Uint8Array<ArrayBuffer>) => {
+                chunkSizes.push(chunk.byteLength)
+                return writer.write(chunk)
+              },
+              close: () => writer.close(),
+              abort: (reason: unknown) => writer.abort(reason),
+            }),
+          },
+        }
+      })
+
+      try {
+        const compressed = await gzipCompress(input, false, { rethrow: true })
+        expect(Buffer.from(await compressed!.arrayBuffer())).toEqual(await promisify(gzip)(input))
+        expect(chunkSizes).toEqual([65536, 65536, 65536, inputBytes.byteLength - 3 * 65536])
+      } finally {
+        ;(globalThis as any).CompressionStream = NativeCompressionStream
+      }
+    })
+
     it('compressed mock request should match node', async () => {
       const compressed = await gzipCompress(API_TEST_INPUT)
       expect(compressed).not.toBe(null)

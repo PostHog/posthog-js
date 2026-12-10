@@ -1,6 +1,6 @@
 {
     "name": "example-cloudflare",
-    "packageManager": "pnpm@10.33.0",
+    "packageManager": "pnpm@10.34.9",
     "version": "0.0.0",
     "private": true,
     "scripts": {

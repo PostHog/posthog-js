@@ -1,5 +1,28 @@
 # @posthog/mcp
 
+## 1.14.2
+
+### Patch Changes
+
+- [#6126](https://github.com/PostHog/posthog-js/pull/6126) [`bfb4c35`](https://github.com/PostHog/posthog-js/commit/bfb4c3575d4b837ffb4bd832c0063cc0948c21f5) Thanks [@marandaneto](https://github.com/marandaneto)! - `instrument()` now logs a warning when a high-level `McpServer` comes from an MCP SDK release with known security advisories (`@modelcontextprotocol/sdk` before 1.32.0 or `@modelcontextprotocol/server` before 2.3.0). Instrumentation still proceeds, and the supported peer versions are unchanged.
+  (2026-12-10)
+
+## 1.14.1
+
+### Patch Changes
+
+- [#6099](https://github.com/PostHog/posthog-js/pull/6099) [`9fb10dd`](https://github.com/PostHog/posthog-js/commit/9fb10dd82ff0e08963cd6991bf1bf4b5f57ace88) Thanks [@lucasheriques](https://github.com/lucasheriques)! - Stop masking lowercase names with a number in them, such as `orders_shipped_within_30_days` or `checkout_latency_seconds_p95`, as random keys in `$mcp_parameters`, `$mcp_response` and `$mcp_intent`. A lowercase value of up to 256 characters is now kept when each part is a word of up to 16 letters, one letter and a number (`p95`), a number (`30`), or a number of up to four digits with a short unit (`7d`). Lowercase passphrases and keys whose numbers are separate words, such as `vortex-17-jigsaw-quartz`, have the same shape and are now captured too. Uppercase values, passphrases with digits on their words, mixed-case keys and capitalized passphrases are masked as before.
+  (2026-12-07)
+- Updated dependencies [[`9acf4e3`](https://github.com/PostHog/posthog-js/commit/9acf4e365f27ef0cbf7f36ae53a6fac6fbd916c8)]:
+  - posthog-node@6.8.1
+
+## 1.14.0
+
+### Minor Changes
+
+- [#6075](https://github.com/PostHog/posthog-js/pull/6075) [`e65eeb5`](https://github.com/PostHog/posthog-js/commit/e65eeb57eb1f86e5311563ea543760a95b6459a8) Thanks [@lucasheriques](https://github.com/lucasheriques)! - Add `captureParameters`, `captureResponses` and `captureErrorMessages` options to turn off payload capture without building the payloads.
+  (2026-12-07)
+
 ## 1.13.0
 
 ### Minor Changes

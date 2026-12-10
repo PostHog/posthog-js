@@ -1,5 +1,21 @@
 # posthog-js-lite
 
+## 4.14.4
+
+### Patch Changes
+
+- [#6128](https://github.com/PostHog/posthog-js/pull/6128) [`da0e787`](https://github.com/PostHog/posthog-js/commit/da0e7879665a6c93c94f1416a7c15bce94438420) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Send queued events when the page unloads (navigation, reload or tab close), so batched events captured just before leaving are much less likely to be lost
+  (2026-12-09)
+
+## 4.14.3
+
+### Patch Changes
+
+- [#6051](https://github.com/PostHog/posthog-js/pull/6051) [`6895e24`](https://github.com/PostHog/posthog-js/commit/6895e2418716bce16100da9f3ad3443fe4d13648) Thanks [@marandaneto](https://github.com/marandaneto)! - Discard in-flight feature flag responses evaluated before `reset()` or `identify()` changed the active user.
+  (2026-12-04)
+- Updated dependencies [[`6895e24`](https://github.com/PostHog/posthog-js/commit/6895e2418716bce16100da9f3ad3443fe4d13648)]:
+  - @posthog/core@1.71.5
+
 ## 4.14.2
 
 ### Patch Changes

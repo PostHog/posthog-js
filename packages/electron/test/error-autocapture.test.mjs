@@ -35,7 +35,7 @@ try {
             private: true,
             version: '1.0.0',
             main: 'main.cjs',
-            packageManager: 'pnpm@11.7.0',
+            packageManager: 'pnpm@11.29.0',
             dependencies: { '@posthog/electron': 'file:./electron.tgz' },
         })
     )

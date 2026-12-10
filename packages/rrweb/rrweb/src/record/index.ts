@@ -53,7 +53,10 @@ import {
   type adoptedStyleSheetParam,
 } from '@posthog/rrweb-types';
 import type { CrossOriginIframeMessageEventContent } from '../types';
-import { IframeManager } from './iframe-manager';
+import {
+  FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE,
+  IframeManager,
+} from './iframe-manager';
 import {
   StyleRuleSourceSession,
   registerStyleRuleSourceSession,
@@ -75,6 +78,7 @@ let wrappedEmit!: (
   e: eventWithoutTime,
   isCheckout?: boolean,
   nonInteractive?: boolean,
+  relayed?: boolean,
 ) => void;
 
 let takeFullSnapshot!: (isCheckout?: boolean) => void;
@@ -117,6 +121,9 @@ const nonUserInitiatedSources = new Set<IncrementalSource>([
 // on it would emit nothing while starving the sheets queued behind it), and
 // everything abandoned or still queued at the cap is counted.
 const DEFERRED_STYLESHEET_SYNC_FLUSH_MAX_SLICES = 50;
+
+// A parent can ask for a fresh snapshot on every checkout; a child answers at most once per interval so a flood of requests cannot freeze the host page.
+const FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS = 1000;
 
 /** Controls one full snapshot's queue of budget-deferred stylesheets. */
 type DeferredStylesheetInlining = {
@@ -510,6 +517,7 @@ function record<T = eventWithTime>(
     r: eventWithoutTime,
     isCheckout?: boolean,
     nonInteractive?: boolean,
+    relayed?: boolean,
   ) => {
     const e = r as eventWithTime;
     e.timestamp = nowTimestamp();
@@ -529,7 +537,8 @@ function record<T = eventWithTime>(
     if (inEmittingFrame) {
       if (nonInteractive) emit?.(eventProcessor(e), isCheckout, true);
       else emit?.(eventProcessor(e), isCheckout);
-    } else if (passEmitsToParent) {
+    } else if (passEmitsToParent && e.type !== EventType.Meta) {
+      // Meta is not relayed: the parent drops it, and its href is the child's unmasked URL.
       const message: CrossOriginIframeMessageEventContent<T> = {
         type: 'rrweb',
         event: eventProcessor(e),
@@ -552,7 +561,9 @@ function record<T = eventWithTime>(
         return;
       }
 
-      incrementalSnapshotCount++;
+      // Relayed child events don't count toward checkoutEveryNth: a count checkout
+      // asks the child for a fresh snapshot, whose events would trigger the next checkout.
+      if (!relayed) incrementalSnapshotCount++;
       const exceedCount =
         checkoutEveryNth && incrementalSnapshotCount >= checkoutEveryNth;
       const exceedTime =
@@ -880,6 +891,7 @@ function record<T = eventWithTime>(
 
       if (recordCrossOriginIframes) {
         iframeManager.reattachIframes();
+        iframeManager.requestCrossOriginFullSnapshots();
       }
 
       // Some old browsers don't support adoptedStyleSheets.
@@ -923,6 +935,63 @@ function record<T = eventWithTime>(
     // suspension boundaries; see snapshot-cost.ts for the discard rules.
     for (const suspensionEvent of ['visibilitychange', 'freeze', 'resume']) {
       handlers.push(on(suspensionEvent, noteVisibilityChange, document));
+    }
+
+    if (passEmitsToParent) {
+      // Any ancestor, not just the parent: a top frame asks nested
+      // cross-origin frames directly.
+      const isAncestorWindow = (source: MessageEventSource | null) => {
+        let w: Window = window;
+        while (w !== w.parent) {
+          w = w.parent;
+          if (w === source) return true;
+        }
+        return false;
+      };
+      let pendingSnapshotRequest: ReturnType<typeof setTimeout> | undefined;
+      let lastAnsweredAt = -Infinity;
+      let answerFloorMs = FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS;
+      const onFullSnapshotRequest = (event: MessageEvent) => {
+        if (
+          (event.data as { type?: unknown } | null)?.type !==
+            FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE ||
+          pendingSnapshotRequest !== undefined ||
+          !isAncestorWindow(event.source)
+        )
+          return;
+        // Clamped so a wall clock that steps back cannot postpone the answer past the floor.
+        const delay = Math.min(
+          answerFloorMs,
+          Math.max(0, lastAnsweredAt + answerFloorMs - Date.now()),
+        );
+        pendingSnapshotRequest = setTimeout(
+          callbackWrapper(() => {
+            pendingSnapshotRequest = undefined;
+            const startedAt = performance.now();
+            // Not a checkout: this snapshot arrives after the top frame's own
+            // checkout and must stay in its segment.
+            try {
+              if (recording) callSafely(() => takeFullSnapshot(false));
+            } finally {
+              lastAnsweredAt = Date.now();
+              // 10x the snapshot's duration keeps the frame idle about 90% of the time under a request flood.
+              answerFloorMs = Math.max(
+                FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS,
+                10 * (performance.now() - startedAt),
+              );
+            }
+          }),
+          delay,
+        );
+      };
+      handlers.push(
+        on(
+          'message',
+          onFullSnapshotRequest as EventListener,
+          window as IWindow,
+        ),
+        () => clearTimeout(pendingSnapshotRequest),
+      );
     }
 
     // Disposes per-iframe observer cleanups and unlinks them from `handlers`.

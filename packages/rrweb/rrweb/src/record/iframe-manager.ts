@@ -20,6 +20,8 @@ import type {
 } from '@posthog/rrweb-types';
 import type { StylesheetManager } from './stylesheet-manager';
 
+export const FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE = 'rrweb-full-snapshot-request';
+
 export class IframeManager {
   private iframes: WeakMap<HTMLIFrameElement, true> = new WeakMap();
   private crossOriginIframeMap: WeakMap<MessageEventSource, HTMLIFrameElement> =
@@ -35,6 +37,7 @@ export class IframeManager {
     e: eventWithoutTime,
     isCheckout?: boolean,
     nonInteractive?: boolean,
+    relayed?: boolean,
   ) => void;
   private loadListener?: (iframeEl: HTMLIFrameElement) => unknown;
   private pageHideListener?: (iframeEl: HTMLIFrameElement) => unknown;
@@ -66,6 +69,8 @@ export class IframeManager {
   // Iframes whose relayed messages are forwarded. A cross-origin document is
   // not observed here, so a block has to be noticed from the parent page.
   private relayingIframes: Set<HTMLIFrameElement> = new Set();
+  // Iframes asked for a snapshot since the last parent full snapshot.
+  private requestedIframes = new WeakSet<HTMLIFrameElement>();
   private blockedRelayWindows: WeakSet<MessageEventSource> = new WeakSet();
   // Set per element — same multi-load reasoning as loadListenerDisposers.
   private pageHideHandlers: WeakMap<
@@ -82,6 +87,7 @@ export class IframeManager {
       e: eventWithoutTime,
       isCheckout?: boolean,
       nonInteractive?: boolean,
+      relayed?: boolean,
     ) => void;
     blockClass: blockClass;
     blockSelector: string | null;
@@ -300,6 +306,9 @@ export class IframeManager {
       attributes: [],
       isAttachIframe: true,
     });
+    if (this.recordCrossOriginIframes && iframeDoc) {
+      this.requestNestedCrossOriginFullSnapshots(iframeDoc);
+    }
 
     // Receive messages (events) coming from cross-origin iframes that are nested in this same-origin iframe.
     const win = iframeEl.contentWindow;
@@ -390,6 +399,7 @@ export class IframeManager {
         transformedEvent,
         crossOriginMessageEvent.data.isCheckout,
         crossOriginMessageEvent.data.nonInteractive === true,
+        true,
       );
   }
 
@@ -766,6 +776,38 @@ export class IframeManager {
         attributes: [],
         isAttachIframe: true,
       });
+    });
+  }
+
+  // A child only re-sends its full snapshot when asked; older children ignore
+  // this message, so reattachIframes() remains the fallback.
+  public requestCrossOriginFullSnapshots(): void {
+    this.requestedIframes = new WeakSet();
+    this.relayingIframes.forEach((iframeEl) =>
+      this.requestCrossOriginFullSnapshot(iframeEl),
+    );
+  }
+
+  // Same-origin iframe content is recorded after the full snapshot that asked
+  // the relaying iframes, so cross-origin iframes nested in it are asked here.
+  private requestNestedCrossOriginFullSnapshots(doc: Document): void {
+    this.relayingIframes.forEach((iframeEl) => {
+      if (
+        iframeEl.ownerDocument === doc &&
+        !this.requestedIframes.has(iframeEl)
+      ) {
+        this.requestCrossOriginFullSnapshot(iframeEl);
+      }
+    });
+  }
+
+  private requestCrossOriginFullSnapshot(iframeEl: HTMLIFrameElement): void {
+    this.requestedIframes.add(iframeEl);
+    callSafely(() => {
+      iframeEl.contentWindow?.postMessage(
+        { type: FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE },
+        '*',
+      );
     });
   }
 

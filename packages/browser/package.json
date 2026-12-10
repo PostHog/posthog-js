@@ -1,6 +1,6 @@
 {
     "name": "posthog-js",
-    "version": "1.457.10",
+    "version": "1.458.6",
     "bugs": {
         "url": "https://github.com/PostHog/posthog-js/issues"
     },
@@ -9,7 +9,7 @@
     "author": "engineering@posthog.com",
     "license": "(Apache-2.0 AND MIT)",
     "homepage": "https://posthog.com/docs/libraries/js",
-    "packageManager": "pnpm@10.33.0",
+    "packageManager": "pnpm@10.34.9",
     "scripts": {
         "check-types": "pnpm typecheck && pnpm test:typecheck",
         "clean": "rimraf lib dist react/dist",
@@ -49,7 +49,7 @@
         "playwright:surveys:ui": "pnpm exec playwright test packages/browser/playwright/mocked/surveys/* --ui --project webkit --project firefox --project chromium",
         "playwright:tours:ui": "pnpm exec playwright test packages/browser/playwright/mocked/product-tours/* --ui --project webkit --project firefox --project chromium",
         "deprecate-old-versions": "node scripts/deprecate-old-versions.mjs",
-        "check-testcafe-results": "ts-node testcafe/check-testcafe-results.js",
+        "check-testcafe-results": "NODE_OPTIONS= ts-node testcafe/check-testcafe-results.js",
         "run-testcafe-localhost": "node scripts/run-testcafe-localhost.mjs",
         "write-mangled-property-names": "WRITE_MANGLED_PROPERTIES=1 pnpm build",
         "compatibility:test": "node playwright/compatibility/cli.mjs check",
@@ -82,7 +82,7 @@
         "@posthog/core": "workspace:^",
         "@posthog/types": "workspace:^",
         "core-js": "^3.49.0",
-        "dompurify": "^3.4.18",
+        "dompurify": "^3.5.0",
         "fflate": "^0.4.8",
         "preact": "^10.29.3",
         "query-selector-shadow-dom": "^1.0.1",

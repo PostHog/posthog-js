@@ -12,6 +12,10 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 From 1.0.0, `@posthog/mcp` follows semver for its API and for the events it sends. A minor or patch release doesn't rename or remove a `$mcp_*` event or property, change its type, or change which requests send an event, so saved insights keep working across upgrades. It may add events and properties, and redact more of a captured value. The rules come from the [MCP analytics spec](https://github.com/PostHog/sdk-specs/blob/main/openspec/specs/mcp-analytics/spec.md), section "Event schema stability".
 
+## MCP SDK versions
+
+`@posthog/mcp` supports `@modelcontextprotocol/sdk` 1.26.0 or later and `@modelcontextprotocol/server` 2.0.0 or later. Releases before `@modelcontextprotocol/sdk` 1.32.0 and `@modelcontextprotocol/server` 2.3.0 have known security advisories, so upgrade to those versions or later. When `instrument()` sees a high-level `McpServer` from an older release, it logs one warning per process and keeps instrumenting the server. A low-level `Server` can't be checked, so it never gets the warning.
+
 ## Stateless & multi-pod servers
 
 On stateless deployments the SDK mints the `Mcp-Session-Id` response header at `initialize`
@@ -422,6 +426,36 @@ instrument(server, posthog, { sendInitializeEvent: false })
 
 Set `sendToolsListEvent: false` to stop sending `$mcp_tools_list`. Nothing else changes: tools keep
 their injected arguments, and the virtual tools stay listed.
+
+### Turn off payload capture
+
+Tool arguments, results and error messages are captured by default. A server whose tools carry
+data it must not send turns each one off:
+
+```ts
+instrument(server, posthog, {
+  captureParameters: false,
+  captureResponses: false,
+  captureErrorMessages: false,
+})
+```
+
+| Option                 | When `false`                                                                                                                                                                                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `captureParameters`    | No event carries `$mcp_parameters`. Argument names (`$mcp_input_keys`), intent, model and conversation id are still captured.                                                                                                                                                               |
+| `captureResponses`     | No event carries `$mcp_response`: tool results, resource listings, and the `initialize` result. A `tools/list` event keeps its result envelope (`nextCursor`, `_meta`), never the tools. Each request in `$mcp_input_requests` keeps only its `method` and, for an elicitation, its `mode`. |
+| `captureErrorMessages` | `$mcp_error_message` and the `$exception` value are `Tool <name> returned an error`, or `tools/list returned an error` for a failed listing. The failure, `$mcp_error_type` and `$mcp_error_status` are still captured.                                                                     |
+
+An option that is off skips the work, not only the property: the SDK does not serialize, sanitize
+or truncate that payload, so a large result adds nothing to the call. `beforeSend` runs after that
+work, so use it to edit a payload you still want and these options to leave one out.
+
+A tool error often repeats its arguments, and an `isError` result's content is part of
+`$mcp_response`. To keep argument values out of failures, turn all three off.
+
+A `PostHogMCP` client sends the `parameters` and `response` you pass, so leave them out to withhold
+them. Its `captureErrorMessages` option works as above: the `error` you pass keeps its type and
+stack, and its text is replaced.
 
 ### Identifying the deployed server build
 

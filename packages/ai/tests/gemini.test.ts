@@ -1172,6 +1172,46 @@ describe('PostHogGemini - Jest test suite', () => {
     expect(properties['$ai_reasoning_tokens']).toBe(30)
   })
 
+  test('streaming starts the time to first token at the first thought part', async () => {
+    let now = 1_000
+    const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      ;(client as any).client.models.generateContentStream = vi.fn().mockImplementation(() =>
+        (async function* () {
+          now = 1_200
+          yield {
+            text: undefined,
+            candidates: [{ content: { role: 'model', parts: [{ text: 'Hmm', thought: true }] } }],
+          }
+          now = 5_000
+          yield {
+            text: undefined,
+            candidates: [{ content: { role: 'model', parts: [{ text: ' more', thought: true }] } }],
+          }
+          now = 9_000
+          yield {
+            text: 'Answer',
+            candidates: [{ content: { role: 'model', parts: [{ text: 'Answer' }] }, finishReason: 'STOP' }],
+          }
+        })()
+      )
+      for await (const _chunk of client.models.generateContentStream({
+        model: 'gemini-2.5-flash',
+        contents: 'Is 391 prime?',
+        config: { thinkingConfig: { includeThoughts: true } },
+        posthogDistinctId: 'test-id',
+      })) {
+        // drain
+      }
+    } finally {
+      dateNow.mockRestore()
+    }
+
+    const { properties } = (mockPostHogClient.capture as vi.Mock).mock.calls[0][0]
+    expect(properties['$ai_time_to_first_token']).toBe(0.2)
+    expect(properties['$ai_latency']).toBe(8)
+  })
+
   test('anonymous user - $process_person_profile set to false', async () => {
     await client.models.generateContent({
       model: 'gemini-2.0-flash-001',

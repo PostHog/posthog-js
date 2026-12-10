@@ -8,6 +8,8 @@ import {
     createChunkIdSnippet,
     createChunkIdComment,
     determineChunkIdFromSource,
+    hogMissingCredentials,
+    MISSING_CREDENTIALS_WARNING,
 } from '@posthog/plugin-utils'
 import webpack from 'webpack'
 import path from 'path'
@@ -24,6 +26,12 @@ export * from './config'
 const DEBUG_IDS_MIN_MAJOR = 5
 const DEBUG_IDS_MIN_MINOR = 104
 const JS_CHUNK_REGEX = /\.[mc]?js$/
+
+// The maps webpack records for a chunk, which output.sourceMapFilename can put away from `<chunk>.map`.
+function relatedSourceMaps(asset: Readonly<webpack.Asset> | undefined): string[] {
+    const related = asset?.info.related?.sourceMap
+    return Array.isArray(related) ? related : related ? [related] : []
+}
 
 // Keep hashbangs and directives ahead of the snippet, including ASI line breaks inside comments.
 function findSnippetInsertionPoint(code: string): number {
@@ -238,6 +246,12 @@ export class PosthogWebpackPlugin {
                     await this.processSourceMaps(stats.compilation, this.resolvedConfig)
                 }
             } catch (error) {
+                // A build can't log in, so missing credentials never fail it. A failed cleanup throws
+                // SourceMapCleanupError instead, which is handled below.
+                if (hogMissingCredentials(error, this.resolvedConfig)) {
+                    this.logger.warn(MISSING_CREDENTIALS_WARNING)
+                    return callback()
+                }
                 const errorMessage = error instanceof Error ? error.message : error
                 this.logger.error('Error running PostHog webpack plugin:', errorMessage)
                 // Maps that were neither uploaded nor deleted would ship, so this fails even with
@@ -286,8 +300,7 @@ export class PosthogWebpackPlugin {
 
                 // hog follows a map's sourceMappingURL only into the selected paths, so a map that
                 // output.sourceMapFilename puts in another directory adds that directory.
-                const related = asset.info.related?.sourceMap
-                for (const mapFile of Array.isArray(related) ? related : related ? [related] : []) {
+                for (const mapFile of relatedSourceMaps(asset)) {
                     const mapDirectory = path.dirname(path.resolve(outputDirectory, mapFile))
                     if (mapDirectory !== path.dirname(filePath)) mapDirectories.add(mapDirectory)
                 }
@@ -336,16 +349,20 @@ export class PosthogWebpackPlugin {
 
         const outputDirectory = compilation.outputOptions.path
         const sourceMaps = [
-            ...Array.from(compilation.chunks).flatMap((chunk) =>
-                Array.from(chunk.files)
-                    .filter((file) => JS_CHUNK_REGEX.test(file))
-                    .map((file) => `${file}.map`)
+            ...new Set(
+                [
+                    ...Array.from(compilation.chunks).flatMap((chunk) =>
+                        Array.from(chunk.files)
+                            .filter((file) => JS_CHUNK_REGEX.test(file))
+                            .flatMap((file) => [`${file}.map`, ...relatedSourceMaps(compilation.getAsset(file))])
+                    ),
+                    ...compilation
+                        .getAssets()
+                        .filter((asset) => asset.name.endsWith('.css.map'))
+                        .map((asset) => asset.name),
+                ].map((file) => path.resolve(outputDirectory, file))
             ),
-            ...compilation
-                .getAssets()
-                .filter((asset) => asset.name.endsWith('.css.map'))
-                .map((asset) => asset.name),
-        ].map((file) => path.resolve(outputDirectory, file))
+        ]
         if (sourceMaps.length === 0) return
 
         this.logger.warn('PostHog sourcemaps were not uploaded; deleting them because deleteAfterUpload is enabled.')

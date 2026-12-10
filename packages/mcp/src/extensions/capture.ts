@@ -100,6 +100,7 @@ export function captureEvent(
     error: eventInput.error,
     errorType: eventInput.errorType,
     errorStatus: eventInput.errorStatus,
+    withholdErrorText: eventInput.withholdErrorText,
     conversationId: eventInput.conversationId,
     properties: eventInput.properties,
     eventOptions: eventInput.eventOptions,
