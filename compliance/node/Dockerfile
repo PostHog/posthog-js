@@ -11,7 +11,7 @@ COPY packages/core ./packages/core
 COPY packages/node ./packages/node
 
 # Install pnpm
-RUN npm install -g pnpm@11.7.0
+RUN npm install -g pnpm@11.29.0
 
 # Install dependencies
 RUN pnpm install --frozen-lockfile

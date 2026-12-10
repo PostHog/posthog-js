@@ -11,10 +11,12 @@ const root = resolve(tests, '../../..')
 const directory = mkdtempSync(join(tmpdir(), 'posthog-otel-consumers-'))
 const packageManager = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).packageManager
 const pnpmEntry = process.env.npm_execpath
+// pnpm injects NODE_PATH and an ESM resolve hook into scripts; they would let consumers resolve packages that must stay absent.
+const env = { ...process.env, NODE_PATH: '', NODE_OPTIONS: '' }
 console.log(`Consumer artifacts: ${directory}`)
 
 function run(command, args, cwd, log) {
-  const result = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 180000 })
+  const result = spawnSync(command, args, { cwd, env, encoding: 'utf8', timeout: 180000 })
   writeFileSync(join(directory, log), (result.stdout ?? '') + (result.stderr ?? '') + (result.error?.message ?? ''))
   assert.equal(result.status, 0, `${command} ${args.join(' ')} failed; see ${join(directory, log)}`)
   return result.stdout
