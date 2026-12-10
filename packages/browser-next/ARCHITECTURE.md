@@ -268,6 +268,12 @@ Conversations follows the surveys pattern. Explicit options, a remote-configurat
 
 As in posthog-js, widget state uses a dedicated `ph_conv_<project-token>` localStorage record, independently of SDK persistence, including `storage: false`, and regardless of capture consent. The record holds the widget session ID, written when the manager is created, and later the ticket ID, widget state, and visitor-entered name and email. `sendRequest()` sends `/api/conversations/` requests while the visitor is opted out, as posthog-js does. The widget's `$conversations_*` events use ordinary `capture()` admission, so consent still gates them. Reset clears the record, or the manager resets it, and bumps a generation so that a renderer that finishes loading afterwards starts over. A page has one widget: only the client whose manager created it controls and destroys it, but as in posthog-js, a reset from any client resets it.
 
+### Heatmaps
+
+`@posthog/browser` has no heatmaps product yet. When one is added, it must send all heatmap data, scroll depth included, in `$$heatmap` events. Capture V1 sends `$$heatmap` events to the heatmaps pipeline, but unlike legacy capture it does not split heatmap data out of other events. Scroll depth on `$pageview` or `$pageleave`, where `posthog-js` puts it, produces no heatmap rows on Capture V1.
+
+A `$$heatmap` event that reports scroll depth carries `$prev_pageview_pathname`, `$prev_pageview_max_scroll` and `$current_url`, which the heatmaps pipeline turns into a `scrolldepth` row for the previous page. Like click data, it also carries `$viewport_height`, `$viewport_width` and `$session_id`. The pipeline drops an event without numeric viewport dimensions.
+
 ## 6. Import graph rules
 
 ### 6.1 Use exact runtime imports
