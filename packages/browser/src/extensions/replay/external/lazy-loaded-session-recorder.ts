@@ -245,6 +245,18 @@ function getRRWebRecord(): rrwebRecordType | undefined {
     return getRRWeb()?.record
 }
 
+// rrweb keeps its emit target, node mirror, and its addCustomEvent and takeFullSnapshot entry points in
+// module state, so every PostHog instance on the page drives the same recorder. A second concurrent
+// record() would take over the first recorder's observers, which apply the first instance's masking,
+// so only one instance may record at a time: an instance that starts first has the current owner stop
+// its recorder. The owner is kept on the shared rrweb object, not in this module, because that object
+// is what the instances look up; the recorder entrypoints carry the owner over when a second load of
+// the bundle replaces the object.
+function rrwebOwnedByOther(recorder: object): boolean {
+    const owner = getRRWeb()?.recorderOwner
+    return !isNullish(owner) && owner !== recorder
+}
+
 async function gzipToStringAsync(data: unknown): Promise<string> {
     const serializedData = serializeForCompression(data)
     const compressed = await gzipCompress(serializedData, Config.DEBUG, { rethrow: true })
@@ -460,6 +472,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _lastRrwebMethodError: string | undefined = undefined
     private _rrwebRecordingAtLastFailure: boolean | undefined = undefined
     private _rrwebLiveRecorders = 0
+    private _hasWarnedRrwebOwnedByOther = false
+    private _rrwebStopInProgress: listenerHandler | undefined = undefined
+    private _nextSessionIdListener: (() => void) | undefined = undefined
     // set while rrweb's record() runs, because it emits Meta and FullSnapshot before it returns its stop handle
     private _rrwebStartInProgress: { stopRequested: boolean; startRequested: boolean } | undefined = undefined
     private _lastRrwebRestartAt: number | undefined = undefined
@@ -828,6 +843,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     private _tryRRWebMethod(queuedRRWebEvent: QueuedRRWebEvent): boolean {
+        // rrweb would deliver it through the other instance's emit, into that instance's recording
+        if (rrwebOwnedByOther(this)) {
+            return false
+        }
         try {
             queuedRRWebEvent.rrwebMethod()
             return true
@@ -870,7 +889,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     private _tryAddJsonLdEvent(jsonLd: unknown): boolean {
-        if (!this._canCaptureJsonLd()) {
+        if (!this._canCaptureJsonLd() || rrwebOwnedByOther(this)) {
             return false
         }
         try {
@@ -1193,6 +1212,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
+        // before any state is set up, when it is already certain that this recorder cannot start
+        if (!this._canAskForRrweb()) {
+            return
+        }
+
         // A restart before a deferred stop drains: carry its held buffer now, because the
         // fresh-start hold below overwrites that state. A held buffer cannot flush, so draining the
         // queue into it is safe, unless it would be discarded or can't grow anyway. An unheld one
@@ -1341,12 +1365,36 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         if (stopGeneration !== this._stopGeneration) {
             return
         }
-        this._startRecorder()
+        // before _startRecorder reads the masking config: the other recorder's teardown runs host
+        // callbacks, which can change that config, or stop or opt out this instance
+        const hasRrweb = this._takeRrweb()
+        if (stopGeneration === this._stopGeneration && this._instance.has_opted_out_capturing()) {
+            this.stop()
+        }
+        if (stopGeneration !== this._stopGeneration) {
+            return
+        }
+        if (hasRrweb) {
+            this._startRecorder()
+        }
+
+        // not a start nested in the handover of an outer start, which is still to finish
+        if (!this.isStarted && !this._rrwebStartInProgress && rrwebOwnedByOther(this)) {
+            // refused, so drop what this start set up: the matchers, their hooks and the fresh-start hold
+            this._teardown()
+            this._releaseHoldAfterStop()
+            this._listenForNextSession()
+            return
+        }
 
         // a stop inside record()'s first emits leaves nothing to attach listeners to
         if (this._rrwebError || !this.isStarted) {
             return
         }
+
+        // the session listener below takes over
+        this._nextSessionIdListener?.()
+        this._nextSessionIdListener = undefined
 
         // calling addEventListener multiple times is safe and will not add duplicates
         addEventListener(window, 'beforeunload', this._onBeforeUnload)
@@ -1450,7 +1498,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // Reset first full snapshot timestamp for the new session
         this._instance.persistence?.unregister(SESSION_RECORDING_FIRST_FULL_SNAPSHOT_TIMESTAMP)
 
-        getRRWeb()?.resetMaxDepthState?.()
+        if (!rrwebOwnedByOther(this)) {
+            getRRWeb()?.resetMaxDepthState?.()
+        }
 
         this._tryAddCustomEvent('$session_id_change', { sessionId, windowId, changeReason })
 
@@ -1558,12 +1608,149 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     private _stopRrwebRecorder(stopRrweb: listenerHandler): void {
-        this._rrwebLiveRecorders -= 1
+        // rrweb's teardown runs host callbacks, and one of them can stop this recorder again. The
+        // call already running finishes the teardown, so the nested one must not report it as done.
+        if (this._rrwebStopInProgress === stopRrweb) {
+            return
+        }
+        const outerStop = this._rrwebStopInProgress
+        this._rrwebStopInProgress = stopRrweb
         try {
             stopRrweb()
+            this._rrwebLiveRecorders -= 1
         } catch (e) {
+            // still counted as live: the teardown may not have reached rrweb's observers
             logger.warn('could not stop rrweb', e)
         }
+        this._rrwebStopInProgress = outerStop
+        if (!outerStop) {
+            this._releaseRrweb()
+        }
+    }
+
+    // Another instance may record only once none of this instance's recorders can still be observing
+    // the page, because those observers apply this instance's masking. A recorder whose stop threw
+    // stays counted, so this instance then keeps rrweb for the rest of the page.
+    private _releaseRrweb(): void {
+        const rrweb = getRRWeb()
+        if (rrweb?.recorderOwner === this && this._rrwebLiveRecorders <= 0) {
+            rrweb.recorderOwner = undefined
+        }
+    }
+
+    // kept through the restart that a new session runs: when that restart is refused, the next
+    // session checks again
+    private _stopWaitingForNextSession(): void {
+        if (this._isRestartingForSessionIdChange) {
+            return
+        }
+        this._nextSessionIdListener?.()
+        this._nextSessionIdListener = undefined
+    }
+
+    /**
+     * Another instance on the page calls this just before it starts recording. This instance stops
+     * its recorder through the normal stop(), which releases rrweb unless the stop failed. It does
+     * nothing while it is starting, stopping or restarting its recorder, and the caller then does
+     * not start.
+     *
+     * The caller can be a recorder from another bundle, so this name must not be mangled.
+     */
+    stopRrwebForOtherInstance(): void {
+        if (
+            !this._stopRrweb ||
+            this._rrwebStartInProgress ||
+            this._rrwebStopInProgress ||
+            this._isRestartingForSessionIdChange ||
+            this._isRestartingRrweb
+        ) {
+            return
+        }
+        logger.info('stopping because another PostHog instance on this page started recording')
+        this.stop()
+        this._listenForNextSession()
+    }
+
+    // A recorder that is not running has no session listeners, so listen for new sessions here, as
+    // the forced idle reset does: a new session is a start check, as it is for a running recorder.
+    private _listenForNextSession(): void {
+        if (!this._nextSessionIdListener && isFunction(this._sessionManager.onSessionId)) {
+            // its own function, because removing a listener removes every registration of that function
+            this._nextSessionIdListener = this._sessionManager.onSessionId((sessionId, windowId, changeReason) =>
+                this._onSessionIdCallback(sessionId, windowId, changeReason)
+            )
+        }
+    }
+
+    private _warnRrwebOwnedByOther(reason: string): void {
+        if (this._hasWarnedRrwebOwnedByOther) {
+            return
+        }
+        this._hasWarnedRrwebOwnedByOther = true
+        // visible without debug mode, because recordings for this project silently stop otherwise
+        // oxlint-disable-next-line no-console
+        console.warn(
+            LOGGER_PREFIX +
+                ' Session recording did not start because another PostHog instance on this page is using the session recorder, and ' +
+                reason +
+                '. This instance checks again only at its next start check.'
+        )
+    }
+
+    // false when another instance keeps rrweb and this one must not ask it to stop
+    private _canAskForRrweb(): boolean {
+        if (!rrwebOwnedByOther(this)) {
+            return true
+        }
+        const owner = getRRWeb()?.recorderOwner as { stopRrwebForOtherInstance?: unknown } | undefined
+        if (!isFunction(owner?.stopRrwebForOtherInstance)) {
+            this._warnRrwebOwnedByOther('that instance cannot hand it over')
+            return false
+        }
+        if (this._instance.has_opted_out_capturing()) {
+            this._warnRrwebOwnedByOther('this instance sends no recording while the visitor is opted out')
+            return false
+        }
+        return true
+    }
+
+    // The last instance to start records the page. The current owner stops its recorder first, so
+    // its observers and its masking are gone before this instance calls record(). An instance that
+    // sends nothing for this session leaves the owner alone.
+    private _takeRrweb(): boolean {
+        if (!rrwebOwnedByOther(this)) {
+            return true
+        }
+        if (this._rrwebStartInProgress) {
+            // a start from inside the teardown that an outer start of this instance is waiting for
+            this._rrwebStartInProgress.startRequested = this._rrwebStartInProgress.stopRequested
+            return false
+        }
+        if (!this._canAskForRrweb()) {
+            return false
+        }
+        // DISABLED is never a waiting state: a pending trigger or linked flag reports BUFFERING and a
+        // blocked URL reports PAUSED, and both may still send
+        if (this.status === DISABLED) {
+            this._warnRrwebOwnedByOther('this instance sends no recording for this session')
+            return false
+        }
+        const owner = getRRWeb()?.recorderOwner as { stopRrwebForOtherInstance: () => void }
+        // the owner's teardown runs host callbacks. A start of this recorder that they request waits
+        // for the start that is running, as it does during record(); a stop ends that start.
+        this._rrwebStartInProgress = { stopRequested: false, startRequested: false }
+        try {
+            owner.stopRrwebForOtherInstance()
+        } catch (e) {
+            logger.warn('the other PostHog instance could not stop its recorder', e)
+        } finally {
+            this._rrwebStartInProgress = undefined
+        }
+        if (rrwebOwnedByOther(this)) {
+            this._warnRrwebOwnedByOther('that instance could not stop its recorder')
+            return false
+        }
+        return true
     }
 
     private _stopAfterCompressionQueueDrains(): boolean {
@@ -1614,6 +1801,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     stop(preserveStyleRuleSourceHandoff = false) {
         this._stopGeneration += 1
+        this._stopWaitingForNextSession()
         if (this._instance.has_opted_out_capturing()) {
             this.discardHeldDataOnStop()
         }
@@ -1818,7 +2006,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             this._rrwebMethodFailures = 0
             this._lastRrwebMethodError = undefined
             this._rrwebRecordingAtLastFailure = undefined
-            getRRWeb()?.resetSnapshotCostState?.()
+            if (!rrwebOwnedByOther(this)) {
+                getRRWeb()?.resetSnapshotCostState?.()
+            }
             this.start('session_id_changed')
             if (
                 // a stop then start inside record()'s first emits cancels this replacement but leaves a recorder running
@@ -1844,7 +2034,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             this._styleRuleSourceHandoff = previousHandoff
             this._isRestartingForSessionIdChange = wasRestarting
         }
-        if (cancellation.cancelled) {
+        // a refused restart has no epoch to hold
+        if (cancellation.cancelled || (!this.isStarted && rrwebOwnedByOther(this))) {
             return
         }
         this._setFlushHold(holdNextEpoch ? 'no_interaction_since_session_rotated' : undefined)
@@ -1905,6 +2096,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     discard({ discardProducerEvents = false }: { discardProducerEvents?: boolean } = {}) {
         this._stopGeneration += 1
+        this._stopWaitingForNextSession()
         this._heldBufferCarriedAcrossStop = undefined
         if (
             discardProducerEvents &&
@@ -2167,6 +2359,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     onRRwebEmit(rawEvent: eventWithTime, nonInteractive?: boolean) {
         // late event after sessionManager teardown (e.g. cookieless opt-out) — _sessionManager would throw
         if (!this._instance.sessionManager) {
+            return
+        }
+
+        // events reaching a recorder that does not own rrweb came from observers it did not start,
+        // which apply another instance's masking
+        if (rrwebOwnedByOther(this)) {
             return
         }
 
@@ -3022,7 +3220,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     get sdkDebugProperties(): Properties {
         return {
-            $recording_status: this.status,
+            // a recorder that another instance keeps from starting sends nothing, whatever its own sampling
+            // says. Only the reported value changes: a stop that is still draining reads `status` to ship its tail.
+            $recording_status: !this.isStarted && rrwebOwnedByOther(this) ? DISABLED : this.status,
             // "active" does not mean "uploading": a held epoch keeps its buffer until the user
             // interacts, and only this property tells a held session from a shipping one
             $sdk_debug_replay_flush_hold_reason: this._flushHoldReason,
@@ -3042,6 +3242,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                   }
                 : {}),
             ...(this._rrwebRestarts > 0 ? { $sdk_debug_replay_rrweb_restarts: this._rrwebRestarts } : {}),
+            // replay is on but another instance on the page records it
+            ...(rrwebOwnedByOther(this) ? { $sdk_debug_replay_rrweb_owned_by_other_instance: true } : {}),
         }
     }
 
@@ -3218,6 +3420,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
+        // start() takes rrweb from another instance; the restart paths only run in the owner
+        if (rrwebOwnedByOther(this)) {
+            return
+        }
+
         this._mutationThrottler =
             this._mutationThrottler ??
             new MutationThrottler(rrwebRecord, {
@@ -3271,6 +3478,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._rrwebStartInProgress = startAttempt
         this._rrwebEmittedMeta = false
         let stopRrweb: listenerHandler | undefined
+        // claimed before record() runs, because rrweb emits and accepts custom events before it returns
+        const rrwebObject = getRRWeb()
+        if (rrwebObject) {
+            rrwebObject.recorderOwner = this
+        }
         try {
             stopRrweb = rrwebRecord({
                 emit: (event, _isCheckout, nonInteractive) => {
@@ -3314,6 +3526,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             })
         } finally {
             this._rrwebStartInProgress = undefined
+            if (!stopRrweb) {
+                this._releaseRrweb()
+            }
         }
         if (stopRrweb) {
             this._rrwebLiveRecorders += 1
