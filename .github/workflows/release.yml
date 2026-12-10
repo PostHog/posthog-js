@@ -641,9 +641,10 @@ jobs:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   PACKAGE_NAME: ${{ matrix.package.name }}
                   PACKAGE_VERSION: ${{ steps.check-package-version.outputs.committed-version }}
+                  RELEASE_SHA: ${{ needs.recover-posthog-js-s3.outputs.source-sha || needs.version-bump.outputs.commit-hash }}
               run: |
                   set -euo pipefail
-                  release_sha=$(git rev-parse HEAD)
+                  release_sha="$RELEASE_SHA"
                   tag="$PACKAGE_NAME@$PACKAGE_VERSION"
                   encoded_tag=$(jq -rn --arg tag "$tag" '$tag | @uri')
                   create_error=$(mktemp)
@@ -676,9 +677,10 @@ jobs:
                   MAINTENANCE: ${{ needs.release-context.outputs.maintenance }}
                   PACKAGE_NAME: ${{ matrix.package.name }}
                   PACKAGE_VERSION: ${{ steps.check-package-version.outputs.committed-version }}
+                  RELEASE_SHA: ${{ needs.recover-posthog-js-s3.outputs.source-sha || needs.version-bump.outputs.commit-hash }}
               run: |
                   set -euo pipefail
-                  release_sha=$(git rev-parse HEAD)
+                  release_sha="$RELEASE_SHA"
                   tag="$PACKAGE_NAME@$PACKAGE_VERSION"
                   # A maintenance release must not become the repository's latest release.
                   latest_option=()
