@@ -156,7 +156,8 @@ const removeAuthorizationHeader = (data: CapturedNetworkRequest): CapturedNetwor
     return data
 }
 
-const POSTHOG_PATHS_TO_IGNORE = ['/s/', '/e/', '/i/']
+// Conversations widget requests carry the signed identity and its claims in the URL and body.
+const POSTHOG_PATHS_TO_IGNORE = ['/s/', '/e/', '/i/', '/api/conversations/v1/widget/']
 // want to ignore posthog paths when capturing requests, or we can get trapped in a loop
 // because calls to PostHog would be reported using a call to PostHog which would be reported....
 const ignorePostHogPaths = (
@@ -172,9 +173,8 @@ const ignorePostHogPaths = (
 
     // we need to account for api host config as e.g. pathname could be /ingest/s/ and we want to ignore that
     let replaceValue = apiHostConfig.indexOf('http') === 0 ? convertToURL(apiHostConfig)?.pathname : apiHostConfig
-    if (replaceValue === '/') {
-        replaceValue = ''
-    }
+    // The request router trims a trailing slash from api_host before it builds a URL, so the path prefix has none.
+    replaceValue = replaceValue?.replace(/\/$/, '')
     const pathname = url?.pathname.replace(replaceValue || '', '')
 
     if (url && pathname && POSTHOG_PATHS_TO_IGNORE.some((path) => pathname.indexOf(path) === 0)) {

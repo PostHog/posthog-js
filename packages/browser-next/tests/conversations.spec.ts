@@ -543,7 +543,7 @@ describe('conversations identity', () => {
                         distinctId: 'user-2',
                         hash: 'hash-2',
                         claims: {
-                            email: { value: 'a@example.com', hash: 'email-hash' },
+                            email: { value: 'a@example.com', hash: 'email-hash', expires_at: 1893456000 },
                             hash_x: { value: 'x', hash: 'y' },
                         },
                     },
@@ -560,6 +560,7 @@ describe('conversations identity', () => {
         expect(request?.url.searchParams.get('identity_hash')).toBe('hash-2')
         expect(request?.url.searchParams.get('identity_email')).toBe('a@example.com')
         expect(request?.url.searchParams.get('identity_hash_email')).toBe('email-hash')
+        expect(request?.url.searchParams.get('identity_exp_email')).toBe('1893456000')
         expect(request?.url.searchParams.has('identity_x')).toBe(false)
         expect(request?.url.searchParams.has('widget_session_id')).toBe(false)
     })
