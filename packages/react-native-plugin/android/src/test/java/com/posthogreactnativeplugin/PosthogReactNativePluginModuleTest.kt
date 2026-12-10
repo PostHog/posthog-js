@@ -21,6 +21,20 @@ class PosthogReactNativePluginModuleTest {
   }
 
   @Test
+  fun `React Native defaults leave lifecycle, screens, surveys and consent to JS`() {
+    val config = PostHogAndroidConfig("phc_test", "https://us.i.posthog.com")
+
+    config.applyReactNativeDefaults()
+
+    assertFalse(config.captureApplicationLifecycleEvents)
+    assertFalse(config.captureScreenViews)
+    assertFalse(config.captureDeepLinks)
+    assertFalse(config.surveys)
+    assertFalse(config.persistOptOut)
+    assertFalse(config.detectAppLanguage)
+  }
+
+  @Test
   fun `JVM and NDK crash capture are configured independently`() {
     for (nativeAutocapture in listOf(true, false)) {
       for (androidNdkCrashes in listOf(true, false)) {

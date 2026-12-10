@@ -2,11 +2,16 @@ package com.posthogreactnativeplugin
 
 import com.posthog.PostHogBeforeSend
 import com.posthog.PostHogEvent
+import com.posthog.android.PostHogAndroidConfig
 import java.util.concurrent.CopyOnWriteArrayList
 
 /** App-facing native API of the PostHog React Native plugin. */
 object PosthogReactNativePlugin {
   private val appBeforeSend = CopyOnWriteArrayList<PostHogBeforeSend>()
+
+  /** The config the plugin set the shared instance up with, or null when app code set it up. */
+  @Volatile
+  internal var ownConfig: PostHogAndroidConfig? = null
 
   /**
    * Adds a native `beforeSend` hook that runs on every event the PostHog Android SDK sends,
