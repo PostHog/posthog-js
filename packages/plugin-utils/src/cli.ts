@@ -1,5 +1,7 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { LogLevel, ResolvedPluginConfig } from './config'
-import { buildHogEnv } from './env'
+import { buildHogEnv, HogEnvOptions } from './env'
 import { OutputStdio, spawnLocal, spawnLocalCapture } from './spawn-local'
 
 /**
@@ -38,6 +40,68 @@ function buildReleaseArgs(config: ResolvedPluginConfig): string[] {
     }
 
     return args
+}
+
+// hog's exit code when a person has to act first, such as running `hog auth login`.
+const EXIT_NEEDS_PERSON = 3
+
+/**
+ * Whether hog had a personal API key: in its environment, or in the file `HOG_DOTENV_FILE` names,
+ * which hog reads next and skips when it doesn't exist. The file is read the way hog reads it.
+ */
+function hasPersonalApiKey(hogEnv: NodeJS.ProcessEnv): boolean {
+    if (hogEnv.HOG_PERSONAL_API_KEY) {
+        return true
+    }
+    if (!hogEnv.HOG_DOTENV_FILE) {
+        return false
+    }
+
+    let contents: string
+    try {
+        contents = readFileSync(path.resolve(hogEnv.HOG_DOTENV_FILE), 'utf8')
+    } catch {
+        return false
+    }
+
+    let key = ''
+    for (const raw of contents.split(/\r?\n/)) {
+        const line = raw.trim()
+        const separator = line.indexOf('=')
+        if (line.startsWith('#') || separator === -1 || line.slice(0, separator).trim() !== 'HOG_PERSONAL_API_KEY') {
+            continue
+        }
+        const value = line.slice(separator + 1).trim()
+        const quoted = value.length >= 2 && (value[0] === '"' || value[0] === "'") && value.at(-1) === value[0]
+        key = quoted ? value.slice(1, -1) : value
+    }
+    return key !== ''
+}
+
+/** What a plugin prints when it skips the upload for missing credentials, under hog's own message and hint. */
+export const MISSING_CREDENTIALS_WARNING =
+    'Source maps were not uploaded, because hog found no credentials (see its message above). The build continues.'
+
+function missingCredentials(exitCode: unknown, hogEnv: NodeJS.ProcessEnv): boolean {
+    return exitCode === EXIT_NEEDS_PERSON && !hasPersonalApiKey(hogEnv)
+}
+
+/**
+ * Whether hog stopped because the build gave it no credentials: it exited 3 (a person has to act
+ * first, such as running `hog auth login` or an admin trusting the CI job) and had no personal API
+ * key. A build can do neither, so the plugins skip the upload instead of failing the build. With a
+ * key, exit 3 means the key needs fixing, such as a missing scope, and `failOnError` decides.
+ *
+ * A CI job whose OIDC token matches no trust policy also counts as having no credentials. hog
+ * can't tell a policy that stopped matching from one that leaves the run out on purpose, such as
+ * a pull request when the policy trusts only pushes to main.
+ */
+export function hogMissingCredentials(
+    error: unknown,
+    config: HogEnvOptions,
+    env: NodeJS.ProcessEnv = process.env
+): boolean {
+    return missingCredentials((error as { exitCode?: unknown } | undefined)?.exitCode, buildHogEnv(config, env))
 }
 
 /**
@@ -102,14 +166,21 @@ export async function runSourcemapCli(
  * id for injection into the chunks. Returns undefined when nothing identifies a release: hog
  * prints nothing and exits zero for a build with no release name/version and no git or CI
  * metadata to derive them from, which is a build that ships without a release rather than a
- * failure.
+ * failure. Also undefined when the build gave hog no credentials (see `hogMissingCredentials`):
+ * the upload then skips too.
  */
 export async function resolveReleaseId(config: ResolvedPluginConfig): Promise<string | undefined> {
     const args = ['error-tracking', 'release', ...buildReleaseArgs(config)]
+    const env = buildHogEnv(config)
     const { code, stdout, stderr } = await spawnLocalCapture(config.cliBinaryPath, args, {
         cwd: process.cwd(),
-        env: buildHogEnv(config),
+        env,
     })
+
+    if (missingCredentials(code, env)) {
+        process.stderr.write(stderr)
+        return undefined
+    }
 
     if (code !== 0) {
         throw new Error(`hog error-tracking release failed with code ${code}.\n${stderr.trim()}`)

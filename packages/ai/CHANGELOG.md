@@ -1,5 +1,12 @@
 # posthog-ai
 
+## 8.24.6
+
+### Patch Changes
+
+- [#6106](https://github.com/PostHog/posthog-js/pull/6106) [`dfa8b89`](https://github.com/PostHog/posthog-js/commit/dfa8b8912e0b969834845f187743b9ef0524a461) Thanks [@ioannisj](https://github.com/ioannisj)! - Keep OpenTelemetry exports to PostHog at 100 AI spans per request, so large flushes are no longer rejected.
+  (2026-12-10)
+
 ## 8.24.5
 
 ### Patch Changes
