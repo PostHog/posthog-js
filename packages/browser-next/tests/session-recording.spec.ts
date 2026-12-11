@@ -1008,77 +1008,11 @@ describe('session recording ingestion controls', () => {
         expect(status(posthog)).toBe('buffering')
     })
 
-    describe('linked flag $feature_flag_called reads', () => {
-        const fakeFlags = (results: Array<{ key: string; enabled: boolean; variant?: string }>) => {
-            let publish: ((errorsLoading?: boolean) => void) | undefined
-            const getFeatureFlag = vi.fn((key: string) => results.find((result) => result.key === key))
-            const product = {
-                name: 'featureFlags',
-                setup() {},
-                getFeatureFlag,
-                getAllFeatureFlags: () => results,
-                onFeatureFlags(callback: (flags: any[], errorsLoading: boolean) => void) {
-                    publish = (errorsLoading = false) => callback(results, errorsLoading)
-                    return { dispose() {} }
-                },
-            } as unknown as BrowserExtension
-            return { product, getFeatureFlag, publish: () => publish }
-        }
-
-        const linkTo = async (
-            linkedFlag: string | { flag: string; variant: string },
-            results: Array<{ key: string; enabled: boolean; variant?: string }>
-        ) => {
-            const fake = fakeFlags(results)
-            const { replay, posthog } = await setup({ linkedFlag }, {}, { extensions: [fake.product] })
-            await started(replay)
-            await vi.waitFor(() => expect(fake.publish()).toBeDefined())
-            return { ...fake, posthog }
-        }
-
-        it('reads the linked flag once per flags callback', async () => {
-            const { publish, getFeatureFlag } = await linkTo('replay-flag', [{ key: 'replay-flag', enabled: true }])
-            publish()!()
-            publish()!()
-
-            expect(getFeatureFlag.mock.calls).toEqual([['replay-flag'], ['replay-flag']])
-        })
-
-        it('does not read when the flags failed to load', async () => {
-            const { publish, getFeatureFlag } = await linkTo('replay-flag', [{ key: 'replay-flag', enabled: true }])
-            publish()!(true)
-
-            expect(getFeatureFlag).not.toHaveBeenCalled()
-        })
-
-        it('does not read a flag that is not loaded', async () => {
-            const { publish, getFeatureFlag } = await linkTo('replay-flag', [{ key: 'other-flag', enabled: true }])
-            publish()!()
-
-            expect(getFeatureFlag).not.toHaveBeenCalled()
-        })
-
-        it('reads a flag whose value is false', async () => {
-            const { publish, getFeatureFlag } = await linkTo('replay-flag', [{ key: 'replay-flag', enabled: false }])
-            publish()!()
-
-            expect(getFeatureFlag).toHaveBeenCalledWith('replay-flag')
-        })
-
-        it('reads the flag when the variant does not match, and keeps buffering', async () => {
-            const { publish, getFeatureFlag, posthog } = await linkTo({ flag: 'replay-flag', variant: 'test' }, [
-                { key: 'replay-flag', enabled: true, variant: 'control' },
-            ])
-            publish()!()
-
-            expect(getFeatureFlag).toHaveBeenCalledWith('replay-flag')
-            expect(status(posthog)).toBe('buffering')
-        })
-
+    describe('linked flag observation', () => {
         const flagCalledEvents = (captured: ReturnType<typeof vi.fn>) =>
             captured.mock.calls.map(([event]) => event).filter((event) => event.event === '$feature_flag_called')
 
-        it('sends one $feature_flag_called per flag value with the flags product', async () => {
+        it('follows the linked flag without sending $feature_flag_called', async () => {
             const product = flags({
                 featureFlagEvaluation: false,
                 bootstrap: { featureFlags: { 'replay-flag': true } },
@@ -1087,43 +1021,39 @@ describe('session recording ingestion controls', () => {
             const captured = vi.fn()
             posthog.onEvent(captured)
             await started(replay)
-            await vi.waitFor(() => expect(flagCalledEvents(captured)).toHaveLength(1))
-            expect(flagCalledEvents(captured)[0].properties).toMatchObject({
-                $feature_flag: 'replay-flag',
-                $feature_flag_response: true,
-            })
+            await vi.waitFor(() => expect(status(posthog)).toBe('active'))
 
+            product.updateFlags({ 'replay-flag': false })
+            expect(status(posthog)).toBe('buffering')
             product.updateFlags({ 'replay-flag': true })
-            expect(flagCalledEvents(captured)).toHaveLength(1)
-
-            product.updateFlags({ 'replay-flag': 'variant' })
-            expect(flagCalledEvents(captured)).toHaveLength(2)
-        })
-
-        it('sends no $feature_flag_called on a stale flags cache', async () => {
-            const product = flags({
-                featureFlagEvaluation: false,
-                cacheTtlMs: 1000,
-                bootstrap: { featureFlags: { 'replay-flag': true } },
-            })
-            const { replay, posthog } = await setup({ linkedFlag: 'replay-flag' }, {}, { extensions: [product] })
-            const captured = vi.fn()
-            posthog.onEvent(captured)
-            await started(replay)
-            await new Promise((resolve) => setTimeout(resolve, 20))
+            expect(status(posthog)).toBe('active')
 
             expect(flagCalledEvents(captured)).toHaveLength(0)
         })
 
-        it('disposes the flags subscription when the initial read stops replay', async () => {
+        it('gives the trigger matching no flag reads or capture checks', async () => {
+            const { posthog } = await setup({})
+            const triggerHost = createReplayTriggerHost(posthog)
+
+            expect(triggerHost).not.toHaveProperty('featureFlags')
+            expect(triggerHost).not.toHaveProperty('is_capturing')
+        })
+
+        it('disposes the flags subscription when the first flags callback stops replay', async () => {
             const product = flags({
                 featureFlagEvaluation: false,
                 bootstrap: { featureFlags: { 'replay-flag': true } },
             })
             const dispose = vi.fn()
+            const delivered = vi.fn()
+            const stopReplay = vi.fn()
             const subscribe = product.onFeatureFlags.bind(product)
             product.onFeatureFlags = (callback) => {
-                const subscription = subscribe(callback)
+                const subscription = subscribe((...args) => {
+                    delivered()
+                    callback(...args)
+                    stopReplay()
+                })
                 return {
                     dispose: () => {
                         dispose()
@@ -1131,28 +1061,13 @@ describe('session recording ingestion controls', () => {
                     },
                 }
             }
-            const { replay, posthog } = await setup({ linkedFlag: 'replay-flag' }, {}, { extensions: [product] })
-            const captured = vi.fn()
-            posthog.onEvent((event) => {
-                captured(event)
-                if (event.event === '$feature_flag_called') replay.stopSessionRecording()
-            })
-            await vi.waitFor(() => expect(flagCalledEvents(captured)).toHaveLength(1))
+            const { replay } = await setup({ linkedFlag: 'replay-flag' }, {}, { extensions: [product] })
+            stopReplay.mockImplementation(() => replay.stopSessionRecording())
+            await vi.waitFor(() => expect(delivered).toHaveBeenCalledTimes(1))
 
             expect(dispose).toHaveBeenCalledTimes(1)
             product.updateFlags({ 'replay-flag': 'variant' })
-            expect(flagCalledEvents(captured)).toHaveLength(1)
-        })
-
-        it('reports capture as permitted only while the client can capture', async () => {
-            const { posthog } = await setup({})
-            const triggerHost = createReplayTriggerHost(posthog)
-
-            expect(triggerHost.is_capturing?.()).toBe(true)
-            posthog.optOut()
-            expect(triggerHost.is_capturing?.()).toBe(false)
-            posthog.optIn()
-            expect(triggerHost.is_capturing?.()).toBe(true)
+            expect(delivered).toHaveBeenCalledTimes(1)
         })
     })
 

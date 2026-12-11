@@ -32,8 +32,7 @@ test.describe('Session recording - linked flags', () => {
         page: Page,
         context: BrowserContext,
         startOptionsOverrides: Partial<StartOptions> = {},
-        expectedStartingEvents: string[] = ['$pageview'],
-        expectedFlagCalled?: string
+        expectedStartingEvents: string[] = ['$pageview']
     ) => {
         await start(
             {
@@ -49,39 +48,30 @@ test.describe('Session recording - linked flags', () => {
         )
         await waitForRemoteConfig(page)
         await page.expectCapturedEventsToBe(expectedStartingEvents)
-        if (expectedFlagCalled) {
-            const captured = await page.capturedEvents()
-            const flagCalled = captured.find((e) => e.event === '$feature_flag_called')
-            expect(flagCalled?.properties.$feature_flag).toEqual(expectedFlagCalled)
-        }
+        const flagCalled = (await page.capturedEvents()).filter((event) => event.event === '$feature_flag_called')
+        expect(flagCalled).toEqual([])
         await page.resetCapturedEvents()
     }
 
     test('does not start when boolean linked flag is false', async ({ page, context }) => {
         const recorderPromise = page.waitForResponse('**/*recorder.js*')
-        await startWithFlags(
-            page,
-            context,
-            {
-                options: {
-                    opt_out_capturing_by_default: false,
-                },
-                flagsResponseOverrides: {
-                    sessionRecording: { linkedFlag: 'my-linked-flag' },
-                    flags: {
-                        'my-linked-flag': {
-                            enabled: false,
-                            key: 'my-linked-flag',
-                            variant: undefined,
-                            metadata: undefined,
-                            reason: undefined,
-                        },
+        await startWithFlags(page, context, {
+            options: {
+                opt_out_capturing_by_default: false,
+            },
+            flagsResponseOverrides: {
+                sessionRecording: { linkedFlag: 'my-linked-flag' },
+                flags: {
+                    'my-linked-flag': {
+                        enabled: false,
+                        key: 'my-linked-flag',
+                        variant: undefined,
+                        metadata: undefined,
+                        reason: undefined,
                     },
                 },
             },
-            ['$pageview', '$feature_flag_called'],
-            'my-linked-flag'
-        )
+        })
         await recorderPromise
 
         // even activity won't trigger a snapshot, we're buffering
@@ -94,29 +84,23 @@ test.describe('Session recording - linked flags', () => {
     test('starts when boolean linked flag is true', async ({ page, context }) => {
         const recorderPromise = page.waitForResponse('**/*recorder.js*')
 
-        await startWithFlags(
-            page,
-            context,
-            {
-                options: {
-                    opt_out_capturing_by_default: false,
-                },
-                flagsResponseOverrides: {
-                    sessionRecording: { linkedFlag: 'my-linked-flag' },
-                    flags: {
-                        'my-linked-flag': {
-                            enabled: true,
-                            key: 'my-linked-flag',
-                            variant: undefined,
-                            metadata: undefined,
-                            reason: undefined,
-                        },
+        await startWithFlags(page, context, {
+            options: {
+                opt_out_capturing_by_default: false,
+            },
+            flagsResponseOverrides: {
+                sessionRecording: { linkedFlag: 'my-linked-flag' },
+                flags: {
+                    'my-linked-flag': {
+                        enabled: true,
+                        key: 'my-linked-flag',
+                        variant: undefined,
+                        metadata: undefined,
+                        reason: undefined,
                     },
                 },
             },
-            ['$pageview', '$feature_flag_called'],
-            'my-linked-flag'
-        )
+        })
 
         await recorderPromise
 
@@ -128,38 +112,32 @@ test.describe('Session recording - linked flags', () => {
     test('starts when multi-variant linked flag is "any"', async ({ page, context }) => {
         const recorderPromise = page.waitForResponse('**/*recorder.js*')
 
-        await startWithFlags(
-            page,
-            context,
-            {
-                options: {
-                    opt_out_capturing_by_default: false,
-                },
-                flagsResponseOverrides: {
-                    sessionRecording: { linkedFlag: 'replay-filtering-conversion' },
-                    flags: {
-                        'replay-filtering-conversion': {
-                            key: 'replay-filtering-conversion',
-                            enabled: true,
-                            variant: 'templates-heatmap',
-                            reason: {
-                                code: 'condition_match',
-                                condition_index: 0,
-                                description: 'Matched condition set 1',
-                            },
-                            metadata: {
-                                id: 129,
-                                version: 2,
-                                description: undefined,
-                                payload: null,
-                            },
+        await startWithFlags(page, context, {
+            options: {
+                opt_out_capturing_by_default: false,
+            },
+            flagsResponseOverrides: {
+                sessionRecording: { linkedFlag: 'replay-filtering-conversion' },
+                flags: {
+                    'replay-filtering-conversion': {
+                        key: 'replay-filtering-conversion',
+                        enabled: true,
+                        variant: 'templates-heatmap',
+                        reason: {
+                            code: 'condition_match',
+                            condition_index: 0,
+                            description: 'Matched condition set 1',
+                        },
+                        metadata: {
+                            id: 129,
+                            version: 2,
+                            description: undefined,
+                            payload: null,
                         },
                     },
                 },
             },
-            ['$pageview', '$feature_flag_called'],
-            'replay-filtering-conversion'
-        )
+        })
 
         await recorderPromise
 
@@ -171,43 +149,37 @@ test.describe('Session recording - linked flags', () => {
     test('starts when multi-variant linked flag is matching variant', async ({ page, context }) => {
         const recorderPromise = page.waitForResponse('**/*recorder.js*')
 
-        await startWithFlags(
-            page,
-            context,
-            {
-                options: {
-                    opt_out_capturing_by_default: false,
-                },
-                flagsResponseOverrides: {
-                    sessionRecording: {
-                        linkedFlag: {
-                            flag: 'replay-filtering-conversion',
-                            variant: 'templates-heatmap',
-                        },
+        await startWithFlags(page, context, {
+            options: {
+                opt_out_capturing_by_default: false,
+            },
+            flagsResponseOverrides: {
+                sessionRecording: {
+                    linkedFlag: {
+                        flag: 'replay-filtering-conversion',
+                        variant: 'templates-heatmap',
                     },
-                    flags: {
-                        'replay-filtering-conversion': {
-                            key: 'replay-filtering-conversion',
-                            enabled: true,
-                            variant: 'templates-heatmap',
-                            reason: {
-                                code: 'condition_match',
-                                condition_index: 0,
-                                description: 'Matched condition set 1',
-                            },
-                            metadata: {
-                                id: 129,
-                                version: 2,
-                                description: undefined,
-                                payload: null,
-                            },
+                },
+                flags: {
+                    'replay-filtering-conversion': {
+                        key: 'replay-filtering-conversion',
+                        enabled: true,
+                        variant: 'templates-heatmap',
+                        reason: {
+                            code: 'condition_match',
+                            condition_index: 0,
+                            description: 'Matched condition set 1',
+                        },
+                        metadata: {
+                            id: 129,
+                            version: 2,
+                            description: undefined,
+                            payload: null,
                         },
                     },
                 },
             },
-            ['$pageview', '$feature_flag_called'],
-            'replay-filtering-conversion'
-        )
+        })
 
         await recorderPromise
 
@@ -219,43 +191,37 @@ test.describe('Session recording - linked flags', () => {
     test('does not start when multi-variant linked flag is not matching variant', async ({ page, context }) => {
         const recorderPromise = page.waitForResponse('**/*recorder.js*')
 
-        await startWithFlags(
-            page,
-            context,
-            {
-                options: {
-                    opt_out_capturing_by_default: false,
-                },
-                flagsResponseOverrides: {
-                    sessionRecording: {
-                        linkedFlag: {
-                            flag: 'replay-filtering-conversion',
-                            variant: 'not-the-variant-at-all',
-                        },
+        await startWithFlags(page, context, {
+            options: {
+                opt_out_capturing_by_default: false,
+            },
+            flagsResponseOverrides: {
+                sessionRecording: {
+                    linkedFlag: {
+                        flag: 'replay-filtering-conversion',
+                        variant: 'not-the-variant-at-all',
                     },
-                    flags: {
-                        'replay-filtering-conversion': {
-                            key: 'replay-filtering-conversion',
-                            enabled: true,
-                            variant: 'templates-heatmap',
-                            reason: {
-                                code: 'condition_match',
-                                condition_index: 0,
-                                description: 'Matched condition set 1',
-                            },
-                            metadata: {
-                                id: 129,
-                                version: 2,
-                                description: undefined,
-                                payload: null,
-                            },
+                },
+                flags: {
+                    'replay-filtering-conversion': {
+                        key: 'replay-filtering-conversion',
+                        enabled: true,
+                        variant: 'templates-heatmap',
+                        reason: {
+                            code: 'condition_match',
+                            condition_index: 0,
+                            description: 'Matched condition set 1',
+                        },
+                        metadata: {
+                            id: 129,
+                            version: 2,
+                            description: undefined,
+                            payload: null,
                         },
                     },
                 },
             },
-            ['$pageview', '$feature_flag_called'],
-            'replay-filtering-conversion'
-        )
+        })
 
         await recorderPromise
 

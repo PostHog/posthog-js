@@ -349,7 +349,6 @@ describe('Lazy SessionRecording', () => {
             config: config,
             capture: vi.fn(),
             persistence: postHogPersistence,
-            featureFlags: { getFlagVariants: vi.fn(() => ({})), getFeatureFlag: vi.fn() } as any,
             onFeatureFlags: (
                 cb: (flags: string[], variants: Record<string, string | boolean>) => void
             ): (() => void) => {
@@ -7196,8 +7195,6 @@ describe('Lazy SessionRecording', () => {
             const loaded = { 'v1-flag': true, 'group-flag': true }
 
             const switchV1ToV2ThroughBailedStop = () => {
-                const getFeatureFlag = vi.fn()
-                ;(posthog as any).featureFlags = { getFlagVariants: vi.fn(() => ({ ...loaded })), getFeatureFlag }
                 const live: Array<(...args: any[]) => void> = []
                 ;(posthog as any).onFeatureFlags = (callback: (...args: any[]) => void) => {
                     live.push(callback)
@@ -7231,7 +7228,7 @@ describe('Lazy SessionRecording', () => {
                         },
                     } as any)
                 )
-                return { lazyRecorder, live, getFeatureFlag }
+                return { lazyRecorder, live }
             }
 
             it('switches to the V2 strategy', () => {
@@ -7240,47 +7237,33 @@ describe('Lazy SessionRecording', () => {
                 expect(lazyRecorder['_strategy'].constructor.name).toBe('V2TriggerGroupStrategy')
             })
 
-            it('does not read the V1 linked flag once trigger groups replace it', () => {
-                const { live, getFeatureFlag } = switchV1ToV2ThroughBailedStop()
-                getFeatureFlag.mockClear()
-                live.slice().forEach((callback) => callback(Object.keys(loaded), { ...loaded }))
-                expect(getFeatureFlag).not.toHaveBeenCalledWith('v1-flag')
-            })
-
-            it('does not read any flag after the V2 recorder stops', () => {
-                const { live, getFeatureFlag } = switchV1ToV2ThroughBailedStop()
-                sessionRecording.stopRecording()
-                getFeatureFlag.mockClear()
-                live.slice().forEach((callback) => callback(Object.keys(loaded), { ...loaded }))
-                expect(getFeatureFlag).not.toHaveBeenCalled()
-            })
-
             it('keeps only the trigger group flag listener', () => {
                 const { live } = switchV1ToV2ThroughBailedStop()
                 expect(live).toHaveLength(1)
             })
         })
 
-        describe('a stop from the linked flag read during start', () => {
-            const loaded = { 'v1-flag': true, 'group-flag': true }
+        describe('a stop from a flags callback during start', () => {
+            // an unmatched linked flag keeps its listener, so every start runs the flags callback
+            const loaded = { 'v1-flag': false, 'group-flag': true }
 
             const setUp = (config: Record<string, any>) => {
-                const getFeatureFlag = vi.fn(() => {
+                const stopFromCallback = vi.fn((): void => {
                     posthog.config.disable_session_recording = true
                     sessionRecording.stopRecording()
                 })
-                ;(posthog as any).featureFlags = { getFlagVariants: vi.fn(() => ({ ...loaded })), getFeatureFlag }
                 const live: Array<(...args: any[]) => void> = []
                 ;(posthog as any).onFeatureFlags = (callback: (...args: any[]) => void) => {
                     live.push(callback)
                     callback(Object.keys(loaded), { ...loaded })
+                    stopFromCallback()
                     return () => {
                         const index = live.indexOf(callback)
                         if (index >= 0) live.splice(index, 1)
                     }
                 }
                 sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: config } as any))
-                return { getFeatureFlag, live, lazyRecorder: sessionRecording['_lazyLoadedSessionRecording'] }
+                return { stopFromCallback, live, lazyRecorder: sessionRecording['_lazyLoadedSessionRecording'] }
             }
 
             const v1Config = { endpoint: '/s/', linkedFlag: 'v1-flag' }
@@ -7293,11 +7276,11 @@ describe('Lazy SessionRecording', () => {
             }
 
             it.each([
-                ['V1 linked flag', v1Config, 'v1-flag'],
-                ['V2 trigger group flag', v2Config, 'group-flag'],
-            ])('does not start the recorder when the %s read stops it', (_name, config, flag) => {
-                const { getFeatureFlag, live, lazyRecorder } = setUp(config)
-                expect(getFeatureFlag).toHaveBeenCalledWith(flag)
+                ['V1 linked flag', v1Config],
+                ['V2 trigger group flag', v2Config],
+            ])('does not start the recorder when the %s callback stops it', (_name, config) => {
+                const { stopFromCallback, live, lazyRecorder } = setUp(config)
+                expect(stopFromCallback).toHaveBeenCalledTimes(1)
                 expect({ isStarted: lazyRecorder?.isStarted, rrweb: !!lazyRecorder?.['_stopRrweb'] }).toEqual({
                     isStarted: false,
                     rrweb: false,
@@ -7309,9 +7292,9 @@ describe('Lazy SessionRecording', () => {
             it.each([
                 ['V1 linked flag', v1Config],
                 ['V2 trigger group flag', v2Config],
-            ])('does not start the recorder when a discard during the %s read tears it down', (_name, config) => {
-                const { getFeatureFlag, live, lazyRecorder } = setUp(config)
-                getFeatureFlag.mockImplementation(() => lazyRecorder?.discard())
+            ])('does not start the recorder when a discard during the %s callback tears it down', (_name, config) => {
+                const { stopFromCallback, live, lazyRecorder } = setUp(config)
+                stopFromCallback.mockImplementation(() => lazyRecorder?.discard())
                 live.splice(0)
                 lazyRecorder!.stop()
                 posthog.config.disable_session_recording = false
@@ -7324,8 +7307,8 @@ describe('Lazy SessionRecording', () => {
             })
 
             it('does not start the recorder when the sampling decision stops it', () => {
-                const { getFeatureFlag, lazyRecorder } = setUp(v1Config)
-                getFeatureFlag.mockImplementation(() => undefined)
+                const { stopFromCallback, lazyRecorder } = setUp(v1Config)
+                stopFromCallback.mockImplementation(() => undefined)
                 posthog.config.disable_session_recording = false
                 const makeSamplingDecisions = vi
                     .spyOn(Object.getPrototypeOf(lazyRecorder!['_strategy']), 'makeSamplingDecisions')
@@ -7349,12 +7332,12 @@ describe('Lazy SessionRecording', () => {
             it.each([
                 ['V1 linked flag', v1Config],
                 ['V2 trigger group flag', v2Config],
-            ])('does not start the recorder when the %s read opts the visitor out', (_name, config) => {
-                const { getFeatureFlag, lazyRecorder } = setUp(config)
-                getFeatureFlag.mockImplementation(() => undefined)
+            ])('does not start the recorder when the %s callback opts the visitor out', (_name, config) => {
+                const { stopFromCallback, lazyRecorder } = setUp(config)
+                stopFromCallback.mockImplementation(() => undefined)
                 posthog.config.disable_session_recording = false
                 lazyRecorder!.stop()
-                getFeatureFlag.mockImplementation(() => optOut())
+                stopFromCallback.mockImplementation(() => optOut())
                 lazyRecorder!.start()
                 expect({ isStarted: lazyRecorder?.isStarted, rrweb: !!lazyRecorder?.['_stopRrweb'] }).toEqual({
                     isStarted: false,
@@ -7363,8 +7346,8 @@ describe('Lazy SessionRecording', () => {
             })
 
             it('does not start the recorder when the sampling decision opts the visitor out', () => {
-                const { getFeatureFlag, lazyRecorder } = setUp(v1Config)
-                getFeatureFlag.mockImplementation(() => undefined)
+                const { stopFromCallback, lazyRecorder } = setUp(v1Config)
+                stopFromCallback.mockImplementation(() => undefined)
                 posthog.config.disable_session_recording = false
                 const makeSamplingDecisions = vi
                     .spyOn(Object.getPrototypeOf(lazyRecorder!['_strategy']), 'makeSamplingDecisions')
@@ -7378,8 +7361,8 @@ describe('Lazy SessionRecording', () => {
             })
 
             it('starts again after the stop once recording is re-enabled', () => {
-                const { getFeatureFlag, lazyRecorder } = setUp(v1Config)
-                getFeatureFlag.mockImplementation(() => undefined)
+                const { stopFromCallback, lazyRecorder } = setUp(v1Config)
+                stopFromCallback.mockImplementation(() => undefined)
                 posthog.config.disable_session_recording = false
                 lazyRecorder!.start()
                 expect(lazyRecorder?.isStarted).toBe(true)
@@ -7542,7 +7525,7 @@ describe('Lazy SessionRecording', () => {
             expect(sessionRecording.status).toEqual('active')
         })
 
-        describe('flag-called reports', () => {
+        describe('linked flag listeners', () => {
             const configureLinkedFlag = () =>
                 sessionRecording.onRemoteConfig(
                     makeFlagsResponse({ sessionRecording: { endpoint: '/s/', linkedFlag: 'the-flag-key' } })
@@ -7563,40 +7546,8 @@ describe('Lazy SessionRecording', () => {
                 return liveListeners
             }
 
-            it('V1: reports the linked flag when it turns true', () => {
-                vi.mocked(posthog.featureFlags.getFlagVariants).mockReturnValue({ 'the-flag-key': true })
-                configureLinkedFlag()
-
-                onFeatureFlagsCallback?.(['the-flag-key'], { 'the-flag-key': true })
-                expect(posthog.featureFlags.getFeatureFlag).toHaveBeenCalledTimes(1)
-                expect(posthog.featureFlags.getFeatureFlag).toHaveBeenCalledWith('the-flag-key')
-                expect(sessionRecording.status).toEqual('active')
-
-                onFeatureFlagsCallback?.(['the-flag-key'], { 'the-flag-key': true })
-                expect(posthog.featureFlags.getFeatureFlag).toHaveBeenCalledTimes(2)
-            })
-
-            it('V1: reports a false linked flag', () => {
-                vi.mocked(posthog.featureFlags.getFlagVariants).mockReturnValue({ 'the-flag-key': false })
-                configureLinkedFlag()
-
-                onFeatureFlagsCallback?.([], {})
-                expect(posthog.featureFlags.getFeatureFlag).toHaveBeenCalledTimes(1)
-                expect(posthog.featureFlags.getFeatureFlag).toHaveBeenCalledWith('the-flag-key')
-                expect(sessionRecording.status).toEqual('buffering')
-            })
-
-            it('V1: does not report an absent linked flag', () => {
-                vi.mocked(posthog.featureFlags.getFlagVariants).mockReturnValue({})
-                configureLinkedFlag()
-
-                onFeatureFlagsCallback?.([], {})
-                expect(posthog.featureFlags.getFeatureFlag).not.toHaveBeenCalled()
-            })
-
-            it('V1: a start() that bails a pending stop() leaves no flag listener reporting after the next stop()', () => {
+            it('V1: a start() that bails a pending stop() leaves no flag listener after the next stop()', () => {
                 const liveListeners = trackFlagListeners()
-                vi.mocked(posthog.featureFlags.getFlagVariants).mockReturnValue({ 'the-flag-key': false })
                 configureLinkedFlag()
                 const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
                 expect(liveListeners).toHaveLength(1)
@@ -7608,25 +7559,12 @@ describe('Lazy SessionRecording', () => {
                 lazyRecorder.start()
                 lazyRecorder.stop()
 
-                vi.mocked(posthog.featureFlags.getFeatureFlag).mockClear()
-                liveListeners.slice().forEach((callback) => callback([], { 'the-flag-key': false }))
                 expect(liveListeners).toHaveLength(0)
-                expect(posthog.featureFlags.getFeatureFlag).not.toHaveBeenCalled()
-            })
-
-            it('overrideLinkedFlag itself sends no flag-called read', () => {
-                vi.mocked(posthog.featureFlags.getFlagVariants).mockReturnValue({ 'the-flag-key': true })
-                configureLinkedFlag()
-
-                sessionRecording.overrideLinkedFlag()
-                expect(sessionRecording.status).toEqual('active')
-                expect(posthog.featureFlags.getFeatureFlag).not.toHaveBeenCalled()
             })
 
             it('V1: a start() on a live recorder keeps tracking the linked flag', () => {
                 const liveListeners = trackFlagListeners()
                 const variants: Record<string, boolean> = { 'the-flag-key': true }
-                vi.mocked(posthog.featureFlags.getFlagVariants).mockImplementation(() => ({ ...variants }))
                 configureLinkedFlag()
                 const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
                 liveListeners.slice().forEach((cb) => cb(['the-flag-key'], { ...variants }))
@@ -7636,27 +7574,6 @@ describe('Lazy SessionRecording', () => {
                 liveListeners.slice().forEach((cb) => cb([], { ...variants }))
                 expect(liveListeners).toHaveLength(1)
                 expect(lazyRecorder['_linkedFlagMatching'].linkedFlagSeen).toBe(false)
-            })
-
-            it('V1: a remote config with another linked flag that bails a pending stop() re-evaluates it', () => {
-                const liveListeners = trackFlagListeners({ 'the-flag-key': true, 'other-flag-key': false })
-                configureLinkedFlag()
-                const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
-                expect(lazyRecorder['_linkedFlagMatching'].linkedFlagSeen).toBe(true)
-                lazyRecorder['_isStoppingAfterCompression'] = true
-                lazyRecorder['_queuedCompressionEvents'] = 1
-                lazyRecorder['_compressionQueue'] = new Promise<void>(() => {})
-                lazyRecorder['_stopRecordingProducers']()
-
-                sessionRecording.onRemoteConfig(
-                    makeFlagsResponse({ sessionRecording: { endpoint: '/s/', linkedFlag: 'other-flag-key' } })
-                )
-
-                expect(lazyRecorder.isStarted).toBe(true)
-                expect(lazyRecorder['_linkedFlagMatching'].linkedFlag).toBe('other-flag-key')
-                expect(liveListeners).toHaveLength(1)
-                expect(lazyRecorder['_linkedFlagMatching'].linkedFlagSeen).toBe(false)
-                expect(sessionRecording.status).toEqual('buffering')
             })
 
             describe('a linked flag override with flags already loaded without the flag', () => {
@@ -7717,9 +7634,8 @@ describe('Lazy SessionRecording', () => {
                         })
                     )
 
-                it('V2: a start() that bails a pending stop() leaves no flag listener reporting after the next stop()', () => {
+                it('V2: a start() that bails a pending stop() leaves no flag listener after the next stop()', () => {
                     const liveListeners = trackFlagListeners()
-                    vi.mocked(posthog.featureFlags.getFlagVariants).mockReturnValue({ 'the-flag-key': false })
                     configureFlagTriggerGroup()
                     const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
                     expect(liveListeners).toHaveLength(1)
@@ -7731,10 +7647,7 @@ describe('Lazy SessionRecording', () => {
                     lazyRecorder.start()
                     lazyRecorder.stop()
 
-                    vi.mocked(posthog.featureFlags.getFeatureFlag).mockClear()
-                    liveListeners.slice().forEach((callback) => callback([], { 'the-flag-key': false }))
                     expect(liveListeners).toHaveLength(0)
-                    expect(posthog.featureFlags.getFeatureFlag).not.toHaveBeenCalled()
                 })
 
                 it('V2: a start() on a live recorder does not stack flag listeners', () => {
