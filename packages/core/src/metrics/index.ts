@@ -141,6 +141,11 @@ export class PostHogMetrics {
     })
   }
 
+  /** @internal What is waiting to be sent, so a host can tell whether a flush has anything to do. */
+  get _pendingCount(): number {
+    return this._series.size
+  }
+
   /** Sends everything aggregated so far without waiting for the flush interval. */
   flush(): Promise<void> {
     const prev = this._flushPromise

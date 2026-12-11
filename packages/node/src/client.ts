@@ -125,6 +125,8 @@ import { resolveNodeLogsConfig } from './logs-config'
 // Standard local evaluation rate limit is 600 per minute (10 per second),
 // so the fastest a poller should ever be set is 100ms.
 const MINIMUM_POLLING_INTERVAL = 100
+// The end of an exit flush's budget kept for cancelled sends to hand their records back to the queues.
+const EXIT_FLUSH_SETTLE_MS = 500
 const THIRTY_SECONDS = 30 * 1000
 const MAX_CACHE_SIZE = 50 * 1000
 
@@ -516,6 +518,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   private readonly _captureSettings: CaptureSettings
   private _emails?: EmailSender
   private _isShutdown = false
+  // Batches and events delivered when the last exit flush started. Undefined until the first one.
+  private _deliveredAtLastExitFlush?: number
+  // Capture lanes without a flush timer that hold queued events.
+  private _lanesHoldingWithoutTimer = 0
   /** Whether this client captures full AI content: see `enableFullAiCapture` in `PostHogOptions`. */
   public readonly enableFullAiCapture: boolean
   /** Whether PostHog AI integrations redact content: see `privacyMode` in `PostHogOptions`. */
@@ -693,7 +699,19 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     this.errorTracking = new ErrorTracking(this, normalizedOptions, this._logger)
     this._distinctIdHasSentFlagCalls = new Map()
     this.maxCacheSize = normalizedOptions.maxCacheSize || MAX_CACHE_SIZE
+    if (!this.disabled) {
+      this.registerExitFlush()
+    }
   }
+
+  /** Arranges to send what is still queued when the process exits on its own. Only the Node entrypoint can. */
+  protected registerExitFlush(): void {}
+
+  /**
+   * Keeps the client alive for the exit flush while a capture lane without a flush timer holds events, since no timer
+   * does. Only the Node entrypoint has an exit flush.
+   */
+  protected holdForExitFlush(_holding: boolean): void {}
 
   /** Queues the event on its capture lane instead of the core queue. */
   protected override enqueue(
@@ -1043,6 +1061,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
             `[PostHog] Event ${event} has ${bytesBeforeRemoval} bytes of properties, over the ${limit} byte limit for AI events, so it is sent without its content (${bytesAfterRemoval} bytes)`
           ),
         onBackgroundFlush: (flush) => this._onLaneBackgroundFlush(flush),
+        onHoldingWithoutTimer: (holding) => {
+          this._lanesHoldingWithoutTimer += holding ? 1 : -1
+          this.holdForExitFlush(this._lanesHoldingWithoutTimer > 0)
+        },
         logger: this._logger,
       })
       this._captureLanes.set(endpoint, lane)
@@ -4157,6 +4179,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     // ~1000ms by giving each phase a fresh full timeout.
     const shutdownDeadlineMs = Date.now() + (shutdownTimeoutMs ?? 30000)
     this._isShutdown = true
+    // An exit flush past its deadline must not cancel what shutdown sends.
+    this.resumeOtlpSends()
+    for (const lane of this._captureLanes.values()) {
+      lane.endDrain()
+    }
     // Sends that started before shutdown keep running alongside the flushes below, within the same budget.
     const emailsDrained = this._emails?.drain()
     // Logs drain alongside the other pipelines rather than ahead of them, so a stalled
@@ -4236,6 +4263,85 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       this._distinctIdHasSentFlagCalls.clear()
       this._experimentExposuresReported.clear()
       resolve?.()
+    }
+  }
+
+  /** Events, and logs, metrics and traces batches, the endpoints have accepted. */
+  private _deliveredCount(): number {
+    let delivered = this.otlpBatchesSent
+    for (const lane of this._captureLanes.values()) {
+      delivered += lane.accepted
+    }
+    return delivered
+  }
+
+  /** Events, log records, metric series and spans waiting to be sent. */
+  private _pendingCount(): number {
+    let count =
+      (this._logs?._pendingCount ?? 0) + (this._metrics?._pendingCount ?? 0) + (this._traces?._pendingCount ?? 0)
+    for (const lane of this._captureLanes.values()) {
+      count += lane.length
+    }
+    return count
+  }
+
+  /**
+   * Sends what is queued, as a process ends on its own, without stopping the client: Node can still run more work
+   * after `beforeExit`. At `deadlineMs` the sends still in flight are cancelled and their records stay queued, so
+   * retries can't hold the process open. After the first, it runs only when something was delivered since the last
+   * one started, so a failing endpoint can't make each `beforeExit` start another, even when an `'error'` listener
+   * captures each failure. Skips a queue the endpoint asked to wait, and anything once the user opted out.
+   * Never rejects.
+   */
+  protected async flushBeforeExit(deadlineMs: number): Promise<void> {
+    let deadlineTimer: ReturnType<typeof safeSetTimeout> | undefined
+    let drained: CaptureLane[] = []
+    let cancelled = false
+    try {
+      if (this.optedOut || this._pendingCount() === 0) {
+        return
+      }
+      const delivered = this._deliveredCount()
+      if (this._deliveredAtLastExitFlush !== undefined && delivered === this._deliveredAtLastExitFlush) {
+        return
+      }
+      this._deliveredAtLastExitFlush = delivered
+      // Sends stop early enough that settling still ends by `deadlineMs`.
+      const sendDeadlineMs = deadlineMs - EXIT_FLUSH_SETTLE_MS
+      drained = [...this._captureLanes.values()]
+      const logFailure = (error: unknown): void => this._logger.error('Failed to send queued data before exit:', error)
+      const flushes = Promise.all(
+        [
+          ...drained.map((lane) => lane.drain(sendDeadlineMs)),
+          // flushInBackground, not flush: it re-arms the logs timer for what stays queued.
+          this._logs?.throttled ? undefined : this._logs?.flushInBackground(),
+          // flushCoalesced, not flush: it starts nothing while a failed send is backing off.
+          this._metrics?.flushCoalesced(),
+          this._traces?.throttled ? undefined : this._traces?.flush(),
+        ].map((flush) => flush?.catch(logFailure))
+      )
+      const deadline = new Promise<'deadline'>((resolve) => {
+        deadlineTimer = safeSetTimeout(() => resolve('deadline'), Math.max(0, sendDeadlineMs - Date.now()))
+      })
+      if ((await Promise.race([flushes, deadline])) === 'deadline' && !this._isShutdown) {
+        cancelled = true
+        this.cancelOtlpSends(new Error('PostHog exit flush deadline reached'))
+        // Cancelled sends settle at once, and what they return to the queues counts as left over.
+        await raceWithTimeout(flushes, Math.max(0, deadlineMs - Date.now()))
+      }
+    } catch (error) {
+      this._logger.error('Failed to send queued data before exit:', error)
+    } finally {
+      clearTimeout(deadlineTimer)
+      if (cancelled) {
+        this.resumeOtlpSends()
+      }
+      // A shutdown that started meanwhile owns the lanes' abort timers.
+      if (!this._isShutdown) {
+        for (const lane of drained) {
+          lane.endDrain()
+        }
+      }
     }
   }
 
