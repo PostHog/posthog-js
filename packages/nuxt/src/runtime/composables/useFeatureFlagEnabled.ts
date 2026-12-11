@@ -1,5 +1,5 @@
-import { ref, onMounted, onUnmounted } from 'vue'
-import { usePostHog } from './usePostHog'
+import type { Ref } from 'vue'
+import { ownValue, useFeatureFlagRef } from '../client/feature-flag-ref'
 
 /**
  * Check if a feature flag is enabled
@@ -11,9 +11,9 @@ import { usePostHog } from './usePostHog'
  * from remote responses and are therefore unavailable after the latest response loads.
  *
  * **Server-Side Rendering (SSR) Behavior:**
- * - During SSR, PostHog is typically not available or feature flags are not yet loaded
- * - The returned ref will be `undefined` on the server side
- * - The ref will be properly hydrated on the client side once PostHog initializes
+ * - During SSR, and before a lazily loaded client initializes, the ref holds the value from
+ *   `clientConfig.bootstrap`, or `undefined` when the flag is not bootstrapped
+ * - The ref updates on the client side once PostHog initializes and processes feature flags
  * - Consider using a fallback value or `v-if` directive when rendering based on this value
  *
  * @example
@@ -24,26 +24,12 @@ import { usePostHog } from './usePostHog'
  * @param flag - The feature flag key
  * @returns A reactive ref containing the feature flag enabled state (boolean | undefined)
  */
-export function useFeatureFlagEnabled(flag: string) {
-  const posthog = usePostHog()
-  const featureEnabled = ref<boolean | undefined>(posthog?.isFeatureEnabled?.(flag))
-
-  let unsubscribe: (() => void) | undefined
-  onMounted(() => {
-    if (!posthog) return
-
-    // Set initial value in case it wasn't available during setup
-    featureEnabled.value = posthog.isFeatureEnabled(flag)
-
-    // Update when feature flags are loaded
-    unsubscribe = posthog.onFeatureFlags?.(() => {
-      featureEnabled.value = posthog.isFeatureEnabled(flag)
-    })
-  })
-
-  onUnmounted(() => {
-    unsubscribe?.()
-  })
-
-  return featureEnabled
+export function useFeatureFlagEnabled(flag: string): Ref<boolean | undefined> {
+  return useFeatureFlagRef(
+    (posthog) => posthog.isFeatureEnabled(flag),
+    (bootstrap) => {
+      const bootstrapped = ownValue(bootstrap.featureFlags, flag)
+      return bootstrapped === undefined ? undefined : !!bootstrapped
+    }
+  )
 }

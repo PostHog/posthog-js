@@ -8,6 +8,42 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 - [Nuxt library docs](https://posthog.com/docs/libraries/nuxt-js)
 
+## Lazy client loading
+
+By default the module bundles `posthog-js` into the app's entry chunk and
+initializes it before hydration. Set `posthogConfig.clientLoading` to `'lazy'`
+to load `posthog-js` in a separate chunk once the app is ready (`onNuxtReady`),
+which keeps it out of the JavaScript every page needs before it can hydrate.
+
+Nuxt adds a low-priority `prefetch` hint for the lazy chunk, so the browser
+may download it during hydration and have it cached by the time it runs.
+
+In lazy mode:
+
+- `usePostHog()` and `$posthog()` return `undefined` until `posthog-js` loads.
+- `useQueuedPostHog()` returns a client for calls whose return value you don't need,
+  such as `capture`, `identify`, `register`, and `group`. Calls made before
+  `posthog-js` loads are queued and replayed in order once it initializes.
+  After 100 queued calls, further calls are dropped, except consent, identity
+  (`identify`, `alias`, `reset`, `group`, `resetGroups`), and session recording
+  start/stop calls.
+  If `posthog-js` fails to load, queued calls, including consent calls, are
+  discarded, so persist consent choices in your app. In a Nuxt plugin, add
+  `dependsOn: ['posthog-client']` so it runs after the PostHog plugin.
+  Queued `capture` calls keep the time they were made, and the returned client
+  keeps working after `posthog-js` loads. With eager loading, it returns the
+  PostHog client. Queued calls are replayed after `init`, so to start opted
+  out, set `clientConfig.opt_out_capturing_by_default`.
+- `useFeatureFlagEnabled`, `useFeatureFlagVariantKey`, and
+  `useFeatureFlagPayload` return the values from `clientConfig.bootstrap`, or
+  `undefined` for flags that are not bootstrapped, and update once `posthog-js`
+  loads and flags arrive. The same fallback applies during server rendering in
+  both modes. Called outside a component or other Vue effect scope, such as
+  in route middleware, they return the value at that moment and do not update.
+- Autocapture and session recording start when `posthog-js` loads. Vue errors
+  raised before then are queued with other calls when exception autocapture is
+  enabled.
+
 ## Unsupported option values
 
 `posthogConfig.clientConfig` and `posthogConfig.serverConfig` accept plain

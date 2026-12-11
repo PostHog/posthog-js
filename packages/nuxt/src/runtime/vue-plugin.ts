@@ -2,6 +2,7 @@ import { defineNuxtPlugin, useRuntimeConfig } from '#app'
 
 import posthog from 'posthog-js'
 import type { PostHogClientConfig, PostHogCommon } from '../module'
+import { autocaptureEnabled } from './client/autocapture'
 
 export default defineNuxtPlugin({
   name: 'posthog-client',
@@ -36,10 +37,3 @@ export default defineNuxtPlugin({
     }
   },
 })
-
-function autocaptureEnabled(config: PostHogClientConfig): boolean {
-  if (!config) return false
-  if (typeof config.capture_exceptions === 'boolean') return config.capture_exceptions
-  if (typeof config.capture_exceptions === 'object') return config.capture_exceptions.capture_unhandled_errors === true
-  return false
-}
