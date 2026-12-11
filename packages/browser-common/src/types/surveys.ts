@@ -77,8 +77,12 @@ export interface BasicSurveyQuestion extends SurveyQuestionBase {
 export interface LinkSurveyQuestion extends SurveyQuestionBase {
     type: typeof SurveyQuestionType.Link
     link?: string | null
-    /** Hides the button, so the survey shows only its text and the close button. */
-    skipSubmitButton?: boolean
+    /**
+     * Hides the button, so the survey shows only its text and a close button. Honored only when this is
+     * the survey's one question and the survey shows a close button: a web popup or the React Native
+     * survey modal. Inline web surveys, and SDKs without support for it, keep the button.
+     */
+    hideButton?: boolean
 }
 
 export interface RatingSurveyQuestion extends SurveyQuestionBase {

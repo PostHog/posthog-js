@@ -3605,19 +3605,20 @@ Options for isFeatureEnabled.
 
 #### Properties
 
-| Property | Type | Inherited from |
-| ------ | ------ | ------ |
-| <a id="property-branching-1"></a> `branching?` | \| `NextQuestionBranching` \| `EndBranching` \| `ResponseBasedBranching` \| `SpecificQuestionBranching` | `SurveyQuestionBase`.`branching` |
-| <a id="property-buttontext-1"></a> `buttonText?` | `string` | `SurveyQuestionBase`.`buttonText` |
-| <a id="property-description-2"></a> `description?` | `string` \| `null` | `SurveyQuestionBase`.`description` |
-| <a id="property-descriptioncontenttype-1"></a> `descriptionContentType?` | `SurveyQuestionDescriptionContentType` | `SurveyQuestionBase`.`descriptionContentType` |
-| <a id="property-id-1"></a> `id?` | `string` | `SurveyQuestionBase`.`id` |
-| <a id="property-link"></a> `link?` | `string` \| `null` | - |
-| <a id="property-optional-1"></a> `optional?` | `boolean` | `SurveyQuestionBase`.`optional` |
-| <a id="property-question-1"></a> `question` | `string` | `SurveyQuestionBase`.`question` |
-| <a id="property-translations-1"></a> `translations?` | `Record`\<`string`, `SurveyQuestionTranslation`\> | `SurveyQuestionBase`.`translations` |
-| <a id="property-type-5"></a> `type` | `"link"` | - |
-| <a id="property-validation-1"></a> `validation?` | `SurveyValidationRule`[] | `SurveyQuestionBase`.`validation` |
+| Property | Type | Description | Inherited from |
+| ------ | ------ | ------ | ------ |
+| <a id="property-branching-1"></a> `branching?` | \| `NextQuestionBranching` \| `EndBranching` \| `ResponseBasedBranching` \| `SpecificQuestionBranching` | - | `SurveyQuestionBase`.`branching` |
+| <a id="property-buttontext-1"></a> `buttonText?` | `string` | - | `SurveyQuestionBase`.`buttonText` |
+| <a id="property-description-2"></a> `description?` | `string` \| `null` | - | `SurveyQuestionBase`.`description` |
+| <a id="property-descriptioncontenttype-1"></a> `descriptionContentType?` | `SurveyQuestionDescriptionContentType` | - | `SurveyQuestionBase`.`descriptionContentType` |
+| <a id="property-hidebutton"></a> `hideButton?` | `boolean` | Hides the button, so the survey shows only its text and a close button. Honored only when this is the survey's one question and the survey shows a close button: a web popup or the React Native survey modal. Inline web surveys, and SDKs without support for it, keep the button. | - |
+| <a id="property-id-1"></a> `id?` | `string` | - | `SurveyQuestionBase`.`id` |
+| <a id="property-link"></a> `link?` | `string` \| `null` | - | - |
+| <a id="property-optional-1"></a> `optional?` | `boolean` | - | `SurveyQuestionBase`.`optional` |
+| <a id="property-question-1"></a> `question` | `string` | - | `SurveyQuestionBase`.`question` |
+| <a id="property-translations-1"></a> `translations?` | `Record`\<`string`, `SurveyQuestionTranslation`\> | - | `SurveyQuestionBase`.`translations` |
+| <a id="property-type-5"></a> `type` | `"link"` | - | - |
+| <a id="property-validation-1"></a> `validation?` | `SurveyValidationRule`[] | - | `SurveyQuestionBase`.`validation` |
 
 ### `Logger`
 

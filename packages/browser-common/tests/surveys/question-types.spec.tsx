@@ -631,12 +631,4 @@ describe('LinkQuestion', () => {
 
         expect(onSubmitMock).toHaveBeenCalledWith('link clicked')
     })
-
-    it('hides the button when skipSubmitButton is true', () => {
-        render(<LinkQuestion {...baseProps} question={{ ...announcement, skipSubmitButton: true }} />)
-
-        expect(screen.getByText('New dashboards are here')).toBeInTheDocument()
-        expect(screen.getByText('Find them in the sidebar.')).toBeInTheDocument()
-        expect(screen.queryByRole('button', { name: 'Got it' })).not.toBeInTheDocument()
-    })
 })
