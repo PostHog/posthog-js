@@ -22,6 +22,9 @@ class MockResizeObserver {
         this.observed = []
     }
     fire() {
+        if (!this.observed.length) {
+            return
+        }
         const entries = this.observed.map((target) => ({ target }) as ResizeObserverEntry)
         this.callback(entries, this as unknown as ResizeObserver)
     }
@@ -193,13 +196,40 @@ describe('ScrollManager', () => {
         expect(observer.observed).toEqual([newRoot])
     })
 
-    it('stops observing once a real measurement replaces the first sample', () => {
-        scrollManager.resetContext()
-        vi.advanceTimersByTime(0)
-        fire('scroll')
+    it('keeps tracking content height after a loading placeholder replaces the first sample', () => {
+        startNewPage(0, 2300)
 
-        expect(latestObserver().observed).toEqual([])
+        setPage(0, VIEWPORT)
+        latestObserver().fire()
+        setPage(0, 2300)
+        latestObserver().fire()
+
+        expect(scrollManager.getContext()).toMatchObject({
+            maxScrollY: 0,
+            maxContentY: VIEWPORT,
+            maxContentHeight: 2300,
+        })
     })
+
+    it('also observes the body when using the default scroll root', () => {
+        const body = { clientHeight: VIEWPORT, scrollHeight: VIEWPORT }
+        fakeWindow.document.body = body
+        scrollManager.resetContext()
+
+        expect(latestObserver().observed).toEqual([documentElement, body])
+    })
+
+    it.each([{}, { disable_scroll_properties: true }])(
+        'does not throw on a pageview when the scroll root selector is invalid (%o)',
+        (config) => {
+            fakeWindow.document.querySelector = () => {
+                throw new SyntaxError('invalid selector')
+            }
+            scrollManager = new ScrollManager({ config: { scroll_root_selector: '[', ...config } } as PostHog)
+
+            expect(() => scrollManager.resetContext()).not.toThrow()
+        }
+    )
 
     it('falls back to scroll events when ResizeObserver is unavailable', () => {
         delete fakeWindow.ResizeObserver

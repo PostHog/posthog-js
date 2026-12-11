@@ -1,7 +1,7 @@
 import { window } from '@posthog/browser-common/utils/globals'
 import { PostHog } from './posthog-core'
 import { addEventListener } from '@posthog/browser-common/utils/general-utils'
-import { isArray } from '@posthog/core'
+import { isArray, trySafe } from '@posthog/core'
 
 export interface ScrollContext {
     // scroll is how far down the page the user has scrolled,
@@ -41,7 +41,7 @@ export class ScrollManager {
 
         // Not _measure: this sample must stay provisional
         setTimeout(this._updateScrollData, 0)
-        this._observeContentResize()
+        trySafe(() => this._observeContentResize())
 
         return ctx
     }
@@ -49,7 +49,6 @@ export class ScrollManager {
     private _measure = () => {
         if (this._hasProvisionalSample) {
             this._hasProvisionalSample = false
-            this._contentResizeObserver?.disconnect()
             if (this.scrollElement()?.scrollHeight !== this._context?.maxContentHeight) {
                 this._context = undefined
             }
@@ -57,9 +56,9 @@ export class ScrollManager {
         this._updateScrollData()
     }
 
-    private _onContentResize = (entries: ResizeObserverEntry[]) => {
+    private _onContentResize = () => {
         // ResizeObserver also fires once on observe(), possibly before the new page renders
-        if (this._context && entries[0]?.target.scrollHeight !== this._context.maxContentHeight) {
+        if (this._context && this.scrollElement()?.scrollHeight !== this._context.maxContentHeight) {
             this._measure()
         }
     }
@@ -67,13 +66,21 @@ export class ScrollManager {
     // Leaving an unscrolled long page for a short one fires no scroll event, so watch the content height instead
     private _observeContentResize() {
         const ResizeObserverImpl = window?.ResizeObserver
+        if (this._instance.config.disable_scroll_properties || !ResizeObserverImpl) {
+            return
+        }
         const el = this.scrollElement()
-        if (this._instance.config.disable_scroll_properties || !ResizeObserverImpl || !el) {
+        if (!el) {
             return
         }
         this._contentResizeObserver = this._contentResizeObserver ?? new ResizeObserverImpl(this._onContentResize)
         this._contentResizeObserver.disconnect()
         this._contentResizeObserver.observe(el)
+        // A fixed-height root (html { height: 100% }) doesn't resize with its content, but an auto-height body does
+        const body = window?.document?.body
+        if (!this._scrollRoot && body) {
+            this._contentResizeObserver.observe(body)
+        }
     }
 
     private _updateScrollData = () => {
