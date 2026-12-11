@@ -517,8 +517,12 @@ describe('surveys', () => {
         expect(await eligibility).toMatchObject({ visible: false })
     })
 
-    it('uses flags for survey eligibility without recording internal targeting exposures', async () => {
-        const gated = { ...definition, targeting_flag_key: 'survey-targeting-gate' }
+    it('uses flags for survey eligibility without recording linked or targeting flag exposures', async () => {
+        const gated = {
+            ...definition,
+            linked_flag_key: 'plain-linked-flag',
+            targeting_flag_key: 'survey-targeting-gate',
+        }
         const client = await create({
             flags: { featureFlagEvaluation: false },
             surveys: { automaticDisplay: false },
@@ -526,9 +530,15 @@ describe('surveys', () => {
         })
         const captured = vi.fn()
         client.onEvent(captured)
-        requireInstalledExtension(client.featureFlags).updateFlags({ 'survey-targeting-gate': false })
+        requireInstalledExtension(client.featureFlags).updateFlags({
+            'plain-linked-flag': true,
+            'survey-targeting-gate': false,
+        })
         expect(await getExtension(client).canRenderSurvey(definition.id)).toMatchObject({ visible: false })
-        requireInstalledExtension(client.featureFlags).updateFlags({ 'survey-targeting-gate': true })
+        requireInstalledExtension(client.featureFlags).updateFlags({
+            'plain-linked-flag': true,
+            'survey-targeting-gate': true,
+        })
         expect(await getExtension(client).canRenderSurvey(definition.id)).toMatchObject({ visible: true })
         expect(captured.mock.calls.some(([event]) => event.event === '$feature_flag_called')).toBe(false)
     })

@@ -31,6 +31,7 @@ import { window } from '../src/utils/globals'
 import { window as assignableWindow } from '../src/utils/globals'
 import { SurveyEventReceiver } from '../src/survey-event-receiver'
 import { SURVEY_LOGGER as logger } from '../src/utils/survey-utils'
+import { createConfig, createFlagsClient, disposeFlags, setupFlags } from './helpers/feature-flags'
 
 describe('surveys', () => {
     let config: SurveysConfig
@@ -970,9 +971,8 @@ describe('surveys', () => {
         it('returns true when regular feature flag is enabled', () => {
             const result = surveyManager.getTestAPI().isSurveyFeatureFlagEnabled('linked-flag-key')
             expect(result).toBe(true)
-            // Verify that isFeatureEnabled was called with send_event: true for regular flags
             expect(host.isFlagEnabled).toHaveBeenCalledWith('linked-flag-key', {
-                send_event: true,
+                send_event: false,
             })
         })
 
@@ -987,7 +987,6 @@ describe('surveys', () => {
         it('returns true when survey targeting flag is enabled', () => {
             const result = surveyManager.getTestAPI().isSurveyFeatureFlagEnabled('survey-targeting-flag-key')
             expect(result).toBe(true)
-            // Verify that isFeatureEnabled was called with send_event: false for survey targeting flags
             expect(host.isFlagEnabled).toHaveBeenCalledWith('survey-targeting-flag-key', {
                 send_event: false,
             })
@@ -1001,25 +1000,49 @@ describe('surveys', () => {
             })
         })
 
-        it('sets send_event to false for flags starting with survey-targeting- prefix', () => {
-            surveyManager.getTestAPI().isSurveyFeatureFlagEnabled('survey-targeting-some-test-flag')
-            expect(host.isFlagEnabled).toHaveBeenCalledWith('survey-targeting-some-test-flag', {
-                send_event: false,
-            })
-        })
+        it.each(['linked-flag-key', 'survey-targeting-flag-key', 'my-survey-targeting-flag', 'regular-feature-flag'])(
+            'reads %s with send_event false',
+            (flagKey) => {
+                surveyManager.getTestAPI().isSurveyFeatureFlagEnabled(flagKey)
+                expect(host.isFlagEnabled).toHaveBeenCalledWith(flagKey, { send_event: false })
+            }
+        )
 
-        it('sets send_event to true for flags not starting with survey-targeting- prefix', () => {
-            surveyManager.getTestAPI().isSurveyFeatureFlagEnabled('regular-feature-flag')
-            expect(host.isFlagEnabled).toHaveBeenCalledWith('regular-feature-flag', {
-                send_event: true,
+        it('checks every survey flag without sending $feature_flag_called or $experiment_exposure', () => {
+            const flagsClient = createFlagsClient()
+            const flags = setupFlags(flagsClient, createConfig())
+            flags.updateFlags({
+                'plain-linked-flag': 'test',
+                'plain-targeting-flag': true,
+                'plain-internal-targeting-flag': true,
+                'plain-feature-flag': true,
             })
-        })
+            host.hasLoadedFlags = true
+            host.isFlagEnabled = (key, options) => flags.isFeatureEnabled(key, options)
+            host.getFlag = (key, options) => flags.getFeatureFlag(key, options)
+            const survey = {
+                ...firstSurveys[0],
+                linked_flag_key: 'plain-linked-flag',
+                targeting_flag_key: 'plain-targeting-flag',
+                internal_targeting_flag_key: 'plain-internal-targeting-flag',
+                feature_flag_keys: [{ key: 'flag1', value: 'plain-feature-flag' }],
+                conditions: { events: null, actions: null, cancelEvents: null, linkedFlagVariant: 'test' },
+            } as unknown as Survey
 
-        it('handles flags with survey-targeting- anywhere but not at start correctly', () => {
-            surveyManager.getTestAPI().isSurveyFeatureFlagEnabled('my-survey-targeting-flag')
-            expect(host.isFlagEnabled).toHaveBeenCalledWith('my-survey-targeting-flag', {
-                send_event: true,
-            })
+            expect(surveyManager.checkSurveyEligibility(survey).eligible).toBe(true)
+            expect(surveyManager.getTestAPI().checkFlags(survey)).toBe(true)
+
+            const flagEvents = () =>
+                vi
+                    .mocked(flagsClient.capture)
+                    .mock.calls.filter(
+                        ([event]) => event === '$feature_flag_called' || event === '$experiment_exposure'
+                    )
+            expect(flagEvents()).toEqual([])
+
+            flags.getFeatureFlag('plain-linked-flag')
+            expect(flagEvents()).toHaveLength(1)
+            disposeFlags()
         })
 
         it('correctly converts truthy/falsy flag values to boolean', () => {
