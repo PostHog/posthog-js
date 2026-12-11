@@ -4568,7 +4568,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
    * @remarks
    * The result has the same shape as the message passed in: `options` holds the event's options
    * after every layer filled them, and `uuid`, `timestamp` and `disableGeoip` are top-level fields.
-   * Rejects with `null` when `beforeSend` drops the event.
+   * Rejects with `null` when `beforeSend` or `aiTraceSampleRate` drops the event.
    *
    * @example
    * ```ts
@@ -4649,7 +4649,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     }
 
     fillProperties(eventProperties, [contextProperties, globalProperties], prepareOptions.callOnlyProperties)
-    if (!sampleAiTraceEvent(event, eventProperties, this._aiTraceSampleRate)) {
+    if (!(await sampleAiTraceEvent(event, eventProperties, this._aiTraceSampleRate))) {
       this._logger.info(`Event '${event}' was dropped by aiTraceSampleRate`)
       return Promise.reject(null)
     }

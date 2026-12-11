@@ -1,24 +1,11 @@
-import type { PostHogEventProperties } from '@posthog/core'
+import { getFeatureFlagHash, type PostHogEventProperties } from '@posthog/core'
 
 export const AI_TRACE_SAMPLE_RATE_ENV_VAR = 'POSTHOG_AI_TRACE_SAMPLE_RATE'
 
-const FNV_OFFSET_BASIS_32 = 0x811c9dc5
-const FNV_PRIME_32 = 0x01000193
-const TWO_TO_32 = 4294967296
-
-const utf8Encoder = new TextEncoder()
-
-export function fnv1a32(text: string): number {
-  let hash = FNV_OFFSET_BASIS_32
-  for (const byte of utf8Encoder.encode(text)) {
-    hash ^= byte
-    hash = Math.imul(hash, FNV_PRIME_32) >>> 0
-  }
-  return hash >>> 0
-}
-
-export function keepsAiTrace(traceId: string, rate: number): boolean {
-  return fnv1a32(traceId) / TWO_TO_32 < rate
+// Cross-SDK contract shared with posthog-python: the flag bucketing hash (`sha1_60_v1`) of
+// `ai_trace.<trace id>`, keeping a trace when it is below the rate.
+export async function keepsAiTrace(traceId: string, rate: number): Promise<boolean> {
+  return (await getFeatureFlagHash('ai_trace', traceId)) < rate
 }
 
 function readEnvRate(): string | undefined {
@@ -46,23 +33,14 @@ export function resolveAiTraceSampleRate(option: unknown, warn: (message: string
 
 function traceIdOf(properties: PostHogEventProperties): string | undefined {
   const value = properties.$ai_trace_id
-  if (
-    typeof value !== 'string' &&
-    typeof value !== 'number' &&
-    typeof value !== 'bigint' &&
-    typeof value !== 'boolean'
-  ) {
-    return undefined
-  }
-  const traceId = String(value)
-  return traceId.trim() === '' ? undefined : traceId
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined
 }
 
-export function sampleAiTraceEvent(
+export async function sampleAiTraceEvent(
   event: unknown,
   properties: PostHogEventProperties,
   rate: number | undefined
-): boolean {
+): Promise<boolean> {
   if (rate === undefined || typeof event !== 'string' || !event.startsWith('$ai_')) {
     return true
   }
@@ -70,7 +48,7 @@ export function sampleAiTraceEvent(
   if (traceId === undefined) {
     return true
   }
-  if (!keepsAiTrace(traceId, rate)) {
+  if (!(await keepsAiTrace(traceId, rate))) {
     return false
   }
   properties.$ai_trace_sample_rate = rate

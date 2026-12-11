@@ -1,5 +1,5 @@
 import { PostHog } from '@/entrypoints/index.node'
-import { AI_TRACE_SAMPLE_RATE_ENV_VAR, fnv1a32, keepsAiTrace } from '@/ai-trace-sampling'
+import { AI_TRACE_SAMPLE_RATE_ENV_VAR, keepsAiTrace } from '@/ai-trace-sampling'
 
 import { AI_CAPTURE_PATH, ANALYTICS_CAPTURE_PATH, captureEvents } from './utils'
 import { V1WiringHarness } from './utils/v1-wiring'
@@ -10,6 +10,11 @@ describe('aiTraceSampleRate', () => {
 
   const prepare = (posthog: PostHog, event: string, properties: Record<string, unknown>) =>
     posthog.prepareEventMessage({ distinctId: 'user-1', event, properties }).catch((reason) => reason)
+
+  const delivered = () => [
+    ...captureEvents(harness.fetch, AI_CAPTURE_PATH),
+    ...captureEvents(harness.fetch, ANALYTICS_CAPTURE_PATH),
+  ]
 
   beforeEach(() => {
     vi.stubEnv(AI_TRACE_SAMPLE_RATE_ENV_VAR, '')
@@ -23,14 +28,58 @@ describe('aiTraceSampleRate', () => {
     vi.clearAllMocks()
   })
 
-  it('hashes trace ids with FNV-1a 32-bit and keeps a trace when hash / 2^32 is below the rate', () => {
-    expect(fnv1a32('')).toBe(0x811c9dc5)
-    expect(fnv1a32('a')).toBe(0xe40c292c)
-    expect(fnv1a32('foobar')).toBe(0xbf9cf968)
+  // Positions from posthog-python's `_hash("ai_trace", trace_id)`, the flag bucketing hash.
+  it.each([
+    ['', 0.3888410626432094],
+    ['trace-0', 0.13222340237928346],
+    ['trace-uuid-12345', 0.9059144524215672],
+    ['550e8400-e29b-41d4-a716-446655440000', 0.5156508395134218],
+    ['tracé-🚀', 0.5549992106389113],
+    ['trace-\ud800-id', 0.23614503487611166],
+  ])('keeps %j exactly when the rate is above its shared cross-SDK hash', async (traceId, position) => {
+    expect(await keepsAiTrace(traceId, position - 1e-12)).toBe(false)
+    expect(await keepsAiTrace(traceId, position + 1e-12)).toBe(true)
+  })
 
-    expect(keepsAiTrace('', 0.8)).toBe(true)
-    expect(keepsAiTrace('foobar', 0.8)).toBe(true)
-    expect(keepsAiTrace('a', 0.8)).toBe(false)
+  it('keeps about the configured share of sequential trace ids', async () => {
+    const kept = async (n: number) => {
+      const ids = Array.from({ length: n }, (_, i) => `trace-${i}`)
+      const keeps = await Promise.all(ids.map((id) => keepsAiTrace(id, 0.1)))
+      return keeps.filter(Boolean).length
+    }
+    expect(await kept(100)).toBe(14)
+    expect(await kept(1000)).toBe(102)
+  })
+
+  it('samples a trace id from withContext()', async () => {
+    const posthog = harness.makeClient({ aiTraceSampleRate: 0.8 })
+    posthog.withContext({ distinctId: 'u', properties: { $ai_trace_id: 'a' } }, () => {
+      posthog.captureAi({ event: '$ai_generation', properties: {} } as any)
+    })
+    posthog.withContext({ distinctId: 'u', properties: { $ai_trace_id: 'foobar' } }, () => {
+      posthog.captureAi({ event: '$ai_generation', properties: {} } as any)
+    })
+    await posthog.flush()
+    expect(delivered().map((e: any) => [e.properties.$ai_trace_id, e.properties.$ai_trace_sample_rate])).toEqual([
+      ['foobar', 0.8],
+    ])
+  })
+
+  it('samples a trace id from register()', async () => {
+    const posthog = harness.makeClient({ aiTraceSampleRate: 0.8 })
+    await posthog.register({ $ai_trace_id: 'a' })
+    posthog.captureAi({ distinctId: 'u', event: '$ai_generation', properties: {} })
+    await posthog.flush()
+    expect(delivered()).toEqual([])
+  })
+
+  it('does not fall back to a context trace id when the call sets $ai_trace_id to null', async () => {
+    const posthog = harness.makeClient({ aiTraceSampleRate: 0.8 })
+    posthog.withContext({ distinctId: 'u', properties: { $ai_trace_id: 'a' } }, () => {
+      posthog.captureAi({ event: '$ai_generation', properties: { $ai_trace_id: null } } as any)
+    })
+    await posthog.flush()
+    expect(delivered().map((e: any) => '$ai_trace_sample_rate' in e.properties)).toEqual([false])
   })
 
   it('drops a whole trace before flag evaluation and beforeSend, and tags every kept event with the rate, replacing a value the caller set', async () => {
@@ -78,22 +127,16 @@ describe('aiTraceSampleRate', () => {
       prepare(posthog, '$ai_generation', {}),
       prepare(posthog, '$ai_generation', { $ai_trace_id: '  ' }),
       prepare(posthog, '$ai_generation', { $ai_trace_id: Object.create(null) }),
+      prepare(posthog, '$ai_generation', { $ai_trace_id: 0 }),
+      prepare(posthog, '$ai_generation', { $ai_trace_id: 1.5 }),
+      prepare(posthog, '$ai_generation', { $ai_trace_id: true }),
       prepare(posthog, '$ai_generation', { $ai_trace_id: 'a' }),
     ])
 
-    expect(results.slice(0, 4).map((message) => message?.event)).toEqual([
-      'checkout',
-      '$ai_generation',
-      '$ai_generation',
-      '$ai_generation',
-    ])
-    expect(results.slice(0, 4).map((message) => '$ai_trace_sample_rate' in message.properties)).toEqual([
-      false,
-      false,
-      false,
-      false,
-    ])
-    expect(results[4]).toBeNull()
+    const kept = results.slice(0, -1)
+    expect(kept.map((message) => message?.event)).toEqual(['checkout', ...Array(6).fill('$ai_generation')])
+    expect(kept.map((message) => '$ai_trace_sample_rate' in message.properties)).toEqual(Array(7).fill(false))
+    expect(results.at(-1)).toBeNull()
   })
 
   it('is off by default, reads the env var when the option is unset, and lets the option win over it', async () => {
