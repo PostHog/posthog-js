@@ -4588,6 +4588,7 @@ export class PostHog implements PostHogInterface {
             this.tracingHeaders?.startIfEnabledOrStop()
             this.autocapture?.startIfEnabled()
             this.heatmaps?.startIfEnabled()
+            this.webVitalsAutocapture?.startIfEnabledOrStop()
             if ('capture_pageview' in config || 'disable_capture_url_hashes' in config) {
                 this.historyAutocapture?.startIfEnabledOrStop()
             }
