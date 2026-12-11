@@ -36,7 +36,7 @@ export const webExperimentUrlValidationMap: Record<
 
 export class WebExperiments implements Extension {
     private _flagToExperiments?: Map<string, WebExperiment>
-    private _flagVariantGenerations = new Map<string, number>()
+    private _evaluationGenerations = new Map<string, number>()
     // Set while the sanitizer downloads. Later batches queue behind it so transforms keep their original order.
     private _pendingTransforms?: ((createHtmlSanitizer: HtmlSanitizerFactory | undefined) => void)[]
 
@@ -87,7 +87,7 @@ export class WebExperiments implements Extension {
             if (this._flagToExperiments && this._flagToExperiments?.has(flag)) {
                 const selectedVariant = this._instance.getFeatureFlag(flag) as unknown as string
                 const webExperiment = this._flagToExperiments?.get(flag)
-                const generation = this._nextFlagGeneration(flag)
+                const generation = this._nextEvaluation(flag)
                 if (selectedVariant && webExperiment?.variants[selectedVariant]) {
                     this._applyVariantForFlag(webExperiment, selectedVariant, flag, generation)
                 }
@@ -125,6 +125,8 @@ export class WebExperiments implements Extension {
         this.getWebExperiments((webExperiments) => {
             WebExperiments._logInfo(`retrieved web experiments from the server`)
             this._flagToExperiments = new Map<string, WebExperiment>()
+            // Experiments that share a flag are evaluated together, so they must not supersede each other.
+            const passGenerations = new Map<string, number>()
 
             webExperiments.forEach((webExperiment) => {
                 if (webExperiment.feature_flag_key) {
@@ -140,7 +142,11 @@ export class WebExperiments implements Extension {
 
                     const flag = webExperiment.feature_flag_key
                     const selectedVariant = this._instance.getFeatureFlag(flag)
-                    const generation = this._nextFlagGeneration(flag)
+                    let generation = passGenerations.get(flag)
+                    if (isNullish(generation)) {
+                        generation = this._nextEvaluation(flag)
+                        passGenerations.set(flag, generation)
+                    }
                     if (isString(selectedVariant) && webExperiment.variants[selectedVariant]) {
                         this._applyVariantForFlag(webExperiment, selectedVariant, flag, generation)
                     }
@@ -211,17 +217,17 @@ export class WebExperiments implements Extension {
             variant,
             testVariant.transforms,
             () =>
-                this._flagVariantGenerations.get(flag) === generation &&
+                this._evaluationGenerations.get(flag) === generation &&
                 this._instance.getFeatureFlag(flag, { send_event: false }) === variant &&
                 WebExperiments._matchUrlConditions(testVariant, this._instance)
         )
     }
 
-    // HTML transforms can wait for the sanitizer download, so each flag evaluation supersedes any
-    // pending apply from an earlier one. Otherwise a variant could land after the flag moved on.
-    private _nextFlagGeneration(flag: string): number {
-        const generation = (this._flagVariantGenerations.get(flag) ?? 0) + 1
-        this._flagVariantGenerations.set(flag, generation)
+    // HTML transforms can wait for the sanitizer download, so each evaluation supersedes any pending
+    // apply from an earlier one. Otherwise a variant could land after the flag moved on.
+    private _nextEvaluation(flag: string): number {
+        const generation = (this._evaluationGenerations.get(flag) ?? 0) + 1
+        this._evaluationGenerations.set(flag, generation)
         return generation
     }
 
@@ -312,8 +318,8 @@ export class WebExperiments implements Extension {
         }
 
         const applyLater = (createHtmlSanitizer: HtmlSanitizerFactory | undefined) => {
-            // The flag, URL or page may have changed while the sanitizer was downloading.
-            if (!isCurrent()) {
+            // The config, flag, URL or page may have changed while the sanitizer was downloading.
+            if (this._config.disable_web_experiments || this._is_bot() || !isCurrent()) {
                 WebExperiments._logInfo(`skipping stale variant ${variant} for experiment ${experiment}`)
                 return
             }

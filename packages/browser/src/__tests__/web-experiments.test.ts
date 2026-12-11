@@ -445,6 +445,42 @@ describe('Web Experimentation', () => {
             expect(document.querySelector('#added')?.getAttribute('style')).toEqual('color:red')
         })
 
+        it('applies every experiment that shares a flag after the sanitizer loads', () => {
+            const shared = (id: number, selector: string, html: string) =>
+                ({
+                    id,
+                    name: `shared ${id}`,
+                    feature_flag_key: 'shared-flag',
+                    variants: { test: { transforms: [{ selector, html }] } },
+                }) as unknown as WebExperiment
+            document.body.innerHTML = '<div id="first">original</div><div id="second">original</div>'
+            simulateFeatureFlags({ 'shared-flag': 'test' })
+            loader.mockClear()
+            experimentsResponse = {
+                experiments: [shared(1, '#first', 'First'), shared(2, '#second', 'Second')],
+            }
+
+            webExperiment.getWebExperimentsAndEvaluateDisplayLogic(true)
+            completeLoad()
+
+            expect(document.querySelector('#first')!.innerHTML).toEqual('First')
+            expect(document.querySelector('#second')!.innerHTML).toEqual('Second')
+        })
+
+        it.each([
+            ['web experiments are disabled', () => (posthog.config.disable_web_experiments = true)],
+            ['the viewer becomes a likely bot', () => vi.spyOn(webExperiment, '_is_bot').mockReturnValue(true)],
+        ])('drops pending html when %s during the load', (_name, change) => {
+            experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up' })
+            change()
+            completeLoad()
+
+            expect(element.innerHTML).toEqual('original')
+        })
+
         it('never applies unsanitized html without an extension loader', () => {
             delete extensions().loadExternalDependency
             experimentsResponse = { experiments: [mixedExperiment] }

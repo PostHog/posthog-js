@@ -418,14 +418,14 @@ test.describe('require_subresource_integrity web experiments', () => {
             })
 
             await expect.poll(() => state.staticRequests).toEqual([`/static/${version}/web-experiments.js`])
-            if (tampered) {
-                await page.waitForTimeout(500)
-                expect(await page.evaluate(() => window.sriTampered)).toEqual([])
-                await expect(target).toHaveText('original')
-            } else {
-                await expect.poll(() => target.innerHTML()).toBe('<b>Sale</b>')
-            }
+            // The CSS is applied in the same pass as the HTML decision, so it signals that the load finished.
             await expect(target).toHaveAttribute('style', 'color: red')
+            if (tampered) {
+                expect(await page.evaluate(() => window.sriTampered)).toEqual([])
+                expect(await target.innerHTML()).toBe('original')
+            } else {
+                expect(await target.innerHTML()).toBe('<b>Sale</b>')
+            }
             expect(
                 await page.evaluate(
                     () => document.querySelector<HTMLScriptElement>('script[src*="/web-experiments.js"]')?.integrity
