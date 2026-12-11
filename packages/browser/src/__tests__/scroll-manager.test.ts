@@ -231,6 +231,36 @@ describe('ScrollManager', () => {
         }
     )
 
+    describe('when navigation replaces a custom scroll root', () => {
+        let root: { clientHeight: number; scrollHeight: number; scrollTop: number } | null
+
+        beforeEach(() => {
+            root = { clientHeight: VIEWPORT, scrollHeight: 2300, scrollTop: 0 }
+            fakeWindow.document.querySelector = () => root
+            scrollManager = new ScrollManager({ config: { scroll_root_selector: '#root' } } as PostHog)
+            scrollManager.resetContext()
+            vi.advanceTimersByTime(0)
+        })
+
+        it('keeps the sample provisional while the root is absent', () => {
+            root = null
+            latestObserver().fire()
+            fire('scroll')
+
+            expect(scrollManager.getContext()).toMatchObject({ maxContentHeight: 2300 })
+        })
+
+        it('follows the replacement root once it is mounted', () => {
+            const oldRoot = root
+            root = { clientHeight: VIEWPORT, scrollHeight: VIEWPORT, scrollTop: 0 }
+            latestObserver().fire()
+
+            expect(latestObserver().observed).toEqual([root])
+            expect(latestObserver().observed).not.toContain(oldRoot)
+            expect(scrollManager.getContext()).toMatchObject({ maxScrollY: 0, maxContentHeight: VIEWPORT })
+        })
+    })
+
     it('falls back to scroll events when ResizeObserver is unavailable', () => {
         delete fakeWindow.ResizeObserver
         setPage(1500, 2300)

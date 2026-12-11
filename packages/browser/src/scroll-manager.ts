@@ -23,6 +23,7 @@ export class ScrollManager {
     // call pushState before rendering the new page. The next real measurement replaces it if the content height changed.
     private _hasProvisionalSample = false
     private _contentResizeObserver: ResizeObserver | undefined
+    private _observedRoot: Element | undefined
 
     constructor(private _instance: PostHog) {}
 
@@ -48,8 +49,13 @@ export class ScrollManager {
 
     private _measure = () => {
         if (this._hasProvisionalSample) {
+            const el = this.scrollElement()
+            // A router can remove the scroll root before mounting its replacement
+            if (!el) {
+                return
+            }
             this._hasProvisionalSample = false
-            if (this.scrollElement()?.scrollHeight !== this._context?.maxContentHeight) {
+            if (el.scrollHeight !== this._context?.maxContentHeight) {
                 this._context = undefined
             }
         }
@@ -57,8 +63,15 @@ export class ScrollManager {
     }
 
     private _onContentResize = () => {
+        const el = this.scrollElement()
+        if (!el) {
+            return
+        }
+        if (el !== this._observedRoot) {
+            trySafe(() => this._observeContentResize())
+        }
         // ResizeObserver also fires once on observe(), possibly before the new page renders
-        if (this._context && this.scrollElement()?.scrollHeight !== this._context.maxContentHeight) {
+        if (this._context && el.scrollHeight !== this._context.maxContentHeight) {
             this._measure()
         }
     }
@@ -76,6 +89,7 @@ export class ScrollManager {
         this._contentResizeObserver = this._contentResizeObserver ?? new ResizeObserverImpl(this._onContentResize)
         this._contentResizeObserver.disconnect()
         this._contentResizeObserver.observe(el)
+        this._observedRoot = el
         // A fixed-height root (html { height: 100% }) doesn't resize with its content, but an auto-height body does
         const body = window?.document?.body
         if (!this._scrollRoot && body) {
