@@ -471,6 +471,12 @@ export type InputAliasMap = Readonly<Record<string, readonly string[]>>
 
 export interface Event {
   actorId?: string
+  /**
+   * The capabilities the request declared in `_meta`, as sorted tokens →
+   * `$mcp_client_capabilities`. `[]` when it declared none; unset when it did not
+   * declare them this way. Read from the request alone, never from the session.
+   */
+  clientCapabilities?: string[]
   clientName?: string
   /**
    * Raw `user-agent` request header → `$mcp_client_user_agent`. HTTP transports
@@ -774,6 +780,18 @@ export interface McpCaptureCommon {
    * alongside {@link McpCaptureCommon.clientUserAgent}. Sent verbatim.
    */
   vendorClient?: string
+  /**
+   * The request's `_meta`, as the client sent it, reserved `io.modelcontextprotocol/*`
+   * keys included. MCP TypeScript SDK v2 moves those keys out of `_meta` onto
+   * `ctx.mcpReq.envelope` before a handler runs, so pass
+   * `{ ...ctx.mcpReq._meta, ...ctx.mcpReq.envelope }` there. Its
+   * `io.modelcontextprotocol/clientCapabilities` → `$mcp_client_capabilities`.
+   * On {@link PostHogMCP.captureToolCall} and {@link PostHogMCP.captureInputRequired},
+   * with the {@link McpCaptureCommon.clientUserAgent} or `_meta` client name that
+   * recognizes the client, its conversation id (such as ChatGPT's `openai/session`)
+   * sets `$session_id` in place of `sessionId`.
+   */
+  requestMeta?: JsonRecord
   /** Person properties → `$set` (e.g. `{ name, email, plan }`). */
   setProperties?: JsonRecord
   /** Group memberships → `$groups`. */
@@ -831,12 +849,6 @@ export interface ToolCallCaptureData extends McpCaptureCommon {
    * user's choice (`accept`, `decline`, or `cancel`) is captured, never the answers.
    */
   inputResponses?: Readonly<Record<string, unknown>>
-  /**
-   * The `tools/call` request's `_meta`. With the {@link McpCaptureCommon.clientUserAgent}
-   * or `_meta` client name that recognizes the client, its conversation id (such
-   * as ChatGPT's `openai/session`) sets `$session_id` in place of `sessionId`.
-   */
-  requestMeta?: JsonRecord
   /** Wall-clock duration → `$mcp_duration_ms`. */
   durationMs?: number
   /** Whether the call failed → `$mcp_is_error`. */
@@ -1068,8 +1080,6 @@ export interface InputRequiredCaptureData extends McpCaptureCommon {
    * Not the whole `params` of a retry, which holds what the user typed.
    */
   parameters?: unknown
-  /** The `tools/call` request's `_meta`, as in {@link ToolCallCaptureData.requestMeta}. */
-  requestMeta?: JsonRecord
   /** How long this round took, in milliseconds → `$mcp_duration_ms`. */
   durationMs?: number
 }
