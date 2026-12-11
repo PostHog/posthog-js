@@ -302,6 +302,14 @@ describe('user-agent-utils', () => {
                 expectedBrowser: 'QQ Browser',
             },
             {
+                name: 'QQ Browser on iOS (MQQBrowser marker on WebKit)',
+                userAgent:
+                    'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MQQBrowser/13.2.1 Network/WIFI Language/zh_CN',
+                vendor: 'Apple Computer, Inc.',
+                expectedVersion: 13.2,
+                expectedBrowser: 'QQ Browser',
+            },
+            {
                 // WeChat is reported as $webview_app, not $browser, even though its
                 // UA can carry QQ Browser markers from the embedded Tencent engine.
                 name: 'WeChat on Windows stays Chrome',
