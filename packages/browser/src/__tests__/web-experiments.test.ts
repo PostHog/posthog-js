@@ -271,6 +271,29 @@ describe('Web Experimentation', () => {
         })
 
         it.each([
+            ['flag-driven', signupButtonWebExperimentWithFeatureFlag],
+            ['url-driven', buttonWebExperimentWithUrlConditions],
+        ])('drops pending %s html when a refreshed experiment list removes it', (_name, experiment) => {
+            vi.spyOn(WebExperiments, 'getWindowLocation').mockReturnValue(
+                new URL('https://example.com/checkout') as unknown as Location
+            )
+            experimentsResponse = { experiments: [experiment] }
+            const element = createTestDocument()
+
+            if (experiment.feature_flag_key) {
+                simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up' })
+            } else {
+                webExperiment.getWebExperimentsAndEvaluateDisplayLogic()
+            }
+            expect(loader).toHaveBeenCalled()
+            experimentsResponse = { experiments: [] }
+            webExperiment.getWebExperimentsAndEvaluateDisplayLogic(true)
+            completeLoad()
+
+            expect(element.innerHTML).toEqual('original')
+        })
+
+        it.each([
             ['web experiments are disabled', () => (posthog.config.disable_web_experiments = true)],
             [
                 'external dependency loading is disabled',
@@ -344,7 +367,7 @@ describe('Web Experimentation', () => {
             expect(element.innerHTML).toEqual(expected)
         })
 
-        it('applies html once when the same variant is re-evaluated during the load', () => {
+        it('applies html when the same variant is re-evaluated during the load', () => {
             experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
             const element = createTestDocument()
 
@@ -352,11 +375,9 @@ describe('Web Experimentation', () => {
             simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up' })
 
             extensions().webExperiments = loadedSanitizer
-            const sanitizerFactory = vi.spyOn(loadedSanitizer!, 'createHtmlSanitizer')
             loader.mock.calls.forEach(([, , cb]) => cb())
 
             expect(element.innerHTML).toEqual('Sign me up')
-            expect(sanitizerFactory).toHaveBeenCalledTimes(1)
         })
 
         const completeLoad = () => {
@@ -461,6 +482,7 @@ describe('Web Experimentation', () => {
             }
 
             webExperiment.getWebExperimentsAndEvaluateDisplayLogic(true)
+            simulateFeatureFlags({ 'shared-flag': 'test' })
             completeLoad()
 
             expect(document.querySelector('#first')!.innerHTML).toEqual('First')

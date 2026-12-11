@@ -36,7 +36,8 @@ export const webExperimentUrlValidationMap: Record<
 
 export class WebExperiments implements Extension {
     private _flagToExperiments?: Map<string, WebExperiment>
-    private _evaluationGenerations = new Map<string, number>()
+    // Advances whenever a new experiment list is accepted, so pending work from an older list is dropped.
+    private _experimentsGeneration = 0
     // Set while the sanitizer downloads. Later batches queue behind it so transforms keep their original order.
     private _pendingTransforms?: ((createHtmlSanitizer: HtmlSanitizerFactory | undefined) => void)[]
 
@@ -87,9 +88,8 @@ export class WebExperiments implements Extension {
             if (this._flagToExperiments && this._flagToExperiments?.has(flag)) {
                 const selectedVariant = this._instance.getFeatureFlag(flag) as unknown as string
                 const webExperiment = this._flagToExperiments?.get(flag)
-                const generation = this._nextEvaluation(flag)
                 if (selectedVariant && webExperiment?.variants[selectedVariant]) {
-                    this._applyVariantForFlag(webExperiment, selectedVariant, flag, generation)
+                    this._applyVariantForFlag(webExperiment, selectedVariant, flag)
                 }
             }
         })
@@ -125,8 +125,7 @@ export class WebExperiments implements Extension {
         this.getWebExperiments((webExperiments) => {
             WebExperiments._logInfo(`retrieved web experiments from the server`)
             this._flagToExperiments = new Map<string, WebExperiment>()
-            // Experiments that share a flag are evaluated together, so they must not supersede each other.
-            const passGenerations = new Map<string, number>()
+            const generation = ++this._experimentsGeneration
 
             webExperiments.forEach((webExperiment) => {
                 if (webExperiment.feature_flag_key) {
@@ -142,21 +141,21 @@ export class WebExperiments implements Extension {
 
                     const flag = webExperiment.feature_flag_key
                     const selectedVariant = this._instance.getFeatureFlag(flag)
-                    let generation = passGenerations.get(flag)
-                    if (isNullish(generation)) {
-                        generation = this._nextEvaluation(flag)
-                        passGenerations.set(flag, generation)
-                    }
                     if (isString(selectedVariant) && webExperiment.variants[selectedVariant]) {
-                        this._applyVariantForFlag(webExperiment, selectedVariant, flag, generation)
+                        this._applyVariantForFlag(webExperiment, selectedVariant, flag)
                     }
                 } else if (webExperiment.variants) {
                     for (const variant in webExperiment.variants) {
                         const testVariant = webExperiment.variants[variant]
                         const matchTest = WebExperiments._matchesTestVariant(testVariant, this._instance)
                         if (matchTest) {
-                            this._applyTransforms(webExperiment.name, variant, testVariant.transforms, () =>
-                                WebExperiments._matchesTestVariant(testVariant, this._instance)
+                            this._applyTransforms(
+                                webExperiment.name,
+                                variant,
+                                testVariant.transforms,
+                                () =>
+                                    this._experimentsGeneration === generation &&
+                                    WebExperiments._matchesTestVariant(testVariant, this._instance)
                             )
                         }
                     }
@@ -204,7 +203,8 @@ export class WebExperiments implements Extension {
     }
     // A variant carries its own URL conditions whether or not the experiment runs on a feature flag, so the
     // flag only decides who sees the variant, never which pages it changes.
-    private _applyVariantForFlag(webExperiment: WebExperiment, variant: string, flag: string, generation: number) {
+    private _applyVariantForFlag(webExperiment: WebExperiment, variant: string, flag: string) {
+        const generation = this._experimentsGeneration
         const testVariant = webExperiment.variants[variant]
         if (!WebExperiments._matchUrlConditions(testVariant, this._instance)) {
             WebExperiments._logInfo(
@@ -217,18 +217,10 @@ export class WebExperiments implements Extension {
             variant,
             testVariant.transforms,
             () =>
-                this._evaluationGenerations.get(flag) === generation &&
+                this._experimentsGeneration === generation &&
                 this._instance.getFeatureFlag(flag, { send_event: false }) === variant &&
                 WebExperiments._matchUrlConditions(testVariant, this._instance)
         )
-    }
-
-    // HTML transforms can wait for the sanitizer download, so each evaluation supersedes any pending
-    // apply from an earlier one. Otherwise a variant could land after the flag moved on.
-    private _nextEvaluation(flag: string): number {
-        const generation = (this._evaluationGenerations.get(flag) ?? 0) + 1
-        this._evaluationGenerations.set(flag, generation)
-        return generation
     }
 
     private static _matchesTestVariant(testVariant: WebExperimentVariant, instance: PostHog) {
