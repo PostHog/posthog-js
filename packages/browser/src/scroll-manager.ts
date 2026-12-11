@@ -71,7 +71,7 @@ export class ScrollManager {
             trySafe(() => this._observeContentResize())
         }
         // ResizeObserver also fires once on observe(), possibly before the new page renders
-        if (this._context && el.scrollHeight !== this._context.maxContentHeight) {
+        if (this._context && el.scrollHeight !== this._context.maxContentHeight && this._instance.is_capturing()) {
             this._measure()
         }
     }

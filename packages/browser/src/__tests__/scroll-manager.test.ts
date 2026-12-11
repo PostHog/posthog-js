@@ -36,6 +36,9 @@ describe('ScrollManager', () => {
     let documentElement: { clientHeight: number; scrollHeight: number }
     let fakeWindow: Record<string, any>
     let scrollManager: ScrollManager
+    let capturing: boolean
+    const mockInstance = (config: Record<string, unknown>) =>
+        ({ config, is_capturing: () => capturing }) as unknown as PostHog
 
     const setPage = (scrollY: number, scrollHeight: number) => {
         fakeWindow.scrollY = scrollY
@@ -52,6 +55,7 @@ describe('ScrollManager', () => {
     beforeEach(() => {
         vi.useFakeTimers()
         MockResizeObserver.instances = []
+        capturing = true
         listeners = {}
         documentElement = { clientHeight: VIEWPORT, scrollHeight: VIEWPORT }
         fakeWindow = {
@@ -63,7 +67,7 @@ describe('ScrollManager', () => {
             ResizeObserver: MockResizeObserver,
         }
         mockWindowGetter.mockImplementation(() => fakeWindow)
-        scrollManager = new ScrollManager({ config: {} } as PostHog)
+        scrollManager = new ScrollManager(mockInstance({}))
         scrollManager.startMeasuringScrollPosition()
     })
 
@@ -144,7 +148,7 @@ describe('ScrollManager', () => {
     })
 
     it('does not observe content resizes when scroll properties are disabled', () => {
-        scrollManager = new ScrollManager({ config: { disable_scroll_properties: true } } as PostHog)
+        scrollManager = new ScrollManager(mockInstance({ disable_scroll_properties: true }))
         scrollManager.resetContext()
 
         expect(MockResizeObserver.instances).toHaveLength(0)
@@ -225,7 +229,7 @@ describe('ScrollManager', () => {
             fakeWindow.document.querySelector = () => {
                 throw new SyntaxError('invalid selector')
             }
-            scrollManager = new ScrollManager({ config: { scroll_root_selector: '[', ...config } } as PostHog)
+            scrollManager = new ScrollManager(mockInstance({ scroll_root_selector: '[', ...config }))
 
             expect(() => scrollManager.resetContext()).not.toThrow()
         }
@@ -237,7 +241,7 @@ describe('ScrollManager', () => {
         beforeEach(() => {
             root = { clientHeight: VIEWPORT, scrollHeight: 2300, scrollTop: 0 }
             fakeWindow.document.querySelector = () => root
-            scrollManager = new ScrollManager({ config: { scroll_root_selector: '#root' } } as PostHog)
+            scrollManager = new ScrollManager(mockInstance({ scroll_root_selector: '#root' }))
             scrollManager.resetContext()
             vi.advanceTimersByTime(0)
         })
@@ -259,6 +263,18 @@ describe('ScrollManager', () => {
             expect(latestObserver().observed).not.toContain(oldRoot)
             expect(scrollManager.getContext()).toMatchObject({ maxScrollY: 0, maxContentHeight: VIEWPORT })
         })
+    })
+
+    it('ignores content resizes while capturing is off', () => {
+        startNewPage(0, 2300)
+        fire('scroll')
+
+        capturing = false
+        setPage(0, 4000)
+        latestObserver().fire()
+        capturing = true
+
+        expect(scrollManager.getContext()).toMatchObject({ maxContentHeight: 2300 })
     })
 
     it('falls back to scroll events when ResizeObserver is unavailable', () => {
