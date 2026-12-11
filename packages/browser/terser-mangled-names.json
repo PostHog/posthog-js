@@ -734,6 +734,7 @@
         "_pendingRemoteConfig",
         "_pendingSaveTimer",
         "_pendingTourTimeouts",
+        "_pendingTransforms",
         "_perfConfig",
         "_persist",
         "_persistActivation",

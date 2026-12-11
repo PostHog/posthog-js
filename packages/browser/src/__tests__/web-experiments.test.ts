@@ -286,7 +286,7 @@ describe('Web Experimentation', () => {
             expect(loader).not.toHaveBeenCalled()
         })
 
-        it('does not load the sanitizer for css-only transforms', () => {
+        it('applies css-only transforms without waiting for a sanitizer load', () => {
             experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
             const element = createTestDocument()
 
@@ -357,6 +357,92 @@ describe('Web Experimentation', () => {
 
             expect(element.innerHTML).toEqual('Sign me up')
             expect(sanitizerFactory).toHaveBeenCalledTimes(1)
+        })
+
+        const completeLoad = () => {
+            extensions().webExperiments = loadedSanitizer
+            loader.mock.calls.forEach(([, , cb]) => cb())
+        }
+
+        it.each([
+            ['flag-driven', signupButtonWebExperimentWithFeatureFlag, 'variant-sign-up', 'Sign me up'],
+            ['url-driven', buttonWebExperimentWithUrlConditions, undefined, 'Sign up'],
+        ])(
+            'drops pending %s html when the page leaves the variant url during the load',
+            (_name, experiment, flagVariant, expected) => {
+                const location = vi
+                    .spyOn(WebExperiments, 'getWindowLocation')
+                    .mockReturnValue(new URL('https://example.com/checkout') as unknown as Location)
+                const withUrl = {
+                    ...experiment,
+                    variants: {
+                        ...experiment.variants,
+                        ...(flagVariant && {
+                            [flagVariant]: {
+                                ...experiment.variants[flagVariant],
+                                conditions: { url: 'checkout', urlMatchType: 'icontains' },
+                            },
+                        }),
+                    },
+                } as WebExperiment
+                experimentsResponse = { experiments: [withUrl] }
+                const element = createTestDocument()
+
+                if (flagVariant) {
+                    simulateFeatureFlags({ 'signup-button-test': flagVariant })
+                } else {
+                    webExperiment.getWebExperimentsAndEvaluateDisplayLogic()
+                }
+                expect(loader).toHaveBeenCalled()
+                location.mockReturnValue(new URL('https://example.com/pricing') as unknown as Location)
+                completeLoad()
+
+                expect(element.innerHTML).toEqual('original')
+
+                location.mockReturnValue(new URL('https://example.com/checkout') as unknown as Location)
+                if (flagVariant) {
+                    simulateFeatureFlags({ 'signup-button-test': flagVariant })
+                } else {
+                    webExperiment.getWebExperimentsAndEvaluateDisplayLogic()
+                }
+                expect(element.innerHTML).toEqual(expected)
+            }
+        )
+
+        it('drops pending html when a flags update no longer includes the flag', () => {
+            experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up' })
+            simulateFeatureFlags({})
+            completeLoad()
+
+            expect(element.innerHTML).toEqual('original')
+        })
+
+        it('keeps transform order across experiments while the sanitizer loads', () => {
+            const insertsChild = {
+                id: 1,
+                name: 'inserts child',
+                feature_flag_key: 'inserts-child',
+                variants: {
+                    test: { transforms: [{ selector: '#set-user-properties', html: '<b id="added">Sale</b>' }] },
+                },
+            } as unknown as WebExperiment
+            const stylesChild = {
+                id: 2,
+                name: 'styles child',
+                feature_flag_key: 'styles-child',
+                variants: { test: { transforms: [{ selector: '#added', css: 'color:red' }] } },
+            } as unknown as WebExperiment
+            experimentsResponse = { experiments: [insertsChild, stylesChild] }
+            createTestDocument()
+
+            simulateFeatureFlags({ 'inserts-child': 'test', 'styles-child': 'test' })
+            expect(loader).toHaveBeenCalledTimes(1)
+            completeLoad()
+
+            expect(document.querySelector('#added')?.getAttribute('style')).toEqual('color:red')
         })
 
         it('never applies unsanitized html without an extension loader', () => {

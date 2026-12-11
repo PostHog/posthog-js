@@ -37,6 +37,8 @@ export const webExperimentUrlValidationMap: Record<
 export class WebExperiments implements Extension {
     private _flagToExperiments?: Map<string, WebExperiment>
     private _flagVariantGenerations = new Map<string, number>()
+    // Set while the sanitizer downloads. Later batches queue behind it so transforms keep their original order.
+    private _pendingTransforms?: ((createHtmlSanitizer: HtmlSanitizerFactory | undefined) => void)[]
 
     private get _config() {
         return this._instance.config
@@ -147,7 +149,9 @@ export class WebExperiments implements Extension {
                         const testVariant = webExperiment.variants[variant]
                         const matchTest = WebExperiments._matchesTestVariant(testVariant, this._instance)
                         if (matchTest) {
-                            this._applyTransforms(webExperiment.name, variant, testVariant.transforms)
+                            this._applyTransforms(webExperiment.name, variant, testVariant.transforms, () =>
+                                WebExperiments._matchesTestVariant(testVariant, this._instance)
+                            )
                         }
                     }
                 }
@@ -206,7 +210,10 @@ export class WebExperiments implements Extension {
             webExperiment.name,
             variant,
             testVariant.transforms,
-            () => this._flagVariantGenerations.get(flag) === generation
+            () =>
+                this._flagVariantGenerations.get(flag) === generation &&
+                this._instance.getFeatureFlag(flag, { send_event: false }) === variant &&
+                WebExperiments._matchUrlConditions(testVariant, this._instance)
         )
     }
 
@@ -304,16 +311,27 @@ export class WebExperiments implements Extension {
             return
         }
 
-        const createHtmlSanitizer = assignableWindow.__PosthogExtensions__?.webExperiments?.createHtmlSanitizer
-        if (createHtmlSanitizer || !transforms.some((transform) => transform.selector && transform.html)) {
-            return WebExperiments._runTransforms(experiment, variant, transforms, createHtmlSanitizer)
-        }
-        this._loadHtmlSanitizer((loaded) => {
+        const applyLater = (createHtmlSanitizer: HtmlSanitizerFactory | undefined) => {
+            // The flag, URL or page may have changed while the sanitizer was downloading.
             if (!isCurrent()) {
                 WebExperiments._logInfo(`skipping stale variant ${variant} for experiment ${experiment}`)
                 return
             }
-            WebExperiments._runTransforms(experiment, variant, transforms, loaded)
+            WebExperiments._runTransforms(experiment, variant, transforms, createHtmlSanitizer)
+        }
+        if (this._pendingTransforms) {
+            this._pendingTransforms.push(applyLater)
+            return
+        }
+
+        const createHtmlSanitizer = assignableWindow.__PosthogExtensions__?.webExperiments?.createHtmlSanitizer
+        if (createHtmlSanitizer || !transforms.some((transform) => transform.selector && transform.html)) {
+            return WebExperiments._runTransforms(experiment, variant, transforms, createHtmlSanitizer)
+        }
+        const pending = (this._pendingTransforms = [applyLater])
+        this._loadHtmlSanitizer((loaded) => {
+            this._pendingTransforms = undefined
+            pending.forEach((apply) => apply(loaded))
         })
     }
 
