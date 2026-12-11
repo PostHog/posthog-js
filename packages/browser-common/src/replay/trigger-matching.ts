@@ -481,8 +481,8 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
             : isString(this.linkedFlag)
               ? { flag: this.linkedFlag, variant: null }
               : { flag: this.linkedFlag.flag, variant: this.linkedFlag.variant || null }
-        // A new listener would replay the loaded flags over an override set since, so a live listener already
-        // tracking this flag and variant stays.
+        // Once the flag matched, the gate below adds no listener, so a live listener for this flag and variant
+        // stays to keep tracking it.
         if (
             linkedFlag &&
             this._trackedFlag?.flag === linkedFlag.flag &&
