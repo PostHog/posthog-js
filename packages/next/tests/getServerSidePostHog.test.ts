@@ -1,3 +1,4 @@
+import type { NextApiRequest, NextApiResponse } from 'next'
 import { PostHog } from 'posthog-node'
 import { getServerSidePostHog } from '../src/pages/getServerSidePostHog'
 
@@ -274,6 +275,89 @@ describe('getServerSidePostHog', () => {
                 opt_out_capturing_by_default: true,
             })
             expect(await posthog.getAllFlags()).toEqual({})
+            expect(mockWithContext).not.toHaveBeenCalled()
+            expect(mockGetAllFlags).not.toHaveBeenCalled()
+        })
+    })
+
+    describe('Pages API route context ({ req, res })', () => {
+        function createApiRouteContext(
+            cookies: Record<string, string> = {},
+            extraHeaders: Record<string, string> = {}
+        ) {
+            const req = {
+                headers: {
+                    cookie: Object.entries(cookies)
+                        .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+                        .join('; '),
+                    ...extraHeaders,
+                },
+                cookies,
+            } as unknown as NextApiRequest
+            const res = {} as unknown as NextApiResponse
+            return { req, res }
+        }
+
+        it('reads cookies and tracing headers from a { req, res } API route context', async () => {
+            const ctx = createApiRouteContext(
+                {
+                    ph_phc_test123_posthog: JSON.stringify({
+                        distinct_id: 'cookie-user',
+                        $device_id: 'device_xyz',
+                        $sesid: [1708700000000, 'cookie-session', 1708700000000],
+                    }),
+                },
+                {
+                    'x-posthog-window-id': 'window-api-123',
+                }
+            )
+
+            const posthog = await getServerSidePostHog(ctx, 'phc_test123')
+            posthog.getAllFlags()
+
+            expect(mockWithContext).toHaveBeenCalledWith(
+                {
+                    distinctId: 'cookie-user',
+                    sessionId: 'cookie-session',
+                    properties: {
+                        $session_id: 'cookie-session',
+                        $device_id: 'device_xyz',
+                        $window_id: 'window-api-123',
+                    },
+                },
+                expect.any(Function)
+            )
+        })
+
+        it('forwards { req, res } to getDistinctId and applies the resolved distinct id', async () => {
+            const ctx = createApiRouteContext({
+                ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'cookie-user' }),
+            })
+            const getDistinctId = vi.fn((resolverCtx) => {
+                expect(resolverCtx).toBe(ctx)
+                return 'api-server-user'
+            })
+
+            const posthog = await getServerSidePostHog(ctx, 'phc_test123', undefined, getDistinctId)
+            posthog.getAllFlags()
+
+            expect(getDistinctId).toHaveBeenCalledWith(ctx)
+            expect(mockWithContext).toHaveBeenCalledWith(
+                expect.objectContaining({ distinctId: 'api-server-user' }),
+                expect.any(Function)
+            )
+        })
+
+        it('respects opt-out cookies on a { req, res } API route context', async () => {
+            const ctx = createApiRouteContext({
+                ph_phc_test123_posthog: JSON.stringify({ distinct_id: 'cookie-user' }),
+                __ph_opt_in_out_phc_test123: '0',
+            })
+            const getDistinctId = vi.fn(() => 'api-server-user')
+
+            const posthog = await getServerSidePostHog(ctx, 'phc_test123', undefined, getDistinctId)
+            expect(await posthog.getAllFlags()).toEqual({})
+            expect(getDistinctId).not.toHaveBeenCalled()
             expect(mockWithContext).not.toHaveBeenCalled()
             expect(mockGetAllFlags).not.toHaveBeenCalled()
         })
