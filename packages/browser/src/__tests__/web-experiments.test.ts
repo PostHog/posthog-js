@@ -1,11 +1,13 @@
 import type { Mock as VitestMock } from 'vitest'
 import DOMPurify from 'dompurify'
+import '../entrypoints/web-experiments'
 import { WebExperiments, webExperimentUrlValidationMap } from '../web-experiments'
 import { defaultConfig, PostHog } from '../posthog-core'
 import { PostHogPersistence } from '../posthog-persistence'
 import { WebExperiment } from '../web-experiments-types'
 import { RequestRouter } from '../utils/request-router'
 import { ConsentManager } from '../consent'
+import { assignableWindow, HtmlSanitizerFactory } from '../utils/globals'
 import { createMockPostHog, createMockConfig, createMockPersistence } from './helpers/posthog-instance'
 
 const sanitizerMock = vi.hoisted((): { instance?: ReturnType<typeof DOMPurify>; factoryCalls: number } => ({
@@ -209,6 +211,7 @@ describe('Web Experimentation', () => {
     it('creates its private sanitizer only for HTML transforms and reuses it', async () => {
         const factoryCalls = sanitizerMock.factoryCalls
         vi.resetModules()
+        await import('../entrypoints/web-experiments')
         const { WebExperiments: FreshWebExperiments } = await import('../web-experiments')
         webExperiment = new FreshWebExperiments(posthog)
         experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
@@ -230,6 +233,142 @@ describe('Web Experimentation', () => {
 
         expect(element.innerHTML).toEqual('Sign me up')
         expect(sanitizerMock.factoryCalls).toBe(factoryCalls + 1)
+    })
+
+    describe('lazy html sanitizer', () => {
+        const extensions = () => assignableWindow.__PosthogExtensions__!
+        let loadedSanitizer: { createHtmlSanitizer?: HtmlSanitizerFactory } | undefined
+        let loader: VitestMock
+
+        beforeEach(() => {
+            loadedSanitizer = extensions().webExperiments
+            delete extensions().webExperiments
+            loader = vi.fn()
+            extensions().loadExternalDependency = loader
+        })
+
+        afterEach(() => {
+            extensions().webExperiments = loadedSanitizer
+            delete extensions().loadExternalDependency
+        })
+
+        const mixedExperiment = {
+            ...signupButtonWebExperimentWithFeatureFlag,
+            variants: {
+                test: {
+                    transforms: [
+                        { selector: '#set-user-properties', html: '<b onclick="alert(1)">Sale</b>' },
+                        { selector: '#set-user-properties', css: 'color:red' },
+                    ],
+                },
+            },
+        } as unknown as WebExperiment
+
+        it('starts loading the sanitizer at initialization', () => {
+            webExperiment.initialize()
+
+            expect(loader).toHaveBeenCalledWith(posthog, 'web-experiments', expect.any(Function))
+        })
+
+        it.each([
+            ['web experiments are disabled', () => (posthog.config.disable_web_experiments = true)],
+            [
+                'external dependency loading is disabled',
+                () => (posthog.config.disable_external_dependency_loading = true),
+            ],
+            ['the viewer is a bot', () => vi.spyOn(webExperiment, '_is_bot').mockReturnValue(true)],
+            ['the sanitizer is already registered', () => (extensions().webExperiments = loadedSanitizer)],
+        ])('does not preload the sanitizer when %s', (_name, setup) => {
+            setup()
+
+            webExperiment.initialize()
+
+            expect(loader).not.toHaveBeenCalled()
+        })
+
+        it('does not load the sanitizer for css-only transforms', () => {
+            experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'variant-css-transform' })
+
+            expect(element.getAttribute('style')).toEqual('font-size:40px')
+            expect(loader).not.toHaveBeenCalled()
+        })
+
+        it('applies html only after the sanitizer loads', () => {
+            experimentsResponse = { experiments: [mixedExperiment] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'test' })
+
+            expect(loader).toHaveBeenCalledWith(posthog, 'web-experiments', expect.any(Function))
+            expect(element.innerHTML).toEqual('original')
+
+            extensions().webExperiments = loadedSanitizer
+            loader.mock.calls[0][2]()
+
+            expect(element.innerHTML).toEqual('<b>Sale</b>')
+            expect(element.getAttribute('style')).toEqual('color:red')
+        })
+
+        it.each([
+            ['the download fails', (cb: (error?: string) => void) => cb('blocked')],
+            ['the script does not register the sanitizer', (cb: (error?: string) => void) => cb()],
+        ])('never applies unsanitized html when %s', (_name, respond) => {
+            experimentsResponse = { experiments: [mixedExperiment] }
+            const element = createTestDocument()
+            loader.mockImplementation((_ph, _kind, cb) => respond(cb))
+
+            simulateFeatureFlags({ 'signup-button-test': 'test' })
+
+            expect(element.innerHTML).toEqual('original')
+            expect(element.getAttribute('style')).toEqual('color:red')
+        })
+
+        it.each([
+            ['another html variant', 'variant-send-it', 'Send it'],
+            ['control', 'control', 'original'],
+            ['a variant the experiment does not define', 'unknown-variant', 'original'],
+        ])('drops a pending html variant when the flag moves to %s during the load', (_name, next, expected) => {
+            experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up' })
+            simulateFeatureFlags({ 'signup-button-test': next })
+
+            extensions().webExperiments = loadedSanitizer
+            // Reverse the completion order so only the generation check can keep the earlier variant out.
+            ;[...loader.mock.calls].reverse().forEach(([, , cb]) => cb())
+
+            expect(element.innerHTML).toEqual(expected)
+        })
+
+        it('applies html once when the same variant is re-evaluated during the load', () => {
+            experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up' })
+            simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up' })
+
+            extensions().webExperiments = loadedSanitizer
+            const sanitizerFactory = vi.spyOn(loadedSanitizer!, 'createHtmlSanitizer')
+            loader.mock.calls.forEach(([, , cb]) => cb())
+
+            expect(element.innerHTML).toEqual('Sign me up')
+            expect(sanitizerFactory).toHaveBeenCalledTimes(1)
+        })
+
+        it('never applies unsanitized html without an extension loader', () => {
+            delete extensions().loadExternalDependency
+            experimentsResponse = { experiments: [mixedExperiment] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'test' })
+
+            expect(element.innerHTML).toEqual('original')
+            expect(element.getAttribute('style')).toEqual('color:red')
+        })
     })
 
     describe('bot detection', () => {

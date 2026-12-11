@@ -258,8 +258,12 @@ process.stdout.write(result.outputFiles[0].text)
             { encoding: 'utf8' }
         )
 
-    it('preserves HTML sanitization when web experiments are selected', () => {
+    it.each([
+        ['applies sanitized HTML once the sanitizer is registered', true, '<b>Safe</b><img src="x">'],
+        ['never applies HTML without the sanitizer', false, ''],
+    ])('web experiments %s', (_name, withSanitizer, expected) => {
         const entry = `
+${withSanitizer ? "import './web-experiments.js'" : ''}
 import { ExperimentsExtensions } from './extension-bundles.js'
 document.body.innerHTML = '<div id="experiment-target"></div>'
 const experiments = new ExperimentsExtensions.experiments({
@@ -285,7 +289,7 @@ experiments.getWebExperimentsAndEvaluateDisplayLogic()
 `
         const { frameWindow, iframe } = evaluateBundle(bundleEntry(entry))
         try {
-            expect(frameWindow.document.querySelector('#experiment-target')?.innerHTML).toBe('<b>Safe</b><img src="x">')
+            expect(frameWindow.document.querySelector('#experiment-target')?.innerHTML).toBe(expected)
         } finally {
             iframe.remove()
         }

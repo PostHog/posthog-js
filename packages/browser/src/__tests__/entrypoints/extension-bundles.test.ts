@@ -1,7 +1,6 @@
 // @vitest-environment node
 
 import { buildSync } from 'esbuild'
-import fs from 'fs'
 import path from 'path'
 
 describe('Published extension bundle tree shaking', () => {
@@ -73,11 +72,8 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
         expect(code.includes(marker)).toBe(true)
     })
 
-    it('preserves DOMPurify source locations through its tree-shaking wrapper', () => {
-        const map = JSON.parse(
-            fs.readFileSync(path.resolve(__dirname, '../../../dist/extension-bundles.js.map'), 'utf8')
-        )
-        expect(map.sources.some((source: string) => source.endsWith('/dompurify/dist/purify.es.mjs'))).toBe(true)
+    it('keeps the HTML sanitizer out of the experiments bundle', () => {
+        expect(bundleExtensions(['ExperimentsExtensions']).includes('DOMPurify')).toBe(false)
     })
 
     it.each([

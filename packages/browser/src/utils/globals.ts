@@ -195,7 +195,11 @@ export type PostHogExtensionKind =
     | 'product-tours'
     | 'dead-clicks-autocapture'
     | 'remote-config'
+    | 'web-experiments'
     | ExternalExtensionKind
+
+/** Returns the sanitized form of `html` for the parsing context of each target element. */
+export type HtmlSanitizerFactory = (html: string) => (element: Element) => string
 
 export interface LazyLoadedSessionRecordingInterface {
     readonly supportsSelectMasking?: boolean
@@ -321,6 +325,9 @@ interface PostHogExtensions {
     }
     initSessionRecording?: ((ph: PostHog, documentWasEverVisible?: boolean) => LazyLoadedSessionRecordingInterface) & {
         supportsSelectMasking?: boolean
+    }
+    webExperiments?: {
+        createHtmlSanitizer?: HtmlSanitizerFactory
     }
     initConversations?: (config: ConversationsRemoteConfig, posthog: PostHog) => LazyLoadedConversationsInterface
 }

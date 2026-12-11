@@ -373,3 +373,65 @@ test.describe('require_subresource_integrity', () => {
         expect(state.errors).toEqual([])
     })
 })
+
+test.describe('require_subresource_integrity web experiments', () => {
+    for (const tampered of [false, true]) {
+        test(`web experiment html ${tampered ? 'is skipped when the sanitizer is tampered' : 'applies through the verified sanitizer'}`, async ({
+            page,
+        }) => {
+            const state = await setup(page, {
+                config: {
+                    disable_session_recording: true,
+                    disable_surveys: true,
+                    disable_web_experiments: false,
+                    bootstrap: { featureFlags: { 'sri-experiment': 'test' } },
+                },
+                tamper: tampered ? ['web-experiments.js'] : [],
+            })
+            const target = page.locator('#sri-experiment')
+            await page.evaluate(() => {
+                document.body.insertAdjacentHTML('beforeend', '<div id="sri-experiment">original</div>')
+                const posthog = (window as any).posthog
+                // Automated browsers are detected as bots, and web experiments never render for bots.
+                posthog.experiments._is_bot = () => false
+                posthog.persistence.register({
+                    $web_experiments: [
+                        {
+                            id: 1,
+                            name: 'SRI experiment',
+                            feature_flag_key: 'sri-experiment',
+                            variants: {
+                                test: {
+                                    transforms: [
+                                        {
+                                            selector: '#sri-experiment',
+                                            html: '<b onclick="alert(1)">Sale</b>',
+                                            css: 'color: red',
+                                        },
+                                    ],
+                                },
+                            },
+                        },
+                    ],
+                })
+                posthog.experiments.getWebExperimentsAndEvaluateDisplayLogic()
+            })
+
+            await expect.poll(() => state.staticRequests).toEqual([`/static/${version}/web-experiments.js`])
+            if (tampered) {
+                await page.waitForTimeout(500)
+                expect(await page.evaluate(() => window.sriTampered)).toEqual([])
+                await expect(target).toHaveText('original')
+            } else {
+                await expect.poll(() => target.innerHTML()).toBe('<b>Sale</b>')
+            }
+            await expect(target).toHaveAttribute('style', 'color: red')
+            expect(
+                await page.evaluate(
+                    () => document.querySelector<HTMLScriptElement>('script[src*="/web-experiments.js"]')?.integrity
+                )
+            ).toBe(integrityOf('web-experiments.js'))
+            expect(state.errors).toEqual([])
+        })
+    }
+})

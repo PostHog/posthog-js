@@ -1,4 +1,3 @@
-import createDOMPurify from 'dompurify'
 import { PostHog } from './posthog-core'
 import { navigator, window } from '@posthog/browser-common/utils/globals'
 import {
@@ -18,16 +17,10 @@ import { logger } from '@posthog/browser-common/utils/logger'
 import { isLikelyBot } from '@posthog/browser-common/utils/blocked-uas'
 import { getCampaignParams } from '@posthog/browser-common/utils/event-utils'
 import { Extension } from './extensions/types'
+import { assignableWindow, HtmlSanitizerFactory } from './utils/globals'
+import { getExtensionLoader } from './utils/extension-loader'
 
 const BOT_REFUSE_MSG = 'Refusing to render web experiment since the viewer is a likely bot'
-const EXPERIMENT_HTML_CONFIG = {
-    ADD_ATTR: (attribute: string, tag: string) =>
-        (attribute === 'target' && tag === 'a') ||
-        (attribute === 'form' && /^(button|fieldset|input|output|select|textarea)$/.test(tag)),
-    // Form associations are literal element IDs, not URLs.
-    ADD_URI_SAFE_ATTR: ['form'],
-}
-let experimentSanitizer: ReturnType<typeof createDOMPurify> | undefined
 
 export const webExperimentUrlValidationMap: Record<
     WebExperimentUrlMatchType,
@@ -43,6 +36,7 @@ export const webExperimentUrlValidationMap: Record<
 
 export class WebExperiments implements Extension {
     private _flagToExperiments?: Map<string, WebExperiment>
+    private _flagVariantGenerations = new Map<string, number>()
 
     private get _config() {
         return this._instance.config
@@ -54,8 +48,19 @@ export class WebExperiments implements Extension {
         })
     }
 
-    // No-op: activation is driven by the onFeatureFlags callback registered in the constructor
-    initialize() {}
+    // Activation is driven by the onFeatureFlags callback registered in the constructor. The sanitizer download
+    // starts here so it runs in parallel with the /flags and experiments requests instead of after them.
+    initialize() {
+        if (
+            this._config.disable_web_experiments ||
+            this._config.disable_external_dependency_loading ||
+            this._is_bot() ||
+            assignableWindow.__PosthogExtensions__?.webExperiments?.createHtmlSanitizer
+        ) {
+            return
+        }
+        getExtensionLoader(this._instance)?.(this._instance, 'web-experiments', () => {})
+    }
 
     onFeatureFlags(flags: string[]) {
         if (this._is_bot()) {
@@ -80,8 +85,9 @@ export class WebExperiments implements Extension {
             if (this._flagToExperiments && this._flagToExperiments?.has(flag)) {
                 const selectedVariant = this._instance.getFeatureFlag(flag) as unknown as string
                 const webExperiment = this._flagToExperiments?.get(flag)
+                const generation = this._nextFlagGeneration(flag)
                 if (selectedVariant && webExperiment?.variants[selectedVariant]) {
-                    this._applyVariantForFlag(webExperiment, selectedVariant)
+                    this._applyVariantForFlag(webExperiment, selectedVariant, flag, generation)
                 }
             }
         })
@@ -130,9 +136,11 @@ export class WebExperiments implements Extension {
                         this._flagToExperiments?.set(webExperiment.feature_flag_key, webExperiment)
                     }
 
-                    const selectedVariant = this._instance.getFeatureFlag(webExperiment.feature_flag_key)
+                    const flag = webExperiment.feature_flag_key
+                    const selectedVariant = this._instance.getFeatureFlag(flag)
+                    const generation = this._nextFlagGeneration(flag)
                     if (isString(selectedVariant) && webExperiment.variants[selectedVariant]) {
-                        this._applyVariantForFlag(webExperiment, selectedVariant)
+                        this._applyVariantForFlag(webExperiment, selectedVariant, flag, generation)
                     }
                 } else if (webExperiment.variants) {
                     for (const variant in webExperiment.variants) {
@@ -186,7 +194,7 @@ export class WebExperiments implements Extension {
     }
     // A variant carries its own URL conditions whether or not the experiment runs on a feature flag, so the
     // flag only decides who sees the variant, never which pages it changes.
-    private _applyVariantForFlag(webExperiment: WebExperiment, variant: string) {
+    private _applyVariantForFlag(webExperiment: WebExperiment, variant: string, flag: string, generation: number) {
         const testVariant = webExperiment.variants[variant]
         if (!WebExperiments._matchUrlConditions(testVariant, this._instance)) {
             WebExperiments._logInfo(
@@ -194,7 +202,20 @@ export class WebExperiments implements Extension {
             )
             return
         }
-        this._applyTransforms(webExperiment.name, variant, testVariant.transforms)
+        this._applyTransforms(
+            webExperiment.name,
+            variant,
+            testVariant.transforms,
+            () => this._flagVariantGenerations.get(flag) === generation
+        )
+    }
+
+    // HTML transforms can wait for the sanitizer download, so each flag evaluation supersedes any
+    // pending apply from an earlier one. Otherwise a variant could land after the flag moved on.
+    private _nextFlagGeneration(flag: string): number {
+        const generation = (this._flagVariantGenerations.get(flag) ?? 0) + 1
+        this._flagVariantGenerations.set(flag, generation)
+        return generation
     }
 
     private static _matchesTestVariant(testVariant: WebExperimentVariant, instance: PostHog) {
@@ -267,34 +288,12 @@ export class WebExperiments implements Extension {
         logger.warn(`[WebExperiments] ${msg}`, args)
     }
 
-    private static _sanitizeLinkTargets(context: Element) {
-        const root =
-            context.namespaceURI === 'http://www.w3.org/1999/xhtml' && context.localName === 'template'
-                ? (context as HTMLTemplateElement).content
-                : context
-        root.querySelectorAll('a[target], template').forEach((element) => {
-            if (element.localName === 'template') {
-                if (element.namespaceURI === 'http://www.w3.org/1999/xhtml') {
-                    WebExperiments._sanitizeLinkTargets(element)
-                }
-                return
-            }
-            if (
-                element.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
-                element.getAttribute('target')?.toLowerCase() !== '_blank'
-            ) {
-                element.removeAttribute('target')
-                return
-            }
-            const rel = (element.getAttribute('rel') || '')
-                .split(/\s+/)
-                .filter((token) => token && !/^(opener|noopener)$/i.test(token))
-            rel.push('noopener')
-            element.setAttribute('rel', rel.join(' '))
-        })
-    }
-
-    private _applyTransforms(experiment: string, variant: string, transforms: WebExperimentTransform[]) {
+    private _applyTransforms(
+        experiment: string,
+        variant: string,
+        transforms: WebExperimentTransform[],
+        isCurrent: () => boolean = () => true
+    ) {
         if (this._is_bot()) {
             WebExperiments._logInfo(BOT_REFUSE_MSG)
             return
@@ -305,6 +304,25 @@ export class WebExperiments implements Extension {
             return
         }
 
+        const createHtmlSanitizer = assignableWindow.__PosthogExtensions__?.webExperiments?.createHtmlSanitizer
+        if (createHtmlSanitizer || !transforms.some((transform) => transform.selector && transform.html)) {
+            return WebExperiments._runTransforms(experiment, variant, transforms, createHtmlSanitizer)
+        }
+        this._loadHtmlSanitizer((loaded) => {
+            if (!isCurrent()) {
+                WebExperiments._logInfo(`skipping stale variant ${variant} for experiment ${experiment}`)
+                return
+            }
+            WebExperiments._runTransforms(experiment, variant, transforms, loaded)
+        })
+    }
+
+    private static _runTransforms(
+        experiment: string,
+        variant: string,
+        transforms: WebExperimentTransform[],
+        createHtmlSanitizer: HtmlSanitizerFactory | undefined
+    ) {
         transforms.forEach((transform) => {
             if (transform.selector) {
                 WebExperiments._logInfo(
@@ -321,69 +339,16 @@ export class WebExperiments implements Extension {
                     )
                     return
                 }
-                const sanitizedHtml = new Map<string, string>()
-                elements?.forEach((element) => {
+                const sanitize = transform.html && createHtmlSanitizer?.(transform.html)
+                elements.forEach((element) => {
                     // Sanitized plain text can still execute inside existing HTML or SVG script elements.
                     if (element.localName.toLowerCase() === 'script') {
                         return
                     }
 
                     const htmlElement = element as HTMLElement
-                    if (transform.html) {
-                        const encoding =
-                            element.namespaceURI === 'http://www.w3.org/1998/Math/MathML' &&
-                            element.localName === 'annotation-xml'
-                                ? element.getAttribute('encoding')?.toLowerCase() || ''
-                                : ''
-                        const contextKey = JSON.stringify([element.namespaceURI, element.localName, encoding])
-                        let html = sanitizedHtml.get(contextKey)
-                        if (isNullish(html)) {
-                            const sanitizer = (experimentSanitizer ??= createDOMPurify())
-                            // Parse in an inert document so unsanitized content cannot execute or upgrade custom elements.
-                            const inertDocument = element.ownerDocument.implementation.createHTMLDocument('')
-                            const context = inertDocument.createElementNS(element.namespaceURI, element.localName)
-                            if (encoding) {
-                                context.setAttribute('encoding', encoding)
-                            }
-                            const range = inertDocument.createRange()
-                            range.selectNodeContents(context)
-                            const namespace =
-                                (element.namespaceURI === 'http://www.w3.org/2000/svg' &&
-                                    /^(foreignObject|desc|title)$/.test(element.localName)) ||
-                                /^(text\/html|application\/xhtml\+xml)$/.test(encoding)
-                                    ? 'http://www.w3.org/1999/xhtml'
-                                    : element.namespaceURI
-                            const fragment = range.createContextualFragment(transform.html)
-                            if (
-                                element.namespaceURI === 'http://www.w3.org/1998/Math/MathML' &&
-                                /^(mi|mo|mn|ms|mtext)$/.test(element.localName)
-                            ) {
-                                // Keep the integration-point parent so both HTML and MathML children retain their namespaces.
-                                context.appendChild(fragment)
-                                sanitizer.sanitize(context, {
-                                    ...EXPERIMENT_HTML_CONFIG,
-                                    NAMESPACE: namespace || undefined,
-                                    IN_PLACE: true,
-                                })
-                            } else {
-                                const container =
-                                    context.namespaceURI === 'http://www.w3.org/1999/xhtml' &&
-                                    context.localName === 'template'
-                                        ? (context as HTMLTemplateElement).content
-                                        : context
-                                container.appendChild(
-                                    sanitizer.sanitize(fragment, {
-                                        ...EXPERIMENT_HTML_CONFIG,
-                                        NAMESPACE: namespace || undefined,
-                                        RETURN_DOM_FRAGMENT: true,
-                                    })
-                                )
-                            }
-                            WebExperiments._sanitizeLinkTargets(context)
-                            html = context.innerHTML
-                            sanitizedHtml.set(contextKey, html)
-                        }
-                        htmlElement.innerHTML = html
+                    if (sanitize) {
+                        htmlElement.innerHTML = sanitize(element)
                     }
 
                     if (transform.css) {
@@ -391,6 +356,25 @@ export class WebExperiments implements Extension {
                     }
                 })
             }
+        })
+    }
+
+    // Without the sanitizer, HTML is skipped so a blocked or failed download never applies unsanitized markup.
+    private _loadHtmlSanitizer(callback: (createHtmlSanitizer: HtmlSanitizerFactory | undefined) => void) {
+        const skipHtml = (error?: string | Event) => {
+            WebExperiments._logWarn('skipping html transforms because the sanitizer could not be loaded', error)
+            callback(undefined)
+        }
+        const loadExternalDependency = getExtensionLoader(this._instance)
+        if (!loadExternalDependency) {
+            return skipHtml()
+        }
+        loadExternalDependency(this._instance, 'web-experiments', (error) => {
+            const loaded = assignableWindow.__PosthogExtensions__?.webExperiments?.createHtmlSanitizer
+            if (error || !loaded) {
+                return skipHtml(error)
+            }
+            callback(loaded)
         })
     }
 
