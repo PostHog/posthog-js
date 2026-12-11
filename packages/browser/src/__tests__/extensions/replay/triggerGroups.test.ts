@@ -132,16 +132,9 @@ describe('V2 Trigger Groups', () => {
             expect(stop).toHaveBeenCalledTimes(1)
         })
 
-        describe('flag-called report', () => {
-            const setUp = (
-                flagVariants: Record<string, string | boolean>,
-                flag: string | { flag: string; variant: string } = 'beta-users'
-            ) => {
-                let notifyFlags: (
-                    flags: string[],
-                    variants: Record<string, string | boolean>,
-                    context?: object
-                ) => void = () => {}
+        describe('linked flag observation', () => {
+            const setUp = (flag: string | { flag: string; variant: string } = 'beta-users') => {
+                let notifyFlags: (flags: string[], variants: Record<string, string | boolean>) => void = () => {}
                 const getFeatureFlag = vi.fn()
                 const instance = createMockPostHog({
                     register_for_session: vi.fn(),
@@ -150,23 +143,37 @@ describe('V2 Trigger Groups', () => {
                         notifyFlags = callback
                         return () => {}
                     }),
-                    featureFlags: { getFlagVariants: vi.fn(() => flagVariants), getFeatureFlag } as any,
+                    featureFlags: { getFeatureFlag } as any,
                 })
                 const onStarted = vi.fn()
                 const linked = new LinkedFlagMatching(instance)
                 linked.onConfig({ linkedFlag: flag } as any, onStarted)
-                return { notify: notifyFlags, getFeatureFlag, onStarted, linked, instance }
+                return {
+                    notify: (variants: Record<string, string | boolean>) =>
+                        notifyFlags(Object.keys(variants), variants),
+                    getFeatureFlag,
+                    onStarted,
+                    linked,
+                }
             }
 
-            it('reports a true linked flag through getFeatureFlag', () => {
-                const { notify, getFeatureFlag, onStarted } = setUp({ 'beta-users': true })
-                notify(['beta-users'], { 'beta-users': true })
-                expect(getFeatureFlag).toHaveBeenCalledTimes(1)
-                expect(getFeatureFlag).toHaveBeenCalledWith('beta-users')
-                expect(onStarted).toHaveBeenCalledWith('beta-users', null)
+            it.each<[string, Record<string, string | boolean>, string | { flag: string; variant: string }, boolean]>([
+                ['true', { 'beta-users': true }, 'beta-users', true],
+                ['false', { 'beta-users': false }, 'beta-users', false],
+                ['variant', { 'beta-users': 'test' }, { flag: 'beta-users', variant: 'test' }, true],
+                ['absent', {}, 'beta-users', false],
+            ])('does not read a %s linked flag', (_label, variants, flag, activates) => {
+                const { notify, getFeatureFlag, onStarted } = setUp(flag)
+                notify(variants)
+                expect(getFeatureFlag).not.toHaveBeenCalled()
+                if (activates) {
+                    expect(onStarted).toHaveBeenCalledWith('beta-users', typeof flag === 'string' ? null : flag.variant)
+                } else {
+                    expect(onStarted).not.toHaveBeenCalled()
+                }
             })
 
-            it('reports a true group flag leg through getFeatureFlag', () => {
+            it('does not read a group flag leg', () => {
                 const getFeatureFlag = vi.fn()
                 let notifyFlags: any
                 const instance = createMockPostHog({
@@ -176,57 +183,41 @@ describe('V2 Trigger Groups', () => {
                         notifyFlags = callback
                         return () => {}
                     }),
-                    featureFlags: { getFlagVariants: vi.fn(() => ({ 'beta-users': true })), getFeatureFlag } as any,
+                    featureFlags: { getFeatureFlag } as any,
                 })
+                const onStarted = vi.fn()
                 const matcher = new TriggerGroupMatching(
                     instance,
                     { id: 'g', name: 'G', sampleRate: 1, conditions: { matchType: 'any', flag: 'beta-users' } },
-                    vi.fn()
+                    onStarted
                 )
                 notifyFlags(['beta-users'], { 'beta-users': true })
-                expect(getFeatureFlag).toHaveBeenCalledTimes(1)
-                expect(getFeatureFlag).toHaveBeenCalledWith('beta-users')
+                expect(getFeatureFlag).not.toHaveBeenCalled()
+                expect(onStarted).toHaveBeenCalledTimes(1)
                 matcher.stop()
             })
 
-            it('reports a false linked flag', () => {
-                const { notify, getFeatureFlag, onStarted } = setUp({ 'beta-users': false })
-                notify([], {})
-                expect(getFeatureFlag).toHaveBeenCalledTimes(1)
-                expect(getFeatureFlag).toHaveBeenCalledWith('beta-users')
+            it('activates only on the inactive to active transition', () => {
+                const { notify, onStarted, linked } = setUp()
+                notify({ 'beta-users': true })
+                notify({ 'beta-users': true })
+                expect(onStarted).toHaveBeenCalledTimes(1)
+                notify({ 'beta-users': false })
+                expect(linked.linkedFlagSeen).toBe(false)
+                notify({ 'beta-users': true })
+                expect(onStarted).toHaveBeenCalledTimes(2)
+            })
+
+            it('ignores inherited keys', () => {
+                const { notify, onStarted, linked } = setUp('constructor')
+                notify({})
                 expect(onStarted).not.toHaveBeenCalled()
-            })
-
-            it('reports a variant linked flag', () => {
-                const { notify, getFeatureFlag, onStarted } = setUp(
-                    { 'beta-users': 'control' },
-                    { flag: 'beta-users', variant: 'test' }
-                )
-                notify(['beta-users'], { 'beta-users': 'control' })
-                expect(getFeatureFlag).toHaveBeenCalledTimes(1)
-                expect(getFeatureFlag).toHaveBeenCalledWith('beta-users')
-                expect(onStarted).not.toHaveBeenCalled()
-            })
-
-            it('reports the flag key, not the variant, for the variant form', () => {
-                const { notify, getFeatureFlag } = setUp(
-                    { 'beta-users': 'test' },
-                    { flag: 'beta-users', variant: 'test' }
-                )
-                notify(['beta-users'], { 'beta-users': 'test' })
-                expect(getFeatureFlag.mock.calls).toEqual([['beta-users']])
-            })
-
-            it('does not report an absent linked flag', () => {
-                const { notify, getFeatureFlag } = setUp({})
-                notify([], {})
-                expect(getFeatureFlag).not.toHaveBeenCalled()
+                expect(linked.linkedFlagSeen).toBe(false)
             })
 
             describe('across onConfig calls', () => {
                 const setUpLive = (flagVariants: Record<string, string | boolean>) => {
                     const listeners = new Set<(flags: string[], variants: Record<string, string | boolean>) => void>()
-                    const getFeatureFlag = vi.fn()
                     const instance = createMockPostHog({
                         register_for_session: vi.fn(),
                         get_property: () => undefined,
@@ -234,38 +225,34 @@ describe('V2 Trigger Groups', () => {
                             listeners.add(callback)
                             return () => listeners.delete(callback)
                         }),
-                        featureFlags: { getFlagVariants: vi.fn(() => flagVariants), getFeatureFlag } as any,
                     })
                     const notify = () =>
                         listeners.forEach((listener) => listener(Object.keys(flagVariants), flagVariants))
-                    return { linked: new LinkedFlagMatching(instance), notify, getFeatureFlag, listeners }
+                    return { linked: new LinkedFlagMatching(instance), notify, listeners }
                 }
 
-                it('stops reporting when a new config drops the linked flag', () => {
-                    const { linked, notify, getFeatureFlag, listeners } = setUpLive({ 'beta-users': true })
+                it('removes the listener when a new config drops the linked flag', () => {
+                    const { linked, notify, listeners } = setUpLive({ 'beta-users': true })
                     linked.onConfig({ linkedFlag: 'beta-users' } as any, vi.fn())
                     notify()
-                    getFeatureFlag.mockClear()
 
                     linked.onConfig({ linkedFlag: null } as any, vi.fn())
-                    notify()
 
-                    expect(getFeatureFlag).not.toHaveBeenCalled()
                     expect(listeners.size).toBe(0)
                 })
 
-                it('keeps reporting after a stop and a new config once the flag matched', () => {
-                    const { linked, notify, getFeatureFlag } = setUpLive({ 'beta-users': true })
+                it('adds no listener after a stop and a new config once the flag matched', () => {
+                    const { linked, notify, listeners } = setUpLive({ 'beta-users': true })
                     const onStarted = vi.fn()
                     linked.onConfig({ linkedFlag: 'beta-users' } as any, onStarted)
                     notify()
                     linked.stop()
-                    getFeatureFlag.mockClear()
 
                     linked.onConfig({ linkedFlag: 'beta-users' } as any, onStarted)
                     notify()
 
-                    expect(getFeatureFlag).toHaveBeenCalledTimes(1)
+                    expect(listeners.size).toBe(0)
+                    expect(linked.linkedFlagSeen).toBe(true)
                     expect(onStarted).toHaveBeenCalledTimes(1)
                 })
 
@@ -283,23 +270,34 @@ describe('V2 Trigger Groups', () => {
                     expect(listeners.size).toBe(1)
                 })
 
-                it('reports an overridden linked flag without clearing the override', () => {
-                    const { linked, notify, getFeatureFlag } = setUpLive({ 'beta-users': false })
+                it('tracks a different linked flag after a match', () => {
+                    const { linked, notify, listeners } = setUpLive({ 'beta-users': true, 'other-flag': 'control' })
+                    linked.onConfig({ linkedFlag: 'beta-users' } as any, vi.fn())
+                    notify()
+
+                    linked.onConfig({ linkedFlag: { flag: 'other-flag', variant: 'test' } } as any, vi.fn())
+                    notify()
+
+                    expect(listeners.size).toBe(1)
+                    expect(linked.linkedFlagSeen).toBe(false)
+                })
+
+                it('keeps an override set before the config', () => {
+                    const { linked, notify, listeners } = setUpLive({ 'beta-users': false })
                     linked.linkedFlagSeen = true
                     linked.onConfig({ linkedFlag: 'beta-users' } as any, vi.fn())
                     notify()
 
-                    expect(getFeatureFlag).toHaveBeenCalledWith('beta-users')
+                    expect(listeners.size).toBe(0)
                     expect(linked.linkedFlagSeen).toBe(true)
                 })
 
                 describe('with a host that replays the loaded flags to a new listener', () => {
                     type Variants = Record<string, string | boolean>
-                    type Listener = (flags: string[], variants: Variants, context?: { errorsLoading?: boolean }) => void
+                    type Listener = (flags: string[], variants: Variants) => void
                     // posthog-js calls a new listener back at once; browser-next after a microtask
                     const setUpReplaying = (loaded: Variants | undefined, replay: 'sync' | 'async' = 'sync') => {
                         const listeners: Listener[] = []
-                        const getFeatureFlag = vi.fn()
                         const instance = createMockPostHog({
                             register_for_session: vi.fn(),
                             get_property: () => undefined,
@@ -318,35 +316,11 @@ describe('V2 Trigger Groups', () => {
                                     if (index >= 0) listeners.splice(index, 1)
                                 }
                             }),
-                            featureFlags: {
-                                getFlagVariants: vi.fn(() => ({ ...(loaded ?? {}) })),
-                                getFeatureFlag,
-                            } as any,
                         })
                         const publish = (variants: Variants) =>
                             listeners.slice().forEach((callback) => callback(Object.keys(variants), variants))
-                        return { linked: new LinkedFlagMatching(instance), listeners, publish, getFeatureFlag }
+                        return { linked: new LinkedFlagMatching(instance), listeners, publish }
                     }
-
-                    it('re-evaluates a new linked flag against the loaded flags', () => {
-                        const { linked } = setUpReplaying({ 'flag-a': true, 'flag-b': false })
-                        linked.onConfig({ linkedFlag: 'flag-a' } as any, vi.fn())
-                        expect(linked.linkedFlagSeen).toBe(true)
-
-                        linked.onConfig({ linkedFlag: 'flag-b' } as any, vi.fn())
-
-                        expect(linked.linkedFlagSeen).toBe(false)
-                    })
-
-                    it('re-evaluates a new linked variant against the loaded flags', () => {
-                        const { linked } = setUpReplaying({ 'flag-a': 'control' })
-                        linked.onConfig({ linkedFlag: { flag: 'flag-a', variant: 'control' } } as any, vi.fn())
-                        expect(linked.linkedFlagSeen).toBe(true)
-
-                        linked.onConfig({ linkedFlag: { flag: 'flag-a', variant: 'test' } } as any, vi.fn())
-
-                        expect(linked.linkedFlagSeen).toBe(false)
-                    })
 
                     it('keeps an override across a new config of the same flag when called back at once', () => {
                         const { linked } = setUpReplaying({})
@@ -398,7 +372,7 @@ describe('V2 Trigger Groups', () => {
                     })
 
                     it('leaves no listener when onStarted stops it during the first callback', () => {
-                        const { linked, listeners, publish, getFeatureFlag } = setUpReplaying({ 'flag-a': true })
+                        const { linked, listeners, publish } = setUpReplaying({ 'flag-a': true })
                         const onStarted = vi.fn(() => linked.stop())
                         linked.onConfig({ linkedFlag: 'flag-a' } as any, onStarted)
 
@@ -407,32 +381,8 @@ describe('V2 Trigger Groups', () => {
 
                         expect(listeners).toHaveLength(0)
                         expect(onStarted).toHaveBeenCalledTimes(1)
-                        expect(getFeatureFlag).not.toHaveBeenCalled()
                     })
                 })
-            })
-
-            it('does not report while errorsLoading', () => {
-                const { notify, getFeatureFlag } = setUp({ 'beta-users': true })
-                notify(['beta-users'], { 'beta-users': true }, { errorsLoading: true })
-                expect(getFeatureFlag).not.toHaveBeenCalled()
-            })
-
-            it('does not throw when featureFlags is missing', () => {
-                const notifyHolder: { notify?: (flags: string[], variants: Record<string, boolean>) => void } = {}
-                const instance = createMockPostHog({
-                    register_for_session: vi.fn(),
-                    get_property: () => undefined,
-                    onFeatureFlags: vi.fn((callback) => {
-                        notifyHolder.notify = callback
-                        return () => {}
-                    }),
-                    featureFlags: undefined,
-                })
-                const onStarted = vi.fn()
-                new LinkedFlagMatching(instance).onConfig({ linkedFlag: 'beta-users' } as any, onStarted)
-                expect(() => notifyHolder.notify?.(['beta-users'], { 'beta-users': true })).not.toThrow()
-                expect(onStarted).toHaveBeenCalledWith('beta-users', null)
             })
         })
 

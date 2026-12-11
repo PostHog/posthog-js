@@ -135,9 +135,6 @@ function getNextToTriggerPosition(target: HTMLElement, surveyWidth: number): JSX
     }
 }
 
-// Keep in sync with posthog/constants.py on main repo
-const SURVEY_TARGETING_FLAG_PREFIX = 'survey-targeting-'
-
 export class SurveyManager {
     private _host: SurveyRenderContext
     private _surveyInFocus: string | null
@@ -804,9 +801,8 @@ export class SurveyManager {
             return true
         }
         const featureFlags = this._host.client?.getExtension(FeatureFlagsCommonExtension)
-        const isFeatureEnabled = !!featureFlags?.isFeatureEnabled(flagKey, {
-            send_event: !flagKey.startsWith(SURVEY_TARGETING_FLAG_PREFIX),
-        })
+        // Internal eligibility reads never send $feature_flag_called or $experiment_exposure.
+        const isFeatureEnabled = !!featureFlags?.isFeatureEnabled(flagKey, { send_event: false })
         let flagVariantCheck = true
         if (flagVariant) {
             const flagVariantValue = featureFlags?.getFeatureFlag(flagKey, { send_event: false })
