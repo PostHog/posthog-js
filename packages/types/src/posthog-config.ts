@@ -27,7 +27,8 @@ export interface AutocaptureConfig {
     /**
      * List of URLs to allow autocapture on, can be strings to match
      * or regexes e.g. ['https://example.com', 'test.com/.*']
-     * this is useful when you want to autocapture on specific pages only
+     * this is useful when you want to autocapture on specific pages only.
+     * An empty array allows no URLs, and `undefined` allows all URLs.
      *
      * if you set both url_allowlist and url_ignorelist,
      * we check the allowlist first and then the ignorelist.
@@ -47,13 +48,15 @@ export interface AutocaptureConfig {
     url_ignorelist?: (string | RegExp)[]
 
     /**
-     * List of DOM events to allow autocapture on  e.g. ['click', 'change', 'submit']
+     * List of DOM events to allow autocapture on, e.g. ['click', 'change', 'submit'].
+     * An empty array allows no events, and `undefined` allows all default autocapture events (`click`, `change`, and `submit`).
      */
     dom_event_allowlist?: DomAutocaptureEvents[]
 
     /**
      * List of DOM elements to allow autocapture on
      * e.g. ['a', 'button', 'form', 'input', 'select', 'textarea', 'label']
+     * An empty array allows no elements, and `undefined` keeps the default autocapture element rules.
      *
      * We consider the tree of elements from the root to the target element of the click event
      * so for the tree `div > div > button > svg`
@@ -68,9 +71,9 @@ export interface AutocaptureConfig {
      * we consider the tree of elements from the root to the target element of the click event
      * so for the tree div > div > button > svg
      * and allow list config `['[id]']`
-     * we will capture the click if the click-target or its parents has any id
+     * we will capture the click if the click-target or its parents has any id.
      *
-     * Everything is allowed when there's no allowlist
+     * An empty array allows no CSS selectors, and `undefined` allows all selectors.
      */
     css_selector_allowlist?: string[]
 
@@ -91,7 +94,8 @@ export interface AutocaptureConfig {
 
     /**
      * Exclude certain element attributes from autocapture
-     * E.g. ['aria-label'] or [data-attr-pii]
+     * E.g. ['aria-label'] or ['data-attr-pii'].
+     * Both an empty array and `undefined` ignore no attributes here (`mask_all_element_attributes` and built-in sensitive-element rules still apply).
      */
     element_attribute_ignorelist?: string[]
 
@@ -1467,7 +1471,9 @@ export interface PostHogConfig {
     /**
      * Rewrites the URL used for PostHog API, feature flag, and asset requests.
      * This is intended for customers who use a reverse proxy and need custom paths.
-     * The proxy must map the rewritten paths back to the canonical PostHog paths.
+     * The proxy must map the rewritten paths back to the canonical PostHog paths and preserve query parameters.
+     *
+     * Requires `posthog-js` 1.416.0 or later. The callback receives a fully resolved `URL` after the SDK selects `api_host`, `flags_api_host`, or the asset host. Mutate and return that `URL`, or return a new `URL`. If a host setting includes a path prefix (such as `api_host: '/ingest'`), `url.pathname` includes that prefix. Standard paths map to the API host (`/i/v0/e/*`, `/e/*`, `/s/*`, `/flags/*`) and the asset host (`/array/*`, `/static/*`). This option doesn't replace `api_host`, `flags_api_host`, `asset_host`, or `ui_host`.
      *
      * UI links are not rewritten.
      *
@@ -1658,6 +1664,8 @@ export interface PostHogConfig {
      * Extends the list of user-agent substrings that PostHog blocks from capturing (case-insensitive).
      * `posthog-js` already blocks `Chrome-Lighthouse`, but third-party SEO crawlers built on Lighthouse (such as Ahrefs or Semrush) often send an ordinary browser user agent. Add a substring unique to that tool rather than a full browser user-agent string so real visitors aren't blocked.
      *
+     * To filter bot events that were already ingested, add those user agents to the [internal and test accounts filter](https://app.posthog.com/settings/project-customization#internal-user-filtering) in project settings.
+     *
      * @default []
      */
     custom_blocked_useragents: string[]
@@ -1718,7 +1726,7 @@ export interface PostHogConfig {
 
     /**
      * Determines whether PostHog should disable session recording.
-     * Recording starts only when this option and the project setting both allow it.
+     * Recording starts only when this option and the project setting both allow it. A new project has Session Replay off in project settings, so turn on **Record user sessions** there as well.
      *
      * @default false
      */
@@ -1788,6 +1796,7 @@ export interface PostHogConfig {
 
     /**
      * Determines whether PostHog should disable all surveys functionality.
+     * When `true`, the surveys script doesn't load, UI surveys don't display, and API survey requests don't return data.
      *
      * @default false
      */
@@ -1822,7 +1831,15 @@ export interface PostHogConfig {
     logs?: LogsConfig
 
     /**
-     * Metrics-specific configuration options for the posthog.metrics API.
+     * Metrics-specific configuration options for the `posthog.metrics` API (`count`, `gauge`, and `histogram`, available from `posthog-js` 1.399.0).
+     *
+     * Supports `serviceName` (default `'unknown_service'`, maps to `service.name`), `environment` (`deployment.environment`), `serviceVersion` (`service.version`), `resourceAttributes` (overrides the named fields), `flushIntervalMs` (default `60000` ms in browser), `maxSeriesPerFlush` (default `1000`, excess series dropped with one warning), `beforeSend` (function or array of functions, return `null` to drop a sample), and `network`.
+     *
+     * Set `network: true` or `{ name, attributes }` to record HTTP and HTTPS `fetch` and `XMLHttpRequest` durations as a histogram. The default name is `'http.client.request.duration'`, or pass a function and return a falsy value to skip a request. Requests to PostHog are excluded.
+     *
+     * Default attributes follow OpenTelemetry HTTP client conventions (`http.request.method`, `server.address`, `server.port`, `url.scheme`, `url.template`, `http.response.status_code`, `error.type`). The default `url.template` replaces all-digit and UUID-like path segments with `:id` and keeps prefixed or suffixed IDs like `order-123` or `38217.pdf`. Override it in `attributes(request, response)` if needed, and keep values low-cardinality.
+     *
+     * From `posthog-js` 1.447.0, `posthog.metrics.histogram()` also accepts a `bounds` option for bucket boundaries.
      *
      * @default undefined
      */
@@ -1896,10 +1913,12 @@ export interface PostHogConfig {
 
     /**
      * Determines whether PostHog should load external dependency scripts from
-     * semver-qualified asset paths such as /static/1.370.0/recorder.js instead
-     * of the legacy /static/recorder.js?v=1.370.0 form. Set to `true` to use only
+     * semver-qualified asset paths such as `/static/1.370.0/recorder.js` instead
+     * of the legacy `/static/recorder.js?v=1.370.0` form. Set to `true` to use only
      * versioned paths, `false` to use only legacy paths, or `'fallback'` to try
      * the versioned path first and retry with the legacy path if it fails.
+     *
+     * Exact versioned paths are immutable and safe to cache aggressively, while moving paths (`/static/array.js`, `/static/1/array.js`) shouldn't be cached for long periods. If feature scripts return 404 when set to `true`, configure your reverse proxy to forward `/static/<version>/<asset>.js` or set this option to `false`.
      *
      * @default 'fallback'
      */
@@ -1938,9 +1957,11 @@ export interface PostHogConfig {
 
     /**
      * Optional host override for static assets loaded by PostHog, such as
-     * recorder.js, surveys.js, or toolbar.js. Only applies to /static/* asset
-     * paths; dynamic assets like remote config continue to use the regular
-     * asset host derived from api_host.
+     * `recorder.js`, `surveys.js`, or `toolbar.js`. Only applies to `/static/*` asset
+     * paths. Dynamic assets like remote config (`/array/<token>/config` and `/array/<token>/config.js`) continue to use the regular
+     * asset host derived from `api_host`.
+     *
+     * Prefer routing `/static/*` through your reverse proxy to keep asset requests first-party and avoid ad blockers. Use `asset_host` (for example `https://us-assets.i.posthog.com` or `https://eu-assets.i.posthog.com`) only when your custom reverse proxy doesn't route `/static/*`. A full reverse proxy forwards `/static/*` (including versioned and `?v=` scripts), `/array/<token>/config` (JSON, from 1.451.0), `/array/<token>/config.js`, and API paths (`/i/v0/e`, `/e`, `/flags`, `/decide`, `/s`).
      *
      * @default null
      */
@@ -2055,6 +2076,8 @@ export interface PostHogConfig {
      * Determines whether PostHog should respect the Do Not Track header when computing
      * consent in `ConsentManager`.
      *
+     * The DNT signal is deprecated and no longer sent by all modern browsers, so treat this option as best-effort rather than a compliance guarantee.
+     *
      * @see `ConsentManager`
      * @default false
      */
@@ -2081,7 +2104,9 @@ export interface PostHogConfig {
     xhr_headers?: { [header_name: string]: string }
 
     /**
-     * A function that is called when a request to the PostHog API fails.
+     * Called whenever a PostHog API request fails with an HTTP status code of `400` or higher.
+     * Receives a `RequestResponse` with `statusCode`, `text`, and `json` (when available).
+     * Defaults to logging `'Bad HTTP status: ' + res.statusCode + ' ' + res.text`.
      *
      * @param error - The `RequestResponse` object that occurred.
      */
@@ -2092,6 +2117,7 @@ export interface PostHogConfig {
 
     /**
      * Determines whether PostHog should batch requests to the PostHog API.
+     * When enabled, events flush on an interval (default 3 seconds) and queued events attempt to flush via `navigator.sendBeacon` (when available and `disable_beacon` isn't `true`) on page unload, though delivery and send order aren't guaranteed. Set to `false` to send every event immediately without queueing.
      *
      * @default true
      */
@@ -2156,7 +2182,7 @@ export interface PostHogConfig {
      *
      * When `defaults` is `'2026-08-29'` or later, this defaults to `true`.
      *
-     * Requires `posthog-js` 1.418.0 or later.
+     * Requires `posthog-js` 1.418.0 or later. Replaces the deprecated `__preview_cookie_wins_on_conflict` option.
      *
      * @default false
      */
@@ -2249,11 +2275,15 @@ export interface PostHogConfig {
      * you may wish to turn off the call completely to avoid an extra request
      * and reduce resource usage on both the client and the server.
      *
-     * WARNING: Disabling this will also prevent remote configuration from loading,
-     * which could mean features like web vitals, surveys, and other features configured
-     * in PostHog settings are disabled unless explicitly enabled via client-side config.
-     * When setting this to true, make sure to explicitly configure any features you
-     * want to use (e.g., capture_performance, autocapture, etc.) in your SDK's init config.
+     * WARNING: Disabling this skips remote config and `/flags` requests. Remote config already on the page (such as preloaded snippet config) still applies.
+     *
+     * Features affected when set to `true`:
+     * - Feature Flags and Experiments only use bootstrapped values and values cached from an earlier session.
+     * - Session Replay doesn't start unless an earlier session stored remote config within the last hour.
+     * - Surveys don't load unless you set `advanced_enable_surveys: true`.
+     * - Features toggled in project settings (heatmaps, web vitals, exception autocapture) keep previously stored values unless configured explicitly in `init`.
+     *
+     * Autocapture (keeping any earlier stored project opt-out), gzip compression (unless `disable_compression: true`), the toolbar (from URL or `localStorage`), and `capture`/`identify`/`$set`/`$set_once` keep working.
      *
      * @default false
      */
@@ -2305,6 +2335,8 @@ export interface PostHogConfig {
      * When set, only feature flags that have at least one matching evaluation tag
      * will be evaluated for this SDK instance. Feature flags with no evaluation tags
      * will always be evaluated.
+     *
+     * Available in `posthog-js` 1.331.0 or later (replaces the deprecated `evaluation_environments` option from 1.269.0).
      *
      * Examples: ['production', 'web', 'checkout']
      *
@@ -2365,7 +2397,7 @@ export interface PostHogConfig {
     /**
      * How many times to retry a `/flags` request before giving up.
      *
-     * Only failures that are plausibly transient are retried: HTTP 502 and 504, and a
+     * Only failures that are plausibly transient are retried (after 500 ms): HTTP 502 and 504, and a
      * request that timed out. Every other status is terminal, as is a transport failure
      * that is not a timeout — in a browser those are usually an ad blocker, an extension
      * or CORS, which the status-zero circuit breaker already handles, so retrying them
@@ -2461,10 +2493,11 @@ export interface PostHogConfig {
     get_device_id: (uuid: string) => string
 
     /**
-     * This function or array of functions - if provided - are called immediately before sending data to the server.
-     * It allows you to edit data before it is sent, or choose not to send it all.
-     * if provided as an array the functions are called in the order they are provided
-     * any one function returning null means the event will not be sent
+     * Function or array of functions called immediately before sending each event to the server (available in `posthog-js` 1.187.0 or later).
+     * Edit `event.properties`, `event.$set`, or `event.$set_once` to redact data, or return `null` to drop the event (for example, to avoid sending events in local development).
+     * When provided as an array, functions run in order and any function returning `null` drops the event.
+     *
+     * Core PostHog features (such as web analytics) rely on receiving 100% of unmodified internal events like `$pageview` and `$pageleave`, so prefer modifying or sampling your own custom events only.
      */
     before_send?: BeforeSendFn | BeforeSendFn[]
 
@@ -2509,6 +2542,7 @@ export interface PostHogConfig {
 
     /**
      * Determines whether to disable compression when sending events to the server.
+     * By default, payloads compress with `gzip` from startup, and remote config can turn compression off once loaded. Where the browser supports `CompressionStream`, most requests compress asynchronously off the main thread. Page-unload beacons and `send_instantly` captures (including the initial pageview) still compress synchronously.
      * WARNING: Should only be used for testing. Could negatively impact performance.
      *
      * @default false
@@ -2618,7 +2652,7 @@ export interface PostHogConfig {
      * There are three options:
      * - `person_profiles: 'always'` - we will process persons data for all events
      * - `person_profiles: 'never'` - we won't process persons for any event. This means that anonymous users will not be merged once they sign up or login, so you lose the ability to create funnels that track users from anonymous to identified. All events (including `$identify`) will be sent with `$process_person_profile: False`.
-     * - `person_profiles: 'identified_only'` _(default)_ - we will only process persons when you call `posthog.identify`, `posthog.alias`, `posthog.setPersonProperties`, `posthog.unsetPersonProperties`, `posthog.group`, `posthog.setPersonPropertiesForFlags` or `posthog.setGroupPropertiesForFlags` Anonymous users won't get person profiles.
+     * - `person_profiles: 'identified_only'` _(default)_ - we will only process persons when you call `posthog.identify`, `posthog.alias`, `posthog.group`, `posthog.setPersonProperties`, `posthog.unsetPersonProperties`, `posthog.setGroupPropertiesForFlags`, `posthog.createPersonProfile`, or `posthog.setInternalOrTestUser`. Calling `posthog.setPersonPropertiesForFlags` doesn't create a person profile. Anonymous users won't get person profiles.
      *
      * @default 'identified_only'
      */
@@ -2626,8 +2660,8 @@ export interface PostHogConfig {
 
     /**
      * When true, `identify()` omits `$anon_distinct_id` from the `$identify` event
-     * and the follow-up feature flag request, so PostHog does not merge the
-     * previous anonymous identity into the identified person.
+     * and the follow-up feature flag request, so PostHog doesn't merge the
+     * previous anonymous identity into the identified person. Useful with `memory` or `sessionStorage` persistence when your app already has a stable user ID.
      *
      * @default false
      */
@@ -2676,6 +2710,8 @@ export interface PostHogConfig {
     /**
      * Used to change the behavior of the request queue.
      * This is an advanced feature and should be used with caution.
+     *
+     * Event requests that fail with a `5xx` status retry up to 10 times after the first attempt, and network errors or missing responses (`statusCode === 0`) retry up to 3 times, using jittered exponential backoff starting at about 3 seconds (later retries can wait more than 30 minutes). A readable `Retry-After` header sets a minimum wait up to 30 seconds. `4xx` responses (including `429`) and remote config requests aren't retried.
      */
     request_queue_config?: RequestQueueConfig
 
@@ -2734,9 +2770,10 @@ export interface PostHogConfig {
     override_display_language?: string | null
 
     /**
-     * A list of hostnames for which to inject PostHog tracing headers to all requests
-     * (X-POSTHOG-DISTINCT-ID, X-POSTHOG-SESSION-ID, X-POSTHOG-WINDOW-ID). Used to link
-     * frontend sessions to backend traces (see https://posthog.com/docs/llm-analytics/link-session-replay).
+     * Hostnames for which PostHog injects tracing headers (`X-POSTHOG-DISTINCT-ID`, `X-POSTHOG-SESSION-ID`, `X-POSTHOG-WINDOW-ID`) on matching `fetch` and `XMLHttpRequest` calls.
+     * Pass hostnames only (such as `api.example.com` or `localhost`), not full URLs with protocols, paths, ports, or wildcard subdomains.
+     * Used to link frontend sessions to backend events, logs, errors, and traces (see https://posthog.com/docs/llm-analytics/link-session-replay).
+     * Requires `posthog-js` 1.380.0 or later. Deprecated aliases: `addTracingHeaders` and `__add_tracing_headers`.
      */
     tracing_headers?: string[]
 
@@ -2814,8 +2851,10 @@ export interface PostHogConfig {
     __preview_eager_load_replay?: boolean
 
     /**
-     * Prevents posthog-js from using the `navigator.sendBeacon` API to send events.
-     * Enabling this option may hurt the reliability of sending $pageleave events.
+     * Prevents `posthog-js` from using the `navigator.sendBeacon` API to send events.
+     * Replaces the deprecated `__preview_disable_beacon` option. Enabling this option can reduce `$pageleave` delivery reliability.
+     *
+     * @default false
      */
     disable_beacon?: boolean
 

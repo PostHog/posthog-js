@@ -848,6 +848,10 @@ export class PostHog implements PostHogInterface {
      * Call `posthog.init()` once on page load. If your app already knows the signed-in user at startup,
      * call `posthog.identify()` inside the `loaded` callback.
      *
+     * At startup, the SDK fetches project remote config (unless already on the page) and evaluates feature flags via `/flags`. `capture()` calls after `init()` don't wait for those responses. In DevTools Network panel, filter by `api_host`. Without a reverse proxy, scripts and remote config load from the regional assets host (such as `us-assets.i.posthog.com`), and `/flags` uses `flags_api_host` if set.
+     *
+     * Attribution (UTM and campaign parameters) is read from the URL when an event is captured, and the initial URL is stored on the user's first captured event. Calling `init()` after client-side navigation away from the landing URL loses those URL parameters, though client-side navigation doesn't change `document.referrer`. If you disable `capture_pageview`, capture a custom event on landing to keep attribution. To delay Session Replay while keeping attribution, initialize on page load with `disable_session_recording: true` and call `posthog.startSessionRecording()` later (project settings and consent still apply).
+     *
      * When you initialize extra named instances via the third `name` parameter, each instance is attached
      * to `posthog[name]` and returned directly. Disable `autocapture: false` on secondary instances so clicks
      * and pageviews aren't captured twice. See [configuration options](/docs/libraries/js/config).
@@ -1883,7 +1887,9 @@ export class PostHog implements PostHogInterface {
      * You can capture arbitrary object-like values as events. [Learn about capture best practices](/docs/product-analytics/capture-events)
      *
      * To send a critical event right before page navigation or reload, pass `{ transport: 'sendBeacon', send_instantly: true }`.
-     * Passing `transport: 'sendBeacon'` alone chooses the transport without bypassing the batch queue, so add `send_instantly: true` when you cannot wait for the flush interval.
+     * Passing `transport: 'sendBeacon'` alone chooses the transport without bypassing the batch queue, so add `send_instantly: true` when you can't wait for the flush interval.
+     *
+     * The browser SDK doesn't expose a public `flush()` method for custom events. With `request_batching` enabled, queued events flush with `navigator.sendBeacon` (when available and `disable_beacon` isn't `true`) on page unload. The browser and network control final delivery, and send order isn't guaranteed.
      *
      * @example
      * ```js
@@ -2651,8 +2657,8 @@ export class PostHog implements PostHogInterface {
      * Registers super properties that are included with all events.
      *
      * @remarks
-     * Super properties are stored in persistence and automatically added to every event you capture.
-     * These values will overwrite any existing super properties with the same keys.
+     * Super properties are stored in persistence and automatically added to every event you capture, including `$pageview` and autocaptured clicks.
+     * These values overwrite any existing super properties with the same keys. They attach to events only, rather than setting person or group properties.
      *
      * @example
      * ```js
@@ -2776,8 +2782,7 @@ export class PostHog implements PostHogInterface {
      * Removes a super property from persistent storage.
      *
      * @remarks
-     * This will stop the property from being automatically included in future events.
-     * The property will be permanently removed from the user's profile.
+     * This stops the super property from being included in future events and removes it from browser persistence. It doesn't change person properties.
      *
      * {@label Capture}
      *
@@ -2933,6 +2938,8 @@ export class PostHog implements PostHogInterface {
      * By default, this method emits the `$feature_flag_called` event, and also `$experiment_exposure` when a
      * config version 2 experiment split supplies the value.
      *
+     * To populate the flag's Usage tab charts, capture `$feature_view` with `{ feature_flag: key }` on view and `$feature_interaction` with `{ feature_flag: key, $set: { ['$feature_interaction/' + key]: true } }` on interaction (or use `<PostHogFeature>` in `@posthog/react`). PostHog checks for these events periodically, so the charts don't appear immediately.
+     *
      * {@label Feature flags}
      *
      * @example
@@ -3039,6 +3046,8 @@ export class PostHog implements PostHogInterface {
      * This is useful when you have feature flag values from an external source
      * (e.g., server-side evaluation, edge middleware) and want to inject them
      * into the client SDK.
+     *
+     * To supply all flags from your own backend, set `advanced_disable_feature_flags: true` so `identify()`, `group()`, and `setPersonProperties()` don't fetch flags from PostHog. Pass `bootstrap` for values needed on first load before `updateFlags()` runs. Surveys depend on feature flags internally, so set `advanced_only_evaluate_survey_feature_flags: true` instead if you use surveys.
      *
      * {@label Feature flags}
      *
@@ -3169,11 +3178,14 @@ export class PostHog implements PostHogInterface {
 
     /**
      * Register an event listener that runs when feature flags become available or when they change.
+     * Flags are fetched in the background on page load and cached in persistence, so they're available immediately on repeat visits but not on a user's first visit.
      * If there are flags, the listener is called immediately in addition to being called on future changes.
-     * Note that this is not called only when we fetch feature flags from the server, but also when they change in the browser,
+     * Note that this isn't called only when PostHog fetches feature flags from the server, but also when they change in the browser,
      * including when another open tab of your site stores new flags.
-     * Do not call `reloadFeatureFlags()` inside this callback: each reload in one tab triggers the callback in the other tabs,
+     * Don't call `reloadFeatureFlags()` inside this callback: each reload in one tab triggers the callback in the other tabs,
      * which can send flag requests in a loop.
+     *
+     * The callback receives `(flags, flagVariants, context)`. `context?.errorsLoading` is `true` if the flag request errored or timed out (`feature_flag_request_timeout_ms`), and `false` or `undefined` on success. `context` is omitted when the callback runs immediately from cached flags.
      *
      * {@label Feature flags}
      *
@@ -3181,7 +3193,7 @@ export class PostHog implements PostHogInterface {
      *
      * @example
      * ```js
-     * posthog.onFeatureFlags(function(featureFlags, featureFlagsVariants, { errorsLoading }) {
+     * posthog.onFeatureFlags(function (featureFlags, featureFlagsVariants, { errorsLoading } = {}) {
      *     // do something
      * })
      * ```
@@ -3511,12 +3523,15 @@ export class PostHog implements PostHogInterface {
      * {@label Identification}
      *
      * @remarks
-     * By default, PostHog assigns each user a randomly generated `distinct_id`. Use this method to
-     * replace that ID with your own unique identifier (like a user ID from your database).
+     * By default, PostHog assigns each user a randomly generated `distinct_id`. Call `identify()` after login to replace that ID with a stable ID from your auth system rather than an email or display name.
      *
-     * Under `person_profiles: 'identified_only'` (the default), calling `identify`, `alias`, `group`,
-     * `setPersonProperties`, or `createPersonProfile` creates a person profile for the user.
-     * Calling `setPersonPropertiesForFlags` or `setGroupPropertiesForFlags` does not create a person profile.
+     * Use email only as a fallback if it's unique. Never pass shared literals like `"anonymous"` or `"user"`, which pool many people onto one person and corrupt their data.
+     *
+     * When no ID is available, skip `identify()` and keep the anonymous distinct ID. Call `posthog.reset()` on logout, so the next user doesn't inherit the previous identity.
+     *
+     * `identify()` is for analytics and creates person profiles. It's distinct from `setIdentity()`, which is for Support HMAC identity verification.
+     *
+     * Under `person_profiles: 'identified_only'` (the default), calling `identify`, `alias`, `group`, `setPersonProperties`, `unsetPersonProperties`, `setGroupPropertiesForFlags`, `createPersonProfile`, or `setInternalOrTestUser` creates a person profile for the user. Calling `setPersonPropertiesForFlags` doesn't create a person profile.
      *
      * @example
      * ```js
@@ -3711,8 +3726,8 @@ export class PostHog implements PostHogInterface {
      * {@label Identification}
      *
      * @remarks
-     * Updates user properties that are stored with the person profile in PostHog.
-     * If `person_profiles` is set to `identified_only` and no profile exists, this will create one.
+     * Sends a `$set` event to update user properties stored on the person profile in PostHog. You can also set person properties alongside any custom event by passing `$set` and `$set_once` inside `posthog.capture()`.
+     * If `person_profiles` is set to `identified_only` and no profile exists, this creates one.
      *
      * @example
      * ```js
@@ -3919,7 +3934,9 @@ export class PostHog implements PostHogInterface {
 
     /**
      * Sometimes, you might want to evaluate feature flags using properties that haven't been ingested yet,
-     * or were set incorrectly earlier. You can do so by setting properties the flag depends on with these calls:
+     * or were set incorrectly earlier. You can do so by setting properties the flag depends on with these calls.
+     *
+     * Successive calls are additive and persist until you call `resetPersonPropertiesForFlags()` or `reset()`. Calling `identify()` with person properties also adds those properties automatically. Unlike `setPersonProperties()`, this doesn't create a person profile under `person_profiles: 'identified_only'`.
      *
      * {@label Feature flags}
      *
@@ -3970,9 +3987,9 @@ export class PostHog implements PostHogInterface {
 
     /**
      * Set override group properties for feature flags.
-     * This is used when dealing with new groups / where you don't want to wait for ingestion
+     * This is used when dealing with new groups or when you don't want to wait for ingestion
      * to update properties.
-     * Takes in an object, the key of which is the group type.
+     * Takes in an object keyed by group type. Properties are attached to the active group set via `posthog.group()`, so you don't pass group keys here. Calling `posthog.group()` with properties adds them automatically, and switching to a different group key via `posthog.group()` resets these overrides for that group type. Under `person_profiles: 'identified_only'`, calling this enables person processing.
      *
      * {@label Feature flags}
      *
@@ -4026,6 +4043,7 @@ export class PostHog implements PostHogInterface {
      * This clears:
      * - Session ID and super properties
      * - User identification (sets new random distinct_id)
+     * - Group analytics associations and group flag overrides
      * - Cached data and consent settings
      *
      * ⚠️ **Warning**: because consent is cleared, `reset()` returns the instance to the default
@@ -4435,8 +4453,8 @@ export class PostHog implements PostHogInterface {
      * ```
      *
      * @param {Object} [options] Options for the URL.
-     * @param {boolean} [options.withTimestamp] Whether to include the timestamp in the URL.
-     * @param {number} [options.timestampLookBack] How many seconds to look back for the timestamp.
+     * @param {boolean} [options.withTimestamp] Whether to include the timestamp in the URL. Defaults to `false`.
+     * @param {number} [options.timestampLookBack] How many seconds to look back for the timestamp. Defaults to `10`.
      * @returns The URL for the current session replay, or an empty string if sessions are unavailable.
      */
     get_session_replay_url(options?: { withTimestamp?: boolean; timestampLookBack?: number }): string {
@@ -4617,6 +4635,8 @@ export class PostHog implements PostHogInterface {
 
     /**
      * Turns session recording on and sets `disable_session_recording` to `false`.
+     *
+     * In project settings, you can also configure URL triggers (to start or pause recording on matching URLs) and event triggers (which start recording immediately before PostHog queues a matching event).
      *
      * {@label Session replay}
      *
@@ -5463,6 +5483,8 @@ export class PostHog implements PostHogInterface {
      * @remarks
      * Debug mode logs all PostHog calls to the browser console for troubleshooting.
      * Can also be enabled by adding `?__posthog_debug=true` to the URL.
+     *
+     * Bundled apps (such as React or Vue) usually don't expose `window.posthog`. To run SDK methods from DevTools in Chrome or Firefox (not Safari), initialize with `debug: true`, find `[PostHog.js] Starting in debug mode` in the console, expand the logged object, and right-click `this` to pick **Store as global variable** (creates `temp1` in Chrome or `temp0` in Firefox).
      *
      * {@label Initialization}
      *
