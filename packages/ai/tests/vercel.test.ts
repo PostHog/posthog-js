@@ -1075,6 +1075,74 @@ describe('Vercel AI SDK - Dual Version Support', () => {
       }
     )
 
+    it.each(['v2', 'v3'] as const)('should capture source parts in %s streams like generate does', async (version) => {
+      const urlSource = { type: 'source' as const, sourceType: 'url' as const, id: 'src-1', url: 'https://posthog.com' }
+      const documentSource = {
+        type: 'source' as const,
+        sourceType: 'document' as const,
+        id: 'src-2',
+        mediaType: 'application/pdf',
+        title: 'Handbook',
+      }
+      const text = { type: 'text', text: 'answer' }
+      const mappedUrlSource = { type: 'source', sourceType: 'url', id: 'src-1', url: 'https://posthog.com', title: '' }
+      const mappedDocumentSource = { type: 'source', sourceType: 'document', id: 'src-2', url: '', title: 'Handbook' }
+
+      const streamModel = createMockStreamingModel(version, [
+        urlSource,
+        { type: 'text-delta' as const, id: 'text-1', delta: 'answer' },
+        documentSource,
+      ] as any)
+      const result = await withTracing(streamModel, mockPostHogClient, { posthogDistinctId: 'test-user' }).doStream({
+        prompt: [],
+      })
+      const reader = result.stream.getReader()
+      while (!(await reader.read()).done) {}
+
+      const generateModel = createMockStreamingModel(version, [])
+      generateModel.doGenerate = vi.fn().mockResolvedValue({
+        content: [urlSource, text, documentSource],
+        usage: version === 'v2' ? { inputTokens: 1, outputTokens: 1 } : v3TokenUsage(1, 1),
+        finishReason: version === 'v2' ? 'stop' : { unified: 'stop', raw: undefined },
+        warnings: [],
+      }) as any
+      await (withTracing(generateModel, mockPostHogClient, { posthogDistinctId: 'test-user' }).doGenerate as any)({
+        prompt: [],
+      })
+
+      const calls = (mockPostHogClient.capture as vi.Mock).mock.calls
+      expect(calls).toHaveLength(2)
+      expect(calls[0][0].properties.$ai_output_choices).toEqual([
+        { role: 'assistant', content: [text, mappedUrlSource, mappedDocumentSource] },
+      ])
+      expect(calls[1][0].properties.$ai_output_choices).toEqual([
+        { role: 'assistant', content: [mappedUrlSource, text, mappedDocumentSource] },
+      ])
+    })
+
+    it.each(['v2', 'v3'] as const)('should capture a %s stream that only emits sources', async (version) => {
+      const streamModel = createMockStreamingModel(version, [
+        { type: 'source' as const, sourceType: 'url' as const, id: 'src-1', url: 'https://a.dev', title: 'A' },
+        { type: 'source' as const, sourceType: 'url' as const, id: 'src-2', url: 'https://b.dev', title: 'B' },
+      ] as any)
+      const result = await withTracing(streamModel, mockPostHogClient, { posthogDistinctId: 'test-user' }).doStream({
+        prompt: [],
+      })
+      const reader = result.stream.getReader()
+      while (!(await reader.read()).done) {}
+
+      const [captureCall] = (mockPostHogClient.capture as vi.Mock).mock.calls
+      expect(captureCall[0].properties.$ai_output_choices).toEqual([
+        {
+          role: 'assistant',
+          content: [
+            { type: 'source', sourceType: 'url', id: 'src-1', url: 'https://a.dev', title: 'A' },
+            { type: 'source', sourceType: 'url', id: 'src-2', url: 'https://b.dev', title: 'B' },
+          ],
+        },
+      ])
+    })
+
     it.each(['v2', 'v3'] as const)(
       'should preserve source errors and capture partial output once in %s streams',
       async (version) => {
