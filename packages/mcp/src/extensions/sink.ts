@@ -14,7 +14,6 @@ import { newPrefixedId } from './ids'
 import { sanitizeEvent } from './sanitization'
 import { truncateEvent } from './truncation'
 
-/** `addPendingPromise` is `@internal` in core and `protected` in older posthog-node typings. */
 type PendingPromiseQueue = { addPendingPromise?: (promise: Promise<unknown>) => unknown }
 
 /** Per-event toggles consulted by the sink when fanning out an event. */
