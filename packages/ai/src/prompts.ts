@@ -493,6 +493,7 @@ export class Prompts {
    * Compile a prompt template with variable substitution
    *
    * Variables in the format `{{variableName}}` will be replaced with values from the variables object.
+   * Variable names can contain Unicode letters and numbers, underscores, hyphens, and dots.
    * Unmatched variables are left unchanged.
    *
    * @param prompt - The prompt template string
@@ -500,7 +501,7 @@ export class Prompts {
    * @returns The compiled prompt string
    */
   compile(prompt: string, variables: PromptVariables): string {
-    return prompt.replace(/\{\{([\w.-]+)\}\}/g, (match, variableName) => {
+    return prompt.replace(/\{\{([\p{L}\p{N}_.-]+)\}\}/gu, (match, variableName) => {
       if (Object.prototype.hasOwnProperty.call(variables, variableName)) {
         return String(variables[variableName])
       }
