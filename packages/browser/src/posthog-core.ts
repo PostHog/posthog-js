@@ -4379,6 +4379,31 @@ export class PostHog implements PostHogInterface {
     }
 
     /**
+     * Returns the anonymous (device-backed) ID for this browser.
+     *
+     * @remarks
+     * Unlike `get_distinct_id()`, this always returns the anonymous side of the identity: it is
+     * generated at `init()` and stays the same across `identify()`, so it can be used to correlate
+     * a user's activity before and after they log in. It rotates when `reset({ resetDeviceID: true })`
+     * generates a new device ID. Returns an empty string when no anonymous ID is available, for
+     * example before `init()` or in cookieless mode.
+     *
+     * {@label Identification}
+     *
+     * @example
+     * ```js
+     * const anonymousId = posthog.getAnonymousId()
+     * ```
+     *
+     * @public
+     *
+     * @returns The anonymous ID, or an empty string when there is none
+     */
+    getAnonymousId(): string {
+        return this._getValidStoredDeviceId() ?? ''
+    }
+
+    /**
      * Returns the current groups.
      *
      * {@label Identification}

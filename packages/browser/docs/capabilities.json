@@ -15,6 +15,7 @@
     "PostHog.displaySurvey": "surveys",
     "PostHog.getActiveMatchingSurveys": "surveys",
     "PostHog.getAllFeatureFlags": "get-feature-flags",
+    "PostHog.getAnonymousId": "get-anonymous-id",
     "PostHog.getFeatureFlag": "get-feature-flag",
     "PostHog.getFeatureFlagResult": "get-feature-flag-result",
     "PostHog.getGroups": "group",
