@@ -1,0 +1,178 @@
+import { ScrollManager } from '../scroll-manager'
+import { PostHog } from '../posthog-core'
+
+const mockWindowGetter = vi.fn()
+vi.mock('@posthog/browser-common/utils/globals', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@posthog/browser-common/utils/globals')>()),
+    get window() {
+        return mockWindowGetter()
+    },
+}))
+
+class MockResizeObserver {
+    static instances: MockResizeObserver[] = []
+    observed: Element[] = []
+    constructor(public callback: ResizeObserverCallback) {
+        MockResizeObserver.instances.push(this)
+    }
+    observe(el: Element) {
+        this.observed.push(el)
+    }
+    disconnect() {
+        this.observed = []
+    }
+    fire() {
+        const entries = this.observed.map((target) => ({ target }) as ResizeObserverEntry)
+        this.callback(entries, this as unknown as ResizeObserver)
+    }
+}
+
+describe('ScrollManager', () => {
+    const VIEWPORT = 800
+    let listeners: Record<string, () => void>
+    let documentElement: { clientHeight: number; scrollHeight: number }
+    let fakeWindow: Record<string, any>
+    let scrollManager: ScrollManager
+
+    const setPage = (scrollY: number, scrollHeight: number) => {
+        fakeWindow.scrollY = scrollY
+        documentElement.scrollHeight = scrollHeight
+    }
+    const startNewPage = (scrollY: number, scrollHeight: number) => {
+        setPage(scrollY, scrollHeight)
+        scrollManager.resetContext()
+        vi.advanceTimersByTime(0)
+    }
+    const fire = (event: string) => listeners[event]()
+    const latestObserver = () => MockResizeObserver.instances[MockResizeObserver.instances.length - 1]
+
+    beforeEach(() => {
+        vi.useFakeTimers()
+        MockResizeObserver.instances = []
+        listeners = {}
+        documentElement = { clientHeight: VIEWPORT, scrollHeight: VIEWPORT }
+        fakeWindow = {
+            scrollY: 0,
+            document: { documentElement, querySelector: () => null },
+            addEventListener: (event: string, cb: () => void) => {
+                listeners[event] = cb
+            },
+            ResizeObserver: MockResizeObserver,
+        }
+        mockWindowGetter.mockImplementation(() => fakeWindow)
+        scrollManager = new ScrollManager({ config: {} } as PostHog)
+        scrollManager.startMeasuringScrollPosition()
+    })
+
+    afterEach(() => {
+        vi.useRealTimers()
+    })
+
+    describe('when the router changes the URL before rendering the new page', () => {
+        it("replaces the previous page's scroll sample with the first scroll event", () => {
+            startNewPage(1500, 2300)
+
+            setPage(0, VIEWPORT)
+            fire('scroll')
+
+            expect(scrollManager.getContext()).toEqual({
+                lastScrollY: 0,
+                maxScrollY: 0,
+                maxScrollHeight: 0,
+                lastContentY: VIEWPORT,
+                maxContentY: VIEWPORT,
+                maxContentHeight: VIEWPORT,
+            })
+        })
+
+        it("replaces the previous page's height when the content shrinks without a scroll event", () => {
+            startNewPage(0, 2300)
+
+            setPage(0, VIEWPORT)
+            latestObserver().fire()
+
+            expect(scrollManager.getContext()).toMatchObject({
+                maxScrollY: 0,
+                maxScrollHeight: 0,
+                maxContentY: VIEWPORT,
+                maxContentHeight: VIEWPORT,
+            })
+        })
+
+        it('keeps the sample provisional when the observer fires before the content height changes', () => {
+            startNewPage(1500, 2300)
+            latestObserver().fire()
+
+            setPage(0, VIEWPORT)
+            fire('scroll')
+
+            expect(scrollManager.getContext()).toMatchObject({ maxScrollY: 0, maxContentHeight: VIEWPORT })
+        })
+    })
+
+    it('keeps accumulating the max once a real scroll has been measured', () => {
+        startNewPage(0, 2300)
+
+        setPage(1500, 2300)
+        fire('scroll')
+        setPage(200, 2300)
+        fire('scroll')
+        setPage(200, 2000)
+        fire('resize')
+
+        expect(scrollManager.getContext()).toEqual({
+            lastScrollY: 200,
+            maxScrollY: 1500,
+            maxScrollHeight: 1500,
+            lastContentY: 1000,
+            maxContentY: 2300,
+            maxContentHeight: 2300,
+        })
+    })
+
+    it('reports the first sample when nothing else is measured', () => {
+        startNewPage(300, 2300)
+
+        expect(scrollManager.getContext()).toEqual({
+            lastScrollY: 300,
+            maxScrollY: 300,
+            maxScrollHeight: 1500,
+            lastContentY: 1100,
+            maxContentY: 1100,
+            maxContentHeight: 2300,
+        })
+    })
+
+    it('observes the current scroll element on each reset and disconnects the previous one', () => {
+        scrollManager.resetContext()
+        const observer = latestObserver()
+        expect(observer.observed).toEqual([documentElement])
+
+        const newRoot = { clientHeight: VIEWPORT, scrollHeight: VIEWPORT }
+        fakeWindow.document.documentElement = newRoot
+        scrollManager.resetContext()
+
+        expect(MockResizeObserver.instances).toHaveLength(1)
+        expect(observer.observed).toEqual([newRoot])
+    })
+
+    it('stops observing once a real measurement replaces the first sample', () => {
+        scrollManager.resetContext()
+        vi.advanceTimersByTime(0)
+        fire('scroll')
+
+        expect(latestObserver().observed).toEqual([])
+    })
+
+    it('falls back to scroll events when ResizeObserver is unavailable', () => {
+        delete fakeWindow.ResizeObserver
+        setPage(1500, 2300)
+        expect(() => scrollManager.resetContext()).not.toThrow()
+        vi.advanceTimersByTime(0)
+
+        setPage(0, VIEWPORT)
+        fire('scroll')
+
+        expect(scrollManager.getContext()).toMatchObject({ maxScrollY: 0, maxContentHeight: VIEWPORT })
+    })
+})

@@ -19,6 +19,10 @@ export interface ScrollContext {
 // This class is responsible for tracking scroll events and maintaining the scroll context
 export class ScrollManager {
     private _context: ScrollContext | undefined
+    // The first sample after a reset can read the previous page, because some routers (e.g. the Next.js Pages Router)
+    // call pushState before rendering the new page. The next real measurement replaces it instead of max-ing with it.
+    private _hasProvisionalSample = false
+    private _contentResizeObserver: ResizeObserver | undefined
 
     constructor(private _instance: PostHog) {}
 
@@ -33,12 +37,40 @@ export class ScrollManager {
     resetContext(): ScrollContext | undefined {
         const ctx = this._context
         this._context = undefined
+        this._hasProvisionalSample = true
 
-        // update the scroll properties for the new page, but wait until the next tick
-        // of the event loop
         setTimeout(this._updateScrollData, 0)
+        this._observeContentResize()
 
         return ctx
+    }
+
+    private _measure = () => {
+        if (this._hasProvisionalSample) {
+            this._hasProvisionalSample = false
+            this._context = undefined
+            this._contentResizeObserver?.disconnect()
+        }
+        this._updateScrollData()
+    }
+
+    private _onContentResize = (entries: ResizeObserverEntry[]) => {
+        // ResizeObserver also fires once on observe(), possibly before the new page renders
+        if (this._context && entries[0]?.target.scrollHeight !== this._context.maxContentHeight) {
+            this._measure()
+        }
+    }
+
+    // Leaving an unscrolled long page for a short one fires no scroll event, so watch the content height instead
+    private _observeContentResize() {
+        const ResizeObserverImpl = window?.ResizeObserver
+        const el = this.scrollElement()
+        if (this._instance.config.disable_scroll_properties || !ResizeObserverImpl || !el) {
+            return
+        }
+        this._contentResizeObserver = this._contentResizeObserver ?? new ResizeObserverImpl(this._onContentResize)
+        this._contentResizeObserver.disconnect()
+        this._contentResizeObserver.observe(el)
     }
 
     private _updateScrollData = () => {
@@ -66,9 +98,9 @@ export class ScrollManager {
     // on the page, not just the window
     // see https://developer.mozilla.org/en-US/docs/Web/API/EventTarget/addEventListener#usecapture
     startMeasuringScrollPosition() {
-        addEventListener(window, 'scroll', this._updateScrollData, { capture: true })
-        addEventListener(window, 'scrollend', this._updateScrollData, { capture: true })
-        addEventListener(window, 'resize', this._updateScrollData)
+        addEventListener(window, 'scroll', this._measure, { capture: true })
+        addEventListener(window, 'scrollend', this._measure, { capture: true })
+        addEventListener(window, 'resize', this._measure)
     }
 
     public scrollElement(): Element | undefined {
