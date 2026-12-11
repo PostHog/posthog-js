@@ -1,5 +1,12 @@
 # @posthog/core
 
+## 1.73.1
+
+### Patch Changes
+
+- [#6171](https://github.com/PostHog/posthog-js/pull/6171) [`f7abb30`](https://github.com/PostHog/posthog-js/commit/f7abb30436cad32cf5d1aad81131d7e033565719) Thanks [@ioannisj](https://github.com/ioannisj)! - Detect QQ Browser from its `QQBrowser/` and `MQQBrowser/` user agent markers: `$browser` now reports `QQ Browser` instead of `Chrome` (or `Mobile Safari` on iOS), so Chrome counts drop for that traffic.
+  (2026-12-11)
+
 ## 1.73.0
 
 ### Minor Changes

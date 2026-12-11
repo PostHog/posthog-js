@@ -1,5 +1,12 @@
 # @posthog/mcp
 
+## 1.15.0
+
+### Minor Changes
+
+- [#6147](https://github.com/PostHog/posthog-js/pull/6147) [`f762d4f`](https://github.com/PostHog/posthog-js/commit/f762d4fb9b0435711b5e7517dd3eeee97cf25a4a) Thanks [@gesh](https://github.com/gesh)! - Record the capabilities a request declares in `_meta` (`io.modelcontextprotocol/clientCapabilities`, MCP revision 2026-07-28) as `$mcp_client_capabilities` on every MCP event of that request, and accept `requestMeta` on every `PostHogMCP` capture method.
+  (2026-12-11)
+
 ## 1.14.3
 
 ### Patch Changes
