@@ -2,4 +2,4 @@
 'posthog-js': patch
 ---
 
-Lazy-load the web experiment HTML sanitizer so it no longer adds to the core bundle size.
+Lazy-load the web experiment HTML sanitizer to shrink the core bundle; builds that can't load extension scripts must use a `.full` build or import `posthog-js/dist/web-experiments` to keep HTML transforms.
