@@ -2497,6 +2497,8 @@ describe('PostHog Node.js', () => {
         const hashGate = new Promise<void>((resolve) => {
           releaseHash = resolve
         })
+        // Route hashing through WebCrypto so its async digest can hold the evaluation open.
+        const builtinSpy = vi.spyOn(process, 'getBuiltinModule').mockReturnValue(undefined)
         const digest = globalThis.crypto.subtle.digest.bind(globalThis.crypto.subtle)
         const digestSpy = vi.spyOn(globalThis.crypto.subtle, 'digest')
         const hashStarted = new Promise<void>((resolve) => {
@@ -2550,6 +2552,7 @@ describe('PostHog Node.js', () => {
         } finally {
           releaseHash()
           digestSpy.mockRestore()
+          builtinSpy.mockRestore()
         }
       })
 

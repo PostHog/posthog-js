@@ -888,11 +888,24 @@ function matchPropertyValue(
   }
 }
 
+type NodeCrypto = { createHash(algorithm: string): { update(data: Uint8Array): { digest(encoding: 'hex'): string } } }
+
 export async function hashSHA1(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(text)
+
+  // Node's synchronous SHA-1, where the runtime has it. Local evaluation hashes once per rollout and variant
+  // decision, and an async WebCrypto digest per hash dominates evaluation time when many flags are evaluated.
+  // process.getBuiltinModule is a runtime lookup (tens of nanoseconds), so bundlers for browser and edge
+  // targets see no 'crypto' import (see #2231). Where it is missing, WebCrypto is used as before.
+  const nodeCrypto = (
+    globalThis as { process?: { getBuiltinModule?: (id: string) => NodeCrypto | undefined } }
+  ).process?.getBuiltinModule?.('node:crypto')
+  if (nodeCrypto) return nodeCrypto.createHash('sha1').update(bytes).digest('hex')
+
   const subtle = globalThis.crypto?.subtle
   if (!subtle) throw new Error('SubtleCrypto API not available')
 
-  const hashBuffer = await subtle.digest('SHA-1', new TextEncoder().encode(text))
+  const hashBuffer = await subtle.digest('SHA-1', bytes)
   return Array.from(new Uint8Array(hashBuffer))
     .map((byte) => byte.toString(16).padStart(2, '0'))
     .join('')
