@@ -183,6 +183,20 @@ describe('integration tests', function (this: ISuite) {
     });
   }
 
+  it('resolves css urls on a page whose url has slashes in its query', async () => {
+    const page: puppeteer.Page = await browser.newPage();
+    await page.goto(`${serverURL}/html?layout=/wide/light`);
+    await page.setContent(
+      htmls.find((html) => html.filePath === 'css-urls-above-root.html')!.src,
+      { waitUntil: 'load' },
+    );
+    const result = sanitizeSnapshot(await snapshot(page, code));
+    expect(result).not.toContain('layout=');
+    expect(
+      result.match(/http:\/\/localhost:3030\/images\/robot\.png/g),
+    ).toHaveLength(4);
+  });
+
   it('correctly triggers backCompat mode and rendering', async () => {
     const page: puppeteer.Page = await browser.newPage();
     // console for debug
