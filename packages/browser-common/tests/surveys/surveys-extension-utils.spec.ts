@@ -11,6 +11,7 @@ import {
     getSurveySeen,
     getTabWidgetPopupOverrides,
     hasWaitPeriodPassed,
+    isPageBlockedByModal,
     sendSurveyEvent,
     setInProgressSurveyState,
     getInProgressSurveyState,
@@ -840,5 +841,86 @@ describe('getTabWidgetPopupOverrides', () => {
             ...getTabWidgetPopupOverrides(SurveyPosition.Left),
         }
         expect(style).toEqual({ left: '30px' })
+    })
+})
+
+describe('isPageBlockedByModal', () => {
+    // jsdom has no layout, so getClientRects() is always empty. Stub it per element to say
+    // whether the element is laid out on the page.
+    const setShownOnPage = (element: Element, shown: boolean): void => {
+        vi.spyOn(element, 'getClientRects').mockReturnValue(
+            (shown ? [{ width: 100, height: 100 }] : []) as unknown as DOMRectList
+        )
+    }
+
+    beforeEach(() => {
+        document.body.innerHTML = ''
+        document.body.removeAttribute('style')
+    })
+
+    afterEach(() => {
+        vi.restoreAllMocks()
+    })
+
+    it('is false on a page with no modal open', () => {
+        document.body.innerHTML = '<main><button>Upgrade</button></main>'
+        expect(isPageBlockedByModal()).toBe(false)
+    })
+
+    it('is true while a Radix-style modal has turned off pointer events on <body>', () => {
+        document.body.style.pointerEvents = 'none'
+        expect(isPageBlockedByModal()).toBe(true)
+
+        document.body.style.pointerEvents = ''
+        expect(isPageBlockedByModal()).toBe(false)
+    })
+
+    it('is true while an aria-modal dialog is shown', () => {
+        const dialog = document.createElement('div')
+        dialog.setAttribute('role', 'dialog')
+        dialog.setAttribute('aria-modal', 'true')
+        document.body.appendChild(dialog)
+        setShownOnPage(dialog, true)
+
+        expect(isPageBlockedByModal()).toBe(true)
+    })
+
+    it('ignores an aria-modal dialog that is in the DOM but not shown', () => {
+        const notLaidOut = document.createElement('div')
+        notLaidOut.setAttribute('aria-modal', 'true')
+        document.body.appendChild(notLaidOut)
+        setShownOnPage(notLaidOut, false)
+
+        const invisible = document.createElement('div')
+        invisible.setAttribute('aria-modal', 'true')
+        invisible.style.visibility = 'hidden'
+        document.body.appendChild(invisible)
+        setShownOnPage(invisible, true)
+
+        expect(isPageBlockedByModal()).toBe(false)
+    })
+
+    it('is true while a native <dialog> is open as a modal, but not as a plain open dialog', () => {
+        const dialog = document.createElement('dialog')
+        dialog.setAttribute('open', '')
+        document.body.appendChild(dialog)
+        const matches = vi.spyOn(dialog, 'matches')
+
+        matches.mockImplementation((selector: string) => selector === ':modal')
+        expect(isPageBlockedByModal()).toBe(true)
+
+        matches.mockReturnValue(false)
+        expect(isPageBlockedByModal()).toBe(false)
+    })
+
+    it('is false when the browser does not support :modal', () => {
+        const dialog = document.createElement('dialog')
+        dialog.setAttribute('open', '')
+        document.body.appendChild(dialog)
+        vi.spyOn(dialog, 'matches').mockImplementation(() => {
+            throw new SyntaxError("':modal' is not a valid selector")
+        })
+
+        expect(isPageBlockedByModal()).toBe(false)
     })
 })

@@ -401,6 +401,11 @@ export const retrieveSurveyShadow = (
     // If it doesn't exist, create it
     const div = document.createElement('div')
     addSurveyCSSVariablesToElement(div, survey.type, survey.appearance)
+    // Modal dialogs built on Radix (shadcn/ui and others) set `pointer-events: none` on <body>
+    // while open. The survey host is a child of <body>, so without this it inherits that value:
+    // the survey still draws on top, but every click passes straight through it, the close
+    // button included, so the survey can never be dismissed.
+    div.style.pointerEvents = 'auto'
     div.className = widgetClassName
     const shadow = div.attachShadow({ mode: 'open' })
     const stylesheet = getSurveyStylesheet(posthog)
@@ -415,6 +420,42 @@ export const retrieveSurveyShadow = (
     return {
         shadow,
         isNewlyCreated: true,
+    }
+}
+
+const isShownOnPage = (element: Element): boolean =>
+    element.getClientRects().length > 0 && window.getComputedStyle(element).visibility !== 'hidden'
+
+const hasOpenNativeModalDialog = (): boolean => {
+    try {
+        return Array.from(document.querySelectorAll('dialog[open]')).some((dialog) => dialog.matches(':modal'))
+    } catch {
+        // `:modal` is not supported in older browsers; nothing more we can detect there
+        return false
+    }
+}
+
+/**
+ * Whether the page has a modal dialog open that blocks the rest of the page.
+ *
+ * A popover survey shown while one is open is visible but can't be used: Radix-based dialogs
+ * (shadcn/ui and others) set `pointer-events: none` on <body>, most modal libraries trap focus
+ * inside the dialog so the survey's text inputs can't be typed into, a click on the survey can
+ * close the dialog, and a native `<dialog>` opened with `showModal()` renders above the survey
+ * and makes it inert.
+ */
+export const isPageBlockedByModal = (): boolean => {
+    try {
+        if (document.body && window.getComputedStyle(document.body).pointerEvents === 'none') {
+            return true
+        }
+        if (Array.from(document.querySelectorAll('[aria-modal="true"]')).some(isShownOnPage)) {
+            return true
+        }
+        return hasOpenNativeModalDialog()
+    } catch (error) {
+        logger.warn('Failed to check for an open modal dialog:', error)
+        return false
     }
 }
 
