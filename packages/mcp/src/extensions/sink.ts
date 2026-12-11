@@ -14,6 +14,9 @@ import { newPrefixedId } from './ids'
 import { sanitizeEvent } from './sanitization'
 import { truncateEvent } from './truncation'
 
+/** `addPendingPromise` is `@internal` in core and `protected` in older posthog-node typings. */
+type PendingPromiseQueue = { addPendingPromise?: (promise: Promise<unknown>) => unknown }
+
 /** Per-event toggles consulted by the sink when fanning out an event. */
 export interface McpCaptureOptions {
   enableExceptionAutocapture: boolean
@@ -129,6 +132,7 @@ export class McpEventSink {
   capture(event: McpEvent, options: McpCaptureOptions): Promise<void> {
     const capture = this.processAndCapture(event, options)
     this.pending.add(capture)
+    ;(this.posthog as unknown as PendingPromiseQueue).addPendingPromise?.(capture)
     const settle = (): void => {
       this.pending.delete(capture)
     }
