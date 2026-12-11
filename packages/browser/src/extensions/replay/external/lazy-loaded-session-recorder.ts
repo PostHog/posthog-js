@@ -3710,6 +3710,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 maskAttributeFn: sessionRecordingOptions.maskAttributeFn,
                 maskTextClass: sessionRecordingOptions.maskTextClass,
                 maskTextSelector: sessionRecordingOptions.maskTextSelector,
+                maskTextFn: sessionRecordingOptions.maskTextFn,
                 getCaptureState: () =>
                     this._instance.config.session_recording?.captureJsonLd !== true ||
                     this._urlTriggerMatching.urlBlocked ||
