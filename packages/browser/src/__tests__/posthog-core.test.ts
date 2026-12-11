@@ -5,7 +5,7 @@ import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { SurveyEventName, SurveyEventProperties } from '@posthog/browser-common'
 import { ProductTourEventName, ProductTourEventProperties } from '../posthog-product-tours-types'
 import { SURVEY_SEEN_PREFIX } from '@posthog/browser-common/utils/survey-utils'
-import { beforeEach } from 'vitest'
+import { beforeEach, type Mock } from 'vitest'
 import { RateLimiter } from '../rate-limiter'
 import { sessionStore } from '../storage'
 import { normalizeCaptureResult } from './helpers/normalize-capture-result'
@@ -1679,6 +1679,98 @@ describe('posthog core', () => {
 
             expect(posthog.sessionPersistence?.props['flow']).toBe('system-managed')
             expect(posthog.sessionPersistence?.props['link_id']).toBeUndefined()
+        })
+    })
+
+    describe('markUserActivity()', () => {
+        const SESSION_TIMEOUT_MS = 30 * 60 * 1000
+        let posthog: PostHog
+        let addCustomEvent: Mock
+
+        beforeEach(async () => {
+            posthog = await createPosthogInstance(uuidv7(), { persistence: 'memory' })
+            ;(mockedGlobals as any).document.visibilityState = 'visible'
+            vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date('2026-01-01T00:00:00Z'))
+            addCustomEvent = vi.fn().mockReturnValue(true)
+            posthog.sessionRecording = {
+                started: true,
+                tryAddCustomEvent: addCustomEvent,
+                discardHeldDataOnStop: vi.fn(),
+                dispose: vi.fn(),
+                flushBeforeIdentityReset: vi.fn(),
+            } as any
+            posthog.sessionManager!.checkAndGetSessionAndWindowId(false)
+        })
+
+        afterEach(() => {
+            vi.useRealTimers()
+            ;(mockedGlobals as any).document.visibilityState = 'visible'
+        })
+
+        // the next captured event runs this non-read-only check, which is what rotates a timed-out session
+        const sessionIdAtNextEvent = () => posthog.sessionManager!.checkAndGetSessionAndWindowId(false).sessionId
+
+        it('keeps the session from timing out while the user only talks', () => {
+            const sessionId = posthog.get_session_id()
+
+            for (let minute = 20; minute <= 120; minute += 20) {
+                vi.setSystemTime(new Date('2026-01-01T00:00:00Z').getTime() + minute * 60 * 1000)
+                posthog.markUserActivity('voice_turn')
+            }
+            vi.advanceTimersByTime(SESSION_TIMEOUT_MS - 1000)
+
+            expect(sessionIdAtNextEvent()).toEqual(sessionId)
+        })
+
+        it.each([
+            ['keeps a label', 'voice_turn', 'voice_turn'],
+            ['drops free text, which masking would not cover', 'what is my account balance', undefined],
+            ['drops a label longer than 64 characters', 'x'.repeat(65), undefined],
+        ])('adds a replay marker and %s', (_, reason, expected) => {
+            posthog.markUserActivity(reason)
+
+            expect(addCustomEvent).toHaveBeenCalledWith('$user_activity', { reason: expected })
+        })
+
+        it('ignores calls less than a second apart', () => {
+            posthog.markUserActivity('first')
+            vi.advanceTimersByTime(999)
+            posthog.markUserActivity('ignored')
+            vi.advanceTimersByTime(1)
+            posthog.markUserActivity('third')
+
+            expect(addCustomEvent.mock.calls.map(([, payload]) => payload.reason)).toEqual(['first', 'third'])
+        })
+
+        it('keeps accepting calls after the clock moves backwards', () => {
+            posthog.markUserActivity('before')
+            vi.setSystemTime(new Date('2025-12-31T23:00:00Z'))
+            posthog.markUserActivity('after')
+
+            expect(addCustomEvent.mock.calls.map(([, payload]) => payload.reason)).toEqual(['before', 'after'])
+        })
+
+        it.each([
+            ['on a hidden page', () => ((mockedGlobals as any).document.visibilityState = 'hidden')],
+            ['on a prerendering page', () => ((mockedGlobals as any).document.visibilityState = 'prerender')],
+            ['while capturing is off', () => posthog.opt_out_capturing()],
+            [
+                'after another tab rejects consent in cookieless mode',
+                () => {
+                    posthog.config.cookieless_mode = 'on_reject'
+                    posthog.consent.optInOut(false)
+                },
+            ],
+        ])('does nothing %s', (_, arrange) => {
+            arrange()
+            const sessionId = posthog.get_session_id()
+
+            vi.advanceTimersByTime(SESSION_TIMEOUT_MS - 1000)
+            posthog.markUserActivity('voice_turn')
+            vi.advanceTimersByTime(SESSION_TIMEOUT_MS - 1000)
+
+            expect(addCustomEvent).not.toHaveBeenCalled()
+            expect(sessionIdAtNextEvent()).not.toEqual(sessionId)
         })
     })
 })

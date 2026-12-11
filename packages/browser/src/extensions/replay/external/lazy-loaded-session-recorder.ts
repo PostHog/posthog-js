@@ -89,6 +89,7 @@ import {
     SDK_DEBUG_REPLAY_RRWEB_START_ATTEMPTED,
     SESSION_RECORDING_URL_TRIGGER_ACTIVATED_SESSION,
     SESSION_RECORDING_EVENT_TRIGGER_ACTIVATED_SESSION,
+    USER_ACTIVITY_EVENT_TAG,
     USER_STATE,
     USER_STATE_IDENTIFIED,
 } from '../../../constants'
@@ -426,6 +427,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
      */
     private _queuedRRWebEvents: QueuedRRWebEvent[] = []
     private _isIdle: boolean | 'unknown' = 'unknown'
+    private _activityMarkPayloads = new WeakSet<object>()
     // events rrweb observed while confirmed idle are dropped, not buffered, so the
     // player's mirror no longer matches the live DOM; when > 0 only a fresh full
     // snapshot stops later incrementals referencing state the player never saw.
@@ -3229,8 +3231,23 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     private _isInteractiveEvent(event: eventWithTime, nonInteractive?: boolean) {
+        if (nonInteractive) {
+            return false
+        }
+        // apps the visitor drives without DOM input (voice, for example) report activity through
+        // markUserActivity, which arrives here as this marker and takes the same path as a click.
+        // The tag alone is not enough: rrweb also emits here the custom events a recorded iframe
+        // relays and the ones another PostHog instance on the page adds, so only the marker this
+        // recorder was handed counts
+        if (event.type === EventType.Custom) {
+            const payload = event.data?.payload
+            return (
+                event.data?.tag === USER_ACTIVITY_EVENT_TAG &&
+                isObject(payload) &&
+                this._activityMarkPayloads.has(payload)
+            )
+        }
         return (
-            !nonInteractive &&
             event.type === INCREMENTAL_SNAPSHOT_EVENT_TYPE &&
             ACTIVE_SOURCES.indexOf(event.data?.source as IncrementalSource) !== -1
         )
@@ -3743,6 +3760,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     tryAddCustomEvent(tag: string, payload: any): boolean {
+        if (tag === USER_ACTIVITY_EVENT_TAG && isObject(payload)) {
+            this._activityMarkPayloads.add(payload)
+        }
         return this._tryAddCustomEvent(tag, payload)
     }
 }

@@ -238,6 +238,19 @@ describe('Lazy SessionRecording', () => {
     }
     let simpleEventEmitter: SimpleEventEmitter
 
+    // real rrweb delivers addCustomEvent back through emit, so the mark reaches the recorder as it does in production
+    function addActivityMark(event: { timestamp?: number }): eventWithTime {
+        const payload = { reason: 'voice_turn' }
+        const marker = {
+            type: EventType.Custom,
+            timestamp: event.timestamp ?? Date.now(),
+            data: { tag: '$user_activity', payload },
+        } as eventWithTime
+        _addCustomEvent.mockImplementationOnce(() => sessionRecording.onRRwebEmit(marker))
+        sessionRecording.tryAddCustomEvent('$user_activity', payload)
+        return marker
+    }
+
     const mockVisibilityHistory = (...states: Array<'hidden' | 'visible'>): { mockRestore: () => void } => {
         const hadOwnProperty = Object.prototype.hasOwnProperty.call(window!.performance, 'getEntriesByType')
         const originalDescriptor = Object.getOwnPropertyDescriptor(window!.performance, 'getEntriesByType')
@@ -1307,6 +1320,57 @@ describe('Lazy SessionRecording', () => {
                 })
             })
 
+            it('a $user_activity marker returns from idle, and other custom events do not', () => {
+                const lazy = sessionRecording['_lazyLoadedSessionRecording']
+                lazy['_isIdle'] = true
+
+                sessionRecording.onRRwebEmit(createCustomSnapshot({}, {}, 'some-other-tag') as eventWithTime)
+                expect(lazy['_isIdle']).toEqual(true)
+
+                const marker = addActivityMark({})
+
+                expect(lazy['_isIdle']).toEqual(false)
+                expect(_addCustomEvent).toHaveBeenCalledWith('sessionNoLongerIdle', expect.anything())
+                expect(lazy['_buffer'].data).toEqual([marker])
+            })
+
+            it('a $user_activity marker that rrweb delivers late still returns from idle after a newer mark', () => {
+                const lazy = sessionRecording['_lazyLoadedSessionRecording']
+                const delayedPayload = { reason: 'voice_turn' }
+                sessionRecording.tryAddCustomEvent('$user_activity', delayedPayload)
+                addActivityMark({})
+                lazy['_isIdle'] = true
+
+                sessionRecording.onRRwebEmit({
+                    type: EventType.Custom,
+                    timestamp: Date.now(),
+                    data: { tag: '$user_activity', payload: delayedPayload },
+                } as eventWithTime)
+
+                expect(lazy['_isIdle']).toEqual(false)
+            })
+
+            it('a $user_activity marker this recorder was not handed does not return from idle', () => {
+                const lazy = sessionRecording['_lazyLoadedSessionRecording']
+                lazy['_isIdle'] = true
+
+                sessionRecording.onRRwebEmit({
+                    type: EventType.Custom,
+                    timestamp: Date.now(),
+                    data: { tag: '$user_activity', payload: undefined },
+                } as eventWithTime)
+                expect(lazy['_isIdle']).toEqual(true)
+
+                addActivityMark({})
+                lazy['_isIdle'] = true
+
+                // what rrweb emits for a marker relayed from a recorded iframe, or added by another instance
+                sessionRecording.onRRwebEmit(
+                    createCustomSnapshot({}, { reason: 'voice_turn' }, '$user_activity') as eventWithTime
+                )
+                expect(lazy['_isIdle']).toEqual(true)
+            })
+
             it('drops idle custom events rather than appending to a nearly full buffer', () => {
                 const lazy = sessionRecording['_lazyLoadedSessionRecording']
                 lazy['_holdFlushUntilInteraction'] = false
@@ -2020,6 +2084,36 @@ describe('Lazy SessionRecording', () => {
                         expect.objectContaining({
                             $session_id: rotatedSessionId,
                             $snapshot_data: [meta, fullSnapshot, interaction],
+                        }),
+                        expect.any(Object)
+                    )
+                })
+
+                it('releases the hold on a $user_activity marker, as it does on an interaction', () => {
+                    const rotationTimestamp = rotateExternallyWhileUnknown()
+                    const meta = createMetaSnapshot({ timestamp: rotationTimestamp + 10 })
+                    const fullSnapshot = createFullSnapshot({ timestamp: rotationTimestamp + 20 })
+                    _emit(meta)
+                    _emit(fullSnapshot)
+
+                    // a marker this recorder was not handed keeps the hold
+                    const foreignMarker = createCustomSnapshot(
+                        { timestamp: rotationTimestamp + 500 },
+                        { reason: 'voice_turn' },
+                        '$user_activity'
+                    )
+                    _emit(foreignMarker)
+                    vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+                    expect(posthog.capture).not.toHaveBeenCalledWith('$snapshot', expect.anything(), expect.anything())
+
+                    const marker = addActivityMark({ timestamp: rotationTimestamp + 1000 })
+                    vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+
+                    expect(posthog.capture).toHaveBeenCalledWith(
+                        '$snapshot',
+                        expect.objectContaining({
+                            $session_id: rotatedSessionId,
+                            $snapshot_data: [meta, fullSnapshot, foreignMarker, marker],
                         }),
                         expect.any(Object)
                     )

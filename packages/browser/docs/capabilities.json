@@ -33,6 +33,7 @@
     "PostHog.isFeatureEnabled": "is-feature-enabled",
     "PostHog.is_capturing": "is-opt-out",
     "PostHog.logger": "logs",
+    "PostHog.markUserActivity": "start-session-recording",
     "PostHog.onActiveMatchingSurveysChanged": "surveys",
     "PostHog.onFeatureFlags": "on-feature-flags",
     "PostHog.onSessionId": "get-session-id",
