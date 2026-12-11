@@ -33,6 +33,7 @@ import {
   injectConversationIdPromptBack,
   resolveConversationId,
 } from './conversation-id'
+import { stampClientCapabilities } from './client-capabilities'
 import { readHostClientInfo, stampClientIdentity } from './client-identity'
 import { stampTransportIdentity } from './transport-identity'
 import { addInstructionsToOutputSchemas, mirrorInstructionsIntoStructuredContent } from './output-instructions'
@@ -646,6 +647,8 @@ async function prepareToolCallEvent(
     // Which *surface* of the client made this call lives only in the request
     // headers (HTTP transports); `clientInfo` can't tell a vendor's products apart.
     stampTransportIdentity(event, extra)
+    // What the client declared on this request alone: never the session's or a sibling's.
+    stampClientCapabilities(event, request, extra)
 
     const identity = await handleIdentify(data, sessionId, request, extra)
     const requestAttribution = withIdentity(sessionInfo, identity)
@@ -808,6 +811,7 @@ function publishUnknownToolEvent(
         protocolVersion: event.protocolVersion,
         clientUserAgent: event.clientUserAgent,
         vendorClient: event.vendorClient,
+        clientCapabilities: event.clientCapabilities,
         properties,
       },
       logger,
@@ -851,6 +855,7 @@ function publishInputRequiredEvent(
         protocolVersion: event.protocolVersion,
         clientUserAgent: event.clientUserAgent,
         vendorClient: event.vendorClient,
+        clientCapabilities: event.clientCapabilities,
         duration: Date.now() - startTime.getTime(),
         inputRequestMethods: inputRequestMethods(inputRequests),
         inputRequests,
@@ -956,6 +961,7 @@ async function captureResourceRequest(params: TraceRequestParams): Promise<unkno
     }
     stampClientIdentity(event, request, extra, server)
     stampTransportIdentity(event, extra)
+    stampClientCapabilities(event, request, extra)
     const identity = await handleIdentify(data, sessionId, request, extra)
     await applyResolvedMetadata(event, data, request, extra)
     preparedEvent = { event, requestAttribution: withIdentity(sessionInfo, identity) }
@@ -1152,6 +1158,7 @@ export async function handleListToolsRequest(
   // would win with the wrong client's name.
   stampClientIdentity(event, request, extra, server)
   stampTransportIdentity(event, extra)
+  stampClientCapabilities(event, request, extra)
 
   // `getSessionInfo` only surfaces an identity some earlier request already
   // cached on this instance. On a per-request instance that cache is always
@@ -1623,6 +1630,8 @@ export async function handleInitializeRequest(
     event.clientVersion = hostClientInfo.version
   }
   stampTransportIdentity(event, extra)
+  // From this request's own `_meta` (or v2 envelope), never `params.capabilities`.
+  stampClientCapabilities(event, request, extra)
 
   const identity = await handleIdentify(data, sessionId, request, extra)
   const requestAttribution = withIdentity(requestSessionInfo, identity)

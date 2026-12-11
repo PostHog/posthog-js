@@ -80,6 +80,7 @@ import {
   recognizeClient,
 } from './client-conversation'
 import type { ClientConversationRow } from './client-conversation'
+import { clientCapabilitiesFromMeta } from './client-capabilities'
 import { resolveClientIdentity } from './client-identity'
 import { validateServerBuild } from './server-build'
 import { GET_MORE_TOOLS_NAME, getReportMissingToolDescriptor } from './tools'
@@ -787,6 +788,7 @@ function baseEvent(eventType: MCPAnalyticsEventType, common: McpCaptureCommon): 
     properties: common.properties,
     eventOptions: common.eventOptions,
     groups: common.groups,
+    clientCapabilities: clientCapabilitiesFromMeta(common.requestMeta),
   }
   if (common.distinctId) {
     event.identifyActorGivenId = common.distinctId
