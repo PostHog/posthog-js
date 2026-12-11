@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.458.8
+
+### Patch Changes
+
+- [#6105](https://github.com/PostHog/posthog-js/pull/6105) [`f63ee6e`](https://github.com/PostHog/posthog-js/commit/f63ee6e1810cff8ee139cb8038eb6101b736f45e) Thanks [@ksvat](https://github.com/ksvat)! - Stop session replay on opt-out, send what it recorded before the opt-out and could already send, and start a new recording on opt-in
+  (2026-12-11)
+
 ## 1.458.7
 
 ### Patch Changes
