@@ -71,7 +71,7 @@ The script bundles both versions with the same esbuild settings and reports mini
 
 ### Core bundle size gate
 
-The `posthog-js bundle size gate` workflow builds a pull request and its base, then fails when `dist/module.js`, `dist/main.js`, `dist/array.js` or `dist/array.no-external.js` grows by more than the gzip limit set in [`scripts/check-core-bundle-size.mjs`](./scripts/check-core-bundle-size.mjs). Lazy load new code where you can. When the growth is intended, a maintainer adds the `bundle-size-increase-approved` label: the gate passes for that pull request only, and the next one is measured against the new `main`.
+The `Core bundle size gate` check in the `Bundled Size` workflow builds a pull request and its base, then fails when `dist/module.js`, `dist/main.js`, `dist/array.js` or `dist/array.no-external.js` grows by more than the gzip limit set in [`scripts/check-core-bundle-size.mjs`](./scripts/check-core-bundle-size.mjs). Lazy load new code where you can. When the growth is intended, a maintainer adds the `bundle-size-increase-approved` label: the gate passes for that pull request only, and the next one is measured against the new `main`.
 
 Unlike `pnpm bundle-size:array`, which approximates with esbuild, the gate measures the real Rolldown build. To run the same comparison locally, build `posthog-js` at both refs and compare their `dist` directories:
 
