@@ -656,6 +656,27 @@ export type PostHogOptions = Omit<
    */
   before_send?: BeforeSendFn | BeforeSendFn[]
   /**
+   * Keeps this fraction (0 to 1) of AI traces and drops the rest, deciding per `$ai_trace_id`
+   * so every event in a trace is kept or dropped together.
+   *
+   * Applies to events whose name starts with `$ai_` and that carry a non-blank string
+   * `$ai_trace_id`, including one from `withContext()` or `register()`, on every capture method and
+   * the `@posthog/ai` integrations. Other events (including `$exception` events from `@posthog/ai`)
+   * and AI events without a string trace id are always sent. The `@posthog/ai` OpenTelemetry span
+   * processor and exporter are not sampled.
+   *
+   * Sampling runs before feature flag evaluation and `beforeSend`, so a dropped event makes no
+   * `/flags` request and the hook never sees it. `captureAi()` still returns the event's uuid, and
+   * `prepareEventMessage()` rejects with `null`. Kept events get `$ai_trace_sample_rate` set to this
+   * rate; PostHog does not yet scale counts or costs by it.
+   *
+   * When unset, `POSTHOG_AI_TRACE_SAMPLE_RATE` is read. A value that is not a number from 0 to 1
+   * logs one warning and turns sampling off.
+   *
+   * @default undefined (no sampling)
+   */
+  aiTraceSampleRate?: number
+  /**
    * Evaluation contexts for feature flags.
    * When set, only feature flags that have at least one matching evaluation tag
    * will be evaluated for this SDK instance. Feature flags with no evaluation tags
