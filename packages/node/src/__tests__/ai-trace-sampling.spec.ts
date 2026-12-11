@@ -144,6 +144,11 @@ describe('aiTraceSampleRate', () => {
     const kept = await prepare(unset, '$ai_generation', { $ai_trace_id: 'a' })
     expect('$ai_trace_sample_rate' in kept.properties).toBe(false)
 
+    for (const decimal of [' .8 ', '8e-1', '+0.80']) {
+      vi.stubEnv(AI_TRACE_SAMPLE_RATE_ENV_VAR, decimal)
+      expect(await prepare(harness.makeClient(), '$ai_generation', { $ai_trace_id: 'a' })).toBeNull()
+    }
+
     vi.stubEnv(AI_TRACE_SAMPLE_RATE_ENV_VAR, '0.8')
     const explicitUndefined = harness.makeClient({ aiTraceSampleRate: undefined })
     expect(await prepare(explicitUndefined, '$ai_generation', { $ai_trace_id: 'a' })).toBeNull()
@@ -159,6 +164,9 @@ describe('aiTraceSampleRate', () => {
     ['an out-of-range option', { aiTraceSampleRate: 1.5 }, '', 'aiTraceSampleRate'],
     ['a NaN option', { aiTraceSampleRate: Number.NaN }, '', 'aiTraceSampleRate'],
     ['a non-numeric env var', {}, 'half', AI_TRACE_SAMPLE_RATE_ENV_VAR],
+    ['a hex env var', {}, '0x0', AI_TRACE_SAMPLE_RATE_ENV_VAR],
+    ['a binary env var', {}, '0b1', AI_TRACE_SAMPLE_RATE_ENV_VAR],
+    ['an octal env var', {}, '0o1', AI_TRACE_SAMPLE_RATE_ENV_VAR],
   ])('warns once and turns sampling off for %s', async (_name, options, envValue, source) => {
     vi.stubEnv(AI_TRACE_SAMPLE_RATE_ENV_VAR, envValue)
     const posthog = harness.makeClient(options)

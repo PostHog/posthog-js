@@ -8,6 +8,8 @@ export async function keepsAiTrace(traceId: string, rate: number): Promise<boole
   return (await getFeatureFlagHash('ai_trace', traceId)) < rate
 }
 
+const DECIMAL_NUMBER = /^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i
+
 function readEnvRate(): string | undefined {
   const value = typeof process !== 'undefined' ? process.env?.[AI_TRACE_SAMPLE_RATE_ENV_VAR] : undefined
   return value === undefined || value.trim() === '' ? undefined : value
@@ -22,7 +24,9 @@ export function resolveAiTraceSampleRate(option: unknown, warn: (message: string
       return undefined
     }
     source = AI_TRACE_SAMPLE_RATE_ENV_VAR
-    rate = Number(envValue.trim())
+    // Decimal only, as posthog-python's float() parses it; Number() would also accept 0x, 0b and 0o.
+    const trimmed = envValue.trim()
+    rate = DECIMAL_NUMBER.test(trimmed) ? Number(trimmed) : Number.NaN
   }
   if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0 || rate > 1) {
     warn(`${source} must be a number from 0 to 1; AI trace sampling is off.`)
