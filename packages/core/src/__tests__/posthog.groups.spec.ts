@@ -5,6 +5,7 @@ import {
   parseBody,
   waitForPromises,
 } from '@/testing'
+import { PostHogPersistedProperty } from '@/types'
 
 describe('PostHog Core', () => {
   let posthog: PostHogCoreTestClient
@@ -39,6 +40,48 @@ describe('PostHog Core', () => {
           posthog: 'team-2',
           other: 'foo',
         },
+      })
+    })
+
+    it('should drop flag group properties only for groups whose key is replaced', async () => {
+      posthog.group('company', 'company-a')
+      posthog.setGroupPropertiesForFlags({
+        company: { plan: 'enterprise' },
+        project: { tier: 'pro' },
+        team: { size: 'small' },
+      })
+      posthog.group('project', 'project-a')
+      posthog.group('company', 'company-b')
+      await waitForPromises()
+
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.GroupProperties)).toEqual({
+        project: { tier: 'pro' },
+        team: { size: 'small' },
+      })
+    })
+
+    it('should keep flag group properties when the same key changes type', async () => {
+      posthog.group('company', 42)
+      posthog.setGroupPropertiesForFlags({ company: { plan: 'enterprise' } })
+      posthog.group('company', '42')
+      await waitForPromises()
+
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.GroupProperties)).toEqual({
+        company: { plan: 'enterprise' },
+      })
+    })
+
+    it.each([
+      ['capture', (client: PostHogCoreTestClient) => client.capture('view', { $groups: { company: 'company-b' } })],
+      ['identify', (client: PostHogCoreTestClient) => client.identify('id-1', { $groups: { company: 'company-b' } })],
+    ])('should keep flag group properties when %s() carries $groups in the legacy order', async (_, call) => {
+      posthog.group('company', 'company-a')
+      posthog.setGroupPropertiesForFlags({ company: { plan: 'enterprise' } })
+      call(posthog)
+      await waitForPromises()
+
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.GroupProperties)).toEqual({
+        company: { plan: 'enterprise' },
       })
     })
 
