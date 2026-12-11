@@ -1,9 +1,11 @@
 import { AppState, type AppStateStatus, Dimensions, Linking, Platform } from 'react-native'
 
 import {
+  BeforeSendFn,
   CaptureLogOptions,
   CaptureLogger,
   JsonType,
+  PostHogAutocaptureElement,
   PostHogCoreBase,
   PostHogCoreOptions,
   PostHogEventProperties,
@@ -287,11 +289,28 @@ export interface PostHogOptions extends Omit<
    */
   maxBatchSize?: number
   /**
-   * Allows you to provide the storage type.
-   * 'file' will try to load the best available storage, the provided 'customStorage', 'customAsyncStorage' or in-memory storage.
+   * Maximum retry count for non-event HTTP requests such as logs and surveys.
+   *
+   * Feature flag requests use `featureFlagsRequestMaxRetries`. Event capture requests ignore this
+   * option and retry queued events with backoff up to 30 seconds.
+   *
+   * @default 3
+   */
+  fetchRetryCount?: number
+  /**
+   * Delay in milliseconds between retries for non-event HTTP requests (logs, surveys, and feature flags).
+   * Event capture requests ignore this option and retry queued events with backoff up to 30 seconds.
+   *
+   * @default 3000
+   */
+  fetchRetryDelay?: number
+  /**
+   * Storage backend for persisted state and queued events.
+   * `'file'` picks the best available storage (`customStorage`, `expo-file-system`, or
+   * `@react-native-async-storage/async-storage`), falling back to in-memory storage during web SSR.
    *
    * Events captured offline stay in the queue. A flush that fails with a network error keeps them and retries later.
-   * With 'file', the queue is stored on the device and survives an app restart.
+   * With `'file'`, the queue is stored on the device and survives an app restart.
    *
    * @default 'file'
    */
@@ -531,6 +550,47 @@ export interface PostHogOptions extends Omit<
    * throwing implementation does the same after 10 seconds.
    */
   pushIdentityProvider?: PostHogPushIdentityProvider
+
+  /**
+   * Modifies, filters, or drops JavaScript events before they're queued. Pass a single function or
+   * an array of functions that run in order. Return the event to send it, or `null` to drop it. A
+   * hook that throws also drops the event.
+   *
+   * Use it to filter autocaptured `$screen` events by `$screen_name` or drop specific events by
+   * `event.event`. You can also log events locally or redact sensitive properties.
+   *
+   * On `$exception` events, you can add custom properties, override `$exception_fingerprint`, or
+   * drop matching `$exception_list[0].type` entries.
+   *
+   * Runs only on events captured in JavaScript. Native events captured by
+   * `@posthog/react-native-plugin` (native crashes from the previous launch, push notification
+   * opens, and session replay) never reach it, though fatal JavaScript errors sent natively pass
+   * through both. Use `PosthogReactNativePlugin.addBeforeSend` in Swift or Kotlin to filter native
+   * events: https://posthog.com/docs/error-tracking/installation/react-native#filtering-native-events-with-addbeforesend
+   */
+  before_send?: BeforeSendFn | BeforeSendFn[]
+
+  /**
+   * Hostnames to inject `X-POSTHOG-DISTINCT-ID` and `X-POSTHOG-SESSION-ID` headers on for outgoing
+   * global `fetch` requests, linking React Native requests to backend events, errors, session
+   * replays, and LLM traces.
+   *
+   * Hostnames match exactly, so pass hostnames only without protocol or path (for example
+   * `['api.example.com']`). Headers are added only when those values are available.
+   */
+  addTracingHeaders?: string[]
+
+  /**
+   * Seeds identity (`distinctId`, `isIdentifiedId`) and feature flags (`featureFlags`,
+   * `featureFlagPayloads`) at initialization so they're available before the first `/flags` request
+   * finishes.
+   *
+   * Bootstrapped identity doesn't overwrite a persisted `distinctId`, or a persisted `anonymousId`
+   * when `isIdentifiedId` isn't set. Persisted flags take precedence over bootstrapped flags, and
+   * the first complete `/flags` response replaces bootstrapped flags.
+   * See https://posthog.com/docs/libraries/bootstrapping
+   */
+  bootstrap?: PostHogCoreOptions['bootstrap']
 }
 
 /**
@@ -2000,9 +2060,11 @@ export class PostHog extends PostHogCoreBase {
   /**
    * Registers super properties that are sent with every event.
    *
-   * Super properties are properties associated with events that are set once and then sent with every capture call.
-   * They persist across sessions and are stored locally. A registered `$process_person_profile` is left off
-   * `$identify`, `$create_alias`, `$merge_dangerously`, `$groupidentify`, `$set` and `$set_once` events.
+   * Super properties attach to every captured event, including `$screen`, autocaptured touches, and
+   * custom events. They persist across sessions in local storage. This sets event properties only,
+   * not person properties. Use `setPersonProperties()` or `$set`/`$set_once` to set person properties.
+   * A registered `$process_person_profile` is left off `$identify`, `$create_alias`,
+   * `$merge_dangerously`, `$groupidentify`, `$set`, and `$set_once` events.
    *
    * {@label Capture}
    *
@@ -2632,7 +2694,9 @@ export class PostHog extends PostHogCoreBase {
    * first load, or for a key that isn't in the loaded flags.
    *
    * Globally inactive flags are omitted from remote responses, so they read as `undefined` rather
-   * than `false`.
+   * than `false`. Cached flag values persist in device storage with no TTL until a successful reload
+   * updates them or `reset()` clears them, so returning users may read cached values until the
+   * startup refresh finishes.
    *
    * {@label Feature flags}
    *
@@ -2942,8 +3006,9 @@ export class PostHog extends PostHogCoreBase {
   /**
    * Associates the current user with a group.
    *
-   * Group analytics allows you to associate the events for that person's session with a group (e.g. teams, organizations, etc.).
-   * This is a paid feature and is not available on the open-source or free cloud plan.
+   * Group analytics associates the events for a person's session with a group (such as a team or
+   * organization). Passed group properties are automatically cached for feature flag evaluation.
+   * This is a paid feature and isn't available on the open-source or free cloud plan.
    *
    * {@label Group analytics}
    *
@@ -3213,11 +3278,26 @@ export class PostHog extends PostHogCoreBase {
   /**
    * Captures an event.
    *
+   * Include `$set` or `$set_once` inside `properties` to update person properties alongside the
+   * event. `$set_once` sets a property only if the user doesn't already have it set.
+   *
+   * `$set` and `$set_once` take effect only once a person profile exists under the default
+   * `personProfiles: 'identified_only'`, such as after `identify()` or `setPersonProperties()`.
+   *
    * {@label Capture}
    *
    * @example
    * ```js
    * posthog.capture('signed_up', { plan: 'pro' })
+   * ```
+   *
+   * @example
+   * ```js
+   * // Set person properties alongside an event
+   * posthog.capture('signed_up', {
+   *   $set: { plan: 'pro' },
+   *   $set_once: { initial_referrer: 'app_store' },
+   * })
    * ```
    *
    * @example
@@ -3234,6 +3314,31 @@ export class PostHog extends PostHogCoreBase {
    */
   capture(event: string, properties?: PostHogEventProperties, options?: PostHogCaptureOptions): void {
     super.capture(event, properties, options)
+  }
+
+  /**
+   * Captures a `$autocapture` interaction event with a snapshot of the touched view hierarchy.
+   *
+   * `PostHogProvider` calls this automatically for touches on its children when `captureTouches` is
+   * enabled in `autocapture`. Configure element labels (`ph-label`), exclusions (`ph-no-capture`),
+   * and captured props through `PostHogAutocaptureOptions`.
+   *
+   * {@label Capture}
+   *
+   * @public
+   *
+   * @param eventType - Interaction type such as `'touch'` or `'click'`
+   * @param elements - Captured React view hierarchy snapshot
+   * @param properties - Optional properties attached to the `$autocapture` event
+   * @param options - Optional capture options
+   */
+  autocapture(
+    eventType: string,
+    elements: PostHogAutocaptureElement[],
+    properties?: PostHogEventProperties,
+    options?: PostHogCaptureOptions
+  ): void {
+    super.autocapture(eventType, elements, properties, options)
   }
 
   /**
@@ -3996,7 +4101,10 @@ export class PostHog extends PostHogCoreBase {
   }
 
   /**
-   * Associates events with a specific user. Learn more about [identifying users](https://posthog.com/docs/product-analytics/identify)
+   * Associates events with a specific user. Call `identify()` as soon as you can, typically right
+   * after login, to link all previously tracked anonymous events to the user. Passed person
+   * properties are also cached automatically for feature flag evaluation. Learn more about
+   * [identifying users](https://posthog.com/docs/product-analytics/identify).
    *
    * {@label Identification}
    *
@@ -4105,7 +4213,9 @@ export class PostHog extends PostHogCoreBase {
    * are omitted.
    * These exception-only fields are separate from the static app metadata controlled by
    * `customAppProperties`, including the existing `$app_version` and `$app_build`.
-   * Override these fields with `additionalProperties`, or remove them using `before_send`.
+   * Override these fields with `additionalProperties`, or remove them using `before_send`. You can
+   * also use `before_send` to override `$exception_fingerprint` for custom grouping, or return `null`
+   * to drop exceptions matching `event.properties?.['$exception_list']?.[0]?.type`.
    *
    * {@label Error tracking}
    *
