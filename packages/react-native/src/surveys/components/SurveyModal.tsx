@@ -192,6 +192,7 @@ export function SurveyModal(props: SurveyModalProps): JSX.Element | null {
                       appearance={appearance}
                       onResponsesChange={setResponses}
                       onSubmit={() => setIsSurveySent(true)}
+                      hasCloseButton
                     />
                   )}
                 </View>

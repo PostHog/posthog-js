@@ -35,7 +35,7 @@ import {
     SURVEY_CAPTURING_DISABLED,
 } from './utils/survey-utils'
 import { isArray, isNull, isNumber, isUndefined } from '@posthog/core'
-import { recordSurveyAnswer, surveyHasResponses } from '@posthog/core/surveys'
+import { recordSurveyAnswer, shouldHideLinkQuestionButton, surveyHasResponses } from '@posthog/core/surveys'
 import type { Properties } from '@posthog/types'
 import { ConfirmationMessage } from './surveys/components/ConfirmationMessage'
 import { IntroScreen } from './surveys/components/IntroScreen'
@@ -1965,7 +1965,10 @@ export function Questions({
         return null
     }
 
-    const renderCancelButton = isPopup && survey.appearance?.hideCancelButton !== true
+    // Only a popup renders a close button. A link question with no button can only be closed, so it
+    // keeps the close button even with hideCancelButton.
+    const hidesLinkButton = shouldHideLinkQuestionButton(survey, currentQuestion, isPopup)
+    const renderCancelButton = isPopup && (survey.appearance?.hideCancelButton !== true || hidesLinkButton)
 
     return (
         <form className="survey-form" name="surveyForm">
@@ -1995,6 +1998,7 @@ export function Questions({
                         : undefined,
                     canGoBack,
                     onBack: onBackButtonClick,
+                    hideLinkButton: hidesLinkButton,
                 })}
             </div>
         </form>
@@ -2122,6 +2126,7 @@ export function FeedbackWidget({
 interface GetQuestionComponentProps extends CommonQuestionProps {
     question: SurveyQuestion
     displayQuestionIndex: number
+    hideLinkButton?: boolean | undefined
 }
 
 const getQuestionComponent = ({
@@ -2134,6 +2139,7 @@ const getQuestionComponent = ({
     initialValue,
     canGoBack,
     onBack,
+    hideLinkButton,
 }: GetQuestionComponentProps): JSX.Element | null => {
     const baseProps = {
         forceDisableHtml,
@@ -2154,7 +2160,7 @@ const getQuestionComponent = ({
         case SurveyQuestionType.Open:
             return <OpenTextQuestion {...baseProps} question={question} key={question.id} />
         case SurveyQuestionType.Link:
-            return <LinkQuestion {...baseProps} question={question} key={question.id} />
+            return <LinkQuestion {...baseProps} question={question} hideButton={hideLinkButton} key={question.id} />
         case SurveyQuestionType.Rating:
             return <RatingQuestion {...baseProps} question={question} key={question.id} />
         case SurveyQuestionType.SingleChoice:

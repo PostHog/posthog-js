@@ -5206,10 +5206,11 @@ recorded on the span and rethrown unchanged.
 
 #### Type Declaration
 
-| Name | Type |
-| ------ | ------ |
-| `link?` | `string` \| `null` |
-| `type` | *typeof* `SurveyQuestionType.Link` |
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `hideButton?` | `boolean` | Hides the button, so the survey shows only its text and a close button. Honored only when this is the survey's one question and the survey shows a close button: a web popup or the React Native survey modal. Inline web surveys, and SDKs without support for it, keep the button. |
+| `link?` | `string` \| `null` | - |
+| `type` | *typeof* `SurveyQuestionType.Link` | - |
 
 ### `LogAttributes`
 
