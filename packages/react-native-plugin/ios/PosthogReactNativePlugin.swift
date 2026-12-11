@@ -196,6 +196,18 @@ private final class SetupWindow {
     }
 }
 
+/// Whether the shared instance is set up: posthog-ios answers an empty id until it is.
+private var isSharedInstanceSetUp: Bool {
+    !PostHogSDK.shared.getAnonymousId().isEmpty
+}
+
+/// Whether native holds an identified user other than the JS one, rather than an anonymous user or the
+/// same person moving from anonymous to identified.
+func isAnotherUser(_ nativeDistinctId: String, nativeAnonymousId: String, distinctId: String, anonymousId: String) -> Bool {
+    !nativeDistinctId.isEmpty && nativeDistinctId != nativeAnonymousId && !distinctId.isEmpty
+        && nativeDistinctId != distinctId && nativeDistinctId != anonymousId
+}
+
 // A nil identity token sends the request unauthenticated, which a project requiring
 // identity verification rejects server-side. Log the reason so that failure is greppable
 // and distinct from a host that deliberately returned nil.
@@ -206,7 +218,46 @@ private func declinePushIdentity(_ completion: (String?) -> Void, _ reason: Stri
 
 @objc(PosthogReactNativePlugin)
 public class PosthogReactNativePlugin: RCTEventEmitter {
-    private var config: PostHogConfig?
+    private static let configLock = NSLock()
+    private static var _ownConfig: PostHogConfig?
+
+    /// The config the plugin set the shared instance up with. Static, because a JS reload creates a
+    /// new module while the shared instance keeps running.
+    private static var ownConfig: PostHogConfig? {
+        get {
+            configLock.lock()
+            defer { configLock.unlock() }
+            return _ownConfig
+        }
+        set {
+            configLock.lock()
+            defer { configLock.unlock() }
+            _ownConfig = newValue
+        }
+    }
+
+    private static var _bridgesIdentity = true
+
+    /// Whether JS identity, consent, the session id and the app language are written to the shared
+    /// instance. `false` once a JS reload brings another project, so its state never reaches the old one.
+    private static var bridgesIdentity: Bool {
+        get {
+            configLock.lock()
+            defer { configLock.unlock() }
+            return _bridgesIdentity
+        }
+        set {
+            configLock.lock()
+            defer { configLock.unlock() }
+            _bridgesIdentity = newValue
+        }
+    }
+
+    /// The config of the running shared instance when the plugin set it up and JS identity follows
+    /// it, otherwise `nil`.
+    private static func runningConfig() -> PostHogConfig? {
+        isSharedInstanceSetUp && bridgesIdentity ? ownConfig : nil
+    }
 
     private static let appBeforeSendLock = NSLock()
     private static var appBeforeSend: [BeforeSendBlock] = []
@@ -334,11 +385,62 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         let host = sdkOptions["host"] as? String ?? PostHogConfig.defaultHost
         let debug = sdkOptions["debug"] as? Bool ?? false
 
+        let distinctId = sdkOptions["distinctId"] as? String ?? ""
+        let anonymousId = sdkOptions["anonymousId"] as? String ?? ""
+        let jsOptedOut = sdkOptions["optOut"] as? Bool ?? false
+        let sdkVersion = sdkOptions["sdkVersion"] as? String ?? ""
+
+        // React Native rethrows fatal JS errors natively (RCTFatalException / ExceptionsManager).
+        // Drop that report only when the JS layer saw the crash. Fatals that bypass the JS handler,
+        // such as React render errors, have no marker and are reported natively instead.
+        // A JS layer that sends no flag marks nothing, so its launch's reports are always dropped.
+        if fatalExceptionMarker {
+            do {
+                try JsFatalMarkers.shared.useMarkers()
+            } catch {
+                hedgeLog("Failed to record the fatal JS marker state: \(error.localizedDescription)")
+            }
+        }
+
+        // posthog-ios ignores a second setup(), so when the shared instance is already running, such
+        // as after a JS reload, use it instead of building a config it would reject, unless it
+        // belongs to another project.
+        let adopting = isSharedInstanceSetUp
+        if adopting {
+            PosthogReactNativePlugin.bridgesIdentity = Self.isSameProjectAsRunning(projectToken: projectToken, host: host)
+            guard PosthogReactNativePlugin.bridgesIdentity else {
+                hedgeLog("PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, so it keeps its own identity and settings until the app restarts.")
+                if jsOptedOut {
+                    PostHogSDK.shared.optOut()
+                }
+                resolve(nil)
+                return
+            }
+        }
+
         PostHogSessionManager.shared.setSessionId(sessionId)
+        // Set before setup so the push open setup captures on a cold launch carries it. The shared
+        // instance keeps it across setup, and nil clears a value an earlier JS client left.
+        PostHogSDK.shared.setAppLanguage(sdkOptions["appLanguage"] as? String)
+
+        if adopting {
+            adoptRunningInstance(
+                distinctId: distinctId,
+                anonymousId: anonymousId,
+                optOut: sdkOptions["optOut"] as? Bool,
+                sdkVersion: sdkVersion,
+                sessionReplayEnabled: sessionReplayEnabled,
+                sdkReplayConfig: sdkReplayConfig,
+                decideReplayConfig: decideReplayConfig,
+                nativeErrorTrackingAutocapture: nativeErrorTrackingAutocapture,
+                pushConfig: pushConfig
+            )
+            resolve(nil)
+            return
+        }
 
         let config = PostHogConfig(projectToken: projectToken, host: host)
-        config.captureApplicationLifecycleEvents = false
-        config.captureScreenViews = false
+        PosthogReactNativePlugin.applyReactNativeDefaults(config)
         config.debug = debug
         config.errorTrackingConfig.autoCapture = nativeErrorTrackingAutocapture
 
@@ -365,125 +467,23 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             }
         #endif
 
-        let distinctId = sdkOptions["distinctId"] as? String ?? ""
-        let anonymousId = sdkOptions["anonymousId"] as? String ?? ""
-        let jsOptedOut = sdkOptions["optOut"] as? Bool ?? false
         let setupWindow = SetupWindow(distinctId: distinctId)
         // Every exit below is past the point where native storage carries the ids, or past a
         // failure that left the SDK disabled, so no path can leave the window armed.
         defer { setupWindow.settled() }
+        PosthogReactNativePlugin.setBeforeSend(config, setupWindow: setupWindow)
 
-        // React Native rethrows fatal JS errors natively (RCTFatalException / ExceptionsManager).
-        // Drop that report only when the JS layer saw the crash. Fatals that bypass the JS handler,
-        // such as React render errors, have no marker and are reported natively instead.
-        // A JS layer that sends no flag marks nothing, so its launch's reports are always dropped.
-        let jsFatalMarkers = JsFatalMarkers.shared
-        if fatalExceptionMarker {
-            do {
-                try jsFatalMarkers.useMarkers()
-            } catch {
-                hedgeLog("Failed to record the fatal JS marker state: \(error.localizedDescription)")
-            }
-        }
-        let pluginBeforeSend: BeforeSendBlock = { event in
-            // The JS layer's own fatal capture is the event we want; only native re-reports
-            // of a crash JS already captured are duplicates. Matching the event name as well
-            // as the thread-local keeps anything else posthog-ios emits on this thread during
-            // the call from having this event's properties written over it.
-            if event.event == "$exception", let jsProperties = jsFatalCaptureProperties {
-                // posthog-ios 4.0 lets caller properties win over its own values, so this
-                // re-applies what JS already sent. It keeps what JS decided final —
-                // `$process_person_profile` from `personProfiles: 'never'`, or any value the
-                // app's `before_send` rewrote.
-                // On Android, the module restores only `$process_person_profile` and `$is_identified`.
-                // A null `$is_identified` from JS removes native's value, as on Android.
-                for (key, value) in jsProperties {
-                    if key == "$is_identified", value is NSNull {
-                        event.properties.removeValue(forKey: key)
-                    } else {
-                        event.properties[key] = value
-                    }
-                }
-                return event
-            }
-            if let texts = reactNativeFatalJsErrorTexts(event) {
-                return jsFatalMarkers.isJsHandledFatal(texts) ? nil : event
-            }
-            // Only the replayed tap. `setup()` also replays the previous launch's crash report,
-            // and that `$exception` carries the distinct id recorded at crash time, which stands.
-            if event.event == "$push_notification_opened", let distinctId = setupWindow.pendingDistinctId {
-                event.distinctId = distinctId
-            }
-            return event
-        }
-        // The app's blocks run after the plugin's, so they see the properties JS decided and
-        // can't strip the text the fatal JS dedupe reads. They're read per event, so blocks the
-        // app adds after setup apply too.
-        config.setBeforeSend(pluginBeforeSend, { event in PosthogReactNativePlugin.runAppBeforeSend(event) })
-
-        // Surveys and session replay are iOS-only in posthog-ios, so the APIs below
-        // don't exist on macOS. macOS gets error tracking only.
-        #if os(iOS)
-            // Surveys render in JS, so turn off native surveys whenever posthog-ios was built with them.
-            // `config.surveys` exists only when posthog-ios's `Surveys` trait is on. SwiftPM turns the
-            // trait on if any package in the app asks for posthog-ios's default traits, even though
-            // Package.swift leaves it out, so check for the setter at runtime.
-            if config.responds(to: NSSelectorFromString("setSurveys:")) {
-                config.setValue(false, forKey: "surveys")
-            }
-
-            // Always apply the session replay configuration so that recording started later
-            // (e.g. startRecording or a linked feature flag) uses the right masking;
-            // sessionReplayEnabled only controls whether recording starts at setup.
-            config.sessionReplay = sessionReplayEnabled
-            config.sessionReplayConfig.captureTouches = sdkReplayConfig["captureTouches"] as? Bool ?? true
-
-            let maskAllTextInputs = sdkReplayConfig["maskAllTextInputs"] as? Bool ?? true
-            config.sessionReplayConfig.maskAllTextInputs = maskAllTextInputs
-
-            let maskAllImages = sdkReplayConfig["maskAllImages"] as? Bool ?? true
-            config.sessionReplayConfig.maskAllImages = maskAllImages
-
-            let maskAllSandboxedViews = sdkReplayConfig["maskAllSandboxedViews"] as? Bool ?? true
-            config.sessionReplayConfig.maskAllSandboxedViews = maskAllSandboxedViews
-
-            let throttleDelayMs = sdkReplayConfig["throttleDelayMs"] as? Int ?? 1000
-
-            let timeInterval: TimeInterval = Double(throttleDelayMs) / 1000.0
-            config.sessionReplayConfig.throttleDelay = timeInterval
-
-            let captureNetworkTelemetry = sdkReplayConfig["captureNetworkTelemetry"] as? Bool ?? true
-            config.sessionReplayConfig.captureNetworkTelemetry = captureNetworkTelemetry
-
-            let captureLog = sdkReplayConfig["captureLog"] as? Bool ?? true
-            config.sessionReplayConfig.captureLogs = captureLog
-
-            config.sessionReplayConfig.sampleRate = sdkReplayConfig["sampleRate"] as? NSNumber
-
-            // posthog-ios 4.0 removed background capture, so screenshotModeBackgroundCapture is ignored.
-            config.sessionReplayConfig.captureMethod = sdkReplayConfig["iOSCaptureMethod"] as? String == "gpu" ? .gpu : .standard
-
-            let endpoint = decideReplayConfig["endpoint"] as? String ?? ""
-            if !endpoint.isEmpty {
-                config.snapshotEndpoint = endpoint
-            }
-        #endif
-
-        let sdkVersion = sdkOptions["sdkVersion"] as? String ?? ""
+        PosthogReactNativePlugin.applySessionReplayConfig(
+            config, enabled: sessionReplayEnabled, sdkReplayConfig: sdkReplayConfig, decideReplayConfig: decideReplayConfig
+        )
 
         let flushAt = sdkOptions["flushAt"] as? Int ?? 20
         config.flushAt = flushAt
 
         config.optOut = jsOptedOut
-        // JS owns consent: posthog-js core keeps its own store, so the value above is the answer,
-        // not a default the SDK may override from its own disk copy.
-        config.persistOptOut = false
         // JS owns flags; it tells us when the native preload would be a duplicate. posthog-ios
         // has no remoteConfig switch to mirror — it deprecated the option and always loads.
         config.preloadFeatureFlags = sdkOptions["preloadFeatureFlags"] as? Bool ?? true
-        // React Native apps usually translate in JS, so the bundle's localization is often just the
-        // development region. JS reports the language it displays through setAppLanguage instead.
-        config.detectAppLanguage = false
 
         // Forward custom headers (e.g. Authorization for a reverse proxy) so the native SDK
         // attaches them to the requests it sends directly (session replay, crash uploads).
@@ -517,43 +517,234 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         // how the native SDK handles a 401 on the subscription call.
         if pushConfig["pushIdentityProviderEnabled"] as? Bool == true {
             PosthogReactNativePlugin.pushInstance = self
-            config.pushIdentityProvider = { distinctId, appId, completion in
-                DispatchQueue.main.async {
-                    guard let instance = PosthogReactNativePlugin.pushInstance, instance.hasPushListeners else {
-                        declinePushIdentity(completion, "no JS listener attached")
-                        return
-                    }
-                    let requestId = UUID().uuidString
-                    instance.pushIdentityCompletions[requestId] = completion
-                    instance.sendEvent(
-                        withName: PosthogReactNativePlugin.pushIdentityEvent,
-                        body: ["requestId": requestId, "distinctId": distinctId, "appId": appId]
-                    )
-                    // The native SDK's own 10s mint watchdog handles the fallback; this only
-                    // drops the entry so a late JS reply is ignored and the closure doesn't leak.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak instance] in
-                        instance?.pushIdentityCompletions.removeValue(forKey: requestId)
-                    }
-                }
-            }
+            config.pushIdentityProvider = PosthogReactNativePlugin.makePushIdentityProvider()
         }
 
-        // Set before setup so the push open setup captures on a cold launch carries it. The shared
-        // instance keeps it across setup, and nil clears a value an earlier JS client left.
-        PostHogSDK.shared.setAppLanguage(sdkOptions["appLanguage"] as? String)
         PostHogSDK.shared.setup(config)
 
-        self.config = config
-
-        guard let storageManager = self.config?.storageManager else {
+        guard let storageManager = config.storageManager else {
             hedgeLog("Storage manager is not available in the config.")
             resolve(nil)
             return
         }
+        PosthogReactNativePlugin.ownConfig = config
+        PosthogReactNativePlugin.bridgesIdentity = true
 
         setIdentify(storageManager, distinctId: distinctId, anonymousId: anonymousId)
 
         resolve(nil)
+    }
+
+    // Resolves the live module at call time, so it outlives the module that installed it.
+    private static func makePushIdentityProvider() -> @Sendable (String, String, @escaping @Sendable (String?) -> Void) -> Void {
+        { distinctId, appId, completion in
+            DispatchQueue.main.async {
+                guard let instance = PosthogReactNativePlugin.pushInstance, instance.hasPushListeners else {
+                    declinePushIdentity(completion, "no JS listener attached")
+                    return
+                }
+                let requestId = UUID().uuidString
+                instance.pushIdentityCompletions[requestId] = completion
+                instance.sendEvent(
+                    withName: PosthogReactNativePlugin.pushIdentityEvent,
+                    body: ["requestId": requestId, "distinctId": distinctId, "appId": appId]
+                )
+                // The native SDK's own 10s mint watchdog handles the fallback; this only
+                // drops the entry so a late JS reply is ignored and the closure doesn't leak.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak instance] in
+                    instance?.pushIdentityCompletions.removeValue(forKey: requestId)
+                }
+            }
+        }
+    }
+
+    /// Settings the plugin applies to every config it builds.
+    private static func applyReactNativeDefaults(_ config: PostHogConfig) {
+        config.captureApplicationLifecycleEvents = false
+        config.captureScreenViews = false
+        // JS owns consent: posthog-js core keeps its own store, so `config.optOut` is the answer,
+        // not a default the SDK may override from its own disk copy.
+        config.persistOptOut = false
+        // React Native apps usually translate in JS, so the bundle's localization is often just the
+        // development region. JS reports the language it displays through setAppLanguage instead.
+        config.detectAppLanguage = false
+        #if os(iOS)
+            // Surveys render in JS, so turn off native surveys whenever posthog-ios was built with them.
+            // `config.surveys` exists only when posthog-ios's `Surveys` trait is on. SwiftPM turns the
+            // trait on if any package in the app asks for posthog-ios's default traits, even though
+            // Package.swift leaves it out, so check for the setter at runtime.
+            if config.responds(to: NSSelectorFromString("setSurveys:")) {
+                config.setValue(false, forKey: "surveys")
+            }
+        #endif
+    }
+
+    private static func setBeforeSend(_ config: PostHogConfig, setupWindow: SetupWindow?) {
+        let jsFatalMarkers = JsFatalMarkers.shared
+        let pluginBeforeSend: BeforeSendBlock = { event in
+            // The JS layer's own fatal capture is the event we want; only native re-reports
+            // of a crash JS already captured are duplicates. Matching the event name as well
+            // as the thread-local keeps anything else posthog-ios emits on this thread during
+            // the call from having this event's properties written over it.
+            if event.event == "$exception", let jsProperties = jsFatalCaptureProperties {
+                // posthog-ios 4.0 lets caller properties win over its own values, so this
+                // re-applies what JS already sent. It keeps what JS decided final —
+                // `$process_person_profile` from `personProfiles: 'never'`, or any value the
+                // app's `before_send` rewrote.
+                // On Android, the module restores only `$process_person_profile` and `$is_identified`.
+                // A null `$is_identified` from JS removes native's value, as on Android.
+                for (key, value) in jsProperties {
+                    if key == "$is_identified", value is NSNull {
+                        event.properties.removeValue(forKey: key)
+                    } else {
+                        event.properties[key] = value
+                    }
+                }
+                return event
+            }
+            if let texts = reactNativeFatalJsErrorTexts(event) {
+                return jsFatalMarkers.isJsHandledFatal(texts) ? nil : event
+            }
+            // Only the replayed tap. `setup()` also replays the previous launch's crash report,
+            // and that `$exception` carries the distinct id recorded at crash time, which stands.
+            if event.event == "$push_notification_opened", let distinctId = setupWindow?.pendingDistinctId {
+                event.distinctId = distinctId
+            }
+            return event
+        }
+        // The app's blocks run after the plugin's, so they see the properties JS decided and
+        // can't strip the text the fatal JS dedupe reads. They're read per event, so blocks the
+        // app adds after setup apply too.
+        config.setBeforeSend(pluginBeforeSend, { event in PosthogReactNativePlugin.runAppBeforeSend(event) })
+    }
+
+    // Surveys and session replay are iOS-only in posthog-ios, so the APIs below
+    // don't exist on macOS. macOS gets error tracking only.
+    private static func applySessionReplayConfig(
+        _ config: PostHogConfig, enabled: Bool, sdkReplayConfig: [String: Any], decideReplayConfig: [String: Any]
+    ) {
+        #if os(iOS)
+            // Always apply the session replay configuration so that recording started later
+            // (e.g. startRecording or a linked feature flag) uses the right masking;
+            // sessionReplayEnabled only controls whether recording starts at setup.
+            config.sessionReplay = enabled
+            config.sessionReplayConfig.captureTouches = sdkReplayConfig["captureTouches"] as? Bool ?? true
+
+            let maskAllTextInputs = sdkReplayConfig["maskAllTextInputs"] as? Bool ?? true
+            config.sessionReplayConfig.maskAllTextInputs = maskAllTextInputs
+
+            let maskAllImages = sdkReplayConfig["maskAllImages"] as? Bool ?? true
+            config.sessionReplayConfig.maskAllImages = maskAllImages
+
+            let maskAllSandboxedViews = sdkReplayConfig["maskAllSandboxedViews"] as? Bool ?? true
+            config.sessionReplayConfig.maskAllSandboxedViews = maskAllSandboxedViews
+
+            let throttleDelayMs = sdkReplayConfig["throttleDelayMs"] as? Int ?? 1000
+
+            let timeInterval: TimeInterval = Double(throttleDelayMs) / 1000.0
+            config.sessionReplayConfig.throttleDelay = timeInterval
+
+            let captureNetworkTelemetry = sdkReplayConfig["captureNetworkTelemetry"] as? Bool ?? true
+            config.sessionReplayConfig.captureNetworkTelemetry = captureNetworkTelemetry
+
+            let captureLog = sdkReplayConfig["captureLog"] as? Bool ?? true
+            config.sessionReplayConfig.captureLogs = captureLog
+
+            config.sessionReplayConfig.sampleRate = sdkReplayConfig["sampleRate"] as? NSNumber
+
+            // posthog-ios 4.0 removed background capture, so screenshotModeBackgroundCapture is ignored.
+            config.sessionReplayConfig.captureMethod = sdkReplayConfig["iOSCaptureMethod"] as? String == "gpu" ? .gpu : .standard
+
+            let endpoint = decideReplayConfig["endpoint"] as? String ?? ""
+            if !endpoint.isEmpty {
+                config.snapshotEndpoint = endpoint
+            }
+        #endif
+    }
+
+    /// Mirrors JS state into a shared instance that was set up before this `setup()`.
+    ///
+    /// Identity, consent, the app language and the session id can change at runtime, so they
+    /// follow JS. Settings posthog-ios reads only at setup, such as crash autocapture, push flags and
+    /// request headers, stay as the earlier setup left them. Replay masking follows JS, since
+    /// posthog-ios reads it when recording starts.
+    private func adoptRunningInstance(
+        distinctId: String,
+        anonymousId: String,
+        optOut: Bool?,
+        sdkVersion: String,
+        sessionReplayEnabled: Bool,
+        sdkReplayConfig: [String: Any],
+        decideReplayConfig: [String: Any],
+        nativeErrorTrackingAutocapture: Bool,
+        pushConfig: [String: Any]
+    ) {
+        if pushConfig["pushIdentityProviderEnabled"] as? Bool == true {
+            PosthogReactNativePlugin.pushInstance = self
+        }
+        if let config = PosthogReactNativePlugin.runningConfig() {
+            if nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture {
+                hedgeLog("PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
+            }
+            if !sdkVersion.isEmpty, postHogVersion != sdkVersion {
+                postHogVersion = sdkVersion
+            }
+            PosthogReactNativePlugin.applySessionReplayConfig(
+                config, enabled: sessionReplayEnabled, sdkReplayConfig: sdkReplayConfig, decideReplayConfig: decideReplayConfig
+            )
+            if pushConfig["pushIdentityProviderEnabled"] as? Bool == true, config.pushIdentityProvider == nil {
+                config.pushIdentityProvider = PosthogReactNativePlugin.makePushIdentityProvider()
+            }
+            if isAnotherUser(
+                PostHogSDK.shared.getDistinctId(), nativeAnonymousId: PostHogSDK.shared.getAnonymousId(),
+                distinctId: distinctId, anonymousId: anonymousId
+            ) {
+                // A logout or account switch while JS reloaded: reset() unregisters the previous user's
+                // push subscription, so it must run before the new ids are written.
+                PostHogSDK.shared.reset()
+            }
+            if let storageManager = config.storageManager {
+                setIdentify(storageManager, distinctId: distinctId, anonymousId: anonymousId)
+            }
+            #if os(iOS)
+                // Only the plugin's own recorder, whose masking settings were just applied, and never
+                // while opted out: JS arms replay even then, so a later opt-in can start it.
+                if sessionReplayEnabled, !(optOut ?? PostHogSDK.shared.isOptOut()) {
+                    PostHogSDK.shared.startSessionRecording(resumeCurrent: true)
+                } else {
+                    PostHogSDK.shared.stopSessionRecording()
+                }
+            #endif
+        } else {
+            // Unlike Android, identity doesn't follow JS here: posthog-ios keeps an app-owned
+            // instance's config, and so its storage, private.
+            hedgeLog("PostHog was set up by app code, not @posthog/react-native-plugin, so native events keep their own identity and replay settings.")
+        }
+        if let optOut {
+            PosthogReactNativePlugin.applyOptOut(optOut)
+        }
+    }
+
+    /// Whether the running shared instance is the project JS asks for. Only the plugin's own instance
+    /// can be checked: posthog-ios keeps an app-owned instance's config private.
+    private static func isSameProjectAsRunning(projectToken: String, host: String) -> Bool {
+        guard let config = ownConfig else { return true }
+        return config.projectToken == projectToken && sameHost(config.host, host)
+    }
+
+    private static func sameHost(_ running: URL, _ host: String) -> Bool {
+        func normalized(_ value: String) -> String {
+            value.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
+        return normalized(running.absoluteString) == normalized(host)
+    }
+
+    private static func applyOptOut(_ optOut: Bool) {
+        if optOut {
+            PostHogSDK.shared.optOut()
+        } else {
+            PostHogSDK.shared.optIn()
+        }
     }
 
     @objc(startSession:resolve:reject:)
@@ -562,6 +753,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     ) {
         if sessionId.isEmpty {
             hedgeLog("Invalid empty sessionId provided.")
+            resolve(nil)
+            return
+        }
+        guard PosthogReactNativePlugin.bridgesIdentity else {
             resolve(nil)
             return
         }
@@ -612,7 +807,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         distinctId: String, anonymousId: String, resolve: RCTPromiseResolveBlock,
         reject _: RCTPromiseRejectBlock
     ) {
-        guard let storageManager = config?.storageManager else {
+        guard let storageManager = PosthogReactNativePlugin.runningConfig()?.storageManager else {
             hedgeLog("Storage manager is not available in the config.")
             resolve(nil)
             return
@@ -629,11 +824,15 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         distinctId: String, anonymousId: String, resolve: RCTPromiseResolveBlock,
         reject _: RCTPromiseRejectBlock
     ) {
+        guard PosthogReactNativePlugin.bridgesIdentity else {
+            resolve(nil)
+            return
+        }
         PostHogSDK.shared.reset()
         // Native reset() mints its own anonymous id; overwrite it with the JS one so the two SDKs
         // stay on the same identity. Must run after reset(), which needs the pre-reset distinctId
         // to know which subscription to unregister.
-        if let storageManager = config?.storageManager {
+        if let storageManager = PosthogReactNativePlugin.runningConfig()?.storageManager {
             setIdentify(storageManager, distinctId: distinctId, anonymousId: anonymousId)
         }
         resolve(nil)
@@ -657,11 +856,12 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     func setOptOut(
         optOut: Bool, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
-        if optOut {
-            PostHogSDK.shared.optOut()
-        } else {
-            PostHogSDK.shared.optIn()
+        // Withdrawing consent always reaches native, even an instance from another project.
+        guard PosthogReactNativePlugin.bridgesIdentity || optOut else {
+            resolve(nil)
+            return
         }
+        PosthogReactNativePlugin.applyOptOut(optOut)
         resolve(nil)
     }
 
@@ -775,6 +975,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     func setAppLanguage(
         language: String?, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
+        guard PosthogReactNativePlugin.bridgesIdentity else {
+            resolve(nil)
+            return
+        }
         PostHogSDK.shared.setAppLanguage(language)
         resolve(nil)
     }
