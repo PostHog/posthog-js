@@ -1084,16 +1084,9 @@ describe('Vercel AI SDK - Dual Version Support', () => {
         mediaType: 'application/pdf',
         title: 'Handbook',
       }
-      const expectedOutput = [
-        {
-          role: 'assistant',
-          content: [
-            { type: 'text', text: 'answer' },
-            { type: 'source', sourceType: 'url', id: 'src-1', url: 'https://posthog.com', title: '' },
-            { type: 'source', sourceType: 'document', id: 'src-2', url: '', title: 'Handbook' },
-          ],
-        },
-      ]
+      const text = { type: 'text', text: 'answer' }
+      const mappedUrlSource = { type: 'source', sourceType: 'url', id: 'src-1', url: 'https://posthog.com', title: '' }
+      const mappedDocumentSource = { type: 'source', sourceType: 'document', id: 'src-2', url: '', title: 'Handbook' }
 
       const streamModel = createMockStreamingModel(version, [
         urlSource,
@@ -1108,7 +1101,7 @@ describe('Vercel AI SDK - Dual Version Support', () => {
 
       const generateModel = createMockStreamingModel(version, [])
       generateModel.doGenerate = vi.fn().mockResolvedValue({
-        content: [{ type: 'text', text: 'answer' }, urlSource, documentSource],
+        content: [urlSource, text, documentSource],
         usage: version === 'v2' ? { inputTokens: 1, outputTokens: 1 } : v3TokenUsage(1, 1),
         finishReason: version === 'v2' ? 'stop' : { unified: 'stop', raw: undefined },
         warnings: [],
@@ -1119,8 +1112,12 @@ describe('Vercel AI SDK - Dual Version Support', () => {
 
       const calls = (mockPostHogClient.capture as vi.Mock).mock.calls
       expect(calls).toHaveLength(2)
-      expect(calls[0][0].properties.$ai_output_choices).toEqual(expectedOutput)
-      expect(calls[1][0].properties.$ai_output_choices).toEqual(expectedOutput)
+      expect(calls[0][0].properties.$ai_output_choices).toEqual([
+        { role: 'assistant', content: [text, mappedUrlSource, mappedDocumentSource] },
+      ])
+      expect(calls[1][0].properties.$ai_output_choices).toEqual([
+        { role: 'assistant', content: [mappedUrlSource, text, mappedDocumentSource] },
+      ])
     })
 
     it.each(['v2', 'v3'] as const)('should capture a %s stream that only emits sources', async (version) => {
