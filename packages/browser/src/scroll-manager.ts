@@ -20,7 +20,7 @@ export interface ScrollContext {
 export class ScrollManager {
     private _context: ScrollContext | undefined
     // The first sample after a reset can read the previous page, because some routers (e.g. the Next.js Pages Router)
-    // call pushState before rendering the new page. The next real measurement replaces it instead of max-ing with it.
+    // call pushState before rendering the new page. The next real measurement replaces it if the content height changed.
     private _hasProvisionalSample = false
     private _contentResizeObserver: ResizeObserver | undefined
 
@@ -39,6 +39,7 @@ export class ScrollManager {
         this._context = undefined
         this._hasProvisionalSample = true
 
+        // Not _measure: this sample must stay provisional
         setTimeout(this._updateScrollData, 0)
         this._observeContentResize()
 
@@ -48,8 +49,10 @@ export class ScrollManager {
     private _measure = () => {
         if (this._hasProvisionalSample) {
             this._hasProvisionalSample = false
-            this._context = undefined
             this._contentResizeObserver?.disconnect()
+            if (this.scrollElement()?.scrollHeight !== this._context?.maxContentHeight) {
+                this._context = undefined
+            }
         }
         this._updateScrollData()
     }

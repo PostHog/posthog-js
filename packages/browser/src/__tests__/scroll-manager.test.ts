@@ -99,6 +99,27 @@ describe('ScrollManager', () => {
             })
         })
 
+        it.each(['scrollend', 'resize'])("replaces the previous page's sample on a first %s event", (event) => {
+            startNewPage(1500, 2300)
+
+            setPage(0, VIEWPORT)
+            fire(event)
+
+            expect(scrollManager.getContext()).toMatchObject({ maxScrollY: 0, maxContentHeight: VIEWPORT })
+        })
+
+        it('keeps the sample provisional when the observer fires before the first sample', () => {
+            setPage(1500, 2300)
+            scrollManager.resetContext()
+            latestObserver().fire()
+            vi.advanceTimersByTime(0)
+
+            setPage(0, VIEWPORT)
+            fire('scroll')
+
+            expect(scrollManager.getContext()).toMatchObject({ maxScrollY: 0, maxContentHeight: VIEWPORT })
+        })
+
         it('keeps the sample provisional when the observer fires before the content height changes', () => {
             startNewPage(1500, 2300)
             latestObserver().fire()
@@ -108,6 +129,22 @@ describe('ScrollManager', () => {
 
             expect(scrollManager.getContext()).toMatchObject({ maxScrollY: 0, maxContentHeight: VIEWPORT })
         })
+    })
+
+    it('keeps the first sample when the content height has not changed', () => {
+        startNewPage(1500, 2300)
+
+        setPage(1400, 2300)
+        fire('scroll')
+
+        expect(scrollManager.getContext()).toMatchObject({ lastScrollY: 1400, maxScrollY: 1500 })
+    })
+
+    it('does not observe content resizes when scroll properties are disabled', () => {
+        scrollManager = new ScrollManager({ config: { disable_scroll_properties: true } } as PostHog)
+        scrollManager.resetContext()
+
+        expect(MockResizeObserver.instances).toHaveLength(0)
     })
 
     it('keeps accumulating the max once a real scroll has been measured', () => {
