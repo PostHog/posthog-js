@@ -135,9 +135,10 @@ try {
     )
   )
   // unhead 3.5.x sets its Vite config in a configResolved hook that Vite skips under applyToEnvironment, so `nuxt build` crashes.
+  // A dependency resolves rolldown 1.5.0 while vite 8.4 needs ~1.4.0, and rolldown refuses built-in plugins from another version.
   writeFileSync(
     join(fixtureDir, 'pnpm-workspace.yaml'),
-    "overrides:\n  unhead: 3.4.3\n  '@unhead/vue': 3.4.3\n  '@unhead/bundler': 3.4.3\n"
+    "overrides:\n  unhead: 3.4.3\n  '@unhead/vue': 3.4.3\n  '@unhead/bundler': 3.4.3\n  rolldown: 1.4.0\n"
   )
   writeFileSync(
     join(fixtureDir, 'nuxt.config.mjs'),
