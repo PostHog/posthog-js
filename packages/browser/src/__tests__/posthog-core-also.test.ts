@@ -905,6 +905,69 @@ describe('posthog core', () => {
         })
     })
 
+    describe('_handle_visibility_change()', () => {
+        it('flushes request queue when tab becomes hidden', () => {
+            const posthog = posthogWith(
+                {
+                    request_batching: true,
+                },
+                {
+                    capture: jest.fn(),
+                    _requestQueue: { enqueue: jest.fn(), unload: jest.fn() } as unknown as RequestQueue,
+                    _retryQueue: { unload: jest.fn() } as any,
+                }
+            )
+
+            Object.defineProperty(document, 'visibilityState', {
+                configurable: true,
+                get: () => 'hidden',
+            })
+
+            posthog._handle_visibility_change()
+
+            expect(posthog._requestQueue?.unload).toHaveBeenCalledTimes(1)
+        })
+
+        it('does NOT capture $pageleave when tab becomes hidden', () => {
+            const posthog = posthogWith(
+                {
+                    capture_pageview: true,
+                    capture_pageleave: 'if_capture_pageview',
+                    request_batching: true,
+                },
+                { capture: jest.fn() }
+            )
+
+            Object.defineProperty(document, 'visibilityState', {
+                configurable: true,
+                get: () => 'hidden',
+            })
+
+            posthog._handle_visibility_change()
+
+            expect(posthog.capture).not.toHaveBeenCalled()
+        })
+
+        it('does nothing when tab becomes visible', () => {
+            const posthog = posthogWith(
+                { request_batching: true },
+                {
+                    capture: jest.fn(),
+                    _requestQueue: { enqueue: jest.fn(), unload: jest.fn() } as unknown as RequestQueue,
+                }
+            )
+
+            Object.defineProperty(document, 'visibilityState', {
+                configurable: true,
+                get: () => 'visible',
+            })
+
+            posthog._handle_visibility_change()
+
+            expect(posthog._requestQueue?.unload).not.toHaveBeenCalled()
+        })
+    })
+
     describe('bootstrapping feature flags', () => {
         it('sets the right distinctID', () => {
             const posthog = posthogWith(

@@ -839,6 +839,12 @@ export class PostHog implements PostHogInterface {
             passive: false,
         })
 
+        // Flush the event queue when the tab becomes hidden (e.g. user switches tabs, minimises, or
+        // locks their screen). Unlike pagehide, the page may become visible again, so we only flush
+        // pending events — we do NOT capture a $pageleave here.
+        // This prevents events from being lost in browsers that aggressively discard background tabs.
+        addEventListener(document, DOM_EVENT_VISIBILITYCHANGE, this._handle_visibility_change.bind(this))
+
         // We want to avoid promises for IE11 compatibility, so we use callbacks here
         if (config.segment) {
             setupSegmentIntegration(this, () => this._loaded())
@@ -1136,6 +1142,28 @@ export class PostHog implements PostHogInterface {
 
         if (this._shouldCapturePageleave()) {
             this.capture(EVENT_PAGELEAVE)
+        }
+
+        this.logs?.flushLogs('sendBeacon')
+        this._requestQueue?.unload()
+        this._retryQueue?.unload()
+    }
+
+    /**
+     * Flush pending events when the tab becomes hidden (tab switch, minimize, screen lock).
+     * Unlike `_handle_unload` we do NOT capture a $pageleave here because the page can
+     * become visible again. This guards against browsers (e.g. Chrome background tabs) that
+     * suspend/kill background pages before the batching interval fires.
+     */
+    _handle_visibility_change(): void {
+        if (!document || document.visibilityState !== 'hidden') {
+            return
+        }
+
+        void this.metrics?.flush('sendBeacon')
+
+        if (!this.config.request_batching) {
+            return
         }
 
         this.logs?.flushLogs('sendBeacon')
