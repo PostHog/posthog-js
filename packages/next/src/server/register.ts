@@ -99,47 +99,14 @@ export async function registerPostHog(options: RegisterOptions = {}): Promise<vo
 }
 
 /**
- * Creates a Next.js instrumentation `register` hook that initializes the shared
- * server-side `posthog-node` singleton at startup with `enableExceptionAutocapture: true`
- * by default in `serverOptions`, so uncaught exceptions and unhandled promise rejections
- * are captured automatically in the Node.js runtime.
+ * Creates a Next.js instrumentation `register` hook that runs {@link registerPostHog}
+ * with the given options. Use it when the app needs custom `posthog-node` options.
  *
- * To compose PostHog inside an existing `export async function register()`, call
- * `registerPostHog({ serverOptions })` directly instead (for example, guarded by
- * `if (process.env.NEXT_RUNTIME === 'nodejs')`).
- *
- * Pass shared `posthog-node` options (`secretKey`, `beforeSend`, `fetch`,
- * `privacyMode`, `flushAt`, etc.) to `createRegister({ serverOptions })` and omit
- * them from downstream Node initializers (`createPostHog`, `PostHogProvider`,
- * `createOnRequestError`, `createPostHogSpanContext`) so they share one client and
- * inherit those protections — especially function-valued options such as `beforeSend`
- * or `fetch`, whose references differ across Next.js webpack layers. Downstream
- * callers that add stricter `beforeSend`, `privacyMode`, or `disabled` options fail
- * closed into a separate client rather than bypassing those protections.
- *
- * Process-level exception autocapture runs outside request and cookie scope and does
- * not apply per-request consent cookies (unlike `onRequestError` and `getPostHog()`).
- *
- * Next.js supports `instrumentation.ts` out of the box in Next.js 15+ (Next.js 13.2–14
- * requires `experimental: { instrumentationHook: true }` in `next.config`). Import
- * from `@posthog/next/instrumentation` in Pages Router-only Next.js 14 apps (where
- * `instrumentation.ts` runs outside the `react-server` graph) or as a dedicated
- * Node+Edge instrumentation entrypoint.
- *
- * Safe no-op in the Edge runtime, where Node.js process exception listeners are
- * not available. Because `register` / `createRegister` is a no-op in Edge, Edge
- * `createOnRequestError` and `withPostHogProxy` handlers still need their own
- * `serverOptions`.
+ * @see registerPostHog for startup ordering, option sharing, consent, and Edge behavior.
  *
  * @example
  * ```ts
  * // instrumentation.ts
- * export { register, onRequestError } from '@posthog/next/instrumentation'
- * ```
- *
- * @example
- * ```ts
- * // instrumentation.ts (custom shared serverOptions)
  * import { createRegister, createOnRequestError } from '@posthog/next/instrumentation'
  *
  * export const register = createRegister({
@@ -154,26 +121,14 @@ export function createRegister(options: RegisterOptions = {}): NextRegister {
 }
 
 /**
- * Default Next.js instrumentation `register` hook. Export this from `instrumentation.ts`
- * to initialize the shared server-side `posthog-node` singleton at startup with
- * `enableExceptionAutocapture: true` by default in `serverOptions`.
+ * Default Next.js instrumentation `register` hook, equivalent to `registerPostHog()`.
  *
- * Use `createRegister({ serverOptions })` if your app needs custom `posthog-node`
- * options (`secretKey`, `beforeSend`, `fetch`, `privacyMode`, `flushAt`, etc.), or
- * call `registerPostHog({ serverOptions })` inside an existing `register()` function
- * when composing with other startup instrumentation. Omit those shared options from
- * downstream Node initializers (`createPostHog`, `PostHogProvider`,
- * `createOnRequestError`, `createPostHogSpanContext`) so they reuse the startup
- * client. Because `register` is a no-op in the Edge runtime, Edge
- * `createOnRequestError` and `withPostHogProxy` handlers still need their own
- * `serverOptions`.
+ * @see registerPostHog for startup ordering, option sharing, consent, and Edge behavior.
  *
- * Process-level exception autocapture runs outside request and cookie scope and does
- * not apply per-request consent cookies (unlike `onRequestError` and `getPostHog()`).
- *
- * Next.js supports `instrumentation.ts` out of the box in Next.js 15+ (Next.js 13.2–14
- * requires `experimental: { instrumentationHook: true }` in `next.config`). Import
- * from `@posthog/next/instrumentation` in Pages Router-only Next.js 14 apps or as a
- * dedicated Node+Edge instrumentation entrypoint.
+ * @example
+ * ```ts
+ * // instrumentation.ts
+ * export { register, onRequestError } from '@posthog/next/instrumentation'
+ * ```
  */
 export const register: NextRegister = () => registerPostHog()

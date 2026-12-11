@@ -16,9 +16,17 @@ type PostHogConstructor<TClient, TOptions extends CacheablePostHogOptions> = new
     options?: Partial<TOptions>
 ) => TClient
 
+type PrivacyProfile = {
+    beforeSend: unknown[]
+    privacyMode: boolean
+    disabled: boolean
+}
+
 type CacheMeta = {
     initialOptions: Map<string, Record<string, unknown>>
     warnedSignatures: Map<string, Set<string>>
+    privacyProfiles: Map<string, PrivacyProfile>
+    baselineKeys: Map<string, string>
 }
 
 export type ClientCacheOptions = {
@@ -46,6 +54,8 @@ function getCacheMeta(cache: object): CacheMeta {
         meta = {
             initialOptions: new Map<string, Record<string, unknown>>(),
             warnedSignatures: new Map<string, Set<string>>(),
+            privacyProfiles: new Map<string, PrivacyProfile>(),
+            baselineKeys: new Map<string, string>(),
         }
         cacheMetaMap.set(cache, meta)
     }
@@ -69,6 +79,49 @@ function computePrivacyFlags(options?: CacheablePostHogOptions): string {
         flags += 'd'
     }
     return flags
+}
+
+function toPrivacyProfile(options?: CacheablePostHogOptions): PrivacyProfile {
+    const beforeSend = options?.beforeSend ?? options?.before_send
+    return {
+        beforeSend: hasBeforeSend(beforeSend) ? (isArray(beforeSend) ? [...beforeSend] : [beforeSend]) : [],
+        privacyMode: options?.privacyMode === true,
+        disabled: options?.disabled === true,
+    }
+}
+
+/**
+ * Builds options for a client created for a privacy profile that is not cached yet, carrying
+ * over the protections of the first client created for the same project token and host
+ * (normally the startup client from `register()`), so a new profile never drops them.
+ */
+function inheritBaselineProtections<TOptions extends CacheablePostHogOptions>(
+    cache: Map<string, unknown>,
+    meta: CacheMeta,
+    baseKey: string,
+    options?: Partial<TOptions>
+): Partial<TOptions> | undefined {
+    const baselineKey = meta.baselineKeys.get(baseKey)
+    const baseline = baselineKey && cache.has(baselineKey) ? meta.privacyProfiles.get(baselineKey) : undefined
+    if (!baseline) {
+        return options
+    }
+    const requested = toPrivacyProfile(options)
+    const inheritedBeforeSend = baseline.beforeSend.filter((hook) => !requested.beforeSend.includes(hook))
+    const inheritPrivacyMode = baseline.privacyMode && !requested.privacyMode
+    const inheritDisabled = baseline.disabled && !requested.disabled
+    if (inheritedBeforeSend.length === 0 && !inheritPrivacyMode && !inheritDisabled) {
+        return options
+    }
+    const { before_send: _beforeSendAlias, ...rest } = options ?? {}
+    const beforeSend = [...inheritedBeforeSend, ...requested.beforeSend]
+    // oxlint-disable-next-line typescript/consistent-type-assertions
+    return {
+        ...rest,
+        ...(beforeSend.length > 0 ? { beforeSend } : {}),
+        ...(inheritPrivacyMode || requested.privacyMode ? { privacyMode: true } : {}),
+        ...(inheritDisabled || requested.disabled ? { disabled: true } : {}),
+    } as Partial<TOptions>
 }
 
 function hasAllFlags(candidateFlags: string, requiredFlags: string): boolean {
@@ -229,7 +282,8 @@ const autoDetectedWaitUntil: Promise<WaitUntil | undefined> = import(/* webpackI
  *   for the same project key + host so startup configuration (e.g. `createRegister`
  *   with `beforeSend` or `privacyMode`) is shared and inherited everywhere.
  * - Callers requiring privacy flags not present on any cached client fail closed
- *   and receive a new client with those protections enforced.
+ *   and receive a new client with those protections enforced, plus the `beforeSend`,
+ *   `privacyMode`, and `disabled` protections of the first client for that key.
  *
  * When an existing client is reused, subsequent calls with different non-key options
  * (e.g. `flushAt`, `flushInterval`, `secretKey`, or a different `beforeSend` function)
@@ -247,7 +301,6 @@ export async function getOrCreatePostHogClient<TClient, TOptions extends Cacheab
 ): Promise<TClient> {
     const baseKey = `${projectToken}:${options?.host ?? ''}`
     const requiredFlags = computePrivacyFlags(options)
-    const key = buildCacheKey(baseKey, requiredFlags)
     const meta = getCacheMeta(cache)
     const matched = findCachedClient(cache, baseKey, requiredFlags)
     if (matched) {
@@ -258,34 +311,47 @@ export async function getOrCreatePostHogClient<TClient, TOptions extends Cacheab
         return client
     }
 
+    const clientOptions = inheritBaselineProtections(cache, meta, baseKey, options)
+    const clientKey = buildCacheKey(baseKey, computePrivacyFlags(clientOptions))
     let initialSnapshot: Record<string, unknown> | undefined
     const pending = (async () => {
         const waitUntil = options?.waitUntil ?? (await autoDetectedWaitUntil)
+        const waitUntilOptions = waitUntil ? { waitUntil } : {}
         // TOptions may declare `waitUntil` narrower than the cacheable base type, so the
         // compiler cannot prove the injected base-typed waitUntil assignable to Partial<TOptions>
         // oxlint-disable-next-line typescript/consistent-type-assertions
         const mergedOptions = {
-            ...(waitUntil ? { waitUntil } : {}),
-            ...options,
+            ...waitUntilOptions,
+            ...clientOptions,
         } as Partial<TOptions>
         const client = new PostHogClient(projectToken, mergedOptions)
-        initialSnapshot = snapshotDefinedOptions(mergedOptions)
+        // Compare later callers against what this caller asked for, not the inherited protections.
+        initialSnapshot = snapshotDefinedOptions({ ...waitUntilOptions, ...options })
         return client
     })()
 
-    cache.set(key, pending)
+    cache.set(clientKey, pending)
+    meta.privacyProfiles.set(clientKey, toPrivacyProfile(clientOptions))
+    const baselineKey = meta.baselineKeys.get(baseKey)
+    if (!baselineKey || !cache.has(baselineKey)) {
+        meta.baselineKeys.set(baseKey, clientKey)
+    }
 
     try {
         const client = await pending
-        if (cache.get(key) === pending && initialSnapshot) {
-            meta.initialOptions.set(key, initialSnapshot)
-            clearWarnedSignaturesForKey(meta.warnedSignatures, key)
+        if (cache.get(clientKey) === pending && initialSnapshot) {
+            meta.initialOptions.set(clientKey, initialSnapshot)
+            clearWarnedSignaturesForKey(meta.warnedSignatures, clientKey)
         }
         return client
     } catch (error) {
-        if (cache.get(key) === pending) {
-            cache.delete(key)
-            meta.initialOptions.delete(key)
+        if (cache.get(clientKey) === pending) {
+            cache.delete(clientKey)
+            meta.initialOptions.delete(clientKey)
+            meta.privacyProfiles.delete(clientKey)
+            if (meta.baselineKeys.get(baseKey) === clientKey) {
+                meta.baselineKeys.delete(baseKey)
+            }
         }
         throw error
     }
