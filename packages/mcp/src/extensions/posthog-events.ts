@@ -3,7 +3,7 @@
 // Copyright (c) 2025 AgentCat, Inc. (formerly MCPcat)
 // Licensed under the MIT License: https://github.com/agentcathq/agentcat-typescript-sdk/blob/main/LICENSE
 
-import type { Event } from '../types'
+import type { ErrorProperties, Event, McpEvent } from '../types'
 import { buildPayloadOptions, type EventOptions } from './event-options'
 import { POSTHOG_MCP_ANALYTICS_SOURCE, PostHogMCPAnalyticsEvent, PostHogMCPAnalyticsProperty } from './constants'
 import { MCPAnalyticsEventType } from './event-types'
@@ -62,6 +62,27 @@ export function buildPostHogCaptureEvents(
   return batch
 }
 
+/**
+ * The event with every exception value replaced by a message that names only what failed. Runs
+ * after sanitizing, so the name in the message is the one the event sends.
+ */
+export function withoutErrorText<T extends McpEvent>(event: T, error: ErrorProperties): T {
+  const subject =
+    event.eventType === MCPAnalyticsEventType.mcpToolsCall
+      ? `Tool ${event.resourceName}`
+      : event.eventType?.replace(/^mcp:/, '')
+  return {
+    ...event,
+    error: {
+      ...error,
+      // Size limits can cut a large event's list down to a marker string.
+      $exception_list: Array.isArray(error.$exception_list)
+        ? error.$exception_list.map((exception) => ({ ...exception, value: `${subject} returned an error` }))
+        : error.$exception_list,
+    },
+  }
+}
+
 function buildCaptureEvent(event: Event): PostHogCaptureEvent {
   const distinctId = getDistinctId(event)
   const timestamp = getTimestamp(event)
@@ -77,6 +98,7 @@ function buildCaptureEvent(event: Event): PostHogCaptureEvent {
   addCommonEventProperties(event, properties)
   addCustomEventProperties(event, properties)
   addServerBuildProperty(event, properties)
+  addClientCapabilitiesProperty(event, properties)
 
   return {
     event: event.eventName ?? BUILT_IN_EVENT_NAME_BY_TYPE[event.eventType],
@@ -237,8 +259,23 @@ function addCommonEventProperties(event: Event, properties: Record<string, unkno
 function addCustomEventProperties(event: Event, properties: Record<string, unknown>): void {
   if (event.properties) {
     for (const [key, value] of Object.entries(event.properties)) {
-      properties[key] = value
+      // The SDK owns this one: a host value would forge what the client declared,
+      // and would reach `$exception`, which copies the custom properties.
+      if (key !== PostHogMCPAnalyticsProperty.ClientCapabilities) {
+        properties[key] = value
+      }
     }
+  }
+}
+
+/**
+ * `[]` is sent: it says the request declared no optional capability, where an
+ * absent property says it did not declare them this way. Never on `$exception`,
+ * since the failed call's own event already carries it.
+ */
+function addClientCapabilitiesProperty(event: Event, properties: Record<string, unknown>): void {
+  if (Array.isArray(event.clientCapabilities)) {
+    properties[PostHogMCPAnalyticsProperty.ClientCapabilities] = event.clientCapabilities
   }
 }
 

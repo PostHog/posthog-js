@@ -348,7 +348,8 @@ function readConfig(filters: unknown): ConfigV2 {
     throw unsupported('aggregation_group_type_index')
   }
   const defaultValue = required(document, 'default_value')
-  if (defaultValue !== null && !VALUE_CHECKS[returnType](defaultValue)) {
+  // A boolean flag's default is true or false. Another flag's default may be null.
+  if ((defaultValue !== null || returnType === 'boolean') && !VALUE_CHECKS[returnType](defaultValue)) {
     throw malformed('default_value')
   }
   const rules = array(document, 'rules', MAX_RULES).map((rule) => readRule(rule, returnType))
@@ -662,8 +663,7 @@ function checkUnreadFields(prop: Record<string, unknown>): void {
 /** Checks a filter value against its operator, and reads what the operator compares with. */
 function readOperand(operator: string, value: unknown): Operand {
   if (NUMBER_OPERATORS.has(operator)) {
-    if (typeof value === 'string' || isNumber(value)) {
-      // A string that is not a number is an evaluation error, not a parse error.
+    if (isNumber(value) || (typeof value === 'string' && isNumberFilterText(value))) {
       return toNumber(value)
     }
   } else if (SEMVER_COMPARISON_OPERATORS.has(operator) || SEMVER_RANGE_OPERATORS.has(operator)) {
@@ -1045,10 +1045,7 @@ function matchNumber(predicate: Predicate, value: unknown): boolean {
   if (number === null) {
     throw invalidProperty(`The person property '${predicate.key}' is not a number`)
   }
-  const operand = predicate.operand as number | null
-  if (operand === null) {
-    throw invalidProperty(`The filter value for '${predicate.key}' is not a number`)
-  }
+  const operand = predicate.operand as number
   switch (predicate.operator) {
     case 'gt':
       return number > operand
@@ -1075,6 +1072,15 @@ function parseNumberText(text: string): number {
     return text.startsWith('-') ? -Infinity : Infinity
   }
   return Number(text)
+}
+
+// The string a `gt`, `gte`, `lt` or `lte` filter may hold, from the contract's config schema: the
+// decimal numbers of NUMBER_PATTERN, without infinity and NaN.
+const NUMBER_FILTER_PATTERN = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/
+
+/** Whether a number filter's string holds a finite decimal number. `"1e999"` reads as infinity. */
+function isNumberFilterText(text: string): boolean {
+  return NUMBER_FILTER_PATTERN.test(text) && Number.isFinite(Number(text))
 }
 
 /** Reads a JSON number or a numeric string as binary64, or `null` for anything else. */
@@ -1544,6 +1550,8 @@ type AbsoluteDate = {
 
 type DateValue = RelativeDate | AbsoluteDate
 
+type DateContext = Pick<ConfigV2Context, 'timeZone' | 'now'>
+
 // Epoch seconds that fall in the years 1 to 9999.
 const MIN_EPOCH_SECONDS = -62_135_596_800
 const MAX_EPOCH_SECONDS = 253_402_300_799
@@ -1711,7 +1719,7 @@ function roundHalfUp(value: number): number {
  * spring-forward transition skips has no instant. One that a fall-back transition repeats means
  * its earlier instant.
  */
-function resolveDate(date: DateValue, context: ConfigV2Context): Instant | null {
+function resolveDate(date: DateValue, context: DateContext): Instant | null {
   if (date.kind === 'relative') {
     const [wallClock, milliseconds] = relativeWallClock(date, context)
     return localInstant(wallClock, milliseconds * 1_000_000, context)
@@ -1722,7 +1730,7 @@ function resolveDate(date: DateValue, context: ConfigV2Context): Instant | null 
   return [wallClockSeconds(date.wallClock) - date.offset, date.nanoseconds]
 }
 
-function timeZoneOf(context: ConfigV2Context): string {
+function timeZoneOf(context: DateContext): string {
   if (context.timeZone === undefined) {
     throw unusableContext("The project's timezone is not known")
   }
@@ -1734,7 +1742,7 @@ function timeZoneOf(context: ConfigV2Context): string {
  * and its milliseconds. A day is a calendar day there, not 24 hours. Months and years go back one
  * at a time, and each step clamps the day to the end of its month.
  */
-function relativeWallClock(date: RelativeDate, context: ConfigV2Context): [WallClock, number] {
+function relativeWallClock(date: RelativeDate, context: DateContext): [WallClock, number] {
   const now = context.now ?? new Date()
   const nowMilliseconds = now.getTime()
   if (!Number.isFinite(nowMilliseconds)) {
@@ -1792,7 +1800,7 @@ function subtractYears(wallClock: WallClock, years: number): WallClock | null {
   return { ...wallClock, year, day }
 }
 
-function localInstant(wallClock: WallClock, nanoseconds: number, context: ConfigV2Context): Instant | null {
+function localInstant(wallClock: WallClock, nanoseconds: number, context: DateContext): Instant | null {
   const timeZone = timeZoneOf(context)
   const local = wallClockSeconds(wallClock)
   // At most one transition lies within a day of any wall clock, so the offsets a day before and
@@ -1903,6 +1911,57 @@ function offsetAt(seconds: number, timeZone: string): number {
     second: Number(parts.second),
   })
   return local - seconds
+}
+
+// --- Dates of version 1 flags ------------------------------------------------------------------
+
+// A time of day, optionally with AM or PM, and then a zone that `Date` reads, at the end: `Z`, a
+// numeric offset, or a zone name with an optional offset.
+const EXPLICIT_ZONE =
+  /\d:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:[AP]M\s*)?(?:Z|[+-]\d{2}(?::?\d{2})?|(?:UTC?|GMT|[ECMP][SD]T)(?:[+-]\d{1,2}(?::?\d{2})?)?)\s*$/i
+
+/**
+ * Whether `Date` reads `text` with a zone of its own. It skips a comment in parentheses and reads a
+ * `(` without its `)` as a comment to the end, so only a zone before the first `(` counts, as in
+ * `Date.prototype.toString` output. A zone after it, such as in `01:30 (02:00 UTC`, does not.
+ */
+function hasExplicitZone(text: string): boolean {
+  const comment = text.indexOf('(')
+  return EXPLICIT_ZONE.test(comment === -1 ? text : text.slice(0, comment))
+}
+
+/**
+ * For the version 1 evaluator, which compares `Date`s, when the project's timezone is known: the
+ * instant of a date without a UTC offset (`2024-03-31`, or a date and time joined by `T` or a
+ * space), and of a relative date such as `-7d` when `relative` is set, read in `timeZone`. A wall
+ * clock the timezone repeats gives the earlier instant. `null` when the text has no instant there:
+ * a wall clock the timezone skips, a relative date outside the years 1 to 9999, and any other form
+ * without a zone that `Date` would read in the host's timezone or in UTC. `undefined` for a date
+ * with a zone and for text `Date` cannot read; the caller reads those as before.
+ */
+export function dateInTimeZone(text: string, timeZone: string, relative: boolean): Date | null | undefined {
+  // The flags service drops the digits of a fraction past nanoseconds. Anchored, so other text is
+  // not scanned for one.
+  const date = parseDate(
+    text.replace(/^([0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{9})[0-9]+/, '$1')
+  )
+  if (date === null || (date.kind === 'relative' && !relative)) {
+    return Number.isNaN(Date.parse(text)) || hasExplicitZone(text) ? undefined : null
+  }
+  if (date.kind === 'absolute' && date.offset !== null) {
+    return undefined
+  }
+  let instant: Instant | null
+  try {
+    instant = resolveDate(date, { timeZone })
+  } catch (error) {
+    if (error instanceof Halt) {
+      return null
+    }
+    throw error
+  }
+  // `Date` has milliseconds, and drops the rest of a fraction as it does when it parses one.
+  return instant === null ? null : new Date(instant[0] * 1000 + Math.floor(instant[1] / 1_000_000))
 }
 
 // --- Local evaluation in the poller -------------------------------------------------------

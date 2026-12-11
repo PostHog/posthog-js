@@ -63,10 +63,18 @@ describe('BucketedRateLimiter', () => {
     })
 
     test('returns bucket is rate limited if no mutations are left', () => {
-      rateLimiter['_buckets']['ResizeObserver'] = { tokens: 0, lastAccess: Date.now() }
+      rateLimiter['_buckets'].set('ResizeObserver', { tokens: 0, lastAccess: Date.now() })
 
       const result = rateLimiter.consumeRateLimit('ResizeObserver')
       expect(result).toBe(true)
+    })
+
+    // An exception's name becomes the key, and an app can throw one whose name comes from a request.
+    test('counts a key named __proto__ like any other, and leaves Object.prototype alone', () => {
+      const results = Array.from({ length: 10 }, () => rateLimiter.consumeRateLimit('__proto__'))
+
+      expect(results).toEqual([...Array(9).fill(false), true])
+      expect(Object.prototype).not.toHaveProperty('tokens')
     })
 
     test.each([
@@ -107,7 +115,7 @@ describe('BucketedRateLimiter', () => {
       const result = rateLimiter.consumeRateLimit(key)
       expect(result).toBe(false)
 
-      const bucket = rateLimiter['_buckets'][key]
+      const bucket = rateLimiter['_buckets'].get(key)!
       expect(bucket.tokens).toBe(1)
     })
 
@@ -119,7 +127,7 @@ describe('BucketedRateLimiter', () => {
 
       rateLimiter.consumeRateLimit(key)
 
-      const bucket = rateLimiter['_buckets'][key]
+      const bucket = rateLimiter['_buckets'].get(key)!
       expect(bucket.tokens).toBe(9)
     })
 
@@ -133,7 +141,7 @@ describe('BucketedRateLimiter', () => {
       vi.advanceTimersByTime(999)
 
       rateLimiter.consumeRateLimit(key)
-      expect(rateLimiter['_buckets'][key].tokens).toBe(0)
+      expect(rateLimiter['_buckets'].get(key)!.tokens).toBe(0)
     })
 
     test.each([
@@ -160,7 +168,7 @@ describe('BucketedRateLimiter', () => {
         vi.advanceTimersByTime(intervals * 1000)
 
         limiter.consumeRateLimit('test')
-        expect(limiter['_buckets']['test'].tokens).toBe(expected)
+        expect(limiter['_buckets'].get('test')!.tokens).toBe(expected)
       }
     )
   })
@@ -177,8 +185,8 @@ describe('BucketedRateLimiter', () => {
       expect(rateLimiter.consumeRateLimit(key1)).toBe(true)
       expect(rateLimiter.consumeRateLimit(key2)).toBe(false)
 
-      expect(rateLimiter['_buckets'][key1].tokens).toBe(0)
-      expect(rateLimiter['_buckets'][key2].tokens).toBe(9)
+      expect(rateLimiter['_buckets'].get(key1)!.tokens).toBe(0)
+      expect(rateLimiter['_buckets'].get(key2)!.tokens).toBe(9)
     })
 
     test('supports both string and number keys', () => {
@@ -194,8 +202,71 @@ describe('BucketedRateLimiter', () => {
         limiter.consumeRateLimit(123)
       }
 
-      expect(limiter['_buckets']['string-key'].tokens).toBe(1)
-      expect(limiter['_buckets']['123'].tokens).toBe(1)
+      expect(limiter['_buckets'].get('string-key')!.tokens).toBe(1)
+      expect(limiter['_buckets'].get('123')!.tokens).toBe(1)
+    })
+  })
+
+  describe('maxBuckets', () => {
+    const limiterWith = (maxBuckets?: number): BucketedRateLimiter<string> =>
+      new BucketedRateLimiter({
+        bucketSize: 3,
+        refillRate: 1,
+        refillInterval: 1000,
+        maxBuckets,
+        _logger: {} as unknown as Logger,
+      })
+    const trackedKeys = (limiter: BucketedRateLimiter<string>): string[] => [...limiter['_buckets'].keys()]
+
+    test('keys past the limit share one bucket, and the keys before it keep their own', () => {
+      const limiter = limiterWith(2)
+      limiter.consumeRateLimit('TypeError')
+      limiter.consumeRateLimit('RangeError')
+
+      // A bucket of 3 lets 2 through, across all three keys.
+      expect(['OrderError1', 'OrderError2', 'OrderError3'].map((key) => limiter.consumeRateLimit(key))).toEqual([
+        false,
+        false,
+        true,
+      ])
+      expect(limiter.consumeRateLimit('TypeError')).toBe(false)
+      expect(trackedKeys(limiter)).toEqual(['TypeError', 'RangeError'])
+    })
+
+    test('a bucket that has refilled completely makes room for a new key', () => {
+      const limiter = limiterWith(1)
+      limiter.consumeRateLimit('TypeError')
+      vi.advanceTimersByTime(1000)
+
+      limiter.consumeRateLimit('RangeError')
+
+      expect(trackedKeys(limiter)).toEqual(['RangeError'])
+    })
+
+    test('looks for refilled buckets at most once per refill interval', () => {
+      const limiter = limiterWith(1)
+      limiter.consumeRateLimit('TypeError')
+      vi.advanceTimersByTime(500)
+      limiter.consumeRateLimit('RangeError')
+
+      // TypeError has refilled by now, but the last look was 700ms ago.
+      vi.advanceTimersByTime(700)
+      limiter.consumeRateLimit('SyntaxError')
+      expect(trackedKeys(limiter)).toEqual(['TypeError'])
+
+      vi.advanceTimersByTime(300)
+      limiter.consumeRateLimit('URIError')
+      expect(trackedKeys(limiter)).toEqual(['URIError'])
+    })
+
+    // Session replay's mutation throttler keeps a bucket per DOM node.
+    test('gives every key a bucket of its own by default', () => {
+      const limiter = limiterWith()
+      for (let node = 0; node < 5000; node++) {
+        limiter.consumeRateLimit(String(node))
+      }
+
+      expect(limiter['_buckets'].size).toBe(5000)
     })
   })
 
@@ -265,11 +336,11 @@ describe('BucketedRateLimiter', () => {
       rateLimiter.consumeRateLimit('key1')
       rateLimiter.consumeRateLimit('key2')
 
-      expect(Object.keys(rateLimiter['_buckets']).length).toBe(2)
+      expect(rateLimiter['_buckets'].size).toBe(2)
 
       rateLimiter.stop()
 
-      expect(Object.keys(rateLimiter['_buckets']).length).toBe(0)
+      expect(rateLimiter['_buckets'].size).toBe(0)
     })
 
     test('resets state after stop', () => {
@@ -280,7 +351,7 @@ describe('BucketedRateLimiter', () => {
       rateLimiter.stop()
 
       expect(rateLimiter.consumeRateLimit('test')).toBe(false)
-      expect(rateLimiter['_buckets']['test'].tokens).toBe(9)
+      expect(rateLimiter['_buckets'].get('test')!.tokens).toBe(9)
     })
   })
 
@@ -290,20 +361,20 @@ describe('BucketedRateLimiter', () => {
       const startTime = Date.now()
 
       rateLimiter.consumeRateLimit(key)
-      expect(rateLimiter['_buckets'][key].lastAccess).toBe(startTime)
-      expect(rateLimiter['_buckets'][key].tokens).toBe(9)
+      expect(rateLimiter['_buckets'].get(key)!.lastAccess).toBe(startTime)
+      expect(rateLimiter['_buckets'].get(key)!.tokens).toBe(9)
 
       vi.advanceTimersByTime(500)
 
       rateLimiter.consumeRateLimit(key)
-      expect(rateLimiter['_buckets'][key].lastAccess).toBe(startTime)
-      expect(rateLimiter['_buckets'][key].tokens).toBe(8)
+      expect(rateLimiter['_buckets'].get(key)!.lastAccess).toBe(startTime)
+      expect(rateLimiter['_buckets'].get(key)!.tokens).toBe(8)
 
       vi.advanceTimersByTime(600)
 
       rateLimiter.consumeRateLimit(key)
-      expect(rateLimiter['_buckets'][key].lastAccess).toBe(startTime + 1000)
-      expect(rateLimiter['_buckets'][key].tokens).toBe(8)
+      expect(rateLimiter['_buckets'].get(key)!.lastAccess).toBe(startTime + 1000)
+      expect(rateLimiter['_buckets'].get(key)!.tokens).toBe(8)
     })
 
     test('advances lastAccess by complete intervals on refill', () => {
@@ -314,14 +385,14 @@ describe('BucketedRateLimiter', () => {
         rateLimiter.consumeRateLimit(key)
       }
 
-      expect(rateLimiter['_buckets'][key].lastAccess).toBe(startTime)
+      expect(rateLimiter['_buckets'].get(key)!.lastAccess).toBe(startTime)
 
       vi.advanceTimersByTime(2500)
 
       rateLimiter.consumeRateLimit(key)
 
-      expect(rateLimiter['_buckets'][key].lastAccess).toBe(startTime + 2000)
-      expect(rateLimiter['_buckets'][key].tokens).toBe(2)
+      expect(rateLimiter['_buckets'].get(key)!.lastAccess).toBe(startTime + 2000)
+      expect(rateLimiter['_buckets'].get(key)!.tokens).toBe(2)
     })
   })
 })

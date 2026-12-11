@@ -1,4 +1,4 @@
 {
   "extends": "./tsconfig.json",
-  "include": ["src/**/*", "tests/gemini-interactions.contract.ts"]
+  "include": ["src/**/*", "tests/gemini-interactions.contract.ts", "tests/vercel-with-tracing.contract.ts"]
 }

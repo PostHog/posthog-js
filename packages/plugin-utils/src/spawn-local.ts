@@ -83,7 +83,7 @@ export async function spawnLocal(
             if (code === 0) {
                 resolve()
             } else {
-                reject(new Error(`Command failed with code ${code}`))
+                reject(Object.assign(new Error(`Command failed with code ${code}`), { exitCode: code }))
             }
         })
 

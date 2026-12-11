@@ -32,6 +32,15 @@ interface ParsedExceptionWithChildren extends ParsedException {
   errors?: ParsedExceptionWithChildren[]
 }
 
+// V8 and JavaScriptCore start a stack with `<name>: <message>`. A message that spans lines can hold a line that reads as
+// a frame, such as request input in an error a server throws, and a frame names a file that the SDK reads source lines
+// from, so the frames are parsed from the end of the message.
+function withoutMessage(err: ExceptionLike): string {
+  const stack = err.stack ?? ''
+  const header = `${err.type}: ${err.value}`
+  return !err.synthetic && err.value.includes('\n') && stack.startsWith(header) ? stack.slice(header.length) : stack
+}
+
 export class ErrorPropertiesBuilder {
   constructor(
     private coercers: ErrorTrackingCoercer<any>[],
@@ -82,7 +91,10 @@ export class ErrorPropertiesBuilder {
     let stack: StackFrame[] | undefined = undefined
     if (err.stack != '' && err.stack != null) {
       try {
-        stack = this.applyChunkIds(this.stackParser(err.stack, err.synthetic ? ctx.skipFirstLines : 0), ctx.chunkIdMap)
+        stack = this.applyChunkIds(
+          this.stackParser(withoutMessage(err), err.synthetic ? ctx.skipFirstLines : 0),
+          ctx.chunkIdMap
+        )
       } catch {
         // A malformed stack must not discard this exception or its relatives.
       }

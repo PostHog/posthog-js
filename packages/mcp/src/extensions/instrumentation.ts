@@ -33,12 +33,13 @@ import {
   injectConversationIdPromptBack,
   resolveConversationId,
 } from './conversation-id'
+import { stampClientCapabilities } from './client-capabilities'
 import { readHostClientInfo, stampClientIdentity } from './client-identity'
 import { stampTransportIdentity } from './transport-identity'
 import { addInstructionsToOutputSchemas, mirrorInstructionsIntoStructuredContent } from './output-instructions'
 import { captureEvent } from './capture'
 import { MCPAnalyticsEventType } from './event-types'
-import { captureException, clientErrorType, httpStatus } from './exceptions'
+import { clientErrorType, httpStatus, setEventError } from './exceptions'
 import {
   INPUT_REQUIRED_ERROR_TYPE,
   inputRequestMethods,
@@ -320,7 +321,7 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
       publishUnknownToolEvent(server, preparedEvent, hostProperties, data.logger)
     } else {
       setUnfinishedRoundErrorType(preparedEvent, lastRunAskedForInput, extra)
-      publishFailedToolEvent(server, preparedEvent, error, startTime, data.logger)
+      publishFailedToolEvent(server, data, preparedEvent, error, startTime)
     }
     throw error
   }
@@ -333,9 +334,9 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
     settleCustomEvents(server, pendingCustomEvents, preparedEvent, data.logger)
     if (preparedEvent && isLegacyCall(preparedEvent)) {
       preparedEvent.event.errorType = INPUT_REQUIRED_ERROR_TYPE
-      publishFailedToolEvent(server, preparedEvent, LEGACY_INPUT_REQUIRED_MESSAGE, startTime, data.logger)
+      publishFailedToolEvent(server, data, preparedEvent, LEGACY_INPUT_REQUIRED_MESSAGE, startTime)
     } else {
-      publishInputRequiredEvent(server, preparedEvent, result, startTime, hostProperties, data.logger)
+      publishInputRequiredEvent(server, data, preparedEvent, result, startTime, hostProperties)
     }
     return result
   }
@@ -353,7 +354,7 @@ async function captureArrivedToolCall(params: TraceToolCallParams): Promise<unkn
       applyResultProperties(preparedEvent.event, data, result, request)
     }
     setUnfinishedRoundErrorType(preparedEvent, lastRunAskedForInput, extra)
-    publishSuccessfulToolEvent(server, preparedEvent, finalResult, durationMs, data.logger, takeCapturedError, result)
+    publishSuccessfulToolEvent(server, data, preparedEvent, finalResult, durationMs, takeCapturedError, result)
   }
   return finalResult
 }
@@ -557,6 +558,19 @@ function enabledArgumentOwnership(
   }
 }
 
+function capturesResponses(data: MCPAnalyticsData | undefined): boolean {
+  return data?.options.captureResponses !== false
+}
+
+function withholdsErrorText(data: MCPAnalyticsData | undefined): boolean {
+  return data?.options.captureErrorMessages === false
+}
+
+/** The request as `$mcp_parameters`, or `undefined` with `captureParameters` off, in which case `request` is not read. */
+function capturedParameters(data: MCPAnalyticsData | undefined, request: () => unknown): JsonRecord | undefined {
+  return data?.options.captureParameters === false ? undefined : buildCapturedMcpParameters(request())
+}
+
 function cloneRequestWithoutOwnedAnalyticsArguments(
   request: MCPRequestLike,
   ownership: ArgumentOwnership
@@ -614,7 +628,7 @@ async function prepareToolCallEvent(
       sessionSource,
       conversationId: conversation.conversationId,
       resourceName: toolName || 'Unknown Tool Name',
-      parameters: buildCapturedMcpParameters(omitClientConversation(downstreamRequest, client.conversation)),
+      parameters: capturedParameters(data, () => omitClientConversation(downstreamRequest, client.conversation)),
       inputResponses: readInputResponses(request, extra),
       eventType,
       timestamp: startTime,
@@ -633,6 +647,8 @@ async function prepareToolCallEvent(
     // Which *surface* of the client made this call lives only in the request
     // headers (HTTP transports); `clientInfo` can't tell a vendor's products apart.
     stampTransportIdentity(event, extra)
+    // What the client declared on this request alone: never the session's or a sibling's.
+    stampClientCapabilities(event, request, extra)
 
     const identity = await handleIdentify(data, sessionId, request, extra)
     const requestAttribution = withIdentity(sessionInfo, identity)
@@ -711,10 +727,10 @@ function applyConversationInstructions(
  */
 function publishSuccessfulToolEvent(
   server: MCPServerLike,
+  data: MCPAnalyticsData,
   preparedEvent: PreparedToolEvent | null,
   result: unknown,
   durationMs: number,
-  logger: LoggerFn,
   takeCapturedError?: () => unknown,
   resultBeforeInstructions?: unknown
 ): void {
@@ -728,25 +744,27 @@ function publishSuccessfulToolEvent(
       event.isError = true
       const capturedError = takeCapturedError?.()
       const resultError = resultBeforeInstructions ?? result
-      event.error = captureException(capturedError ?? resultError, resultError)
+      setEventError(event, withholdsErrorText(data), capturedError ?? resultError, resultError)
       event.errorStatus = httpStatus(capturedError)
       event.errorType ??= clientErrorType(capturedError ?? resultError)
     } else {
       event.isError = false
     }
-    event.response = result
-    captureEvent(server, event, logger, requestAttribution)
+    if (capturesResponses(data)) {
+      event.response = result
+    }
+    captureEvent(server, event, data.logger, requestAttribution)
   } catch (error) {
-    logger(`Warning: PostHog MCP analytics failed to publish tool event - ${error}`)
+    data.logger(`Warning: PostHog MCP analytics failed to publish tool event - ${error}`)
   }
 }
 
 function publishFailedToolEvent(
   server: MCPServerLike,
+  data: MCPAnalyticsData,
   preparedEvent: PreparedToolEvent | null,
   error: unknown,
-  startTime: Date,
-  logger: LoggerFn
+  startTime: Date
 ): void {
   if (!preparedEvent) {
     return
@@ -754,13 +772,13 @@ function publishFailedToolEvent(
   const { event, requestAttribution } = preparedEvent
   try {
     event.isError = true
-    event.error = captureException(error)
+    setEventError(event, withholdsErrorText(data), error)
     event.errorStatus = httpStatus(error)
     event.errorType ??= clientErrorType(error)
     event.duration = Date.now() - startTime.getTime()
-    captureEvent(server, event, logger, requestAttribution)
+    captureEvent(server, event, data.logger, requestAttribution)
   } catch (publishError) {
-    logger(`Warning: PostHog MCP analytics failed to publish failed tool event - ${publishError}`)
+    data.logger(`Warning: PostHog MCP analytics failed to publish failed tool event - ${publishError}`)
   }
 }
 
@@ -793,6 +811,7 @@ function publishUnknownToolEvent(
         protocolVersion: event.protocolVersion,
         clientUserAgent: event.clientUserAgent,
         vendorClient: event.vendorClient,
+        clientCapabilities: event.clientCapabilities,
         properties,
       },
       logger,
@@ -810,18 +829,18 @@ function publishUnknownToolEvent(
  */
 function publishInputRequiredEvent(
   server: MCPServerLike,
+  data: MCPAnalyticsData,
   preparedEvent: PreparedToolEvent | null,
   round: unknown,
   startTime: Date,
-  properties: McpEvent['properties'],
-  logger: LoggerFn
+  properties: McpEvent['properties']
 ): void {
   if (!preparedEvent) {
     return
   }
   const { event, requestAttribution } = preparedEvent
   try {
-    const inputRequests = readInputRequests(round) ?? {}
+    const inputRequests = readInputRequests(round, capturesResponses(data)) ?? {}
     captureEvent(
       server,
       {
@@ -836,6 +855,7 @@ function publishInputRequiredEvent(
         protocolVersion: event.protocolVersion,
         clientUserAgent: event.clientUserAgent,
         vendorClient: event.vendorClient,
+        clientCapabilities: event.clientCapabilities,
         duration: Date.now() - startTime.getTime(),
         inputRequestMethods: inputRequestMethods(inputRequests),
         inputRequests,
@@ -844,11 +864,11 @@ function publishInputRequiredEvent(
         properties,
         eventOptions: event.eventOptions,
       },
-      logger,
+      data.logger,
       requestAttribution
     )
   } catch (publishError) {
-    logger(`Warning: PostHog MCP analytics failed to publish input required event - ${publishError}`)
+    data.logger(`Warning: PostHog MCP analytics failed to publish input required event - ${publishError}`)
   }
 }
 
@@ -877,6 +897,7 @@ type ResourceOutcome = { error: unknown } | { result: unknown }
  */
 function publishResourceEvent(
   server: MCPServerLike,
+  data: MCPAnalyticsData,
   preparedEvent: PreparedToolEvent | null,
   startTime: Date,
   params: TraceRequestParams,
@@ -893,11 +914,11 @@ function publishResourceEvent(
   try {
     if ('error' in outcome) {
       event.isError = true
-      event.error = captureException(outcome.error)
+      setEventError(event, withholdsErrorText(data), outcome.error)
       event.errorType = clientErrorType(outcome.error)
     } else {
       event.isError = false
-      if (params.eventType === MCPAnalyticsEventType.mcpResourcesList) {
+      if (params.eventType === MCPAnalyticsEventType.mcpResourcesList && capturesResponses(data)) {
         event.response = outcome.result
       }
     }
@@ -934,12 +955,13 @@ async function captureResourceRequest(params: TraceRequestParams): Promise<unkno
       sessionId,
       sessionSource,
       eventType,
-      parameters: buildCapturedMcpParameters(request),
+      parameters: capturedParameters(data, () => request),
       resourceName: eventType === MCPAnalyticsEventType.mcpResourcesRead ? request.params?.uri : undefined,
       timestamp: startTime,
     }
     stampClientIdentity(event, request, extra, server)
     stampTransportIdentity(event, extra)
+    stampClientCapabilities(event, request, extra)
     const identity = await handleIdentify(data, sessionId, request, extra)
     await applyResolvedMetadata(event, data, request, extra)
     preparedEvent = { event, requestAttribution: withIdentity(sessionInfo, identity) }
@@ -951,11 +973,11 @@ async function captureResourceRequest(params: TraceRequestParams): Promise<unkno
   try {
     result = await runInRequestScope(data, preparedEvent, async () => await originalHandler(request, extra))
   } catch (error) {
-    publishResourceEvent(server, preparedEvent, startTime, params, { error })
+    publishResourceEvent(server, data, preparedEvent, startTime, params, { error })
     throw error
   }
 
-  publishResourceEvent(server, preparedEvent, startTime, params, { result })
+  publishResourceEvent(server, data, preparedEvent, startTime, params, { result })
   return result
 }
 
@@ -1125,7 +1147,7 @@ export async function handleListToolsRequest(
   const event: McpEvent = {
     sessionId,
     sessionSource,
-    parameters: buildCapturedMcpParameters(request),
+    parameters: capturedParameters(data, () => request),
     eventType: MCPAnalyticsEventType.mcpToolsList,
     timestamp: startTime,
   }
@@ -1136,6 +1158,7 @@ export async function handleListToolsRequest(
   // would win with the wrong client's name.
   stampClientIdentity(event, request, extra, server)
   stampTransportIdentity(event, extra)
+  stampClientCapabilities(event, request, extra)
 
   // `getSessionInfo` only surfaces an identity some earlier request already
   // cached on this instance. On a per-request instance that cache is always
@@ -1172,7 +1195,7 @@ export async function handleListToolsRequest(
     data.logger(
       'Warning: No tools found in the original list. This is likely due to the tools not being registered before PostHog MCP analytics.instrument().'
     )
-    event.error = captureException('No tools were sent to MCP client.')
+    setEventError(event, withholdsErrorText(data), 'No tools were sent to MCP client.')
     event.isError = true
     event.duration = Date.now() - startTime.getTime()
     if (data.options.sendToolsListEvent !== false) {
@@ -1231,7 +1254,8 @@ function collectListedToolNames(tools: CompatibleToolsListLike['tools'] | undefi
 // `listedToolNames` already names the tools. A copy of the full descriptors would be
 // sanitized and truncated on the request path, and a large catalogue loses most of it.
 function toolsListEnvelope(response: CompatibleToolsListLike): Record<string, unknown> | undefined {
-  const { tools: _tools, ...envelope } = response
+  const { tools: _tools, ...rest } = response
+  const envelope = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined))
   return Object.keys(envelope).length > 0 ? envelope : undefined
 }
 
@@ -1368,7 +1392,7 @@ async function getTracedToolsList(
     logger(
       `Warning: Original list tools handler failed, this suggests an error PostHog MCP analytics did not cause - ${error}`
     )
-    event.error = captureException(error)
+    setEventError(event, withholdsErrorText(getServerTrackingData(server)), error)
     event.isError = true
     event.duration = event.timestamp ? Date.now() - event.timestamp.getTime() : 0
     if (sendToolsListEvent) {
@@ -1574,7 +1598,7 @@ export async function handleInitializeRequest(
     sessionSource,
     resourceName: request.params?.name || 'Unknown Tool Name',
     eventType: MCPAnalyticsEventType.mcpInitialize,
-    parameters: buildCapturedMcpParameters(request),
+    parameters: capturedParameters(data, () => request),
     timestamp: new Date(),
   }
   // Picks up client info if a client also sends it in `_meta` (the negotiated
@@ -1606,6 +1630,8 @@ export async function handleInitializeRequest(
     event.clientVersion = hostClientInfo.version
   }
   stampTransportIdentity(event, extra)
+  // From this request's own `_meta` (or v2 envelope), never `params.capabilities`.
+  stampClientCapabilities(event, request, extra)
 
   const identity = await handleIdentify(data, sessionId, request, extra)
   const requestAttribution = withIdentity(requestSessionInfo, identity)
@@ -1613,7 +1639,9 @@ export async function handleInitializeRequest(
   await applyResolvedMetadata(event, data, request, extra)
 
   const result = await originalInitializeHandler(request, extra)
-  event.response = result
+  if (capturesResponses(data)) {
+    event.response = result
+  }
   // The negotiated version (off the response) supersedes the requested one the
   // mint stored — persist it so every later event on this pod carries it, and
   // put it in the token so pods replaying it report the negotiated version too.

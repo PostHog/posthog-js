@@ -166,6 +166,27 @@ describe('input_required rounds', () => {
   const calls = () => capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.ToolCall).map(({ properties }) => properties)
   const sent = () => JSON.stringify(capture.getCaptures())
 
+  describe('with captureResponses off', () => {
+    it.each([
+      {
+        level: 'McpServer',
+        build: () => highLevelServer(askForConfirmation, { analytics: { captureResponses: false } }),
+      },
+      { level: 'Server', build: () => lowLevelServer(askForConfirmation, { analytics: { captureResponses: false } }) },
+    ])('$level keeps only the method of each request and the mode of an elicitation', async ({ build }) => {
+      await modernCall(build)
+
+      expect(rounds()[0]).toMatchObject({
+        [P.InputRequestMethods]: ['roots/list', 'elicitation/create'],
+        [P.InputRequests]: {
+          a_roots: { method: 'roots/list' },
+          confirm: { method: 'elicitation/create', params: { mode: 'form' } },
+        },
+      })
+      expect(sent()).not.toContain('Send the invoice')
+    })
+  })
+
   describe('on 2026-07-28', () => {
     it.each([
       { level: 'McpServer', build: () => highLevelServer(askForConfirmation) },

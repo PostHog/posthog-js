@@ -2021,6 +2021,8 @@ Opts the user out of data capturing and persistence.
 
 Disables event tracking and data persistence (cookies/localStorage) for this PostHog instance.
 If `opt_out_persistence_by_default` is true, SDK persistence will also be disabled.
+Session recording stops. Recording data from before the opt-out is sent if it could already be sent.
+Data that was still held back, by a trigger, a linked flag or the minimum duration, is dropped.
 
 #### Example
 
@@ -2436,7 +2438,7 @@ https://posthog.com/docs/libraries/js/config
 | <a id="property-capture_pageview"></a> `capture_pageview` | `boolean` \| `CapturePageviewOptions` \| `"history_change"` | Determines whether PostHog should capture pageview events automatically. Can be: - `true`: Capture the initial pageview - `false`: Don't capture any pageviews - `'history_change'`: Capture the initial pageview and pageviews when the pathname changes - An object: Capture the initial pageview and pageviews when any selected URL component changes With the slim bundle, history-based pageviews require `AnalyticsExtensions.historyAutocapture` from `posthog-js/extensions` in `__extensionClasses`. Without it, only the initial pageview is captured. **Default** true (or `'history_change'` when `defaults` is `'2025-05-24'` or later) |
 | <a id="property-capture_performance"></a> `capture_performance?` | `boolean` \| `PerformanceCaptureConfig` | Determines whether to capture performance metrics. These include Network Timing for Session Replay and Web Vitals. The `network_timing` option is only used by the Session Replay feature. For more session recording settings, see the `session_recording` and `enable_recording_console_log` configuration option. When `undefined`, fallback to the remote configuration. If `false`, neither network timing nor web vitals will work. If an object, that will override the remote configuration. **See** **Default** `undefined` |
 | <a id="property-capture_webmcp"></a> `capture_webmcp?` | `boolean` \| `WebMCPCaptureConfig` | Captures WebMCP tool calls as `$mcp_tool_call` events. Set this option to `true` to capture intent and model metadata. Use an object to disable either field. PostHog wraps tools registered after the SDK initializes. Tool inputs and outputs are not captured. Metadata options are applied when each tool registers. Changing them does not update registered schemas; re-register the tool to apply the new options. **Default** `false` |
-| <a id="property-consent_persistence_name"></a> `consent_persistence_name` | `string` \| `null` | Determines the key for the cookie / local storage used to store the information about whether users are opted in/out of capturing. When `null`, we used a key based on your token. **Default** `null` **See** `ConsentManager._storageKey` |
+| <a id="property-consent_persistence_name"></a> `consent_persistence_name` | `string` \| `null` | Determines the key for the cookie / local storage used to store the information about whether users are opted in/out of capturing. When `null`, we used a key based on your token. An opt-out also stores its time under the same key with `_out_at` appended, in the same cookie / local storage. **Default** `null` **See** `ConsentManager._storageKey` |
 | <a id="property-conversations"></a> `conversations?` | `ConversationsConfig` | Conversations-specific configuration options, such as the support widget theme. **Default** `undefined` |
 | <a id="property-cookie_expiration"></a> `cookie_expiration` | `number` | Determines the number of days to store cookies for. **Default** `365` |
 | <a id="property-cookie_name"></a> ~~`cookie_name?`~~ | `string` | **Deprecated** - Use 'persistence_name' instead |
@@ -2480,7 +2482,7 @@ https://posthog.com/docs/libraries/js/config
 | <a id="property-flags_api_host"></a> `flags_api_host?` | `string` \| `null` | URL to use for feature flag requests specifically. If not set, feature flag requests will use the URL derived from `api_host`. This is useful when you want to route feature flag requests to a different endpoint than other analytic APIs. **Default** `null` |
 | <a id="property-get_current_url"></a> `get_current_url?` | (`defaultUrl`: `string`) => `string` | Overrides the URL used for client-side URL targeting: session replay URL triggers, the session replay URL blocklist, survey URL display conditions, product tour URL conditions, web experiment URL conditions, and autocapture URL allow/ignore lists. These features match against `window.location.href` directly, which does not reflect any `$current_url` you rewrite in `before_send`. In environments where the browser URL is not meaningful for targeting — e.g. Electron/desktop apps served from a generated host — return the logical URL you want these features to match against. This does not change the `$current_url` property captured on events (use `before_send` for that). **Default** undefined (uses `window.location.href`) |
 | <a id="property-get_device_id"></a> `get_device_id` | (`uuid`: `string`) => `string` | Function to get the device ID. This doesn't usually need to be set, but can be useful if you want to use a custom device ID. **Default** `(uuid) => uuid` |
-| <a id="property-identity_claims"></a> `identity_claims?` | `Record`\<`string`, \{ `hash`: `string`; `value`: `string`; \}\> | Additional server-signed identity claims. Claims are forwarded to products such as conversations only when `identity_distinct_id` and `identity_hash` are also present. Claim verification and consumption happen server-side. |
+| <a id="property-identity_claims"></a> `identity_claims?` | `Record`\<`string`, \{ `expires_at?`: `number`; `hash`: `string`; `value`: `string`; \}\> | Additional server-signed identity claims. Claims are forwarded to products such as conversations only when `identity_distinct_id` and `identity_hash` are also present. Claim verification and consumption happen server-side. Pass `expires_at` (a Unix timestamp in seconds) when the server signs the claim with an expiry. |
 | <a id="property-identity_distinct_id"></a> `identity_distinct_id?` | `string` | Verified distinct_id for HMAC-based identity verification. When both `identity_distinct_id` and `identity_hash` are provided, products like conversations use server-verified identity instead of anonymous session identifiers. Can be set at init time or later via `posthog.setIdentity()`. **Example** `posthog.init('phc_...', { identity_distinct_id: 'user_123', identity_hash: 'a1b2c3d4e5f6...', })` |
 | <a id="property-identity_hash"></a> `identity_hash?` | `string` | HMAC-SHA256 of `identity_distinct_id`, signed with the Secret API key from Support settings. Project secret API keys (project settings) and personal API keys are rejected. Must be provided together with `identity_distinct_id`. |
 | <a id="property-inapp_link_new_window"></a> ~~`inapp_link_new_window?`~~ | `boolean` | **Deprecated** - NOT USED ANYMORE, kept here for backwards compatibility reasons |
@@ -4037,6 +4039,7 @@ Browser survey appearance, including browser-only placement and rendering option
 | <a id="property-ratingbuttoncolor"></a> `ratingButtonColor?` | `string` | - | - | `Omit.ratingButtonColor` |
 | <a id="property-ratingbuttonhovercolor"></a> `ratingButtonHoverColor?` | `string` | - | - | - |
 | <a id="property-shufflequestions"></a> `shuffleQuestions?` | `boolean` | - | - | `Omit.shuffleQuestions` |
+| <a id="property-skipbuttontext"></a> `skipButtonText?` | `string` | - | - | `Omit.skipButtonText` |
 | <a id="property-submitbuttoncolor"></a> `submitButtonColor?` | `string` | - | - | `Omit.submitButtonColor` |
 | <a id="property-submitbuttontext-1"></a> `submitButtonText?` | `string` | - | - | `Omit.submitButtonText` |
 | <a id="property-submitbuttontextcolor"></a> `submitButtonTextColor?` | `string` | - | - | `Omit.submitButtonTextColor` |
@@ -4222,6 +4225,7 @@ type SurveyTabPosition = typeof SurveyTabPosition[keyof typeof SurveyTabPosition
 | <a id="property-introscreendescription"></a> `introScreenDescription?` | `string` |
 | <a id="property-introscreenheader"></a> `introScreenHeader?` | `string` |
 | <a id="property-name-5"></a> `name?` | `string` |
+| <a id="property-skipbuttontext"></a> `skipButtonText?` | `string` |
 | <a id="property-submitbuttontext"></a> `submitButtonText?` | `string` |
 | <a id="property-thankyoumessageclosebuttontext"></a> `thankYouMessageCloseButtonText?` | `string` |
 | <a id="property-thankyoumessagedescription"></a> `thankYouMessageDescription?` | `string` |

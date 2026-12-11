@@ -12,6 +12,10 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 From 1.0.0, `@posthog/mcp` follows semver for its API and for the events it sends. A minor or patch release doesn't rename or remove a `$mcp_*` event or property, change its type, or change which requests send an event, so saved insights keep working across upgrades. It may add events and properties, and redact more of a captured value. The rules come from the [MCP analytics spec](https://github.com/PostHog/sdk-specs/blob/main/openspec/specs/mcp-analytics/spec.md), section "Event schema stability".
 
+## MCP SDK versions
+
+`@posthog/mcp` supports `@modelcontextprotocol/sdk` 1.26.0 or later and `@modelcontextprotocol/server` 2.0.0 or later. Releases before `@modelcontextprotocol/sdk` 1.32.0 and `@modelcontextprotocol/server` 2.3.0 have known security advisories, so upgrade to those versions or later. When `instrument()` sees a high-level `McpServer` from an older release, it logs one warning per process and keeps instrumenting the server. A low-level `Server` can't be checked, so it never gets the warning.
+
 ## Stateless & multi-pod servers
 
 On stateless deployments the SDK mints the `Mcp-Session-Id` response header at `initialize`
@@ -142,6 +146,19 @@ Protocol revision is a property of each **request**, not of the server: a v2 ser
   request. A fetch-style handler can mint the token outside the server instead: wrap it in
   `withMcpSessionHeader`, as in the [Vercel `mcp-handler`](#vercel-mcp-handler) setup below.
 
+### Client capabilities
+
+On `2026-07-28` a client declares its capabilities on every request, in `_meta` under
+`io.modelcontextprotocol/clientCapabilities`. Each event of that request records them as
+`$mcp_client_capabilities`, a sorted array of names built from the object's keys, never its values:
+`{"sampling": {"tools": {}}, "elicitation": {}}` becomes
+`["elicitation", "elicitation.form", "sampling", "sampling.tools"]`. A request that declares an empty
+object gets `[]`; a request without the key gets no property, which does not mean the client lacks
+the capability. The value comes from that request alone, never from `initialize` or an earlier request,
+and does not depend on `captureParameters`. It is not added to `$exception`, and host properties
+cannot set it. MCP SDK v1 rejects a `2026-07-28` request over HTTP before any handler runs, so there
+is no property on that path.
+
 ### Tools that ask for more input
 
 A tool can return `inputRequired(...)` to ask the user for something, such as a confirmation, before
@@ -185,7 +202,9 @@ handler finds them on `ctx.mcpReq.inputResponses`, not on `request.params`:
 ```ts
 const { name, arguments: rawArgs } = request.params
 const inputResponses = ctx.mcpReq?.inputResponses ?? request.params.inputResponses
-const preparedCall = posthog.prepareToolCall(name, rawArgs, { originalTool })
+// `_meta` as the client sent it: SDK 2.x moves the reserved keys onto the envelope.
+const requestMeta = { ...ctx.mcpReq?._meta, ...ctx.mcpReq?.envelope }
+const preparedCall = posthog.prepareToolCall(name, rawArgs, { originalTool, requestMeta })
 let toolResult
 let thrown
 try {
@@ -197,6 +216,7 @@ try {
 const prepared = posthog.prepareToolResult(toolResult, preparedCall)
 const capture = {
   toolName: name,
+  requestMeta,
   inputResponses,
   durationMs,
   sessionId: prepared.sessionId,
@@ -423,6 +443,36 @@ instrument(server, posthog, { sendInitializeEvent: false })
 Set `sendToolsListEvent: false` to stop sending `$mcp_tools_list`. Nothing else changes: tools keep
 their injected arguments, and the virtual tools stay listed.
 
+### Turn off payload capture
+
+Tool arguments, results and error messages are captured by default. A server whose tools carry
+data it must not send turns each one off:
+
+```ts
+instrument(server, posthog, {
+  captureParameters: false,
+  captureResponses: false,
+  captureErrorMessages: false,
+})
+```
+
+| Option                 | When `false`                                                                                                                                                                                                                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `captureParameters`    | No event carries `$mcp_parameters`. Argument names (`$mcp_input_keys`), intent, model and conversation id are still captured.                                                                                                                                                               |
+| `captureResponses`     | No event carries `$mcp_response`: tool results, resource listings, and the `initialize` result. A `tools/list` event keeps its result envelope (`nextCursor`, `_meta`), never the tools. Each request in `$mcp_input_requests` keeps only its `method` and, for an elicitation, its `mode`. |
+| `captureErrorMessages` | `$mcp_error_message` and the `$exception` value are `Tool <name> returned an error`, or `tools/list returned an error` for a failed listing. The failure, `$mcp_error_type` and `$mcp_error_status` are still captured.                                                                     |
+
+An option that is off skips the work, not only the property: the SDK does not serialize, sanitize
+or truncate that payload, so a large result adds nothing to the call. `beforeSend` runs after that
+work, so use it to edit a payload you still want and these options to leave one out.
+
+A tool error often repeats its arguments, and an `isError` result's content is part of
+`$mcp_response`. To keep argument values out of failures, turn all three off.
+
+A `PostHogMCP` client sends the `parameters` and `response` you pass, so leave them out to withhold
+them. Its `captureErrorMessages` option works as above: the `error` you pass keeps its type and
+stack, and its text is replaced.
+
 ### Identifying the deployed server build
 
 MCP advertises a server version, but it does not define an exact build identifier. Pass an immutable
@@ -544,9 +594,10 @@ const posthog = new PostHogMCP(process.env.POSTHOG_PROJECT_TOKEN)
 
 const tools = posthog.prepareToolList(serverTools)
 const originalTool = serverTools.find((tool) => tool.name === toolName)
+const requestMeta = request.params?._meta
 const preparedCall = posthog.prepareToolCall(toolName, rawArgs, {
   originalTool,
-  requestMeta: request.params?._meta,
+  requestMeta,
   sessionId: transportSessionId,
 })
 let toolResult
@@ -561,6 +612,7 @@ const preparedResult = posthog.prepareToolResult(toolResult, preparedCall)
 
 posthog.captureToolCall({
   toolName,
+  requestMeta,
   llmModel: preparedCall.llmModel,
   llmModelSource: preparedCall.llmModelSource,
   sessionId: preparedResult.sessionId,
@@ -574,7 +626,12 @@ return preparedResult.result
 ```
 
 A persistent single-process dispatcher can omit `originalTool` after it has prepared its tool list.
-Pass `requestMeta` whenever the request supplies `_meta`, and `headers` (plus `clientInfo` from a
+Pass `requestMeta` whenever the request supplies `_meta`, to `prepareToolCall` and to the capture
+method that sends the event: every capture method accepts it and records the capabilities the request
+declares as `$mcp_client_capabilities`. Pass `_meta` as the client sent it, reserved
+`io.modelcontextprotocol/*` keys included. MCP TypeScript SDK v2 moves those keys out of `_meta` onto
+`ctx.mcpReq.envelope` before your handler runs, so there pass
+`{ ...ctx.mcpReq._meta, ...ctx.mcpReq.envelope }`. Pass `headers` (plus `clientInfo` from a
 handshake bound to the request, if you hold one) so the SDK can recognize the client; this enables
 recognized client metadata and client conversation ids without changing the arguments sent to the
 tool. Pass the same `headers` to `prepareToolList`. Pass an existing transport or request session as
@@ -639,12 +696,14 @@ return { tools: posthog.prepareToolList(myTools, { collectFeedback: true }) }
 
 // tools/call dispatcher
 const originalTool = myTools.find((tool) => tool.name === name)
-const preparedCall = posthog.prepareToolCall(name, rawArgs, { originalTool })
+const requestMeta = request.params?._meta
+const preparedCall = posthog.prepareToolCall(name, rawArgs, { originalTool, requestMeta })
 if (preparedCall.isFeedback) {
   await myFeedbackBackend.record(preparedCall.feedbackReport!)
   const preparedResult = posthog.prepareToolResult(sendFeedbackResult(), preparedCall)
   posthog.captureFeedback({
     report: preparedCall.feedbackReport!,
+    requestMeta,
     sessionId: preparedResult.sessionId,
     conversationId: preparedResult.conversationId,
     ...identity,

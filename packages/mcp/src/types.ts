@@ -311,6 +311,26 @@ export interface MCPAnalyticsOptions {
     request: MCPRequestLike,
     extra?: CompatibleRequestHandlerExtra
   ) => JsonRecord | null | Promise<JsonRecord | null>
+  /**
+   * Capture the request as `$mcp_parameters`. On by default; `false` sends it on no event and
+   * never builds it. Argument names (`$mcp_input_keys`), intent, model and conversation id are
+   * still captured.
+   */
+  captureParameters?: boolean
+  /**
+   * Capture results as `$mcp_response`, and what an `input_required` round asks for as
+   * `$mcp_input_requests`. On by default; `false` sends `$mcp_response` on no event but a
+   * `tools/list`, which keeps only its result envelope, and never builds the rest. A round keeps only the `method` of each request and, for an elicitation, its
+   * `mode`.
+   */
+  captureResponses?: boolean
+  /**
+   * Capture the text of a failure as `$mcp_error_message` and the `$exception` value. On by
+   * default; `false` sends `Tool <name> returned an error` instead (`tools/list returned an
+   * error` for a listing). The failure, `$mcp_error_type` and `$mcp_error_status` are still sent.
+   * An `isError` result's content is part of `$mcp_response`, which `captureResponses` governs.
+   */
+  captureErrorMessages?: boolean
 }
 
 export interface MCPAnalyticsContextOptions {
@@ -451,6 +471,12 @@ export type InputAliasMap = Readonly<Record<string, readonly string[]>>
 
 export interface Event {
   actorId?: string
+  /**
+   * The capabilities the request declared in `_meta`, as sorted tokens →
+   * `$mcp_client_capabilities`. `[]` when it declared none; unset when it did not
+   * declare them this way. Read from the request alone, never from the session.
+   */
+  clientCapabilities?: string[]
   clientName?: string
   /**
    * Raw `user-agent` request header → `$mcp_client_user_agent`. HTTP transports
@@ -474,6 +500,8 @@ export interface Event {
    * (the `$exception_list` entry's `type`).
    */
   errorType?: string
+  /** Replace each exception's value with a placeholder that names what failed, once the event is sanitized. */
+  withholdErrorText?: boolean
   eventId?: string
   /** posthog-node per-event options → the payload's `options`. */
   eventOptions?: Record<string, JsonType>
@@ -752,6 +780,18 @@ export interface McpCaptureCommon {
    * alongside {@link McpCaptureCommon.clientUserAgent}. Sent verbatim.
    */
   vendorClient?: string
+  /**
+   * The request's `_meta`, as the client sent it, reserved `io.modelcontextprotocol/*`
+   * keys included. MCP TypeScript SDK v2 moves those keys out of `_meta` onto
+   * `ctx.mcpReq.envelope` before a handler runs, so pass
+   * `{ ...ctx.mcpReq._meta, ...ctx.mcpReq.envelope }` there. Its
+   * `io.modelcontextprotocol/clientCapabilities` → `$mcp_client_capabilities`.
+   * On {@link PostHogMCP.captureToolCall} and {@link PostHogMCP.captureInputRequired},
+   * with the {@link McpCaptureCommon.clientUserAgent} or `_meta` client name that
+   * recognizes the client, its conversation id (such as ChatGPT's `openai/session`)
+   * sets `$session_id` in place of `sessionId`.
+   */
+  requestMeta?: JsonRecord
   /** Person properties → `$set` (e.g. `{ name, email, plan }`). */
   setProperties?: JsonRecord
   /** Group memberships → `$groups`. */
@@ -809,12 +849,6 @@ export interface ToolCallCaptureData extends McpCaptureCommon {
    * user's choice (`accept`, `decline`, or `cancel`) is captured, never the answers.
    */
   inputResponses?: Readonly<Record<string, unknown>>
-  /**
-   * The `tools/call` request's `_meta`. With the {@link McpCaptureCommon.clientUserAgent}
-   * or `_meta` client name that recognizes the client, its conversation id (such
-   * as ChatGPT's `openai/session`) sets `$session_id` in place of `sessionId`.
-   */
-  requestMeta?: JsonRecord
   /** Wall-clock duration → `$mcp_duration_ms`. */
   durationMs?: number
   /** Whether the call failed → `$mcp_is_error`. */
@@ -1046,8 +1080,6 @@ export interface InputRequiredCaptureData extends McpCaptureCommon {
    * Not the whole `params` of a retry, which holds what the user typed.
    */
   parameters?: unknown
-  /** The `tools/call` request's `_meta`, as in {@link ToolCallCaptureData.requestMeta}. */
-  requestMeta?: JsonRecord
   /** How long this round took, in milliseconds → `$mcp_duration_ms`. */
   durationMs?: number
 }

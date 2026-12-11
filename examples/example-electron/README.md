@@ -18,7 +18,7 @@ This must produce `target/posthog-electron.tgz` and `target/posthog-core.tgz` (p
 ```sh
 cd examples/example-electron
 pnpm install
-pnpm --version                         # 11.7.0
+pnpm --version                         # 11.29.0
 pnpm config get minimumReleaseAge      # 10080
 ```
 

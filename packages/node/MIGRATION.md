@@ -20,7 +20,7 @@ Read the checklist first, then the sections that apply to you.
 
 - [ ] You send events through a reverse proxy → [Prepare your proxy](#prepare-your-proxy)
 - [ ] You pass a personal API key (`phx_...`) as the project token → [Use a project token](#use-a-project-token)
-- [ ] You use `@posthog/convex`, `@posthog/next` 0.x.x, or `@posthog/nuxt`, which depend on posthog-node 5.x.x → [Update wrapper packages](#update-wrapper-packages)
+- [ ] You use `@posthog/convex` 2.x.x, `@posthog/next` 0.x.x, or `@posthog/nuxt` 1.x.x, which depend on posthog-node 5.x.x → [Update wrapper packages](#update-wrapper-packages)
 - [ ] You use `@posthog/ai`, `@posthog/mcp`, or `@posthog/openfeature-node-provider`, and your app doesn't list `posthog-node` in its own dependencies → [Update wrapper packages](#update-wrapper-packages)
 
 **During your upgrade**
@@ -106,17 +106,18 @@ Each wrapper package works with these posthog-node versions:
 | `@posthog/mcp`                       | 5.x.x and 6.x.x                       |
 | `@posthog/openfeature-node-provider` | 5.x.x and 6.x.x                       |
 | `@posthog/next`                      | 5.x.x (on 0.x.x) and 6.x.x (on 1.x.x) |
-| `@posthog/convex`, `@posthog/nuxt`   | 5.x.x                                 |
+| `@posthog/convex`                    | 5.x.x (on 2.x.x) and 6.x.x (on 3.x.x) |
+| `@posthog/nuxt`                      | 5.x.x (on 1.x.x) and 6.x.x (on 2.x.x) |
 
 On 6.x.x, `@posthog/ai` sends AI events with `captureAi()`. `@posthog/openfeature-node-provider` uses only the feature flag APIs.
 
-`@posthog/next` 1.x.x depends on posthog-node 6.x.x (`@posthog/next` 0.x.x depended on posthog-node 5.58.0+). `@posthog/convex` and `@posthog/nuxt` have posthog-node 5.x.x as a dependency (`@posthog/nuxt` needs posthog-node 5.58.0 or later). Check each package's changelog for posthog-node 6.x.x support.
+`@posthog/next` 1.x.x depends on posthog-node 6.x.x (`@posthog/next` 0.x.x depended on posthog-node 5.58.0+). `@posthog/convex` 3.x.x and `@posthog/nuxt` 2.x.x depend on posthog-node 6.x.x (`@posthog/convex` 2.x.x and `@posthog/nuxt` 1.x.x depended on posthog-node 5.x.x, and `@posthog/nuxt` 1.x.x needed 5.58.0 or later). Upgrade them together with posthog-node.
 
 Upgrade `@posthog/ai` and `@posthog/mcp` to a version that accepts posthog-node 6.x.x before or together with posthog-node.
 
 These versions accept both posthog-node 5.x.x and 6.x.x. If your app doesn't list `posthog-node` in its own dependencies, upgrading `@posthog/ai` or `@posthog/mcp` can install posthog-node 6.x.x.
 
-`@posthog/openfeature-node-provider` accepts any posthog-node from 5.21.2, so installing it fresh can install posthog-node 6.x.x too.
+`@posthog/openfeature-node-provider` 0.3.0 and later accept posthog-node 5.21.2 or later 5.x.x, and 6.x.x (0.2.0 and earlier accept any posthog-node from 5.21.2), so installing it fresh can install posthog-node 6.x.x too.
 
 List `posthog-node` in your dependencies so you choose when to move to 6.x.x.
 

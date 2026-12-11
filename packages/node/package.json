@@ -1,6 +1,6 @@
 {
   "name": "posthog-node",
-  "version": "6.6.0",
+  "version": "6.9.0",
   "bugs": {
     "url": "https://github.com/PostHog/posthog-js/issues"
   },
@@ -18,10 +18,11 @@
     "test:unit": "vitest run",
     "test:benchmarks": "node --expose-gc --test --test-isolation=none benchmarks/controls.mjs",
     "test:edge-compat": "vitest run --config vitest.edge.config.ts",
+    "test:bundlers": "vitest run --config vitest.bundlers.config.ts",
     "prebuild": "node ../../tooling/write-version.mjs",
     "build": "rslib build",
     "dev": "rslib build -w",
-    "prepublishOnly": "pnpm lint && pnpm build && pnpm test:unit",
+    "prepublishOnly": "pnpm lint && pnpm build && pnpm test:unit && pnpm test:bundlers",
     "package": "pnpm pack --out $PACKAGE_DEST/%s.tgz"
   },
   "engines": {
@@ -65,6 +66,7 @@
     "react-dom": "catalog:",
     "react-router": "7.18.5",
     "rxjs": "^7.8.0",
+    "terser": "catalog:",
     "typescript": "catalog:native",
     "vitest": "catalog:"
   },

@@ -363,6 +363,12 @@ type PrepareEventOptions = {
   contextSession?: boolean
   /** Properties that only the call sets: no layer fills them. */
   callOnlyProperties?: readonly string[]
+  /**
+   * The event is about a visitor who opted out, so no context or registered property or option fills it, and it takes
+   * no active trace: any of those can identify the visitor. Its own properties and options, and the SDK's metadata such
+   * as `$lib`, stay.
+   */
+  forOptedOutVisitor?: boolean
   /** Set the `distinct_id` property to the resolved distinct id. */
   distinctIdProperty?: boolean
   /** How a config version 2 flag event fixes its properties; see `flag-events.ts`. */
@@ -472,6 +478,19 @@ function readKnownAbsentPropertyKeys(options: {
     result.groups = groups
   }
   return result
+}
+
+/**
+ * @internal The exception capture that only one runtime can do, such as for the errors of `Bun.serve` handlers. It starts
+ * with exception autocapture.
+ */
+export type RuntimeExceptionCapture = {
+  stop: () => void
+  /**
+   * Captures the errors waiting for the end of the turn, and returns the flushes of the other clients that got one. An
+   * error that the app's async error handler still handles keeps waiting for it, unless `force` is set, as at shutdown.
+   */
+  capturePending: (force?: boolean) => Array<() => Promise<void>>
 }
 
 // The actual exported Nodejs API.
@@ -1522,7 +1541,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     event: string,
     properties: PostHogEventProperties,
     distinctId: string,
-    flagInputs: Pick<EventMessage, 'groups' | 'flags' | 'sendFeatureFlags' | 'disableGeoip'>
+    flagInputs: Pick<EventMessage, 'groups' | 'flags' | 'sendFeatureFlags' | 'disableGeoip'>,
+    withActiveTrace = true
   ): Promise<PostHogEventProperties> {
     const sdkProperties: PostHogEventProperties = {
       ...this._serviceNameProperties(),
@@ -1537,7 +1557,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if (this._releaseId) {
       sdkProperties.$release_id = this._releaseId
     }
-    if (event === '$exception') {
+    if (event === '$exception' && withActiveTrace) {
       // Both ids or neither, so a trace id is never paired with another trace's span id.
       if (isUnsetProperty(properties, '$trace_id') && isUnsetProperty(properties, '$span_id')) {
         Object.assign(sdkProperties, await getActiveTraceProperties())
@@ -1828,22 +1848,52 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
+   * @internal Starts the exception capture that only this runtime can do, such as the errors of `Bun.serve` handlers,
+   * when exception autocapture starts.
+   */
+  _startRuntimeExceptionCapture(): RuntimeExceptionCapture {
+    return { stop: () => undefined, capturePending: () => [] }
+  }
+
+  /**
+   * @internal Tells the exception capture that only this runtime can do that the app captured this error, so a capture
+   * of it that waits for an async error handler skips this project.
+   */
+  _noteExplicitCapture(_error: unknown): void {}
+
+  /**
    * Queues an exception event a framework integration built. It skips an error that exception autocapture already sent
    * to this project in this turn, and logs a failure instead of rejecting, so `shutdown()` still flushes the queue.
-   * No context or registered property fills a key in `callOnlyProperties`. Resolves once the event is queued.
+   * With `forOptedOutVisitor`, no context or registered property or option, and no active trace, fills the event. `buildEvent` asks `admit`
+   * once it has parsed the error and before it enriches the frames: an `automatic` capture goes through the exception
+   * rate limiter for request errors there, so an exception the limiter drops costs no enrichment. Resolves once the
+   * event is queued.
    * @internal
    */
   _captureIntegrationException(
     error: unknown,
-    buildEvent: () => Promise<EventMessage>,
-    callOnlyProperties?: readonly string[]
+    buildEvent: (admit: (exception: EventMessage['properties']) => boolean) => Promise<EventMessage | undefined>,
+    { forOptedOutVisitor = false, automatic = false }: { forOptedOutVisitor?: boolean; automatic?: boolean } = {}
   ): Promise<void> {
-    if (!this.errorTracking.claimExplicitCapture(error)) {
+    const alreadyAutocaptured = automatic && this.errorTracking.isAutocaptured(error)
+    const claimed = automatic
+      ? this.errorTracking.claimAutocapture(error)
+      : this.errorTracking.claimExplicitCapture(error)
+    if (!claimed) {
       return Promise.resolve()
     }
+    const admit = (exception: EventMessage['properties']): boolean => {
+      if (!automatic || !this.errorTracking.isRateLimited({ properties: exception }, true)) {
+        return true
+      }
+      if (!alreadyAutocaptured) {
+        this.errorTracking.releaseAutocapture(error)
+      }
+      return false
+    }
     return this.addPendingPromise(
-      buildEvent()
-        .then((msg) => this._sendPreparedEvent('capture', msg, false, { callOnlyProperties }))
+      buildEvent(admit)
+        .then((msg) => msg && this._sendPreparedEvent('capture', msg, false, { forOptedOutVisitor }))
         .catch((captureError) => {
           this._logger.error('Failed to capture an exception:', captureError)
         })
@@ -4634,6 +4684,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       eventProperties.distinct_id = eventDistinctId
     }
     if (
+      !prepareOptions.forOptedOutVisitor &&
       (prepareOptions.contextSession ?? true) &&
       contextData?.sessionId &&
       isUnsetProperty(eventProperties, '$session_id')
@@ -4648,26 +4699,28 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       fillProperties(eventProperties, [{ $geoip_disable: disableGeoip }])
     }
 
-    fillProperties(eventProperties, [contextProperties, globalProperties], prepareOptions.callOnlyProperties)
+    if (!prepareOptions.forOptedOutVisitor) {
+      fillProperties(eventProperties, [contextProperties, globalProperties], prepareOptions.callOnlyProperties)
+    }
     if (!(await sampleAiTraceEvent(event, eventProperties, this._aiTraceSampleRate))) {
       this._logger.info(`Event '${event}' was dropped by aiTraceSampleRate`)
       return Promise.reject(null)
     }
     fillProperties(eventProperties, [
-      await this._sdkEventProperties(event, eventProperties, eventDistinctId, {
-        groups,
-        flags,
-        sendFeatureFlags,
-        disableGeoip,
-      }),
+      await this._sdkEventProperties(
+        event,
+        eventProperties,
+        eventDistinctId,
+        { groups, flags, sendFeatureFlags, disableGeoip },
+        !prepareOptions.forOptedOutVisitor
+      ),
     ])
     fillLibraryProperties(eventProperties, libraryId, libraryVersion)
 
     const filledOptions: Record<string, JsonType> = { ...callOptions }
     fillIdentifyStylePersonProfile(event, filledOptions, callerPersonProfile, resolvedDistinctId !== undefined)
     fillOptions(filledOptions, [
-      contextOptions,
-      globalOptions,
+      ...(prepareOptions.forOptedOutVisitor ? [] : [contextOptions, globalOptions]),
       resolvedDistinctId !== undefined ? undefined : { process_person_profile: false },
     ])
     dropIdentifyStyleLegacyPersonProfile(event, filledOptions, eventProperties)

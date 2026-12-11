@@ -145,6 +145,61 @@ describe('getNextSurveyStep', () => {
       const result = getNextSurveyStep(survey, 0, 'Option B')
       expect(result).toBe(1) // Should go to next question
     })
+
+    it('skipping an optional single choice with an open choice falls through instead of taking its branch', () => {
+      const survey = createBasicSurvey([
+        {
+          type: SurveyQuestionType.SingleChoice,
+          question: 'Pick',
+          optional: true,
+          hasOpenChoice: true,
+          choices: ['A', 'B', 'Other'],
+          branching: {
+            type: SurveyQuestionBranchingType.ResponseBased,
+            responseValues: { 2: SurveyQuestionBranchingType.End },
+          },
+        },
+        { type: SurveyQuestionType.Open, question: 'Next' },
+      ])
+
+      expect(getNextSurveyStep(survey, 0, null)).toBe(1)
+      expect(getNextSurveyStep(survey, 0, undefined as any)).toBe(1)
+      expect(getNextSurveyStep(survey, 0, 'something else')).toBe(SurveyQuestionBranchingType.End)
+    })
+
+    it('skipping an optional single choice on the last question ends the survey', () => {
+      const survey = createBasicSurvey([
+        {
+          type: SurveyQuestionType.SingleChoice,
+          question: 'Pick',
+          optional: true,
+          hasOpenChoice: true,
+          choices: ['A', 'Other'],
+          branching: { type: SurveyQuestionBranchingType.ResponseBased, responseValues: { 1: 0 } },
+        },
+      ])
+
+      expect(getNextSurveyStep(survey, 0, null)).toBe(SurveyQuestionBranchingType.End)
+    })
+
+    it('skipping a final optional single choice without an open choice ends the survey', () => {
+      const survey = createBasicSurvey([
+        { type: SurveyQuestionType.Open, question: 'First' },
+        {
+          type: SurveyQuestionType.SingleChoice,
+          question: 'Pick',
+          optional: true,
+          choices: ['A', 'B'],
+          branching: {
+            type: SurveyQuestionBranchingType.ResponseBased,
+            responseValues: { 0: SurveyQuestionBranchingType.End },
+          },
+        },
+      ])
+
+      expect(getNextSurveyStep(survey, 1, null)).toBe(SurveyQuestionBranchingType.End)
+      expect(getNextSurveyStep(survey, 1, undefined as any)).toBe(SurveyQuestionBranchingType.End)
+    })
   })
 
   describe('Response-based branching - Rating', () => {
@@ -450,6 +505,69 @@ describe('getNextSurveyStep', () => {
       expect(consoleSpy).toHaveBeenCalledWith('Falling back to next question index due to unexpected branching type')
 
       consoleSpy.mockRestore()
+    })
+  })
+
+  describe('Last question', () => {
+    const rating = {
+      type: SurveyQuestionType.Rating,
+      question: 'Rate',
+      display: 'number',
+      scale: 5,
+      lowerBoundLabel: 'Low',
+      upperBoundLabel: 'High',
+    }
+
+    it.each([
+      [
+        'an unmapped single choice answer',
+        {
+          type: SurveyQuestionType.SingleChoice,
+          question: 'Pick',
+          choices: ['A', 'B'],
+          branching: {
+            type: SurveyQuestionBranchingType.ResponseBased,
+            responseValues: { 0: SurveyQuestionBranchingType.End },
+          },
+        },
+        'B',
+      ],
+      [
+        'an unmapped rating',
+        {
+          ...rating,
+          branching: {
+            type: SurveyQuestionBranchingType.ResponseBased,
+            responseValues: { negative: SurveyQuestionBranchingType.End },
+          },
+        },
+        5,
+      ],
+      [
+        'a skipped optional rating',
+        {
+          ...rating,
+          optional: true,
+          branching: {
+            type: SurveyQuestionBranchingType.ResponseBased,
+            responseValues: { negative: 0, neutral: 0, positive: 0 },
+          },
+        },
+        null,
+      ],
+      [
+        'next question branching',
+        {
+          type: SurveyQuestionType.Open,
+          question: 'Why?',
+          branching: { type: SurveyQuestionBranchingType.NextQuestion },
+        },
+        'because',
+      ],
+    ])('%s ends the survey', (_, lastQuestion, response) => {
+      const survey = createBasicSurvey([{ type: SurveyQuestionType.Open, question: 'First' }, lastQuestion])
+
+      expect(getNextSurveyStep(survey, 1, response)).toBe(SurveyQuestionBranchingType.End)
     })
   })
 })

@@ -1,17 +1,15 @@
 import { version } from './version'
 
-import { PostHogCore, getFetch } from '@posthog/core'
-import type {
-  PostHogEventProperties,
-  PostHogFetchOptions,
-  PostHogFetchResponse,
-  PostHogPersistedProperty,
-} from '@posthog/core'
+import { PostHogCore, PostHogPersistedProperty, currentISOTime, getFetch, safeJsonStringify } from '@posthog/core'
+import type { PostHogEventProperties, PostHogFetchOptions, PostHogFetchResponse, PostHogQueueItem } from '@posthog/core'
 
 import { getContext } from './context'
 import { PostHogStorage, getStorage } from './storage'
 import { PostHogOptions } from './types'
 import { patch } from './patch'
+
+/** 80% of the 64 KiB a browser allows across a document's pending `keepalive` requests. */
+const UNLOAD_BUDGET_BYTES = Math.floor(64 * 1024 * 0.8)
 
 export class PostHog extends PostHogCore {
   private _storage: PostHogStorage
@@ -19,6 +17,9 @@ export class PostHog extends PostHogCore {
   private _storageKey: string
   private _lastPathname: string = ''
   private _disableCaptureUrlHashes: boolean
+  private _maxQueueSize: number
+  private _unloading = false
+  private _lifecycleListeners: [string, () => void][] = []
 
   constructor(apiKey: string, options?: PostHogOptions) {
     super(apiKey, options)
@@ -27,12 +28,32 @@ export class PostHog extends PostHogCore {
     this._storageKey = options?.persistence_name ? `ph_${options.persistence_name}` : `ph_${apiKey}_posthog`
 
     this._disableCaptureUrlHashes = options?.disable_capture_url_hashes ?? false
+    this._maxQueueSize = Math.max(this.flushAt, options?.maxQueueSize ?? 1000)
 
     this._storage = getStorage(options?.persistence || 'localStorage', this.getWindow())
     this.setupBootstrap(options)
 
     if (options?.preloadFeatureFlags !== false) {
       this.reloadFeatureFlags()
+    }
+
+    // A flush started on the way out awaits compression and any flush in flight, so the page unloads
+    // before it reaches the network.
+    const browserWindow = this.getWindow()
+    if (typeof browserWindow?.addEventListener === 'function') {
+      this._lifecycleListeners = [
+        [
+          'pagehide',
+          () => {
+            this._unloading = true
+            this.sendQueueOnUnload()
+          },
+        ],
+        ['pageshow', () => (this._unloading = false)],
+      ]
+      for (const [type, listener] of this._lifecycleListeners) {
+        browserWindow.addEventListener(type, listener)
+      }
     }
 
     if (options?.captureHistoryEvents && typeof window !== 'undefined') {
@@ -76,6 +97,112 @@ export class PostHog extends PostHogCore {
     }
 
     return fetchFn(url, options)
+  }
+
+  /**
+   * Between `pagehide` and `pageshow`, flushing hands the queue to the browser the same way, so events
+   * an app captures and flushes in its own `pagehide` listener still go out.
+   */
+  flush(): Promise<void> {
+    if (this._unloading) {
+      this.sendQueueOnUnload()
+      return Promise.resolve()
+    }
+    return super.flush()
+  }
+
+  async _shutdown(shutdownTimeoutMs?: number): Promise<void> {
+    for (const [type, listener] of this._lifecycleListeners.splice(0)) {
+      this.getWindow()?.removeEventListener(type, listener)
+    }
+    return super._shutdown(shutdownTimeoutMs)
+  }
+
+  /**
+   * Hands the queue to the browser in one uncompressed `keepalive` request, within the keepalive byte
+   * budget. Events past the budget stay queued for the next visit. Handed-off events leave the queue,
+   * since the page is usually gone before the response arrives; a page that survives (back/forward
+   * cache) puts them back if the request fails on the network.
+   */
+  private sendQueueOnUnload(): void {
+    if (this.disabled || !getFetch() || this.getWindow()?.navigator?.onLine === false) {
+      return
+    }
+    try {
+      // Another tab may have changed the shared state since this tab cached it, and the write below
+      // saves the whole state. The cached queue can hold events storage dropped (cookie size, quota).
+      const cachedQueue: PostHogQueueItem[] = this._storageCache?.[PostHogPersistedProperty.Queue] || []
+      this._storageCache = undefined
+      const storedQueue = this.getPersistedProperty<PostHogQueueItem[]>(PostHogPersistedProperty.Queue) || []
+      const storedUuids = new Set(storedQueue.map((item) => item?.message?.uuid))
+      const stored = [...storedQueue, ...cachedQueue.filter((item) => !storedUuids.has(item?.message?.uuid))]
+      const queue = stored.filter(
+        (item) => typeof item?.message === 'object' && item.message !== null && !Array.isArray(item.message)
+      )
+      // `batch` goes last, so the body is the envelope with the serialized events appended.
+      const envelope: Record<string, unknown> = { api_key: this.projectToken, sent_at: currentISOTime() }
+      if (this.historicalMigration) {
+        envelope.historical_migration = true
+      }
+      const head = `${safeJsonStringify(envelope).slice(0, -1)},"batch":[`
+      const encoder = new TextEncoder()
+      let bytes = encoder.encode(`${head}]}`).length
+      const parts: string[] = []
+      for (const item of queue) {
+        const part = safeJsonStringify(this.normalizeMessage(item.message as PostHogEventProperties))
+        const partBytes = encoder.encode(part).length + (parts.length > 0 ? 1 : 0)
+        if (bytes + partBytes > UNLOAD_BUDGET_BYTES) {
+          break
+        }
+        parts.push(part)
+        bytes += partBytes
+      }
+      if (parts.length === 0) {
+        return
+      }
+      const sent = new Set(queue.slice(0, parts.length))
+      const init: PostHogFetchOptions & { keepalive: boolean } = {
+        method: 'POST',
+        headers: { ...this.getCustomHeaders(), 'Content-Type': 'application/json' },
+        body: `${head}${parts.join(',')}]}`,
+        keepalive: true,
+      }
+      this.fetch(`${this.host}${this.getBatchEndpointPath('default')}`, init)
+        .then(
+          (res) => {
+            void Promise.resolve(res.body?.cancel()).catch(() => {})
+            if (res.status === 408 || res.status === 429 || res.status >= 500) {
+              this.restoreToQueue([...sent])
+            } else if (res.status >= 200 && res.status < 300) {
+              this._events.emit(
+                'flush',
+                [...sent].map((item) => item.message)
+              )
+            } else {
+              this._logger.error(`Queued events sent on unload were rejected with HTTP ${res.status}`)
+            }
+          },
+          () => this.restoreToQueue([...sent])
+        )
+        .catch((err) => this._logger.error('Error after sending queued events on unload', err))
+      // Saved after the request starts, so a storage write that throws cannot stop the send.
+      this.setPersistedProperty<PostHogQueueItem[]>(
+        PostHogPersistedProperty.Queue,
+        stored.filter((item) => !sent.has(item))
+      )
+    } catch (err) {
+      this._logger.error('Error sending queued events on unload', err)
+    }
+  }
+
+  private restoreToQueue(items: PostHogQueueItem[]): void {
+    const queue = this.getPersistedProperty<PostHogQueueItem[]>(PostHogPersistedProperty.Queue) || []
+    const queuedUuids = new Set(queue.map((item) => item?.message?.uuid))
+    const restored = items.filter((item) => !queuedUuids.has(item.message?.uuid))
+    this.setPersistedProperty<PostHogQueueItem[]>(
+      PostHogPersistedProperty.Queue,
+      [...restored, ...queue].slice(-this._maxQueueSize)
+    )
   }
 
   getLibraryId(): string {

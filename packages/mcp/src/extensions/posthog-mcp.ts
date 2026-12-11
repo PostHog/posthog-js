@@ -44,7 +44,7 @@ import {
 } from './context-parameters'
 import { PostHogMCPAnalyticsProperty } from './constants'
 import { MCPAnalyticsEventType } from './event-types'
-import { captureException, httpStatus } from './exceptions'
+import { httpStatus, setEventError } from './exceptions'
 import { normalizeHeaderString } from './headers'
 import {
   inputRequestMethods,
@@ -80,6 +80,7 @@ import {
   recognizeClient,
 } from './client-conversation'
 import type { ClientConversationRow } from './client-conversation'
+import { clientCapabilitiesFromMeta } from './client-capabilities'
 import { resolveClientIdentity } from './client-identity'
 import { validateServerBuild } from './server-build'
 import { GET_MORE_TOOLS_NAME, getReportMissingToolDescriptor } from './tools'
@@ -124,6 +125,14 @@ export interface PostHogMCPOptions extends PostHogOptions {
    * results, and capture data unchanged.
    */
   enableConversationId?: boolean
+  /**
+   * Capture the text of a failure as `$mcp_error_message` and the `$exception` value. On by
+   * default; `false` sends `Tool <name> returned an error` (`tools/list returned an error` for
+   * a listing) and keeps the failure, its type and stack, `$mcp_error_type` and
+   * `$mcp_error_status`. What `parameters` and `response` hold is what the caller passes, so
+   * leave them out to withhold them.
+   */
+  captureErrorMessages?: boolean
 }
 
 interface PreparedConversationState {
@@ -188,6 +197,7 @@ export class PostHogMCP extends PostHog {
   readonly #feedbackOptions: CollectFeedbackOptions | undefined
   readonly #captureModel: MCPAnalyticsOptions['captureModel']
   readonly #enableConversationId: boolean
+  readonly #captureErrorMessages: boolean
   readonly #serverBuild: string | undefined
   readonly #analyticsParameterOwnership = new Map<string, AnalyticsParameterOwnership>()
   // Least recently used first. At most MAX_CONNECTIONS, so a dispatcher that never ends its connections stays bounded.
@@ -209,6 +219,7 @@ export class PostHogMCP extends PostHog {
     }
     this.#captureModel = options.captureModel
     this.#enableConversationId = options.enableConversationId ?? true
+    this.#captureErrorMessages = options.captureErrorMessages ?? true
     this.#serverBuild = serverBuild
     applyMcpLibIdentity(this)
   }
@@ -281,7 +292,7 @@ export class PostHogMCP extends PostHog {
     applyIntent(event, data.intent, data.intentSource)
     setEventModel(event, data.llmModel, data.llmModelSource)
     if (data.isError) {
-      event.error = captureException(error ?? `Tool ${data.toolName} returned an error`)
+      setEventError(event, !this.#captureErrorMessages, error ?? `Tool ${data.toolName} returned an error`)
       event.errorStatus = httpStatus(error)
     }
     this.#emit(event)
@@ -313,7 +324,7 @@ export class PostHogMCP extends PostHog {
     event.isError = data.isError
     event.errorType = data.errorType
     if (data.isError) {
-      event.error = captureException(data.error ?? 'tools/list failed')
+      setEventError(event, !this.#captureErrorMessages, data.error ?? 'tools/list failed')
     }
     this.#emit(event)
   }
@@ -777,6 +788,7 @@ function baseEvent(eventType: MCPAnalyticsEventType, common: McpCaptureCommon): 
     properties: common.properties,
     eventOptions: common.eventOptions,
     groups: common.groups,
+    clientCapabilities: clientCapabilitiesFromMeta(common.requestMeta),
   }
   if (common.distinctId) {
     event.identifyActorGivenId = common.distinctId

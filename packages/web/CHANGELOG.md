@@ -1,5 +1,21 @@
 # posthog-js-lite
 
+## 4.14.5
+
+### Patch Changes
+
+- [#6171](https://github.com/PostHog/posthog-js/pull/6171) [`f7abb30`](https://github.com/PostHog/posthog-js/commit/f7abb30436cad32cf5d1aad81131d7e033565719) Thanks [@ioannisj](https://github.com/ioannisj)! - Detect QQ Browser from its `QQBrowser/` and `MQQBrowser/` user agent markers: `$browser` now reports `QQ Browser` instead of `Chrome` (or `Mobile Safari` on iOS), so Chrome counts drop for that traffic.
+  (2026-12-11)
+- Updated dependencies [[`f7abb30`](https://github.com/PostHog/posthog-js/commit/f7abb30436cad32cf5d1aad81131d7e033565719)]:
+  - @posthog/core@1.73.1
+
+## 4.14.4
+
+### Patch Changes
+
+- [#6128](https://github.com/PostHog/posthog-js/pull/6128) [`da0e787`](https://github.com/PostHog/posthog-js/commit/da0e7879665a6c93c94f1416a7c15bce94438420) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Send queued events when the page unloads (navigation, reload or tab close), so batched events captured just before leaving are much less likely to be lost
+  (2026-12-09)
+
 ## 4.14.3
 
 ### Patch Changes

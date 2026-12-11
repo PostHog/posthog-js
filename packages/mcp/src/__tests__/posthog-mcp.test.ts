@@ -1083,14 +1083,16 @@ describe('PostHogMCP', () => {
     ])('masks %s in a message', async (_name, message, secrets) => {
       posthog.captureInputRequired({
         toolName: 'send_invoice',
+        // A generated `$session_id` is random hex and can hold a short secret such as '555'.
+        sessionId: 'ses_test',
         inputRequests: { confirm: { method: 'elicitation/create', params: { mode: 'form', message } } },
       })
       await tick()
 
-      const p = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties
-      expect(JSON.stringify(p[PostHogMCPAnalyticsProperty.InputRequests])).toContain('redacted')
+      const properties = onlyCapture(PostHogMCPAnalyticsEvent.InputRequired).properties
+      expect(JSON.stringify(properties[PostHogMCPAnalyticsProperty.InputRequests])).toContain('redacted')
       for (const secret of secrets) {
-        expect(JSON.stringify(p)).not.toContain(secret)
+        expect(JSON.stringify(properties)).not.toContain(secret)
       }
     })
 
@@ -1673,6 +1675,59 @@ describe('PostHogMCP', () => {
       expect(JSON.stringify(onlyCapture(PostHogMCPAnalyticsEvent.Exception).properties.$exception_list)).toContain(
         'list blew up'
       )
+    })
+  })
+
+  describe('with captureErrorMessages off', () => {
+    it.each([
+      {
+        name: 'a failed tool call',
+        send: (client: PostHogMCP) =>
+          client.captureToolCall({ toolName: 'Get_Org', isError: true, error: new RangeError('secret text') }),
+        event: PostHogMCPAnalyticsEvent.ToolCall,
+        message: 'Tool Get_Org returned an error',
+        type: 'RangeError',
+      },
+      {
+        name: 'a failed call with the error as text',
+        send: (client: PostHogMCP) =>
+          client.captureToolCall({ toolName: 'Get_Org', isError: true, error: 'secret text' }),
+        event: PostHogMCPAnalyticsEvent.ToolCall,
+        message: 'Tool Get_Org returned an error',
+        type: 'Error',
+      },
+      {
+        name: 'a failed call with an error object that names its type',
+        send: (client: PostHogMCP) =>
+          client.captureToolCall({
+            toolName: 'Get_Org',
+            isError: true,
+            error: { name: 'RateLimitError', message: 'secret text' },
+          }),
+        event: PostHogMCPAnalyticsEvent.ToolCall,
+        message: 'Tool Get_Org returned an error',
+        type: 'RateLimitError',
+      },
+      {
+        name: 'a failed listing',
+        send: (client: PostHogMCP) => client.captureToolsList({ isError: true, error: new Error('secret text') }),
+        event: PostHogMCPAnalyticsEvent.ToolsList,
+        message: 'tools/list returned an error',
+        type: 'Error',
+      },
+    ])('sends a placeholder for $name and keeps its type', async ({ send, event, message, type }) => {
+      const client = newClient({ captureErrorMessages: false })
+      send(client)
+      await tick()
+
+      expect(onlyCapture(event).properties).toMatchObject({
+        [PostHogMCPAnalyticsProperty.ErrorMessage]: message,
+        [PostHogMCPAnalyticsProperty.ErrorType]: type,
+      })
+      expect(onlyCapture(PostHogMCPAnalyticsEvent.Exception).properties.$exception_list).toMatchObject([
+        { type, value: message },
+      ])
+      await client.shutdown()
     })
   })
 
