@@ -424,6 +424,61 @@ describe('clientCache.node cache sharing', () => {
             }
         })
 
+        it('(e) carries startup protections into a client created for another privacy profile', async () => {
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+            const scrub = vi.fn((event) => event)
+            const downstreamScrub = vi.fn((event) => event)
+
+            try {
+                const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
+                const bootClient = await getOrCreateNodeClient('phc_privacy_inherit', {
+                    host: 'https://privacy-inherit.test.com',
+                    beforeSend: scrub,
+                })
+                const privacyModeClient = await getOrCreateNodeClient('phc_privacy_inherit', {
+                    host: 'https://privacy-inherit.test.com',
+                    privacyMode: true,
+                })
+
+                expect(privacyModeClient).not.toBe(bootClient)
+                expect(mockPostHogConstructor).toHaveBeenCalledTimes(2)
+                expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
+                    'phc_privacy_inherit',
+                    expect.objectContaining({ beforeSend: [scrub], privacyMode: true })
+                )
+
+                const disabledBoot = await getOrCreateNodeClient('phc_privacy_inherit_disabled', {
+                    host: 'https://privacy-inherit-disabled.test.com',
+                    disabled: true,
+                })
+                const beforeSendClient = await getOrCreateNodeClient('phc_privacy_inherit_disabled', {
+                    host: 'https://privacy-inherit-disabled.test.com',
+                    before_send: downstreamScrub,
+                })
+
+                expect(beforeSendClient).not.toBe(disabledBoot)
+                expect(mockPostHogConstructor).toHaveBeenCalledTimes(4)
+                expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
+                    'phc_privacy_inherit_disabled',
+                    expect.not.objectContaining({ before_send: expect.anything() })
+                )
+                expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
+                    'phc_privacy_inherit_disabled',
+                    expect.objectContaining({ beforeSend: [downstreamScrub], disabled: true })
+                )
+
+                // Later callers with the same requested profile reuse the derived client.
+                const reused = await getOrCreateNodeClient('phc_privacy_inherit', {
+                    host: 'https://privacy-inherit.test.com',
+                    privacyMode: true,
+                })
+                expect(reused).toBe(privacyModeClient)
+                expect(mockPostHogConstructor).toHaveBeenCalledTimes(4)
+            } finally {
+                warnSpy.mockRestore()
+            }
+        })
+
         it('keeps warning deduplication isolated between baseKey and flagged keys upon eviction', async () => {
             const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
             const { getOrCreatePostHogClient } = await import('../src/server/clientCache')
