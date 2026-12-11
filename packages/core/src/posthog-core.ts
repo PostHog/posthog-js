@@ -1144,6 +1144,9 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
             this.maybeNotifyRemoteConfig(!willLoadFlags, response)
 
             remoteConfig = response
+          } else if (this.preloadFeatureFlags !== false && !this.disableRemoteFeatureFlags) {
+            // A failed config fetch must not skip the startup flags load. The flags request also asks for the config.
+            this.flagsAsync({ sendAnonDistinctId: true, fetchConfig: true, triggerOnRemoteConfig: true })
           }
 
           return remoteConfig

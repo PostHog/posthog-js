@@ -36,6 +36,34 @@ describe('PostHog onRemoteConfig', () => {
     await posthog.shutdown()
   })
 
+  describe('when the remote config request fails', () => {
+    it.each([
+      ['loads feature flags', {}, 1],
+      ['does not load feature flags with preloadFeatureFlags off', { preloadFeatureFlags: false }, 0],
+      ['does not load feature flags with disableRemoteFeatureFlags on', { disableRemoteFeatureFlags: true }, 0],
+    ])('%s', async (_name, options, flagsRequests) => {
+      ;[posthog, mocks] = createTestClientWithRemoteConfig(
+        'TEST_API_KEY',
+        { flushAt: 1, fetchRetryCount: 0, ...options },
+        (_mocks) => {
+          _mocks.fetch.mockImplementation((url) =>
+            Promise.resolve({
+              status: url.includes('/flags/') ? 200 : 503,
+              text: () => Promise.resolve('ok'),
+              json: () => Promise.resolve({ flags: {}, sessionRecording: false }),
+            })
+          )
+        }
+      )
+
+      await posthog.reloadRemoteConfigAsync()
+      await vi.runAllTimersAsync()
+
+      expect(mocks.fetch.mock.calls.filter(([url]) => url.includes('/flags/'))).toHaveLength(flagsRequests)
+      expect(posthog.onRemoteConfigCalls).toHaveLength(flagsRequests)
+    })
+  })
+
   describe('user-triggered reloadFeatureFlags', () => {
     it('does not fire onRemoteConfig on user-triggered reloadFeatureFlagsAsync', async () => {
       const flagsResponse = {

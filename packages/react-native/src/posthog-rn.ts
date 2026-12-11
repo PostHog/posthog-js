@@ -4425,6 +4425,13 @@ export class PostHog extends PostHogCoreBase {
 
     const surveys = response.surveys
 
+    // The cached config returned after a failed fetch has no surveys field, so keep the cached surveys.
+    // After a successful fetch core has already written the survey cache.
+    if (surveys === undefined) {
+      this._logger.info('No surveys in remote config, keeping cached surveys.')
+      return
+    }
+
     // Keep an authoritative empty list distinct from an unavailable survey cache.
     if (Array.isArray(surveys)) {
       this._cacheSurveys(surveys as Survey[], 'remote config')
