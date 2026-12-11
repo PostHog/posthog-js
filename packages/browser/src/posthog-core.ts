@@ -401,6 +401,11 @@ export const defaultConfig = (defaults?: ConfigDefaults): PostHogConfig => ({
     feature_flag_request_max_retries: 1,
     surveys_request_timeout_ms: SURVEYS_REQUEST_TIMEOUT_MS,
     on_request_error: (res) => {
+        if (res.statusCode === 0) {
+            // No HTTP response. The transport and the retry queue already log these (as warnings,
+            // since they are expected and retried), so there is nothing to add here.
+            return
+        }
         const error = 'Bad HTTP status: ' + res.statusCode + ' ' + res.text
         logger.error(error)
     },
