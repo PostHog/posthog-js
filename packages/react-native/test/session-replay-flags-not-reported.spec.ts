@@ -100,6 +100,26 @@ describe('PostHog RN session replay flags are not reported as called', () => {
   }
 
   describe('v1 linkedFlag', () => {
+    let evaluations: { value: unknown; active: boolean }[] = []
+    let evaluate: { mockRestore: () => void }
+
+    beforeEach(() => {
+      evaluations = []
+      const original = (PostHog.prototype as any)._isSessionReplayLinkedFlagActive
+      evaluate = vi.spyOn(PostHog.prototype as any, '_isSessionReplayLinkedFlagActive').mockImplementation(function (
+        this: any,
+        ...args: any[]
+      ) {
+        const active = original.apply(this, args)
+        evaluations.push({ value: this.getKnownFeatureFlags()?.['replay-flag'], active })
+        return active
+      })
+    })
+
+    afterEach(() => {
+      evaluate.mockRestore()
+    })
+
     it.each([
       ['an enabled flag', 'replay-flag', true, true],
       ['a disabled flag', 'replay-flag', false, false],
@@ -110,7 +130,9 @@ describe('PostHog RN session replay flags are not reported as called', () => {
       currentFlags = { 'replay-flag': value }
       await start()
 
-      await waitForExpect(2000, () => expect(recordingEnabled()).toBe(records))
+      // A false row holds before replay reads the flag, so wait for the read itself.
+      await waitForExpect(2000, () => expect(evaluations).toContainEqual({ value, active: records }))
+      expect(recordingEnabled()).toBe(records)
       await posthog.reloadFeatureFlagsAsync()
       await wait(200)
       expect(flagEvents).toEqual([])
