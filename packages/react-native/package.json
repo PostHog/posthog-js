@@ -1,6 +1,6 @@
 {
   "name": "posthog-react-native",
-  "version": "4.90.1",
+  "version": "5.2.1",
   "bugs": {
     "url": "https://github.com/PostHog/posthog-js/issues"
   },
@@ -25,6 +25,7 @@
     }
   },
   "files": [
+    "MIGRATION.md",
     "dist/",
     "tooling/"
   ],
@@ -77,7 +78,6 @@
     "@expo/config-plugins": "10.1.2",
     "@expo/metro-config": "~0.20.0",
     "@posthog/react-native-plugin": "workspace:*",
-    "posthog-react-native-session-replay": "^1.6.0",
     "react": "18.2.0",
     "react-dom": "18.2.0",
     "react-native": "^0.69.1",
@@ -92,6 +92,8 @@
     "vitest": "catalog:"
   },
   "peerDependencies": {
+    "react": "*",
+    "react-native": "*",
     "@react-native-async-storage/async-storage": ">=1.0.0",
     "@react-navigation/native": ">= 5.0.0",
     "expo-application": ">= 4.0.0",
@@ -99,13 +101,13 @@
     "expo-file-system": ">= 13.0.0",
     "expo-localization": ">= 11.0.0",
     "expo-updates": ">= 0.25.0",
-    "@posthog/react-native-plugin": ">= 2.12.7",
-    "posthog-react-native-session-replay": ">= 1.6.0",
+    "@posthog/react-native-plugin": "^3.0.0",
     "react-native-device-info": ">= 10.0.0",
     "react-native-localize": ">= 3.0.0",
     "react-native-navigation": ">= 6.0.0",
     "react-native-safe-area-context": ">= 4.0.0",
-    "react-native-svg": ">= 15.0.0"
+    "react-native-svg": ">= 15.0.0",
+    "metro": "*"
   },
   "peerDependenciesMeta": {
     "@react-native-async-storage/async-storage": {
@@ -141,13 +143,13 @@
     "@posthog/react-native-plugin": {
       "optional": true
     },
-    "posthog-react-native-session-replay": {
-      "optional": true
-    },
     "react-native-safe-area-context": {
       "optional": true
     },
     "react-native-svg": {
+      "optional": true
+    },
+    "metro": {
       "optional": true
     }
   }

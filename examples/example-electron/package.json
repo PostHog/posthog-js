@@ -4,7 +4,7 @@
     "private": true,
     "type": "module",
     "main": "main.mjs",
-    "packageManager": "pnpm@11.7.0",
+    "packageManager": "pnpm@11.29.0",
     "scripts": {
         "build": "node build.mjs",
         "start": "pnpm build && electron .",

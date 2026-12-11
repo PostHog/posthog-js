@@ -14,6 +14,7 @@ import snapshot, {
   resetStylesheetLoadTracking,
   serializeNodeWithId,
   onceLinkStylesheetUpToDate,
+  needMaskingText,
 } from '../src/snapshot';
 import { elementNode, serializedNodeWithId, NodeType } from '../src/types';
 import { Mirror, absolutifyURLs } from '../src/utils';
@@ -1068,6 +1069,24 @@ describe('canvas rr_dataURL with a configured canvas mask provider', () => {
     expect(prototypeToDataURL).toHaveBeenCalled();
   });
 
+  it('never reads a canvas tagged as rendered by a worker', () => {
+    // the recorder tags these in Firefox, where reading one can hang the page
+    const prototypeToDataURL = vi.spyOn(
+      HTMLCanvasElement.prototype,
+      'toDataURL',
+    );
+    const canvas = document.createElement('canvas');
+    (canvas as { __context?: string }).__context = 'offscreen';
+    canvas.toDataURL = vi.fn(() => 'data:image/webp;base64,pixels');
+
+    const sn = serializeCanvas(canvas, () => false);
+
+    expect(sn.tagName).toBe('canvas');
+    expect(sn.attributes.rr_dataURL).toBeUndefined();
+    expect(canvas.toDataURL).not.toHaveBeenCalled();
+    expect(prototypeToDataURL).not.toHaveBeenCalled();
+  });
+
   it('serializes a tainted 2d canvas without its pixels instead of throwing', () => {
     // a cross-origin draw taints the canvas, and the browser then refuses both
     // the blank check and the read
@@ -1136,6 +1155,64 @@ describe('canvas rr_dataURL with a configured canvas mask provider', () => {
     expect(sn.attributes.rr_dataURL).toBeUndefined();
     expect(toDataURL).not.toHaveBeenCalled();
     expect(prototypeToDataURL).not.toHaveBeenCalled();
+  });
+});
+
+describe('text masking in shadow DOM', () => {
+  it('masks shadow text under a masked host that has no light-DOM children', () => {
+    const host = document.createElement('div');
+    host.className = 'maskmask';
+    host.attachShadow({ mode: 'open' }).innerHTML = '<span>secret</span>';
+    document.body.appendChild(host);
+
+    const serialized = JSON.stringify(serializeNode(host));
+    document.body.removeChild(host);
+
+    expect(serialized).not.toContain('secret');
+    expect(serialized).toContain('******');
+  });
+});
+
+describe('text masking in a same-origin iframe', () => {
+  const maskedFrame = () => {
+    const iframe = document.createElement('iframe');
+    iframe.className = 'maskmask';
+    document.body.appendChild(iframe);
+    iframe.contentDocument!.body.innerHTML = '<p>secret</p>';
+    return iframe;
+  };
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('masks the document of a masked iframe in a full snapshot', async () => {
+    const iframe = maskedFrame();
+    const loaded: serializedNodeWithId[] = [];
+    serializeNodeWithId(iframe, {
+      doc: document,
+      mirror: new Mirror(),
+      blockClass: 'blockblock',
+      blockSelector: null,
+      maskTextClass: 'maskmask',
+      maskTextSelector: null,
+      skipChild: false,
+      inlineStylesheet: true,
+      slimDOMOptions: {},
+      onIframeLoad: (_iframe, node) => loaded.push(node),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(loaded).toHaveLength(1);
+    expect(JSON.stringify(loaded)).not.toContain('secret');
+    expect(JSON.stringify(loaded)).toContain('******');
+  });
+
+  it('masks text added later inside a masked iframe', () => {
+    const iframe = maskedFrame();
+    const text = iframe.contentDocument!.querySelector('p')!.firstChild!;
+
+    expect(needMaskingText(text, 'maskmask', null, true)).toBe(true);
   });
 });
 

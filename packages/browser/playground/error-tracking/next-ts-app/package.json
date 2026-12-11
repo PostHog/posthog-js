@@ -1,6 +1,6 @@
 {
     "name": "next-ts-app",
-    "packageManager": "pnpm@11.7.0",
+    "packageManager": "pnpm@11.29.0",
     "version": "0.1.0",
     "private": true,
     "scripts": {
@@ -20,7 +20,7 @@
         "react-dom": "^19.2.1"
     },
     "devDependencies": {
-        "@types/node": "^20",
+        "@types/node": "^22",
         "@types/react": "^19",
         "@types/react-dom": "^19",
         "typescript": "^5"

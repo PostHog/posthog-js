@@ -204,6 +204,7 @@ describe('request-router', () => {
                     const pathMap: Record<string, string> = {
                         '/s/': '/replay/',
                         '/i/v0/e/': '/events/',
+                        '/api/conversations/v1/widget/tickets': '/support/tickets',
                     }
                     url.pathname = pathMap[url.pathname] ?? url.pathname
                     return url
@@ -212,11 +213,17 @@ describe('request-router', () => {
 
             const replayEndpoint = requestRouter.endpointFor('api', '/s/')
             const eventsEndpoint = requestRouter.endpointFor('api', '/i/v0/e/')
+            const widgetEndpoint = requestRouter.endpointFor(
+                'api',
+                '/api/conversations/v1/widget/tickets?identity_hash=abc'
+            )
 
             expect(replayEndpoint).toBe('https://proxy.example.com/replay/')
             expect(eventsEndpoint).toBe('https://proxy.example.com/events/')
             expect(requestRouter.isIngestionEndpoint(`${replayEndpoint}?compression=gzip-js`)).toBe(true)
             expect(requestRouter.isIngestionEndpoint(`${eventsEndpoint}?ip=0`)).toBe(true)
+            expect(widgetEndpoint).toBe('https://proxy.example.com/support/tickets?identity_hash=abc')
+            expect(requestRouter.isIngestionEndpoint(widgetEndpoint)).toBe(true)
             expect(requestRouter.isIngestionEndpoint('https://proxy.example.com/customer-api/')).toBe(false)
         })
 

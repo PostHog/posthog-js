@@ -1,5 +1,61 @@
 # posthog-ai
 
+## 8.24.6
+
+### Patch Changes
+
+- [#6106](https://github.com/PostHog/posthog-js/pull/6106) [`dfa8b89`](https://github.com/PostHog/posthog-js/commit/dfa8b8912e0b969834845f187743b9ef0524a461) Thanks [@ioannisj](https://github.com/ioannisj)! - Keep OpenTelemetry exports to PostHog at 100 AI spans per request, so large flushes are no longer rejected.
+  (2026-12-10)
+
+## 8.24.5
+
+### Patch Changes
+
+- [#6139](https://github.com/PostHog/posthog-js/pull/6139) [`a2a6d0e`](https://github.com/PostHog/posthog-js/commit/a2a6d0ef9f584687959478f9ffb57ed1c0cd0600) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - Fix Gemini Interactions dropping thought summaries: `thought` steps are now captured as `reasoning` in `$ai_output_choices`, and streamed `thought_summary` deltas start `$ai_time_to_first_token`.
+  (2026-12-10)
+
+## 8.24.4
+
+### Patch Changes
+
+- [#6136](https://github.com/PostHog/posthog-js/pull/6136) [`80fdfa5`](https://github.com/PostHog/posthog-js/commit/80fdfa5e524cd7d4c667afe6ec2978738407c544) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - Fix Gemini `generateContentStream` time to first token ignoring streamed thought parts, so `$ai_time_to_first_token` no longer includes the whole thinking phase when `includeThoughts` is on.
+  (2026-12-09)
+
+## 8.24.3
+
+### Patch Changes
+
+- [#6080](https://github.com/PostHog/posthog-js/pull/6080) [`357ae51`](https://github.com/PostHog/posthog-js/commit/357ae51fc469b3b199118e3983b26d1a64a64eb8) Thanks [@marandaneto](https://github.com/marandaneto)! - Type-check apps that use `@posthog/ai` without installing every provider SDK. The root types no longer import `@ai-sdk/provider`, `openai`, or `@anthropic-ai/sdk`, and provider subpaths no longer import other providers' SDKs.
+  (2026-12-09)
+- Updated dependencies [[`d864878`](https://github.com/PostHog/posthog-js/commit/d8648783c559b32a87deba8f2a04b1642104d147)]:
+  - posthog-node@6.8.4
+
+## 8.24.2
+
+### Patch Changes
+
+- [#6090](https://github.com/PostHog/posthog-js/pull/6090) [`7522b74`](https://github.com/PostHog/posthog-js/commit/7522b7417488df07525e584c179147ef73e0645f) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Capture Anthropic thinking tokens as `$ai_reasoning_tokens` in the LangChain callback handler.
+  (2026-12-08)
+
+## 8.24.1
+
+### Patch Changes
+
+- [#5954](https://github.com/PostHog/posthog-js/pull/5954) [`2c9b118`](https://github.com/PostHog/posthog-js/commit/2c9b1186e804160fa24f49de1d10cca4b5245392) Thanks [@dependabot](https://github.com/apps/dependabot)! - Support @google/genai 2.32 Gemini Interactions: close the HTTP connection when a stream is cancelled and sum token usage across automatic continuation hops. On 2.32+, retries of one continuation hop share that hop's `httpOptions.timeout`.
+  (2026-12-04)
+
+## 8.24.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e)]:
+  - posthog-node@6.5.0
+
 ## 8.23.2
 
 ### Patch Changes

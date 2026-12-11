@@ -12,7 +12,7 @@ export interface ConversationsIdentity {
      */
     readonly hash: string
     /** Additional server-signed claims, forwarded only with `distinctId` and `hash`. */
-    readonly claims?: Readonly<Record<string, { value: string; hash: string }>> | undefined
+    readonly claims?: Readonly<Record<string, { value: string; hash: string; expires_at?: number }>> | undefined
 }
 
 /** Response passed to {@link ConversationsHost._sendRequest} callbacks. */

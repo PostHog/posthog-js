@@ -9,6 +9,8 @@ import {
     createChunkIdSnippet,
     createChunkIdComment,
     determineChunkIdFromSource,
+    hogMissingCredentials,
+    MISSING_CREDENTIALS_WARNING,
 } from '@posthog/plugin-utils'
 import path from 'node:path'
 import fs from 'node:fs/promises'
@@ -359,24 +361,40 @@ export default function posthogRollupPlugin(userOptions: PostHogRollupPluginOpti
                 // `error-tracking process` (which rewrites the files on disk) is not
                 // needed and would invalidate SRI hashes and content-hashed
                 // file names.
-                await runSourcemapCli(posthogOptions, {
-                    filePaths: [...filePaths, ...mapDirectories],
-                    command: 'upload',
-                })
+                let uploaded = true
+                try {
+                    await runSourcemapCli(posthogOptions, {
+                        filePaths: [...filePaths, ...mapDirectories],
+                        command: 'upload',
+                    })
+                } catch (error) {
+                    if (!hogMissingCredentials(error, posthogOptions)) throw error
+                    uploaded = false
+                    console.warn(`[posthog-rollup-plugin] ${MISSING_CREDENTIALS_WARNING}`)
+                }
 
                 // `--delete-after` also rewrites the .js files, so the plugin
-                // deletes the maps itself. Only reached when the upload
-                // succeeded — a throw above keeps the maps around. Cleanup
-                // failures must not fail the (successful) build.
+                // deletes the maps itself. Reached when the upload succeeded or
+                // was skipped for missing credentials. A failed upload throws
+                // above and keeps the maps around.
                 if (posthogOptions.sourcemaps.deleteAfterUpload) {
                     const results = await Promise.allSettled(mapPaths.map((mapPath) => fs.rm(mapPath, { force: true })))
+                    const undeleted: string[] = []
                     results.forEach((result, index) => {
                         if (result.status === 'rejected') {
+                            undeleted.push(mapPaths[index])
                             console.warn(
-                                `PostHog sourcemaps uploaded, but failed to delete source map ${mapPaths[index]}: ${result.reason}`
+                                `PostHog sourcemaps ${uploaded ? 'uploaded' : 'were not uploaded'}, but failed to delete source map ${mapPaths[index]}: ${result.reason}`
                             )
                         }
                     })
+                    // Maps that were neither uploaded nor deleted would ship with the site. After an
+                    // upload the sources are already in PostHog, so a leftover map only warns.
+                    if (!uploaded && undeleted.length > 0) {
+                        throw new Error(
+                            `[posthog-rollup-plugin] Source maps were not uploaded and could not be deleted, so the build was stopped to avoid publishing them: ${undeleted.join(', ')}`
+                        )
+                    }
                 }
             },
         },

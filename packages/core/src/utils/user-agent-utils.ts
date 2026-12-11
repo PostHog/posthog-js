@@ -53,6 +53,7 @@ const OCULUS_BROWSER = 'Oculus Browser'
 const VIVALDI = 'Vivaldi'
 const YANDEX = 'Yandex'
 const WHALE = 'Whale'
+const QQ_BROWSER = 'QQ Browser'
 const DUCKDUCKGO = 'DuckDuckGo'
 const PALE_MOON = 'Pale Moon'
 const WATERFOX = 'Waterfox'
@@ -196,6 +197,11 @@ export const detectBrowser = function (
     return YANDEX
   } else if (includes(user_agent, WHALE + '/')) {
     return WHALE
+  }
+  // `QQBrowser/` also matches Android's `MQQBrowser/`. WeChat's embedded
+  // Tencent engine carries the same markers but is reported as $webview_app.
+  else if (includes(user_agent, 'QQBrowser/') && !/MicroMessenger/i.test(user_agent)) {
+    return QQ_BROWSER
   } else if (includes(user_agent, DUCKDUCKGO + '/') || includes(user_agent, 'Ddg/')) {
     return DUCKDUCKGO
   } else if (includes(user_agent, CLAUDE + '/')) {
@@ -269,6 +275,7 @@ const versionRegexes: Record<string, RegExp[]> = {
   [VIVALDI]: [/* @__PURE__ */ new RegExp(VIVALDI + '\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
   [YANDEX]: [/* @__PURE__ */ new RegExp('YaBrowser\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
   [WHALE]: [/* @__PURE__ */ new RegExp(WHALE + '\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
+  [QQ_BROWSER]: [/* @__PURE__ */ new RegExp('M?QQBrowser\\/' + BROWSER_VERSION_REGEX_SUFFIX)],
   // Brave on iOS exposes itself as `Brave/X.X` in the UA. Desktop / Android
   // Brave don't, which is why hint-based Brave detection returns a null
   // version: we have no UA marker to parse.

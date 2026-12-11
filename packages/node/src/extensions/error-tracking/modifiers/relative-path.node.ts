@@ -1,5 +1,6 @@
 import { ErrorTracking as CoreErrorTracking } from '@posthog/core'
 import { relative, isAbsolute, sep } from 'path'
+import { isBunVirtualPath } from './bun-debug-ids.node'
 
 export function createRelativePathModifier(basePath: string = process.cwd()) {
   const isWindows = sep === '\\'
@@ -8,7 +9,13 @@ export function createRelativePathModifier(basePath: string = process.cwd()) {
 
   return async (frames: CoreErrorTracking.StackFrame[]): Promise<CoreErrorTracking.StackFrame[]> => {
     for (const frame of frames) {
-      if (!frame.filename || frame.filename.startsWith('node:') || frame.filename.startsWith('data:')) {
+      if (
+        !frame.filename ||
+        frame.filename.startsWith('node:') ||
+        frame.filename.startsWith('data:') ||
+        // The relative form of a path inside a compiled Bun executable changes with the working directory.
+        isBunVirtualPath(frame.filename)
+      ) {
         continue
       }
       if (isAbsolute(frame.filename)) {

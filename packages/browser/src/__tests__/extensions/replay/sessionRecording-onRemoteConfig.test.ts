@@ -166,6 +166,9 @@ describe('SessionRecording', () => {
                     return false
                 },
             } as unknown as ConsentManager,
+            has_opted_out_capturing(): boolean {
+                return this.consent.isOptedOut()
+            },
             register_for_session: registerForSessionMock,
             _onRemoteConfig: vi.fn(),
             _internalEventEmitter: simpleEventEmitter,
@@ -604,6 +607,23 @@ describe('SessionRecording', () => {
                 size: 20,
                 windowId: 'windowId',
             })
+        })
+
+        it('records the config without the signed identity', () => {
+            const claims = { email: { value: 'viewer@example.com', hash: 'email-claim-hash', expires_at: 1893456000 } }
+            config.identity_distinct_id = 'user_123'
+            config.identity_hash = 'identity-hash'
+            config.identity_claims = claims
+
+            sessionRecording.onRemoteConfig(makeFlagsResponse({ sessionRecording: { endpoint: '/s/' } }))
+            expect(sessionRecording['status']).toBe('active')
+
+            const recorded = _addCustomEvent.mock.calls.find(([tag]) => tag === '$posthog_config')?.[1]
+            expect(recorded.config.api_host).toBe('https://test.com')
+            expect(recorded.config).not.toHaveProperty('identity_distinct_id')
+            expect(recorded.config).not.toHaveProperty('identity_hash')
+            expect(recorded.config).not.toHaveProperty('identity_claims')
+            expect(posthog.config.identity_claims).toBe(claims)
         })
 
         it('status is disabled until config enables recording', () => {

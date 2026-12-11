@@ -24,7 +24,7 @@ Read the checklist first, then the sections that apply to you.
 
 - [ ] You send events through a reverse proxy → [Prepare your proxy](#prepare-your-proxy)
 - [ ] You pass a personal API key (`phx_...`) as the project token → [Use a project token](#use-a-project-token)
-- [ ] You use `@posthog/convex`, `@posthog/next`, or `@posthog/nuxt`, which depend on posthog-node 5.x.x → [Update wrapper packages](#update-wrapper-packages)
+- [ ] You use `@posthog/convex` 2.x.x, `@posthog/next` 0.x.x, or `@posthog/nuxt` 1.x.x, which depend on posthog-node 5.x.x → [Update wrapper packages](#update-wrapper-packages)
 - [ ] You use `@posthog/ai`, `@posthog/mcp`, or `@posthog/openfeature-node-provider`, and your app doesn't list `posthog-node` in its own dependencies → [Update wrapper packages](#update-wrapper-packages)
 
 **During your upgrade**
@@ -76,7 +76,7 @@ If you send events through your own reverse proxy, update it before you upgrade:
 - **Strip other values.** Strip any other `Authorization` value, such as session tokens your app adds to its own requests. See the [proxy reference](https://posthog.com/docs/advanced/proxy/proxy-reference).
 - **Pass the other headers through.** Pass every `PostHog-*` header, `Content-Type`, `Content-Encoding`, and `User-Agent` through unchanged. PostHog answers `400` without them, and the batch fails.
 - **Accept request bodies up to 20 MB.** AI requests are often larger than 1 MB, the default limit in nginx and ingress-nginx.
-- **Pass the capture response through.** A proxy that answers the capture path with its own `200` loses the batch. See unreadable `2xx` responses in [Update error handling](#update-error-handling).
+- **Pass the capture response through.** Return PostHog's status code, `Retry-After` header, and response body unchanged. `Retry-After` sets the minimum wait before the SDK resends events, up to a cap. A proxy that answers the capture path with its own `200` loses the batch. See unreadable `2xx` responses in [Update error handling](#update-error-handling).
 
 5.x.x halved a batch and retried it when it got a `413`. 6.x.x doesn't split batches. A `413` fails the whole batch, and the events are lost.
 
@@ -104,22 +104,24 @@ A disabled client sends nothing. To build one on purpose, for example in tests, 
 
 Each wrapper package works with these posthog-node versions:
 
-| Package                                             | Works with posthog-node |
-| --------------------------------------------------- | ----------------------- |
-| `@posthog/ai`                                       | 5.x.x and 6.x.x         |
-| `@posthog/mcp`                                      | 5.x.x and 6.x.x         |
-| `@posthog/openfeature-node-provider`                | 5.x.x and 6.x.x         |
-| `@posthog/convex`, `@posthog/next`, `@posthog/nuxt` | 5.x.x                   |
+| Package                              | Works with posthog-node               |
+| ------------------------------------ | ------------------------------------- |
+| `@posthog/ai`                        | 5.x.x and 6.x.x                       |
+| `@posthog/mcp`                       | 5.x.x and 6.x.x                       |
+| `@posthog/openfeature-node-provider` | 5.x.x and 6.x.x                       |
+| `@posthog/next`                      | 5.x.x (on 0.x.x) and 6.x.x (on 1.x.x) |
+| `@posthog/convex`                    | 5.x.x (on 2.x.x) and 6.x.x (on 3.x.x) |
+| `@posthog/nuxt`                      | 5.x.x (on 1.x.x) and 6.x.x (on 2.x.x) |
 
 On 6.x.x, `@posthog/ai` sends AI events with `captureAi()`. `@posthog/openfeature-node-provider` uses only the feature flag APIs.
 
-`@posthog/convex`, `@posthog/next`, and `@posthog/nuxt` have posthog-node 5.x.x as a dependency. `@posthog/next` and `@posthog/nuxt` need posthog-node 5.58.0 or later. Check each package's changelog for posthog-node 6.x.x support.
+`@posthog/next` 1.x.x depends on posthog-node 6.x.x (`@posthog/next` 0.x.x depended on posthog-node 5.58.0+). `@posthog/convex` 3.x.x and `@posthog/nuxt` 2.x.x depend on posthog-node 6.x.x (`@posthog/convex` 2.x.x and `@posthog/nuxt` 1.x.x depended on posthog-node 5.x.x, and `@posthog/nuxt` 1.x.x needed 5.58.0 or later). Upgrade them together with posthog-node.
 
 Upgrade `@posthog/ai` and `@posthog/mcp` to a version that accepts posthog-node 6.x.x before or together with posthog-node.
 
 These versions accept both posthog-node 5.x.x and 6.x.x. If your app doesn't list `posthog-node` in its own dependencies, upgrading `@posthog/ai` or `@posthog/mcp` can install posthog-node 6.x.x.
 
-`@posthog/openfeature-node-provider` accepts any posthog-node from 5.21.2, so installing it fresh can install posthog-node 6.x.x too.
+`@posthog/openfeature-node-provider` 0.3.0 and later accept posthog-node 5.21.2 or later 5.x.x, and 6.x.x (0.2.0 and earlier accept any posthog-node from 5.21.2), so installing it fresh can install posthog-node 6.x.x too.
 
 List `posthog-node` in your dependencies so you choose when to move to 6.x.x.
 
@@ -499,6 +501,8 @@ Legacy option properties still work, but an option overrides its legacy property
 | `$process_person_profile` | `process_person_profile`  |
 | `$cookieless_mode`        | `cookieless_mode`         |
 | `$ignore_sent_at`         | `disable_skew_correction` |
+
+An event without person processing doesn't update a person profile. If its distinct ID already belongs to a person, PostHog still links it to that person and, unless PostHog has turned off person processing for your project, bills it as an identified event. See [anonymous vs identified events](https://posthog.com/docs/data/anonymous-vs-identified-events).
 
 ### Send AI events with captureAi
 

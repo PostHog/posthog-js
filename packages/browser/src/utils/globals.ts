@@ -214,6 +214,7 @@ export interface LazyLoadedSessionRecordingInterface {
     tryAddCustomEvent(tag: string, payload: any): boolean
     setDocumentWasEverVisible?: (documentWasEverVisible: boolean) => void
     flushBeforeIdentityReset?: () => void
+    discardHeldDataOnStop?: () => void
 }
 
 export interface LazyLoadedDeadClicksAutocaptureInterface {
@@ -276,6 +277,8 @@ interface PostHogExtensions {
         // see rrweb/src/record/observer.ts
         getObserverInitFailures?: () => string[] | undefined
         resetSnapshotCostState?: () => void
+        // the session recorder currently driving `record`; set and cleared by the recorder itself
+        recorderOwner?: object
     }
     rrwebPlugins?: { getRecordConsolePlugin: any; getRecordNetworkPlugin?: any }
     generateSurveys?: (posthog: PostHog, isSurveysEnabled: boolean) => any | undefined

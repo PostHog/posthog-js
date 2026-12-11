@@ -185,6 +185,9 @@ app.get('/health', (req, res) => {
             // Remote /flags requests send ?v=4 and read the v4 flag record.
             'flags_response_v4',
             'feature_flags_local_evaluation_v1',
+            // Definitions requests send v=2, and config version 2 flags evaluate locally.
+            // /get_feature_flag honors allow_remote_fallback.
+            'feature_flags_local_evaluation_v2',
             'feature_flags_known_absent_v1',
             'feature_flag_payloads',
         ],
@@ -413,7 +416,7 @@ app.post('/get_feature_flag', async (req, res) => {
             ...(allow_remote_fallback ? {} : { onlyEvaluateLocally: !force_remote }),
         })
 
-        // Flush the $feature_flag_called event so it cannot leak into the next test case.
+        // Flush the flag events so they cannot leak into the next test case.
         await client.flush()
 
         res.json({ success: true, value })

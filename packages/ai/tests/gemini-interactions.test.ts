@@ -15,6 +15,7 @@ vi.mock('posthog-node', () => ({
 }))
 
 vi.mock('@google/genai', () => ({
+  ContinuationInterruptedError: class extends Error {},
   GoogleGenAI: class {
     interactions = { create: provider.create }
     models = { generateContent: provider.generateContent }
@@ -207,6 +208,106 @@ describe('Gemini Interactions API', () => {
 
     expect(captured(posthog).properties.$ai_completion_id).toBeUndefined()
     expect((posthog.capture as vi.Mock).mock.calls[0][0].properties.$ai_input_tokens).toBe(4)
+  })
+
+  test('captures thought summaries as reasoning', async () => {
+    const { posthog, gemini } = setup()
+    provider.create.mockResolvedValue({
+      ...textInteraction,
+      steps: [
+        {
+          type: 'thought',
+          signature: 'c2ln',
+          summary: [
+            { type: 'text', text: 'Rayleigh scattering. ' },
+            { type: 'text', text: 'Shorter wavelengths scatter more.' },
+          ],
+        },
+        { type: 'thought', signature: 'c2ln' },
+        { type: 'model_output', content: [{ type: 'text', text: 'Because of Rayleigh scattering.' }] },
+      ],
+    })
+
+    await gemini.interactions.create({
+      model: 'gemini-3.8-flash',
+      input: 'Why is the sky blue?',
+      generation_config: { thinking_level: 'high', thinking_summaries: 'auto' },
+    })
+
+    expect(captured(posthog).properties.$ai_output_choices).toEqual([
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'Rayleigh scattering. Shorter wavelengths scatter more.' },
+          { type: 'text', text: 'Because of Rayleigh scattering.' },
+        ],
+      },
+    ])
+  })
+
+  test('captures streamed thought summaries and starts the time to first token at the first one', async () => {
+    const { posthog, gemini } = setup()
+    let now = 1_000
+    const dateNow = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      provider.create.mockResolvedValue(
+        (async function* () {
+          yield {
+            event_type: 'interaction.created',
+            interaction: { id: 'v1_thought_stream', model: 'gemini-3.8-flash', status: 'in_progress' },
+          }
+          yield { event_type: 'step.start', index: 0, step: { type: 'thought' } }
+          now = 1_200
+          yield {
+            event_type: 'step.delta',
+            index: 0,
+            delta: { type: 'thought_summary', content: { type: 'text', text: 'Rayleigh ' } },
+          }
+          now = 3_000
+          yield {
+            event_type: 'step.delta',
+            index: 0,
+            delta: { type: 'thought_summary', content: { type: 'text', text: 'scattering.' } },
+          }
+          yield { event_type: 'step.delta', index: 0, delta: { type: 'thought_signature', signature: 'c2ln' } }
+          yield { event_type: 'step.stop', index: 0 }
+          yield { event_type: 'step.start', index: 1, step: { type: 'model_output' } }
+          now = 6_000
+          yield { event_type: 'step.delta', index: 1, delta: { type: 'text', text: 'Because of scattering.' } }
+          yield { event_type: 'step.stop', index: 1 }
+          now = 7_000
+          yield {
+            event_type: 'interaction.completed',
+            interaction: { id: 'v1_thought_stream', model: 'gemini-3.8-flash', status: 'completed' },
+          }
+        })()
+      )
+
+      const stream = await gemini.interactions.create({
+        model: 'gemini-3.8-flash',
+        input: 'Why is the sky blue?',
+        stream: true,
+        generation_config: { thinking_level: 'high', thinking_summaries: 'auto' },
+      })
+      for await (const _event of stream) {
+        // drain
+      }
+    } finally {
+      dateNow.mockRestore()
+    }
+
+    const { properties } = captured(posthog)
+    expect(properties.$ai_output_choices).toEqual([
+      {
+        role: 'assistant',
+        content: [
+          { type: 'reasoning', text: 'Rayleigh scattering.' },
+          { type: 'text', text: 'Because of scattering.' },
+        ],
+      },
+    ])
+    expect(properties.$ai_time_to_first_token).toBe(0.2)
+    expect(properties.$ai_latency).toBe(6)
   })
 
   test('records the actual Interactions generation settings', async () => {
@@ -598,12 +699,15 @@ describe('Gemini Interactions API', () => {
       const received = []
       for await (const event of stream) received.push(event)
 
-      expect(provider.create).toHaveBeenCalledWith({
-        model,
-        input: request.input,
-        response_format: request.response_format,
-        stream: true,
-      })
+      expect(provider.create).toHaveBeenCalledWith(
+        {
+          model,
+          input: request.input,
+          response_format: request.response_format,
+          stream: true,
+        },
+        { signal: expect.any(AbortSignal) }
+      )
       expect(received).toEqual(events)
       expect(received[2]).toBe(events[2])
       expect(received[3]).toBe(events[3])
@@ -747,7 +851,10 @@ describe('Gemini Interactions API', () => {
 
     expect(received).toEqual(events)
     expect(provider.create).toHaveBeenCalledTimes(1)
-    expect(provider.create).toHaveBeenCalledWith({ model: 'gemini-3.8-flash', input: 'Weather?', stream: true })
+    expect(provider.create).toHaveBeenCalledWith(
+      { model: 'gemini-3.8-flash', input: 'Weather?', stream: true },
+      { signal: expect.any(AbortSignal) }
+    )
     const properties = captured(posthog).properties
     expect(properties.$ai_completion_id).toBe('v1_stream')
     expect(properties.$ai_input_tokens).toBe(12)
@@ -1142,6 +1249,110 @@ describe('Gemini Interactions API', () => {
     }).rejects.toThrow(/@google\/genai 2\.18\.0 or newer/)
 
     expect(captured(posthog).properties.$ai_is_error).toBe(true)
+  })
+
+  test('keeps the request timeout and caller signal when adding stream cancellation', async () => {
+    const { gemini } = setup()
+    provider.create.mockResolvedValue((async function* () {})())
+    const timeout = vi.spyOn(AbortSignal, 'timeout')
+    const caller = new AbortController()
+
+    await gemini.interactions.create(
+      { model: 'gemini-3.8-flash', input: 'Hello', stream: true },
+      { timeout: 1234, maxRetries: 0 }
+    )
+    await gemini.interactions.create(
+      { model: 'gemini-3.8-flash', input: 'Hello', stream: true },
+      { signal: caller.signal }
+    )
+
+    expect(timeout).toHaveBeenCalledTimes(1)
+    expect(timeout).toHaveBeenCalledWith(1234)
+    expect(provider.create.mock.calls[0][1]).toMatchObject({ timeout: 1234, maxRetries: 0 })
+    const signal = provider.create.mock.calls[1][1].signal as AbortSignal
+    expect(signal).not.toBe(caller.signal)
+    caller.abort('caller stopped')
+    expect(signal.aborted).toBe(true)
+    timeout.mockRestore()
+  })
+
+  test('leaves stream request options untouched on SDKs without automatic continuation', async () => {
+    vi.resetModules()
+    vi.doMock('@google/genai', () => ({
+      GoogleGenAI: class {
+        interactions = { create: provider.create }
+      },
+    }))
+    try {
+      const { PostHogGoogleGenAI: LegacyGemini } = await import('../src/gemini')
+      const gemini = new LegacyGemini({ apiKey: 'test-api-key', posthog: new PostHog('test-key') })
+      provider.create.mockResolvedValue((async function* () {})())
+
+      await gemini.interactions.create({ model: 'gemini-3.8-flash', input: 'Hello', stream: true })
+      await gemini.interactions.create({ model: 'gemini-3.8-flash', input: 'Hello', stream: true }, { timeout: 50 })
+
+      expect(provider.create.mock.calls[0]).toEqual([{ model: 'gemini-3.8-flash', input: 'Hello', stream: true }])
+      expect(provider.create.mock.calls[1]).toEqual([
+        { model: 'gemini-3.8-flash', input: 'Hello', stream: true },
+        { timeout: 50 },
+      ])
+    } finally {
+      vi.doUnmock('@google/genai')
+      vi.resetModules()
+    }
+  })
+
+  test('sums usage and keeps every hop output from an automatically continued stream', async () => {
+    const { posthog, gemini } = setup()
+    const hopUsage = (input: number, output: number) => ({
+      total_input_tokens: input,
+      total_output_tokens: output,
+      total_tokens: input + output,
+      input_tokens_by_modality: [{ modality: 'text', tokens: input }],
+    })
+    provider.create.mockResolvedValue(
+      (async function* () {
+        yield { event_type: 'interaction.created', interaction: { id: 'hop_1', status: 'in_progress' } }
+        yield { event_type: 'step.start', index: 0, step: { type: 'model_output' } }
+        yield { event_type: 'step.delta', index: 0, delta: { type: 'text', text: 'Hello ' } }
+        yield {
+          event_type: 'interaction.completed',
+          interaction: { id: 'hop_1', status: 'requires_continuation', usage: hopUsage(10, 4) },
+        }
+        yield { event_type: 'interaction.created', interaction: { id: 'hop_2', status: 'in_progress' } }
+        yield { event_type: 'step.start', index: 0, step: { type: 'model_output' } }
+        yield { event_type: 'step.delta', index: 0, delta: { type: 'text', text: 'world' } }
+        yield {
+          event_type: 'interaction.completed',
+          interaction: { id: 'hop_2', status: 'completed', usage: hopUsage(15, 3) },
+        }
+      })()
+    )
+
+    const stream = await gemini.interactions.create({ model: 'gemini-3.8-flash', input: 'Hello', stream: true })
+    for await (const _event of stream) {
+      // Drain every hop.
+    }
+
+    const properties = captured(posthog).properties
+    expect(properties.$ai_is_error).toBeUndefined()
+    expect(properties.$ai_completion_id).toBe('hop_2')
+    expect(properties.$ai_stop_reason).toBe('completed')
+    expect(properties.$ai_input_tokens).toBe(25)
+    expect(properties.$ai_output_tokens).toBe(7)
+    expect(properties.$ai_usage).toEqual({
+      ...hopUsage(25, 7),
+      initial_input_tokens: 10,
+    })
+    expect(properties.$ai_output_choices).toEqual([
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'Hello ' },
+          { type: 'text', text: 'world' },
+        ],
+      },
+    ])
   })
 
   test('keeps the legacy models path working alongside interactions', async () => {

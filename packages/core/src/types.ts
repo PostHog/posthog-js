@@ -336,6 +336,16 @@ export type PostHogCaptureOptions = {
   _originatedFromCaptureException?: boolean
 }
 
+/**
+ * Capture options with the event's `options`, as the React Native client accepts them on every
+ * event call. Core reads `options` from this type to decide whether an update processes the person.
+ * @internal
+ */
+export type PostHogCaptureOptionsWithEventOptions = PostHogCaptureOptions & {
+  /** Settings that tell PostHog how to process the event, sent apart from its properties. */
+  options?: { [key: string]: JsonType | undefined }
+}
+
 export type PostHogFetchResponse = {
   status: number
   text: () => Promise<string>
@@ -445,8 +455,14 @@ export type FeatureFlagResult = {
 }
 
 export type FeatureFlagResultOptions = {
-  /** Whether to send a $feature_flag_called event. Defaults to true. */
+  /**
+   * Whether to send a $feature_flag_called event. Defaults to true.
+   *
+   * @deprecated Use `sendFeatureFlagEvent` instead.
+   */
   sendEvent?: boolean
+  /** Whether to send a $feature_flag_called event. Takes precedence over `sendEvent`. */
+  sendFeatureFlagEvent?: boolean
 }
 
 export type IsFeatureEnabledOptions = FeatureFlagResultOptions & {
@@ -543,6 +559,8 @@ export type PostHogFlagsStorageFormat = Pick<PostHogFeatureFlagDetails, 'flags'>
     errorsWhileComputingFlags?: boolean
     quotaLimited?: string[]
     requestError?: FeatureFlagRequestError
+    /** Set by a failed or quota-limited load when no load had succeeded and no flags were bootstrapped before it. */
+    noFlagsCached?: boolean
   }
 
 /**
@@ -680,6 +698,8 @@ export type SurveyAppearance = {
   allowGoBack?: boolean
   // Optional override for the back button label.
   backButtonText?: string
+  // Optional override for the skip button label shown on optional questions.
+  skipButtonText?: string
   // widget options
   widgetType?: SurveyWidgetType
   widgetSelector?: string
@@ -747,6 +767,7 @@ export interface SurveyTranslation {
   introScreenButtonText?: string
   submitButtonText?: string
   backButtonText?: string
+  skipButtonText?: string
 }
 
 export interface SurveyQuestionTranslation {
@@ -1033,6 +1054,8 @@ export type CaptureEvent = {
   $set_once?: PostHogEventProperties
   /** Timestamp for the event */
   timestamp?: Date
+  /** Settings that tell PostHog how to process the event, sent apart from its properties. */
+  options?: { [key: string]: JsonType | undefined }
 }
 
 /**

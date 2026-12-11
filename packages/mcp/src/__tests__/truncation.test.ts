@@ -390,6 +390,26 @@ describe('truncateEvent - size targeting', () => {
     }
   })
 
+  it('keeps every question when it has to shorten their keys', () => {
+    const keys = Array.from({ length: 100 }, (_, index) => `${'k'.repeat(1_000)}${String(index).padStart(3, '0')}`)
+    const method = 'm'.repeat(256)
+    const event = makeEvent({
+      inputRequests: Object.fromEntries(keys.map((key) => [key, { method }])),
+      inputResponses: Object.fromEntries(keys.map((key) => [key, { action: 'accept' }])),
+      inputRequestMethods: keys.map(() => method),
+    })
+
+    const result = truncateEvent(event)
+
+    expect(jsonBytes(result)).toBeLessThanOrEqual(MAX_EVENT_BYTES)
+    for (const field of ['inputRequests', 'inputResponses'] as const) {
+      const names = Object.keys(result[field] as object)
+      expect(names).toHaveLength(100)
+      expect(names.every((name) => name.length <= 32)).toBe(true)
+    }
+    expect(result.inputRequestMethods).toHaveLength(100)
+  })
+
   it('should truncate largest string fields as last resort', () => {
     // Create event with a single huge string that exceeds 100KB even at depth 1
     const event = makeEvent({

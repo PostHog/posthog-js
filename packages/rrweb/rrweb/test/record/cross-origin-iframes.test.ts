@@ -3,6 +3,7 @@ import * as path from 'path';
 import type * as puppeteer from 'puppeteer';
 import { vi } from 'vitest';
 import type { recordOptions } from '../../src/types';
+import { FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE } from '../../src/record/iframe-manager';
 import type {
   listenerHandler,
   eventWithTime,
@@ -40,8 +41,13 @@ interface IWindow extends Window {
   emit: (e: eventWithTime) => undefined;
   snapshots: eventWithTime[];
   nonInteractive: boolean[];
+  checkouts: (boolean | undefined)[];
+  stopRecording?: listenerHandler;
+  startRecording?: () => void;
 }
 type ExtraOptions = {
+  checkoutEveryNth?: number;
+  checkoutEveryNms?: number;
   usePackFn?: boolean;
   selectMasking?: boolean;
 };
@@ -76,12 +82,14 @@ async function injectRecordScript(
   await frame.evaluate((options) => {
     (window as unknown as IWindow).snapshots = [];
     (window as unknown as IWindow).nonInteractive = [];
+    (window as unknown as IWindow).checkouts = [];
     const { record } = (window as unknown as IWindow).rrweb;
     const config: recordOptions<eventWithTime> = {
       recordCrossOriginIframes: true,
       recordCanvas: true,
-      emit(event, _isCheckout, nonInteractive) {
+      emit(event, isCheckout, nonInteractive) {
         (window as unknown as IWindow).snapshots.push(event);
+        (window as unknown as IWindow).checkouts.push(isCheckout);
         (window as unknown as IWindow).nonInteractive.push(
           nonInteractive === true,
         );
@@ -89,7 +97,15 @@ async function injectRecordScript(
       },
     };
     if (options.selectMasking) config.selectMaskingFn = () => 'masked';
-    record(config);
+    if (options.checkoutEveryNth && window === window.top)
+      config.checkoutEveryNth = options.checkoutEveryNth;
+    if (options.checkoutEveryNms && window === window.top)
+      config.checkoutEveryNms = options.checkoutEveryNms;
+    const start = () => {
+      (window as unknown as IWindow).stopRecording = record(config);
+    };
+    (window as unknown as IWindow).startRecording = start;
+    start();
   }, options);
 
   for (const child of frame.childFrames()) {
@@ -149,6 +165,94 @@ const setup = function (
 
   return ctx;
 };
+
+const FULL_SNAPSHOT_REQUEST = { type: FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE };
+
+// For each iframe attach since the parent's last full snapshot, whether it holds the marker.
+function attachesSinceLastCheckout(page: puppeteer.Page, marker: string) {
+  return page.evaluate(
+    ({ marker, fullSnapshot, incrementalSnapshot }) => {
+      const { snapshots } = window as unknown as IWindow;
+      let last = -1;
+      snapshots.forEach((e, i) => {
+        if (e.type === fullSnapshot) last = i;
+      });
+      return snapshots
+        .slice(last + 1)
+        .filter(
+          (e) =>
+            e.type === incrementalSnapshot &&
+            (e.data as mutationData).isAttachIframe,
+        )
+        .map((e) => JSON.stringify(e).includes(marker));
+    },
+    {
+      marker,
+      fullSnapshot: EventType.FullSnapshot,
+      incrementalSnapshot: EventType.IncrementalSnapshot,
+    },
+  );
+}
+
+function countParentFullSnapshots(page: puppeteer.Page) {
+  return page.evaluate(
+    (fullSnapshot) =>
+      (window as unknown as IWindow).snapshots.filter(
+        (e) => e.type === fullSnapshot,
+      ).length,
+    EventType.FullSnapshot,
+  );
+}
+
+function countIframeAttaches(page: puppeteer.Page) {
+  return page.evaluate(
+    (incrementalSnapshot) =>
+      (window as unknown as IWindow).snapshots.filter(
+        (e) =>
+          e.type === incrementalSnapshot &&
+          (e.data as mutationData).isAttachIframe,
+      ).length,
+    EventType.IncrementalSnapshot,
+  );
+}
+
+function countMarkerAttaches(page: puppeteer.Page, marker: string) {
+  return page.evaluate(
+    ({ marker, incrementalSnapshot }) =>
+      (window as unknown as IWindow).snapshots.filter(
+        (e) =>
+          e.type === incrementalSnapshot &&
+          (e.data as mutationData).isAttachIframe &&
+          JSON.stringify(e).includes(marker),
+      ).length,
+    { marker, incrementalSnapshot: EventType.IncrementalSnapshot },
+  );
+}
+
+async function appendMarker(frame: puppeteer.Frame, marker: string) {
+  await frame.evaluate((marker) => {
+    const p = document.createElement('p');
+    p.textContent = marker;
+    document.body.appendChild(p);
+  }, marker);
+}
+
+async function waitForFreshAttach(page: puppeteer.Page, marker: string) {
+  return waitForCondition(async () => {
+    const attaches = await attachesSinceLastCheckout(page, marker);
+    return attaches.includes(true) ? attaches : null;
+  });
+}
+
+function takeParentFullSnapshot(page: puppeteer.Page, times = 1) {
+  return page.evaluate((times) => {
+    const { record } = (window as unknown as IWindow).rrweb;
+    for (let i = 0; i < times; i++)
+      (
+        record as unknown as { takeFullSnapshot: () => void }
+      ).takeFullSnapshot();
+  }, times);
+}
 
 describe('cross origin iframes', function (this: ISuite) {
   vi.setConfig({ testTimeout: 100_000 });
@@ -660,6 +764,492 @@ describe('cross origin iframes', function (this: ISuite) {
     });
   });
 
+  describe('fresh snapshot on parent checkout', function (this: ISuite) {
+    const ctx: ISuite = setup.call(
+      this,
+      `
+        <!DOCTYPE html>
+        <html>
+          <body>
+            <iframe src="{SERVER_URL}/html/move-node.html"></iframe>
+          </body>
+        </html>
+      `,
+    );
+
+    const childFrame = () => ctx.page.mainFrame().childFrames()[0];
+    const postRequestToChild = (times = 1) =>
+      ctx.page.evaluate(
+        ({ request, times }) => {
+          const iframe = document.querySelector('iframe')!;
+          for (let i = 0; i < times; i++)
+            iframe.contentWindow!.postMessage(request, '*');
+        },
+        { request: FULL_SNAPSHOT_REQUEST, times },
+      );
+
+    const childRecorded = () =>
+      waitForCondition(async () => (await countIframeAttaches(ctx.page)) > 0);
+
+    it('re-attaches the child content as it is now, after the stored copy', async () => {
+      await childRecorded();
+      const marker = 'fresh-after-parent-checkout';
+      await appendMarker(childFrame(), marker);
+
+      await takeParentFullSnapshot(ctx.page);
+
+      const attaches = await waitForFreshAttach(ctx.page, marker);
+      expect(attaches[0]).toBe(false);
+      expect(attaches).toContain(true);
+    });
+
+    it('relays the fresh snapshot as a non-checkout so the parent keeps its segment', async () => {
+      await childRecorded();
+      const marker = 'fresh-not-a-checkout';
+      await appendMarker(childFrame(), marker);
+
+      await takeParentFullSnapshot(ctx.page);
+      await waitForFreshAttach(ctx.page, marker);
+
+      const checkoutFlags = await ctx.page.evaluate(
+        ({ marker, incrementalSnapshot }) => {
+          const { snapshots, checkouts } = window as unknown as IWindow;
+          return snapshots
+            .map((e, i) => ({ e, i }))
+            .filter(
+              ({ e }) =>
+                e.type === incrementalSnapshot &&
+                (e.data as mutationData).isAttachIframe &&
+                JSON.stringify(e).includes(marker),
+            )
+            .map(({ i }) => checkouts[i]);
+        },
+        { marker, incrementalSnapshot: EventType.IncrementalSnapshot },
+      );
+      expect(checkoutFlags.length).toBeGreaterThan(0);
+      expect(checkoutFlags.every((flag) => !flag)).toBe(true);
+    });
+
+    it('answers once for parent checkouts that happen back to back', async () => {
+      await childRecorded();
+      const marker = 'fresh-back-to-back';
+      await appendMarker(childFrame(), marker);
+
+      await takeParentFullSnapshot(ctx.page, 2);
+
+      await waitForCondition(
+        async () => (await countMarkerAttaches(ctx.page, marker)) > 0,
+      );
+      await ctx.page.waitForTimeout(1300);
+      expect(await countMarkerAttaches(ctx.page, marker)).toBe(1);
+    });
+
+    it('answers a flood of requests at most about once a second, ending with a trailing snapshot', async () => {
+      await childRecorded();
+      const marker = 'fresh-flood';
+      await appendMarker(childFrame(), marker);
+
+      await ctx.page.evaluate(async (request) => {
+        const iframe = document.querySelector('iframe')!;
+        for (let i = 0; i < 20; i++) {
+          iframe.contentWindow!.postMessage(request, '*');
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+      }, FULL_SNAPSHOT_REQUEST);
+      const duringBurst = await countMarkerAttaches(ctx.page, marker);
+      expect(duringBurst).toBeLessThanOrEqual(2);
+
+      await waitForCondition(
+        async () => (await countMarkerAttaches(ctx.page, marker)) > duringBurst,
+      );
+      await ctx.page.waitForTimeout(1300);
+      expect(await countMarkerAttaches(ctx.page, marker)).toBeLessThanOrEqual(
+        2,
+      );
+    });
+
+    it('answers within the floor after the wall clock steps back', async () => {
+      await childRecorded();
+      const marker = 'fresh-clock-back';
+      await appendMarker(childFrame(), marker);
+      await postRequestToChild();
+      await waitForCondition(
+        async () => (await countMarkerAttaches(ctx.page, marker)) > 0,
+      );
+
+      await childFrame().evaluate(() => {
+        const realNow = Date.now.bind(Date);
+        Date.now = () => realNow() - 60 * 60 * 1000;
+      });
+      await postRequestToChild();
+      await ctx.page.waitForTimeout(1300);
+      expect(await countMarkerAttaches(ctx.page, marker)).toBe(2);
+    });
+
+    it('ignores a request that does not come from an ancestor frame', async () => {
+      await childRecorded();
+      const before = await countIframeAttaches(ctx.page);
+      await childFrame().evaluate((request) => {
+        window.postMessage(request, '*');
+      }, FULL_SNAPSHOT_REQUEST);
+      await ctx.page.waitForTimeout(300);
+      expect(await countIframeAttaches(ctx.page)).toBe(before);
+    });
+
+    it('stops answering once the child recorder is stopped', async () => {
+      await childRecorded();
+      await childFrame().evaluate(() => {
+        (window as unknown as IWindow).stopRecording?.();
+      });
+      const before = await countIframeAttaches(ctx.page);
+      await postRequestToChild();
+      await ctx.page.waitForTimeout(300);
+      expect(await countIframeAttaches(ctx.page)).toBe(before);
+    });
+
+    it('drops a pending answer when the child recorder is stopped and restarted', async () => {
+      await childRecorded();
+      const marker = 'fresh-restart';
+      await appendMarker(childFrame(), marker);
+      const before = await countMarkerAttaches(ctx.page, marker);
+
+      await childFrame().evaluate((request) => {
+        const w = window as unknown as IWindow;
+        window.dispatchEvent(
+          new MessageEvent('message', { data: request, source: window.parent }),
+        );
+        w.stopRecording?.();
+        w.startRecording?.();
+      }, FULL_SNAPSHOT_REQUEST);
+
+      await ctx.page.waitForTimeout(500);
+      // only the restarted recorder's own initial snapshot
+      expect(await countMarkerAttaches(ctx.page, marker)).toBe(before + 1);
+    });
+
+    it('re-attaches an already recording child after the parent recorder restarts', async () => {
+      await childRecorded();
+      const marker = 'fresh-after-parent-restart';
+      await appendMarker(childFrame(), marker);
+
+      await ctx.page.evaluate(() => {
+        const w = window as unknown as IWindow;
+        w.stopRecording?.();
+        w.startRecording?.();
+      });
+
+      const attaches = await waitForFreshAttach(ctx.page, marker);
+      expect(attaches).toContain(true);
+    });
+
+    it('reports an error thrown while answering a request to the error handler', async () => {
+      await childRecorded();
+      await childFrame().evaluate(() => {
+        const w = window as unknown as IWindow & {
+          handledErrors: string[];
+          failSnapshots: boolean;
+        };
+        w.stopRecording?.();
+        w.handledErrors = [];
+        w.failSnapshots = false;
+        w.stopRecording = w.rrweb.record({
+          recordCrossOriginIframes: true,
+          errorHandler: (error) => {
+            w.handledErrors.push(String(error));
+            return true;
+          },
+          plugins: [
+            {
+              name: 'throwing-processor',
+              options: {},
+              eventProcessor: (event) => {
+                if (w.failSnapshots) throw new Error('snapshot processor failed');
+                return event;
+              },
+            },
+          ],
+        });
+        w.failSnapshots = true;
+      });
+
+      await postRequestToChild();
+
+      await waitForCondition(async () =>
+        (
+          await childFrame().evaluate(
+            () =>
+              (window as unknown as { handledErrors: string[] }).handledErrors,
+          )
+        ).some((e) => e.includes('snapshot processor failed')),
+      );
+    });
+
+    it('does not relay the child Meta event, which carries its raw URL', async () => {
+      await childRecorded();
+      await ctx.page.evaluate((meta) => {
+        const w = window as unknown as { relayedMetas: unknown[] };
+        w.relayedMetas = [];
+        window.addEventListener('message', (event) => {
+          if (event.data?.type === 'rrweb' && event.data.event?.type === meta)
+            w.relayedMetas.push(event.data.event);
+        });
+      }, EventType.Meta);
+      await childFrame().evaluate(() => {
+        history.pushState({}, '', '?token=SECRET#frag-secret');
+      });
+      const marker = 'fresh-no-meta';
+      await appendMarker(childFrame(), marker);
+
+      await postRequestToChild();
+      await waitForCondition(
+        async () => (await countMarkerAttaches(ctx.page, marker)) > 0,
+      );
+
+      const relayedMetas = await ctx.page.evaluate(
+        () => (window as unknown as { relayedMetas: unknown[] }).relayedMetas,
+      );
+      expect(relayedMetas).toEqual([]);
+    });
+
+    it('stays idle for several times the duration of a slow requested snapshot', async () => {
+      await childRecorded();
+      const marker = 'fresh-slow-snapshot';
+      await childFrame().evaluate((marker) => {
+        const realToDataURL = HTMLCanvasElement.prototype.toDataURL;
+        HTMLCanvasElement.prototype.toDataURL = function (
+          this: HTMLCanvasElement,
+          ...args: Parameters<HTMLCanvasElement['toDataURL']>
+        ) {
+          const until = performance.now() + 300;
+          while (performance.now() < until) {
+            // busy: a snapshot that blocks the main thread
+          }
+          return realToDataURL.apply(this, args);
+        };
+        const canvas = document.createElement('canvas');
+        canvas.width = 10;
+        canvas.height = 10;
+        canvas.getContext('2d')!.fillRect(0, 0, 5, 5);
+        document.body.appendChild(canvas);
+        const p = document.createElement('p');
+        p.textContent = marker;
+        document.body.appendChild(p);
+      }, marker);
+
+      await ctx.page.evaluate(async (request) => {
+        const iframe = document.querySelector('iframe')!;
+        const end = Date.now() + 4000;
+        while (Date.now() < end) {
+          iframe.contentWindow!.postMessage(request, '*');
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+      }, FULL_SNAPSHOT_REQUEST);
+
+      expect(await countMarkerAttaches(ctx.page, marker)).toBeLessThanOrEqual(
+        2,
+      );
+    });
+
+    it('still applies the cooldown when a requested snapshot throws', async () => {
+      await childRecorded();
+      const marker = 'fresh-recover-after-throw';
+      await childFrame().evaluate(() => {
+        const w = window as unknown as IWindow & {
+          failSnapshots: boolean;
+          attempts: number;
+        };
+        w.stopRecording?.();
+        w.failSnapshots = false;
+        w.attempts = 0;
+        w.stopRecording = w.rrweb.record({
+          recordCrossOriginIframes: true,
+          errorHandler: () => true,
+          plugins: [
+            {
+              name: 'throwing-processor',
+              options: {},
+              eventProcessor: (event) => {
+                if (w.failSnapshots && event.type === 2) {
+                  w.attempts++;
+                  throw new Error('snapshot processor failed');
+                }
+                return event;
+              },
+            },
+          ],
+        });
+        // Armed after record() returns, or the initial snapshot throws inside record().
+        w.attempts = 0;
+        w.failSnapshots = true;
+      });
+
+      await ctx.page.evaluate(async (request) => {
+        const iframe = document.querySelector('iframe')!;
+        const end = Date.now() + 3000;
+        while (Date.now() < end) {
+          iframe.contentWindow!.postMessage(request, '*');
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+      }, FULL_SNAPSHOT_REQUEST);
+
+      const attempts = await childFrame().evaluate(
+        () => (window as unknown as { attempts: number }).attempts,
+      );
+      await childFrame().evaluate(() => {
+        (window as unknown as { failSnapshots: boolean }).failSnapshots = false;
+      });
+      await appendMarker(childFrame(), marker);
+      await postRequestToChild();
+      await waitForCondition(
+        async () => (await countMarkerAttaches(ctx.page, marker)) > 0,
+      );
+
+      expect(attempts).toBeGreaterThanOrEqual(2);
+
+      expect(attempts).toBeLessThanOrEqual(4);
+    });
+
+    it('falls back to the stored copy when the child ignores the request', async () => {
+      await childRecorded();
+      const attachesBefore = await countIframeAttaches(ctx.page);
+      // Registered before the recorder's own listener, which is also a capture listener.
+      await childFrame().evaluate((type) => {
+        const w = window as unknown as IWindow;
+        w.stopRecording?.();
+        window.addEventListener(
+          'message',
+          (event) => {
+            if (event.data?.type === type) event.stopImmediatePropagation();
+          },
+          true,
+        );
+        w.startRecording?.();
+      }, FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE);
+      await waitForCondition(
+        async () => (await countIframeAttaches(ctx.page)) > attachesBefore,
+      );
+      const marker = 'fresh-never-sent';
+      await appendMarker(childFrame(), marker);
+
+      await takeParentFullSnapshot(ctx.page);
+      await ctx.page.waitForTimeout(500);
+
+      const attaches = await attachesSinceLastCheckout(ctx.page, marker);
+      expect(attaches.length).toBeGreaterThan(0);
+      expect(attaches).not.toContain(true);
+    });
+  });
+
+  describe('checkoutEveryNth with a child that has adopted stylesheets', function (this: ISuite) {
+    const ctx: ISuite = setup.call(
+      this,
+      `
+        <!DOCTYPE html>
+        <html>
+          <body>
+            <iframe src="{SERVER_URL}/html/move-node.html"></iframe>
+          </body>
+        </html>
+      `,
+      { checkoutEveryNth: 1 },
+    );
+
+    it('does not loop checkouts on the snapshot events a child relays', async () => {
+      await waitForCondition(
+        async () => (await countIframeAttaches(ctx.page)) > 0,
+      );
+      await ctx.page.mainFrame().childFrames()[0].evaluate(() => {
+        document.adoptedStyleSheets = [new CSSStyleSheet()];
+      });
+      await ctx.page.waitForTimeout(3000);
+
+      const settled = await countParentFullSnapshots(ctx.page);
+      await ctx.page.waitForTimeout(2500);
+
+      expect(await countParentFullSnapshots(ctx.page)).toBe(settled);
+    });
+  });
+
+  describe('checkoutEveryNth with a child that refreshes its canvas after a requested snapshot', function (this: ISuite) {
+    const ctx: ISuite = setup.call(
+      this,
+      `
+        <!DOCTYPE html>
+        <html>
+          <body>
+            <iframe src="{SERVER_URL}/html/move-node.html"></iframe>
+          </body>
+        </html>
+      `,
+      { checkoutEveryNth: 1 },
+    );
+
+    it('does not loop checkouts on the follow-up events a child relays', async () => {
+      await waitForCondition(
+        async () => (await countIframeAttaches(ctx.page)) > 0,
+      );
+      await ctx.page.mainFrame().childFrames()[0].evaluate(() => {
+        const w = window as unknown as IWindow;
+        const canvas = document.createElement('canvas');
+        canvas.width = 50;
+        canvas.height = 50;
+        const context = canvas.getContext('2d')!;
+        context.fillStyle = 'red';
+        context.fillRect(5, 5, 30, 30);
+        document.body.appendChild(canvas);
+        w.stopRecording?.();
+        w.stopRecording = w.rrweb.record({
+          recordCrossOriginIframes: true,
+          recordCanvas: true,
+          sampling: { canvas: 4 },
+          emit(e) {
+            w.snapshots.push(e);
+            w.emit(e);
+          },
+        });
+      });
+
+      const samples: number[] = [];
+      for (let i = 0; i < 6; i++) {
+        await ctx.page.waitForTimeout(1500);
+        samples.push(await countParentFullSnapshots(ctx.page));
+      }
+      expect(samples[5]).toBe(samples[2]);
+    });
+  });
+
+  describe('checkoutEveryNms with a cross-origin child', function (this: ISuite) {
+    const ctx: ISuite = setup.call(
+      this,
+      `
+        <!DOCTYPE html>
+        <html>
+          <body>
+            <iframe src="{SERVER_URL}/html/move-node.html"></iframe>
+          </body>
+        </html>
+      `,
+      { checkoutEveryNms: 1500 },
+    );
+
+    it('takes a checkout on a relayed child event once the time threshold has passed', async () => {
+      await waitForCondition(
+        async () => (await countIframeAttaches(ctx.page)) > 0,
+      );
+      await ctx.page.waitForTimeout(2000);
+      const before = await countParentFullSnapshots(ctx.page);
+
+      await appendMarker(
+        ctx.page.mainFrame().childFrames()[0],
+        'relayed-after-threshold',
+      );
+
+      await waitForCondition(
+        async () => (await countParentFullSnapshots(ctx.page)) > before,
+      );
+    });
+  });
+
   describe('audio.html', function (this: ISuite) {
     vi.setConfig({ testTimeout: 100_000 });
 
@@ -808,6 +1398,46 @@ describe('cross origin iframes', function (this: ISuite) {
     });
   });
 
+  describe('cross-origin chain', function (this: ISuite) {
+    const ctx = setup.call(
+      this,
+      `
+        <!DOCTYPE html>
+        <html>
+          <body>
+            <iframe src="{SERVER_URL}/html/blank.html"></iframe>
+          </body>
+        </html>
+      `,
+    ) as ISuite & { serverBURL: string };
+
+    it('refreshes a cross-origin iframe nested in a cross-origin iframe on checkout', async () => {
+      const frameB = ctx.page.mainFrame().childFrames()[0];
+      const frameCURL = `${ctx.serverBURL}/html/blank.html`;
+      await frameB.evaluate((url) => {
+        const iframe = document.createElement('iframe');
+        iframe.src = url;
+        document.body.appendChild(iframe);
+        return new Promise((resolve) => {
+          iframe.onload = resolve;
+        });
+      }, frameCURL);
+      const frameC = frameB.childFrames()[0];
+      await appendMarker(frameC, 'chain-initial');
+      await injectRecordScript(frameC);
+      await waitForCondition(
+        async () => (await countMarkerAttaches(ctx.page, 'chain-initial')) > 0,
+      );
+      const marker = 'fresh-chain-after-parent-checkout';
+      await appendMarker(frameC, marker);
+
+      await takeParentFullSnapshot(ctx.page);
+
+      const attaches = await waitForFreshAttach(ctx.page, marker);
+      expect(attaches).toContain(true);
+    });
+  });
+
   describe('select masking policy', function (this: ISuite) {
     const ctx: ISuite = setup.call(
       this,
@@ -918,6 +1548,71 @@ describe('same origin iframes', function (this: ISuite) {
       'window.snapshots',
     )) as eventWithTime[];
     await assertSnapshot(snapshots);
+  });
+
+  it('refreshes a cross-origin iframe nested in a same-origin iframe on checkout', async () => {
+    const sameOriginIframe = ctx.page.mainFrame().childFrames()[0];
+    await sameOriginIframe.evaluate((serverUrl) => {
+      const crossOriginIframe = document.createElement('iframe');
+      document.body.appendChild(crossOriginIframe);
+      crossOriginIframe.src = `${serverUrl}/html/blank.html`;
+      return new Promise((resolve) => {
+        crossOriginIframe.onload = resolve;
+      });
+    }, ctx.serverURL);
+    const crossOriginIframe = sameOriginIframe.childFrames()[0];
+    await injectRecordScript(crossOriginIframe);
+    const marker = 'fresh-nested-after-parent-checkout';
+    await waitForCondition(async () =>
+      (await attachesSinceLastCheckout(ctx.page, marker)).length > 0,
+    );
+    await appendMarker(crossOriginIframe, marker);
+    await crossOriginIframe.evaluate((type) => {
+      const w = window as unknown as { requestsSeen: number };
+      w.requestsSeen = 0;
+      window.addEventListener('message', (event) => {
+        if (event.data?.type === type) w.requestsSeen++;
+      });
+    }, FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE);
+
+    await takeParentFullSnapshot(ctx.page);
+
+    const attaches = await waitForFreshAttach(ctx.page, marker);
+    expect(attaches).toContain(true);
+    await ctx.page.waitForTimeout(300);
+    expect(
+      await crossOriginIframe.evaluate(
+        () => (window as unknown as { requestsSeen: number }).requestsSeen,
+      ),
+    ).toBe(1);
+  });
+
+  it('refreshes a cross-origin iframe nested in a same-origin iframe after the parent recorder restarts', async () => {
+    const sameOriginIframe = ctx.page.mainFrame().childFrames()[0];
+    await sameOriginIframe.evaluate((serverUrl) => {
+      const crossOriginIframe = document.createElement('iframe');
+      document.body.appendChild(crossOriginIframe);
+      crossOriginIframe.src = `${serverUrl}/html/blank.html`;
+      return new Promise((resolve) => {
+        crossOriginIframe.onload = resolve;
+      });
+    }, ctx.serverURL);
+    const crossOriginIframe = sameOriginIframe.childFrames()[0];
+    await injectRecordScript(crossOriginIframe);
+    const marker = 'fresh-nested-after-parent-restart';
+    await waitForCondition(async () =>
+      (await attachesSinceLastCheckout(ctx.page, marker)).length > 0,
+    );
+    await appendMarker(crossOriginIframe, marker);
+
+    await ctx.page.evaluate(() => {
+      const w = window as unknown as IWindow;
+      w.stopRecording?.();
+      w.startRecording?.();
+    });
+
+    const attaches = await waitForFreshAttach(ctx.page, marker);
+    expect(attaches).toContain(true);
   });
 
   it('should clean up iframe from attachedIframes Map when removed from DOM', async () => {

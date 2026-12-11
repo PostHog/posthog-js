@@ -1361,4 +1361,93 @@ describe('exception autocapture', () => {
       await ph.shutdown()
     }
   })
+
+  // A server's exceptions can take their names from requests, and the limiter keeps what it tracks until shutdown.
+  it.each([
+    ['past the first 1000 types', 1000, (name: string) => `${name}Error`],
+    ['longer than 200 characters', 0, (name: string) => name.repeat(201)],
+  ])('rate limits exception types %s together', async (_case, earlierTypes, typeFrom) => {
+    const ph = new PostHog('TEST_API_KEY', { host: 'http://example.com', exceptionRateLimiterBucketSize: 3 })
+    const isRateLimited = (type: string): boolean =>
+      ph['errorTracking'].isRateLimited({
+        event: '$exception',
+        distinctId: 'distinct-id',
+        properties: { $exception_list: [{ type }] },
+      })
+
+    try {
+      for (let type = 0; type < earlierTypes; type++) {
+        isRateLimited(`OrderError${type}`)
+      }
+
+      // A bucket of 3 lets 2 through, across all three types.
+      expect(['Inventory', 'Payment', 'Shipping'].map(typeFrom).map(isRateLimited)).toEqual([false, false, true])
+    } finally {
+      await ph.shutdown()
+    }
+  })
+
+  // The debug log skips `beforeSend`, and a request error's type can come from the request.
+  it('logs the type of a dropped process error, but not of a dropped request error', async () => {
+    // Before the client, which binds `console.log` when it creates its logger.
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+    const ph = new PostHog('TEST_API_KEY', { host: 'http://example.com', exceptionRateLimiterBucketSize: 1 })
+    ph.debug(true)
+    const message = (type: string) => ({
+      event: '$exception',
+      distinctId: 'distinct-id',
+      properties: { $exception_list: [{ type }] },
+    })
+
+    try {
+      // A bucket of 1 lets nothing through.
+      ph['errorTracking'].isRateLimited(message('QueueTimeoutError'))
+      ph['errorTracking'].isRateLimited(message('Token sk_test_4242 is invalid'), true)
+
+      const output = log.mock.calls
+        .flat()
+        .map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg)))
+        .join('\n')
+      expect(output).toContain('QueueTimeoutError')
+      expect(output).not.toContain('sk_test_4242')
+    } finally {
+      log.mockRestore()
+      await ph.shutdown()
+    }
+  })
+
+  // A request error's type can come from the request, so new types on every request still admit a bounded number.
+  it('admits a bounded number of request errors in total, however their types vary', async () => {
+    const ph = new PostHog('TEST_API_KEY', { host: 'http://example.com' })
+    const types = Array.from({ length: 150 }, (_, index) => `OrderError${index}`)
+    const admitted = (forRequest: boolean): string[] =>
+      types.filter(
+        (type) => !ph['errorTracking'].isRateLimited({ properties: { $exception_list: [{ type }] } }, forRequest)
+      )
+
+    try {
+      // Each type is new, so its own bucket lets it through. The shared bucket of 100 lets 99 through.
+      expect(admitted(true)).toHaveLength(99)
+      expect(admitted(false)).toHaveLength(150)
+    } finally {
+      await ph.shutdown()
+    }
+  })
+
+  it('keeps the buckets of process errors apart from those of request errors', async () => {
+    const ph = new PostHog('TEST_API_KEY', { host: 'http://example.com', exceptionRateLimiterBucketSize: 3 })
+    const message = {
+      event: '$exception',
+      distinctId: 'distinct-id',
+      properties: { $exception_list: [{ type: 'SyntaxError' }] },
+    }
+
+    try {
+      // A bucket of 3 lets 2 through, so the request errors use theirs up.
+      expect([1, 2, 3].map(() => ph['errorTracking'].isRateLimited(message, true))).toEqual([false, false, true])
+      expect(ph['errorTracking'].isRateLimited(message)).toBe(false)
+    } finally {
+      await ph.shutdown()
+    }
+  })
 })

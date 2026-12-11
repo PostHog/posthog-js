@@ -9,11 +9,11 @@
         "postinstall": "nuxt prepare"
     },
     "devDependencies": {
-        "@types/node": "^20",
+        "@types/node": "^22",
         "nuxt": "^3.16.2"
     },
     "dependencies": {
         "posthog-js": "file:../../dist/"
     },
-    "packageManager": "pnpm@10.33.0"
+    "packageManager": "pnpm@10.34.9"
 }

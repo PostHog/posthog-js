@@ -130,6 +130,8 @@ const validateNativeGzip = async (compressed: Blob, inputBytes: Uint8Array): Pro
   }
 }
 
+const GZIP_WRITE_CHUNK_BYTES = 64 * 1024
+
 export type GzipCompressOptions = {
   /**
    * By default this helper swallows compression errors and returns null.
@@ -149,17 +151,21 @@ export async function gzipCompress(input: string, isDebug = true, options?: Gzip
     const compressedStream = new globalThis.CompressionStream('gzip')
     const writer = compressedStream.writable.getWriter()
 
-    const writePromise = writer
-      .write(inputBytes)
-      .then(() => writer.close())
-      .catch(async (err) => {
-        try {
-          await writer.abort(err)
-        } catch {
-          // Ignore abort failures and rethrow the original compression error below.
-        }
-        throw err
-      })
+    // Firefox compresses each write as one main-thread task, so chunking lets it yield between them.
+    const writeChunks = async (): Promise<void> => {
+      for (let offset = 0; offset < inputBytes.length; offset += GZIP_WRITE_CHUNK_BYTES) {
+        await writer.write(inputBytes.subarray(offset, offset + GZIP_WRITE_CHUNK_BYTES))
+      }
+      await writer.close()
+    }
+    const writePromise = writeChunks().catch(async (err) => {
+      try {
+        await writer.abort(err)
+      } catch {
+        // Ignore abort failures and rethrow the original compression error below.
+      }
+      throw err
+    })
     const responsePromise = new Response(compressedStream.readable).blob()
 
     const [compressed] = await Promise.all([responsePromise, writePromise])

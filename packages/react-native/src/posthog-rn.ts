@@ -4,8 +4,7 @@ import {
   CaptureLogOptions,
   CaptureLogger,
   JsonType,
-  PostHogCaptureOptions,
-  PostHogCore,
+  PostHogCoreBase,
   PostHogCoreOptions,
   PostHogEventProperties,
   PostHogFetchOptions,
@@ -22,13 +21,30 @@ import {
   patchFetchForTracingHeaders,
   raceWithTimeout,
   safeSetTimeout,
+  FeatureFlagResult,
   FeatureFlagValue,
-  FeatureFlagResultOptions,
-  IsFeatureEnabledOptions,
   ErrorTracking as CoreErrorTracking,
+  isEnabledFlagValue,
   isObject,
-  uuidv7,
+  PostHogFeatureFlagDetails,
+  type PostHogFetchBodyBytes,
+  type SendBatchOutcome,
+  withoutNullMembers,
 } from '@posthog/core'
+import {
+  AI_CAPTURE_ENDPOINT,
+  ANALYTICS_CAPTURE_ENDPOINT,
+  CaptureError,
+  type CaptureDroppedEvent,
+  V1CaptureSender,
+  canonicalizeUuid,
+  eventUuidv7,
+  serializeV1Event,
+  wireProblem,
+  type SerializedV1Event,
+  type V1RequestIdentity,
+  type V1SendDeferral,
+} from '@posthog/core/capture-v1'
 import { Properties } from '@posthog/types'
 import {
   PostHogRNStorage,
@@ -36,15 +52,27 @@ import {
   createLogsStorage,
   createEventsMemoryStorage,
   createLogsMemoryStorage,
+  AI_EVENT_FILE_SUFFIX,
 } from './storage'
+import {
+  CaptureAiLane,
+  type CaptureAiEventFiles,
+  CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES,
+  CAPTURE_AI_DEFAULT_MAX_QUEUE_SIZE,
+  CAPTURE_AI_DEFAULT_TIMEOUT_MS,
+} from './capture-ai-lane'
 import { getOtherProjectSurveyProgress } from './surveys/survey-progress'
 import { resolveLogsConfig } from './logs-defaults'
 import { version } from './version'
-import { buildOptimisticAsyncStorage, getAppProperties } from './native-deps'
+import { buildAiEventStorage, buildOptimisticAsyncStorage, getAppProperties } from './native-deps'
 import {
   PostHogAutocaptureOptions,
+  PostHogCaptureOptions,
   PostHogCustomAppProperties,
   PostHogCustomStorage,
+  PostHogFeatureFlagOptions,
+  PostHogFeatureFlagsLoaded,
+  PostHogIsFeatureEnabledOptions,
   PostHogPushIdentityProvider,
   PostHogRageClickConfig,
   PostHogSessionReplayConfig,
@@ -60,7 +88,12 @@ import {
   isWeb,
 } from './utils'
 import { withReactNativeNavigation } from './frameworks/wix-navigation'
-import { OptionalReactNativePlugin, OptionalReactNativePluginVersion } from './optional/OptionalPlugin'
+import {
+  OptionalReactNativePlugin,
+  OptionalReactNativePluginRejected,
+  OptionalReactNativePluginVersion,
+} from './optional/OptionalPlugin'
+import { compressCaptureBody, isCaptureGzipAvailable } from './compression'
 import { ErrorTracking, ErrorTrackingOptions } from './error-tracking'
 import { getExceptionContext } from './error-tracking/exception-context'
 import {
@@ -78,6 +111,12 @@ export { PostHogPersistedProperty }
 // project takes over, since it replaces a client the app no longer uses (e.g. a remounted
 // PostHogProvider).
 let nativeSessionOwner: PostHog | undefined
+
+/** How many clients of each project token in this JS runtime haven't shut down, as posthog-ios and posthog-android track. */
+const liveProjectTokens = new Map<string, number>()
+
+// Once per process: the plugin-less replay warning prints without debug, so every client repeating it is noise.
+let replayPluginMissingWarned = false
 
 /**
  * Collapses RN's broader AppState status set into the OTLP `app.state`
@@ -123,6 +162,53 @@ const OPTIONAL_REPLAY_DEBUG_PROPERTIES = new Set([
   ...TRIGGER_GROUPS_DEBUG_PROPERTIES,
 ])
 const EVENTS_WITHOUT_REPLAY_DEBUG_PROPERTIES = ['$feature_flag_called', '$snapshot']
+const UUIDV7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+
+// The start time of the session an event's own `$session_id` names, while the SDK reports one: the SDK session's
+// start, or for a registered or caller session id, the time its UUIDv7 embeds, or `undefined` when it is not a UUIDv7.
+const sessionStartOf = (
+  eventSessionId: JsonType | undefined,
+  sdkSessionId: unknown,
+  sdkSessionStart: JsonType | undefined
+): JsonType | undefined => {
+  if (sdkSessionStart === undefined || typeof eventSessionId !== 'string' || eventSessionId === sdkSessionId) {
+    return sdkSessionStart
+  }
+  return UUIDV7_PATTERN.test(eventSessionId) ? parseInt(eventSessionId.replace(/-/g, '').slice(0, 12), 16) : undefined
+}
+
+// A null person or group property clears it, so these keep their nulls, as in posthog-ios 4.0.
+const NULL_PRESERVING_PROPERTY_KEYS = ['$set', '$set_once', '$group_set']
+
+// Null and undefined property members are left off the wire and the persisted queue, as native 4.0 does. This runs
+// after `before_send`, so members a hook sets to null are removed too.
+const withoutNullProperties = (message: PostHogEventProperties | null): PostHogEventProperties | null => {
+  if (!message || !isObject(message.properties)) {
+    return message
+  }
+  const properties = message.properties as PostHogEventProperties
+  // A property whose getter throws must not fail the capture, so such an event is sent unchanged.
+  try {
+    let changed = false
+    const kept: PostHogEventProperties = {}
+    for (const [key, value] of Object.entries(properties)) {
+      let next = value
+      if (!NULL_PRESERVING_PROPERTY_KEYS.includes(key)) {
+        if (value === null || value === undefined) {
+          changed = true
+          continue
+        }
+        next = withoutNullMembers(value)
+        changed = changed || next !== value
+      }
+      // defineProperty, not assignment, so an own `__proto__` member is copied instead of setting the prototype.
+      Object.defineProperty(kept, key, { value: next, enumerable: true, writable: true, configurable: true })
+    }
+    return changed ? { ...message, properties: kept } : message
+  } catch {
+    return message
+  }
+}
 
 const isReplayDebugEvent = (eventName: unknown): boolean =>
   typeof eventName === 'string' &&
@@ -138,16 +224,14 @@ const omitProperties = (properties: JsonType, shouldOmit: (key: string) => boole
   const kept: PostHogEventProperties = {}
   for (const [key, value] of Object.entries(properties)) {
     if (!shouldOmit(key)) {
-      kept[key] = value
+      // defineProperty, not assignment, so an own `__proto__` member is copied instead of setting the prototype.
+      Object.defineProperty(kept, key, { value, enumerable: true, writable: true, configurable: true })
     }
   }
   return kept
 }
 
 const withoutDebugProperties = (properties: JsonType): JsonType => omitProperties(properties, isDebugPropertyKey)
-
-const withoutOptionalReplayDebugProperties = (properties: JsonType): JsonType =>
-  omitProperties(properties, (key) => OPTIONAL_REPLAY_DEBUG_PROPERTIES.has(key))
 
 type SessionReplayTriggerStatus = 'trigger_disabled' | 'trigger_pending' | 'trigger_activated'
 
@@ -182,7 +266,26 @@ type ManualRecordingStartRequest = {
   appRecording?: boolean
 }
 
-export interface PostHogOptions extends PostHogCoreOptions {
+// The batching defaults of posthog-ios and posthog-android.
+const DEFAULT_FLUSH_INTERVAL_MS = 30000
+const DEFAULT_MAX_BATCH_SIZE = 50
+
+export interface PostHogOptions extends Omit<
+  PostHogCoreOptions,
+  'evaluationEnvironments' | 'disableRemoteConfig' | 'disable_capture_url_hashes'
+> {
+  /**
+   * The interval in milliseconds between periodic flushes
+   *
+   * @default 30000
+   */
+  flushInterval?: number
+  /**
+   * The maximum number of queued messages to be flushed as part of a single batch (must be higher than `flushAt`)
+   *
+   * @default 50
+   */
+  maxBatchSize?: number
   /**
    * Allows you to provide the storage type.
    * 'file' will try to load the best available storage, the provided 'customStorage', 'customAsyncStorage' or in-memory storage.
@@ -205,12 +308,13 @@ export interface PostHogOptions extends PostHogCoreOptions {
   customStorage?: PostHogCustomStorage
 
   /**
-   * A list of headers that should be sent with requests to the PostHog API.
+   * Headers sent with requests to the PostHog API. On capture requests, headers the SDK sets
+   * itself, such as `Authorization` and `User-Agent`, replace yours.
    */
   requestHeaders?: { [header_name: string]: string }
 
   /**
-   * Captures app lifecycle events such as Application Installed, Application Updated, Application Opened, Application Became Active and Application Backgrounded.
+   * Captures app lifecycle events such as Application Installed, Application Updated, Application Opened and Application Backgrounded. Application Opened carries `from_background`: `false` at launch, `true` when the app returns from the background.
    * Application Installed and Application Updated events are not supported with persistence set to 'memory'.
    * On by default from 4.39.0.
    *
@@ -262,7 +366,7 @@ export interface PostHogOptions extends PostHogCoreOptions {
    * Android is unaffected — posthog-android does not have native rage click
    * detection.
    *
-   * Requires `@posthog/react-native-plugin` version 2.7.0 or newer.
+   * Requires `@posthog/react-native-plugin`.
    */
   rageClickConfig?: PostHogRageClickConfig
 
@@ -321,6 +425,51 @@ export interface PostHogOptions extends PostHogCoreOptions {
   logs?: PostHogLogsConfig
 
   /**
+   * How {@link PostHog.captureAi} request bodies are compressed, separately from
+   * `disableCompression`. On iOS and Android, `'gzip'` needs `@posthog/react-native-plugin` 3.0 or newer,
+   * which gzips natively; without it, bodies are sent uncompressed.
+   *
+   * @default 'gzip'
+   */
+  captureAiCompression?: 'gzip' | 'none'
+
+  /**
+   * Maximum number of {@link PostHog.captureAi} events kept in their queue before the oldest are
+   * dropped. AI events can be megabytes, so this is lower than `maxQueueSize`. The queue also keeps
+   * at most 50 MiB of AI events, whatever this is set to. A value of `0` or less uses the default.
+   *
+   * With the default storage on iOS and Android, unsent AI events are stored as files in the app's
+   * cache directory, which isn't backed up, so they are sent on the next launch if the app is killed.
+   * The OS may clear that directory when the device is low on space. With `persistence: 'memory'`,
+   * `customStorage`, or where Expo's file system isn't available, unsent AI events are kept only in
+   * memory.
+   *
+   * @default 100
+   */
+  captureAiMaxQueueSize?: number
+
+  /**
+   * Timeout, in milliseconds, of a {@link PostHog.captureAi} request. AI requests can carry several
+   * MB, so this is longer than `requestTimeout`. A value of `0` or less uses the default. After a
+   * request times out, its events are sent again in batches half the size.
+   *
+   * @default 60000
+   */
+  captureAiRequestTimeoutMs?: number
+
+  /**
+   * Maximum size, in bytes, of a serialized {@link PostHog.captureAi} event. A larger event is sent without
+   * `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and `$ai_tools`, with
+   * `$ai_content_removal_reason: 'event_too_large'` and `$ai_event_bytes_before_removal` set, so its model, token and
+   * cost data still arrive. The SDK drops an event still over the limit, or with none of those properties, and
+   * `captureAi()` returns `undefined`. Use it to lower the limit: PostHog drops AI events
+   * whose properties are over 8 MiB, so a larger value, or a value of `0` or less, uses the default.
+   *
+   * @default 8454144 (8 MiB plus 64 KiB for the rest of the event)
+   */
+  captureAiMaxEventBytes?: number
+
+  /**
    * Overrides the language used when rendering translated survey copy.
    * When unset, the SDK falls back to the persisted person property `language`
    * and then the device locale.
@@ -348,8 +497,7 @@ export interface PostHogOptions extends PostHogCoreOptions {
    * Fires for pushes from any provider, not just PostHog's — but title and body are
    * attached only for PostHog's own, so third-party notification text never reaches
    * analytics. On Android, taps that launch the app and taps while it's running are both
-   * captured from `@posthog/react-native-plugin` 2.6.0 (earlier versions: cold starts
-   * only); call {@link PostHog.capturePushNotificationOpened} for the taps it misses.
+   * captured; call {@link PostHog.capturePushNotificationOpened} for the taps it misses.
    *
    * The native SDK builds and sends this event, so JS `before_send` never sees it.
    *
@@ -385,12 +533,34 @@ export interface PostHogOptions extends PostHogCoreOptions {
   pushIdentityProvider?: PostHogPushIdentityProvider
 }
 
-export class PostHog extends PostHogCore {
+/**
+ * Marks a `captureAi()` event so `enqueue()` routes it to the AI lane. `_admission` gets the uuid of
+ * the event the lane queued, per call, so a nested `captureAi()` can't overwrite it.
+ */
+type CaptureAiOptions = PostHogCaptureOptions & { _captureAi?: true; _admission?: { uuid?: string } }
+
+// sdk-specs event-batcher: capture v1 requests carry at most 5 MiB of event bytes.
+const CAPTURE_V1_BATCH_BYTE_TARGET = 5 * 1024 * 1024
+
+export class PostHog extends PostHogCoreBase {
   private _persistence: PostHogOptions['persistence']
   private _eventsStorage: PostHogRNStorage
   private _logsStorage: PostHogRNStorage
+  private _aiEventFiles?: CaptureAiEventFiles
+  private _aiLane: CaptureAiLane
+  // Set while `_shutdown` runs: core's drain loop calls `flush()`, and the AI lane drains on its own there.
+  private _shuttingDown = false
+  private _captureAiSender?: V1CaptureSender
+  private _captureAiCompression: 'gzip' | 'none' = 'gzip'
+  private _analyticsCompression: 'gzip' | 'none' = 'gzip'
+  private _loggedNoGzip = false
+  // Set when another client in this JS runtime had this client's project token when it was created.
+  private _sharesProjectToken = false
+  private _tracksProjectToken = false
+  private _captureAiTimeoutMs = CAPTURE_AI_DEFAULT_TIMEOUT_MS
   private _appProperties: PostHogCustomAppProperties = {}
   private _appLanguage: string | undefined
+  private _malformedFlagPayloads = new Set<string>()
   private _currentSessionId?: string | undefined
   // The session the JS replay evaluation last decided for. Tracked apart from _currentSessionId, which is
   // only set once native initializes: a session that samples out never initializes native, and the next
@@ -399,15 +569,13 @@ export class PostHog extends PostHogCore {
   private _enableSessionReplay?: boolean
   private _sessionReplayNativeInitialized: boolean = false
   private _nativeErrorTrackingInitialized: boolean = false
-  private _androidNdkCrashesUnsupportedWarned: boolean = false
   // Initialized: setup() ran carrying push config, so a live native instance exists.
-  // Unsupported: this plugin can never do push — latched so the enable check stops
-  // recomputing, without claiming an instance that isn't there.
+  // Unsupported: no native plugin is installed, so push can never start — latched so the
+  // enable check stops recomputing, without claiming an instance that isn't there.
   private _pushNativeInitialized: boolean = false
   private _fatalJsCaptureNativeInitialized: boolean = false
   private _pushNativeUnsupported: boolean = false
   private _sessionReplayMacOSWarned: boolean = false
-  private _triggerGroupsLegacyPluginWarned: boolean = false
   // Last applied recording state; the native bridge is only crossed on a change.
   private _sessionReplayRecordingActive?: boolean
   // True when the last evaluation wanted to record but the native start failed, so the next
@@ -428,6 +596,7 @@ export class PostHog extends PostHogCore {
   private _isShutDown = false
   // Serializes re-arm evaluations so concurrent flags reloads don't interleave.
   private _sessionReplayEvalChain: Promise<void> = Promise.resolve()
+  private _pendingReplayFlagReports: Set<string> | undefined
   // Serializes every JS->native command (identity, consent, push) so they reach native in
   // call order. See _enqueueNative.
   private _nativeChain: Promise<void> = Promise.resolve()
@@ -477,16 +646,36 @@ export class PostHog extends PostHogCore {
   // happened in foreground or background. Updated by the AppState listener
   // and seeded from `AppState.currentState` at construction.
   private _currentAppState?: 'foreground' | 'background'
+  // Whether the app has been active since this instance was created, so a launch that started in the
+  // foreground and backgrounded during async startup still captures its launch Application Opened.
+  private _hasBeenActive: boolean
   private _surveysReadyPromise: Promise<void> | null = null
   private _surveysReady: boolean = false
   private _setDefaultPersonProperties: boolean
   private _overrideDisplayLanguage: string | null
+  private _featureFlagsLoaded = false
   private _requestHeaders: { [header_name: string]: string } = {}
+  private _captureV1Sender?: V1CaptureSender
+  // Resends of events capture asked to send again: how many waits in a row, and when the next may start.
+  private _captureResendCount = 0
+  private _captureResendAt = 0
+  private _captureResendTimer?: ReturnType<typeof setTimeout>
+  private _queuedBytesCheckTimer?: ReturnType<typeof setTimeout>
+  // Only the size is kept, so a queued event never holds a second, serialized copy.
+  private _queuedEventSizes = new WeakMap<PostHogEventProperties, number>()
+  // The events capture left to send again, by queued uuid in queue order, and the request they came from.
+  private _captureResend?: { uuids: string[]; request: V1RequestIdentity }
+  // Set once shutdown() returns, so a capture response that lands later schedules no resend.
+  private _captureShutDown = false
+  // Aborted once shutdown ends, so an analytics send still compressing or in flight then never reaches the network.
+  private readonly _captureSendAbort = new AbortController()
+  // While shutdown drains, its own hold waits out resends; a background timer would send outside that drain.
+  private _captureShuttingDown = false
 
   /**
    * The project token the client was created with.
    *
-   * @deprecated Use `projectToken` instead. This will be removed in the next major version.
+   * @deprecated Use `projectToken` instead.
    */
   get apiKey(): string {
     return this.projectToken
@@ -532,8 +721,30 @@ export class PostHog extends PostHogCore {
     if (!normalizedProjectToken) {
       console.error('You must pass your PostHog project token. The client will be disabled.')
     }
+    // Capture rejects personal API keys, so a secret key never reaches the wire.
+    const personalApiKey = normalizedProjectToken.startsWith('phx_')
+    if (personalApiKey) {
+      console.error(
+        'A personal API key ("phx_...") was passed where the project token ("phc_...") belongs. The client will be disabled.'
+      )
+    }
 
-    super(normalizedProjectToken, options)
+    const batchingOptions: PostHogOptions = {
+      ...options,
+      flushInterval: options?.flushInterval ?? DEFAULT_FLUSH_INTERVAL_MS,
+      maxBatchSize: options?.maxBatchSize ?? DEFAULT_MAX_BATCH_SIZE,
+    }
+    super(normalizedProjectToken, personalApiKey ? { ...batchingOptions, disabled: true } : batchingOptions)
+    // A personal API key disables the client and is a secret, so it's neither tracked nor logged.
+    if (normalizedProjectToken && !personalApiKey) {
+      const live = liveProjectTokens.get(normalizedProjectToken) ?? 0
+      this._sharesProjectToken = live > 0
+      liveProjectTokens.set(normalizedProjectToken, live + 1)
+      this._tracksProjectToken = true
+    }
+    this.on('featureflags', () => {
+      this._featureFlagsLoaded = true
+    })
     this._isInitialized = false
     // Replay has no macOS backend, so opt-in has nothing to restart there.
     this._sessionReplayWanted = options?.enableSessionReplay === true && !isMacOS()
@@ -581,13 +792,24 @@ export class PostHog extends PostHogCore {
     let storagePromise: Promise<void> | undefined
 
     let theStorage: PostHogCustomStorage | undefined
-    if (this._persistence === 'file') {
+    // A personal API key is a secret, and storage names hold the token, so its disabled client keeps state in memory.
+    if (this._persistence === 'file' && !personalApiKey) {
       theStorage = options?.customStorage ?? buildOptimisticAsyncStorage()
     }
 
     if (theStorage) {
-      this._eventsStorage = createEventsStorage(theStorage)
-      this._logsStorage = createLogsStorage(theStorage)
+      // A missing token is no project's token, so it leaves the 4.x state for a project's client.
+      const takeOverLegacy = normalizedProjectToken !== ''
+      this._eventsStorage = createEventsStorage(theStorage, this.projectToken, takeOverLegacy)
+      this._logsStorage = createLogsStorage(theStorage, this.projectToken, takeOverLegacy)
+      // AI events can be megabytes, so they are stored only in Expo's cache directory, outside the
+      // app's backups. Custom storage and AsyncStorage (whose Android rows and database are
+      // size-limited) keep them in memory. A disabled client leaves stored AI events for a later enabled launch.
+      const aiEventStorage =
+        this.isDisabled || options?.customStorage ? undefined : buildAiEventStorage(this.projectToken)
+      if (aiEventStorage) {
+        this._aiEventFiles = { storage: aiEventStorage, suffix: AI_EVENT_FILE_SUFFIX, projectToken: this.projectToken }
+      }
       // `allSettled` so one pipeline's preload failure doesn't block the other. The failing
       // cache starts empty; future writes still target its configured storage backend.
       const preloads: Array<['events' | 'logs', Promise<void>]> = []
@@ -613,12 +835,18 @@ export class PostHog extends PostHogCore {
       this._eventsStorage = createEventsMemoryStorage()
       this._logsStorage = createLogsMemoryStorage()
     }
+    this._analyticsCompression = options?.disableCompression ? 'none' : 'gzip'
+    this._aiLane = this._createCaptureAiLane(options)
+    if (this.isDisabled) {
+      this._aiLane.stop()
+    }
 
     // Seed from sync `AppState.currentState` so the very first capture (which
     // can happen before any 'change' event fires) is already tagged. Maps
     // RN's broader status set into the OTLP `app.state` enum's
     // foreground/background dichotomy.
     this._currentAppState = mapAppStateForLogs(AppState.currentState)
+    this._hasBeenActive = AppState.currentState === 'active'
 
     this._resolvedLogsConfig = resolveLogsConfig(options?.logs)
     this._logs = new PostHogLogs(
@@ -628,7 +856,7 @@ export class PostHog extends PostHogCore {
       () => {
         // Pulled at capture time so each tag reflects state at the moment
         // the log was fired, not at flush.
-        const flags = this.getFeatureFlags()
+        const flags = this.getFeatureFlagValues()
         const flagKeys = flags ? Object.keys(flags) : undefined
         return {
           distinctId: this.getDistinctId() || undefined,
@@ -656,6 +884,9 @@ export class PostHog extends PostHogCore {
       // ignore unknown state (usually initial state, the app might not be ready yet)
       if (state === 'unknown') {
         return
+      }
+      if (state === 'active') {
+        this._hasBeenActive = true
       }
 
       // Update before kicking off the flush — captures that race the flush
@@ -689,6 +920,7 @@ export class PostHog extends PostHogCore {
       // Persist pending writes before the OS may suspend the process.
       void this._eventsStorage.waitForPersist()
       void this._logsStorage.waitForPersist()
+      void this._aiLane.waitForPersist()
 
       if (state === 'active') {
         this.getSessionId()
@@ -697,6 +929,8 @@ export class PostHog extends PostHogCore {
     })
 
     const initAfterStorage = (): void => {
+      // Clear flag overrides persisted by 4.x's overrideFeatureFlag().
+      this.setPersistedProperty(PostHogPersistedProperty.OverrideFeatureFlags, null)
       // reset session id on app restart
       const enablePersistSessionIdAcrossRestart = options?.enablePersistSessionIdAcrossRestart
       if (!enablePersistSessionIdAcrossRestart) {
@@ -753,7 +987,7 @@ export class PostHog extends PostHogCore {
       // Re-evaluate session replay on every flags load/reload so the linked flag
       // gates recording without an app restart. A pending manual start can also retry here,
       // even when replay was disabled at setup.
-      this.onFeatureFlags(() => {
+      this.on('featureflags', () => {
         if (this._shouldEvaluateSessionReplay()) {
           void this._evaluateAndStartSessionReplay()
         }
@@ -857,8 +1091,8 @@ export class PostHog extends PostHogCore {
 
   /**
    * Resolves the storage instance for a given persisted-property key.
-   * `LogsQueue` routes to `_logsStorage` (dedicated `.posthog-rn-logs.json`
-   * file); every other key routes to `_eventsStorage`. Single source of
+   * `LogsQueue` routes to `_logsStorage` (the token's dedicated logs file);
+   * every other key routes to `_eventsStorage`. Single source of
    * truth for routing — extending to new logs-scoped keys is a one-line
    * edit here.
    */
@@ -915,27 +1149,75 @@ export class PostHog extends PostHogCore {
    */
   async _shutdown(shutdownTimeoutMs: number = 30000): Promise<void> {
     this._isShutDown = true
+    if (this._tracksProjectToken) {
+      this._tracksProjectToken = false
+      const live = (liveProjectTokens.get(this.projectToken) ?? 1) - 1
+      if (live > 0) {
+        liveProjectTokens.set(this.projectToken, live)
+      } else {
+        liveProjectTokens.delete(this.projectToken)
+      }
+    }
     this._cancelManualRecordingStart()
     this._cancelAutomaticStartRetry()
     clearTimeout(this._replayConfigLoadRetry?.timer)
+    this._captureShuttingDown = true
+    if (this._captureResendTimer) {
+      clearTimeout(this._captureResendTimer)
+      this._captureResendTimer = undefined
+    }
+    clearTimeout(this._queuedBytesCheckTimer)
+    this._queuedBytesCheckTimer = undefined
     if (nativeSessionOwner === this) {
       nativeSessionOwner = undefined
     }
     const start = Date.now()
+    this._shuttingDown = true
     try {
       const remainingMs = Math.max(0, shutdownTimeoutMs - (Date.now() - start))
       const logsBudgetMs = Math.min(remainingMs, this._resolvedLogsConfig.terminationFlushBudgetMs)
-      await Promise.all([this._logs.shutdown(logsBudgetMs), super._shutdown(remainingMs)])
+      await Promise.all([
+        this._logs.shutdown(logsBudgetMs),
+        super._shutdown(remainingMs),
+        this.isDisabled ? Promise.resolve() : this._shutdownAiLane(start, shutdownTimeoutMs),
+      ])
     } finally {
+      this._aiLane.stop()
+      // The final flush can schedule another resend; nothing may send after shutdown.
+      if (this._captureResendTimer) {
+        clearTimeout(this._captureResendTimer)
+        this._captureResendTimer = undefined
+      }
+      this._captureResendAt = 0
+      this._captureShutDown = true
+      this._captureSendAbort.abort()
       this._replayDebugBundleAcceptedAt = undefined
       this._replayDebugBundleClaimed = false
       this._errorTracking.shutdown()
       // Sync drain runs inside waitForPersist before the race below; the race
       // only bounds the await for in-flight async writes.
       const remainingMs = Math.max(0, shutdownTimeoutMs - (Date.now() - start))
-      const drain = Promise.all([this._eventsStorage.waitForPersist(), this._logsStorage.waitForPersist()])
+      const drain = Promise.all([
+        this._eventsStorage.waitForPersist(),
+        this._logsStorage.waitForPersist(),
+        this._aiLane.waitForPersist(),
+      ])
       await raceWithTimeout(drain, remainingMs)
     }
+  }
+
+  // Like the analytics shutdown, the time limit starts once initialization completes, which hands the lane any
+  // events captured before it.
+  private async _shutdownAiLane(start: number, shutdownTimeoutMs: number): Promise<void> {
+    await this._initPromise
+    const remainingMs = Math.max(0, shutdownTimeoutMs - (Date.now() - start))
+    await raceWithTimeout(this._aiLane.shutdown(remainingMs), remainingMs, () => {
+      this._aiLane.stop()
+      this._logger.critical(
+        'PostHog AI events were still sending when shutdown timed out. Some may not have been sent.',
+        { shutdownTimeoutMs }
+      )
+    })
   }
 
   fetch(url: string, options: PostHogFetchOptions): Promise<PostHogFetchResponse> {
@@ -957,8 +1239,445 @@ export class PostHog extends PostHogCore {
     return `${this.getLibraryId()}/${this.getLibraryVersion()}`
   }
 
+  // crypto.getRandomValues when the runtime has it, e.g. with react-native-get-random-values; Math.random otherwise.
+  protected generateEventUuid(): string {
+    return eventUuidv7()
+  }
+
+  // Events carry user data, AI events also prompts and outputs, so debug mode logs only names, uuids and counts.
+  protected describeDebugPayload(payload: any): any {
+    if (Array.isArray(payload)) {
+      return `${payload.length} item(s)`
+    }
+    if (payload instanceof Error) {
+      return `${payload.name}: ${payload.message}`
+    }
+    if (typeof payload === 'string') {
+      return payload
+    }
+    if (payload && typeof payload === 'object' && typeof payload.event === 'string') {
+      return payload.uuid === undefined ? { event: payload.event } : { event: payload.event, uuid: payload.uuid }
+    }
+    return undefined
+  }
+
+  debug(enabled: boolean = true): void {
+    super.debug(enabled)
+    // Debug mode can only be turned on once the client exists, so this is logged then, like the native SDKs log it
+    // at setup when debug is on. Once per client.
+    if (enabled && this._sharesProjectToken) {
+      this._sharesProjectToken = false
+      this._logger.info(`Project token: ${this.projectToken} already has a PostHog instance.`)
+    }
+    // Once per client: requests going out uncompressed is otherwise invisible.
+    if (
+      enabled &&
+      !this._loggedNoGzip &&
+      this._analyticsCompression === 'gzip' &&
+      Platform.OS !== 'web' &&
+      !isCaptureGzipAvailable()
+    ) {
+      this._loggedNoGzip = true
+      this._logger.info(
+        'Requests are sent uncompressed: gzip on iOS and Android needs @posthog/react-native-plugin 3.0 or later. See https://posthog.com/docs/libraries/react-native'
+      )
+    }
+  }
+
   protected getCustomHeaders(): { [key: string]: string } {
     return { ...super.getCustomHeaders(), ...this._requestHeaders }
+  }
+
+  // CompressionStream is missing on iOS and Android, where the plugin gzips natively instead.
+  protected isCompressionAvailable(): boolean {
+    return isCaptureGzipAvailable()
+  }
+
+  /** Gzips the requests core sends itself, such as OTLP logs, with the same compressor as capture v1. */
+  protected async compressPayload(payload: string): Promise<PostHogFetchBodyBytes | null> {
+    try {
+      return (await compressCaptureBody(payload, 'gzip')) as PostHogFetchBodyBytes | null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Sends queued events to capture v1 (`/i/v1/analytics/events`), one attempt per flush. Events
+   * capture asks to send again, or that got no response, stay queued and are resent after a wait of
+   * 1 second doubling to 30 seconds, with jitter. The resend carries only those events, as the next
+   * attempt of the same request.
+   */
+  protected async sendBatch(batchMessages: (PostHogEventProperties | undefined)[]): Promise<void | SendBatchOutcome> {
+    const resend = this._captureResend
+    this._captureResend = undefined
+    const exactResend =
+      resend && batchMessages.length === resend.uuids.length && this._leadsWithResend(batchMessages, resend.uuids)
+    const retryOf = exactResend ? resend.request : undefined
+    const batchIndices = new Map<SerializedV1Event, number>()
+    const drops: CaptureDroppedEvent[] = []
+    for (const [index, message] of batchMessages.entries()) {
+      if (!message) {
+        continue
+      }
+      const queuedUuid = typeof message.uuid === 'string' ? message.uuid : undefined
+      const drop = (details: string, reason: string): void => {
+        this._logger.warn(`Dropping event "${String(message.event)}": ${reason}.`)
+        drops.push({ uuid: (queuedUuid && canonicalizeUuid(queuedUuid)) ?? String(queuedUuid), details })
+      }
+      const problem = wireProblem(message)
+      if (problem) {
+        drop('invalid event', problem)
+        continue
+      }
+      let serialized: SerializedV1Event
+      try {
+        serialized = this._serializeForCapture(message)
+      } catch (error) {
+        // The error's message can carry event data, so only its type is logged.
+        drop('unserializable event', `it can't be serialized (${error instanceof Error ? error.name : typeof error})`)
+        continue
+      }
+      batchIndices.set(serialized, index)
+    }
+    if (drops.length > 0) {
+      const error = new CaptureError({
+        endpoint: ANALYTICS_CAPTURE_ENDPOINT,
+        requestId: '',
+        drops,
+        retryExhausted: [],
+      })
+      error.message = `Dropped ${drops.length} event(s) for ${ANALYTICS_CAPTURE_ENDPOINT} before sending: ${[...new Set(drops.map((d) => d.details))].join(', ')}`
+      this._emitCaptureError(error)
+    }
+
+    let deferral: V1SendDeferral | undefined
+    const kept = await this._getCaptureV1Sender().send([...batchIndices.keys()], {
+      signal: this._captureSendAbort.signal,
+      keepUnsent: true,
+      onDeferred: (reason) => {
+        deferral = reason
+      },
+      retryOf,
+    })
+    if (!deferral) {
+      this._captureResendCount = 0
+      this._captureResendAt = 0
+      if (this._captureResendTimer) {
+        clearTimeout(this._captureResendTimer)
+        this._captureResendTimer = undefined
+      }
+      return
+    }
+    if (!deferral.tooLarge) {
+      this._scheduleCaptureResend(deferral.retryAfterMs)
+    }
+    this._logger.info(`Keeping ${kept.length} events to send again: ${deferral.reason}.`)
+    const keepIndices = kept
+      .map((event) => batchIndices.get(event))
+      .filter((index): index is number => index !== undefined)
+    // The whole request has one deadline, so a batch too big for the network to upload in time is resent in halves.
+    const timedOut = deferral.timedOut === true && keepIndices.length > 1
+    // A halved batch starts over as new requests.
+    if (!deferral.tooLarge && !timedOut) {
+      const uuids = keepIndices.map((index) => batchMessages[index]?.uuid)
+      if (uuids.every((uuid): uuid is string => typeof uuid === 'string')) {
+        this._captureResend = { uuids, request: deferral.request }
+      }
+    }
+    return { keepIndices, tooLarge: deferral.tooLarge, timedOut }
+  }
+
+  protected resendBatchSize(messages: (PostHogEventProperties | undefined)[]): number | undefined {
+    const resend = this._captureResend
+    return resend && this._leadsWithResend(messages, resend.uuids) ? resend.uuids.length : undefined
+  }
+
+  // Whether `messages` starts with the events left to resend, in order. Eviction or a clear breaks the match.
+  private _leadsWithResend(messages: (PostHogEventProperties | undefined)[], uuids: string[]): boolean {
+    return messages.length >= uuids.length && uuids.every((uuid, index) => messages[index]?.uuid === uuid)
+  }
+
+  protected batchByteTarget(): number {
+    return CAPTURE_V1_BATCH_BYTE_TARGET
+  }
+
+  protected batchEventBytes(message: PostHogEventProperties): number {
+    if (wireProblem(message)) {
+      return 0
+    }
+    try {
+      return this._serializeForCapture(message).bytes
+    } catch {
+      return 0
+    }
+  }
+
+  // batchEventBytes() and sendBatch() see the same message objects in one flush, so each is serialized once.
+  private _serializedForCapture = new WeakMap<PostHogEventProperties, SerializedV1Event>()
+
+  private _serializeForCapture(message: PostHogEventProperties): SerializedV1Event {
+    let serialized = this._serializedForCapture.get(message)
+    if (!serialized) {
+      const queuedUuid = typeof message.uuid === 'string' ? message.uuid : undefined
+      const uuid = (queuedUuid !== undefined ? canonicalizeUuid(queuedUuid) : undefined) ?? eventUuidv7()
+      serialized = serializeV1Event({ ...message, uuid })
+      this._serializedForCapture.set(message, serialized)
+    }
+    return serialized
+  }
+
+  // Holds every flush while capture waits; shutdown() waits it out when it fits in its timeout.
+  protected flushHoldMs(): number {
+    return Math.max(0, this._captureResendAt - Date.now())
+  }
+
+  private _scheduleCaptureResend(retryAfterMs: number | undefined): void {
+    if (this._captureShutDown) {
+      return
+    }
+    const maxWaitMs = 30_000
+    const jitter = 0.75 + 0.5 * Math.random()
+    // Cap before jitter so waits at the ceiling stay spread out.
+    const baseMs = Math.min(1000 * 2 ** Math.min(this._captureResendCount, 5), maxWaitMs)
+    const backoffMs = Math.min(baseMs * jitter, maxWaitMs)
+    const waitMs = retryAfterMs === undefined ? backoffMs : Math.max(backoffMs, Math.min(retryAfterMs, maxWaitMs))
+    this._captureResendCount++
+    this._captureResendAt = Date.now() + waitMs
+    if (this._captureResendTimer) {
+      clearTimeout(this._captureResendTimer)
+      this._captureResendTimer = undefined
+    }
+    if (this._captureShuttingDown) {
+      return
+    }
+    this._captureResendTimer = safeSetTimeout(() => {
+      this._captureResendTimer = undefined
+      // Timers can fire a little early, which would otherwise leave the hold in place with nothing rescheduled.
+      this._captureResendAt = 0
+      void this.flushAutomatic().catch(logFlushError)
+    }, waitMs)
+  }
+
+  // A throwing listener must not stop delivery or decide which events stay queued.
+  private _emitCaptureError(error: CaptureError): void {
+    try {
+      this._events.emit('error', error)
+    } catch (e) {
+      this._logger.error('An error listener threw:', e)
+    }
+  }
+
+  private _getCaptureV1Sender(): V1CaptureSender {
+    this._captureV1Sender ??= this._newCaptureV1Sender(
+      ANALYTICS_CAPTURE_ENDPOINT,
+      this._analyticsCompression,
+      this.requestTimeout
+    )
+    return this._captureV1Sender
+  }
+
+  private _getCaptureAiSender(): V1CaptureSender {
+    this._captureAiSender ??= this._newCaptureV1Sender(
+      AI_CAPTURE_ENDPOINT,
+      this._captureAiCompression,
+      this._captureAiTimeoutMs
+    )
+    return this._captureAiSender
+  }
+
+  private _newCaptureV1Sender(
+    path: typeof ANALYTICS_CAPTURE_ENDPOINT | typeof AI_CAPTURE_ENDPOINT,
+    compression: 'gzip' | 'none',
+    requestTimeoutMs: number
+  ): V1CaptureSender {
+    // Printed whatever `debug` is, once per status: a 404 keeps every event queued and a 401 drops them. The
+    // host is left out, so credentials in its userinfo, path or query never reach the console.
+    const warnedStatuses = new Set<number>()
+    const warnOnStatus = (status: number): void => {
+      const warning =
+        status === 404
+          ? `${path} returned 404. Events stay queued and are retried. If you use a reverse proxy or self-host PostHog, make sure it serves ${path}.`
+          : status === 401
+            ? `${path} returned 401, events were dropped. If you use a reverse proxy, make sure it forwards the Authorization header.`
+            : undefined
+      if (warning === undefined || warnedStatuses.has(status)) {
+        return
+      }
+      warnedStatuses.add(status)
+      try {
+        console.warn(`[PostHog] ${warning}`)
+      } catch {
+        // A throwing console must not turn the response into a failed send.
+      }
+    }
+    return new V1CaptureSender(
+      {
+        host: this.host,
+        path,
+        projectToken: this.projectToken,
+        libraryId: this.getLibraryId(),
+        libraryVersion: this.getLibraryVersion(),
+        userAgent: this.getCustomUserAgent() || undefined,
+        extraHeaders: this.getCustomHeaders(),
+        historicalMigration: this.historicalMigration,
+        compression,
+        requestTimeoutMs,
+        // Resends wait between flushes instead, so a failure never holds a flush open.
+        maxRetries: 0,
+        isDebug: this.isDebug,
+      },
+      {
+        // The platform follows redirects. On react-native-web, `redirect: 'manual'` would hide a 307/308
+        // behind status 0 and the batch would be dropped.
+        fetch: async (url, { redirect: _redirect, ...fetchOptions }) => {
+          const response = await this.fetch(url, fetchOptions)
+          warnOnStatus(response.status)
+          return response
+        },
+        compress: compressCaptureBody,
+        onError: (error, summary) => {
+          this._logger.warn(summary)
+          this._emitCaptureError(error)
+        },
+      }
+    )
+  }
+
+  private _createCaptureAiLane(options?: PostHogOptions): CaptureAiLane {
+    const positive = (value: number | undefined): number | undefined =>
+      typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+    const compression = options?.captureAiCompression
+    if (compression === 'gzip' || compression === 'none') {
+      this._captureAiCompression = compression
+    } else if (compression !== undefined) {
+      this._logger.warn(`captureAiCompression "${String(compression)}" is not supported; using gzip.`)
+    }
+    this._captureAiTimeoutMs = positive(options?.captureAiRequestTimeoutMs) ?? CAPTURE_AI_DEFAULT_TIMEOUT_MS
+    let maxEventBytes = positive(options?.captureAiMaxEventBytes) ?? CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES
+    if (maxEventBytes > CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES) {
+      this._logger.warn(
+        `captureAiMaxEventBytes ${maxEventBytes} is over the ${CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES}-byte limit; using the limit.`
+      )
+      maxEventBytes = CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES
+    }
+    const maxQueueSize = Math.max(
+      1,
+      Math.floor(positive(options?.captureAiMaxQueueSize) ?? CAPTURE_AI_DEFAULT_MAX_QUEUE_SIZE)
+    )
+    return new CaptureAiLane(
+      this._aiEventFiles,
+      {
+        // A queue smaller than flushAt would evict events before a count flush could send them.
+        flushAt: Math.min(this.flushAt, maxQueueSize),
+        maxBatchSize: Math.max(this.flushAt, options?.maxBatchSize ?? DEFAULT_MAX_BATCH_SIZE),
+        flushIntervalMs: options?.flushInterval ?? DEFAULT_FLUSH_INTERVAL_MS,
+        maxQueueSize,
+        maxEventBytes: Math.floor(maxEventBytes),
+      },
+      () => this._getCaptureAiSender(),
+      this._logger,
+      (drops) => {
+        const error = new CaptureError({
+          endpoint: AI_CAPTURE_ENDPOINT,
+          requestId: '',
+          drops,
+          retryExhausted: [],
+        })
+        error.message = `Dropped ${drops.length} event(s) for ${AI_CAPTURE_ENDPOINT} before sending: ${[...new Set(drops.map((d) => d.details))].join(', ')}`
+        this._emitCaptureError(error)
+      }
+    )
+  }
+
+  protected prepareMessage(message: any, options?: PostHogCaptureOptions): PostHogEventProperties {
+    const prepared = super.prepareMessage(message, options)
+    const eventOptions: unknown = options?.options
+    if (eventOptions !== undefined) {
+      // A copy, so a caller changing its object later doesn't change the queued event.
+      prepared.options = isObject(eventOptions) ? { ...eventOptions } : (eventOptions as JsonType)
+    }
+    return prepared
+  }
+
+  protected enqueue(type: string, message: any, options?: PostHogCaptureOptions, explicitRoute?: string): void {
+    if ((options as CaptureAiOptions | undefined)?._captureAi) {
+      this._enqueueAi(type, message, options)
+      return
+    }
+    super.enqueue(type, message, options, explicitRoute)
+    this._scheduleQueuedBytesCheck()
+  }
+
+  // Flushes once 5 MiB of analytics events is queued, as flushAt does for a count. It runs after
+  // capture() returns, so capture never serializes the event.
+  private _scheduleQueuedBytesCheck(): void {
+    if (this._queuedBytesCheckTimer || this._captureShuttingDown) {
+      return
+    }
+    this._queuedBytesCheckTimer = safeSetTimeout(() => {
+      this._queuedBytesCheckTimer = undefined
+      if (this._captureShuttingDown) {
+        return
+      }
+      const queue = this.getPersistedProperty<{ message?: PostHogEventProperties }[]>(PostHogPersistedProperty.Queue)
+      if (!queue || queue.length >= this.flushAt) {
+        return
+      }
+      let bytes = 0
+      for (const item of queue) {
+        const message = item?.message
+        // A malformed stored entry counts as nothing here; the flush discards it.
+        if (isObject(message)) {
+          bytes += this._queuedEventBytes(message)
+        }
+        if (bytes >= CAPTURE_V1_BATCH_BYTE_TARGET) {
+          void this.flushAutomatic().catch(logFlushError)
+          return
+        }
+      }
+    }, 0)
+  }
+
+  private _queuedEventBytes(message: PostHogEventProperties): number {
+    let bytes = this._queuedEventSizes.get(message)
+    if (bytes === undefined) {
+      try {
+        bytes = wireProblem(message) ? 0 : serializeV1Event(message).bytes
+      } catch {
+        bytes = 0
+      }
+      this._queuedEventSizes.set(message, bytes)
+    }
+    return bytes
+  }
+
+  private _enqueueAi(type: string, message: any, options?: PostHogCaptureOptions): void {
+    this.wrap(() => {
+      if (this.optedOut) {
+        return
+      }
+      const processed = this.processBeforeEnqueue(this.prepareMessage(message, options), true)
+      if (processed === null) {
+        return
+      }
+      const normalized = this.normalizeMessage(processed)
+      const queuedUuid = this._aiLane.enqueue(normalized)
+      if (queuedUuid !== undefined) {
+        normalized.uuid = queuedUuid
+        const admission = (options as CaptureAiOptions | undefined)?._admission
+        if (admission) {
+          admission.uuid = queuedUuid
+        }
+        try {
+          this._maybeActivateEventTrigger(normalized.event)
+        } catch (e) {
+          this._logger.error(`Session replay event trigger check failed: ${e}.`)
+        }
+        this._maybeActivateTriggerGroupsSafely(normalized.event, normalized.properties)
+        this._events.emit(type, normalized)
+      }
+    })
   }
 
   getCommonEventProperties(): PostHogEventProperties {
@@ -968,42 +1687,67 @@ export class PostHog extends PostHogCore {
     return {
       ...super.getCommonEventProperties(),
       ...this._appProperties,
-      // A registered $app_language wins, as on the native SDKs. Common properties override
-      // registered and session ones, so skip ours rather than overwrite it.
-      ...(this._appLanguage !== undefined &&
-        this.props.$app_language === undefined &&
-        this.sessionProps.$app_language === undefined && { $app_language: this._appLanguage }),
+      ...(this._appLanguage !== undefined && { $app_language: this._appLanguage }),
       $screen_height: height,
       $screen_width: width,
     }
   }
 
-  // The replay debug keys are SDK-owned, so they land after the caller's properties (where
-  // posthog-js sets them too) on every enqueue path, including autocapture, which skips
-  // buildPayload. A minimal $feature_flag_called envelope stays minimal.
-  private _stampReplayDebugProperties(message: PostHogEventProperties): void {
-    const properties = (message.properties ?? {}) as { [key: string]: JsonType }
-    // Core stamps session properties before it rotates the session, and the new session's groups
-    // are only registered once its evaluation runs.
+  // The event `$timezone` when the app properties have one, none when `customAppProperties` sets it to null or '',
+  // else the JS runtime's. The default app properties have `$timezone` only when expo-localization or
+  // react-native-localize provides it.
+  protected getFlagsRequestTimezone(): string | undefined {
+    if ('$timezone' in this._appProperties) {
+      const timezone = this._appProperties.$timezone
+      return typeof timezone === 'string' && timezone ? timezone : undefined
+    }
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  // The replay debug keys are stamped on every enqueue path, including autocapture, which skips
+  // buildPayload. A registered or caller value of the same name wins, except for
+  // `$sdk_debug_pending_queue_size`: the SDK's depth replaces it, and a healthy queue leaves it off. The optional bundle goes only on an event that claimed it. `$snapshot` and a
+  // minimal $feature_flag_called envelope get none.
+  private _stampReplayDebugProperties(message: PostHogEventProperties, includeOptionalBundle: boolean): void {
+    const properties = (message.properties ?? {}) as { [key: string]: JsonType | undefined }
+    // The trigger group keys are registered for the session, so they ride only the event that
+    // carries the optional bundle. Core stamps session properties before it rotates the session,
+    // and the new session's groups are only registered once its evaluation runs.
     if (
       this._triggerGroupsDebugSessionId !== undefined &&
-      properties.$session_id !== this._triggerGroupsDebugSessionId
+      (!includeOptionalBundle || properties.$session_id !== this._triggerGroupsDebugSessionId)
     ) {
       for (const key of TRIGGER_GROUPS_DEBUG_PROPERTIES) {
         delete properties[key]
       }
     }
     if (
-      message.event === '$feature_flag_called' &&
-      properties.$feature_flag_has_experiment === false &&
-      this.isMinimalFlagCalledEventsEnabled()
+      message.event === '$snapshot' ||
+      (message.event === '$feature_flag_called' &&
+        properties.$feature_flag_has_experiment === false &&
+        this.isMinimalFlagCalledEventsEnabled())
     ) {
       return
     }
-    message.properties = {
-      ...properties,
-      ...(this._sessionReplayDebugProperties() as { [key: string]: JsonType }),
+    const stamped = { ...properties }
+    const debugProperties = this._sessionReplayDebugProperties()
+    debugProperties.$sdk_debug_session_start = sessionStartOf(
+      stamped.$session_id,
+      this.getPersistedProperty(PostHogPersistedProperty.SessionId),
+      debugProperties.$sdk_debug_session_start
+    )
+    for (const [key, value] of Object.entries(debugProperties)) {
+      if (key === '$sdk_debug_pending_queue_size') {
+        stamped[key] = value
+      } else if ((includeOptionalBundle || !OPTIONAL_REPLAY_DEBUG_PROPERTIES.has(key)) && stamped[key] == null) {
+        stamped[key] = value
+      }
     }
+    message.properties = stamped as { [key: string]: JsonType }
   }
 
   // Runs once per enqueued event on the hot path, so it only reads state: no getSessionId()
@@ -1107,11 +1851,10 @@ export class PostHog extends PostHogCore {
     }
   }
 
-  // Older plugins without this method leave JS-derived values standing (no cache ever set).
   // A refresh still waiting its turn on the native chain covers any request made meanwhile;
   // one already in flight does not, since a state change during the call must be re-read.
   private _refreshNativeSessionReplayDebugProperties(): void {
-    if (!OptionalReactNativePlugin?.getSessionReplayDebugProperties || this._nativeSessionReplayDebugRefreshQueued) {
+    if (!OptionalReactNativePlugin || this._nativeSessionReplayDebugRefreshQueued) {
       return
     }
     this._nativeSessionReplayDebugRefreshQueued = true
@@ -1123,7 +1866,7 @@ export class PostHog extends PostHogCore {
         this._nativeSessionReplayDebugRefreshQueued = false
         const generation = this._nativeSessionReplayDebugGeneration
         try {
-          const map = await plugin.getSessionReplayDebugProperties?.()
+          const map = await plugin.getSessionReplayDebugProperties()
           // A map without a status (Android before the integration exists, or after a failed
           // read) keeps the cached one, so it can't erase a provisional start or stop. The
           // capture-path interval keeps retrying until native answers.
@@ -1251,14 +1994,15 @@ export class PostHog extends PostHogCore {
   setAppLanguage(language: string | null): void {
     const normalized = typeof language === 'string' ? language.trim().replace(/_/g, '-') : ''
     this._appLanguage = normalized || undefined
-    void this._enqueueNative('setAppLanguage', (plugin) => plugin.setAppLanguage?.(this._appLanguage ?? null))
+    void this._enqueueNative('setAppLanguage', (plugin) => plugin.setAppLanguage(this._appLanguage ?? null))
   }
 
   /**
    * Registers super properties that are sent with every event.
    *
    * Super properties are properties associated with events that are set once and then sent with every capture call.
-   * They persist across sessions and are stored locally.
+   * They persist across sessions and are stored locally. A registered `$process_person_profile` is left off
+   * `$identify`, `$create_alias`, `$merge_dangerously`, `$groupidentify`, `$set` and `$set_once` events.
    *
    * {@label Capture}
    *
@@ -1337,9 +2081,8 @@ export class PostHog extends PostHogCore {
    *
    * @example
    * ```js
-   * // reset but keep feature flag overrides and app lifecycle properties
+   * // reset but keep app lifecycle properties
    * posthog.reset([
-   *   PostHogPersistedProperty.OverrideFeatureFlags,
    *   PostHogPersistedProperty.InstalledAppBuild,
    *   PostHogPersistedProperty.InstalledAppVersion,
    * ])
@@ -1353,6 +2096,8 @@ export class PostHog extends PostHogCore {
    * @public
    */
   reset(propertiesToKeep?: PostHogPersistedProperty[]): void {
+    // The previous user's flags are no longer current, so late listeners wait for the next load.
+    this._featureFlagsLoaded = false
     // When propertiesToKeep is not explicitly provided, automatically preserve app lifecycle
     // properties and device_id to prevent duplicate "Application Installed" events and
     // to maintain stable feature flag bucketing across identity changes.
@@ -1419,12 +2164,12 @@ export class PostHog extends PostHogCore {
     // Native holds its own identity and a registered push token is bound to it, so without this
     // Workflows keep delivering to the logged-out user. identify() only writes native
     // preferences; reset() is what unregisters and re-registers the subscription.
-    if (OptionalReactNativePlugin?.reset) {
+    if (OptionalReactNativePlugin) {
       // Ids are read at dispatch, not here: a same-tick identify() shares this queue and
       // lands after, so native must converge on whichever identity is current by then.
       void this._enqueueNative(
         'reset',
-        (plugin) => plugin.reset?.(String(this.getDistinctId()), String(this.getAnonymousId())),
+        (plugin) => plugin.reset(String(this.getDistinctId()), String(this.getAnonymousId())),
         // Boot native when a manual register persisted a subscription; skipping the rebind
         // would leave Workflows targeting the pre-reset identity.
         this.getPersistedProperty(PostHogPersistedProperty.PushRegistered) === true
@@ -1511,10 +2256,117 @@ export class PostHog extends PostHogCore {
    * @see flushLogs
    * @public
    *
-   * @returns Promise that resolves when the flush is complete
+   * @returns Promise that resolves when the flush is complete. Events PostHog didn't accept for now,
+   * such as after a network error or a `503`, stay queued and are sent again after a wait; a flush
+   * during that wait resolves without sending. Events PostHog dropped, such as after a `400` or `401`,
+   * are reported on `posthog.on('error')`. The promise resolves in all these cases.
    */
   flush(): Promise<void> {
+    // Signal both lanes before waiting on either.
+    // Waits for initialization so AI events captured before it are queued first.
+    const aiFlush =
+      this.isDisabled || this._shuttingDown ? Promise.resolve() : this._initPromise.then(() => this._aiLane.flush())
+    return Promise.all([super.flush(), aiFlush]).then(() => undefined)
+  }
+
+  // Analytics timer and flushAt flushes; the AI lane runs its own, which respect its resend wait.
+  protected flushAutomatic(): Promise<void> {
     return super.flush()
+  }
+
+  /**
+   * Captures an AI observability event, such as `$ai_generation`, `$ai_span`, `$ai_trace` or
+   * `$ai_embedding`, and sends it to PostHog's AI endpoint (`/i/v1/ai/events`), which accepts much
+   * larger events than {@link PostHog.capture}.
+   *
+   * Takes the same arguments as `capture()` and goes through the same `before_send`. The event is
+   * queued separately from other events. The SDK doesn't redact or truncate prompts, outputs or media,
+   * but an event over `captureAiMaxEventBytes` (8 MiB plus 64 KiB by default) is sent without
+   * `$ai_input`, `$ai_output`, `$ai_output_choices`, `$ai_input_state`, `$ai_output_state` and
+   * `$ai_tools`, and one still over it is dropped. PostHog drops an event sent here whose name
+   * doesn't start with `$ai_`. `capture()` never sends events here, even ones named `$ai_*`.
+   *
+   * AI events use `flushAt`, `maxBatchSize` and `flushInterval` like other events, and
+   * `captureAiCompression`, `captureAiMaxQueueSize` and `captureAiRequestTimeoutMs` instead of the analytics
+   * settings. Requests carry up to about 5 MiB of events, and the SDK sends as soon as that much is
+   * queued. Up to 50 MiB of AI events are kept; beyond that, the oldest are dropped.
+   *
+   * {@label Capture}
+   *
+   * @example
+   * ```js
+   * posthog.captureAi('$ai_generation', {
+   *   $ai_trace_id: traceId,
+   *   $ai_model: 'gpt-4o',
+   *   $ai_provider: 'openai',
+   * })
+   * ```
+   *
+   * @public
+   *
+   * @param event The AI event name, such as `$ai_generation`
+   * @param properties Properties attached only to this event
+   * @param options Same options as `capture()`
+   * @returns The event's UUID, or `undefined` if it wasn't queued: the SDK is disabled, opted out or
+   * shut down, the name is empty, `before_send` dropped it, or it's over `captureAiMaxEventBytes` even without its AI content. Before the SDK
+   * finishes initializing it returns the UUID, and those checks run once initialization completes.
+   */
+  captureAi(event: string, properties?: PostHogEventProperties, options?: PostHogCaptureOptions): string | undefined {
+    // Before initialization, consent isn't loaded yet; the lane checks it once initialization completes.
+    if (this.isDisabled || this._shuttingDown || (this._isInitialized && this.optedOut)) {
+      return undefined
+    }
+    if (typeof event !== 'string' || event === '') {
+      this._logger.warn('captureAi() needs a non-empty event name; the event was not captured.')
+      return undefined
+    }
+    if (!event.startsWith('$ai_')) {
+      this._logger.debug(`captureAi() called with non-AI event "${event}"; PostHog drops it on the AI endpoint.`)
+    }
+    const uuid = (typeof options?.uuid === 'string' ? canonicalizeUuid(options.uuid) : undefined) ?? eventUuidv7()
+    const initialized = this._isInitialized
+    const admission: { uuid?: string } = {}
+    const aiOptions: CaptureAiOptions = { ...options, uuid, _captureAi: true, _admission: admission }
+    this.capture(event, properties, aiOptions)
+    return initialized ? admission.uuid : uuid
+  }
+
+  /**
+   * Capture written user feedback for a LLM trace, as an `$ai_feedback` event sent with
+   * {@link PostHog.captureAi}. Numeric values are converted to strings.
+   *
+   * {@label LLM analytics}
+   *
+   * @public
+   *
+   * @param traceId The trace ID to capture feedback for.
+   * @param userFeedback The feedback to capture.
+   */
+  captureTraceFeedback(traceId: string | number, userFeedback: string): void {
+    this.captureAi('$ai_feedback', {
+      $ai_feedback_text: userFeedback,
+      $ai_trace_id: String(traceId),
+    })
+  }
+
+  /**
+   * Capture a metric for a LLM trace, as an `$ai_metric` event sent with {@link PostHog.captureAi}.
+   * Numeric values are converted to strings.
+   *
+   * {@label LLM analytics}
+   *
+   * @public
+   *
+   * @param traceId The trace ID to capture the metric for.
+   * @param metricName The name of the metric to capture.
+   * @param metricValue The value of the metric to capture.
+   */
+  captureTraceMetric(traceId: string | number, metricName: string, metricValue: string | number | boolean): void {
+    this.captureAi('$ai_metric', {
+      $ai_metric_name: metricName,
+      $ai_metric_value: String(metricValue),
+      $ai_trace_id: String(traceId),
+    })
   }
 
   /**
@@ -1726,13 +2578,12 @@ export class PostHog extends PostHogCore {
   // changes must cross the bridge or native's automatic push registration keeps running on
   // its setup-time snapshot (e.g. re-registering an OS-refreshed token after optOut()).
   private _propagateNativeOptOut(): Promise<void> {
-    if (!OptionalReactNativePlugin?.setOptOut) {
-      // A plugin that predates push cannot auto-register tokens, so there is no consent to sync.
+    if (!OptionalReactNativePlugin) {
       return Promise.resolve()
     }
     // Consent is read at dispatch, so two queued writes converge on the current value however
     // they interleave — an unawaited optOut()/optIn() pair cannot strand native opted out.
-    const sent = this._enqueueNative('setOptOut', (plugin) => plugin.setOptOut?.(this.optedOut))
+    const sent = this._enqueueNative('setOptOut', (plugin) => plugin.setOptOut(this.optedOut))
     // Nothing runs setup() while opted out, so consent granted at runtime has no native
     // instance to land on. The predicate is false when opted out, so optOut() self-excludes.
     if (this._isPushNativeEnabled(this._sessionReplayOptions)) {
@@ -1744,13 +2595,10 @@ export class PostHog extends PostHogCore {
   /**
    * Checks if a feature flag is enabled for the current user.
    *
-   * A `false` return value means the SDK resolved the current value as off. If no evaluation is
-   * available, this method returns `defaultValue` when provided. Without a default, it returns
-   * `undefined` before flags load; for backwards compatibility, a missing key can resolve to
-   * `false` after a non-empty response is stored.
-   *
-   * Globally inactive flags are omitted from remote responses, so they follow this missing-key
-   * behavior rather than carrying an explicit off evaluation.
+   * Returns `true` when the flag evaluates on and `false` when it evaluates off. When no evaluation is
+   * available, such as before flags load, after a failed first load, or for a key that isn't in the loaded
+   * flags, it returns `defaultValue`, or `false` when you don't pass one. Use `getFeatureFlagResult()` to
+   * tell an unavailable key from a conclusive off result.
    *
    * {@label Feature flags}
    *
@@ -1762,32 +2610,29 @@ export class PostHog extends PostHogCore {
    *
    * @example
    * ```js
-   * // fall back to false while flags are not loaded
-   * const isEnabled = posthog.isFeatureEnabled('key-for-your-boolean-flag', { defaultValue: false })
+   * // fall back to true while flags are not loaded
+   * const isEnabled = posthog.isFeatureEnabled('key-for-your-boolean-flag', { defaultValue: true })
    * ```
    *
    * @public
    *
    * @param key The feature flag key
    * @param options Optional per-call settings
-   * @returns True if the flag evaluates on, false if it evaluates off, or the missing-value fallback described above
+   * @returns True if the flag evaluates on, false if it evaluates off, or `defaultValue` (`false` unless given) if no evaluation is available
    */
-  isFeatureEnabled(key: string, options: IsFeatureEnabledOptions & { defaultValue: boolean }): boolean
-  isFeatureEnabled(key: string, options?: IsFeatureEnabledOptions): boolean | undefined
-  isFeatureEnabled(key: string, options?: IsFeatureEnabledOptions): boolean | undefined {
-    return super.isFeatureEnabled(key, options)
+  isFeatureEnabled(key: string, options?: PostHogIsFeatureEnabledOptions): boolean {
+    return super.isFeatureEnabled(key, { ...options, defaultValue: options?.defaultValue ?? false })
   }
 
   /**
    * Gets the value of a feature flag for the current user.
    *
    * Returns `true` or `false` for an evaluated boolean flag and a string for a multivariate flag.
-   * Returns `undefined` before flags load or when loading fails. For backwards compatibility, a
-   * missing key can resolve to `false` after a non-empty response is stored; use
-   * `getFeatureFlagResult()` to distinguish an unavailable key from a conclusive off result.
+   * Returns `undefined` when no evaluation is available, such as before flags load, after a failed
+   * first load, or for a key that isn't in the loaded flags.
    *
-   * Globally inactive flags are omitted from remote responses, so they follow this missing-key
-   * behavior rather than carrying an explicit off evaluation.
+   * Globally inactive flags are omitted from remote responses, so they read as `undefined` rather
+   * than `false`.
    *
    * {@label Feature flags}
    *
@@ -1801,34 +2646,106 @@ export class PostHog extends PostHogCore {
    *
    * @param key The feature flag key
    * @param options Optional per-call settings
-   * @returns The current feature flag value, or undefined if flags are unavailable
+   * @returns The current feature flag value, or undefined if no evaluation is available
    */
-  getFeatureFlag(key: string, options?: FeatureFlagResultOptions): boolean | string | undefined {
+  getFeatureFlag(key: string, options?: PostHogFeatureFlagOptions): boolean | string | undefined {
     return super.getFeatureFlag(key, options)
   }
 
   /**
-   * Gets the payload of a feature flag for the current user.
+   * Gets the evaluation result for a feature flag: whether it's enabled, its variant, and its payload.
    *
-   * Returns JsonType or undefined if not loaded yet or if there was a problem loading.
+   * `enabled: false` is a conclusive off result; `undefined` means no evaluation is available for the key.
    *
    * {@label Feature flags}
    *
-   * @deprecated Use `getFeatureFlagResult()` instead, which returns the flag value and payload from a single evaluation.
-   *
    * @example
    * ```js
-   * // get feature flag payload
-   * const payload = posthog.getFeatureFlagResult('key-for-your-multivariate-flag')?.payload
+   * const result = posthog.getFeatureFlagResult('key-for-your-multivariate-flag')
+   * const payload = result?.payload
    * ```
    *
    * @public
    *
    * @param key The feature flag key
-   * @returns The feature flag payload or undefined if not loaded
+   * @param options Optional per-call settings
+   * @returns The flag's evaluation result, or undefined if none is available
    */
-  getFeatureFlagPayload(key: string): JsonType | undefined {
-    return super.getFeatureFlagPayload(key)
+  getFeatureFlagResult(key: string, options?: PostHogFeatureFlagOptions): FeatureFlagResult | undefined {
+    return super.getFeatureFlagResult(key, options)
+  }
+
+  /**
+   * Captures a `$feature_view` event when the user sees the feature behind a feature flag.
+   *
+   * The event carries `feature_flag` and, for multivariate flags, `feature_flag_variant`, and sets the
+   * person property `$feature_view/<flag>` to the variant. Without `flagVariant`, the SDK reads the flag's
+   * current value without capturing `$feature_flag_called`, and skips the event when the flag has no value.
+   *
+   * {@label Feature flags}
+   *
+   * @example
+   * ```js
+   * posthog.captureFeatureView('new-checkout')
+   * ```
+   *
+   * @public
+   *
+   * @param flag The feature flag key
+   * @param flagVariant The variant the user saw. Defaults to the flag's current value.
+   */
+  captureFeatureView(flag: string, flagVariant?: string): void {
+    this._captureFeatureEvent('$feature_view', flag, flagVariant)
+  }
+
+  /**
+   * Captures a `$feature_interaction` event when the user interacts with the feature behind a feature flag.
+   *
+   * The event carries `feature_flag` and, for multivariate flags, `feature_flag_variant`, and sets the
+   * person property `$feature_interaction/<flag>` to the variant. Without `flagVariant`, the SDK reads the
+   * flag's current value without capturing `$feature_flag_called`, and skips the event when the flag has no value.
+   *
+   * {@label Feature flags}
+   *
+   * @example
+   * ```js
+   * <Button onPress={() => posthog.captureFeatureInteraction('new-checkout')} title="Checkout" />
+   * ```
+   *
+   * @public
+   *
+   * @param flag The feature flag key
+   * @param flagVariant The variant the user interacted with. Defaults to the flag's current value.
+   */
+  captureFeatureInteraction(flag: string, flagVariant?: string): void {
+    this._captureFeatureEvent('$feature_interaction', flag, flagVariant)
+  }
+
+  private _captureFeatureEvent(
+    event: '$feature_view' | '$feature_interaction',
+    flag: string,
+    flagVariant: string | undefined
+  ): void {
+    // Runs once storage has loaded, so a call during startup reads the persisted or bootstrapped flags.
+    this.wrap(() => {
+      const variant = flagVariant ?? this.getFeatureFlag(flag, { sendFeatureFlagEvent: false })
+      if (variant === undefined) {
+        this._logger.info(`Skipping ${event} for flag "${flag}": the flag has no value.`)
+        return
+      }
+      // The event sets a person property, so it processes the person, as on posthog-ios. With
+      // personProfiles 'never' it is still captured, personless, as on posthog-android.
+      if (this._personProfiles !== 'never') {
+        this._requirePersonProcessing(
+          `posthog.${event === '$feature_view' ? 'captureFeatureView' : 'captureFeatureInteraction'}`
+        )
+      }
+      this.capture(event, {
+        feature_flag: flag,
+        ...(typeof variant === 'string' ? { feature_flag_variant: variant } : {}),
+        $set: { [`${event}/${flag}`]: variant },
+      })
+    })
   }
 
   /**
@@ -1865,8 +2782,7 @@ export class PostHog extends PostHogCore {
    *
    * @example
    * ```js
-   * // reload feature flags and get result
-   * posthog.reloadFeatureFlagsAsync().then((refreshedFlags) => console.log(refreshedFlags))
+   * const { flags, variants, errorsLoading } = await posthog.reloadFeatureFlagsAsync()
    * ```
    *
    * @public
@@ -1875,16 +2791,111 @@ export class PostHog extends PostHogCore {
    * When the `disableRemoteFeatureFlags` option is set, no request is made and the
    * promise resolves with the currently stored flags (from `bootstrap` or `updateFlags()`).
    *
-   * @returns Promise that resolves with the refreshed flags
+   * @returns Promise that resolves with the enabled flags, their values, and whether the reload failed, as
+   * `onFeatureFlags` callbacks receive them. After a failed reload the values are the last known ones.
    */
-  reloadFeatureFlagsAsync(): Promise<Record<string, boolean | string> | undefined> {
-    return super.reloadFeatureFlagsAsync()
+  async reloadFeatureFlagsAsync(): Promise<PostHogFeatureFlagsLoaded> {
+    try {
+      await this.loadFeatureFlagsAsync()
+    } catch (error) {
+      this._logger.error('Error reloading feature flags', error)
+      return { ...this._currentFeatureFlagsLoaded(), errorsLoading: true }
+    }
+    return this._currentFeatureFlagsLoaded()
+  }
+
+  /** @internal The loaded flags, including disabled ones. Use `getAllFeatureFlags()` instead. */
+  getFeatureFlagDetails(): PostHogFeatureFlagDetails | undefined {
+    return super.getFeatureFlagDetails()
+  }
+
+  // A payload that isn't valid JSON reads as null rather than as its raw string.
+  protected decodeFeatureFlagPayload(payload: any): JsonType {
+    if (typeof payload !== 'string') {
+      return payload
+    }
+    try {
+      return JSON.parse(payload)
+    } catch {
+      // Payloads are decoded on every flag read, so each malformed one is reported once.
+      if (!this._malformedFlagPayloads.has(payload)) {
+        this._malformedFlagPayloads.add(payload)
+        this._logger.warn('Feature flag payload is not valid JSON; reading it as null.')
+      }
+      return null
+    }
+  }
+
+  /**
+   * Calls `callback` whenever feature flags load, including when a load fails.
+   *
+   * The callback receives the enabled flags, their values, and whether the latest load failed. After a
+   * failed load the values are the last known ones, which can be empty. If flags have already loaded
+   * when you register, it's also called with the current values shortly afterwards.
+   *
+   * {@label Feature flags}
+   *
+   * @example
+   * ```js
+   * const unsubscribe = posthog.onFeatureFlags(({ flags, variants, errorsLoading }) => {
+   *   if (errorsLoading) {
+   *     // flags and variants hold the last known values
+   *   }
+   *   if (variants['new-checkout'] === 'test') {
+   *     // show the test variant
+   *   }
+   * })
+   * ```
+   *
+   * @public
+   *
+   * @param callback Called with the enabled flags, their values, and whether the latest load failed
+   * @returns A function that stops further calls
+   */
+  onFeatureFlags(callback: (loaded: PostHogFeatureFlagsLoaded) => void): () => void {
+    let active = true
+    let delivered = false
+    const deliver = (): void => {
+      if (!active) {
+        return
+      }
+      delivered = true
+      // A throwing app callback must not stop the other listeners or the flag load itself.
+      try {
+        callback(this._currentFeatureFlagsLoaded())
+      } catch (error) {
+        this._logger.error('onFeatureFlags callback threw:', error)
+      }
+    }
+    const unsubscribe = this.on('featureflags', deliver)
+    if (this._featureFlagsLoaded) {
+      void Promise.resolve().then(() => {
+        // reset() in the same tick discards the loaded flags, so there's nothing to catch up on.
+        if (this._featureFlagsLoaded && !delivered) {
+          deliver()
+        }
+      })
+    }
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }
+
+  private _currentFeatureFlagsLoaded(): PostHogFeatureFlagsLoaded {
+    const variants: Record<string, string | boolean> = {}
+    for (const [key, value] of Object.entries(this.getFeatureFlagDetails()?.featureFlags ?? {})) {
+      if (isEnabledFlagValue(value)) {
+        variants[key] = value
+      }
+    }
+    return { flags: Object.keys(variants), variants, errorsLoading: this.didLatestFeatureFlagsLoadFail() }
   }
 
   /**
    * Replaces (or merges into) the stored feature flags and payloads with locally supplied
    * values, exactly as if they had been returned by the flags endpoint: the values are
-   * persisted, `getFeatureFlag()`/`getFeatureFlagPayload()` read them back, and
+   * persisted, `getFeatureFlag()`/`getFeatureFlagResult()` read them back, and
    * `onFeatureFlags` listeners fire. Makes no network request.
    *
    * Intended for apps that evaluate flags outside the SDK (e.g. server-side local
@@ -1956,9 +2967,15 @@ export class PostHog extends PostHogCore {
    * @param groupType The type of group (e.g. 'company', 'team')
    * @param groupKey The unique identifier for the group
    * @param properties Optional properties to set for the group
+   * @param options Optional capture options for the `$groupidentify` event
    */
-  group(groupType: string, groupKey: string, properties?: PostHogEventProperties): void {
-    super.group(groupType, groupKey, properties)
+  group(
+    groupType: string,
+    groupKey: string,
+    properties?: PostHogEventProperties,
+    options?: PostHogCaptureOptions
+  ): void {
+    super.group(groupType, groupKey, properties, options)
 
     // Automatically cache group properties for feature flag evaluation
     if (properties && Object.keys(properties).length > 0) {
@@ -1978,6 +2995,26 @@ export class PostHog extends PostHogCore {
   }
 
   /**
+   * Sends a `$groupidentify` event that sets properties on a group, without associating the
+   * current user's events with it. Use `group()` to do both.
+   *
+   * @public
+   *
+   * @param groupType The type of group (e.g. 'company', 'team')
+   * @param groupKey The unique identifier for the group
+   * @param groupProperties Optional properties to set for the group
+   * @param options Optional capture options for the `$groupidentify` event
+   */
+  groupIdentify(
+    groupType: string,
+    groupKey: string | number,
+    groupProperties?: PostHogEventProperties,
+    options?: PostHogCaptureOptions
+  ): void {
+    super.groupIdentify(groupType, groupKey, groupProperties, options)
+  }
+
+  /**
    * Assigns an alias to the current user.
    *
    * Sometimes, you want to assign multiple distinct IDs to a single user. This is helpful when your primary distinct ID is inaccessible.
@@ -1994,9 +3031,10 @@ export class PostHog extends PostHogCore {
    * @public
    *
    * @param alias The alias to assign to the current user
+   * @param options Optional capture options for the `$create_alias` event
    */
-  alias(alias: string): void {
-    super.alias(alias)
+  alias(alias: string, options?: PostHogCaptureOptions): void {
+    super.alias(alias, options)
   }
 
   /**
@@ -2132,12 +3170,70 @@ export class PostHog extends PostHogCore {
    *
    * @param reloadFeatureFlags Whether to reload feature flags after setting the properties. Defaults to true.
    */
-  resetGroupPropertiesForFlags(reloadFeatureFlags = true): void {
-    super.resetGroupPropertiesForFlags()
+  resetGroupPropertiesForFlags(reloadFeatureFlags?: boolean): void
+  /**
+   * Resets the group properties of one group type for feature flag evaluation, keeping other group types.
+   *
+   * {@label Feature flags}
+   *
+   * @example
+   * ```js
+   * // reset the company group's properties for flags
+   * posthog.resetGroupPropertiesForFlags('company')
+   * ```
+   *
+   * @public
+   *
+   * @param groupType The group type whose properties to reset
+   * @param reloadFeatureFlags Whether to reload feature flags after resetting the properties. Defaults to true.
+   */
+  resetGroupPropertiesForFlags(groupType: string, reloadFeatureFlags?: boolean): void
+  resetGroupPropertiesForFlags(groupTypeOrReloadFeatureFlags?: string | boolean, reloadFeatureFlags = true): void {
+    if (typeof groupTypeOrReloadFeatureFlags === 'string') {
+      const groupType = groupTypeOrReloadFeatureFlags
+      this.wrap(() => {
+        const properties = {
+          ...this.getPersistedProperty<Record<string, Record<string, JsonType>>>(
+            PostHogPersistedProperty.GroupProperties
+          ),
+        }
+        delete properties[groupType]
+        this.setPersistedProperty(PostHogPersistedProperty.GroupProperties, properties)
+      })
+    } else {
+      super.resetGroupPropertiesForFlags()
+      reloadFeatureFlags = groupTypeOrReloadFeatureFlags ?? true
+    }
 
     if (reloadFeatureFlags) {
       this.reloadFeatureFlags()
     }
+  }
+
+  /**
+   * Captures an event.
+   *
+   * {@label Capture}
+   *
+   * @example
+   * ```js
+   * posthog.capture('signed_up', { plan: 'pro' })
+   * ```
+   *
+   * @example
+   * ```js
+   * // Tell PostHog not to create or update a person profile for this event
+   * posthog.capture('signed_up', { plan: 'pro' }, { options: { process_person_profile: false } })
+   * ```
+   *
+   * @public
+   *
+   * @param event - The name of the event
+   * @param properties - Optional properties to include with the event
+   * @param options - Optional capture options
+   */
+  capture(event: string, properties?: PostHogEventProperties, options?: PostHogCaptureOptions): void {
+    super.capture(event, properties, options)
   }
 
   /**
@@ -2253,7 +3349,10 @@ export class PostHog extends PostHogCore {
     return !this._isNativePluginInitialized() && this._isSameProjectAs(owner)
   }
 
-  _resetSessionId(reactNativeSessionReplay: typeof OptionalReactNativePlugin | undefined, sessionId: string): void {
+  _resetSessionId(
+    reactNativeSessionReplay: { endSession(): unknown; startSession(sessionId: string): unknown } | undefined,
+    sessionId: string
+  ): void {
     // _resetSessionId is only called if reactNativeSessionReplay not undefined, but the linter wasn't happy
     if (reactNativeSessionReplay && this._isNativeSessionOwner()) {
       reactNativeSessionReplay.endSession()
@@ -2338,7 +3437,7 @@ export class PostHog extends PostHogCore {
    *
    * Note: This is only available on iOS and Android. On web/macOS, this is a no-op.
    *
-   * Requires `posthog-react-native-session-replay` version 1.3.0 or higher.
+   * Requires `@posthog/react-native-plugin`.
    *
    * {@label Session Replay}
    *
@@ -2532,6 +3631,7 @@ export class PostHog extends PostHogCore {
     this._checkTriggerGroupsScreen(sessionId, explicitStart)
     const decision = this._triggerGroupsEvaluator.evaluate(sessionId, this.getKnownFeatureFlags())
     this._registerTriggerGroupsDebugProperties(sessionId, decision)
+    this._reportTriggerGroupFlagsCalled(triggerGroups)
     return decision
   }
 
@@ -2594,6 +3694,66 @@ export class PostHog extends PostHogCore {
     )
   }
 
+  // Evaluating a group's flag counts as a flag call: one per distinct key, however many groups name it.
+  private _reportTriggerGroupFlagsCalled(triggerGroups: SessionReplayTriggerGroup[]): void {
+    const keys = new Set<string>()
+    for (const group of triggerGroups) {
+      const key = group.conditions.flag?.flag
+      if (key) {
+        keys.add(key)
+      }
+    }
+    this._reportReplayFlagsCalled(keys)
+  }
+
+  private _reportLinkedFlagCalled(linkedFlag: JsonType | undefined): void {
+    const key =
+      typeof linkedFlag === 'string' ? linkedFlag : (linkedFlag as { [key: string]: JsonType } | null)?.['flag']
+    if (typeof key === 'string' && key) {
+      this._reportReplayFlagsCalled([key])
+    }
+  }
+
+  // The report runs before_send, which can reset, opt out, or stop replay, so it waits until the current step
+  // on the replay chain has applied its decision. Shut down, opted out or stopped by then, nothing is reported:
+  // the replay evaluation that optIn() runs reports what still applies.
+  private _reportReplayFlagsCalled(keys: Iterable<string>): void {
+    const scheduled = this._pendingReplayFlagReports !== undefined
+    this._pendingReplayFlagReports ??= new Set()
+    for (const key of keys) {
+      this._pendingReplayFlagReports.add(key)
+    }
+    if (!scheduled) {
+      this._sessionReplayEvalChain = this._sessionReplayEvalChain
+        .catch(() => {})
+        .then(() => this._flushReplayFlagReports())
+    }
+  }
+
+  private _flushReplayFlagReports(): void {
+    const keys = this._pendingReplayFlagReports ?? []
+    this._pendingReplayFlagReports = undefined
+    if (this._isShutDown || this._isReplayExplicitlyStopped() || this.optedOut) {
+      return
+    }
+    for (const key of keys) {
+      try {
+        this._reportFlagCalled(key)
+      } catch (e) {
+        this._logger.warn(`Failed to report the flag call for ${key}: ${e}.`)
+      }
+    }
+  }
+
+  // A key with no value is not reported. getFeatureFlag applies the switch and the dedupe.
+  private _reportFlagCalled(key: string): void {
+    const value = this.getFeatureFlagValues()?.[key]
+    if (typeof value !== 'boolean' && typeof value !== 'string') {
+      return
+    }
+    this.getFeatureFlag(key)
+  }
+
   private _isReplayConfigUnknown(
     remoteConfig: unknown = this.getPersistedProperty(PostHogPersistedProperty.RemoteConfig)
   ): boolean {
@@ -2606,7 +3766,7 @@ export class PostHog extends PostHogCore {
       request.timer !== undefined ||
       delay === undefined ||
       !this._sessionReplayNativeInitialized ||
-      !OptionalReactNativePlugin?.startRecording
+      !OptionalReactNativePlugin
     ) {
       return
     }
@@ -2680,14 +3840,6 @@ export class PostHog extends PostHogCore {
     }
 
     try {
-      // Check if the plugin supports startRecording
-      if (!OptionalReactNativePlugin.startRecording) {
-        this._logger.warn(
-          'startRecording is not available. Please update @posthog/react-native-plugin or posthog-react-native-session-replay.'
-        )
-        return false
-      }
-
       // If only error tracking is active, add replay to the existing native instance
       // rather than re-initializing.
       if (!this._sessionReplayNativeInitialized) {
@@ -2730,7 +3882,7 @@ export class PostHog extends PostHogCore {
    *
    * Note: This is only available on iOS and Android. On web/macOS, this is a no-op.
    *
-   * Requires `posthog-react-native-session-replay` version 1.3.0 or higher.
+   * Requires `@posthog/react-native-plugin`.
    *
    * It also cancels a start that trigger groups hold.
    *
@@ -2785,14 +3937,6 @@ export class PostHog extends PostHogCore {
     }
 
     try {
-      // Check if the plugin supports stopRecording
-      if (!OptionalReactNativePlugin.stopRecording) {
-        this._logger.warn(
-          'stopRecording is not available. Please update @posthog/react-native-plugin or posthog-react-native-session-replay.'
-        )
-        return false
-      }
-
       if (
         !this._isNativeSessionOwner() &&
         !(byApp && nativeSessionOwner && this._isSameProjectAs(nativeSessionOwner))
@@ -2885,7 +4029,7 @@ export class PostHog extends PostHogCore {
    * @param properties - Optional dictionary with key:value pairs to set the person properties
    * @param options - Optional capture options
    */
-  identify(distinctId?: string, properties?: PostHogEventProperties, options?: PostHogCaptureOptions): void {
+  identify(distinctId: string, properties?: PostHogEventProperties, options?: PostHogCaptureOptions): void {
     const previousDistinctId = this.getDistinctId()
 
     // Extract $set_once before super.identify() because core deletes it from the properties object
@@ -2893,6 +4037,9 @@ export class PostHog extends PostHogCore {
     const userPropsOnce = properties?.$set_once
 
     super.identify(distinctId, properties, options)
+    if (this.isIgnoredIdentifyId(distinctId)) {
+      return
+    }
 
     // Automatically cache person properties for feature flag evaluation
 
@@ -2986,15 +4133,18 @@ export class PostHog extends PostHogCore {
    *
    * @param {Error} error The error to capture
    * @param {Object} [additionalProperties] Any additional properties to add to the error event
+   * @param hint Optional details about how the error was caught
+   * @param options Optional capture options for the `$exception` event
    * @returns {void}
    */
   captureException(
     error: Error | unknown,
     additionalProperties: PostHogEventProperties = {},
-    hint?: CoreErrorTracking.EventHint
+    hint?: CoreErrorTracking.EventHint,
+    options?: PostHogCaptureOptions
   ): void {
     try {
-      const result = this.captureExceptionInternal(error, additionalProperties, hint)
+      const result = this.captureExceptionInternal(error, additionalProperties, hint, options)
       if (result?.additionalProperties?.$exception_level === 'fatal') {
         void this._eventsStorage.waitForPersist()
         void this._logsStorage.waitForPersist()
@@ -3165,13 +4315,15 @@ export class PostHog extends PostHogCore {
    * @param userPropertiesToSetOnce - Optional: An object of properties to store about the user.
    *   If a property is previously set, this does not override that value.
    * @param reloadFeatureFlags - Whether to reload feature flags after setting the properties. Defaults to true.
+   * @param options - Optional capture options for the `$set` event
    */
   setPersonProperties(
     userPropertiesToSet?: { [key: string]: JsonType },
     userPropertiesToSetOnce?: { [key: string]: JsonType },
-    reloadFeatureFlags = true
+    reloadFeatureFlags = true,
+    options?: PostHogCaptureOptions
   ): void {
-    super.setPersonProperties(userPropertiesToSet, userPropertiesToSetOnce, reloadFeatureFlags)
+    super.setPersonProperties(userPropertiesToSet, userPropertiesToSetOnce, reloadFeatureFlags, options)
   }
 
   /**
@@ -3184,9 +4336,14 @@ export class PostHog extends PostHogCore {
    *
    * @param propertyNames - The name (or names) of the person properties to remove.
    * @param reloadFeatureFlags - Whether to reload feature flags after removing the properties. Defaults to true.
+   * @param options - Optional capture options for the `$set` event
    */
-  unsetPersonProperties(propertyNames: string | string[], reloadFeatureFlags = true): void {
-    super.unsetPersonProperties(propertyNames, reloadFeatureFlags)
+  unsetPersonProperties(
+    propertyNames: string | string[],
+    reloadFeatureFlags = true,
+    options?: PostHogCaptureOptions
+  ): void {
+    super.unsetPersonProperties(propertyNames, reloadFeatureFlags, options)
   }
 
   public async getSurveys(): Promise<SurveyResponse['surveys']> {
@@ -3310,7 +4467,7 @@ export class PostHog extends PostHogCore {
         // Native persists the subscription across launches; remember that so a later
         // launch's cleanup knows to boot native (see unregister/reset).
         this.setPersistedProperty(PostHogPersistedProperty.PushRegistered, true)
-        return plugin.registerPushNotificationToken?.(deviceToken, options?.appId ?? null)
+        return plugin.registerPushNotificationToken(deviceToken, options?.appId ?? null)
       }
     )
   }
@@ -3343,7 +4500,7 @@ export class PostHog extends PostHogCore {
         // consent/network gates and retry it on later launches, so the retry is native's
         // from here on.
         this.setPersistedProperty(PostHogPersistedProperty.PushRegistered, null)
-        return plugin.unregisterPushNotificationToken?.()
+        return plugin.unregisterPushNotificationToken()
       }
     )
   }
@@ -3352,9 +4509,8 @@ export class PostHog extends PostHogCore {
    * Captures `$push_notification_opened` when a user opens a push notification.
    * Requires `@posthog/react-native-plugin`.
    *
-   * Only for taps {@link PostHogOptions.capturePushNotificationOpened} cannot see itself —
-   * local notifications, plus Android taps while the app is running if
-   * `@posthog/react-native-plugin` is older than 2.6.0. A notification PostHog sent is still
+   * Only for taps {@link PostHogOptions.capturePushNotificationOpened} cannot see itself,
+   * such as local notifications. A notification PostHog sent is still
    * counted once when both paths report it (same `posthog.invocation_id` and action within
    * five minutes); one from another provider is counted twice.
    *
@@ -3380,7 +4536,7 @@ export class PostHog extends PostHogCore {
     return this._callPushPlugin(
       'capturePushNotificationOpened',
       { allowMacOS: true, requireInit: true, noop: 'event not captured' },
-      (plugin) => plugin.capturePushNotificationOpened?.(properties)
+      (plugin) => plugin.capturePushNotificationOpened(properties)
     )
   }
 
@@ -3490,15 +4646,6 @@ export class PostHog extends PostHogCore {
     return this._sessionReplayEvalChain
   }
 
-  private _pluginVersionAtLeast(major: number, minor: number): boolean {
-    const version = OptionalReactNativePluginVersion?.match(/^(\d+)\.(\d+)\.\d+(?:\+[\w.-]+)?$/)
-    if (!version) {
-      return false
-    }
-    const [installedMajor, installedMinor] = [Number(version[1]), Number(version[2])]
-    return installedMajor > major || (installedMajor === major && installedMinor >= minor)
-  }
-
   // Two native opt-ins: nativeCrashes covers the platform's own crash handler, while Android
   // NDK crashes are a separate posthog-android toggle (its tombstone scanner).
   private _nativeErrorAutocapture(options?: PostHogOptions): { nativeCrashes: boolean; androidNdkCrashes: boolean } {
@@ -3507,18 +4654,7 @@ export class PostHog extends PostHogCore {
       return { nativeCrashes: false, androidNdkCrashes: false }
     }
     // Android-only, so it must not bring up the native SDK on other platforms.
-    let androidNdkCrashes = Platform.OS === 'android' && autocapture.androidNdkCrashes === true
-    // Older plugins ignore the key, so it would start the native SDK with nothing to capture.
-    if (androidNdkCrashes && !this._pluginVersionAtLeast(2, 12)) {
-      if (!this._androidNdkCrashesUnsupportedWarned) {
-        this._androidNdkCrashesUnsupportedWarned = true
-        this._logger.warn(
-          `errorTracking.autocapture.androidNdkCrashes requires @posthog/react-native-plugin 2.12.0 or later ` +
-            `(installed: ${OptionalReactNativePluginVersion ?? 'unknown'}); ignoring.`
-        )
-      }
-      androidNdkCrashes = false
-    }
+    const androidNdkCrashes = Platform.OS === 'android' && autocapture.androidNdkCrashes === true
     return { nativeCrashes: autocapture.nativeCrashes === true, androidNdkCrashes }
   }
 
@@ -3591,8 +4727,8 @@ export class PostHog extends PostHogCore {
     forcePush: boolean = false
   ): Promise<boolean> {
     const nativeErrorAutocapture = this._nativeErrorAutocapture(options)
-    let enableNativeErrorTracking = nativeErrorAutocapture.nativeCrashes || nativeErrorAutocapture.androidNdkCrashes
-    let enablePush = this._isPushNativeEnabled(options, forcePush)
+    const enableNativeErrorTracking = nativeErrorAutocapture.nativeCrashes || nativeErrorAutocapture.androidNdkCrashes
+    const enablePush = this._isPushNativeEnabled(options, forcePush)
     const enableFatalJsCapture = this._isFatalJsCaptureNativeEnabled()
 
     // Session replay has no macOS backend — the native plugin no-ops its recording controls there.
@@ -3619,6 +4755,20 @@ export class PostHog extends PostHogCore {
             : 'Native error tracking enabled but not installed.'
         )
       }
+      // _logger only prints with debug, and 4.x apps with only posthog-react-native-session-replay
+      // would otherwise lose replay on upgrade without a word.
+      // A plugin older than 3.0 is installed but ignored, and OptionalPlugin already warned to upgrade it.
+      if (enableSessionReplay && !isWeb() && !OptionalReactNativePluginRejected && !replayPluginMissingWarned) {
+        replayPluginMissingWarned = true
+        try {
+          console.warn(
+            '[PostHog] Session replay is enabled but @posthog/react-native-plugin is not installed, so nothing is recorded. ' +
+              'posthog-react-native-session-replay is no longer used: install @posthog/react-native-plugin 3.0.0 or later and rebuild your app.'
+          )
+        } catch {
+          // A throwing console must not stop the plugin-less setup from finishing.
+        }
+      }
       // Push is on by default, so latch it unsupported or every flags reload re-enters this
       // method just to return here.
       this._pushNativeUnsupported = true
@@ -3641,7 +4791,14 @@ export class PostHog extends PostHogCore {
     // recording may start.
     if (this._isNativePluginInitialized() && enableSessionReplay && !this._sessionReplayNativeInitialized) {
       this._sessionReplayNativeInitialized = true
-      await OptionalReactNativePlugin.startRecording?.(true)
+      try {
+        await OptionalReactNativePlugin.startRecording(true)
+      } catch (e) {
+        // Left uninitialized, so the next evaluation tries the start again.
+        this._sessionReplayNativeInitialized = false
+        this._logger.warn(`Failed to start session recording on the running native SDK: ${e}`)
+        return false
+      }
       return this._confirmNativeRecordingStarted()
     }
 
@@ -3665,48 +4822,11 @@ export class PostHog extends PostHogCore {
       screenshotCompressionQuality,
       screenshotColorMode,
       iOSCaptureMethod: localIOSCaptureMethod,
-      screenshotModeBackgroundCapture: legacyBackgroundCapture = false,
       sampleRate: localSampleRate,
-      iOSdebouncerDelayMs = defaultThrottleDelayMs,
-      androidDebouncerDelayMs = defaultThrottleDelayMs,
     } = options?.sessionReplayConfig ?? {}
+    const iOSCaptureMethod = localIOSCaptureMethod === 'gpu' ? 'gpu' : 'standard'
 
-    if (captureTouches === false && !isMacOS()) {
-      if (!this._pluginVersionAtLeast(2, 9)) {
-        this._logger.warn(
-          `sessionReplayConfig.captureTouches: false requires @posthog/react-native-plugin 2.9.0 or later. ` +
-            `The installed plugin (version ${OptionalReactNativePluginVersion ?? 'unknown'}) may still record touch coordinates. ` +
-            `Upgrade the plugin and rebuild your app before relying on this setting.`
-        )
-      }
-    }
-
-    const iOSCaptureMethod = localIOSCaptureMethod ?? 'standard'
-    if (Platform.OS === 'ios' && this._pluginVersionAtLeast(3, 0)) {
-      if (legacyBackgroundCapture && localIOSCaptureMethod === undefined) {
-        this._logger.warn(
-          `sessionReplayConfig.screenshotModeBackgroundCapture is ignored by @posthog/react-native-plugin 3.0 and later, ` +
-            `which capture with 'standard'. Remove it, or set sessionReplayConfig.iOSCaptureMethod: 'gpu'.`
-        )
-      }
-    } else if (iOSCaptureMethod === 'gpu' && Platform.OS === 'ios') {
-      this._logger.warn(
-        `sessionReplayConfig.iOSCaptureMethod: 'gpu' requires @posthog/react-native-plugin 3.0.0 or later. ` +
-          `The installed plugin (version ${OptionalReactNativePluginVersion ?? 'unknown'}) captures with 'standard'.`
-      )
-    }
-    // Plugins before 3.0 only read the boolean.
-    const screenshotModeBackgroundCapture = localIOSCaptureMethod === undefined && legacyBackgroundCapture
-
-    let throttleDelayMs = options?.sessionReplayConfig?.throttleDelayMs ?? defaultThrottleDelayMs
-
-    // if deprecated values are set, we use the higher one for back compatibility
-    if (
-      throttleDelayMs === defaultThrottleDelayMs &&
-      (iOSdebouncerDelayMs !== defaultThrottleDelayMs || androidDebouncerDelayMs !== defaultThrottleDelayMs)
-    ) {
-      throttleDelayMs = Math.max(iOSdebouncerDelayMs, androidDebouncerDelayMs)
-    }
+    const throttleDelayMs = options?.sessionReplayConfig?.throttleDelayMs ?? defaultThrottleDelayMs
 
     // Gate captureLog and captureNetworkTelemetry using cached remote config.
     // The effective state is: localEnabled AND remoteEnabled.
@@ -3798,10 +4918,7 @@ export class PostHog extends PostHogCore {
       ...(Number.isFinite(screenshotCompressionQuality) ? { screenshotCompressionQuality } : {}),
       ...(screenshotColorMode !== undefined ? { screenshotColorMode } : {}),
       iOSCaptureMethod,
-      screenshotModeBackgroundCapture,
       sampleRate,
-      iOSdebouncerDelayMs,
-      androidDebouncerDelayMs,
       throttleDelayMs,
     }
 
@@ -3832,7 +4949,6 @@ export class PostHog extends PostHogCore {
       !enableNativeErrorTracking
 
     const sdkOptions = {
-      apiKey: this.projectToken,
       projectToken: this.projectToken,
       host: this.host,
       debug: this.isDebug,
@@ -3861,111 +4977,62 @@ export class PostHog extends PostHogCore {
         ? await OptionalReactNativePlugin.isEnabled().catch(() => false)
         : false
 
-      // setup() and start() overwrite the native session id even when the native SDK ignores
-      // them as a repeat setup, so only the owner of the native session may call them.
+      // setup() overwrites the native session id even when the native SDK ignores
+      // it as a repeat setup, so only the owner of the native session may call it.
       if (nativeSessionOwner && nativeSessionOwner !== this && !this._canTakeOverNativeSession(nativeSessionOwner)) {
         this._logger.info('Native PostHog plugin already set up by another PostHog client.')
         return false
       }
 
-      if (OptionalReactNativePlugin.setup) {
-        // The provider can't cross the bridge, so only an enabled marker goes into the
-        // setup map; the JS listener itself must be installed here, before setup() captures it.
-        // Installed regardless of enablePush: an opted-out app's only setup() call comes from
-        // replay/error-tracking, and native ignores a second — skip here and subscriptions stay
-        // unauthenticated for the process. Inert while opted out, since native only mints on a
-        // subscription request, which its own opt-out flag blocks.
-        let pushIdentityProviderEnabled = false
-        if (options?.pushIdentityProvider) {
-          if (OptionalReactNativePlugin.setPushIdentityProvider) {
-            OptionalReactNativePlugin.setPushIdentityProvider(options.pushIdentityProvider)
-            pushIdentityProviderEnabled = true
-          } else {
-            this._logger.warn(
-              'pushIdentityProvider requires a newer @posthog/react-native-plugin; push subscriptions will be sent unauthenticated.'
-            )
-          }
-        }
+      // The provider can't cross the bridge, so only an enabled marker goes into the
+      // setup map; the JS listener itself must be installed here, before setup() captures it.
+      // Installed regardless of enablePush: an opted-out app's only setup() call comes from
+      // replay/error-tracking, and native ignores a second — skip here and subscriptions stay
+      // unauthenticated for the process. Inert while opted out, since native only mints on a
+      // subscription request, which its own opt-out flag blocks.
+      let pushIdentityProviderEnabled = false
+      if (options?.pushIdentityProvider) {
+        OptionalReactNativePlugin.setPushIdentityProvider(options.pushIdentityProvider)
+        pushIdentityProviderEnabled = true
+      }
 
-        // Under v2 trigger groups JS owns replay, so native must not start (or, after a JS pause,
-        // restart) the recorder from its own remote config: JS starts it with startRecording().
-        const nativeAutoStart = enableSessionReplay && this._sessionReplayTriggerGroups === null
-        const pluginConfig = {
-          sessionReplay: {
-            enabled: nativeAutoStart,
-            sdkReplayConfig,
-            decideReplayConfig: cachedSessionReplayConfig,
-          },
-          errorTracking: {
-            nativeAutocapture: nativeErrorAutocapture.nativeCrashes,
-            androidNdkCrashes: nativeErrorAutocapture.androidNdkCrashes,
-            exceptionSteps: this._errorTracking.getNativePluginExceptionStepsConfig(),
-            // Tells native to drop its fatal JS crash report only after markFatalExceptionHandled().
-            fatalExceptionMarker: true,
-          },
-          // Always sent, even when push init isn't the reason we're here: the native
-          // defaults are true, so an explicit opt-out must reach the native config.
-          push: {
-            capturePushNotificationSubscriptions: options?.capturePushNotificationSubscriptions ?? true,
-            capturePushNotificationOpened: options?.capturePushNotificationOpened ?? true,
-            pushIdentityProviderEnabled,
-          },
-          ...(options?.rageClickConfig && { rageClick: options.rageClickConfig }),
-        }
-        nativeSessionOwner = this
-        await OptionalReactNativePlugin.setup(String(sessionId), sdkOptions, pluginConfig)
-        // Native resolves its own persisted opt-out over the config value passed above, so an
-        // earlier optIn() keeps winning and sdkOptions.optOut alone can't opt a user back out.
-        // Only an explicit optOut()/optIn() overwrites it, so re-assert JS consent every setup.
-        await OptionalReactNativePlugin.setOptOut?.(this.optedOut)
-        // A fresh native instance has no minimum override; give it one before it records.
-        this._lastSentMinimumDurationMs = undefined
-        await this._sendNativeMinimumDuration()
-        if (wasSessionReplayEnabled) {
-          // if somehow the SDK is already enabled with a different sessionId, we reset it
-          this._resetSessionId(OptionalReactNativePlugin, String(sessionId))
-        }
-      } else {
-        if (enableNativeErrorTracking) {
-          this._logger.warn(
-            'Native error tracking is not available. Please update @posthog/react-native-plugin or posthog-react-native-session-replay.'
-          )
-          // The legacy plugin can't do native crash capture, so don't mark it initialized below.
-          enableNativeErrorTracking = false
-        }
-        // start() carries no push config, so the legacy plugin can never do push. Unsupported,
-        // not initialized: the latch stops enablePush recomputing true on every flags reload,
-        // while claiming initialized would assert a native instance setup() never created.
-        if (enablePush) {
-          this._logger.warn(
-            'Push notifications require @posthog/react-native-plugin; the legacy session-replay plugin does not support them.'
-          )
-        }
-        enablePush = false
-        this._pushNativeUnsupported = true
-        if (!enableSessionReplay) {
-          return false
-        }
-        // start() always turns native automatic replay on, so native can resume a recorder JS paused.
-        if (this._sessionReplayTriggerGroups !== null && !this._triggerGroupsLegacyPluginWarned) {
-          this._triggerGroupsLegacyPluginWarned = true
-          this._logger.warn(
-            'Session replay trigger groups need @posthog/react-native-plugin for PostHog to fully control the recorder. ' +
-              'With posthog-react-native-session-replay, the native SDK may resume a recording a trigger group paused.'
-          )
-        }
-        nativeSessionOwner = this
-        if (!(await OptionalReactNativePlugin.isEnabled())) {
-          await OptionalReactNativePlugin.start?.(
-            String(sessionId),
-            sdkOptions,
-            sdkReplayConfig,
-            cachedSessionReplayConfig
-          )
-        } else {
-          // if somehow the SDK is already enabled with a different sessionId, we reset it
-          this._resetSessionId(OptionalReactNativePlugin, String(sessionId))
-        }
+      // Under v2 trigger groups JS owns replay, so native must not start (or, after a JS pause,
+      // restart) the recorder from its own remote config: JS starts it with startRecording().
+      const nativeAutoStart = enableSessionReplay && this._sessionReplayTriggerGroups === null
+      const pluginConfig = {
+        sessionReplay: {
+          enabled: nativeAutoStart,
+          sdkReplayConfig,
+          decideReplayConfig: cachedSessionReplayConfig,
+        },
+        errorTracking: {
+          nativeAutocapture: nativeErrorAutocapture.nativeCrashes,
+          androidNdkCrashes: nativeErrorAutocapture.androidNdkCrashes,
+          exceptionSteps: this._errorTracking.getNativePluginExceptionStepsConfig(),
+          // Tells native to drop its fatal JS crash report only after markFatalExceptionHandled().
+          fatalExceptionMarker: true,
+        },
+        // Always sent, even when push init isn't the reason we're here: the native
+        // defaults are true, so an explicit opt-out must reach the native config.
+        push: {
+          capturePushNotificationSubscriptions: options?.capturePushNotificationSubscriptions ?? true,
+          capturePushNotificationOpened: options?.capturePushNotificationOpened ?? true,
+          pushIdentityProviderEnabled,
+        },
+        ...(options?.rageClickConfig && { rageClick: options.rageClickConfig }),
+      }
+      nativeSessionOwner = this
+      await OptionalReactNativePlugin.setup(String(sessionId), sdkOptions, pluginConfig)
+      // Native resolves its own persisted opt-out over the config value passed above, so an
+      // earlier optIn() keeps winning and sdkOptions.optOut alone can't opt a user back out.
+      // Only an explicit optOut()/optIn() overwrites it, so re-assert JS consent every setup.
+      await OptionalReactNativePlugin.setOptOut(this.optedOut)
+      // A fresh native instance has no minimum override; give it one before it records.
+      this._lastSentMinimumDurationMs = undefined
+      await this._sendNativeMinimumDuration()
+      if (wasSessionReplayEnabled) {
+        // if somehow the SDK is already enabled with a different sessionId, we reset it
+        this._resetSessionId(OptionalReactNativePlugin, String(sessionId))
       }
       this._currentSessionId = sessionId
       if (enableSessionReplay) {
@@ -4194,6 +5261,7 @@ export class PostHog extends PostHogCore {
       // an unfired trigger blocks recording exactly like an unsatisfied linked flag (restrictive AND).
       const eventTriggers = this._parseEventTriggers(cachedSessionReplayConfig['eventTriggers'])
       this._sessionReplayEventTriggers = eventTriggers
+      this._reportLinkedFlagCalled(cachedSessionReplayConfig['linkedFlag'])
 
       if (eventTriggers.length > 0) {
         const activated = this._areV1EventTriggersOpen(cachedSessionReplayConfig)
@@ -4261,10 +5329,7 @@ export class PostHog extends PostHogCore {
         this._sessionReplayRecordingActive = await this._startSessionRecording(true, true)
       } else {
         // setup() leaves native replay off under trigger groups, so start it explicitly.
-        const startAfterSetup =
-          this._sessionReplayTriggerGroups !== null &&
-          !!OptionalReactNativePlugin?.setup &&
-          !this._isNativePluginInitialized()
+        const startAfterSetup = this._sessionReplayTriggerGroups !== null && !this._isNativePluginInitialized()
         const initialized = await this.initializeNativePlugin(options, remoteConfig, true)
         this._sessionReplayRecordingActive =
           initialized && startAfterSetup ? await this._startSessionRecording(true, true) : initialized
@@ -4423,6 +5488,12 @@ export class PostHog extends PostHogCore {
     return recordingActive
   }
 
+  // The one null-property cleanup for enqueue(), sendImmediate() and events restored from a 4.x queue.
+  protected normalizeMessage(message: PostHogEventProperties): PostHogEventProperties {
+    const normalized = super.normalizeMessage(message)
+    return withoutNullProperties(normalized) ?? normalized
+  }
+
   /**
    * Capture chokepoint for session-replay event triggers. Every captured event (capture, $screen,
    * autocapture, lifecycle) passes through here. Chains to super first so `before_send` still runs;
@@ -4432,11 +5503,15 @@ export class PostHog extends PostHogCore {
    * debug keys and gates the optional bundle to one accepted eligible event per
    * REPLAY_DEBUG_PROPERTIES_INTERVAL_MS.
    */
-  protected processBeforeEnqueue(message: PostHogEventProperties): PostHogEventProperties | null {
-    this._stampReplayDebugProperties(message)
+  // `deferEventTrigger` leaves the replay event trigger to the caller, which checks it once the event is queued.
+  protected processBeforeEnqueue(
+    message: PostHogEventProperties,
+    deferEventTrigger = false
+  ): PostHogEventProperties | null {
     const claimedBundle = this._claimReplayDebugBundle(message)
     let accepted = false
     try {
+      this._stampReplayDebugProperties(message, claimedBundle)
       const observation = this._fatalCaptureObservation
       const isObservedFatal =
         observation !== undefined && message.uuid === observation.eventUuid && message.event === '$exception'
@@ -4460,10 +5535,41 @@ export class PostHog extends PostHogCore {
           // Native runs its own debug-property builder on the handed-off event, so the JS
           // snapshot is stripped to keep one consistent map on the event. The JS queue copy,
           // used when native declines, keeps it.
-          observation.nativeCapture = observation.prepareNativeCapture({
+          const nativeProperties = withoutDebugProperties(processed.properties)
+          // Native reads a missing `$process_person_profile` or `$is_identified` by its own person
+          // state, which knows nothing of JS identity, so both are sent explicitly. The person
+          // processing is the event's `process_person_profile` option, which wins over the property
+          // as on capture v1, else the property, else `true`, since PostHog processes the person
+          // when both are missing. An event without `$is_identified` (a caller or registered null,
+          // or a `before_send` that removed it) hands native a null, which native omits as the JS
+          // queue does.
+          const eventOptions = isObject(processed.options) ? (processed.options as PostHogEventProperties) : {}
+          const properties =
+            isObject(nativeProperties) && !Array.isArray(nativeProperties)
+              ? (nativeProperties as PostHogEventProperties)
+              : undefined
+          const nativePayload = {
             ...processed,
-            properties: withoutDebugProperties(processed.properties),
-          })
+            properties: properties
+              ? {
+                  ...properties,
+                  $process_person_profile:
+                    eventOptions.process_person_profile ?? properties['$process_person_profile'] ?? true,
+                }
+              : nativeProperties,
+          }
+          const cleanedPayload = withoutNullProperties(nativePayload) ?? nativePayload
+          observation.nativeCapture = observation.prepareNativeCapture(
+            properties
+              ? {
+                  ...cleanedPayload,
+                  properties: {
+                    ...(cleanedPayload.properties as PostHogEventProperties),
+                    $is_identified: properties['$is_identified'] ?? null,
+                  },
+                }
+              : cleanedPayload
+          )
         } catch (e) {
           this._logger.warn(`Fatal exception payload could not be prepared for native capture: ${e}`)
           observation.nativeCapture = undefined
@@ -4472,15 +5578,15 @@ export class PostHog extends PostHogCore {
         observation.queued = !suppress
       }
       try {
-        this._maybeActivateEventTrigger(processed?.['event'])
+        if (!deferEventTrigger) {
+          this._maybeActivateEventTrigger(processed?.['event'])
+        }
         this._refreshStaleNativeStatus()
       } catch (e) {
         this._logger.error(`Session replay event trigger check failed: ${e}.`)
       }
-      try {
-        this._maybeActivateTriggerGroups(processed?.['event'], processed?.['properties'])
-      } catch (e) {
-        this._logger.error(`Session replay trigger group check failed: ${e}.`)
+      if (!deferEventTrigger) {
+        this._maybeActivateTriggerGroupsSafely(processed?.['event'], processed?.['properties'])
       }
       accepted = processed !== null && !suppress && !backdated
       return suppress ? null : processed
@@ -4504,8 +5610,6 @@ export class PostHog extends PostHogCore {
       this._replayDebugBundleClaimed = true
     } else if (message.event === '$snapshot') {
       message.properties = withoutDebugProperties(message.properties)
-    } else {
-      message.properties = withoutOptionalReplayDebugProperties(message.properties)
     }
     return claimed
   }
@@ -4572,10 +5676,9 @@ export class PostHog extends PostHogCore {
     if (!this._sessionReplayEventTriggers.includes(eventName)) {
       return
     }
-    // Use super.getSessionId() (not this.getSessionId()) deliberately: the capture path already ran the
-    // overriding getSessionId() during enrichProperties, so rotation handling has fired and the id is
-    // synced. Calling the override again here would re-enter rotation logic from inside capture.
-    const sessionId = super.getSessionId()
+    // getSessionId() rotates an expired SDK session here, with native following, when a caller
+    // `$session_id` kept the capture path from reading it.
+    const sessionId = this.getSessionId()
     if (!sessionId) {
       return
     }
@@ -4602,14 +5705,30 @@ export class PostHog extends PostHogCore {
     return value.filter((entry): entry is string => typeof entry === 'string')
   }
 
+  private _maybeActivateTriggerGroupsSafely(eventName: unknown, eventProperties: unknown): void {
+    try {
+      this._maybeActivateTriggerGroups(eventName, eventProperties)
+    } catch (e) {
+      this._logger.error(`Session replay trigger group check failed: ${e}.`)
+    }
+  }
+
   private _maybeActivateTriggerGroups(eventName: unknown, eventProperties: unknown): void {
     if (typeof eventName !== 'string') {
       return
     }
-    // super.getSessionId() for the same reason as _maybeActivateEventTrigger: the capture path
-    // already ran rotation handling, and re-entering it from inside capture is not safe.
-    const sessionId = super.getSessionId()
     const properties = isObject(eventProperties) ? eventProperties : undefined
+    const personProperties = this.getPersistedProperty<Record<string, unknown>>(
+      PostHogPersistedProperty.PersonProperties
+    )
+    // Only an event that matches a group reads the SDK session, which records activity and rotates an
+    // expired session, with native following, when a caller `$session_id` kept the capture path from
+    // reading it. Any other event uses the stored id and leaves the SDK session alone.
+    const sessionId =
+      this._sessionReplayTriggerGroups !== null &&
+      this._triggerGroupsEvaluator.matchesAny(eventName, properties, personProperties)
+        ? this.getSessionId()
+        : (this.getPersistedProperty<string>(PostHogPersistedProperty.SessionId) ?? '')
     this._triggerGroupsEvaluator.rememberScreen(sessionId, eventName, properties)
     if (this._sessionReplayTriggerGroups === null) {
       return
@@ -4621,12 +5740,7 @@ export class PostHog extends PostHogCore {
     if (!sessionId) {
       return
     }
-    const result = this._triggerGroupsEvaluator.onEvent(
-      sessionId,
-      eventName,
-      properties,
-      this.getPersistedProperty(PostHogPersistedProperty.PersonProperties)
-    )
+    const result = this._triggerGroupsEvaluator.onEvent(sessionId, eventName, properties, personProperties)
     if (!result.anyMatched) {
       return
     }
@@ -4723,7 +5837,10 @@ export class PostHog extends PostHogCore {
         )
       }
       if (appBuild) {
-        const installProperties = { ...properties, ...maybeAdd('$react_native_version', getReactNativeVersion()) }
+        const installProperties = {
+          ...properties,
+          ...maybeAdd('$react_native_version', getReactNativeVersion()),
+        }
         if (!prevAppBuild) {
           // new app install
           this.capture('Application Installed', installProperties)
@@ -4752,15 +5869,36 @@ export class PostHog extends PostHogCore {
       this._logger.warn('Could not read the initial URL for Application Opened:', e)
     }
 
-    this.capture('Application Opened', {
+    const launchProperties: PostHogEventProperties = {
       ...properties,
+      from_background: false,
       ...maybeAdd('url', initialUrl),
-    })
+    }
 
+    // A launch in the background (background fetch, headless JS, or an Android cold start before the
+    // activity resumes) captures its Application Opened at the first foreground, like posthog-ios and
+    // posthog-android. A launch that was active and backgrounded during startup captures its Application
+    // Opened and Application Backgrounded here. Repeated callbacks for the state the app is already in emit nothing.
+    const isCurrentlyBackgrounded = AppState.currentState === 'background'
+    let isLaunchOpenedPending = isCurrentlyBackgrounded && !this._hasBeenActive
+    let isBackgrounded = isCurrentlyBackgrounded
+    if (!isLaunchOpenedPending) {
+      this.capture('Application Opened', launchProperties)
+      if (isCurrentlyBackgrounded) {
+        this.capture('Application Backgrounded')
+      }
+    }
     AppState.addEventListener('change', (state) => {
-      if (state === 'active') {
-        this.capture('Application Became Active')
-      } else if (state === 'background') {
+      if (state === 'active' && isBackgrounded) {
+        isBackgrounded = false
+        if (isLaunchOpenedPending) {
+          isLaunchOpenedPending = false
+          this.capture('Application Opened', launchProperties)
+        } else {
+          this.capture('Application Opened', { from_background: true })
+        }
+      } else if (state === 'background' && !isBackgrounded) {
+        isBackgrounded = true
         this.capture('Application Backgrounded')
       }
     })

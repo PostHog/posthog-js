@@ -37,6 +37,8 @@ import { strFromU8 } from 'fflate'
 import {
     buildCompressedFullSnapshotEvent,
     buildCompressedIncrementalEvent,
+    capUncompressedEventDepth,
+    COMPRESSED_MAX_DEPTH,
     compressedResult,
     compressEventSync,
     serializeForCompression,
@@ -87,12 +89,15 @@ import {
     SDK_DEBUG_REPLAY_RRWEB_START_ATTEMPTED,
     SESSION_RECORDING_URL_TRIGGER_ACTIVATED_SESSION,
     SESSION_RECORDING_EVENT_TRIGGER_ACTIVATED_SESSION,
+    USER_STATE,
+    USER_STATE_IDENTIFIED,
 } from '../../../constants'
 import { sessionStore } from '../../../storage'
 import { PostHog } from '../../../posthog-core'
 import {
     NetworkRecordOptions,
     PerformanceCaptureConfig,
+    PostHogConfig,
     Properties,
     SessionIdChangedCallback,
     SessionRecordingOptions,
@@ -138,6 +143,29 @@ const SLOW_FULL_SNAPSHOT_THRESHOLD_MS = 500
 // why a flush is held. `status` still reads "active" for a held epoch, so the reason is
 // reported on captured events and logged, or a held recording looks like a shipping one.
 type FlushHoldReason = 'no_interaction_since_recording_started' | 'no_interaction_since_session_rotated'
+
+// the session_recording options that decide what is masked, blocked or redacted while recording
+const MASKING_CONFIG_KEYS = [
+    'blockClass',
+    'blockSelector',
+    'ignoreClass',
+    'maskTextClass',
+    'maskTextSelector',
+    'maskTextFn',
+    'maskAllInputs',
+    'maskInputOptions',
+    'maskInputFn',
+    'selectMaskingFn',
+    'maskAllElementAttributes',
+    'maskAttributeFn',
+    'maskCapturedNetworkRequestFn',
+    'maskNetworkRequestFn',
+    'recordHeaders',
+    'recordBody',
+    'captureCanvas',
+] as const
+
+type HeldDataContext = { masking: unknown[]; identifiedDistinctId: string | undefined }
 
 /**
  * Extracts the network_timing value from a capturePerformance config.
@@ -193,6 +221,16 @@ interface SessionIdlePayload {
 
 export type { SnapshotBuffer }
 
+// rrweb emits these in batches of earlier samples, each with its own time offset
+const BATCHED_POSITION_SOURCES: IncrementalSource[] = [
+    IncrementalSource.MouseMove,
+    IncrementalSource.TouchMove,
+    IncrementalSource.Drag,
+]
+
+// the network plugin's name, kept here because not every bundle with the recorder includes that module
+const NETWORK_PLUGIN_NAME = 'rrweb/network@1'
+
 const ACTIVE_SOURCES: IncrementalSource[] = [
     IncrementalSource.MouseMove,
     IncrementalSource.MouseInteraction,
@@ -216,6 +254,18 @@ function getRRWeb() {
 
 function getRRWebRecord(): rrwebRecordType | undefined {
     return getRRWeb()?.record
+}
+
+// rrweb keeps its emit target, node mirror, and its addCustomEvent and takeFullSnapshot entry points in
+// module state, so every PostHog instance on the page drives the same recorder. A second concurrent
+// record() would take over the first recorder's observers, which apply the first instance's masking,
+// so only one instance may record at a time: an instance that starts first has the current owner stop
+// its recorder. The owner is kept on the shared rrweb object, not in this module, because that object
+// is what the instances look up; the recorder entrypoints carry the owner over when a second load of
+// the bundle replaces the object.
+function rrwebOwnedByOther(recorder: object): boolean {
+    const owner = getRRWeb()?.recorderOwner
+    return !isNullish(owner) && owner !== recorder
 }
 
 async function gzipToStringAsync(data: unknown): Promise<string> {
@@ -402,6 +452,26 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // set when a held buffer hit the size cap and stopped collecting to bound memory; a
     // release ships what was held and takes a fresh full snapshot to resume playable
     private _heldBufferOverflowed = false
+    // A held epoch that stop() would otherwise discard. Apps that stop and restart recording within
+    // one session (auth refetches, flag flips) would lose everything before the restart; the next
+    // start() adopts it only for the same session and window, so it still ships only on a release.
+    private _heldBufferCarriedAcrossStop:
+        | {
+              buffer: SnapshotBuffer
+              overflowed: boolean
+              reason: FlushHoldReason | undefined
+              shipsOnUnload: boolean
+              context: HeldDataContext
+          }
+        | undefined
+    // rrweb fixes masking when it starts, so this is taken when the epoch starts
+    private _heldDataContextAtStart: HeldDataContext | undefined
+    // set by an opt-out or a switch between identified users; cleared only when a new epoch starts,
+    // so it also covers a deferred stop that finishes after consent or identity changes again
+    private _discardHeldBufferOnStop = false
+    // a deferred stop clears the reported hold reason right away, but the drain or a restart that
+    // overtakes it still has to carry the held epoch with its reason, even after an override released it
+    private _pendingHeldStop: { reason: FlushHoldReason | undefined; shipsOnUnload: boolean } | undefined
     // a release while the recorder is stopped (e.g. an override during startSessionRecording's
     // restart) must survive the next start(), whose fresh-start hold would otherwise swallow it
     private _suppressNextFreshStartHold = false
@@ -413,10 +483,23 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _lastRrwebMethodError: string | undefined = undefined
     private _rrwebRecordingAtLastFailure: boolean | undefined = undefined
     private _rrwebLiveRecorders = 0
+    private _optedOutWhileRecording = false
+    // the stored time of the last opt-out that this recorder has taken into account
+    private _handledOptOutAt: number | undefined
+    private readonly _createdAt = Date.now()
+    private _resumedAfterOptOutAt: number | undefined = undefined
+    private _hasWarnedRrwebOwnedByOther = false
+    private _rrwebStopInProgress: listenerHandler | undefined = undefined
+    private _nextSessionIdListener: (() => void) | undefined = undefined
     // set while rrweb's record() runs, because it emits Meta and FullSnapshot before it returns its stop handle
     private _rrwebStartInProgress: { stopRequested: boolean; startRequested: boolean } | undefined = undefined
     private _lastRrwebRestartAt: number | undefined = undefined
     private _rrwebRestarts = 0
+    private _rrwebRestartCheckPending = false
+    // rrweb emits Meta only once it has initialised, which after a deferred start is past the page's own
+    // DOMContentLoaded listeners (e.g. ones adding masking classes). A recorder that never initialised,
+    // or never records in this frame, can't be healed by a restart.
+    private _rrwebEmittedMeta = false
     // the heal restart keeps the remote config trusted, so the replacement keeps the project's masking
     private _isRestartingRrweb = false
     // the cost object most recently read from rrweb; each snapshot produces a fresh
@@ -463,6 +546,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _pendingCompressionEvents: QueuedCompressionEvent[] = []
     private _queuedCompressionEvents: number = 0
     private _compressionQueueGeneration: number = 0
+    // bumped by stop() and discard() so a start() whose setup runs host code that stops recording bails out
+    private _stopGeneration = 0
     private _isStoppingAfterCompression: boolean = false
 
     private _removePageViewCaptureHook: (() => void) | undefined = undefined
@@ -509,6 +594,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // An older core does not provide visibility history. Preserve its unload behavior
         // rather than treating a currently hidden document as one that was never visible.
         this._documentWasEverVisible = documentWasEverVisible ?? true
+        // an opt-out from before this recorder existed is not about anything it records
+        this._handledOptOutAt = this._storedOptOutAt()
 
         // we know there's a sessionManager, so don't need to start without a session id
         const { sessionId, windowId, sessionStartTimestamp } = this._sessionManager.checkAndGetSessionAndWindowId()
@@ -774,6 +861,14 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     private _tryRRWebMethod(queuedRRWebEvent: QueuedRRWebEvent): boolean {
+        // rrweb would deliver it through the other instance's emit, into that instance's recording
+        if (rrwebOwnedByOther(this)) {
+            return false
+        }
+        // not queued either: a retry after an opt-in would send data produced while opted out
+        if (this._instance.has_opted_out_capturing()) {
+            return false
+        }
         try {
             queuedRRWebEvent.rrwebMethod()
             return true
@@ -799,7 +894,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     private _tryAddCustomEvent(tag: string, payload: any): boolean {
-        return this._tryRRWebMethod(newQueuedEvent(() => getRRWebRecord()!.addCustomEvent(tag, payload)))
+        const added = this._tryRRWebMethod(newQueuedEvent(() => getRRWebRecord()!.addCustomEvent(tag, payload)))
+        if (!added) {
+            this._scheduleRrwebRestartCheck()
+        }
+        return added
     }
 
     private _canCaptureJsonLd(): boolean {
@@ -812,7 +911,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     private _tryAddJsonLdEvent(jsonLd: unknown): boolean {
-        if (!this._canCaptureJsonLd()) {
+        if (!this._canCaptureJsonLd() || rrwebOwnedByOther(this)) {
             return false
         }
         try {
@@ -876,12 +975,23 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     private _tryTakeFullSnapshot(): boolean {
         const taken = this._tryRRWebMethod(newQueuedEvent(() => getRRWebRecord()!.takeFullSnapshot()))
-        const stopRrweb = this._stopRrweb
-        if (!taken && stopRrweb) {
-            // deferred so a restart never runs inside the old recorder's emit, whose in-flight event would land after the new snapshot
-            setTimeout(() => this._restartRrwebIfNotRecording(stopRrweb), 0)
+        if (!taken) {
+            this._scheduleRrwebRestartCheck()
         }
         return taken
+    }
+
+    private _scheduleRrwebRestartCheck(): void {
+        const stopRrweb = this._stopRrweb
+        if (!stopRrweb || this._rrwebRestartCheckPending) {
+            return
+        }
+        this._rrwebRestartCheckPending = true
+        // deferred so a restart never runs inside the old recorder's emit, whose in-flight event would land after the new snapshot
+        setTimeout(() => {
+            this._rrwebRestartCheckPending = false
+            this._restartRrwebIfNotRecording(stopRrweb)
+        }, 0)
     }
 
     // another rrweb recorder's stop clears the module-level recording flag, leaving this one emitting
@@ -891,8 +1001,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         if (
             this._stopRrweb !== stopRrweb ||
             this._rrwebStartInProgress ||
-            // before its first full snapshot rrweb may simply not have initialised yet
-            isUndefined(this._lastFullSnapshotSessionId) ||
+            !this._rrwebEmittedMeta ||
             this._rrwebAttached ||
             !['interactive', 'complete'].includes(document?.readyState ?? '') ||
             (!isUndefined(this._lastRrwebRestartAt) && now - this._lastRrwebRestartAt < FIVE_MINUTES)
@@ -1125,6 +1234,30 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
+        // before any state is set up, when it is already certain that this recorder cannot start
+        if (!this._canAskForRrweb()) {
+            return
+        }
+
+        // A restart before a deferred stop drains: carry its held buffer now, because the
+        // fresh-start hold below overwrites that state. A held buffer cannot flush, so draining the
+        // queue into it is safe, unless it would be discarded or can't grow anyway. An unheld one
+        // is still dropped, not flushed: the bailed-out cleanup would have cleared it, and flushing
+        // it here would ship the prior session's snapshots with the new distinct_id (#3822).
+        // Invalidating also bumps the generation so the prior stop's async cleanup cannot tear
+        // down this new recorder, and a later stop() is not mistaken for the old one.
+        if (this._isStoppingAfterCompression) {
+            if (!isUndefined(this._pendingHeldStop) && !this._discardHeldBufferOnStop && !this._heldBufferOverflowed) {
+                // an override may have released the hold, but this drain must not flush mid-restart
+                const wasHeld = this._holdFlushUntilInteraction
+                this._holdFlushUntilInteraction = true
+                this._drainCompressionQueueSync()
+                this._holdFlushUntilInteraction = wasHeld
+            }
+            this._clearOrCarryHeldBuffer()
+            this._invalidateCompressionQueue()
+        }
+
         // any epoch that starts without confirmed user activity is held until there's
         // evidence someone cares (interaction, event trigger, or explicit override) —
         // a tab nobody touches (prefetch, background load) must not ship a billable
@@ -1138,25 +1271,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             this._suppressNextFreshStartHold = false
             this._heldEpochShipsOnUnload = holdFreshStart
             this._heldBufferOverflowed = false
-        }
-
-        // Invalidate any in-flight async cleanup queued by a prior stop(). On a session-id
-        // rotation, _updateWindowAndSessionIds calls stop() then start() synchronously; if
-        // stop() took the _stopAfterCompressionQueueDrains path (non-empty compression queue),
-        // its async cleanup would later call _teardown() and silently tear down THIS new
-        // recorder once the drain promise resolves. Bumping the generation here causes that
-        // pending cleanup to bail at its generation check, and resetting the rest of the
-        // compression-stop state means a future stop() of this new recorder is not mistaken
-        // for the still-in-progress old one (which would make it a silent no-op).
-        // Guarded on the stop-in-progress flag because start() is also called re-entrantly
-        // on a live recorder (e.g. opt-in flows) where the queue holds the current session's
-        // events and must survive.
-        // Discard the buffer too — the bailed-out cleanup would have cleared it. Otherwise the
-        // prior session's snapshots flush under the old session id with the new distinct_id,
-        // mis-attributing the recording (#3822).
-        if (this._isStoppingAfterCompression) {
-            this._invalidateCompressionQueue()
-            this._clearBuffer()
+            this._discardHeldBufferOnStop = false
         }
 
         // We want to ensure the sessionManager is reset if necessary on loading the recorder
@@ -1164,6 +1279,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._sessionId = sessionId
         this._windowId = windowId
         this._sessionStartTimestamp = sessionStartTimestamp
+
+        // a re-entrant start() on a live recorder keeps the context rrweb was started with
+        if (!this.isStarted) {
+            this._heldDataContextAtStart = this._heldDataContext()
+        }
+        this._adoptHeldBufferCarriedAcrossStop()
 
         // pick up snapshots a timing gate held when the previous page in this tab unloaded
         this._restorePendingBuffer()
@@ -1178,7 +1299,14 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // Initialize the appropriate strategy based on config version
         const isV2 = config?.version === 2 && config?.triggerGroups && config.triggerGroups.length > 0
 
+        const stopGeneration = this._stopGeneration
+        // V1 reuses the shared matchers, so stopping it would drop live linked-flag tracking
+        if (this._strategy instanceof V2TriggerGroupStrategy) {
+            this._strategy.stop()
+        }
         if (isV2) {
+            // V2 never reads the shared V1 matcher, so a listener it still holds would outlive the switch.
+            this._linkedFlagMatching.stop()
             this._strategy = new V2TriggerGroupStrategy(
                 this._instance,
                 this._urlTriggerMatching,
@@ -1199,7 +1327,20 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
 
         // Let the strategy configure itself
-        this._strategy.onRemoteConfig(config)
+        const strategy = this._strategy
+        strategy.onRemoteConfig(config)
+        // a linked flag read captures $feature_flag_called, whose hooks can stop recording mid-setup
+        // an opt-out from an older core does not stop the recorder, so stop here
+        if (stopGeneration === this._stopGeneration && this._instance.has_opted_out_capturing()) {
+            this.stop()
+        }
+        if (stopGeneration !== this._stopGeneration) {
+            // drops matchers set up after the stop, unless a nested start() has since taken over
+            if (this._strategy === strategy) {
+                strategy.stop()
+            }
+            return
+        }
 
         // Setup event trigger listeners via strategy
         this._removeEventTriggerCaptureHook?.()
@@ -1240,12 +1381,42 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
         // Let strategy make sampling decisions
         this._strategy.makeSamplingDecisions(this.sessionId)
-        this._startRecorder()
+        if (stopGeneration === this._stopGeneration && this._instance.has_opted_out_capturing()) {
+            this.stop()
+        }
+        if (stopGeneration !== this._stopGeneration) {
+            return
+        }
+        // before _startRecorder reads the masking config: the other recorder's teardown runs host
+        // callbacks, which can change that config, or stop or opt out this instance
+        const hasRrweb = this._takeRrweb()
+        if (stopGeneration === this._stopGeneration && this._instance.has_opted_out_capturing()) {
+            this.stop()
+        }
+        if (stopGeneration !== this._stopGeneration) {
+            return
+        }
+        if (hasRrweb) {
+            this._startRecorder()
+        }
+
+        // not a start nested in the handover of an outer start, which is still to finish
+        if (!this.isStarted && !this._rrwebStartInProgress && rrwebOwnedByOther(this)) {
+            // refused, so drop what this start set up: the matchers, their hooks and the fresh-start hold
+            this._teardown()
+            this._releaseHoldAfterStop()
+            this._listenForNextSession()
+            return
+        }
 
         // a stop inside record()'s first emits leaves nothing to attach listeners to
         if (this._rrwebError || !this.isStarted) {
             return
         }
+
+        // the session listener below takes over
+        this._nextSessionIdListener?.()
+        this._nextSessionIdListener = undefined
 
         // calling addEventListener multiple times is safe and will not add duplicates
         addEventListener(window, 'beforeunload', this._onBeforeUnload)
@@ -1256,6 +1427,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         addEventListener(window, 'offline', this._onOffline)
         addEventListener(window, 'online', this._onOnline)
         addEventListener(document, 'visibilitychange', this._onVisibilityChange)
+        addEventListener(window, 'storage', this._onStorage)
 
         if (!this._onSessionIdListener && isFunction(this._sessionManager.onSessionId)) {
             this._onSessionIdListener = this._sessionManager.onSessionId(this._onSessionIdCallback)
@@ -1349,7 +1521,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // Reset first full snapshot timestamp for the new session
         this._instance.persistence?.unregister(SESSION_RECORDING_FIRST_FULL_SNAPSHOT_TIMESTAMP)
 
-        getRRWeb()?.resetMaxDepthState?.()
+        if (!rrwebOwnedByOther(this)) {
+            getRRWeb()?.resetMaxDepthState?.()
+        }
 
         this._tryAddCustomEvent('$session_id_change', { sessionId, windowId, changeReason })
 
@@ -1398,6 +1572,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         window?.removeEventListener('offline', this._onOffline)
         window?.removeEventListener('online', this._onOnline)
         document?.removeEventListener('visibilitychange', this._onVisibilityChange)
+        window?.removeEventListener('storage', this._onStorage)
 
         clearInterval(this._fullSnapshotTimer)
         this._clearFlushBufferTimer()
@@ -1428,6 +1603,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._queuedCompressionEvents = 0
         this._compressionQueue = undefined
         this._isStoppingAfterCompression = false
+        this._pendingHeldStop = undefined
     }
 
     private _stopRecordingProducers(preserveStyleRuleSourceHandoff = false) {
@@ -1456,12 +1632,149 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     private _stopRrwebRecorder(stopRrweb: listenerHandler): void {
-        this._rrwebLiveRecorders -= 1
+        // rrweb's teardown runs host callbacks, and one of them can stop this recorder again. The
+        // call already running finishes the teardown, so the nested one must not report it as done.
+        if (this._rrwebStopInProgress === stopRrweb) {
+            return
+        }
+        const outerStop = this._rrwebStopInProgress
+        this._rrwebStopInProgress = stopRrweb
         try {
             stopRrweb()
+            this._rrwebLiveRecorders -= 1
         } catch (e) {
+            // still counted as live: the teardown may not have reached rrweb's observers
             logger.warn('could not stop rrweb', e)
         }
+        this._rrwebStopInProgress = outerStop
+        if (!outerStop) {
+            this._releaseRrweb()
+        }
+    }
+
+    // Another instance may record only once none of this instance's recorders can still be observing
+    // the page, because those observers apply this instance's masking. A recorder whose stop threw
+    // stays counted, so this instance then keeps rrweb for the rest of the page.
+    private _releaseRrweb(): void {
+        const rrweb = getRRWeb()
+        if (rrweb?.recorderOwner === this && this._rrwebLiveRecorders <= 0) {
+            rrweb.recorderOwner = undefined
+        }
+    }
+
+    // kept through the restart that a new session runs: when that restart is refused, the next
+    // session checks again
+    private _stopWaitingForNextSession(): void {
+        if (this._isRestartingForSessionIdChange) {
+            return
+        }
+        this._nextSessionIdListener?.()
+        this._nextSessionIdListener = undefined
+    }
+
+    /**
+     * Another instance on the page calls this just before it starts recording. This instance stops
+     * its recorder through the normal stop(), which releases rrweb unless the stop failed. It does
+     * nothing while it is starting, stopping or restarting its recorder, and the caller then does
+     * not start.
+     *
+     * The caller can be a recorder from another bundle, so this name must not be mangled.
+     */
+    stopRrwebForOtherInstance(): void {
+        if (
+            !this._stopRrweb ||
+            this._rrwebStartInProgress ||
+            this._rrwebStopInProgress ||
+            this._isRestartingForSessionIdChange ||
+            this._isRestartingRrweb
+        ) {
+            return
+        }
+        logger.info('stopping because another PostHog instance on this page started recording')
+        this.stop()
+        this._listenForNextSession()
+    }
+
+    // A recorder that is not running has no session listeners, so listen for new sessions here, as
+    // the forced idle reset does: a new session is a start check, as it is for a running recorder.
+    private _listenForNextSession(): void {
+        if (!this._nextSessionIdListener && isFunction(this._sessionManager.onSessionId)) {
+            // its own function, because removing a listener removes every registration of that function
+            this._nextSessionIdListener = this._sessionManager.onSessionId((sessionId, windowId, changeReason) =>
+                this._onSessionIdCallback(sessionId, windowId, changeReason)
+            )
+        }
+    }
+
+    private _warnRrwebOwnedByOther(reason: string): void {
+        if (this._hasWarnedRrwebOwnedByOther) {
+            return
+        }
+        this._hasWarnedRrwebOwnedByOther = true
+        // visible without debug mode, because recordings for this project silently stop otherwise
+        // oxlint-disable-next-line no-console
+        console.warn(
+            LOGGER_PREFIX +
+                ' Session recording did not start because another PostHog instance on this page is using the session recorder, and ' +
+                reason +
+                '. This instance checks again only at its next start check.'
+        )
+    }
+
+    // false when another instance keeps rrweb and this one must not ask it to stop
+    private _canAskForRrweb(): boolean {
+        if (!rrwebOwnedByOther(this)) {
+            return true
+        }
+        const owner = getRRWeb()?.recorderOwner as { stopRrwebForOtherInstance?: unknown } | undefined
+        if (!isFunction(owner?.stopRrwebForOtherInstance)) {
+            this._warnRrwebOwnedByOther('that instance cannot hand it over')
+            return false
+        }
+        if (this._instance.has_opted_out_capturing()) {
+            this._warnRrwebOwnedByOther('this instance sends no recording while the visitor is opted out')
+            return false
+        }
+        return true
+    }
+
+    // The last instance to start records the page. The current owner stops its recorder first, so
+    // its observers and its masking are gone before this instance calls record(). An instance that
+    // sends nothing for this session leaves the owner alone.
+    private _takeRrweb(): boolean {
+        if (!rrwebOwnedByOther(this)) {
+            return true
+        }
+        if (this._rrwebStartInProgress) {
+            // a start from inside the teardown that an outer start of this instance is waiting for
+            this._rrwebStartInProgress.startRequested = this._rrwebStartInProgress.stopRequested
+            return false
+        }
+        if (!this._canAskForRrweb()) {
+            return false
+        }
+        // DISABLED is never a waiting state: a pending trigger or linked flag reports BUFFERING and a
+        // blocked URL reports PAUSED, and both may still send
+        if (this.status === DISABLED) {
+            this._warnRrwebOwnedByOther('this instance sends no recording for this session')
+            return false
+        }
+        const owner = getRRWeb()?.recorderOwner as { stopRrwebForOtherInstance: () => void }
+        // the owner's teardown runs host callbacks. A start of this recorder that they request waits
+        // for the start that is running, as it does during record(); a stop ends that start.
+        this._rrwebStartInProgress = { stopRequested: false, startRequested: false }
+        try {
+            owner.stopRrwebForOtherInstance()
+        } catch (e) {
+            logger.warn('the other PostHog instance could not stop its recorder', e)
+        } finally {
+            this._rrwebStartInProgress = undefined
+        }
+        if (rrwebOwnedByOther(this)) {
+            this._warnRrwebOwnedByOther('that instance could not stop its recorder')
+            return false
+        }
+        return true
     }
 
     private _stopAfterCompressionQueueDrains(): boolean {
@@ -1473,6 +1786,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
 
         this._isStoppingAfterCompression = true
+        if (this._holdFlushUntilInteraction) {
+            this._pendingHeldStop = { reason: this._flushHoldReason, shipsOnUnload: this._heldEpochShipsOnUnload }
+        }
         // The internal hold still suppresses the final flush, but it is no longer an actionable
         // diagnostic once stop() has returned to the caller.
         this._flushHoldReason = undefined
@@ -1490,7 +1806,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
                 this._isStoppingAfterCompression = false
                 this._flushBuffer()
-                this._clearBuffer()
+                this._clearOrCarryHeldBuffer()
                 this._releaseHoldAfterStop()
                 this._teardown()
                 logger.info('stopped')
@@ -1508,6 +1824,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     stop(preserveStyleRuleSourceHandoff = false) {
+        this._stopGeneration += 1
+        this._stopWaitingForNextSession()
+        this._checkOptOut()
         // Stop rrweb first: its teardown synchronously flushes any deferred
         // stylesheet mutations through the emit path, and they must reach the
         // buffer (or the compression queue, checked next) before the final
@@ -1521,10 +1840,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
-        // for a held (interaction-less) epoch the flush is suppressed, so this
-        // flush-then-clear discards it — correct for rotation restarts and opt-out alike
+        // for a held (interaction-less) epoch the flush is suppressed; the held buffer is carried
+        // to a same-session restart instead of being discarded
         this._flushBuffer()
-        this._clearBuffer()
+        this._clearOrCarryHeldBuffer()
         this._releaseHoldAfterStop()
         this._teardown(preserveStyleRuleSourceHandoff)
         logger.info('stopped')
@@ -1543,6 +1862,116 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     private _releaseHoldAfterStop() {
         this._setFlushHold(undefined, { preserveLogDedup: this._isRestartingForSessionIdChange })
         this._heldEpochShipsOnUnload = false
+    }
+
+    // Runs after the final flush, so a non-empty buffer under a hold is data that never shipped.
+    // Rotations still discard it, because the next epoch belongs to another session. An opt-out
+    // keeps it: it was recorded with consent, and it ships only if a later epoch adopts it and is released.
+    private _clearOrCarryHeldBuffer() {
+        // a core older than this recorder never reports a later opt-out or user switch, so its
+        // held data is discarded as it was before held data could be saved
+        const mustDiscard =
+            this._isRestartingForSessionIdChange ||
+            this._discardHeldBufferOnStop ||
+            !isFunction(this._instance.sessionRecording?.discardHeldDataOnStop)
+        const pending = this._pendingHeldStop
+        this._pendingHeldStop = undefined
+        if (mustDiscard) {
+            this._heldBufferCarriedAcrossStop = undefined
+        } else if ((this._holdFlushUntilInteraction || pending) && this._buffer.data.length > 0) {
+            this._heldBufferCarriedAcrossStop = {
+                buffer: this._buffer,
+                overflowed: this._heldBufferOverflowed,
+                reason: this._flushHoldReason ?? pending?.reason,
+                shipsOnUnload: pending ? pending.shipsOnUnload : this._heldEpochShipsOnUnload,
+                context: this._heldDataContextAtStop(),
+            }
+        }
+        this._clearBuffer()
+    }
+
+    // start() has already set this epoch's hold, so adopted data ships only when that hold releases
+    // (or right away when an override released it while stopped)
+    private _adoptHeldBufferCarriedAcrossStop() {
+        const carried = this._heldBufferCarriedAcrossStop
+        if (!carried) {
+            return
+        }
+        if (
+            carried.buffer.sessionId !== this._sessionId ||
+            carried.buffer.windowId !== this._windowId ||
+            this._buffer.data.length > 0 ||
+            !this._canReuseHeldData(carried.context)
+        ) {
+            this._heldBufferCarriedAcrossStop = undefined
+            return
+        }
+        this._heldBufferCarriedAcrossStop = undefined
+        this._buffer = carried.buffer
+        this._heldDataContextAtStart = carried.context
+        if (!this._holdFlushUntilInteraction) {
+            return
+        }
+        // a rotation-born hold must not become a fresh-start hold that ships on unload
+        if (carried.reason) {
+            this._setFlushHold(carried.reason)
+        }
+        this._heldEpochShipsOnUnload = this._heldEpochShipsOnUnload && carried.shipsOnUnload
+        this._heldBufferOverflowed = carried.overflowed
+    }
+
+    private _heldDataContext(): HeldDataContext {
+        const config = this._instance.config.session_recording || {}
+        return {
+            // functions compare by reference; everything else is serialized now so a later in-place
+            // edit counts as a change; RegExps serialize to {}, so they're tagged to stay distinct from strings
+            masking: [
+                this._remoteConfig?.masking,
+                this._remoteConfig?.networkPayloadCapture,
+                this._remoteConfig?.canvasRecording,
+                config.canvasCapture?.maskRegionsFn,
+                this._instance.config.disable_capture_url_hashes,
+                this._instance.config.mask_personal_data_properties,
+                this._instance.config.custom_personal_data_properties,
+                ...MASKING_CONFIG_KEYS.map((key) => config[key]),
+            ].map((value) =>
+                isFunction(value)
+                    ? value
+                    : JSON.stringify(value ?? null, (_key, v) => (v instanceof RegExp ? { regexp: String(v) } : v))
+            ),
+            identifiedDistinctId:
+                this._instance.get_property(USER_STATE) === USER_STATE_IDENTIFIED
+                    ? this._instance.get_distinct_id()
+                    : undefined,
+        }
+    }
+
+    // the user who signed in after the epoch started owns its data too
+    private _heldDataContextAtStop(): HeldDataContext {
+        const current = this._heldDataContext()
+        const atStart = this._heldDataContextAtStart ?? current
+        return {
+            masking: atStart.masking,
+            identifiedDistinctId: atStart.identifiedDistinctId ?? current.identifiedDistinctId,
+        }
+    }
+
+    // Saved events already went through rrweb's masking, so any masking change discards them.
+    // An anonymous visitor signing in keeps them; a switch between identified users doesn't.
+    private _canReuseHeldData(saved: HeldDataContext): boolean {
+        const current = this._heldDataContext()
+        const sameMasking = saved.masking.every((value, i) => value === current.masking[i])
+        return (
+            sameMasking &&
+            (isUndefined(saved.identifiedDistinctId) || saved.identifiedDistinctId === current.identifiedDistinctId)
+        )
+    }
+
+    // Core calls this on an opt-out or a switch between identified users, whether or not the
+    // recorder is running: neither change stops a recorder by itself.
+    discardHeldDataOnStop(): void {
+        this._heldBufferCarriedAcrossStop = undefined
+        this._discardHeldBufferOnStop = true
     }
 
     flushBeforeIdentityReset(): void {
@@ -1598,7 +2027,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             this._rrwebMethodFailures = 0
             this._lastRrwebMethodError = undefined
             this._rrwebRecordingAtLastFailure = undefined
-            getRRWeb()?.resetSnapshotCostState?.()
+            if (!rrwebOwnedByOther(this)) {
+                getRRWeb()?.resetSnapshotCostState?.()
+            }
             this.start('session_id_changed')
             if (
                 // a stop then start inside record()'s first emits cancels this replacement but leaves a recorder running
@@ -1624,7 +2055,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             this._styleRuleSourceHandoff = previousHandoff
             this._isRestartingForSessionIdChange = wasRestarting
         }
-        if (cancellation.cancelled) {
+        // a refused restart has no epoch to hold
+        if (cancellation.cancelled || (!this.isStarted && rrwebOwnedByOther(this))) {
             return
         }
         this._setFlushHold(holdNextEpoch ? 'no_interaction_since_session_rotated' : undefined)
@@ -1684,6 +2116,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     discard({ discardProducerEvents = false }: { discardProducerEvents?: boolean } = {}) {
+        this._stopGeneration += 1
+        this._stopWaitingForNextSession()
+        this._heldBufferCarriedAcrossStop = undefined
         if (
             discardProducerEvents &&
             (this._selectMaskingFn || this._instance.config.session_recording.selectMaskingFn)
@@ -1727,6 +2162,15 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
+        // also covers a cross-origin child iframe recorded at the raised depth while this page sends uncompressed
+        if (!('cv' in eventToSend)) {
+            const capped = capUncompressedEventDepth(eventToSend)
+            if (capped !== eventToSend) {
+                eventToSend = capped
+                size = estimateSize(capped)
+            }
+        }
+
         const properties = {
             $snapshot_bytes: size,
             $snapshot_data: eventToSend,
@@ -1738,7 +2182,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             this._clearBuffer()
             return
         }
-
         this._ensureFullSnapshotForSession(event, targetSessionId)
 
         this._captureSnapshotBuffered(properties)
@@ -1787,6 +2230,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
+        if (isUndefined(this._lastFullSnapshotSessionId) && !this._rrwebAttached) {
+            // these incrementals can never be drawn, and a page with no custom events or periodic
+            // snapshot timer yet would otherwise never notice that rrweb stopped recording
+            this._scheduleRrwebRestartCheck()
+        }
+
         if (
             // deliberately conservative: only heal after this recorder shipped a FullSnapshot to another session (the rotation signature), since on a fresh start rrweb's init snapshot is always ordered ahead of any incremental
             isUndefined(this._lastFullSnapshotSessionId) ||
@@ -1832,6 +2281,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     private _processQueuedCompressionEventSync(queuedEvent: QueuedCompressionEvent) {
         try {
+            // an overflowed held buffer drops every event, so don't compress them on the main thread
+            if (this._holdFlushUntilInteraction && this._heldBufferOverflowed) {
+                return
+            }
             let eventToSend: eventWithTime | compressedEventWithTime = queuedEvent.event
             let size: number | undefined
             if (queuedEvent.compressionEnabled) {
@@ -1923,9 +2376,108 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             : processEvent()
     }
 
+    private _storedOptOutAt(): number | undefined {
+        // a core older than this recorder does not store the time
+        const at = this._instance.consent?.optedOutAt?.()
+        return isNumber(at) ? at : undefined
+    }
+
+    // Says whether the visitor is opted out now, and marks the recording as interrupted when they
+    // are, or when the stored time of the last opt-out changed: another tab can opt out and back in
+    // between two checks. The time is only compared for a change, never for order, because the clock
+    // can be set back; a time from before this recorder existed is a stale value coming back.
+    private _checkOptOut(): boolean {
+        const optedOut = this._instance.has_opted_out_capturing()
+        const at = this._storedOptOutAt()
+        if (at !== this._handledOptOutAt) {
+            this._handledOptOutAt = at
+            if (!isUndefined(at) && at >= this._createdAt) {
+                this._optedOutWhileRecording = true
+            }
+        }
+        if (optedOut) {
+            this._optedOutWhileRecording = true
+        }
+        return optedOut
+    }
+
+    // rrweb stamps an event when it emits it, but a pointer batch and a network record carry
+    // earlier times of their own. Says whether the event must be dropped for holding data from
+    // before the given time; network records from before it are removed from an event that stays
+    private _hasDataFrom(rawEvent: eventWithTime, before: number): boolean {
+        const data = rawEvent?.data as any
+        if (rawEvent?.type === EventType.Plugin && data?.plugin === NETWORK_PLUGIN_NAME) {
+            const requests: { timestamp?: number }[] = data.payload?.requests
+            if (!isArray(requests)) {
+                return true
+            }
+            // a record without a start time cannot be placed, so it goes too
+            data.payload.requests = requests.filter(
+                (request) => isNumber(request?.timestamp) && request.timestamp >= before
+            )
+            return data.payload.requests.length === 0
+        }
+        if (rawEvent?.type !== EventType.IncrementalSnapshot || BATCHED_POSITION_SOURCES.indexOf(data?.source) === -1) {
+            return false
+        }
+        const positions: { timeOffset?: number }[] = data?.positions ?? []
+        return positions.some((position) => rawEvent.timestamp + (position?.timeOffset ?? 0) < before)
+    }
+
     onRRwebEmit(rawEvent: eventWithTime, nonInteractive?: boolean) {
         // late event after sessionManager teardown (e.g. cookieless opt-out) — _sessionManager would throw
         if (!this._instance.sessionManager) {
+            return
+        }
+
+        // events reaching a recorder that does not own rrweb came from observers it did not start,
+        // which apply another instance's masking
+        if (rrwebOwnedByOther(this)) {
+            return
+        }
+
+        // The core stops the recorder on an opt-out, but cores released before it did not, and an
+        // opt-out in another tab reaches this one only through the shared consent store. An event seen
+        // while opted out is dropped before it is buffered or compressed. Anything already buffered or
+        // compressing passed this check before the opt-out, so it stays, and _flushBuffer holds it.
+        if (this._checkOptOut()) {
+            return
+        }
+        if (this._optedOutWhileRecording) {
+            if (rawEvent?.type === EventType.FullSnapshot) {
+                // any full snapshot resumes the recording, whether this branch asked for it or a scheduled one
+                this._optedOutWhileRecording = false
+                this._resumedAfterOptOutAt = rawEvent.timestamp
+            } else if (!this.isStarted) {
+                // a late event from a stopped recorder; the next start resumes the recording
+                if (!this._rrwebStartInProgress) {
+                    return
+                }
+            } else if (rawEvent?.type !== EventType.Meta) {
+                // the player never saw the DOM changes made while opted out, so resume from a full snapshot;
+                // events stay dropped until one is taken. Earlier failed attempts are queued for retry,
+                // and once this one succeeds they would only take more snapshots
+                this._queuedRRWebEvents = []
+                this._tryTakeFullSnapshot()
+                // the snapshot's own FullSnapshot event clears the flag; rrweb can return without one
+                if (this._optedOutWhileRecording) {
+                    return
+                }
+                // an interaction still counts as one, so a recording held for it is released. Pointer
+                // and touch moves are batched and can hold positions from while opted out, so they don't
+                if (
+                    !this._isInteractiveEvent(rawEvent, nonInteractive) ||
+                    BATCHED_POSITION_SOURCES.indexOf((rawEvent.data as any)?.source) !== -1
+                ) {
+                    return
+                }
+            }
+        } else if (
+            !isUndefined(this._resumedAfterOptOutAt) &&
+            this._hasDataFrom(rawEvent, this._resumedAfterOptOutAt)
+        ) {
+            // a pointer batch or a network record that arrives after the resume can still hold
+            // data from while opted out
             return
         }
 
@@ -2338,6 +2890,13 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return this._buffer
         }
 
+        // what the buffer holds was recorded before the opt-out; capture would drop it now, so keep
+        // it until consent returns. It is not parked on unload: the next page could restore it under
+        // different masking
+        if (this._instance.has_opted_out_capturing()) {
+            return this._buffer
+        }
+
         // keep the markers rather than open a recording with them: the next capture schedules another
         // flush, so they ship alongside the content that follows, and go with the page if none does
         if (this._wouldOpenRecordingWithMarkersOnly()) {
@@ -2633,6 +3192,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._onBeforeUnload()
     }
 
+    // notes an opt-out from another tab when it happens, without waiting for the next event
+    private _onStorage = (): void => {
+        this._checkOptOut()
+    }
+
     private _onOffline = (): void => {
         this._tryAddCustomEvent('browser offline', {})
     }
@@ -2781,7 +3345,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     get sdkDebugProperties(): Properties {
         return {
-            $recording_status: this.status,
+            // a recorder that another instance keeps from starting sends nothing, whatever its own sampling
+            // says. Only the reported value changes: a stop that is still draining reads `status` to ship its tail.
+            $recording_status: !this.isStarted && rrwebOwnedByOther(this) ? DISABLED : this.status,
             // "active" does not mean "uploading": a held epoch keeps its buffer until the user
             // interacts, and only this property tells a held session from a shipping one
             $sdk_debug_replay_flush_hold_reason: this._flushHoldReason,
@@ -2801,6 +3367,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                   }
                 : {}),
             ...(this._rrwebRestarts > 0 ? { $sdk_debug_replay_rrweb_restarts: this._rrwebRestarts } : {}),
+            // replay is on but another instance on the page records it
+            ...(rrwebOwnedByOther(this) ? { $sdk_debug_replay_rrweb_owned_by_other_instance: true } : {}),
         }
     }
 
@@ -2899,6 +3467,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             }
         }
 
+        if (this._instance.config.session_recording.compress_events ?? true) {
+            sessionRecordingOptions.maxDepth = COMPRESSED_MAX_DEPTH
+        }
+
         if (this._canvasRecording && this._canvasRecording.enabled) {
             sessionRecordingOptions.recordCanvas = true
             // canvas fps is owned by the canvas recording config; merge so that
@@ -2973,6 +3545,19 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
+        // start() takes rrweb from another instance; the restart paths only run in the owner
+        if (rrwebOwnedByOther(this)) {
+            return
+        }
+
+        if (!this._checkOptOut() && this._optedOutWhileRecording) {
+            // a new rrweb recorder takes its own full snapshot, so it is the resume. A timer or a
+            // request of the stopped recorder, and the page's earlier performance entries, can still
+            // reach this one
+            this._optedOutWhileRecording = false
+            this._resumedAfterOptOutAt = Date.now()
+        }
+
         this._mutationThrottler =
             this._mutationThrottler ??
             new MutationThrottler(rrwebRecord, {
@@ -3024,7 +3609,13 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         const sourceHandoff = this._styleRuleSourceHandoff
         const startAttempt = { stopRequested: false, startRequested: false }
         this._rrwebStartInProgress = startAttempt
+        this._rrwebEmittedMeta = false
         let stopRrweb: listenerHandler | undefined
+        // claimed before record() runs, because rrweb emits and accepts custom events before it returns
+        const rrwebObject = getRRWeb()
+        if (rrwebObject) {
+            rrwebObject.recorderOwner = this
+        }
         try {
             stopRrweb = rrwebRecord({
                 emit: (event, _isCheckout, nonInteractive) => {
@@ -3038,6 +3629,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                     ) {
                         sourceHandoff.cancel()
                         return
+                    }
+                    if (event.type === EventType.Meta) {
+                        this._rrwebEmittedMeta = true
                     }
                     this.onRRwebEmit(event, nonInteractive)
                 },
@@ -3065,6 +3659,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             })
         } finally {
             this._rrwebStartInProgress = undefined
+            if (!stopRrweb) {
+                this._releaseRrweb()
+            }
         }
         if (stopRrweb) {
             this._rrwebLiveRecorders += 1
@@ -3137,9 +3734,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             activePlugins: activePlugins.map((p) => p?.name),
         })
 
-        this._tryAddCustomEvent('$posthog_config', {
-            config: this._instance.config,
-        })
+        // The signed identity and its claims authorize Conversations requests, so they stay out of the recording.
+        const config: Partial<PostHogConfig> = { ...this._instance.config }
+        delete config.identity_distinct_id
+        delete config.identity_hash
+        delete config.identity_claims
+        this._tryAddCustomEvent('$posthog_config', { config })
     }
 
     tryAddCustomEvent(tag: string, payload: any): boolean {

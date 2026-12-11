@@ -8,7 +8,7 @@
     "private": true,
     "type": "module",
     "main": "dist/app/fixtures/packaged-main.mjs",
-    "packageManager": "pnpm@11.7.0",
+    "packageManager": "pnpm@11.29.0",
     "scripts": {
         "test:forge": "node package-test.mjs forge",
         "test:builder": "node package-test.mjs builder"

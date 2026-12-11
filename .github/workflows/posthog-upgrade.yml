@@ -29,20 +29,41 @@ jobs:
             contents: read
         name: Upgrade PostHog Package
         runs-on: ubuntu-latest
+        env:
+            POSTHOG_MONOREPO: ${{ vars.DEV_REPO || 'PostHog/posthog' }}
 
         steps:
+            - name: Validate monorepo repository
+              run: |
+                  if [[ ! "$POSTHOG_MONOREPO" =~ ^PostHog/[A-Za-z0-9._-]+$ ]]; then
+                      echo "::error::The DEV_REPO variable must be PostHog/<repo>."
+                      exit 1
+                  fi
+
+            - name: Resolve monorepo repository name
+              id: monorepo
+              run: |
+                  name="${POSTHOG_MONOREPO#PostHog/}"
+                  echo "name=$name" >> "$GITHUB_OUTPUT"
+
             - name: Get upgrader token
               id: upgrader
-              uses: getsentry/action-github-app-token@5c1e90706fe007857338ac1bfbd7a4177db2f789 # v4.0.0
+              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
               with:
-                  app_id: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_APP_ID }}
-                  private_key: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_PRIVATE_KEY }}
+                  client-id: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_APP_ID }}
+                  private-key: ${{ secrets.GH_APP_POSTHOG_JS_UPGRADER_PRIVATE_KEY }}
+                  owner: PostHog
+                  repositories: ${{ steps.monorepo.outputs.name }}
+                  permission-contents: write
+                  permission-pull-requests: write
+                  permission-members: read
 
             - name: Check out main repo
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
-                  repository: 'PostHog/posthog'
+                  repository: ${{ vars.DEV_REPO || 'PostHog/posthog' }}
                   token: ${{ steps.upgrader.outputs.token }}
+                  persist-credentials: false
 
             - name: Setup Node.js
               uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -186,7 +207,7 @@ jobs:
                   TITLE_PREFIX="chore(deps): Update ${PACKAGE_NAME} to "
                   PR_TITLE="${TITLE_PREFIX}${PACKAGE_VERSION}"
                   EXISTING=$(gh pr list \
-                      --repo PostHog/posthog \
+                      --repo "$POSTHOG_MONOREPO" \
                       --state open \
                       --limit 100 \
                       --json title,number,headRefName,headRepositoryOwner \
@@ -207,7 +228,7 @@ jobs:
                   # on its own, and an unreadable status falls through to the safe branch.
                   QUEUED=""
                   if [ -n "$EXISTING_PR" ]; then
-                      if TRUNK_STATUS=$(gh api "repos/PostHog/posthog/issues/${EXISTING_PR}/comments?per_page=100" \
+                      if TRUNK_STATUS=$(gh api "repos/${POSTHOG_MONOREPO}/issues/${EXISTING_PR}/comments?per_page=100" \
                           --jq '[.[] | select(.user.login == "trunk-io[bot]") | .body] | last // ""'); then
                           QUEUED=$(printf '%s' "$TRUNK_STATUS" \
                               | grep -oE "Running tests on this pull request|waiting to start tests" | head -n 1 || true)
@@ -277,7 +298,7 @@ jobs:
                   PR_TITLE: ${{ steps.generate-pr-details.outputs.title }}
               run: |
                   gh pr edit "$PR_NUMBER" \
-                      --repo PostHog/posthog \
+                      --repo "$POSTHOG_MONOREPO" \
                       --title "$PR_TITLE" \
                       --body "$PR_BODY"
 
@@ -287,13 +308,13 @@ jobs:
                   GH_TOKEN: ${{ steps.upgrader.outputs.token }}
                   PR_NUMBER: ${{ steps.main-repo-pr.outputs.pull-request-number }}
               run: |
-                  gh pr edit "$PR_NUMBER" --repo PostHog/posthog --add-reviewer PostHog/client-libraries-approvers --add-reviewer PostHog/team-client-libraries
+                  gh pr edit "$PR_NUMBER" --repo "$POSTHOG_MONOREPO" --add-reviewer PostHog/client-libraries-approvers --add-reviewer PostHog/team-client-libraries
 
             # https://us.posthog.com/project/11213/functions/019ae9c0-03ee-0000-2f32-971f64be8ffe
             - name: Send failure event to PostHog
               if: ${{ failure() }}
               continue-on-error: true
-              uses: PostHog/posthog-github-action@9a6a19d360820ab4d95ecc4a5a7564062c895f84 # v1.3.0
+              uses: PostHog/posthog-github-action@e2b4660315e1cdf938f7917358f25e47f566535e # v2.0.0
               with:
                   posthog-token: '${{ secrets.POSTHOG_PROJECT_API_KEY }}'
                   event: 'posthog-sdk-github-release-workflow-failure'
@@ -304,11 +325,11 @@ jobs:
                         "ref": "${{ github.ref }}",
                         "repository": "${{ github.repository }}",
                         "sdk": "posthog-js",
-                        "targetRepository": "PostHog/posthog",
+                        "targetRepository": ${{ toJSON(env.POSTHOG_MONOREPO) }},
                         "jobName": "posthog-upgrade",
                         "packageName": "${{ github.event.inputs.package_name }}",
                         "packageVersion": "${{ github.event.inputs.package_version || 'unknown' }}",
                         "actionUrl": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
-                        "alertText": ":warning: Downstream PostHog/posthog dependency bump failed for ${{ github.event.inputs.package_name }}@${{ github.event.inputs.package_version }}",
+                        "alertText": ${{ toJSON(format(':warning: Downstream {0} dependency bump failed for {1}@{2}', env.POSTHOG_MONOREPO, github.event.inputs.package_name, github.event.inputs.package_version)) }},
                         "alertContext": "This is the monorepo upgrade workflow, not a posthog-js release failure."
                       }

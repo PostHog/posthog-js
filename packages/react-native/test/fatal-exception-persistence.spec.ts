@@ -38,6 +38,10 @@ describe('fatal exception persistence', () => {
   afterEach(async () => {
     holdWrites = false
     pending.splice(0).forEach((finish) => finish())
+    // The offline fetch leaves a resend wait, which shutdown() would wait out on fake timers.
+    if (posthog) {
+      vi.spyOn(posthog as any, 'flushHoldMs').mockReturnValue(0)
+    }
     await posthog?.shutdown().catch(() => {})
     vi.clearAllTimers()
     vi.unstubAllGlobals()
@@ -83,11 +87,11 @@ describe('fatal exception persistence', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(fetch).toHaveBeenCalled()
     expect(previous).not.toHaveBeenCalled()
-    expect(stored.get('.posthog-rn.json')).not.toContain('fatal-persist-me')
+    expect(stored.get('.posthog-rn-test-token.json')).not.toContain('fatal-persist-me')
 
     pending.splice(0).forEach((finish) => finish())
     await vi.advanceTimersByTimeAsync(0)
-    expect(stored.get('.posthog-rn.json')).toContain('fatal-persist-me')
+    expect(stored.get('.posthog-rn-test-token.json')).toContain('fatal-persist-me')
     expect(previous).toHaveBeenCalledTimes(1)
   })
 
@@ -109,7 +113,7 @@ describe('fatal exception persistence', () => {
 
     pending.splice(0).forEach((finish) => finish())
     await vi.advanceTimersByTimeAsync(0)
-    expect(stored.get('.posthog-rn.json')).toContain('fatal-during-preload')
+    expect(stored.get('.posthog-rn-test-token.json')).toContain('fatal-during-preload')
     expect(previous).toHaveBeenCalledTimes(1)
   })
 

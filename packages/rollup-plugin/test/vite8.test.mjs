@@ -257,3 +257,74 @@ test('lets generateBundle hooks that run after the swap read the final snippet, 
     const snippet = createChunkIdSnippet(CHUNK_ID_COMMENT.exec(chunk.code)?.[1], 'release-a')
     assert.deepEqual(seen, { 'normal-before': snippet, 'pre-after': snippet })
 })
+
+// A key in the environment of whoever runs the tests would count as credentials.
+function withoutHogKey(t) {
+    const saved = process.env.HOG_PERSONAL_API_KEY
+    delete process.env.HOG_PERSONAL_API_KEY
+    t.after(() => {
+        if (saved !== undefined) process.env.HOG_PERSONAL_API_KEY = saved
+    })
+}
+
+// A Vite app built by a fake hog that exits 3, the way hog exits without credentials. With `lockMaps`,
+// it first turns each map into a folder, which the plugin's `fs.rm` can't delete.
+async function buildWithHogExit3(t, { personalApiKey, lockMaps = false } = {}) {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-rollup-plugin-vite-'))
+    t.after(() => fs.rm(root, { recursive: true, force: true }))
+
+    const cliPath = path.join(root, 'hog.mjs')
+    await fs.writeFile(
+        cliPath,
+        `#!/usr/bin/env node
+import fs from 'node:fs'
+if (process.argv.includes('--version')) process.exit(0)
+if (${lockMaps} && process.argv.includes('upload')) {
+    for (const file of fs.readFileSync(0, 'utf8').split('\\n').filter((file) => file.endsWith('.js'))) {
+        fs.rmSync(file + '.map', { force: true })
+        fs.mkdirSync(file + '.map/locked', { recursive: true })
+    }
+}
+process.exit(3)
+`
+    )
+    await fs.chmod(cliPath, 0o755)
+    await fs.writeFile(path.join(root, 'index.html'), '<script type="module" src="/src.ts"></script>')
+    await fs.writeFile(path.join(root, 'src.ts'), 'console.log("app")')
+    t.mock.method(console, 'warn', () => {})
+
+    const result = build({
+        configFile: false,
+        root,
+        logLevel: 'silent',
+        plugins: [posthogRollupPlugin({ projectId: '1', personalApiKey, cliBinaryPath: cliPath })],
+        build: { outDir: 'dist', minify: 'oxc' },
+    })
+    return { root, result }
+}
+
+test('keeps building and ships no maps when hog has no credentials', async (t) => {
+    withoutHogKey(t)
+    const { root, result } = await buildWithHogExit3(t)
+    await result
+
+    const assets = await fs.readdir(path.join(root, 'dist', 'assets'))
+    assert.deepEqual(
+        assets.filter((file) => file.endsWith('.map')),
+        [],
+        'maps that were not uploaded must not ship'
+    )
+})
+
+test('stops the build when hog has no credentials and a map cannot be deleted', async (t) => {
+    withoutHogKey(t)
+    const { result } = await buildWithHogExit3(t, { lockMaps: true })
+
+    await assert.rejects(result, /not uploaded and could not be deleted, so the build was stopped/)
+})
+
+test('fails the build when hog exits 3 with a key, since the key needs fixing', async (t) => {
+    const { result } = await buildWithHogExit3(t, { personalApiKey: 'phx_test' })
+
+    await assert.rejects(result, /code 3/)
+})

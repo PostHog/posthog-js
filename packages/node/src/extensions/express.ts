@@ -8,9 +8,26 @@ import {
   readPostHogTracingHeaders,
 } from './tracing-headers'
 import { normalizeRequestCurrentUrl, normalizeRequestPath } from './url-utils'
-import type { Request, Response } from 'express'
 import type { ContextData } from './context/types'
 import { notifyContextListeners } from './context/listeners'
+
+// Structural subsets of Express's Request and Response, so the published types need neither @types/express nor @types/node.
+type Request = {
+  headers: Record<string, string | string[] | undefined>
+  method?: string | undefined
+  originalUrl?: string | undefined
+  path?: string | undefined
+  socket?: { remoteAddress?: string | undefined } | undefined
+  url?: string | undefined
+}
+
+type Response = {
+  destroyed: boolean
+  headersSent: boolean
+  statusCode: number
+  once(event: 'finish' | 'close', listener: () => void): unknown
+  removeListener(event: 'finish' | 'close', listener: () => void): unknown
+}
 
 type ExpressMiddleware = (req: Request, res: Response, next: () => void) => void
 

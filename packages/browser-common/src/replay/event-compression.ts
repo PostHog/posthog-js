@@ -1,7 +1,13 @@
 import { gzipSync, strFromU8, strToU8 } from 'fflate'
 import { isArray } from '@posthog/core'
 
-import { EventType, IncrementalSource, type eventWithTime, type fullSnapshotEvent } from './rrweb-types'
+import {
+    EventType,
+    IncrementalSource,
+    type eventWithTime,
+    type fullSnapshotEvent,
+    type serializedNodeWithId,
+} from './rrweb-types'
 import { circularReferenceReplacer, estimateCompressedEventSize, estimateSize } from './sessionrecording-utils'
 import { createLogger } from '../utils/logger'
 
@@ -95,6 +101,55 @@ export function shouldCompressEvent(event: eventWithTime): boolean {
             (event.data.source === IncrementalSource.Mutation ||
                 event.data.source === IncrementalSource.StyleSheetRule))
     )
+}
+
+/** DOM depth an uncompressed event may carry and still parse within capture's JSON nesting limit. */
+export const UNCOMPRESSED_MAX_DEPTH = 50
+/** Capture never parses a gzipped snapshot, so this only has to fit the call stack and the parsers that read decompressed ones. */
+export const COMPRESSED_MAX_DEPTH = 100
+
+// returns the original array when nothing changed, so an untouched tree allocates nothing
+function mapKeepingIdentity<T>(items: T[], fn: (item: T) => T): T[] {
+    let out: T[] | undefined
+    items.forEach((item, i) => {
+        const mapped = fn(item)
+        if (mapped !== item && !out) {
+            out = items.slice(0, i)
+        }
+        out?.push(mapped)
+    })
+    return out ?? items
+}
+
+function capNodeDepth(node: serializedNodeWithId, levelsLeft: number): serializedNodeWithId {
+    if (!node || !('childNodes' in node) || !isArray(node.childNodes) || node.childNodes.length === 0) {
+        return node
+    }
+    if (levelsLeft <= 1) {
+        return { ...node, childNodes: [] }
+    }
+    const childNodes = mapKeepingIdentity(node.childNodes, (child) => capNodeDepth(child, levelsLeft - 1))
+    return childNodes === node.childNodes ? node : { ...node, childNodes }
+}
+
+/** Copies only the changed path, because rrweb's mirror still holds the original serialized nodes. */
+export function capUncompressedEventDepth(event: eventWithTime): eventWithTime {
+    if (event.type === EventType.FullSnapshot && event.data) {
+        const node = capNodeDepth(event.data.node, UNCOMPRESSED_MAX_DEPTH)
+        return node === event.data.node ? event : { ...event, data: { ...event.data, node } }
+    }
+    if (
+        event.type === EventType.IncrementalSnapshot &&
+        event.data.source === IncrementalSource.Mutation &&
+        isArray(event.data.adds)
+    ) {
+        const adds = mapKeepingIdentity(event.data.adds, (add) => {
+            const node = capNodeDepth(add.node, UNCOMPRESSED_MAX_DEPTH)
+            return node === add.node ? add : { ...add, node }
+        })
+        return adds === event.data.adds ? event : { ...event, data: { ...event.data, adds } }
+    }
+    return event
 }
 
 export type CompressedEventResult = { event: eventWithTime | compressedEventWithTime; size: number }

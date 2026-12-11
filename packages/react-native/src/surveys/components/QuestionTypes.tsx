@@ -82,7 +82,7 @@ export function OpenTextQuestion({
   appearance,
   onSubmit,
 }: QuestionCommonProps & {
-  onSubmit: (text: string) => void
+  onSubmit: (text: string | null) => void
 }): JSX.Element {
   const [text, setText] = useState('')
 
@@ -97,8 +97,10 @@ export function OpenTextQuestion({
   const maxLength = getLengthFromRules(question.validation, SurveyValidationType.MaxLength)
   const requirementsHint = useMemo(() => getRequirementsHint(minLength, maxLength), [minLength, maxLength])
 
+  const isSubmitDisabled = !!validationError || text.trim() === ''
+
   const handleSubmit = () => {
-    if (validationError) {
+    if (isSubmitDisabled) {
       return
     }
     onSubmit(text.trim())
@@ -109,9 +111,10 @@ export function OpenTextQuestion({
       footer={
         <BottomSection
           text={question.buttonText ?? appearance.submitButtonText}
-          submitDisabled={!!validationError}
+          submitDisabled={isSubmitDisabled}
           appearance={appearance}
           onSubmit={handleSubmit}
+          onSkip={question.optional ? () => onSubmit(null) : undefined}
         />
       }
     >
@@ -213,10 +216,11 @@ export function RatingQuestion({
       footer={
         <BottomSection
           text={question.buttonText ?? appearance.submitButtonText}
-          submitDisabled={rating === null && !question.optional}
+          submitDisabled={rating === null}
           appearance={appearance}
           onSubmit={() => onSubmit(rating)}
           skipSubmitButton={question.skipSubmitButton}
+          onSkip={question.optional ? () => onSubmit(null) : undefined}
         />
       }
     >
@@ -387,9 +391,8 @@ export function MultipleChoiceQuestion({
         <BottomSection
           text={question.buttonText ?? appearance.submitButtonText}
           submitDisabled={
-            !question.optional &&
-            (selectedChoiceIndices.length === 0 ||
-              (selectedChoiceIndices.includes(openChoiceIndex) && openEndedInput.length === 0))
+            selectedChoiceIndices.length === 0 ||
+            (selectedChoiceIndices.includes(openChoiceIndex) && openEndedInput.trim().length === 0)
           }
           appearance={appearance}
           onSubmit={() => {
@@ -399,6 +402,7 @@ export function MultipleChoiceQuestion({
             onSubmit(allowMultiple ? result : result[0])
           }}
           skipSubmitButton={shouldSkipSubmit}
+          onSkip={question.optional ? () => onSubmit(null) : undefined}
         />
       }
     >
