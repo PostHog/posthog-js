@@ -20,5 +20,11 @@ export {
 } from './translations'
 export { canSurveyActivateRepeatedly, doesSurveyActivateByEvent, isSurveyIterationBased } from './activation'
 export { getSurveyIterationKey, isSurveyKeyForSurvey, type SurveyWithIteration } from './keys'
-export { isMatchingRegex, isValidRegex, matchPropertyFilters, propertyComparisons } from './property-matching'
+export {
+  getActionStepPropertyFilters,
+  isMatchingRegex,
+  isValidRegex,
+  matchPropertyFilters,
+  propertyComparisons,
+} from './property-matching'
 export { getDisplayOrderChoices, shuffle } from './shuffling'

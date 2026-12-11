@@ -1,6 +1,6 @@
 import type { Properties } from '@posthog/types'
 
-import type { PropertyFilters, PropertyOperator } from '../types'
+import type { ActionStepType, PropertyFilters, PropertyOperator } from '../types'
 
 export const isValidRegex = (pattern: string): boolean => {
   try {
@@ -376,6 +376,19 @@ export const propertyComparisons: Record<PropertyOperator, (targets: string[], v
       const numValue = parseFloat(value)
       return !isNaN(numValue) && targets.some((target) => numValue < parseFloat(target))
     }),
+}
+
+/** Converts action-step properties to the same filter format as survey event triggers. */
+export function getActionStepPropertyFilters(properties: ActionStepType['properties']): PropertyFilters | undefined {
+  if (!properties?.length) {
+    return undefined
+  }
+
+  return properties.reduce<PropertyFilters>((filters, { key, value, operator }) => {
+    const values = Array.isArray(value) ? value.map(String) : value == null ? [] : [String(value)]
+    filters[key] = { values, operator: operator || 'exact' }
+    return filters
+  }, Object.create(null))
 }
 
 /**
