@@ -325,11 +325,11 @@ jobs:
                         "ref": "${{ github.ref }}",
                         "repository": "${{ github.repository }}",
                         "sdk": "posthog-js",
-                        "targetRepository": ${{ toJSON(vars.DEV_REPO || 'PostHog/posthog') }},
+                        "targetRepository": ${{ toJSON(env.POSTHOG_MONOREPO) }},
                         "jobName": "posthog-upgrade",
                         "packageName": "${{ github.event.inputs.package_name }}",
                         "packageVersion": "${{ github.event.inputs.package_version || 'unknown' }}",
                         "actionUrl": "https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}",
-                        "alertText": ":warning: Downstream PostHog/posthog dependency bump failed for ${{ github.event.inputs.package_name }}@${{ github.event.inputs.package_version }}",
+                        "alertText": ${{ toJSON(format(':warning: Downstream {0} dependency bump failed for {1}@{2}', env.POSTHOG_MONOREPO, github.event.inputs.package_name, github.event.inputs.package_version)) }},
                         "alertContext": "This is the monorepo upgrade workflow, not a posthog-js release failure."
                       }
