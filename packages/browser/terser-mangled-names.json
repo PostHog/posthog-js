@@ -655,6 +655,7 @@
         "_observeGesturePath",
         "_observeRoot",
         "_observeShadowRoots",
+        "_observedRoot",
         "_observedRoots",
         "_offlineListener",
         "_onActivationChanged",
