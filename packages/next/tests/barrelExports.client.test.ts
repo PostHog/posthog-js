@@ -63,6 +63,9 @@ describe('client barrels (browser exports condition)', () => {
             'captureRequestError',
             'onRequestError',
             'createOnRequestError',
+            'register',
+            'createRegister',
+            'registerPostHog',
         ])('omits %s', (name) => {
             expect(asRecord(indexClient)[name]).toBeUndefined()
         })

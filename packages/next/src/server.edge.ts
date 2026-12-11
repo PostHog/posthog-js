@@ -8,6 +8,27 @@ import type {
     NextRequestErrorRequest,
     OnRequestErrorOptions,
 } from './server/onRequestError.types.js'
+import type { NextRegister, RegisterOptions } from './server/register.types.js'
+
+/**
+ * Edge-safe no-op helper for composing PostHog startup registration inside an
+ * existing `instrumentation.ts` `register()` function. Node.js process exception
+ * listeners are not available in the Edge runtime.
+ */
+export async function registerPostHog(_options: RegisterOptions = {}): Promise<void> {}
+
+/**
+ * Edge-safe no-op `register` hook factory. Node.js process exception listeners
+ * are not available in the Edge runtime.
+ */
+export function createRegister(_options: RegisterOptions = {}): NextRegister {
+    return () => registerPostHog()
+}
+
+/**
+ * Edge-safe no-op Next.js instrumentation `register` hook.
+ */
+export const register: NextRegister = () => registerPostHog()
 
 /**
  * Creates an edge-safe Next.js instrumentation `onRequestError` handler that
@@ -57,3 +78,4 @@ export type {
     OnRequestErrorBeforeCaptureContext,
     OnRequestErrorOptions,
 } from './server/onRequestError.types.js'
+export type { NextRegister, RegisterOptions } from './server/register.types.js'
