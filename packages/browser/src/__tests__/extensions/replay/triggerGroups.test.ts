@@ -270,7 +270,7 @@ describe('V2 Trigger Groups', () => {
                     expect(listeners.size).toBe(1)
                 })
 
-                it('adds no listener for a different linked flag once a flag matched', () => {
+                it('tracks a different linked flag after a match', () => {
                     const { linked, notify, listeners } = setUpLive({ 'beta-users': true, 'other-flag': 'control' })
                     linked.onConfig({ linkedFlag: 'beta-users' } as any, vi.fn())
                     notify()
@@ -278,8 +278,8 @@ describe('V2 Trigger Groups', () => {
                     linked.onConfig({ linkedFlag: { flag: 'other-flag', variant: 'test' } } as any, vi.fn())
                     notify()
 
-                    expect(listeners.size).toBe(0)
-                    expect(linked.linkedFlagSeen).toBe(true)
+                    expect(listeners.size).toBe(1)
+                    expect(linked.linkedFlagSeen).toBe(false)
                 })
 
                 it('keeps an override set before the config', () => {

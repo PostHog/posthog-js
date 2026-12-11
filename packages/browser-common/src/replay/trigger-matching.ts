@@ -439,6 +439,7 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
     linkedFlag: string | FlagVariant | null = null
     linkedFlagSeen: boolean = false
     private _flagListenerCleanup: () => void = () => {}
+    private _tracksActivation = false
     private _trackedFlag: { flag: string; variant: string | null } | null = null
     private _generation = 0
     private _onStarted: (flag: string, variant: string | null) => void = () => {}
@@ -481,18 +482,23 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
             : isString(this.linkedFlag)
               ? { flag: this.linkedFlag, variant: null }
               : { flag: this.linkedFlag.flag, variant: this.linkedFlag.variant || null }
-        // Once the flag matched, the gate below adds no listener, so a live listener for this flag and variant
-        // stays to keep tracking it.
+        // A new listener would replay the loaded flags over an override set since, so a live listener already
+        // tracking this flag and variant stays.
         if (
+            this._tracksActivation &&
             linkedFlag &&
             this._trackedFlag?.flag === linkedFlag.flag &&
             this._trackedFlag?.variant === linkedFlag.variant
         ) {
             return
         }
+        const wasTracking = this._tracksActivation
         this.stop()
-        if (linkedFlag && !this.linkedFlagSeen) {
+        // A flag seen before this config with no live listener tracking it (a match before a stop, or an
+        // override) stays latched.
+        if (linkedFlag && (wasTracking || !this.linkedFlagSeen)) {
             const { flag, variant } = linkedFlag
+            this._tracksActivation = true
             this._trackedFlag = linkedFlag
             // The host can call back before onFeatureFlags returns, and that callback can stop this matcher.
             const generation = this._generation
@@ -553,6 +559,7 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
         this._generation++
         this._flagListenerCleanup()
         this._flagListenerCleanup = () => {}
+        this._tracksActivation = false
         this._trackedFlag = null
     }
 }

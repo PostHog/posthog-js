@@ -7576,6 +7576,27 @@ describe('Lazy SessionRecording', () => {
                 expect(lazyRecorder['_linkedFlagMatching'].linkedFlagSeen).toBe(false)
             })
 
+            it('V1: a remote config with another linked flag that bails a pending stop() re-evaluates it', () => {
+                const liveListeners = trackFlagListeners({ 'the-flag-key': true, 'other-flag-key': false })
+                configureLinkedFlag()
+                const lazyRecorder = sessionRecording['_lazyLoadedSessionRecording']
+                expect(lazyRecorder['_linkedFlagMatching'].linkedFlagSeen).toBe(true)
+                lazyRecorder['_isStoppingAfterCompression'] = true
+                lazyRecorder['_queuedCompressionEvents'] = 1
+                lazyRecorder['_compressionQueue'] = new Promise<void>(() => {})
+                lazyRecorder['_stopRecordingProducers']()
+
+                sessionRecording.onRemoteConfig(
+                    makeFlagsResponse({ sessionRecording: { endpoint: '/s/', linkedFlag: 'other-flag-key' } })
+                )
+
+                expect(lazyRecorder.isStarted).toBe(true)
+                expect(lazyRecorder['_linkedFlagMatching'].linkedFlagSeen).toBe(false)
+                expect(lazyRecorder['_linkedFlagMatching'].linkedFlag).toBe('other-flag-key')
+                expect(liveListeners).toHaveLength(1)
+                expect(sessionRecording.status).toEqual('buffering')
+            })
+
             describe('a linked flag override with flags already loaded without the flag', () => {
                 const linkedFlagSeen = () =>
                     sessionRecording['_lazyLoadedSessionRecording']['_linkedFlagMatching'].linkedFlagSeen

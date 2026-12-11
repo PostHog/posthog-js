@@ -1080,6 +1080,7 @@
         "_trackPollingRateLimit",
         "_trackStatusZeroReachability",
         "_trackedFlag",
+        "_tracksActivation",
         "_translateSurveyForRendering",
         "_triggerGroupMatchers",
         "_triggerGroupSamplingResults",
