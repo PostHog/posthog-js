@@ -21,6 +21,8 @@ import { assignableWindow, HtmlSanitizerFactory } from './utils/globals'
 import { getExtensionLoader } from './utils/extension-loader'
 
 const BOT_REFUSE_MSG = 'Refusing to render web experiment since the viewer is a likely bot'
+// The extension loader has no timeout, and queued transforms wait for the sanitizer, so a stalled download must not block them.
+const SANITIZER_LOAD_TIMEOUT_MS = 10000
 
 export const webExperimentUrlValidationMap: Record<
     WebExperimentUrlMatchType,
@@ -377,20 +379,26 @@ export class WebExperiments implements Extension {
 
     // Without the sanitizer, HTML is skipped so a blocked or failed download never applies unsanitized markup.
     private _loadHtmlSanitizer(callback: (createHtmlSanitizer: HtmlSanitizerFactory | undefined) => void) {
-        const skipHtml = (error?: string | Event) => {
-            WebExperiments._logWarn('skipping html transforms because the sanitizer could not be loaded', error)
-            callback(undefined)
+        let settled = false
+        const settle = (createHtmlSanitizer: HtmlSanitizerFactory | undefined, error?: string | Event) => {
+            if (settled) {
+                return
+            }
+            settled = true
+            clearTimeout(timeout)
+            if (!createHtmlSanitizer) {
+                WebExperiments._logWarn('skipping html transforms because the sanitizer could not be loaded', error)
+            }
+            callback(createHtmlSanitizer)
         }
+        const timeout = setTimeout(() => settle(undefined, 'timed out'), SANITIZER_LOAD_TIMEOUT_MS)
         const loadExternalDependency = getExtensionLoader(this._instance)
         if (!loadExternalDependency) {
-            return skipHtml()
+            return settle(undefined)
         }
         loadExternalDependency(this._instance, 'web-experiments', (error) => {
             const loaded = assignableWindow.__PosthogExtensions__?.webExperiments?.createHtmlSanitizer
-            if (error || !loaded) {
-                return skipHtml(error)
-            }
-            callback(loaded)
+            settle(error ? undefined : loaded, error)
         })
     }
 

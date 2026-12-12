@@ -503,6 +503,38 @@ describe('Web Experimentation', () => {
             expect(element.innerHTML).toEqual('original')
         })
 
+        it('releases queued transforms without html when the sanitizer load stalls', () => {
+            vi.useFakeTimers()
+            try {
+                const stylesLater = {
+                    id: 2,
+                    name: 'styles later',
+                    feature_flag_key: 'styles-later',
+                    variants: { test: { transforms: [{ selector: '#set-user-properties', css: 'color:red' }] } },
+                } as unknown as WebExperiment
+                experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag, stylesLater] }
+                const element = createTestDocument()
+
+                simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up', 'styles-later': 'test' })
+                expect(element.getAttribute('style')).toBeNull()
+
+                vi.advanceTimersByTime(10_000)
+
+                expect(element.innerHTML).toEqual('original')
+                expect(element.getAttribute('style')).toEqual('color:red')
+
+                simulateFeatureFlags({ 'signup-button-test': 'variant-send-it', 'styles-later': 'test' })
+                expect(loader).toHaveBeenCalledTimes(2)
+
+                // A load that finishes after the timeout must not apply the stale variant.
+                extensions().webExperiments = loadedSanitizer
+                loader.mock.calls[0][2]()
+                expect(element.innerHTML).toEqual('original')
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+
         it('never applies unsanitized html without an extension loader', () => {
             delete extensions().loadExternalDependency
             experimentsResponse = { experiments: [mixedExperiment] }
