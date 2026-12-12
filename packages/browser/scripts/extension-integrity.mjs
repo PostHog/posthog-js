@@ -20,6 +20,7 @@ export const EXTENSION_FILES = [
     'web-vitals-with-attribution-soft-navs.js',
     'web-vitals-with-attribution.js',
     'web-vitals.js',
+    'web-experiments.js',
 ]
 
 // Same length as a real `sha384-` value, so replacing it keeps every source-map column valid.

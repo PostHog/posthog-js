@@ -1,11 +1,13 @@
 import type { Mock as VitestMock } from 'vitest'
 import DOMPurify from 'dompurify'
+import '../entrypoints/web-experiments'
 import { WebExperiments, webExperimentUrlValidationMap } from '../web-experiments'
 import { defaultConfig, PostHog } from '../posthog-core'
 import { PostHogPersistence } from '../posthog-persistence'
 import { WebExperiment } from '../web-experiments-types'
 import { RequestRouter } from '../utils/request-router'
 import { ConsentManager } from '../consent'
+import { assignableWindow, HtmlSanitizerFactory } from '../utils/globals'
 import { createMockPostHog, createMockConfig, createMockPersistence } from './helpers/posthog-instance'
 
 const sanitizerMock = vi.hoisted((): { instance?: ReturnType<typeof DOMPurify>; factoryCalls: number } => ({
@@ -209,6 +211,7 @@ describe('Web Experimentation', () => {
     it('creates its private sanitizer only for HTML transforms and reuses it', async () => {
         const factoryCalls = sanitizerMock.factoryCalls
         vi.resetModules()
+        await import('../entrypoints/web-experiments')
         const { WebExperiments: FreshWebExperiments } = await import('../web-experiments')
         webExperiment = new FreshWebExperiments(posthog)
         experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
@@ -230,6 +233,318 @@ describe('Web Experimentation', () => {
 
         expect(element.innerHTML).toEqual('Sign me up')
         expect(sanitizerMock.factoryCalls).toBe(factoryCalls + 1)
+    })
+
+    describe('lazy html sanitizer', () => {
+        const extensions = () => assignableWindow.__PosthogExtensions__!
+        let loadedSanitizer: { createHtmlSanitizer?: HtmlSanitizerFactory } | undefined
+        let loader: VitestMock
+
+        beforeEach(() => {
+            loadedSanitizer = extensions().webExperiments
+            delete extensions().webExperiments
+            loader = vi.fn()
+            extensions().loadExternalDependency = loader
+        })
+
+        afterEach(() => {
+            extensions().webExperiments = loadedSanitizer
+            delete extensions().loadExternalDependency
+        })
+
+        const mixedExperiment = {
+            ...signupButtonWebExperimentWithFeatureFlag,
+            variants: {
+                test: {
+                    transforms: [
+                        { selector: '#set-user-properties', html: '<b onclick="alert(1)">Sale</b>' },
+                        { selector: '#set-user-properties', css: 'color:red' },
+                    ],
+                },
+            },
+        } as unknown as WebExperiment
+
+        it('starts loading the sanitizer at initialization', () => {
+            webExperiment.initialize()
+
+            expect(loader).toHaveBeenCalledWith(posthog, 'web-experiments', expect.any(Function))
+        })
+
+        it.each([
+            ['flag-driven', signupButtonWebExperimentWithFeatureFlag],
+            ['url-driven', buttonWebExperimentWithUrlConditions],
+        ])('drops pending %s html when a refreshed experiment list removes it', (_name, experiment) => {
+            vi.spyOn(WebExperiments, 'getWindowLocation').mockReturnValue(
+                new URL('https://example.com/checkout') as unknown as Location
+            )
+            experimentsResponse = { experiments: [experiment] }
+            const element = createTestDocument()
+
+            if (experiment.feature_flag_key) {
+                simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up' })
+            } else {
+                webExperiment.getWebExperimentsAndEvaluateDisplayLogic()
+            }
+            expect(loader).toHaveBeenCalled()
+            experimentsResponse = { experiments: [] }
+            webExperiment.getWebExperimentsAndEvaluateDisplayLogic(true)
+            completeLoad()
+
+            expect(element.innerHTML).toEqual('original')
+        })
+
+        it.each([
+            ['web experiments are disabled', () => (posthog.config.disable_web_experiments = true)],
+            [
+                'external dependency loading is disabled',
+                () => (posthog.config.disable_external_dependency_loading = true),
+            ],
+            ['the viewer is a bot', () => vi.spyOn(webExperiment, '_is_bot').mockReturnValue(true)],
+            ['the sanitizer is already registered', () => (extensions().webExperiments = loadedSanitizer)],
+        ])('does not preload the sanitizer when %s', (_name, setup) => {
+            setup()
+
+            webExperiment.initialize()
+
+            expect(loader).not.toHaveBeenCalled()
+        })
+
+        it('applies css-only transforms without waiting for a sanitizer load', () => {
+            experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'variant-css-transform' })
+
+            expect(element.getAttribute('style')).toEqual('font-size:40px')
+            expect(loader).not.toHaveBeenCalled()
+        })
+
+        it('applies html only after the sanitizer loads', () => {
+            experimentsResponse = { experiments: [mixedExperiment] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'test' })
+
+            expect(loader).toHaveBeenCalledWith(posthog, 'web-experiments', expect.any(Function))
+            expect(element.innerHTML).toEqual('original')
+
+            extensions().webExperiments = loadedSanitizer
+            loader.mock.calls[0][2]()
+
+            expect(element.innerHTML).toEqual('<b>Sale</b>')
+            expect(element.getAttribute('style')).toEqual('color:red')
+        })
+
+        it.each([
+            ['the download fails', (cb: (error?: string) => void) => cb('blocked')],
+            ['the script does not register the sanitizer', (cb: (error?: string) => void) => cb()],
+        ])('never applies unsanitized html when %s', (_name, respond) => {
+            experimentsResponse = { experiments: [mixedExperiment] }
+            const element = createTestDocument()
+            loader.mockImplementation((_ph, _kind, cb) => respond(cb))
+
+            simulateFeatureFlags({ 'signup-button-test': 'test' })
+
+            expect(element.innerHTML).toEqual('original')
+            expect(element.getAttribute('style')).toEqual('color:red')
+        })
+
+        it.each([
+            ['another html variant', 'variant-send-it', 'Send it'],
+            ['control', 'control', 'original'],
+            ['a variant the experiment does not define', 'unknown-variant', 'original'],
+        ])('drops a pending html variant when the flag moves to %s during the load', (_name, next, expected) => {
+            experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up' })
+            simulateFeatureFlags({ 'signup-button-test': next })
+
+            extensions().webExperiments = loadedSanitizer
+            // Reverse the completion order so only the generation check can keep the earlier variant out.
+            ;[...loader.mock.calls].reverse().forEach(([, , cb]) => cb())
+
+            expect(element.innerHTML).toEqual(expected)
+        })
+
+        it('applies html when the same variant is re-evaluated during the load', () => {
+            experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up' })
+            simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up' })
+
+            extensions().webExperiments = loadedSanitizer
+            loader.mock.calls.forEach(([, , cb]) => cb())
+
+            expect(element.innerHTML).toEqual('Sign me up')
+        })
+
+        const completeLoad = () => {
+            extensions().webExperiments = loadedSanitizer
+            loader.mock.calls.forEach(([, , cb]) => cb())
+        }
+
+        it.each([
+            ['flag-driven', signupButtonWebExperimentWithFeatureFlag, 'variant-sign-up', 'Sign me up'],
+            ['url-driven', buttonWebExperimentWithUrlConditions, undefined, 'Sign up'],
+        ])(
+            'drops pending %s html when the page leaves the variant url during the load',
+            (_name, experiment, flagVariant, expected) => {
+                const location = vi
+                    .spyOn(WebExperiments, 'getWindowLocation')
+                    .mockReturnValue(new URL('https://example.com/checkout') as unknown as Location)
+                const withUrl = {
+                    ...experiment,
+                    variants: {
+                        ...experiment.variants,
+                        ...(flagVariant && {
+                            [flagVariant]: {
+                                ...experiment.variants[flagVariant],
+                                conditions: { url: 'checkout', urlMatchType: 'icontains' },
+                            },
+                        }),
+                    },
+                } as WebExperiment
+                experimentsResponse = { experiments: [withUrl] }
+                const element = createTestDocument()
+
+                if (flagVariant) {
+                    simulateFeatureFlags({ 'signup-button-test': flagVariant })
+                } else {
+                    webExperiment.getWebExperimentsAndEvaluateDisplayLogic()
+                }
+                expect(loader).toHaveBeenCalled()
+                location.mockReturnValue(new URL('https://example.com/pricing') as unknown as Location)
+                completeLoad()
+
+                expect(element.innerHTML).toEqual('original')
+
+                location.mockReturnValue(new URL('https://example.com/checkout') as unknown as Location)
+                if (flagVariant) {
+                    simulateFeatureFlags({ 'signup-button-test': flagVariant })
+                } else {
+                    webExperiment.getWebExperimentsAndEvaluateDisplayLogic()
+                }
+                expect(element.innerHTML).toEqual(expected)
+            }
+        )
+
+        it('drops pending html when a flags update no longer includes the flag', () => {
+            experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up' })
+            simulateFeatureFlags({})
+            completeLoad()
+
+            expect(element.innerHTML).toEqual('original')
+        })
+
+        it('keeps transform order across experiments while the sanitizer loads', () => {
+            const insertsChild = {
+                id: 1,
+                name: 'inserts child',
+                feature_flag_key: 'inserts-child',
+                variants: {
+                    test: { transforms: [{ selector: '#set-user-properties', html: '<b id="added">Sale</b>' }] },
+                },
+            } as unknown as WebExperiment
+            const stylesChild = {
+                id: 2,
+                name: 'styles child',
+                feature_flag_key: 'styles-child',
+                variants: { test: { transforms: [{ selector: '#added', css: 'color:red' }] } },
+            } as unknown as WebExperiment
+            experimentsResponse = { experiments: [insertsChild, stylesChild] }
+            createTestDocument()
+
+            simulateFeatureFlags({ 'inserts-child': 'test', 'styles-child': 'test' })
+            expect(loader).toHaveBeenCalledTimes(1)
+            completeLoad()
+
+            expect(document.querySelector('#added')?.getAttribute('style')).toEqual('color:red')
+        })
+
+        it('applies every experiment that shares a flag after the sanitizer loads', () => {
+            const shared = (id: number, selector: string, html: string) =>
+                ({
+                    id,
+                    name: `shared ${id}`,
+                    feature_flag_key: 'shared-flag',
+                    variants: { test: { transforms: [{ selector, html }] } },
+                }) as unknown as WebExperiment
+            document.body.innerHTML = '<div id="first">original</div><div id="second">original</div>'
+            simulateFeatureFlags({ 'shared-flag': 'test' })
+            loader.mockClear()
+            experimentsResponse = {
+                experiments: [shared(1, '#first', 'First'), shared(2, '#second', 'Second')],
+            }
+
+            webExperiment.getWebExperimentsAndEvaluateDisplayLogic(true)
+            simulateFeatureFlags({ 'shared-flag': 'test' })
+            completeLoad()
+
+            expect(document.querySelector('#first')!.innerHTML).toEqual('First')
+            expect(document.querySelector('#second')!.innerHTML).toEqual('Second')
+        })
+
+        it.each([
+            ['web experiments are disabled', () => (posthog.config.disable_web_experiments = true)],
+            ['the viewer becomes a likely bot', () => vi.spyOn(webExperiment, '_is_bot').mockReturnValue(true)],
+        ])('drops pending html when %s during the load', (_name, change) => {
+            experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up' })
+            change()
+            completeLoad()
+
+            expect(element.innerHTML).toEqual('original')
+        })
+
+        it('releases queued transforms without html when the sanitizer load stalls', () => {
+            vi.useFakeTimers()
+            try {
+                const stylesLater = {
+                    id: 2,
+                    name: 'styles later',
+                    feature_flag_key: 'styles-later',
+                    variants: { test: { transforms: [{ selector: '#set-user-properties', css: 'color:red' }] } },
+                } as unknown as WebExperiment
+                experimentsResponse = { experiments: [signupButtonWebExperimentWithFeatureFlag, stylesLater] }
+                const element = createTestDocument()
+
+                simulateFeatureFlags({ 'signup-button-test': 'variant-sign-up', 'styles-later': 'test' })
+                expect(element.getAttribute('style')).toBeNull()
+
+                vi.advanceTimersByTime(10_000)
+
+                expect(element.innerHTML).toEqual('original')
+                expect(element.getAttribute('style')).toEqual('color:red')
+
+                simulateFeatureFlags({ 'signup-button-test': 'variant-send-it', 'styles-later': 'test' })
+                expect(loader).toHaveBeenCalledTimes(2)
+
+                // A load that finishes after the timeout must not apply the stale variant.
+                extensions().webExperiments = loadedSanitizer
+                loader.mock.calls[0][2]()
+                expect(element.innerHTML).toEqual('original')
+            } finally {
+                vi.useRealTimers()
+            }
+        })
+
+        it('never applies unsanitized html without an extension loader', () => {
+            delete extensions().loadExternalDependency
+            experimentsResponse = { experiments: [mixedExperiment] }
+            const element = createTestDocument()
+
+            simulateFeatureFlags({ 'signup-button-test': 'test' })
+
+            expect(element.innerHTML).toEqual('original')
+            expect(element.getAttribute('style')).toEqual('color:red')
+        })
     })
 
     describe('bot detection', () => {

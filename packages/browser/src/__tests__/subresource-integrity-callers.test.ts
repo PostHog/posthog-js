@@ -103,6 +103,7 @@ describe('require_subresource_integrity callers', () => {
                 disable_product_tours: false,
                 disable_conversations: false,
                 integrations: { intercom: true, crispChat: true },
+                disable_web_experiments: false,
             },
             {
                 sessionRecording: { endpoint: '/s/' },
@@ -126,6 +127,7 @@ describe('require_subresource_integrity callers', () => {
             'tracing-headers',
             'intercom-integration',
             'crisp-chat-integration',
+            'web-experiments',
         ]) {
             expect(kinds).toContain(kind)
         }
