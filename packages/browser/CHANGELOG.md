@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.458.10
+
+### Patch Changes
+
+- [#6169](https://github.com/PostHog/posthog-js/pull/6169) [`f781104`](https://github.com/PostHog/posthog-js/commit/f78110447226243a9bbb2f2ba2232d02a23de613) Thanks [@ioannisj](https://github.com/ioannisj)! - Fix scroll depth (`$prev_pageview_max_scroll*` and `$prev_pageview_max_content*`) taking the previous page's values in Next.js Pages Router apps and any router that calls `pushState` before rendering the new page. These metrics will drop after upgrading: the old values were inflated, so this is a correction, not a regression.
+  (2026-12-13)
+
 ## 1.458.9
 
 ### Patch Changes

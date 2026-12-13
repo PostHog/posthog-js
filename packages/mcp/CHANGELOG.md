@@ -1,5 +1,12 @@
 # @posthog/mcp
 
+## 1.15.1
+
+### Patch Changes
+
+- [#6173](https://github.com/PostHog/posthog-js/pull/6173) [`fa6f5fd`](https://github.com/PostHog/posthog-js/commit/fa6f5fd20ef3c9a344655435e113429a583e532f) Thanks [@abhiramshaji-cyber](https://github.com/abhiramshaji-cyber)! - `posthog.shutdown()` now waits for MCP captures still inside an async `beforeSend`, so `instrumentFastMCP` hosts no longer lose them. This needs posthog-node 5.8.1 or later for `shutdown()`, and 5.39.2 or later for hosts that only call `posthog.flush()`.
+  (2026-12-13)
+
 ## 1.15.0
 
 ### Minor Changes
