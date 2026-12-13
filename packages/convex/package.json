@@ -87,7 +87,7 @@
   "devDependencies": {
     "@edge-runtime/vm": "^5.0.0",
     "@types/node": "^24.10.12",
-    "convex": "1.39.1",
+    "convex": "1.48.0",
     "convex-test": "0.0.41",
     "globals": "^17.7.0",
     "typescript": "catalog:native",
