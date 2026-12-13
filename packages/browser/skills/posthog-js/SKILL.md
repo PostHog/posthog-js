@@ -106,7 +106,7 @@ Most SDK API information is already bundled locally below. Read only the topic f
 <!-- BEGIN GENERATED INDEX -->
 | Reference file | Covers | Key signatures |
 | --- | --- | --- |
-| `./references/setup.md` | Initialize, configure, debug, and shut down the SDK | `posthog.init(token, config?, name?)`, `posthog.set_config(config)`, `posthog.debug(debug?)`, `posthog.shutdown()`, `posthog`, and 1 more |
+| `./references/setup.md` | Initialize, configure, debug, flush, and shut down the SDK | `posthog.init(token, config?, name?)`, `posthog.set_config(config)`, `posthog.debug(debug?)`, `posthog.shutdown()`, `posthog`, and 2 more |
 | `./references/config.md` | All `PostHogConfig` options and nested config types | `PostHogConfig`, `SessionRecordingOptions`, `ConfigDefaults` |
 | `./references/events.md` | Capture custom events, AI events, logs, and super properties | `posthog.capture(event_name, properties?, options?)`, `posthog.register(properties, days?)`, `posthog.register_once(properties, default_value?, days?)`, `posthog.register_for_session(properties)`, `posthog.unregister(property)`, and 7 more |
 | `./references/identity.md` | Identify users, set person properties, reset sessions, and group analytics | `posthog.identify(new_distinct_id?, userPropertiesToSet?, userPropertiesToSetOnce?)`, `posthog.reset(options?)`, `posthog.setPersonProperties(userPropertiesToSet?, userPropertiesToSetOnce?)`, `posthog.unsetPersonProperties(propertyNames)`, `posthog.createPersonProfile()`, and 8 more |

@@ -196,6 +196,18 @@ export interface PostHog {
     reset(options?: boolean | ResetOptions): void
 
     /**
+     * Send any queued events now instead of waiting for the next flush interval.
+     *
+     * @remarks
+     * The SDK keeps capturing afterwards, unlike `shutdown()`. With `request_batching: false`
+     * nothing is queued and this resolves immediately. It never throws: a failed send resolves
+     * too, and the events stay with the retry queue.
+     *
+     * @returns {Promise<void>} Resolves once the current send attempt for the queued events is complete.
+     */
+    flush(): Promise<void>
+
+    /**
      * Flush any queued events and gracefully tear down the SDK.
      *
      * @remarks

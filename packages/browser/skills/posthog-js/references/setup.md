@@ -241,3 +241,35 @@ Construct a new instance only when you need to manage a separate SDK instance ma
 const instance = new PostHog()
 instance.init('<ph_project_token>', { api_host: '<ph_client_api_host>' })
 ```
+
+### `posthog.flush`
+
+```ts
+flush(): Promise<void>;
+```
+
+Sends any queued events now instead of waiting for the next flush interval.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+Resolves once the current send attempt for the queued events is complete.
+
+#### Remarks
+
+Useful before a boundary the batch timer would miss, such as a client-side
+navigation away from the app or a test that asserts on delivered events. The SDK
+keeps capturing afterwards, unlike `shutdown()`, which tears the SDK down.
+
+Events that are already sent directly, such as captures with `send_instantly`, are
+not queued and so are unaffected. With `request_batching: false` nothing is queued
+and this resolves immediately. It never throws: a failed send resolves too, and the
+events stay with the retry queue.
+
+#### Example
+
+```js
+posthog.capture('order_completed')
+await posthog.flush()
+```

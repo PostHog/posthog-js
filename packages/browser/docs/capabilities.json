@@ -13,6 +13,7 @@
     "PostHog.createPersonProfile": "create-person-profile",
     "PostHog.debug": "debug",
     "PostHog.displaySurvey": "surveys",
+    "PostHog.flush": "flush",
     "PostHog.getActiveMatchingSurveys": "surveys",
     "PostHog.getAllFeatureFlags": "get-feature-flags",
     "PostHog.getFeatureFlag": "get-feature-flag",

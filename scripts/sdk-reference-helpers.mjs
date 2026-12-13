@@ -4,8 +4,8 @@ export const BROWSER_TOPICS = [
     {
         slug: 'setup',
         title: 'Setup',
-        description: 'Initialize, configure, debug, and shut down the SDK',
-        capabilities: ['setup', 'shutdown', 'debug'],
+        description: 'Initialize, configure, debug, flush, and shut down the SDK',
+        capabilities: ['setup', 'shutdown', 'flush', 'debug'],
     },
     {
         slug: 'events',
