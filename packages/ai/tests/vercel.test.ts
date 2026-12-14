@@ -1756,6 +1756,48 @@ describe('Vercel AI SDK - Dual Version Support', () => {
       expect(captureCall[0].properties['$ai_cache_read_input_tokens']).toBe(40)
     })
 
+    it.each([undefined, 'custom'])(
+      'marks OpenRouter V2 cache reads as inclusive with provider override %s',
+      async (override) => {
+        const modelId = 'anthropic/claude-sonnet-4'
+        const baseModel = {
+          ...createMockAnthropicV2Model(modelId, 1100, 1000),
+          provider: 'openrouter',
+          doStream: createMockStreamingModel('v2', [
+            {
+              type: 'finish',
+              usage: { inputTokens: 1100, cachedInputTokens: 1000, outputTokens: 50 },
+              finishReason: 'stop',
+            },
+          ]).doStream,
+        }
+        const model = withTracing(baseModel, mockPostHogClient, {
+          posthogDistinctId: 'test-user',
+          posthogProviderOverride: override,
+        })
+        const prompt: LanguageModelV2CallOptions['prompt'] = [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }]
+
+        await model.doGenerate({ prompt })
+        const { stream } = await model.doStream({ prompt })
+        const reader = stream.getReader()
+        while (!(await reader.read()).done) {
+          // Consume stream
+        }
+        await flushPromises()
+
+        const events = capturedEvents(mockPostHogClient)
+        expect(events).toHaveLength(2)
+        for (const event of events) {
+          expect(event.properties).toMatchObject({
+            $ai_provider: override ?? 'openrouter',
+            $ai_input_tokens: 1100,
+            $ai_cache_read_input_tokens: 1000,
+            $ai_cache_reporting_exclusive: false,
+          })
+        }
+      }
+    )
+
     it('should not subtract cache tokens for Anthropic V2', async () => {
       // V2 Anthropic model: inputTokens is already the uncached value
       const baseModel = createMockAnthropicV2Model('claude-3-sonnet', 100, 1000)
@@ -1775,6 +1817,7 @@ describe('Vercel AI SDK - Dual Version Support', () => {
       // V2 inputTokens should NOT be adjusted - stays at 100
       expect(captureCall[0].properties['$ai_input_tokens']).toBe(100)
       expect(captureCall[0].properties['$ai_cache_read_input_tokens']).toBe(1000)
+      expect(captureCall[0].properties).not.toHaveProperty('$ai_cache_reporting_exclusive')
     })
 
     it('should handle Anthropic V3 streaming with cache tokens', async () => {

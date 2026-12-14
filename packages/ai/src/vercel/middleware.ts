@@ -25,6 +25,7 @@ import {
   isPrivacyModeEnabled,
   uint8ArrayToBase64,
 } from '../utils'
+import type { TokenUsage } from '../types'
 import { captureAiGeneration } from '../captureAiGeneration'
 import { redactBase64DataUrl, sanitizeVercel } from '../sanitization'
 import { isObject, isString } from '../typeGuards'
@@ -518,15 +519,15 @@ const isAnthropicClaudeModel = (modelId: string, provider: string): boolean => {
   return /claude|anthropic/i.test(modelId)
 }
 
-// For Anthropic providers in V3, inputTokens.total is the sum of all tokens (uncached + cache read + cache write).
-// Our cost calculation expects inputTokens to be only the uncached portion for Anthropic.
-// This helper subtracts cache tokens from inputTokens for Anthropic V3 models.
-const adjustAnthropicV3CacheTokens = (
-  model: LanguageModel,
-  modelId: string,
-  provider: string,
-  usage: { inputTokens?: number; cacheReadInputTokens?: unknown; cacheCreationInputTokens?: unknown }
-): void => {
+const applyCacheAccounting = (model: LanguageModel, modelId: string, provider: string, usage: TokenUsage): void => {
+  // OpenRouter V2 reports prompt_tokens including cache reads, even for Claude.
+  // Use the underlying provider because a display override doesn't change the usage format.
+  if (model.specificationVersion === 'v2' && extractProvider(model) === 'openrouter') {
+    usage.cacheReportingExclusive = false
+    return
+  }
+
+  // Anthropic V3 totals include cache reads and writes. Ingestion expects the uncached portion.
   if (isV3Model(model) && isAnthropicClaudeModel(modelId, provider)) {
     const cacheReadTokens = (usage.cacheReadInputTokens as number) || 0
     const cacheWriteTokens = (usage.cacheCreationInputTokens as number) || 0
@@ -644,7 +645,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
             rawUsage: rawUsageData,
           }
 
-          adjustAnthropicV3CacheTokens(model, modelId, provider, usage)
+          applyCacheAccounting(model, modelId, provider, usage)
 
           // Extract finish reason - V2 returns a string, V3 returns an object with .unified
           const rawFinishReason = result.finishReason
@@ -880,7 +881,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
                 webSearchCount,
                 rawUsage: privacyMode ? { usage } : { usage, providerMetadata },
               }
-              adjustAnthropicV3CacheTokens(model, modelId, provider, finalUsage)
+              applyCacheAccounting(model, modelId, provider, finalUsage)
 
               const finishError =
                 stopReason === 'error' ? new Error('Vercel AI SDK stream finished with an error') : undefined
