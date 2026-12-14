@@ -55,6 +55,46 @@ export class RequestQueue {
         })
     }
 
+    /**
+     * Sends everything queued right now, without waiting for the flush interval, and
+     * resolves once each batch's send attempt is over. An empty queue resolves without
+     * sending anything. Unlike `unload()` the queue keeps running afterwards: the flush
+     * timer is re-armed by the next `enqueue()`.
+     */
+    flush(): Promise<void> {
+        this._clearFlushTimeout()
+
+        if (this._queue.length === 0) {
+            return Promise.resolve()
+        }
+
+        const requests = this._formatQueue()
+        const sends = Object.keys(requests).map((key) => {
+            // The public flush() is promise-based, like the other lifecycle methods.
+            // oxlint-disable-next-line compat/compat
+            return new Promise<void>((resolve) => {
+                let settled = false
+                // A retried request settles once per attempt; the flush only waits for the first.
+                const onSettled = () => {
+                    if (!settled) {
+                        settled = true
+                        resolve()
+                    }
+                }
+                try {
+                    this._sendRequest({ ...requests[key], onSettled })
+                } catch (error) {
+                    // A transport that throws before it settles must not leave the flush pending.
+                    logger.error(error)
+                    onSettled()
+                }
+            })
+        })
+
+        // oxlint-disable-next-line compat/compat
+        return Promise.all(sends).then(() => undefined)
+    }
+
     enable(): void {
         this._isPaused = false
         this._setFlushTimeout()

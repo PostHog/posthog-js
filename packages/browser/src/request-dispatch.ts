@@ -37,11 +37,13 @@ export function sendRequest(
         if (options.fireCallbackOnDrop) {
             options.callback?.({ statusCode: 0 })
         }
+        options.onSettled?.()
         return
     }
 
     if (ENQUEUE_REQUESTS) {
         instance.__request_queue.push(options)
+        options.onSettled?.()
         return
     }
 
@@ -49,6 +51,7 @@ export function sendRequest(
         if (options.fireCallbackOnDrop) {
             options.callback?.({ statusCode: 429 })
         }
+        options.onSettled?.()
         return
     }
 
@@ -85,5 +88,7 @@ export function sendRequest(
         } else {
             options.callback?.(response)
         }
+
+        options.onSettled?.()
     })
 }

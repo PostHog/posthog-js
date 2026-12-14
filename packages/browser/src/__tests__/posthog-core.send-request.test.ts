@@ -110,3 +110,56 @@ describe('_send_request onDispatch', () => {
         expect(request).not.toHaveBeenCalled()
     })
 })
+
+// `onSettled` is how a caller waiting on a send cycle, such as `flush()`, learns the
+// attempt is over. Unlike `callback` it fires on the drop paths too, so a dropped
+// request cannot leave the caller waiting forever.
+describe('_send_request onSettled', () => {
+    let posthog: PostHog
+
+    beforeEach(async () => {
+        posthog = await createPosthogInstance(uuidv7())
+        vi.mocked(request).mockReset()
+    })
+
+    it('calls onSettled once the transport answers', () => {
+        const onSettled = vi.fn()
+        vi.mocked(request).mockImplementation((_options, onResponse) => onResponse?.({ statusCode: 200 }))
+
+        posthog._send_request({ url: 'https://example.com', onSettled })
+
+        expect(onSettled).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not call onSettled before the transport answers', () => {
+        const onSettled = vi.fn()
+
+        posthog._send_request({ url: 'https://example.com', onSettled })
+
+        expect(request).toHaveBeenCalledTimes(1)
+        expect(onSettled).not.toHaveBeenCalled()
+    })
+
+    it.each([
+        [
+            'the client is not loaded',
+            (posthog: PostHog) => {
+                ;(posthog as any).__loaded = false
+            },
+        ],
+        [
+            'the server rate limits the request',
+            (posthog: PostHog) => {
+                posthog.rateLimiter.serverLimits = { events: new Date().getTime() + 60_000 }
+            },
+        ],
+    ])('calls onSettled when the request is dropped because %s', (_name, drop) => {
+        drop(posthog)
+        const onSettled = vi.fn()
+
+        posthog._send_request({ url: 'https://example.com', onSettled })
+
+        expect(request).not.toHaveBeenCalled()
+        expect(onSettled).toHaveBeenCalledTimes(1)
+    })
+})

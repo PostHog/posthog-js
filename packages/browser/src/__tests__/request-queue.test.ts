@@ -369,4 +369,81 @@ describe('RequestQueue', () => {
             )
         })
     })
+
+    describe('flush', () => {
+        let sendRequest: ReturnType<typeof vi.fn>
+        let queue: RequestQueue
+
+        beforeEach(() => {
+            sendRequest = vi.fn()
+            queue = new RequestQueue(sendRequest as any, {})
+            queue.enable()
+        })
+
+        it('resolves without sending anything when the queue is empty', async () => {
+            await queue.flush()
+
+            expect(sendRequest).not.toHaveBeenCalled()
+        })
+
+        it('sends the queued batches without waiting for the flush interval', async () => {
+            sendRequest.mockImplementation((req: QueuedRequestWithOptions) => req.onSettled?.())
+            queue.enqueue({ url: '/e', data: { event: 'foo' } })
+            queue.enqueue({ url: '/e', data: { event: 'bar' } })
+            queue.enqueue({ url: '/s', data: { event: '$snapshot' }, batchKey: 'recordings' })
+
+            await queue.flush()
+
+            expect(sendRequest).toHaveBeenCalledTimes(2)
+            expect(sendRequest.mock.calls[0][0]).toMatchObject({
+                url: '/e',
+                data: [{ event: 'foo' }, { event: 'bar' }],
+            })
+            expect(sendRequest.mock.calls[1][0]).toMatchObject({ url: '/s', batchKey: 'recordings' })
+        })
+
+        it('resolves only once every batch has settled', async () => {
+            const settles: (() => void)[] = []
+            sendRequest.mockImplementation((req: QueuedRequestWithOptions) => settles.push(() => req.onSettled?.()))
+            queue.enqueue({ url: '/e', data: { event: 'foo' } })
+            queue.enqueue({ url: '/s', data: { event: '$snapshot' }, batchKey: 'recordings' })
+
+            let resolved = false
+            const flushed = queue.flush().then(() => {
+                resolved = true
+            })
+
+            settles[0]()
+            await Promise.resolve()
+            expect(resolved).toBe(false)
+
+            settles[1]()
+            await flushed
+            expect(resolved).toBe(true)
+        })
+
+        it('resolves when a send throws', async () => {
+            sendRequest.mockImplementation(() => {
+                throw new Error('no available transport method')
+            })
+            queue.enqueue({ url: '/e', data: { event: 'foo' } })
+
+            await expect(queue.flush()).resolves.toBeUndefined()
+        })
+
+        it('leaves the queue empty and keeps accepting events afterwards', async () => {
+            sendRequest.mockImplementation((req: QueuedRequestWithOptions) => req.onSettled?.())
+            queue.enqueue({ url: '/e', data: { event: 'foo' } })
+            await queue.flush()
+            sendRequest.mockClear()
+
+            await queue.flush()
+            expect(sendRequest).not.toHaveBeenCalled()
+
+            queue.enqueue({ url: '/e', data: { event: 'bar' } })
+            await queue.flush()
+            expect(sendRequest).toHaveBeenCalledTimes(1)
+            expect(sendRequest.mock.calls[0][0]).toMatchObject({ data: [{ event: 'bar' }] })
+        })
+    })
 })

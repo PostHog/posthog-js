@@ -286,6 +286,13 @@ export interface RequestWithOptions {
      * Body encoding can run between `onDispatch` and this call.
      */
     onSend?: (url: string) => void
+    /**
+     * Called once `_send_request` has finished with this attempt, whether the transport
+     * answered or the request was dropped before the network. Unlike `callback` it fires
+     * on every path, so a caller waiting on a send cycle (for example `flush()`) always
+     * learns the attempt is over. A retried request calls it again per attempt.
+     */
+    onSettled?: () => void
 }
 
 // Queued request types - the same as a request but with additional queueing information
