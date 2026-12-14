@@ -1,5 +1,12 @@
 # posthog-react-native
 
+## 5.2.2
+
+### Patch Changes
+
+- [#6172](https://github.com/PostHog/posthog-js/pull/6172) [`5e622a6`](https://github.com/PostHog/posthog-js/commit/5e622a600640807faf4232176c060e118e475eb0) Thanks [@ioannisj](https://github.com/ioannisj)! - Stop sending `$feature_flag_called` when session replay evaluates its linked flag (`linkedFlag`) or a trigger group flag. These internal reads no longer count users as exposed to an experiment on those flags. This reverts the replay flag report added in 5.2.0.
+  (2026-12-14)
+
 ## 5.2.1
 
 ### Patch Changes

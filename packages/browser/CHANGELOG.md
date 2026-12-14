@@ -1,5 +1,14 @@
 # posthog-js
 
+## 1.459.1
+
+### Patch Changes
+
+- [#6172](https://github.com/PostHog/posthog-js/pull/6172) [`5e622a6`](https://github.com/PostHog/posthog-js/commit/5e622a600640807faf4232176c060e118e475eb0) Thanks [@ioannisj](https://github.com/ioannisj)! - Stop sending `$feature_flag_called` and `$experiment_exposure` when surveys and product tours check their linked, targeting and feature flags, and when session replay evaluates its linked flag or a trigger group flag. These internal reads no longer count users as exposed to an experiment on those flags. This reverts the replay flag read added in 1.458.0.
+  (2026-12-14)
+- Updated dependencies [[`5e622a6`](https://github.com/PostHog/posthog-js/commit/5e622a600640807faf4232176c060e118e475eb0)]:
+  - @posthog/browser-common@0.16.5
+
 ## 1.459.0
 
 ### Minor Changes
