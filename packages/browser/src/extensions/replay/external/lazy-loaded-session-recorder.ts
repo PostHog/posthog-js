@@ -1329,7 +1329,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // Let the strategy configure itself
         const strategy = this._strategy
         strategy.onRemoteConfig(config)
-        // a linked flag read captures $feature_flag_called, whose hooks can stop recording mid-setup
+        // host hooks and flags callbacks that run while the strategy configures itself can stop recording
         // an opt-out from an older core does not stop the recorder, so stop here
         if (stopGeneration === this._stopGeneration && this._instance.has_opted_out_capturing()) {
             this.stop()

@@ -23,8 +23,7 @@ import type {
     SessionRecordingTriggerGroup,
     SessionRecordingUrlTrigger,
 } from '../types/remote-config'
-import { isNullish, isBoolean, isNumber, isString, isObject, isUndefined, hasOwnProperty } from '@posthog/core'
-import { PERSISTENCE_FEATURE_FLAG_EVALUATED_AT } from '../constants'
+import { isNullish, isBoolean, isString, isObject, isUndefined, hasOwnProperty } from '@posthog/core'
 import { logger } from '../utils/logger'
 import { getTargetingUrl, type UrlTargetingInstance } from '../utils/url-targeting-utils'
 
@@ -33,7 +32,6 @@ import { getTargetingUrl, type UrlTargetingInstance } from '../utils/url-targeti
  * other hosts adapt their persistence, session properties and feature flags to it.
  */
 export interface ReplayTriggerHost extends UrlTargetingInstance {
-    config: UrlTargetingInstance['config'] & { feature_flag_cache_ttl_ms?: number }
     /** Reads a persisted property. */
     get_property(key: string): any
     /** Sets properties that are attached to events for the rest of the session. */
@@ -41,20 +39,7 @@ export interface ReplayTriggerHost extends UrlTargetingInstance {
     /** Persisted replay decisions, such as sampling and trigger activation. */
     persistence?: { register(properties: Record<string, any>): unknown; unregister(key: string): unknown } | null
     /** Observes feature flag values; returns an unsubscribe function. */
-    onFeatureFlags(
-        callback: (
-            flags: string[],
-            variants: Record<string, string | boolean>,
-            context?: { errorsLoading?: boolean }
-        ) => void
-    ): () => void
-    /** Whether events can be captured now; the linked flag is not reported while it returns false. */
-    is_capturing?(): boolean
-    /** Reads flags the way the app does, so a read sends `$feature_flag_called`. Without it the linked flag is not reported. */
-    featureFlags?: {
-        getFlagVariants(): Record<string, string | boolean>
-        getFeatureFlag(key: string): unknown
-    }
+    onFeatureFlags(callback: (flags: string[], variants: Record<string, string | boolean>) => void): () => void
 }
 
 export {
@@ -509,26 +494,20 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
         }
         const wasTracking = this._tracksActivation
         this.stop()
-        if (linkedFlag) {
+        // A flag seen before this config with no live listener tracking it (a match before a stop, or an
+        // override) stays latched.
+        if (linkedFlag && (wasTracking || !this.linkedFlagSeen)) {
             const { flag, variant } = linkedFlag
-            // A flag seen before this config with no live listener tracking it (a match before a stop, or an
-            // override) stays latched; the listener then only reports it.
-            const tracksActivation = wasTracking || !this.linkedFlagSeen
-            this._tracksActivation = tracksActivation
+            this._tracksActivation = true
             this._trackedFlag = linkedFlag
             // The host can call back before onFeatureFlags returns, and that callback can stop this matcher.
             const generation = this._generation
             const isStale = () => generation !== this._generation
-            const cleanup = this._instance.onFeatureFlags((_flags, variants, context) => {
+            const cleanup = this._instance.onFeatureFlags((_flags, variants) => {
                 if (isStale()) {
                     return
                 }
-                if (tracksActivation) {
-                    this._trackActivation(flag, variant, variants, (...args) => this._onStarted(...args))
-                }
-                if (!isStale() && !context?.errorsLoading) {
-                    this._reportFlagCalled(flag)
-                }
+                this._trackActivation(flag, variant, variants, (...args) => this._onStarted(...args))
             })
             if (isStale()) {
                 cleanup()
@@ -567,33 +546,6 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
         if (isNewActivation) {
             onStarted(linkedFlag, linkedVariant)
         }
-    }
-
-    private _reportFlagCalled(flag: string): void {
-        // The core holds a read made while capture is off and sends it at opt-in, so it would report a flag
-        // evaluated before consent. The first flags callback after opt-in reports it instead.
-        if (this._instance.is_capturing?.() === false) {
-            return
-        }
-        // Mirrors the core's staleness rule instead of reading the flag: an old pinned core reloads flags from
-        // every flags callback while the cache is stale.
-        if (this._isFlagCacheStale()) {
-            return
-        }
-        const featureFlags = this._instance.featureFlags
-        // The callback variants drop false flags; getFlagVariants keeps them and drops failed ones.
-        if (featureFlags && hasOwnProperty.call(featureFlags.getFlagVariants(), flag)) {
-            featureFlags.getFeatureFlag(flag)
-        }
-    }
-
-    private _isFlagCacheStale(): boolean {
-        const ttl = this._instance.config?.feature_flag_cache_ttl_ms
-        if (!ttl || ttl <= 0) {
-            return false
-        }
-        const evaluatedAt = this._instance.get_property(PERSISTENCE_FEATURE_FLAG_EVALUATED_AT)
-        return !isNumber(evaluatedAt) || Date.now() - evaluatedAt > ttl
     }
 
     /**
