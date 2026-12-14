@@ -303,6 +303,14 @@ const mapVercelPrompt = (
   return inputs
 }
 
+const mapSource = (source: Extract<LanguageModelStreamPart, { type: 'source' }>): OutputContentItem => ({
+  type: 'source',
+  sourceType: source.sourceType,
+  id: source.id,
+  url: ('url' in source && source.url) || '',
+  title: source.title || '',
+})
+
 const mapVercelOutput = (
   result: LanguageModelContent[],
   client: FullAiCaptureGate | undefined,
@@ -331,13 +339,7 @@ const mapVercelOutput = (
       return mapOutputFile(item, client, budget)
     }
     if (item.type === 'source') {
-      return {
-        type: 'source',
-        sourceType: item.sourceType,
-        id: item.id,
-        url: (item as any).url || '',
-        title: item.title || '',
-      }
+      return mapSource(item)
     }
     // Fallback for unknown types - try to extract text if possible
     return { type: 'text', text: truncate(JSON.stringify(item), client) }
@@ -718,6 +720,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
 
         const fileBudget = newFileBudget()
         const generatedFiles: OutputContentItem[] = []
+        const generatedSources: OutputContentItem[] = []
         // Map to track in-progress tool calls
         const toolCallsInProgress = new Map<
           string,
@@ -799,6 +802,10 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
               }
             }
 
+            if (chunk.type === 'source') {
+              generatedSources.push(mapSource(chunk))
+            }
+
             if (chunk.type === 'error') {
               hasInBandError = true
               inBandError = chunk.error
@@ -855,7 +862,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
                 }
               }
 
-              content.push(...generatedFiles)
+              content.push(...generatedFiles, ...generatedSources)
 
               const output =
                 content.length > 0
