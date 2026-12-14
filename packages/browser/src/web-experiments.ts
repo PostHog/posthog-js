@@ -157,7 +157,7 @@ export class WebExperiments implements Extension {
                                 testVariant.transforms,
                                 () =>
                                     this._experimentsGeneration === generation &&
-                                    WebExperiments._matchesTestVariant(testVariant, this._instance)
+                                    WebExperiments._matchUrlConditions(testVariant, this._instance)
                             )
                         }
                     }

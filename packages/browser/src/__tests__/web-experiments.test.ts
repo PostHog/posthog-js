@@ -503,6 +503,35 @@ describe('Web Experimentation', () => {
             expect(element.innerHTML).toEqual('original')
         })
 
+        it('applies a utm-matched variant after the page strips utm parameters during the load', () => {
+            const utm = { utm_source: 'newsletter', utm_campaign: 'marketing' }
+            experimentsResponse = {
+                experiments: [
+                    {
+                        ...buttonWebExperimentWithUrlConditions,
+                        variants: {
+                            'variant-sign-up': {
+                                conditions: { utm },
+                                transforms: [
+                                    { selector: '#set-user-properties', html: 'Sign me up', css: 'color:red' },
+                                ],
+                            },
+                        },
+                    },
+                ],
+            } as unknown as typeof experimentsResponse
+            window.history.replaceState({}, '', `/?${new URLSearchParams(utm)}`)
+            const element = createTestDocument()
+
+            webExperiment.getWebExperimentsAndEvaluateDisplayLogic()
+            expect(loader).toHaveBeenCalled()
+            window.history.replaceState({}, '', '/')
+            completeLoad()
+
+            expect(element.innerHTML).toEqual('Sign me up')
+            expect(element.getAttribute('style')).toEqual('color:red')
+        })
+
         it('releases queued transforms without html when the sanitizer load stalls', () => {
             vi.useFakeTimers()
             try {
