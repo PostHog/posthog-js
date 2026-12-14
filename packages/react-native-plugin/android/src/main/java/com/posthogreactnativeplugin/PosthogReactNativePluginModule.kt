@@ -626,12 +626,6 @@ class PosthogReactNativePluginModule(
       }
     }.getOrNull()
 
-  private fun getInt(
-    map: ReadableMap?,
-    key: String,
-    default: Int,
-  ): Int = runCatching { if (hasKey(map, key)) map?.getInt(key) ?: default else default }.getOrDefault(default)
-
   private fun logError(
     method: String,
     error: Throwable,
@@ -1049,6 +1043,12 @@ private fun getString(
   default: String,
 ): String = runCatching { if (hasKey(map, key)) map?.getString(key) ?: default else default }.getOrDefault(default)
 
+private fun getInt(
+  map: ReadableMap?,
+  key: String,
+  default: Int,
+): Int = runCatching { if (hasKey(map, key)) map?.getInt(key) ?: default else default }.getOrDefault(default)
+
 private fun getDoubleOrNull(
   map: ReadableMap?,
   key: String,
@@ -1124,7 +1124,7 @@ internal fun PostHogAndroidConfig.applySessionReplayConfig(
   sessionReplayConfig.captureLogcat =
     getBoolean(sdkReplayConfig, "captureLog", PosthogReactNativePluginModule.DEFAULT_CAPTURE_LOG)
   sessionReplayConfig.throttleDelayMs =
-    getIntOrDefault(sdkReplayConfig, "throttleDelayMs", PosthogReactNativePluginModule.DEFAULT_THROTTLE_DELAY_MS).toLong()
+    getInt(sdkReplayConfig, "throttleDelayMs", PosthogReactNativePluginModule.DEFAULT_THROTTLE_DELAY_MS).toLong()
   sessionReplayConfig.maskAllImages =
     getBoolean(sdkReplayConfig, "maskAllImages", PosthogReactNativePluginModule.DEFAULT_MASK_ALL_IMAGES)
   sessionReplayConfig.maskAllTextInputs =
@@ -1139,12 +1139,6 @@ internal fun PostHogAndroidConfig.applySessionReplayConfig(
     snapshotEndpoint = endpoint
   }
 }
-
-private fun getIntOrDefault(
-  map: ReadableMap?,
-  key: String,
-  default: Int,
-): Int = runCatching { if (hasKey(map, key)) map?.getInt(key) ?: default else default }.getOrDefault(default)
 
 internal fun applyScreenshotConfig(
   map: ReadableMap?,
