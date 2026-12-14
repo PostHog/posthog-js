@@ -137,7 +137,7 @@ class PosthogReactNativePluginModule(
           // such as after a JS reload, use it instead, unless it belongs to another project.
           val adopting = isSharedInstanceSetUp()
           if (adopting) {
-            PosthogReactNativePlugin.bridgesIdentity = isSameProjectAsRunning(projectToken, host)
+            PosthogReactNativePlugin.bridgesIdentity = isSameProjectAsRunning(PostHog.getConfig(), PosthogReactNativePlugin.ownConfig, projectToken, host)
             if (!PosthogReactNativePlugin.bridgesIdentity) {
               Log.w(
                 POSTHOG_TAG,
@@ -292,21 +292,6 @@ class PosthogReactNativePluginModule(
     reconcileAdoptedInstance(ownsInstance, config.cachePreferences, sessionId, distinctId, anonymousId, optOut, sessionReplayEnabled)
     // App code may have set PostHog up after the launch Activity was created; native dedupes the tap by message id.
     (config as? PostHogAndroidConfig)?.let { captureColdStartPushOpenIfNeeded(it) }
-  }
-
-  /**
-   * Whether the running shared instance is the project JS asks for. The host counts only on the
-   * plugin's own instance, where a different one means JS switched hosts: an app's own instance can
-   * reach the same project through a proxy or another regional host.
-   */
-  private fun isSameProjectAsRunning(
-    projectToken: String,
-    host: String,
-  ): Boolean {
-    val config = PostHog.getConfig<PostHogConfig>() ?: return false
-    // PostHogConfig trims both and replaces a blank host with the default, so compare them that way.
-    if (config.projectToken != projectToken.trim()) return false
-    return PosthogReactNativePlugin.ownConfig !== config || isSameHost(config.host, host.trim().ifEmpty { PostHogConfig.DEFAULT_HOST })
   }
 
   @ReactMethod
@@ -1097,6 +1082,23 @@ internal fun isAnotherUser(
     distinctId.isNotEmpty() &&
     nativeDistinctId != distinctId &&
     nativeDistinctId != anonymousId
+
+/**
+ * Whether the running shared instance is the project JS asks for. The host counts only on the
+ * plugin's own instance, where a different one means JS switched hosts: an app's own instance can
+ * reach the same project through a proxy or another regional host.
+ */
+internal fun isSameProjectAsRunning(
+  running: PostHogConfig?,
+  ownConfig: PostHogConfig?,
+  projectToken: String,
+  host: String,
+): Boolean {
+  if (running == null) return false
+  // PostHogConfig trims both and replaces a blank host with the default, so compare them that way.
+  if (running.projectToken != projectToken.trim()) return false
+  return ownConfig !== running || isSameHost(running.host, host.trim().ifEmpty { PostHogConfig.DEFAULT_HOST })
+}
 
 /** Whether two host URLs are the same, ignoring case and trailing slashes. */
 internal fun isSameHost(

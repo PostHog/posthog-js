@@ -5,6 +5,7 @@ import com.posthog.PostHogConfig
 import com.posthog.PostHogIntegration
 import com.posthog.PostHogInterface
 import com.posthog.internal.PostHogMemoryPreferences
+import com.posthog.internal.PostHogPreferences
 import com.posthog.internal.PostHogSessionManager
 import com.posthog.internal.replay.PostHogSessionReplayHandler
 import org.junit.After
@@ -45,8 +46,20 @@ class AdoptedInstanceTest {
     override fun onSessionIdChanged() {}
   }
 
+  // Records the consent state at the moment reset() clears the stored identity.
+  private class RecordingPreferences(
+    private val delegate: PostHogMemoryPreferences = PostHogMemoryPreferences(),
+  ) : PostHogPreferences by delegate {
+    var optedOutAtClear: Boolean? = null
+
+    override fun clear(except: List<String>) {
+      optedOutAtClear = PostHog.isOptOut()
+      delegate.clear(except)
+    }
+  }
+
   private val replay = FakeReplay()
-  private val preferences = PostHogMemoryPreferences()
+  private val preferences = RecordingPreferences()
 
   private fun setUp(
     optOut: Boolean,
@@ -149,5 +162,54 @@ class AdoptedInstanceTest {
 
     assertFalse(PostHog.isOptOut())
     assertEquals(jsSessionId, PostHogSessionManager.getActiveSessionId())
+  }
+
+  @Test
+  fun `opting out while the user changes opts out before reset() runs`() {
+    setUp(optOut = false, sessionReplay = false)
+    setIdentify(preferences, "user-a", PostHog.getAnonymousId())
+
+    adopt(optOut = true, sessionReplayEnabled = false, distinctId = "user-b")
+
+    assertEquals(true, preferences.optedOutAtClear)
+    assertTrue(PostHog.isOptOut())
+    assertEquals("user-b", PostHog.distinctId())
+  }
+
+  @Test
+  fun `an omitted opt-out keeps the native consent`() {
+    setUp(optOut = true, sessionReplay = false)
+    adopt(optOut = null, sessionReplayEnabled = false)
+    assertTrue(PostHog.isOptOut())
+
+    PostHog.close()
+    setUp(optOut = false, sessionReplay = false)
+    adopt(optOut = null, sessionReplayEnabled = false)
+    assertFalse(PostHog.isOptOut())
+  }
+
+  @Test
+  fun `the plugin's own instance must match the token and host`() {
+    val own = PostHogConfig("phc_test", "https://us.i.posthog.com")
+
+    assertTrue(isSameProjectAsRunning(own, own, " phc_test ", "HTTPS://us.i.posthog.com/"))
+    assertFalse(isSameProjectAsRunning(own, own, "phc_test", "https://eu.i.posthog.com"))
+    assertFalse(isSameProjectAsRunning(own, own, "phc_other", "https://us.i.posthog.com"))
+    assertFalse(isSameProjectAsRunning(null, null, "phc_test", "https://us.i.posthog.com"))
+  }
+
+  @Test
+  fun `a blank host matches the default host`() {
+    val own = PostHogConfig("phc_test", PostHogConfig.DEFAULT_HOST)
+
+    assertTrue(isSameProjectAsRunning(own, own, "phc_test", "  "))
+  }
+
+  @Test
+  fun `an app-owned instance must match only the token`() {
+    val appOwned = PostHogConfig("phc_test", "https://proxy.example.com")
+
+    assertTrue(isSameProjectAsRunning(appOwned, null, "phc_test", "https://us.i.posthog.com"))
+    assertFalse(isSameProjectAsRunning(appOwned, null, "phc_other", "https://proxy.example.com"))
   }
 }
