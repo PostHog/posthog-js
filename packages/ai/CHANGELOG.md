@@ -1,5 +1,12 @@
 # posthog-ai
 
+## 8.24.7
+
+### Patch Changes
+
+- [#6165](https://github.com/PostHog/posthog-js/pull/6165) [`09ba074`](https://github.com/PostHog/posthog-js/commit/09ba074ca152118dfb4012ba008d98bfc729b113) Thanks [@abhiramshaji-cyber](https://github.com/abhiramshaji-cyber)! - Capture `source` parts from Vercel AI SDK streams in `$ai_output_choices`, matching what non streamed calls already record.
+  (2026-12-14)
+
 ## 8.24.6
 
 ### Patch Changes
