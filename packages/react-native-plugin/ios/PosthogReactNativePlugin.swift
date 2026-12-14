@@ -454,7 +454,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 optOut: sdkOptions["optOut"] as? Bool,
                 sessionReplayEnabled: sessionReplayEnabled,
                 sdkReplayConfig: sdkReplayConfig,
-                decideReplayConfig: decideReplayConfig,
                 nativeErrorTrackingAutocapture: nativeErrorTrackingAutocapture,
                 pushConfig: pushConfig
             )
@@ -497,8 +496,13 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         PosthogReactNativePlugin.setBeforeSend(config, setupWindow: setupWindow)
 
         PosthogReactNativePlugin.applySessionReplayConfig(
-            config, enabled: sessionReplayEnabled, sdkReplayConfig: sdkReplayConfig, decideReplayConfig: decideReplayConfig
+            config, enabled: sessionReplayEnabled, sdkReplayConfig: sdkReplayConfig
         )
+        #if os(iOS)
+            if let endpoint = decideReplayConfig["endpoint"] as? String, !endpoint.isEmpty {
+                config.snapshotEndpoint = endpoint
+            }
+        #endif
 
         let flushAt = sdkOptions["flushAt"] as? Int ?? 20
         config.flushAt = flushAt
@@ -650,7 +654,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     /// Writes only the values that differ, so a reload that changes nothing leaves the running
     /// recorder's config alone. `willChange` runs once, before the first write.
     private static func applySessionReplayConfig(
-        _ config: PostHogConfig, enabled: Bool, sdkReplayConfig: [String: Any], decideReplayConfig: [String: Any],
+        _ config: PostHogConfig, enabled: Bool, sdkReplayConfig: [String: Any],
         willChange: (() -> Void)? = nil
     ) {
         #if os(iOS)
@@ -683,11 +687,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
 
             // posthog-ios 4.0 removed background capture, so screenshotModeBackgroundCapture is ignored.
             update(replayConfig, \.captureMethod, sdkReplayConfig["iOSCaptureMethod"] as? String == "gpu" ? .gpu : .standard)
-
-            let endpoint = decideReplayConfig["endpoint"] as? String ?? ""
-            if !endpoint.isEmpty {
-                update(config, \.snapshotEndpoint, endpoint)
-            }
         #endif
     }
 
@@ -704,7 +703,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         optOut: Bool?,
         sessionReplayEnabled: Bool,
         sdkReplayConfig: [String: Any],
-        decideReplayConfig: [String: Any],
         nativeErrorTrackingAutocapture: Bool,
         pushConfig: [String: Any]
     ) {
@@ -724,10 +722,25 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         if nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture {
             hedgeLog("PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
         }
+        // Consent comes first: posthog-ios ignores replay start and stop while opted out and applies
+        // the last replay intent on optIn(), and reset() re-registers push unless opted out. Opting out
+        // also stops the recorder without clearing that intent, so the replay settings below change on
+        // a stopped recorder.
+        if optOut == true {
+            #if os(iOS)
+                // Clear the replay intent while still opted in (ignored when already opted out), so a
+                // later optIn() doesn't restart a recording JS has turned off.
+                if !sessionReplayEnabled {
+                    PostHogSDK.shared.stopSessionRecording()
+                }
+            #endif
+            PostHogSDK.shared.optOut()
+        }
         // postHogVersion stays as the first setup set it: posthog-ios reads it unsynchronized, so
-        // it can't change while the SDK runs.
+        // it can't change while the SDK runs. snapshotEndpoint does too: the recorder's uploads read
+        // it, and posthog-ios keeps it current from /config.
         PosthogReactNativePlugin.applySessionReplayConfig(
-            config, enabled: sessionReplayEnabled, sdkReplayConfig: sdkReplayConfig, decideReplayConfig: decideReplayConfig,
+            config, enabled: sessionReplayEnabled, sdkReplayConfig: sdkReplayConfig,
             willChange: {
                 // The recorder reads these while it runs; stop it first. The end of this method
                 // restarts it when JS wants replay.
@@ -744,18 +757,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             config.pushIdentityProvider = PosthogReactNativePlugin.makePushIdentityProvider()
         }
 
-        // Consent comes first: posthog-ios ignores replay start and stop while opted out and applies
-        // the last replay intent on optIn(), and reset() re-registers push unless opted out.
-        if optOut == true {
-            #if os(iOS)
-                // Clear the replay intent while still opted in (ignored when already opted out), so a
-                // later optIn() doesn't restart a recording JS has turned off.
-                if !sessionReplayEnabled {
-                    PostHogSDK.shared.stopSessionRecording()
-                }
-            #endif
-            PostHogSDK.shared.optOut()
-        }
         let switchedUser = isAnotherUser(
             PostHogSDK.shared.getDistinctId(), nativeAnonymousId: PostHogSDK.shared.getAnonymousId(),
             distinctId: distinctId, anonymousId: anonymousId
