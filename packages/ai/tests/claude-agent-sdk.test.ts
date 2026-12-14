@@ -500,6 +500,17 @@ describe('Claude Agent SDK integration', () => {
     ])
   })
 
+  it('still records a generation when a cut-short turn only held a redacted thinking block', async () => {
+    const client = createMockClient()
+    queryMock.mockReturnValue(
+      scriptedQuery([assistantMessage([{ type: 'redacted_thinking', data: 'EqQBCkYIBRgCIkB' }])])
+    )
+
+    await drain(instrument({ client }).query({ prompt: 'Hi' }))
+
+    expect(capturedEvents(client, '$ai_generation')).toHaveLength(1)
+  })
+
   it.each([false, true])(
     'leaves streamed redacted thinking blocks out of the output (completed=%s)',
     async (completed) => {
