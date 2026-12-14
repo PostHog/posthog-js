@@ -1,4 +1,5 @@
 import { FetchLike } from '../types'
+import { NO_JITTER, backoffDelayMs } from './backoff'
 import { isString } from './type-utils'
 
 export * from './bot-detection'
@@ -83,6 +84,22 @@ export interface RetriableOptions {
   retryCount: number
   retryDelay: number
   retryCheck: (err: unknown) => boolean
+  /**
+   * Doubles `retryDelay` before each later retry, bounded by `maxRetryDelay`. Without it every
+   * retry waits the same `retryDelay`.
+   */
+  exponentialBackoff?: boolean
+  /** Upper bound for an exponentially backed off delay. */
+  maxRetryDelay?: number
+}
+
+function retryDelayFor(props: RetriableOptions, retryNumber: number): number {
+  if (!props.exponentialBackoff) {
+    return props.retryDelay
+  }
+  // No jitter: a caller waiting on this retry has a floor to honor, and spreading a fleet must
+  // never move the retry earlier than that floor.
+  return backoffDelayMs(props.retryDelay, retryNumber, NO_JITTER, props.maxRetryDelay)
 }
 
 export async function retriable<T>(fn: () => Promise<T>, props: RetriableOptions): Promise<T> {
@@ -91,7 +108,7 @@ export async function retriable<T>(fn: () => Promise<T>, props: RetriableOptions
   for (let i = 0; i < props.retryCount + 1; i++) {
     if (i > 0) {
       // don't wait when it's the last try
-      await new Promise<void>((r) => setTimeout(r, props.retryDelay))
+      await new Promise<void>((r) => setTimeout(r, retryDelayFor(props, i)))
     }
 
     try {

@@ -1664,7 +1664,7 @@ describe('PostHog Feature Flags v4', () => {
 
         const resultPromise = posthog.getFlags('distinct-id')
         await waitForPromises()
-        await vi.advanceTimersByTimeAsync(1)
+        await vi.advanceTimersByTimeAsync(300)
         const result = await resultPromise
 
         expect(result.success).toBe(true)
@@ -1719,7 +1719,7 @@ describe('PostHog Feature Flags v4', () => {
         const resultPromise = posthog.getFlags('distinct-id')
         await waitForPromises()
         await vi.advanceTimersByTimeAsync(1000)
-        await vi.advanceTimersByTimeAsync(1)
+        await vi.advanceTimersByTimeAsync(300)
         const result = await resultPromise
 
         expect(result.success).toBe(true)
@@ -1753,14 +1753,64 @@ describe('PostHog Feature Flags v4', () => {
 
         const resultPromise = posthog.getFlags('distinct-id')
         await waitForPromises()
-        await vi.advanceTimersByTimeAsync(1)
-        await vi.advanceTimersByTimeAsync(1)
+        await vi.advanceTimersByTimeAsync(300)
+        await vi.advanceTimersByTimeAsync(600)
 
         await expect(resultPromise).resolves.toEqual({
           success: false,
           error: { type: 'api_error', statusCode: status },
         })
         expect(mocks.fetch).toHaveBeenCalledTimes(3)
+      })
+
+      it('should back off 300ms before the first flag retry and 600ms before the second', async () => {
+        let flagsRequestCount = 0
+        ;[posthog, mocks] = createTestClient(
+          'TEST_API_KEY',
+          { flushAt: 1, fetchRetryDelay: 3000, featureFlagsRequestMaxRetries: 2 },
+          (_mocks) => {
+            _mocks.fetch.mockImplementation((url) => {
+              if (url.includes('/flags/')) {
+                flagsRequestCount++
+                if (flagsRequestCount < 3) {
+                  return Promise.reject(new TypeError('Failed to fetch'))
+                }
+                return Promise.resolve({
+                  status: 200,
+                  text: () => Promise.resolve('ok'),
+                  json: () =>
+                    Promise.resolve({
+                      flags: createMockFeatureFlags(),
+                      requestId: 'retry-backoff',
+                      evaluatedAt: 1640995200000,
+                    }),
+                })
+              }
+              return Promise.resolve({
+                status: 200,
+                text: () => Promise.resolve('ok'),
+                json: () => Promise.resolve({ status: 'ok' }),
+              })
+            })
+          }
+        )
+
+        const resultPromise = posthog.getFlags('distinct-id')
+        await waitForPromises()
+        expect(flagsRequestCount).toBe(1)
+
+        await vi.advanceTimersByTimeAsync(299)
+        expect(flagsRequestCount).toBe(1)
+        await vi.advanceTimersByTimeAsync(1)
+        expect(flagsRequestCount).toBe(2)
+
+        await vi.advanceTimersByTimeAsync(599)
+        expect(flagsRequestCount).toBe(2)
+        await vi.advanceTimersByTimeAsync(1)
+        const result = await resultPromise
+
+        expect(flagsRequestCount).toBe(3)
+        expect(result.success).toBe(true)
       })
 
       it('should not retry when featureFlagsRequestMaxRetries is 0', async () => {
@@ -1845,7 +1895,7 @@ describe('PostHog Feature Flags v4', () => {
 
         const resultPromise = posthog.getFlags('distinct-id')
         await waitForPromises()
-        await vi.advanceTimersByTimeAsync(1)
+        await vi.advanceTimersByTimeAsync(300)
         const result = await resultPromise
 
         expect(result.success).toBe(true)

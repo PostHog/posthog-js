@@ -228,6 +228,14 @@ function isRetryableFlagsFetchError(
 }
 
 /**
+ * Flag evaluation blocks the caller, so its retries back off from 300ms rather than waiting the
+ * general-purpose ingestion delay. Each later retry doubles — 300ms, 600ms, 1200ms — up to
+ * {@link FLAGS_MAX_RETRY_DELAY_MS}, so a large configured retry count stays bounded.
+ */
+const FLAGS_RETRY_DELAY_MS = 300
+const FLAGS_MAX_RETRY_DELAY_MS = 3000
+
+/**
  * Ceiling on what the SDK will put on the wire: a body over it is reported as
  * too large without a request being made, and a batch of one that still exceeds
  * it is dropped. The ingestion service decompresses a `Content-Encoding: gzip`
@@ -914,7 +922,13 @@ export abstract class PostHogCoreStateless {
         type: 'required',
         consume: (response) => response.json() as Promise<PostHogV1FlagsResponse | PostHogV2FlagsResponse>,
       },
-      { retryCount: this.featureFlagsRequestMaxRetries, retryCheck: isRetryableFlagsFetchError },
+      {
+        retryCount: this.featureFlagsRequestMaxRetries,
+        retryCheck: isRetryableFlagsFetchError,
+        retryDelay: FLAGS_RETRY_DELAY_MS,
+        exponentialBackoff: true,
+        maxRetryDelay: FLAGS_MAX_RETRY_DELAY_MS,
+      },
       this.featureFlagsRequestTimeoutMs
     )
       .then((response) => ({ success: true as const, response: responseFormat.read(response) }))
