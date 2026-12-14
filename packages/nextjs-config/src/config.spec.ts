@@ -36,10 +36,7 @@ async function resolveNextConfig(
   posthogConfig = pluginConfig,
   phase = 'phase-production-build'
 ): Promise<NextConfig> {
-  const configFunction = withPostHogConfig(userConfig, posthogConfig) as unknown as (
-    phase: string,
-    context: { defaultConfig: NextConfig }
-  ) => Promise<NextConfig>
+  const configFunction = withPostHogConfig(userConfig, posthogConfig)
 
   return configFunction(phase, { defaultConfig: {} })
 }
@@ -131,10 +128,7 @@ describe('withPostHogConfig webpack sourcemaps', () => {
   })
 
   it('resolves one release for compiled client code and externalized server SDKs', async () => {
-    const configFunction = withPostHogConfig({}, pluginConfig) as unknown as (
-      phase: string,
-      context: { defaultConfig: NextConfig }
-    ) => Promise<NextConfig>
+    const configFunction = withPostHogConfig({}, pluginConfig)
     const first = await configFunction('phase-production-build', { defaultConfig: {} })
     const second = await configFunction('phase-production-build', { defaultConfig: {} })
 
@@ -199,10 +193,7 @@ describe('withPostHogConfig webpack sourcemaps', () => {
   it.each(['phase-development-server', 'phase-production-server'])(
     'does not resolve a release during %s',
     async (phase) => {
-      const configFunction = withPostHogConfig({}, pluginConfig) as unknown as (
-        phase: string,
-        context: { defaultConfig: NextConfig }
-      ) => Promise<NextConfig>
+      const configFunction = withPostHogConfig({}, pluginConfig)
       await configFunction(phase, { defaultConfig: {} })
       expect(utils.resolveReleaseId).not.toHaveBeenCalled()
     }
@@ -367,10 +358,7 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
     const processMaps = vi.spyOn(utils, 'processSourceMaps').mockResolvedValue(undefined)
     const userHook = vi.fn()
     const userCompiler = Object.freeze({ removeConsole: true, runAfterProductionCompile: userHook })
-    const configFunction = withPostHogConfig({ compiler: userCompiler }, pluginConfig) as unknown as (
-      phase: string,
-      context: { defaultConfig: NextConfig }
-    ) => Promise<NextConfig>
+    const configFunction = withPostHogConfig({ compiler: userCompiler }, pluginConfig)
 
     for (let i = 0; i < 2; i++) {
       const config = await configFunction('phase-production-build', { defaultConfig: {} })
@@ -404,10 +392,7 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
   it('enables native debug IDs and embeds one automatically resolved release id', async () => {
     vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
     const resolveRelease = vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue('resolved-release-id')
-    const configFunction = withPostHogConfig({ turbopack: { root: '/project' } }, pluginConfig) as unknown as (
-      phase: string,
-      context: { defaultConfig: NextConfig }
-    ) => Promise<NextConfig>
+    const configFunction = withPostHogConfig({ turbopack: { root: '/project' } }, pluginConfig)
 
     const first = await configFunction('phase-production-build', { defaultConfig: {} })
     const second = await configFunction('phase-production-build', { defaultConfig: {} })

@@ -15,7 +15,7 @@ type TurbopackConfigWithDebugIds = NonNullable<NextConfig['turbopack']> & { debu
 // comment inside `withPostHogConfig` for the full reasoning.
 const INVOCATION_TIMEOUT_MS = 5000
 
-export function withPostHogConfig(userNextConfig: UserProvidedConfig, posthogConfig: PluginConfig): NextConfig {
+export function withPostHogConfig(userNextConfig: UserProvidedConfig, posthogConfig: PluginConfig): NextAsyncConfig {
   const resolvedConfig = resolveConfig(posthogConfig)
   const sourceMapEnabled = resolvedConfig.sourcemaps.enabled
   const isCompilerHookSupported = utils.hasCompilerHook()
