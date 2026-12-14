@@ -908,9 +908,6 @@ importers:
       '@posthog/webpack-plugin':
         specifier: workspace:^
         version: link:../webpack-plugin
-      hog:
-        specifier: 'catalog:'
-        version: 1.0.0
       posthog-js:
         specifier: '>=1.438.5'
         version: 1.438.7(@types/react@19.2.17)(react@19.2.7)
@@ -1024,9 +1021,6 @@ importers:
       '@posthog/plugin-utils':
         specifier: workspace:^
         version: link:../plugin-utils
-      hog:
-        specifier: 'catalog:'
-        version: 1.0.0
       posthog-js:
         specifier: workspace:^
         version: link:../browser
@@ -1363,9 +1357,6 @@ importers:
       '@posthog/plugin-utils':
         specifier: workspace:^
         version: link:../plugin-utils
-      hog:
-        specifier: 'catalog:'
-        version: 1.0.0
       magic-string:
         specifier: ^0.30.17
         version: 0.30.21
@@ -1895,9 +1886,6 @@ importers:
       '@posthog/plugin-utils':
         specifier: workspace:^
         version: link:../plugin-utils
-      hog:
-        specifier: 'catalog:'
-        version: 1.0.0
     devDependencies:
       '@posthog-tooling/tsconfig-base':
         specifier: workspace:*

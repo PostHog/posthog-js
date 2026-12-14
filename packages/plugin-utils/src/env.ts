@@ -4,32 +4,14 @@ import type { LogLevel } from './config'
 export const DEFAULT_PLUGIN_HOST = 'https://us.i.posthog.com'
 
 // PostHog Cloud logins and CI OIDC tokens are for the app host, while the plugins default to the
-// ingestion host the SDK sends events to. A personal API key works with either, so a build with one
-// keeps the host it names, which an egress allowlist may already admit.
+// ingestion host the SDK sends events to. A personal API key works with either, so every Cloud build
+// uses the app host, keyed or not.
 const CLOUD_APP_HOSTS: Record<string, string> = {
     'us.i.posthog.com': 'https://us.posthog.com',
     'eu.i.posthog.com': 'https://eu.posthog.com',
 }
 
-// hog variables, and the posthog-cli variables they replace. The credentials, host and project are
-// left out: the plugin config always overrode those, so they never reached posthog-cli through a
-// plugin, and a key mapped from the environment would win over the CI job's OIDC token. The
-// dotenv file is left out because it holds posthog-cli's names, which hog doesn't read, and hog
-// stops when the file it names has no key.
-const LEGACY_ENV_VARS = {
-    HOG_DRY_RUN: 'POSTHOG_CLI_DRY_RUN',
-    HOG_RATE_LIMIT: 'POSTHOG_CLIENT_RATE_LIMIT',
-    HOG_UPLOAD_CONCURRENCY: 'POSTHOG_CLI_SOURCEMAP_UPLOAD_CONCURRENCY',
-    HOG_RELEASE_MODE: 'POSTHOG_RELEASE_MODE',
-    HOG_HOME: 'POSTHOG_HOME',
-} as const
-
-type HogEnvVar = keyof typeof LEGACY_ENV_VARS
-
 export const MIGRATION_GUIDE = 'https://posthog.com/docs/cli/migrating'
-
-// One build calls hog several times, so each variable is warned about once per process.
-const warnedVars = new Set<HogEnvVar>()
 
 // The CI providers whose OIDC token hog trades for a PostHog token, detected the way hog detects them.
 const OIDC_CI_PROVIDERS: { name: string; detect: (env: NodeJS.ProcessEnv) => boolean }[] = [
@@ -55,21 +37,6 @@ function suggestOidc(hogEnv: NodeJS.ProcessEnv): void {
     process.stderr.write(
         `[PostHog] This build runs in ${provider.name}, which can upload with the job's OIDC token instead of a personal API key. Run \`hog ci setup --scope error_tracking:write\` once in the repository, then remove the key. Migration guide: ${MIGRATION_GUIDE}\n`
     )
-}
-
-/**
- * Reads a hog variable, falling back to the posthog-cli variable it replaces, with a warning to
- * rename it. The hog variable wins when both are set.
- */
-export function readHogEnvVar(name: HogEnvVar, env: NodeJS.ProcessEnv = process.env): string | undefined {
-    const legacy = LEGACY_ENV_VARS[name]
-    if (env[legacy] && !warnedVars.has(name)) {
-        warnedVars.add(name)
-        process.stderr.write(
-            `[PostHog] ${legacy} is a posthog-cli variable. The plugins now run hog, PostHog's new CLI, and read it as ${name} for you, but the next major release will stop reading it. Rename it to ${name}. Migration guide: ${MIGRATION_GUIDE}\n`
-        )
-    }
-    return env[name] || env[legacy]
 }
 
 /**
@@ -101,13 +68,6 @@ export interface HogEnvOptions {
 export function buildHogEnv(options: HogEnvOptions, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
     const hogEnv: NodeJS.ProcessEnv = { ...env }
 
-    for (const name of Object.keys(LEGACY_ENV_VARS) as HogEnvVar[]) {
-        const value = readHogEnvVar(name, env)
-        if (value) {
-            hogEnv[name] = value
-        }
-    }
-
     // hog prints JSON when stdout is a pipe or an agent runs the build, and HOG_RAW prints the whole result as JSON.
     // Text keeps build logs readable, and makes `release` print only the id the plugins read.
     hogEnv.HOG_OUTPUT = 'text'
@@ -118,7 +78,7 @@ export function buildHogEnv(options: HogEnvOptions, env: NodeJS.ProcessEnv = pro
     if (options.host === DEFAULT_PLUGIN_HOST && env.HOG_HOST) {
         hogEnv.HOG_HOST = env.HOG_HOST
     } else {
-        hogEnv.HOG_HOST = options.personalApiKey ? options.host : toHogHost(options.host)
+        hogEnv.HOG_HOST = toHogHost(options.host)
     }
 
     if (options.projectId) {

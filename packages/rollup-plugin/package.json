@@ -34,7 +34,6 @@
         "!src/**/*.spec.ts"
     ],
     "dependencies": {
-        "hog": "catalog:",
         "@posthog/plugin-utils": "workspace:^",
         "magic-string": "^0.30.17"
     },
