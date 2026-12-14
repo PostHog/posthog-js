@@ -1,7 +1,22 @@
 import type { AutocaptureConfig, PostHogConfig, Properties } from '@posthog/types'
 import { each, entries } from './general-utils'
 
-import { isArray, isBoolean, isNullish, isString, isUndefined, includes, trim } from '@posthog/core'
+import {
+    anchoredCCRegex,
+    anchoredSSNRegex,
+    containsAnyCreditCardNumber,
+    includes,
+    isArray,
+    isBoolean,
+    isNullish,
+    isString,
+    isUndefined,
+    maxCCLength,
+    maxCheckedElementValueLength,
+    passesLuhnCheck,
+    removeCreditCardNumbers,
+    trim,
+} from '@posthog/core'
 import { logger } from './logger'
 import { getTargetingUrl, type UrlTargetingInstance } from './url-targeting-utils'
 import { isElementNode, isShadowRoot, isTag, isTextNode } from './element-utils'
@@ -684,53 +699,18 @@ function isSensitiveFormField(el: Element): boolean {
     )
 }
 
-// Define the core pattern for matching credit card numbers
-const coreCCPattern = `(4[0-9]{12}(?:[0-9]{3})?)|(5[1-5][0-9]{14})|(6(?:011|5[0-9]{2})[0-9]{12})|(3[47][0-9]{13})|(3(?:0[0-5]|[68][0-9])[0-9]{11})|((?:2131|1800|35[0-9]{3})[0-9]{11})`
-// Create the Anchored version of the regex by adding '^' at the start and '$' at the end
-const anchoredCCRegex = new RegExp(`^(?:${coreCCPattern})$`)
 // Network bodies are free-form strings, so only inspect complete, delimited number-like runs.
 const networkCCCandidateRegex = /(^|[^0-9A-Za-z_])([0-9][0-9 -]*[0-9])(?=$|[^0-9A-Za-z_])/g
 const networkCCLengths = [16, 15, 14, 13]
-// Visible text can group a card number with any whitespace, such as a non-breaking space.
-const groupedDigitsRegex = /[0-9][0-9\s-]*[0-9]/g
-const digitGroupSeparatorRegex = /([\s-]+)/
-const maxCCLength = 16
-// a card number is written in at most 5 groups; more groups means a list of numbers
-const maxCCGroups = 5
 const maxSplitCCCheckLength = 100000
 const maxSplitCCCheckNodes = 10000
-// longer element values are dropped rather than scanned, so one large attribute or text cannot slow a click
-const maxCheckedElementValueLength = 100000
 const maxUrlDecodeRounds = 4
 const maxRepeatedlyDecodedLength = 4096
 
-// Define the core pattern for matching SSNs with optional dashes
-const coreSSNPattern = `\\d{3}-?\\d{2}-?\\d{4}`
-// Create the Anchored version of the regex by adding '^' at the start and '$' at the end
-const anchoredSSNRegex = new RegExp(`^(${coreSSNPattern})$`)
 // Network bodies exclude invalid SSN/ITIN groups and candidates within longer digit runs.
 const networkSSNPattern = `(?!000|666)[0-9]{3}-?(?!00)[0-9]{2}-?(?!0000)[0-9]{4}`
 const networkSSNCandidateRegex = new RegExp(`(^|[^0-9])(${networkSSNPattern})(?=$|([^0-9]))`, 'g')
 const identifierCharacterRegex = /[0-9A-Za-z_]/
-
-function passesLuhnCheck(value: string): boolean {
-    let sum = 0
-    let shouldDouble = false
-
-    for (let i = value.length - 1; i >= 0; i--) {
-        let digit = value.charCodeAt(i) - 48
-        if (shouldDouble) {
-            digit *= 2
-            if (digit > 9) {
-                digit -= 9
-            }
-        }
-        sum += digit
-        shouldDouble = !shouldDouble
-    }
-
-    return sum % 10 === 0
-}
 
 function containsCreditCardNumber(value: string): boolean {
     networkCCCandidateRegex.lastIndex = 0
@@ -758,56 +738,6 @@ function containsCreditCardNumber(value: string): boolean {
     }
 
     return false
-}
-
-const uuidLength = 36
-
-// The digit groups of a UUID can look like a card number.
-function isInsideUuid(text: string, start: number, end: number): boolean {
-    if (end - start > uuidLength) {
-        return false
-    }
-    const windowStart = Math.max(0, start - uuidLength)
-    const uuidRegex = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
-    const nearbyText = text.slice(windowStart, end + uuidLength)
-    let match: RegExpExecArray | null
-    while ((match = uuidRegex.exec(nearbyText))) {
-        const uuidStart = windowStart + match.index
-        if (uuidStart <= start && end <= uuidStart + uuidLength) {
-            return true
-        }
-        uuidRegex.lastIndex = match.index + 1
-    }
-    return false
-}
-
-// Only whole digit groups can form a card number, so a list of unrelated numbers is kept.
-function removeCreditCardNumbers(text: string): string {
-    return text.replace(groupedDigitsRegex, (run: string, offset: number) => {
-        const end = offset + run.length
-
-        // digit groups are at the even indexes, their separators at the odd ones
-        const parts = run.split(digitGroupSeparatorRegex)
-        // every group that a match covers is removed, so an overlapping match leaves no card digits
-        let removeUpTo = -1
-        let kept = ''
-        for (let i = 0; i < parts.length; i++) {
-            if (i % 2 === 0) {
-                let digits = ''
-                const lastGroup = Math.min(parts.length, i + 2 * maxCCGroups)
-                for (let j = i; j < lastGroup && digits.length < maxCCLength; j += 2) {
-                    digits += parts[j]
-                    if (anchoredCCRegex.test(digits) && passesLuhnCheck(digits) && !isInsideUuid(text, offset, end)) {
-                        removeUpTo = Math.max(removeUpTo, j)
-                    }
-                }
-            }
-            if (i > removeUpTo) {
-                kept += parts[i]
-            }
-        }
-        return kept
-    })
 }
 
 // Shared by every check made for one text extraction, so nested elements do not multiply the work.
@@ -1001,9 +931,6 @@ function decodeUrlEscapes(value: string): string {
 function containsPlainOrEncodedCreditCardNumber(text: string): boolean {
     return containsGroupedCreditCardNumber(text) || containsEncodedCreditCardNumber(text)
 }
-
-const containsAnyCreditCardNumber = (value: string): boolean =>
-    anchoredCCRegex.test(value.replace(/[- ]/g, '')) || containsGroupedCreditCardNumber(value)
 
 // a value can be encoded more than once, such as a link inside another link's query. A value that is
 // still encoded when the decoding stops could hide a card number, so it counts as one.
