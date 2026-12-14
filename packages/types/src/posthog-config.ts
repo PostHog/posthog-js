@@ -2081,7 +2081,8 @@ export interface PostHogConfig {
      * A function that is called when a request to the PostHog API fails.
      *
      * This includes requests that get no HTTP response at all, such as ones blocked by an ad blocker or lost
-     * to a network error, CORS or a timeout. Those have `statusCode` 0 and the underlying error in `error`.
+     * to a network error, CORS or a timeout. Those have `statusCode` 0. `error` holds the underlying error when
+     * the transport reports one, and can be missing, for example when an XHR request fails without timing out.
      * It is called for every failed attempt, so a request that is retried can call it more than once.
      *
      * @param error - The `RequestResponse` object that occurred.
