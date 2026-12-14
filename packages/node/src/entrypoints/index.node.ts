@@ -16,8 +16,34 @@ import type { CaptureCompressor } from '@posthog/core/capture-v1'
 import { zlibCompressor } from '../compression.node'
 import { gzipCompress } from '../gzip.node'
 import { hostOsResourceAttributes } from '../host-os.node'
+import { holdForExitFlush, registerExitFlush, unregisterExitFlush } from '../flush-on-exit.node'
 
 export class PostHog extends PostHogBackendClient {
+  protected override registerExitFlush(): void {
+    try {
+      registerExitFlush(this, (deadlineMs) => void this.flushBeforeExit(deadlineMs))
+    } catch (error) {
+      this._logger.error('Failed to register the flush on exit:', error)
+    }
+  }
+
+  protected override holdForExitFlush(holding: boolean): void {
+    try {
+      holdForExitFlush(this, holding)
+    } catch (error) {
+      this._logger.error('Failed to keep the client for the flush on exit:', error)
+    }
+  }
+
+  override async _shutdown(shutdownTimeoutMs?: number): Promise<void> {
+    try {
+      unregisterExitFlush(this)
+    } catch {
+      // Shutdown sends everything the exit flush would.
+    }
+    return super._shutdown(shutdownTimeoutMs)
+  }
+
   getLibraryId(): string {
     return 'posthog-node'
   }
