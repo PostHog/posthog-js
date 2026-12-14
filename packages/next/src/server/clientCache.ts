@@ -9,6 +9,7 @@ type CacheablePostHogOptions = {
     before_send?: unknown
     privacyMode?: boolean
     disabled?: boolean
+    defaultOptIn?: boolean
 }
 
 type PostHogConstructor<TClient, TOptions extends CacheablePostHogOptions> = new (
@@ -20,6 +21,7 @@ type PrivacyProfile = {
     beforeSend: unknown[]
     privacyMode: boolean
     disabled: boolean
+    defaultOptOut: boolean
 }
 
 type CacheMeta = {
@@ -78,6 +80,9 @@ function computePrivacyFlags(options?: CacheablePostHogOptions): string {
     if (options?.disabled === true) {
         flags += 'd'
     }
+    if (options?.defaultOptIn === false) {
+        flags += 'o'
+    }
     return flags
 }
 
@@ -87,6 +92,7 @@ function toPrivacyProfile(options?: CacheablePostHogOptions): PrivacyProfile {
         beforeSend: hasBeforeSend(beforeSend) ? (isArray(beforeSend) ? [...beforeSend] : [beforeSend]) : [],
         privacyMode: options?.privacyMode === true,
         disabled: options?.disabled === true,
+        defaultOptOut: options?.defaultOptIn === false,
     }
 }
 
@@ -110,7 +116,8 @@ function inheritBaselineProtections<TOptions extends CacheablePostHogOptions>(
     const inheritedBeforeSend = baseline.beforeSend.filter((hook) => !requested.beforeSend.includes(hook))
     const inheritPrivacyMode = baseline.privacyMode && !requested.privacyMode
     const inheritDisabled = baseline.disabled && !requested.disabled
-    if (inheritedBeforeSend.length === 0 && !inheritPrivacyMode && !inheritDisabled) {
+    const inheritDefaultOptOut = baseline.defaultOptOut && !requested.defaultOptOut
+    if (inheritedBeforeSend.length === 0 && !inheritPrivacyMode && !inheritDisabled && !inheritDefaultOptOut) {
         return options
     }
     const { before_send: _beforeSendAlias, ...rest } = options ?? {}
@@ -121,6 +128,7 @@ function inheritBaselineProtections<TOptions extends CacheablePostHogOptions>(
         ...(beforeSend.length > 0 ? { beforeSend } : {}),
         ...(inheritPrivacyMode || requested.privacyMode ? { privacyMode: true } : {}),
         ...(inheritDisabled || requested.disabled ? { disabled: true } : {}),
+        ...(inheritDefaultOptOut || requested.defaultOptOut ? { defaultOptIn: false } : {}),
     } as Partial<TOptions>
 }
 
@@ -276,14 +284,14 @@ const autoDetectedWaitUntil: Promise<WaitUntil | undefined> = import(/* webpackI
  * Returns a cached PostHog client, creating one if needed.
  *
  * Clients are cached by project key + host with one-way privacy-aware lookup over
- * `beforeSend`, `privacyMode`, and `disabled`:
+ * `beforeSend`, `privacyMode`, `disabled`, and `defaultOptIn: false`:
  * - Exact privacy-profile hits reuse the cached client.
  * - Callers with a subset of privacy flags reuse an already-cached stricter client
  *   for the same project key + host so startup configuration (e.g. `createRegister`
- *   with `beforeSend` or `privacyMode`) is shared and inherited everywhere.
+ *   with `beforeSend`, `privacyMode`, or `defaultOptIn: false`) is shared and inherited everywhere.
  * - Callers requiring privacy flags not present on any cached client fail closed
  *   and receive a new client with those protections enforced, plus the `beforeSend`,
- *   `privacyMode`, and `disabled` protections of the first client for that key.
+ *   `privacyMode`, `disabled`, and `defaultOptIn: false` protections of the first client for that key.
  *
  * When an existing client is reused, subsequent calls with different non-key options
  * (e.g. `flushAt`, `flushInterval`, `secretKey`, or a different `beforeSend` function)
