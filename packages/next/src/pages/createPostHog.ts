@@ -4,26 +4,28 @@ import type { IPostHog } from 'posthog-node'
 import { getServerSidePostHog } from './getServerSidePostHog.js'
 import { getProjectTokenOption } from '../shared/config.js'
 import type { CreatePostHogConfig as AppCreatePostHogConfig } from '../server/createPostHog.js'
-import type {
-    PagesPostHogContext,
-    PostHogDistinctIdResolver as SharedPostHogDistinctIdResolver,
-} from '../shared/identity.js'
+import type { PagesPostHogContext, PagesPostHogDistinctIdResolver } from '../shared/identity.js'
 
 export type { PagesPostHogContext }
 
-export type PostHogDistinctIdResolver<TCtx extends PagesPostHogContext = PagesPostHogContext> = (
-    ctx: TCtx
-) => ReturnType<SharedPostHogDistinctIdResolver>
+/**
+ * Resolves the distinct id of the user making the current Pages Router request,
+ * from a server-side source of truth (e.g. the app's auth session).
+ *
+ * Called once per `getPostHog(ctx)` or `getPostHog(req, res)` call with a
+ * `PagesPostHogContext` (`{ req, res }`), so Pages Router auth helpers such as
+ * `getServerSession(ctx.req, ctx.res, ...)` can be used in both
+ * `getServerSideProps` and API routes. Return `null`/`undefined` when there is
+ * no authenticated user to fall back to the client-provided identity.
+ */
+export type PostHogDistinctIdResolver = PagesPostHogDistinctIdResolver
 
-export interface CreatePostHogConfig<TCtx extends PagesPostHogContext = PagesPostHogContext> extends Omit<
-    AppCreatePostHogConfig,
-    'getDistinctId'
-> {
+export interface CreatePostHogConfig extends Omit<AppCreatePostHogConfig, 'getDistinctId'> {
     /** Resolves a trusted distinct ID from the current Pages Router request. */
-    getDistinctId?: PostHogDistinctIdResolver<TCtx>
+    getDistinctId?: PostHogDistinctIdResolver
 }
 
-export interface PagesCreatePostHogResult<TCtx extends PagesPostHogContext = PagesPostHogContext> {
+export interface PagesCreatePostHogResult {
     /**
      * Returns a PostHog server client scoped to the current request.
      *
@@ -37,14 +39,10 @@ export interface PagesCreatePostHogResult<TCtx extends PagesPostHogContext = Pag
      * receive non-optional `ctx.req` and `ctx.res` (for example,
      * `getServerSession(ctx.req, ctx.res, authOptions)`).
      */
-    getPostHog: [Pick<TCtx, 'req' | 'res'>] extends [TCtx]
-        ? {
-              (req: TCtx['req'], res: TCtx['res']): Promise<IPostHog>
-              (
-                  ctx: [GetServerSidePropsContext] extends [TCtx] ? TCtx | GetServerSidePropsContext : TCtx
-              ): Promise<IPostHog>
-          }
-        : (ctx: TCtx) => Promise<IPostHog>
+    getPostHog: {
+        (req: PagesPostHogContext['req'], res: PagesPostHogContext['res']): Promise<IPostHog>
+        (ctx: PagesPostHogContext | GetServerSidePropsContext): Promise<IPostHog>
+    }
 }
 
 function isNonCallableObject(value: unknown): value is Record<string, unknown> {
@@ -95,27 +93,12 @@ function isPagesPostHogContext(value: unknown): value is PagesPostHogContext {
  * // pages/api/checkout.ts
  * export default async function handler(req: NextApiRequest, res: NextApiResponse) {
  *     const posthog = await getPostHog(req, res)
- *     posthog.capture({ event: 'checkout_started' })
+ *     await posthog.captureImmediate({ event: 'checkout_started' })
  *     res.status(200).json({ ok: true })
  * }
  * ```
  */
-export function createPostHog<TCtx extends PagesPostHogContext = PagesPostHogContext>(
-    config?: CreatePostHogConfig<TCtx>
-): PagesCreatePostHogResult<TCtx>
-export function createPostHog<TCtx extends PagesPostHogContext = PagesPostHogContext>(
-    config?: Omit<CreatePostHogConfig<TCtx>, 'getDistinctId'> & {
-        getDistinctId?: (ctx?: TCtx) => ReturnType<SharedPostHogDistinctIdResolver>
-    }
-): PagesCreatePostHogResult<TCtx>
-export function createPostHog(config?: CreatePostHogConfig): PagesCreatePostHogResult
-export function createPostHog<TCtx extends PagesPostHogContext = PagesPostHogContext>(
-    config: Omit<CreatePostHogConfig<TCtx>, 'getDistinctId'> & {
-        getDistinctId?: (ctx?: TCtx) => ReturnType<SharedPostHogDistinctIdResolver>
-    } = {}
-): PagesCreatePostHogResult<TCtx> {
-    const getDistinctId = config.getDistinctId as SharedPostHogDistinctIdResolver<PagesPostHogContext> | undefined
-
+export function createPostHog(config: CreatePostHogConfig = {}): PagesCreatePostHogResult {
     function getPostHog(req: PagesPostHogContext['req'], res: PagesPostHogContext['res']): Promise<IPostHog>
     function getPostHog(ctx: PagesPostHogContext | GetServerSidePropsContext): Promise<IPostHog>
     async function getPostHog(
@@ -132,9 +115,14 @@ export function createPostHog<TCtx extends PagesPostHogContext = PagesPostHogCon
                 '[PostHog Next.js] getPostHog() requires a Pages Router context ({ req, res }) or (req, res).'
             )
         }
-        return getServerSidePostHog(ctx, getProjectTokenOption(config), config.options, getDistinctId, config.consent)
+        return getServerSidePostHog(
+            ctx,
+            getProjectTokenOption(config),
+            config.options,
+            config.getDistinctId,
+            config.consent
+        )
     }
 
-    const result: PagesCreatePostHogResult = { getPostHog }
-    return result as PagesCreatePostHogResult<TCtx>
+    return { getPostHog }
 }

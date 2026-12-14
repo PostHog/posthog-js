@@ -6,6 +6,7 @@ import {
     type CreatePostHogConfig,
     type PagesCreatePostHogResult,
     type PagesPostHogContext as ExportedPagesPostHogContext,
+    type PostHogDistinctIdResolver as PagesPostHogDistinctIdResolver,
 } from '../../src/pages.js'
 
 function mockGetServerSession(
@@ -53,6 +54,7 @@ export async function checkDefaultPagesCreatePostHog(
 
     const defaultNoConfig = createPostHog()
     await defaultNoConfig.getPostHog({ req: gsspCtx.req, res: gsspCtx.res, query: {}, resolvedUrl: '/' })
+    await defaultNoConfig.getPostHog(apiReq, apiRes)
 
     // @ts-expect-error res is required when calling getPostHog positionally
     void typedResult.getPostHog(apiReq)
@@ -85,80 +87,7 @@ export function checkCreatePostHogParameters(cfg: CreatePostHogConfig): PagesCre
     return createPostHog(param)
 }
 
-export async function checkExplicitGetServerSidePropsResolver(
-    gsspCtx: GetServerSidePropsContext,
-    apiReq: NextApiRequest,
-    apiRes: NextApiResponse
-): Promise<void> {
-    const gsspOnly: PagesCreatePostHogResult<GetServerSidePropsContext> = createPostHog({
-        projectToken: 'phc_test123',
-        getDistinctId: (ctx: GetServerSidePropsContext) => ctx.resolvedUrl,
-    })
-
-    await gsspOnly.getPostHog(gsspCtx)
-
-    // @ts-expect-error resolver requires full GetServerSidePropsContext
-    void gsspOnly.getPostHog({ req: apiReq, res: apiRes })
-    // @ts-expect-error resolver requires full GetServerSidePropsContext
-    void gsspOnly.getPostHog(apiReq, apiRes)
-}
-
-export async function checkOptionalGetServerSidePropsResolver(
-    gsspCtx: GetServerSidePropsContext,
-    apiReq: NextApiRequest,
-    apiRes: NextApiResponse
-): Promise<void> {
-    const gsspOptional: PagesCreatePostHogResult<GetServerSidePropsContext> = createPostHog({
-        projectToken: 'phc_test123',
-        getDistinctId: (ctx?: GetServerSidePropsContext) => ctx?.resolvedUrl,
-    })
-
-    await gsspOptional.getPostHog(gsspCtx)
-
-    // @ts-expect-error resolver requires full GetServerSidePropsContext
-    void gsspOptional.getPostHog({ req: apiReq, res: apiRes })
-    // @ts-expect-error resolver requires full GetServerSidePropsContext
-    void gsspOptional.getPostHog(apiReq, apiRes)
-}
-
-export async function checkNarrowedApiRouteResolver(
-    gsspCtx: GetServerSidePropsContext,
-    apiReq: NextApiRequest,
-    apiRes: NextApiResponse,
-    typedApiRes: NextApiResponse<{ ok: boolean }>
-): Promise<void> {
-    const apiOnly = createPostHog({
-        projectToken: 'phc_test123',
-        getDistinctId: (ctx: { req: NextApiRequest; res: NextApiResponse }) => String(ctx.req.body ?? ''),
-    })
-
-    await apiOnly.getPostHog({ req: apiReq, res: apiRes })
-    await apiOnly.getPostHog(apiReq, apiRes)
-    await apiOnly.getPostHog(apiReq, typedApiRes)
-
-    // @ts-expect-error GetServerSidePropsContext['req'] does not satisfy NextApiRequest
-    void apiOnly.getPostHog(gsspCtx)
-    // @ts-expect-error narrowed TCtx does not widen to inline GetServerSidePropsContext literals
-    void apiOnly.getPostHog({ req: apiReq, res: apiRes, query: {}, resolvedUrl: '/' })
-    // @ts-expect-error res is required when calling getPostHog positionally
-    void apiOnly.getPostHog(apiReq)
-
-    const apiOptional = createPostHog({
-        projectToken: 'phc_test123',
-        getDistinctId: (ctx?: { req: NextApiRequest; res: NextApiResponse }) => String(ctx?.req.body ?? ''),
-    })
-
-    await apiOptional.getPostHog({ req: apiReq, res: apiRes })
-    await apiOptional.getPostHog(apiReq, apiRes)
-    await apiOptional.getPostHog(apiReq, typedApiRes)
-
-    // @ts-expect-error GetServerSidePropsContext['req'] does not satisfy NextApiRequest
-    void apiOptional.getPostHog(gsspCtx)
-    // @ts-expect-error res is required when calling getPostHog positionally
-    void apiOptional.getPostHog(apiReq)
-}
-
-export async function checkZeroArgAndSupertypeResolvers(
+export async function checkCompatibleResolverShapes(
     gsspCtx: GetServerSidePropsContext,
     apiReq: NextApiRequest,
     apiRes: NextApiResponse
@@ -170,6 +99,13 @@ export async function checkZeroArgAndSupertypeResolvers(
     await zeroArg.getPostHog(gsspCtx)
     await zeroArg.getPostHog(apiReq, apiRes)
 
+    const optionalArg: PagesCreatePostHogResult = createPostHog({
+        projectToken: 'phc_test123',
+        getDistinctId: (ctx?: ExportedPagesPostHogContext) => String(ctx?.req.headers['x-user'] ?? ''),
+    })
+    await optionalArg.getPostHog(gsspCtx)
+    await optionalArg.getPostHog(apiReq, apiRes)
+
     const httpOnly: PagesCreatePostHogResult = createPostHog({
         projectToken: 'phc_test123',
         getDistinctId: (ctx: { req: IncomingMessage; res: ServerResponse }) => String(ctx.req.headers['x-user'] ?? ''),
@@ -178,13 +114,22 @@ export async function checkZeroArgAndSupertypeResolvers(
     await httpOnly.getPostHog({ req: gsspCtx.req, res: gsspCtx.res, query: {}, resolvedUrl: '/' })
     await httpOnly.getPostHog(apiReq, apiRes)
 
-    const conflictingOptional = createPostHog({
-        projectToken: 'phc_test123',
-        getDistinctId: (ctx: ExportedPagesPostHogContext & { resolvedUrl?: number }) => String(ctx.resolvedUrl ?? ''),
+    const standaloneResolver: PagesPostHogDistinctIdResolver = (ctx) => String(ctx.req.headers['x-user'] ?? '')
+    const fromStandalone = createPostHog({ getDistinctId: standaloneResolver })
+    await fromStandalone.getPostHog(gsspCtx)
+    await fromStandalone.getPostHog(apiReq, apiRes)
+}
+
+export function checkNarrowerResolversRejected(): void {
+    createPostHog({
+        // @ts-expect-error PagesPostHogContext does not include GetServerSidePropsContext-only fields
+        getDistinctId: (ctx: GetServerSidePropsContext) => ctx.resolvedUrl,
     })
-    await conflictingOptional.getPostHog({ req: apiReq, res: apiRes })
-    // @ts-expect-error conflicting optional property prevents widening to GetServerSidePropsContext
-    void conflictingOptional.getPostHog({ req: gsspCtx.req, res: gsspCtx.res, query: {}, resolvedUrl: '/' })
+
+    createPostHog({
+        // @ts-expect-error PagesPostHogContext does not guarantee NextApiRequest-only fields
+        getDistinctId: (ctx: { req: NextApiRequest; res: NextApiResponse }) => String(ctx.req.body ?? ''),
+    })
 }
 
 export function checkRootDistinctIdResolverBackwardsCompatibility(): RootPostHogDistinctIdResolver {
