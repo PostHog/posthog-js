@@ -1,5 +1,14 @@
 # posthog-js
 
+## 1.459.2
+
+### Patch Changes
+
+- [#6096](https://github.com/PostHog/posthog-js/pull/6096) [`90c6f1d`](https://github.com/PostHog/posthog-js/commit/90c6f1d0a4e2514df918809c5cd5d8e0e51de995) Thanks [@clr182](https://github.com/clr182)! - Resolve relative CSS `url()` paths correctly when they climb above the site root (for example `../images/a.jpg` on `/sign-in`) or the page URL has a `/` in its query, so those images load in session replays.
+  (2026-12-14)
+- Updated dependencies [[`63b6b58`](https://github.com/PostHog/posthog-js/commit/63b6b5802853c6e16004ebb28ae440c1c0310c6b)]:
+  - @posthog/core@1.73.2
+
 ## 1.459.1
 
 ### Patch Changes

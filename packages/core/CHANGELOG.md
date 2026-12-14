@@ -1,5 +1,12 @@
 # @posthog/core
 
+## 1.73.2
+
+### Patch Changes
+
+- [#6125](https://github.com/PostHog/posthog-js/pull/6125) [`63b6b58`](https://github.com/PostHog/posthog-js/commit/63b6b5802853c6e16004ebb28ae440c1c0310c6b) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Send queued events, logs, metrics and spans for up to 5 seconds when a Node.js process exits on its own without calling `shutdown()`
+  (2026-12-14)
+
 ## 1.73.1
 
 ### Patch Changes
