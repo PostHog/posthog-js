@@ -25,20 +25,30 @@ export type PagesPostHogContext = Pick<GetServerSidePropsContext, 'req' | 'res'>
  * Resolves the distinct id of the user making the current request, from a
  * server-side source of truth (e.g. the app's auth session).
  *
- * In App Router/no-arg `getPostHog()`, called at most once per request with
- * `undefined` context, so it may read request-scoped state such as
- * `cookies()` / `headers()` or auth helpers like next-auth's `auth()`. In
- * Pages Router/`getPostHog(ctx)` (or `getPostHog(req, res)`), called once per
- * call with the provided `PagesPostHogContext` (`GetServerSidePropsContext` or
- * `{ req, res }` from an API route), so Pages Router auth helpers (e.g.
- * `getServerSession(ctx.req, ctx.res, ...)`) can be used. Return
- * `null`/`undefined` when there is no authenticated user
- * to fall back to the client-provided identity (PostHog cookie / tracing
- * headers).
+ * In App Router/no-arg `getPostHog()`, called at most once per request with no
+ * context argument, so it may read request-scoped state such as
+ * `cookies()` / `headers()` or auth helpers like next-auth's `auth()`. For
+ * Pages Router, use `PostHogDistinctIdResolver` from `@posthog/next/pages`,
+ * which receives `PagesPostHogContext` (`{ req, res }`). Return
+ * `null`/`undefined` when there is no authenticated user to fall back to the
+ * client-provided identity (PostHog cookie / tracing headers).
  */
-export type PostHogDistinctIdResolver<TCtx extends PagesPostHogContext = GetServerSidePropsContext> = (
-    ctx?: TCtx
+export type PostHogDistinctIdResolver = (
+    ctx?: GetServerSidePropsContext
 ) => string | null | undefined | Promise<string | null | undefined>
+
+/**
+ * Resolves the distinct id of the user making the current Pages Router request,
+ * from a server-side source of truth (e.g. the app's auth session).
+ *
+ * Called once per `getPostHog(ctx)` or `getPostHog(req, res)` call with a
+ * `PagesPostHogContext` (`{ req, res }`), so Pages Router auth helpers such as
+ * `getServerSession(ctx.req, ctx.res, ...)` can be used in both
+ * `getServerSideProps` and API routes. Return `null`/`undefined` when there is
+ * no authenticated user to fall back to the client-provided identity (PostHog
+ * cookie / tracing headers).
+ */
+export type PagesPostHogDistinctIdResolver = (ctx: PagesPostHogContext) => ReturnType<PostHogDistinctIdResolver>
 
 /**
  * Next.js implements redirect()/notFound() and dynamic-rendering bailouts as
@@ -68,12 +78,19 @@ function isNextControlFlowError(error: unknown): boolean {
  * must not break the app's request handling. Next.js control-flow errors
  * (redirect, notFound, dynamic bailouts) are rethrown.
  */
-export async function resolveServerDistinctId<TCtx extends PagesPostHogContext = PagesPostHogContext>(
-    resolver: PostHogDistinctIdResolver<TCtx>,
-    ctx?: TCtx
+export function resolveServerDistinctId(resolver: PostHogDistinctIdResolver): Promise<string | undefined>
+export function resolveServerDistinctId(
+    resolver: PagesPostHogDistinctIdResolver,
+    ctx: PagesPostHogContext
+): Promise<string | undefined>
+export async function resolveServerDistinctId(
+    resolver: PostHogDistinctIdResolver | PagesPostHogDistinctIdResolver,
+    ctx?: PagesPostHogContext
 ): Promise<string | undefined> {
     try {
-        const distinctId = await resolver(ctx)
+        const distinctId = ctx
+            ? await (resolver as PagesPostHogDistinctIdResolver)(ctx)
+            : await (resolver as PostHogDistinctIdResolver)()
         if (isNullish(distinctId)) {
             return undefined
         }

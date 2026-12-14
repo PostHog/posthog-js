@@ -6,7 +6,7 @@ import { readTracingHeaders, buildContextData } from '../shared/tracing-headers.
 import {
     resolveServerDistinctId,
     type PagesPostHogContext,
-    type PostHogDistinctIdResolver,
+    type PagesPostHogDistinctIdResolver,
 } from '../shared/identity.js'
 import { createOptedOutPostHogProxy, withRequestContext } from '../server/getPostHog.js'
 
@@ -14,7 +14,7 @@ export async function getServerSidePostHog(
     ctx: PagesPostHogContext,
     projectToken?: string,
     options?: Partial<PostHogOptions>,
-    getDistinctId?: PostHogDistinctIdResolver<PagesPostHogContext>,
+    getDistinctId?: PagesPostHogDistinctIdResolver,
     consent?: ConsentConfig
 ): Promise<IPostHog> {
     const resolvedProjectToken = resolveProjectToken(projectToken)
