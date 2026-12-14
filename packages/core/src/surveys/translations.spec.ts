@@ -143,13 +143,19 @@ describe('survey translations', () => {
       expect(result.matchedKey).toBe('fr')
     })
 
-    it('applies translations for the submit and back button labels', () => {
+    it('applies translations for the submit, back and skip button labels', () => {
       const survey = createBaseSurvey()
-      survey.appearance = { ...survey.appearance, submitButtonText: 'Submit', backButtonText: 'Back' }
+      survey.appearance = {
+        ...survey.appearance,
+        submitButtonText: 'Submit',
+        backButtonText: 'Back',
+        skipButtonText: 'Skip',
+      }
       survey.translations = {
         fr: {
           submitButtonText: 'Envoyer',
           backButtonText: 'Retour',
+          skipButtonText: 'Passer',
         },
       }
 
@@ -157,6 +163,7 @@ describe('survey translations', () => {
 
       expect(result.survey.appearance?.submitButtonText).toBe('Envoyer')
       expect(result.survey.appearance?.backButtonText).toBe('Retour')
+      expect(result.survey.appearance?.skipButtonText).toBe('Passer')
       expect(result.matchedKey).toBe('fr')
     })
 

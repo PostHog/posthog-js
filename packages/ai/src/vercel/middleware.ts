@@ -32,6 +32,15 @@ import { isFullAiCaptureEnabled, type FullAiCaptureGate } from '../captureAiEven
 
 // Union types for dual version support
 type LanguageModel = LanguageModelV2 | LanguageModelV3
+
+// Structural subset of LanguageModelV2 | LanguageModelV3, so the root `@posthog/ai` types don't require `@ai-sdk/provider`.
+interface VercelLanguageModel {
+  readonly specificationVersion: 'v2' | 'v3'
+  readonly provider: string
+  readonly modelId: string
+  doGenerate(options: never): PromiseLike<{ usage: object }>
+  doStream(options: never): PromiseLike<{ stream: ReadableStream<unknown> }>
+}
 type LanguageModelCallOptions = LanguageModelV2CallOptions | LanguageModelV3CallOptions
 type LanguageModelPrompt = LanguageModelV2Prompt | LanguageModelV3Prompt
 type LanguageModelContent = LanguageModelV2Content | LanguageModelV3Content
@@ -40,10 +49,6 @@ type LanguageModelStreamPart = LanguageModelV2StreamPart | LanguageModelV3Stream
 // Type guards
 function isV3Model(model: LanguageModel): model is LanguageModelV3 {
   return model.specificationVersion === 'v3'
-}
-
-function isV2Model(model: LanguageModel): model is LanguageModelV2 {
-  return model.specificationVersion === 'v2'
 }
 
 function getSpecificationVersion(model: unknown): unknown {
@@ -298,6 +303,14 @@ const mapVercelPrompt = (
   return inputs
 }
 
+const mapSource = (source: Extract<LanguageModelStreamPart, { type: 'source' }>): OutputContentItem => ({
+  type: 'source',
+  sourceType: source.sourceType,
+  id: source.id,
+  url: ('url' in source && source.url) || '',
+  title: source.title || '',
+})
+
 const mapVercelOutput = (
   result: LanguageModelContent[],
   client: FullAiCaptureGate | undefined,
@@ -326,13 +339,7 @@ const mapVercelOutput = (
       return mapOutputFile(item, client, budget)
     }
     if (item.type === 'source') {
-      return {
-        type: 'source',
-        sourceType: item.sourceType,
-        id: item.id,
-        url: (item as any).url || '',
-        title: item.title || '',
-      }
+      return mapSource(item)
     }
     // Fallback for unknown types - try to extract text if possible
     return { type: 'text', text: truncate(JSON.stringify(item), client) }
@@ -534,11 +541,12 @@ const adjustAnthropicV3CacheTokens = (
  * Wraps a Vercel AI SDK language model (V2 or V3) with PostHog tracing.
  * Automatically detects the model version and applies appropriate instrumentation.
  */
-export const wrapVercelLanguageModel = <T extends LanguageModel>(
-  model: T,
+export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
+  modelArg: T,
   phClient: PostHog,
   options: ClientOptions
 ): T => {
+  const model = modelArg as unknown as LanguageModel
   const specificationVersion = getSpecificationVersion(model)
   if (specificationVersion !== 'v2' && specificationVersion !== 'v3') {
     throw new Error(
@@ -712,6 +720,7 @@ export const wrapVercelLanguageModel = <T extends LanguageModel>(
 
         const fileBudget = newFileBudget()
         const generatedFiles: OutputContentItem[] = []
+        const generatedSources: OutputContentItem[] = []
         // Map to track in-progress tool calls
         const toolCallsInProgress = new Map<
           string,
@@ -793,6 +802,10 @@ export const wrapVercelLanguageModel = <T extends LanguageModel>(
               }
             }
 
+            if (chunk.type === 'source') {
+              generatedSources.push(mapSource(chunk))
+            }
+
             if (chunk.type === 'error') {
               hasInBandError = true
               inBandError = chunk.error
@@ -849,7 +862,7 @@ export const wrapVercelLanguageModel = <T extends LanguageModel>(
                 }
               }
 
-              content.push(...generatedFiles)
+              content.push(...generatedFiles, ...generatedSources)
 
               const output =
                 content.length > 0
@@ -964,6 +977,4 @@ export const wrapVercelLanguageModel = <T extends LanguageModel>(
   return wrappedModel
 }
 
-// Export type guards for external use
-export { isV2Model, isV3Model }
-export type { LanguageModel, ClientOptions }
+export type { ClientOptions }

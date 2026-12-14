@@ -4,7 +4,7 @@ PR-only, paired measurements of built Node SDKs. The benchmark implementation co
 
 ## Run locally
 
-Use Node **24.13.0**, the version pinned by `.github/workflows/node-benchmarks.yml`. Build both checkouts first, each with its own locked dependencies:
+Use Node **24.24.0**, the version pinned by `.github/workflows/node-benchmarks.yml`. Build both checkouts first, each with its own locked dependencies:
 
 ```sh
 pnpm install --frozen-lockfile --filter posthog-node...

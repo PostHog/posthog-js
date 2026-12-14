@@ -3,7 +3,12 @@ import {
   CanvasContext,
   type canvasMutationCommand,
 } from '@posthog/rrweb-types';
-import { deserializeArg, variableListFor } from './deserialize-args';
+import {
+  canvasContextMember,
+  deserializeArgLists,
+  variableListFor,
+  WebGLVariableConstructorsNames,
+} from './deserialize-args';
 
 function getContext(
   target: HTMLCanvasElement,
@@ -24,19 +29,6 @@ function getContext(
   }
 }
 
-const WebGLVariableConstructorsNames = [
-  'WebGLActiveInfo',
-  'WebGLBuffer',
-  'WebGLFramebuffer',
-  'WebGLProgram',
-  'WebGLRenderbuffer',
-  'WebGLShader',
-  'WebGLShaderPrecisionFormat',
-  'WebGLTexture',
-  'WebGLUniformLocation',
-  'WebGLVertexArrayObject',
-];
-
 function saveToWebGLVarMap(
   ctx: WebGLRenderingContext | WebGL2RenderingContext,
   result: any,
@@ -48,6 +40,32 @@ function saveToWebGLVarMap(
 
   const variables = variableListFor(ctx, name);
   if (!variables.includes(result)) variables.push(result);
+}
+
+// A recording that starts after the page set up WebGL refers to the same
+// missing objects on every frame, so each type is reported once per context.
+const reportedMissingTypes: WeakMap<object, Set<string>> = new WeakMap();
+
+function reportMissingReferences(
+  ctx: WebGLRenderingContext | WebGL2RenderingContext,
+  mutation: canvasMutationCommand,
+  missingReferences: string[],
+  errorHandler: Replayer['warnCanvasMutationFailed'],
+): void {
+  let reported = reportedMissingTypes.get(ctx);
+  if (!reported) {
+    reported = new Set();
+    reportedMissingTypes.set(ctx, reported);
+  }
+  const newTypes = Array.from(new Set(missingReferences)).filter(
+    (name) => !reported!.has(name),
+  );
+  if (newTypes.length === 0) return;
+  newTypes.forEach((name) => reported!.add(name));
+  errorHandler(
+    mutation,
+    new Error(`Missing WebGL object reference: ${newTypes.join(', ')}`),
+  );
 }
 
 export default async function webglMutation({
@@ -72,20 +90,31 @@ export default async function webglMutation({
     // if (mutation.newFrame) ctx.flush();
 
     if (mutation.setter) {
-      // skip some read-only type checks
-      (ctx as any)[mutation.property] = mutation.args[0];
+      const setter = canvasContextMember(ctx, mutation.property, 'setter');
+      setter?.call(ctx, mutation.args[0]);
       return;
     }
-    const original = ctx[
-      mutation.property as Exclude<keyof typeof ctx, 'canvas'>
-    ] as (
-      ctx: WebGLRenderingContext | WebGL2RenderingContext,
-      args: unknown[],
-    ) => void;
+    const original = canvasContextMember(ctx, mutation.property, 'method');
+    if (!original) {
+      throw new Error(`Unknown WebGL method: ${String(mutation.property)}`);
+    }
 
-    const args = await Promise.all(
-      mutation.args.map(deserializeArg(imageMap, ctx)),
+    const missingReferences: string[] = [];
+    const [args] = await deserializeArgLists(
+      imageMap,
+      ctx,
+      [mutation.args],
+      undefined,
+      missingReferences,
     );
+    // Reported before the call, because methods whose object parameter is not
+    // nullable throw on the missing object and would hide the cause. A handler
+    // that throws must not stop a command that replay can still apply.
+    try {
+      reportMissingReferences(ctx, mutation, missingReferences, errorHandler);
+    } catch {
+      // The report is best-effort.
+    }
     const result = original.apply(ctx, args);
     saveToWebGLVarMap(ctx, result);
 

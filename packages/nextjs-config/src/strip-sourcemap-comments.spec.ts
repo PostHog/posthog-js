@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
-import { stripDanglingSourceMapComments } from './strip-sourcemap-comments'
+import { deleteSourceMapFiles, stripDanglingSourceMapComments } from './strip-sourcemap-comments'
 
 describe('stripDanglingSourceMapComments', () => {
   let distDir: string
@@ -96,5 +96,32 @@ describe('stripDanglingSourceMapComments', () => {
 
   it('is a no-op when there is no static directory', async () => {
     await expect(stripDanglingSourceMapComments(path.join(distDir, 'missing'))).resolves.toBeUndefined()
+  })
+})
+
+describe('deleteSourceMapFiles', () => {
+  let root: string
+
+  beforeEach(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-nextjs-config-'))
+  })
+
+  afterEach(async () => {
+    await fs.rm(root, { recursive: true, force: true })
+  })
+
+  it('removes a link named like a map without touching what it points to or following linked folders', async () => {
+    const distDir = path.join(root, '.next')
+    const shared = path.join(root, 'shared')
+    await fs.mkdir(path.join(distDir, 'static'), { recursive: true })
+    await fs.mkdir(shared)
+    await fs.writeFile(path.join(shared, 'vendor.js.map'), '{}')
+    await fs.symlink(path.join(shared, 'vendor.js.map'), path.join(distDir, 'static/vendor.js.map'))
+    await fs.symlink(shared, path.join(distDir, 'static/linked'))
+
+    await deleteSourceMapFiles(distDir)
+
+    await expect(fs.lstat(path.join(distDir, 'static/vendor.js.map'))).rejects.toThrow()
+    await expect(fs.readFile(path.join(shared, 'vendor.js.map'), 'utf8')).resolves.toBe('{}')
   })
 })

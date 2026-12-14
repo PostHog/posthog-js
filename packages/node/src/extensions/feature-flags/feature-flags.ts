@@ -32,6 +32,7 @@ import {
   configV2HasPayloads,
   ConfigV2LocalResult,
   configV2UnresolvedReason,
+  dateInTimeZone,
   evaluateConfigV2Definition,
   isConfigVersion1,
   knownTimeZone,
@@ -45,6 +46,34 @@ import {
 const CONFIG_V2_FLAGS_CACHE_FIELD = 'flags_v2'
 
 type FlagDefinitionCacheDataWithConfigV2 = FlagDefinitionCacheData & { [CONFIG_V2_FLAGS_CACHE_FIELD]?: unknown }
+
+/** The definitions of cache data: `flags`, then the ones of another config version. */
+function definitionsOf(flagData: FlagDefinitionCacheInput): PostHogFeatureFlag[] {
+  const configV2Flags = (flagData as FlagDefinitionCacheDataWithConfigV2)[CONFIG_V2_FLAGS_CACHE_FIELD]
+  return Array.isArray(configV2Flags) ? [...flagData.flags, ...(configV2Flags as PostHogFeatureFlag[])] : flagData.flags
+}
+
+/**
+ * What local evaluation reads from cache data, as JSON with sorted object members, so data that a
+ * cache provider stores in another member order, or under one of the two spellings, is the same.
+ */
+function definitionsFingerprint(flagData: FlagDefinitionCacheInput): string {
+  return JSON.stringify(
+    {
+      flags: definitionsOf(flagData),
+      group_type_mapping: flagData.group_type_mapping ?? flagData.groupTypeMapping ?? {},
+      cohorts: flagData.cohorts,
+      property_matching_version: flagData.property_matching_version ?? flagData.propertyMatchingVersion,
+      minimal_flag_called_events: (flagData.minimal_flag_called_events ?? flagData.minimalFlagCalledEvents) === true,
+      // Dates without an offset read in it.
+      timezone: flagData.timezone,
+    },
+    (_key, value: unknown) =>
+      value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+        : value
+  )
+}
 
 const SIXTY_SECONDS = 60 * 1000
 
@@ -211,6 +240,9 @@ class FeatureFlagsPoller {
   private loadingPromise?: Promise<void>
   private pollerStopped: boolean = false
   private flagsEtag?: string
+  // The fingerprint of the definitions that `flagsEtag` validates, which a cache read compares
+  // with what it installs. A string, so a provider that changes cache data in place cannot change it.
+  private flagsEtagDefinitions?: string
   private nextFetchAllowedAt?: number
   private strictLocalEvaluation: boolean
   private flagDefinitionsLoadedAt?: number
@@ -959,7 +991,8 @@ class FeatureFlagsPoller {
               (depProp) => this.evaluateFlagDependency(depProp, properties, evaluationContext),
               definitions.propertyMatchingVersion,
               personFilterScope ? undefined : knownAbsentKeys,
-              personFilterScope
+              personFilterScope,
+              definitions.timeZone
             )
           } else if (propertyType === 'flag') {
             matches = await this.evaluateFlagDependency(prop, properties, evaluationContext)
@@ -971,6 +1004,9 @@ class FeatureFlagsPoller {
             // every missing filter now that the loop no longer stops at the first one.
             assertPropertyFilterTypeSupported(prop)
             assertFeatureFlagFilterSupported(prop)
+            if (definitions.timeZone !== undefined) {
+              readDatesInTimeZone(prop, filterProperties, definitions.timeZone)
+            }
             inconclusiveReason = pickUnresolvedReason(inconclusiveReason, 'missing_context')
             continue
           } else {
@@ -979,7 +1015,8 @@ class FeatureFlagsPoller {
               filterProperties,
               warnFunction,
               definitions.propertyMatchingVersion,
-              filterKnownAbsentKeys
+              filterKnownAbsentKeys,
+              definitions.timeZone
             )
           }
         } catch (e) {
@@ -1095,11 +1132,7 @@ class FeatureFlagsPoller {
   }
 
   private updateFlagState(flagData: FlagDefinitionCacheInput): void {
-    // The cache keeps definitions of another config version apart; evaluation reads them all.
-    const configV2Flags = (flagData as FlagDefinitionCacheDataWithConfigV2)[CONFIG_V2_FLAGS_CACHE_FIELD]
-    const allFlags = Array.isArray(configV2Flags)
-      ? [...flagData.flags, ...(configV2Flags as PostHogFeatureFlag[])]
-      : flagData.flags
+    const allFlags = definitionsOf(flagData)
     const flags = this.filterFlagsByEvaluationContexts(allFlags)
     const featureFlagsByKey = flags.reduce<Record<string, PostHogFeatureFlag>>(
       (acc, curr) => ((acc[curr.key] = curr), acc),
@@ -1199,7 +1232,15 @@ class FeatureFlagsPoller {
     try {
       const cached = await this.cacheProvider.getFlagDefinitions()
       if (cached) {
+        // The ETag validates the definitions this client fetched. A 304 for it would keep other
+        // definitions read from the cache, such as the legacy feed an older release wrote, until
+        // the feed changes.
+        const fingerprint = this.flagsEtag === undefined ? undefined : definitionsFingerprint(cached)
         this.updateFlagState(cached)
+        if (fingerprint !== this.flagsEtagDefinitions) {
+          this.flagsEtag = undefined
+          this.flagsEtagDefinitions = undefined
+        }
         this.logMsgIfDebug(() => console.debug(`[FEATURE FLAGS] ${debugMessage} (${this.featureFlags.length} flags)`))
         this.onLoad?.(this.featureFlags.length)
         // Warn only about flags this instance actually evaluates locally; context-filtered flags
@@ -1445,6 +1486,10 @@ class FeatureFlagsPoller {
           }
 
           this.updateFlagState(flagData)
+          // Taken before the provider receives flagData, which it may keep and change. Only a cache
+          // read compares it, so a client without a provider does not compute it.
+          this.flagsEtagDefinitions =
+            this.cacheProvider && this.flagsEtag !== undefined ? definitionsFingerprint(flagData) : undefined
           // Set timestamp to when definitions were actually fetched from server
           this.flagDefinitionsLoadedAt = Date.now()
           this.clearBackoff()
@@ -1508,7 +1553,9 @@ class FeatureFlagsPoller {
       throw new ClientError('A secretKey or personalApiKey is required to fetch feature flag definitions from PostHog.')
     }
 
-    const url = `${this.host}/flags/definitions?token=${this.projectApiKey}&send_cohorts`
+    // v=2 selects the feed with config version 2 definitions. For a project without them, and on
+    // a server that ignores v, the body is the same.
+    const url = `${this.host}/flags/definitions?token=${this.projectApiKey}&send_cohorts&v=2`
 
     const options = this.getPersonalApiKeyRequestOptions('GET', this.flagsEtag)
 
@@ -1832,19 +1879,68 @@ function assertPropertyFilterTypeSupported(property: FlagProperty): void {
   }
 }
 
+// `timeZone` is the project's timezone when the definitions name one this runtime knows.
 function matchProperty(
   property: FeatureFlagCondition['properties'][number],
   propertyValues: Record<string, any>,
   warnFunction?: (msg: string) => void,
   propertyMatchingVersion?: number,
-  knownAbsentKeys?: ReadonlySet<string>
+  knownAbsentKeys?: ReadonlySet<string>,
+  timeZone?: string
 ): boolean {
   assertPropertyFilterTypeSupported(property)
+  // The shared matcher resolves a known-absent key without reading the filter's date.
+  if (timeZone !== undefined && !knownAbsentKeys?.has(property.key)) {
+    ;[property, propertyValues] = readDatesInTimeZone(property, propertyValues, timeZone)
+  }
   return matchFeatureFlagProperty(property, propertyValues, {
     warnFunction,
     propertyMatchingVersion,
     knownAbsentKeys,
   })
+}
+
+/**
+ * Replaces each date of a date filter that `dateInTimeZone` reads with its `Date`, which the shared
+ * matcher compares as given. A date with no instant in the timezone leaves the filter undecided, in
+ * the shared matcher's order: a `null` property does not match, as for any filter; a filter value
+ * it cannot read outranks an absent property, which is missing context; then the property value.
+ */
+function readDatesInTimeZone(
+  property: FlagProperty,
+  propertyValues: Record<string, any>,
+  timeZone: string
+): [FlagProperty, Record<string, any>] {
+  if (property.operator !== 'is_date_after' && property.operator !== 'is_date_before') {
+    return [property, propertyValues]
+  }
+  const present = Object.prototype.hasOwnProperty.call(propertyValues, property.key)
+  const value = present ? propertyValues[property.key] : undefined
+  const filterDate = typeof property.value === 'string' ? dateInTimeZone(property.value, timeZone, true) : undefined
+  // Debug logs print these messages, so they leave out the filter's key and operand and the
+  // property's value. `timeZone` is a name `Intl` knows.
+  if (filterDate === null && !(present && value === null)) {
+    throw undecidedDate(`A filter date can't be read in ${timeZone} locally`, 'unsupported_definition')
+  }
+  const filter = filterDate ? { ...property, value: filterDate as unknown as FlagPropertyValue } : property
+  const subjectDate = typeof value === 'string' ? dateInTimeZone(value, timeZone, false) : undefined
+  if (subjectDate === null) {
+    assertFeatureFlagFilterSupported(filter)
+    throw undecidedDate(`A property date can't be read in ${timeZone} locally`, 'missing_context')
+  }
+  // The shared matcher reads only the filter's key.
+  return [filter, subjectDate ? { [property.key]: subjectDate } : propertyValues]
+}
+
+/**
+ * A date this evaluator leaves to the flags service. Like a regex outside the portable subset, it
+ * carries the mark that stops a later rule from deciding the flag when this rule could give another
+ * value: `false` with early exit for a person outside its rollout, or a variant of its own.
+ */
+function undecidedDate(message: string, reason: UnresolvedFlagReason): InconclusiveMatchError {
+  const error = new InconclusiveMatchError(message, reason)
+  Object.defineProperty(error, Symbol.for('posthog.requiresServerRegexEvaluation'), { value: true })
+  return error
 }
 
 function parseSemver(value: string): [number, number, number] {
@@ -1875,7 +1971,8 @@ async function matchCohort(
   flagDependencyEvaluator?: FlagDependencyEvaluator,
   propertyMatchingVersion?: number,
   knownAbsentKeys?: ReadonlySet<string>,
-  personFilterScope?: PersonFilterScope
+  personFilterScope?: PersonFilterScope,
+  timeZone?: string
 ): Promise<boolean> {
   const cohortId = String(property.value)
   checkCohortExists(cohortId, cohortProperties)
@@ -1889,7 +1986,8 @@ async function matchCohort(
     flagDependencyEvaluator,
     propertyMatchingVersion,
     knownAbsentKeys,
-    personFilterScope
+    personFilterScope,
+    timeZone
   )
   return property.operator === 'not_in' ? !inCohort : inCohort
 }
@@ -1902,7 +2000,8 @@ async function matchPropertyGroup(
   flagDependencyEvaluator?: FlagDependencyEvaluator,
   propertyMatchingVersion?: number,
   knownAbsentKeys?: ReadonlySet<string>,
-  personFilterScope?: PersonFilterScope
+  personFilterScope?: PersonFilterScope,
+  timeZone?: string
 ): Promise<boolean> {
   // The backend's canonical empty PropertyGroup is {}.
   if (!propertyGroup || Object.keys(propertyGroup).length === 0) {
@@ -1934,7 +2033,8 @@ async function matchPropertyGroup(
           flagDependencyEvaluator,
           propertyMatchingVersion,
           knownAbsentKeys,
-          personFilterScope
+          personFilterScope,
+          timeZone
         )
         if (propertyGroupType === 'AND') {
           if (!matches) {
@@ -1983,7 +2083,8 @@ async function matchPropertyGroup(
             flagDependencyEvaluator,
             propertyMatchingVersion,
             knownAbsentKeys,
-            personFilterScope
+            personFilterScope,
+            timeZone
           )
         } else if (prop.type === 'flag') {
           if (!flagDependencyEvaluator) {
@@ -1998,7 +2099,8 @@ async function matchPropertyGroup(
             personFilterScope.properties,
             undefined,
             propertyMatchingVersion,
-            personFilterScope.knownAbsentKeys
+            personFilterScope.knownAbsentKeys,
+            timeZone
           )
         } else {
           // Cohorts only receive person keys, so they apply only to person leaves.
@@ -2007,7 +2109,8 @@ async function matchPropertyGroup(
             propertyValues,
             undefined,
             propertyMatchingVersion,
-            knownAbsentKeysForFilter(prop, knownAbsentKeys, null)
+            knownAbsentKeysForFilter(prop, knownAbsentKeys, null),
+            timeZone
           )
         }
 
