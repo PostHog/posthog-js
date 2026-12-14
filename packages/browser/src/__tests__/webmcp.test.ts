@@ -792,6 +792,37 @@ describe('WebMCP before webmcp.js loads', () => {
         )
     })
 
+    it('captures an async call that starts before webmcp.js loads and finishes after it arrives', async () => {
+        let resolveTool!: (value: unknown) => void
+        const posthog = createMockPostHog({ config: { capture_webmcp: true } as any })
+        new FreshWebMCP(posthog).initialize()
+        ;(document as any).modelContext.registerTool({
+            name: 'inflight',
+            inputSchema: { type: 'object' },
+            execute: () =>
+                new Promise((resolve) => {
+                    resolveTool = resolve
+                }),
+        })
+        const tool = registerTool.mock.calls[0][0] as Tool
+        const pending = tool.execute({ query: 'q', context: 'Check status.', llm_model: 'gpt-5' })
+
+        finishLoading()
+        resolveTool({ ok: true })
+        await expect(pending).resolves.toEqual({ ok: true })
+
+        expect(posthog.capture).toHaveBeenCalledTimes(1)
+        expect(posthog.capture).toHaveBeenCalledWith(
+            '$mcp_tool_call',
+            expect.objectContaining({
+                $mcp_tool_name: 'inflight',
+                $mcp_intent: 'Check status.',
+                $mcp_llm_model: 'gpt-5',
+            }),
+            { timestamp: expect.any(Date) }
+        )
+    })
+
     it('keeps tools working without capturing when webmcp.js fails to load', () => {
         const { posthog, tool } = runTool()
 
