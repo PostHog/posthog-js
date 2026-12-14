@@ -67,23 +67,26 @@ export class SiteApps implements Extension {
         for (const [type, properties] of Object.entries(groupProperties)) {
             groups[type] = { id: groupIds[type], type, properties }
         }
-        const { $set_once, $set, ..._event } = event
-        const globals = {
-            event: {
-                ..._event,
-                properties: {
-                    ...event.properties,
-                    ...($set ? { $set: { ...(event.properties?.$set ?? {}), ...$set } } : {}),
-                    ...($set_once ? { $set_once: { ...(event.properties?.$set_once ?? {}), ...$set_once } } : {}),
-                },
-                elements_chain: event.properties?.['$elements_chain'] ?? '',
-                // TODO:
-                // - elements_chain_href: '',
-                // - elements_chain_texts: [] as string[],
-                // - elements_chain_ids: [] as string[],
-                // - elements_chain_elements: [] as string[],
-                distinct_id: event.properties?.['distinct_id'],
+        const { $set_once, $set } = event
+        const siteAppEvent: CaptureResult & SiteAppGlobals['event'] = {
+            ...event,
+            properties: {
+                ...event.properties,
+                ...($set ? { $set: { ...(event.properties?.$set ?? {}), ...$set } } : {}),
+                ...($set_once ? { $set_once: { ...(event.properties?.$set_once ?? {}), ...$set_once } } : {}),
             },
+            elements_chain: event.properties?.['$elements_chain'] ?? '',
+            // TODO:
+            // - elements_chain_href: '',
+            // - elements_chain_texts: [] as string[],
+            // - elements_chain_ids: [] as string[],
+            // - elements_chain_elements: [] as string[],
+            distinct_id: event.properties?.['distinct_id'],
+        }
+        delete siteAppEvent.$set
+        delete siteAppEvent.$set_once
+        const globals = {
+            event: siteAppEvent,
             person: {
                 properties: this._instance.get_property('$stored_person_properties'),
             },

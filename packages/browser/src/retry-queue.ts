@@ -259,10 +259,13 @@ export class RetryQueue {
     }
 
     retriableRequest(
-        { retriesPerformedSoFar, ...options }: RetriableRequestWithOptions,
+        requestOptions: RetriableRequestWithOptions,
         transportOverride?: RetriableRequestWithOptions['transport'],
         savedAt?: number
     ): void {
+        const retriesPerformedSoFar = requestOptions.retriesPerformedSoFar
+        const options: RetriableRequestWithOptions = { ...requestOptions }
+        delete options.retriesPerformedSoFar
         if (!this._checkedReplayHandoff && options.batchKey === 'recordings' && !transportOverride) {
             this._restoreReplayHandoff(options)
         }
