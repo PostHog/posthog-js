@@ -216,7 +216,7 @@ jobs:
               id: release-base
               run: |
                   set -euo pipefail
-                  base=$(git log -1 --format=%H --fixed-strings --grep='[version bump]' \
+                  base=$(git log -1 --first-parent --format=%H --fixed-strings --grep='[version bump]' \
                       --author='<249978072+releaser-posthog-js[bot]@users.noreply.github.com>' "$GITHUB_SHA")
                   if [ -z "$base" ]; then
                       echo "::error::No release commit before $GITHUB_SHA."
