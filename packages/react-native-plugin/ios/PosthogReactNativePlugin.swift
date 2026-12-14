@@ -257,7 +257,14 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     /// The config of the running shared instance when the plugin set it up and JS identity follows
     /// it, otherwise `nil`.
     private static func runningConfig() -> PostHogConfig? {
-        isSharedInstanceSetUp && bridgesIdentity ? ownConfig : nil
+        isSharedInstanceSetUp && bridgesIdentity ? activeOwnConfig() : nil
+    }
+
+    /// The plugin's own config while its instance is open. `close()` clears `storageManager`, after
+    /// which app code may have set up an instance of its own.
+    private static func activeOwnConfig() -> PostHogConfig? {
+        guard let config = ownConfig, config.storageManager != nil else { return nil }
+        return config
     }
 
     private static let appBeforeSendLock = NSLock()
@@ -729,8 +736,11 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     /// Whether the running shared instance is the project JS asks for. Only the plugin's own instance
     /// can be checked: posthog-ios keeps an app-owned instance's config private.
     private static func isSameProjectAsRunning(projectToken: String, host: String) -> Bool {
-        guard let config = ownConfig else { return true }
-        return config.projectToken == projectToken && sameHost(config.host, host)
+        guard let config = activeOwnConfig() else { return true }
+        // PostHogConfig trims both and replaces a blank host with the default, so compare them that way.
+        let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        return config.projectToken == projectToken.trimmingCharacters(in: .whitespacesAndNewlines)
+            && sameHost(config.host, trimmedHost.isEmpty ? PostHogConfig.defaultHost : trimmedHost)
     }
 
     private static func sameHost(_ running: URL, _ host: String) -> Bool {

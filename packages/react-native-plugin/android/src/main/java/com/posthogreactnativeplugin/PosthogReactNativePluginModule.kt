@@ -312,8 +312,9 @@ class PosthogReactNativePluginModule(
     host: String,
   ): Boolean {
     val config = PostHog.getConfig<PostHogConfig>() ?: return false
-    if (config.projectToken != projectToken) return false
-    return PosthogReactNativePlugin.ownConfig !== config || isSameHost(config.host, host)
+    // PostHogConfig trims both and replaces a blank host with the default, so compare them that way.
+    if (config.projectToken != projectToken.trim()) return false
+    return PosthogReactNativePlugin.ownConfig !== config || isSameHost(config.host, host.trim().ifEmpty { PostHogConfig.DEFAULT_HOST })
   }
 
   @ReactMethod
