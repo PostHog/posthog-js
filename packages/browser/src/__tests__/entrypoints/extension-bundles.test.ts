@@ -40,6 +40,7 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
             '[Conversations]',
             '[NetworkMetrics]',
             '[RemoteConfig]',
+            '[WebMCP]',
         ]) {
             expect(code.includes(prefix), prefix).toBe(false)
         }

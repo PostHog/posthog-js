@@ -36,7 +36,7 @@ interface WebMCPMetadataOptions {
 
 type WebMCPDocument = Document & { modelContext?: WebMCPModelContext }
 
-const logger = createLogger('[WebMCP]')
+const logger = /* @__PURE__ */ createLogger('[WebMCP]')
 const instrumentedModelContexts = new WeakMap<WebMCPModelContext, WebMCPInstrumentation>()
 
 let captureScriptState: 'loading' | 'failed' | undefined
