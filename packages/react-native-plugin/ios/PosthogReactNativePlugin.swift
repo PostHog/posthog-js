@@ -254,6 +254,25 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         }
     }
 
+    private static var _replayGeneration: UInt64 = 0
+
+    /// Moves on with every setup and every JS start or stop of replay, so a replay start deferred
+    /// past one of them can tell it's stale.
+    @discardableResult
+    private static func bumpReplayGeneration() -> UInt64 {
+        configLock.lock()
+        defer { configLock.unlock() }
+        _replayGeneration &+= 1
+        return _replayGeneration
+    }
+
+    /// Whether nothing has changed replay since `generation`, and `config` still runs with JS identity.
+    private static func isReplayGenerationCurrent(_ generation: UInt64, for config: PostHogConfig) -> Bool {
+        configLock.lock()
+        defer { configLock.unlock() }
+        return _replayGeneration == generation && _bridgesIdentity && _ownConfig === config && config.storageManager != nil
+    }
+
     /// The config of the running shared instance when the plugin set it up and JS identity follows
     /// it, otherwise `nil`.
     private static func runningConfig() -> PostHogConfig? {
@@ -392,6 +411,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         rageClickConfig: [String: Any],
         resolve: RCTPromiseResolveBlock
     ) {
+        PosthogReactNativePlugin.bumpReplayGeneration()
         if sessionId.isEmpty {
             hedgeLog("Invalid empty sessionId provided.")
             resolve(nil)
@@ -784,10 +804,15 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         #endif
         if switchedUser {
             // reset() cleared the replay flag and loaded flags for its own anonymous id, so the start
-            // above can't record yet. Load them for the user JS just set, then start again.
+            // above can't record yet. Load them for the user JS just set, then start again, unless a
+            // JS stop or start, another setup, or close() came first.
+            let generation = PosthogReactNativePlugin.bumpReplayGeneration()
             PostHogSDK.shared.reloadFeatureFlags { _ in
                 #if os(iOS)
-                    if sessionReplayEnabled, !PostHogSDK.shared.isOptOut() {
+                    if sessionReplayEnabled,
+                       PosthogReactNativePlugin.isReplayGenerationCurrent(generation, for: config),
+                       !PostHogSDK.shared.isOptOut()
+                    {
                         PostHogSDK.shared.startSessionRecording(resumeCurrent: true)
                     }
                 #endif
@@ -949,6 +974,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         resumeCurrent: Bool, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
         #if os(iOS)
+            PosthogReactNativePlugin.bumpReplayGeneration()
             if PosthogReactNativePlugin.bridgesIdentity {
                 PostHogSDK.shared.startSessionRecording(resumeCurrent: resumeCurrent)
             }
@@ -961,6 +987,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     @objc(stopRecording:reject:)
     func stopRecording(resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock) {
         #if os(iOS)
+            PosthogReactNativePlugin.bumpReplayGeneration()
             if PosthogReactNativePlugin.bridgesIdentity {
                 PostHogSDK.shared.stopSessionRecording()
             }
