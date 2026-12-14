@@ -831,6 +831,46 @@ describe('WebMCP before webmcp.js loads', () => {
         expect(registerTool.mock.calls[1][0]).not.toBe(tool)
     })
 
+    const registerLateTool = () => {
+        ;(document as any).modelContext.registerTool({
+            name: 'late',
+            inputSchema: { type: 'object' },
+            execute: () => 'ok',
+        })
+        return registerTool.mock.calls[registerTool.mock.calls.length - 1][0] as Tool
+    }
+
+    it('lets a second instance load webmcp.js after the first fails synchronously', () => {
+        loadExternalDependency.mockImplementationOnce((_, __, callback) => callback('refused'))
+        const first = createMockPostHog({ config: { capture_webmcp: true } as any })
+        const second = createMockPostHog({ config: { capture_webmcp: true } as any })
+
+        new FreshWebMCP(first).initialize()
+        new FreshWebMCP(second).initialize()
+        assignableWindow.__PosthogExtensions__.webMCP = lazyWebMCP
+        loadExternalDependency.mock.calls[1][2]()
+        registerLateTool().execute({})
+
+        expect(loadExternalDependency).toHaveBeenCalledTimes(2)
+        expect(first.capture).not.toHaveBeenCalled()
+        expect(second.capture).toHaveBeenCalledTimes(1)
+    })
+
+    it('lets a second instance load webmcp.js after the first fails asynchronously', () => {
+        const { posthog: first } = runTool()
+        finishLoading('blocked')
+        const second = createMockPostHog({ config: { capture_webmcp: true } as any })
+
+        new FreshWebMCP(second).initialize()
+        assignableWindow.__PosthogExtensions__.webMCP = lazyWebMCP
+        loadExternalDependency.mock.calls[1][2]()
+        registerLateTool().execute({})
+
+        expect(loadExternalDependency).toHaveBeenCalledTimes(2)
+        expect(second.capture).toHaveBeenCalledTimes(1)
+        expect(first.capture).toHaveBeenCalledTimes(1)
+    })
+
     it.each([
         ['external dependency loading is disabled', { disable_external_dependency_loading: true }],
         ['the build has no extension loader', {}],

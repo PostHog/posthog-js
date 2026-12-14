@@ -39,7 +39,9 @@ type WebMCPDocument = Document & { modelContext?: WebMCPModelContext }
 const logger = /* @__PURE__ */ createLogger('[WebMCP]')
 const instrumentedModelContexts = new WeakMap<WebMCPModelContext, WebMCPInstrumentation>()
 
-let captureScriptState: 'loading' | 'failed' | undefined
+// Loads of webmcp.js still in flight across all instances. Each instance tracks its own failure,
+// since its loader, host or script policy can differ from another instance's.
+let pendingCaptureScriptLoads = 0
 
 const CONTEXT_PARAMETER_DESCRIPTION = `Explain why this tool is called and how it supports the user's goal. Describe the abstract purpose only. Do not include personal or identifying information. Generalize specific entities as roles such as "a customer".`
 const MODEL_PARAMETER_DESCRIPTION =
@@ -226,6 +228,8 @@ function captureToolCall(call: WebMCPToolCall): void {
 
 export class WebMCP {
     private _isPatched = false
+    private _isLoading = false
+    private _loadFailed = false
 
     constructor(private readonly _instance: PostHog) {}
 
@@ -247,6 +251,7 @@ export class WebMCP {
         if (existingInstrumentation) {
             existingInstrumentation.instances.add(this._instance)
             this._isPatched = true
+            this._loadCaptureScript()
             return
         }
 
@@ -282,10 +287,10 @@ export class WebMCP {
     // Returns false when it can never load, so the caller leaves tools unpatched rather than
     // asking models for metadata that would never be captured.
     private _loadCaptureScript(): boolean {
-        if (getCaptureToolCall() || captureScriptState === 'loading') {
+        if (getCaptureToolCall() || this._isLoading) {
             return true
         }
-        if (captureScriptState === 'failed') {
+        if (this._loadFailed) {
             return false
         }
         const loadExternalDependency = this._instance.config.disable_external_dependency_loading
@@ -297,23 +302,22 @@ export class WebMCP {
             )
             return false
         }
-        captureScriptState = 'loading'
-        let failed = false
+        this._isLoading = true
+        pendingCaptureScriptLoads++
         loadExternalDependency(this._instance, 'webmcp', (error) => {
+            this._isLoading = false
+            pendingCaptureScriptLoads--
             if (!getCaptureToolCall()) {
-                captureScriptState = 'failed'
-                failed = true
+                this._loadFailed = true
                 logger.warn('could not load webmcp.js, so WebMCP tool calls are not captured', error)
-                return
             }
-            captureScriptState = undefined
         })
         // The loader can fail synchronously, before this returns.
-        return !failed
+        return !this._loadFailed
     }
 
     private _wrapTool(tool: WebMCPTool, instrumentation: WebMCPInstrumentation): WebMCPTool {
-        if (!tool || !isFunction(tool.execute) || (captureScriptState === 'failed' && !getCaptureToolCall())) {
+        if (!tool || !isFunction(tool.execute) || (!getCaptureToolCall() && pendingCaptureScriptLoads === 0)) {
             return tool
         }
 
