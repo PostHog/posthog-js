@@ -313,14 +313,6 @@ jobs:
                   message: '✅ Release approved! Version bump in progress...'
                   emoji_reaction: 'white_check_mark'
 
-            - name: Get GitHub App token
-              id: releaser
-              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-              with:
-                  client-id: ${{ secrets.GH_APP_POSTHOG_JS_RELEASER_APP_ID }}
-                  private-key: ${{ secrets.GH_APP_POSTHOG_JS_RELEASER_PRIVATE_KEY }} # Secrets available only inside the `NPM Release` environment, requires approval from a maintainer
-                  permission-contents: write
-
             - name: Checkout repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -380,6 +372,14 @@ jobs:
                     echo "::error::$RELEASE_BRANCH advanced while generating release artifacts. Re-run the workflow so versions and changelogs include the latest changesets."
                     exit 1
                   fi
+
+            - name: Get GitHub App token
+              id: releaser
+              uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+              with:
+                  client-id: ${{ secrets.GH_APP_POSTHOG_JS_RELEASER_APP_ID }}
+                  private-key: ${{ secrets.GH_APP_POSTHOG_JS_RELEASER_PRIVATE_KEY }} # Secrets available only inside the `NPM Release` environment, requires approval from a maintainer
+                  permission-contents: write
 
             - name: Commit version bump and lockfile
               id: commit-version-bump
@@ -1487,6 +1487,20 @@ jobs:
                   token: ${{ steps.toolbar-token.outputs.token || github.token }}
                   persist-credentials: false
 
+            # Revoke the toolbar source token before the toolbar's install and build run third-party code.
+            # The action's post step then only warns that revoking the already-revoked token failed.
+            - name: Revoke toolbar source token
+              id: revoke-token
+              if: always() && steps.toolbar-token.outputs.token != ''
+              env:
+                  GH_APP_TOKEN: ${{ steps.toolbar-token.outputs.token }}
+              run: |
+                  curl -fsS --connect-timeout 10 --max-time 30 -X DELETE \
+                    -H "Authorization: Bearer $GH_APP_TOKEN" \
+                    -H "Accept: application/vnd.github+json" \
+                    -H "X-GitHub-Api-Version: 2022-11-28" \
+                    https://api.github.com/installation/token
+
             - name: Setup Node.js
               uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
@@ -1502,6 +1516,7 @@ jobs:
                   run_install: false
 
             - name: Install frontend dependencies
+              if: steps.revoke-token.outcome != 'failure'
               run: pnpm --filter=@posthog/frontend... install --frozen-lockfile
 
             # The toolbar imports compiled output from a couple of workspace
@@ -1512,6 +1527,7 @@ jobs:
             # not @posthog/frontend itself (whose `build` script would build
             # the whole app, which we don't need for the toolbar).
             - name: Build toolbar workspace dependencies
+              if: steps.revoke-token.outcome != 'failure'
               run: pnpm --filter='@posthog/frontend^...' run build
 
             # Run from the frontend directory: esbuild's `alias` config (e.g.
@@ -1519,6 +1535,7 @@ jobs:
             # and the `buffer` polyfill is hoisted to `frontend/node_modules`,
             # not the repo root.
             - name: Build toolbar
+              if: steps.revoke-token.outcome != 'failure'
               working-directory: frontend
               run: node bin/build-toolbar.mjs
 
