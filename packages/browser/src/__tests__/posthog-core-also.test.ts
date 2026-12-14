@@ -2208,6 +2208,32 @@ describe('posthog core', () => {
 
             expect(mockLogger.uninitializedWarning).toHaveBeenCalledWith('posthog.capture')
         })
+
+        it('identify(), reset() and shutdown() warn that the client is uninitialized', async () => {
+            const posthog = new PostHog()
+
+            posthog.identify('user')
+            posthog.reset()
+            await posthog.shutdown()
+
+            expect(mockLogger.uninitializedWarning).toHaveBeenCalledWith('posthog.identify')
+            expect(mockLogger.uninitializedWarning).toHaveBeenCalledWith('posthog.reset')
+            expect(mockLogger.uninitializedWarning).toHaveBeenCalledWith('posthog.shutdown')
+        })
+    })
+
+    describe('after init()', () => {
+        it('identify(), capture(), reset() and shutdown() do not warn about an uninitialized client', async () => {
+            const posthog = await createPosthogInstance(uuidv7(), { capture_pageview: false, persistence: 'memory' })
+            mockLogger.uninitializedWarning.mockClear()
+
+            posthog.identify('user')
+            posthog.capture('event')
+            posthog.reset()
+            await posthog.shutdown()
+
+            expect(mockLogger.uninitializedWarning).not.toHaveBeenCalled()
+        })
     })
 
     describe('person properties for flags', () => {
