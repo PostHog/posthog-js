@@ -138,4 +138,16 @@ class AdoptedInstanceTest {
     assertEquals(jsSessionId, PostHogSessionManager.getActiveSessionId())
     assertTrue(replay.requests.isEmpty())
   }
+
+  @Test
+  fun `an opted-out app-owned instance keeps the JS session id when opting in`() {
+    setUp(optOut = true, sessionReplay = true)
+    val jsSessionId = UUID.randomUUID()
+    PostHogSessionManager.setSessionId(jsSessionId)
+
+    adopt(optOut = false, sessionReplayEnabled = false, ownsInstance = false, sessionId = jsSessionId)
+
+    assertFalse(PostHog.isOptOut())
+    assertEquals(jsSessionId, PostHogSessionManager.getActiveSessionId())
+  }
 }

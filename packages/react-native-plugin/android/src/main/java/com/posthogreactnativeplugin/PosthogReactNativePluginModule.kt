@@ -1045,8 +1045,6 @@ internal fun reconcileAdoptedInstance(
     // A logout or account switch while JS reloaded: reset() unregisters the previous user's
     // push subscription, so it must run before the new ids are written.
     PostHog.reset()
-    // reset() starts a native session on an app-owned instance; JS owns the session id.
-    PostHogSessionManager.setSessionId(sessionId)
   }
   setIdentify(cachePreferences, distinctId, anonymousId)
   if (switchedUser) {
@@ -1056,6 +1054,8 @@ internal fun reconcileAdoptedInstance(
   if (optOut == false) {
     PostHog.optIn()
   }
+  // reset() and optIn() start a native session on an app-owned instance; JS owns the session id.
+  PostHogSessionManager.setSessionId(sessionId)
   // Only the plugin's own recorder, whose masking settings were just applied, and only once
   // opted in: JS arms replay even while opted out, so a later opt-in can start it.
   if (ownsInstance && !PostHog.isOptOut()) {

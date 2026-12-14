@@ -448,6 +448,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
 
         if adopting {
             adoptRunningInstance(
+                sessionId: sessionId,
                 distinctId: distinctId,
                 anonymousId: anonymousId,
                 optOut: sdkOptions["optOut"] as? Bool,
@@ -697,6 +698,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     /// request headers, stay as the earlier setup left them. Replay masking follows JS, since
     /// posthog-ios reads it when recording starts.
     private func adoptRunningInstance(
+        sessionId: String,
         distinctId: String,
         anonymousId: String,
         optOut: Bool?,
@@ -715,6 +717,8 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             if let optOut {
                 PosthogReactNativePlugin.applyOptOut(optOut)
             }
+            // optIn() starts a native session on an app-owned instance; JS owns the session id.
+            PostHogSessionManager.shared.setSessionId(sessionId)
             return
         }
         if nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture {
