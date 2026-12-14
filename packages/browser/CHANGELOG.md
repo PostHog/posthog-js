@@ -1,5 +1,20 @@
 # posthog-js
 
+## 1.460.0
+
+### Minor Changes
+
+- [#6087](https://github.com/PostHog/posthog-js/pull/6087) [`38034f5`](https://github.com/PostHog/posthog-js/commit/38034f50eaecb7a4f420d27e53cd4e07d6231eb6) Thanks [@kccrcodes](https://github.com/kccrcodes)! - Call `on_request_error` with `statusCode: 0` when a request gets no HTTP response at all (for example when an ad blocker or a network failure stops it), once per failed attempt
+  (2026-12-14)
+
+### Patch Changes
+
+- [#6086](https://github.com/PostHog/posthog-js/pull/6086) [`df80204`](https://github.com/PostHog/posthog-js/commit/df80204b7e778589733a26315a2150ccd94b13b0) Thanks [@kccrcodes](https://github.com/kccrcodes)! - Warn in the console when `capture`, `identify`, `reset`, or `shutdown` run before `init()`, instead of only in debug mode, including during server-side rendering
+  (2026-12-14)
+- Updated dependencies [[`38034f5`](https://github.com/PostHog/posthog-js/commit/38034f50eaecb7a4f420d27e53cd4e07d6231eb6), [`df80204`](https://github.com/PostHog/posthog-js/commit/df80204b7e778589733a26315a2150ccd94b13b0)]:
+  - @posthog/types@1.429.0
+  - @posthog/browser-common@0.16.6
+
 ## 1.459.2
 
 ### Patch Changes

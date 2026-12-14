@@ -1,5 +1,15 @@
 # posthog-react-native
 
+## 5.2.3
+
+### Patch Changes
+
+- [#6192](https://github.com/PostHog/posthog-js/pull/6192) [`57c85dd`](https://github.com/PostHog/posthog-js/commit/57c85ddbd99349ec46ee936421b5fd6f4a7f02c5) Thanks [@nihar777](https://github.com/nihar777)! - Require Xcode 26.3 or later for the native plugin with CocoaPods: `pod install` now fails early on older Xcode, and the docs say so
+  (2026-12-14)
+- Updated dependencies [[`38034f5`](https://github.com/PostHog/posthog-js/commit/38034f50eaecb7a4f420d27e53cd4e07d6231eb6), [`57c85dd`](https://github.com/PostHog/posthog-js/commit/57c85ddbd99349ec46ee936421b5fd6f4a7f02c5)]:
+  - @posthog/types@1.429.0
+  - @posthog/react-native-plugin@3.0.1
+
 ## 5.2.2
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.9.2
+
+### Patch Changes
+
+- [#6085](https://github.com/PostHog/posthog-js/pull/6085) [`d0df8cb`](https://github.com/PostHog/posthog-js/commit/d0df8cbc4589b4c74d17b2d9e5e50ac22a958de8) Thanks [@Abhishek-B-R](https://github.com/Abhishek-B-R)! - Keep the exception when a stack frame's file name has a bare percent sign
+  (2026-12-14)
+
 ## 6.9.1
 
 ### Patch Changes

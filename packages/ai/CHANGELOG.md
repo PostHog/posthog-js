@@ -1,5 +1,14 @@
 # posthog-ai
 
+## 8.24.8
+
+### Patch Changes
+
+- [#6184](https://github.com/PostHog/posthog-js/pull/6184) [`e0bb8f5`](https://github.com/PostHog/posthog-js/commit/e0bb8f538a788b8f4b741cda801abcc1142a35ac) Thanks [@akash20-09](https://github.com/akash20-09)! - Fix double-counting of cached Claude input tokens when tracing OpenRouter calls with Vercel AI SDK v5.
+  (2026-12-14)
+- Updated dependencies [[`d0df8cb`](https://github.com/PostHog/posthog-js/commit/d0df8cbc4589b4c74d17b2d9e5e50ac22a958de8)]:
+  - posthog-node@6.9.2
+
 ## 8.24.7
 
 ### Patch Changes
