@@ -8,16 +8,16 @@ If you only use the plugin through `posthog-react-native`, you don't need any Ja
 
 ### Requirements
 
-|                                                     | 2.x                                                             | 3.0                   |
-| --------------------------------------------------- | --------------------------------------------------------------- | --------------------- |
-| React Native (`react-native`, `react-native-macos`) | Any on Android, 0.71 on iOS                                     | 0.75 or later         |
-| iOS deployment target                               | 13.0                                                            | 15.0                  |
-| macOS deployment target                             | 10.15                                                           | 12.0                  |
-| How `posthog-ios` is installed                      | CocoaPods trunk, or Swift Package Manager with `posthog.useSpm` | Swift Package Manager |
-| `posthog-ios` version                               | 3.x                                                             | 4.2.2 or later 4.2.x  |
-| `posthog-android` version                           | 3.x                                                             | 4.2.3 or later 4.2.x  |
-| `posthog-react-native` version                      | 4.47.0 or later                                                 | 4.88.4 or later       |
-| Xcode                                               | Set by `posthog-ios` 3.x                                        | 26 or later           |
+|                                                     | 2.x                                                             | 3.0                                        |
+| --------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------ |
+| React Native (`react-native`, `react-native-macos`) | Any on Android, 0.71 on iOS                                     | 0.75 or later                              |
+| iOS deployment target                               | 13.0                                                            | 15.0                                       |
+| macOS deployment target                             | 10.15                                                           | 12.0                                       |
+| How `posthog-ios` is installed                      | CocoaPods trunk, or Swift Package Manager with `posthog.useSpm` | Swift Package Manager                      |
+| `posthog-ios` version                               | 3.x                                                             | 4.2.2 or later 4.2.x                       |
+| `posthog-android` version                           | 3.x                                                             | 4.2.3 or later 4.2.x                       |
+| `posthog-react-native` version                      | 4.47.0 or later                                                 | 4.88.4 or later                            |
+| Xcode                                               | Set by `posthog-ios` 3.x                                        | 26 or later (26.3 or later with CocoaPods) |
 
 Android `minSdk` stays at 23. `posthog-react-native` still accepts this plugin through its optional `>= 2.12.7` peer range, so upgrading the plugin alone doesn't raise it. 3.0 reads the project token only from `projectToken`, which posthog-react-native sends from 4.88.4. With an older posthog-react-native, the plugin logs `setup() needs sdkOptions.projectToken` and leaves native PostHog off: no session replay, native crash reports or fatal JavaScript error capture. JavaScript events are unaffected.
 
@@ -80,9 +80,9 @@ end
 
 #### `posthog-ios` 4.0 and Xcode 26
 
-The plugin now requires `posthog-ios` 4.2.2 or a later 4.2.x version, which needs Xcode 26 or later on every iOS install path.
+The plugin now requires `posthog-ios` 4.2.2 or a later 4.2.x version, which needs Xcode 26 or later on every iOS install path, and Xcode 26.3 or later with CocoaPods.
 
-**If ignored:** on older Xcode versions, Swift Package Manager can't resolve `posthog-ios` and the build fails.
+**If ignored:** on older Xcode versions, Swift Package Manager can't resolve `posthog-ios` and the build fails. With CocoaPods, `pod install` stops first with an error that names your Xcode version. If your build step uses a newer Xcode than the one `pod install` runs under, set `POSTHOG_SKIP_XCODE_VERSION_CHECK=1` to skip that check.
 
 If native code in your app calls `posthog-ios` directly, it must also handle the 4.0 API removals. See the [posthog-ios migration guide](https://github.com/PostHog/posthog-ios/blob/4.0.0/MIGRATION.md).
 
@@ -269,7 +269,7 @@ If you ship 3.0 and then go back to 2.x, 2.x sends the native crash reports and 
 
 ### Checklist
 
-- [ ] Your build machines use Xcode 26 or later.
+- [ ] Your build machines use Xcode 26 or later (26.3 or later with CocoaPods).
 - [ ] posthog-react-native is 4.88.4 or later.
 - [ ] React Native is 0.75 or later, or Expo SDK is 52 or later.
 - [ ] Android apps on React Native 0.75 or 0.76, including Expo SDK 52, build with Kotlin 2.0 or later, and Expo apps keep that setting through `prebuild --clean`.
