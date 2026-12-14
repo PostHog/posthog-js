@@ -1,8 +1,10 @@
+import '../entrypoints/webmcp'
 import { WebMCP } from '../extensions/webmcp'
 import { ExceptionObserver } from '../extensions/exception-autocapture'
 import { defaultConfig, PostHog } from '../posthog-core'
 import { PostHogExceptions } from '../posthog-exceptions'
 import { createMockPostHog } from './helpers/posthog-instance'
+import { assignableWindow } from '../utils/globals'
 
 type Tool = {
     name: string
@@ -722,5 +724,94 @@ describe('WebMCP', () => {
             expect.objectContaining({ $mcp_is_error: true }),
             expect.any(Object)
         )
+    })
+})
+
+describe('WebMCP before webmcp.js loads', () => {
+    let registerTool: ReturnType<typeof vi.fn>
+    let loadExternalDependency: ReturnType<typeof vi.fn>
+    let lazyWebMCP: typeof assignableWindow.__PosthogExtensions__.webMCP
+    let FreshWebMCP: typeof WebMCP
+
+    beforeEach(async () => {
+        registerTool = vi.fn()
+        Object.defineProperty(document, 'modelContext', { configurable: true, value: { registerTool } })
+        lazyWebMCP = assignableWindow.__PosthogExtensions__.webMCP
+        delete assignableWindow.__PosthogExtensions__.webMCP
+        loadExternalDependency = vi.fn()
+        assignableWindow.__PosthogExtensions__.loadExternalDependency = loadExternalDependency
+        vi.resetModules()
+        FreshWebMCP = (await import('../extensions/webmcp')).WebMCP
+    })
+
+    afterEach(() => {
+        Reflect.deleteProperty(document, 'modelContext')
+        assignableWindow.__PosthogExtensions__.webMCP = lazyWebMCP
+        delete assignableWindow.__PosthogExtensions__.loadExternalDependency
+    })
+
+    const runTool = (config: Record<string, unknown> = {}) => {
+        const posthog = createMockPostHog({ config: { capture_webmcp: true, ...config } as any })
+        new FreshWebMCP(posthog).initialize()
+        ;(document as any).modelContext.registerTool({
+            name: 'early',
+            inputSchema: { type: 'object' },
+            execute: (input: Record<string, unknown>) => input,
+        })
+        const tool = registerTool.mock.calls[0][0] as Tool
+        const result = tool.execute({ query: 'q', context: 'Find an order.', llm_model: 'gpt-5' })
+        return { posthog, tool, result }
+    }
+
+    const finishLoading = (error?: string) => {
+        if (!error) {
+            assignableWindow.__PosthogExtensions__.webMCP = lazyWebMCP
+        }
+        loadExternalDependency.mock.calls[0][2](error)
+    }
+
+    it('captures calls made while webmcp.js loads once it arrives', () => {
+        const { posthog, result } = runTool()
+
+        expect(loadExternalDependency).toHaveBeenCalledWith(posthog, 'webmcp', expect.any(Function))
+        expect(result).toEqual({ query: 'q' })
+        expect(posthog.capture).not.toHaveBeenCalled()
+
+        finishLoading()
+
+        expect(posthog.capture).toHaveBeenCalledWith(
+            '$mcp_tool_call',
+            expect.objectContaining({
+                $mcp_tool_name: 'early',
+                $mcp_intent: 'Find an order.',
+                $mcp_llm_model: 'gpt-5',
+            }),
+            { timestamp: expect.any(Date) }
+        )
+    })
+
+    it('drops queued calls and keeps tools working when webmcp.js fails to load', () => {
+        const { posthog, tool } = runTool()
+
+        finishLoading('blocked')
+
+        expect(posthog.capture).not.toHaveBeenCalled()
+        expect(tool.execute({ query: 'again', context: 'x', llm_model: 'y' })).toEqual({ query: 'again' })
+        expect(posthog.capture).not.toHaveBeenCalled()
+    })
+
+    it.each([
+        ['external dependency loading is disabled', { disable_external_dependency_loading: true }],
+        ['the build has no extension loader', {}],
+    ])('leaves registerTool unpatched when %s', (_, config) => {
+        if (!('disable_external_dependency_loading' in config)) {
+            delete assignableWindow.__PosthogExtensions__.loadExternalDependency
+        }
+        const posthog = createMockPostHog({ config: { capture_webmcp: true, ...config } as any })
+
+        new FreshWebMCP(posthog).initialize()
+
+        expect((document as any).modelContext.registerTool).toBe(registerTool)
+        expect(loadExternalDependency).not.toHaveBeenCalled()
     })
 })

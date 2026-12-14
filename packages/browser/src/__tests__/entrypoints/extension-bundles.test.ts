@@ -64,7 +64,7 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
         ['AnalyticsExtensions', 'previous'],
         ['AnalyticsExtensions', '4[0-9]{12}'],
         ['ExperimentsExtensions', 'utm_source'],
-        ['WebMCPExtensions', '{0,63}'],
+        ['WebMCPExtensions', 'llm_model'],
         ['SessionReplayExtensions', '[SessionRecording]'],
         ['AnalyticsExtensions', '[Heatmaps]'],
     ])('retains helpers needed by %s (%s)', (extension, marker) => {
