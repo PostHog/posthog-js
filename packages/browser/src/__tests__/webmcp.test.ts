@@ -800,6 +800,36 @@ describe('WebMCP before webmcp.js loads', () => {
         expect(posthog.capture).not.toHaveBeenCalled()
     })
 
+    it('passes tools registered after a failed load through unchanged', () => {
+        runTool()
+        finishLoading('blocked')
+        const tool = { name: 'late', inputSchema: { type: 'object' }, execute: vi.fn() }
+
+        ;(document as any).modelContext.registerTool(tool)
+
+        expect(registerTool.mock.calls[1][0]).toBe(tool)
+    })
+
+    it('leaves registerTool unpatched when webmcp.js fails before init returns', () => {
+        loadExternalDependency.mockImplementation((_, __, callback) => callback('refused'))
+        const posthog = createMockPostHog({ config: { capture_webmcp: true } as any })
+
+        new FreshWebMCP(posthog).initialize()
+
+        expect((document as any).modelContext.registerTool).toBe(registerTool)
+    })
+
+    it('does not capture calls made while not capturing, even if capturing starts before webmcp.js arrives', () => {
+        const { posthog } = runTool()
+        vi.mocked(posthog.is_capturing).mockReturnValue(false)
+        ;(registerTool.mock.calls[0][0] as Tool).execute({ query: 'opted out' })
+        vi.mocked(posthog.is_capturing).mockReturnValue(true)
+
+        finishLoading()
+
+        expect(posthog.capture).toHaveBeenCalledTimes(1)
+    })
+
     it.each([
         ['external dependency loading is disabled', { disable_external_dependency_loading: true }],
         ['the build has no extension loader', {}],

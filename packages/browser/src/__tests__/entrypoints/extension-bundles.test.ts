@@ -72,6 +72,10 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
         expect(code.includes(marker)).toBe(true)
     })
 
+    it('keeps WebMCP capture out of the WebMCP bundle', () => {
+        expect(bundleExtensions(['WebMCPExtensions']).includes('mcp.tool_call')).toBe(false)
+    })
+
     it('keeps the HTML sanitizer out of the experiments bundle', () => {
         expect(bundleExtensions(['ExperimentsExtensions']).includes('DOMPurify')).toBe(false)
     })
