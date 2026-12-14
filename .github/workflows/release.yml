@@ -169,6 +169,7 @@ jobs:
         runs-on: ubuntu-latest
         outputs:
             has-changesets: ${{ steps.check.outputs.has-changesets }}
+            release-base: ${{ steps.release-base.outputs.sha }}
         steps:
             - name: Checkout repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -208,6 +209,21 @@ jobs:
                   fi
                   echo "✓ Pending changesets release only $RELEASE_PACKAGE"
 
+            # The approval guard checks every PR since this commit, so PRs from a cancelled or
+            # failed release are still checked when their changesets ship with the next one.
+            # Runs before the check below, so a failure never sets has-changesets.
+            - name: Find the last release commit
+              id: release-base
+              run: |
+                  set -euo pipefail
+                  base=$(git log -1 --format=%H --fixed-strings --grep='[version bump]' \
+                      --author='<249978072+releaser-posthog-js[bot]@users.noreply.github.com>' "$GITHUB_SHA")
+                  if [ -z "$base" ]; then
+                      echo "::error::No release commit before $GITHUB_SHA."
+                      exit 1
+                  fi
+                  echo "sha=$base" >> "$GITHUB_OUTPUT"
+
             - name: Check for changesets
               id: check
               run: |
@@ -227,10 +243,12 @@ jobs:
         name: Notify Slack - Approval Needed
         needs: check-changesets
         if: needs.check-changesets.outputs.has-changesets == 'true'
-        uses: PostHog/.github/.github/workflows/notify-approval-needed.yml@f0431489d137b9e7474fc428cf176e4c668cc4a2
+        uses: PostHog/.github/.github/workflows/notify-approval-needed.yml@1788e9b8df911b95fb20fab3ddfa5564f4441b0c # main
         with:
             slack_channel_id: ${{ vars.SLACK_APPROVALS_CLIENT_LIBRARIES_CHANNEL_ID }}
             slack_user_group_id: ${{ vars.GROUP_CLIENT_LIBRARIES_SLACK_GROUP_ID }}
+            base: ${{ needs.check-changesets.outputs.release-base }}
+            require_base: true
         secrets:
             slack_bot_token: ${{ secrets.SLACK_CLIENT_LIBRARIES_BOT_TOKEN }}
             posthog_project_api_key: ${{ secrets.POSTHOG_PROJECT_API_KEY }}
@@ -277,9 +295,11 @@ jobs:
         steps:
             - name: Block approval by the authors of the released PRs
               id: guard
-              uses: PostHog/.github/.github/actions/release-approval-guard@f0431489d137b9e7474fc428cf176e4c668cc4a2 # main
+              uses: PostHog/.github/.github/actions/release-approval-guard@1788e9b8df911b95fb20fab3ddfa5564f4441b0c # main
               with:
                   environment: 'NPM Release'
+                  base: ${{ needs.check-changesets.outputs.release-base }}
+                  require-base: 'true'
 
             - name: Notify Slack - Approval Rejected
               if: failure() && steps.guard.outcome == 'failure' && steps.guard.outputs.violations_mrkdwn != ''
