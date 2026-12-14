@@ -145,6 +145,8 @@ class PosthogReactNativePluginModule(
                   "so it keeps its own identity and settings until the app restarts.",
               )
               if (theOptOut) PostHog.optOut()
+              // The JS push identity provider now belongs to another project.
+              pushModule = null
               return@Runnable
             }
           }
@@ -259,9 +261,7 @@ class PosthogReactNativePluginModule(
   ) {
     val config = PostHog.getConfig<PostHogConfig>() ?: return
     val pushIdentityProviderEnabled = getBoolean(pushConfig, "pushIdentityProviderEnabled", false)
-    if (pushIdentityProviderEnabled) {
-      pushModule = this
-    }
+    pushModule = if (pushIdentityProviderEnabled) this else null
     val ownConfig = PosthogReactNativePlugin.ownConfig
     val ownsInstance = ownConfig != null && ownConfig === config
     if (ownConfig != null && ownsInstance) {
@@ -276,7 +276,6 @@ class PosthogReactNativePluginModule(
       } else if (ownConfig.pushIdentityProvider === bridgingPushIdentityProvider) {
         // The reloaded bundle no longer bridges push identity, so stop routing 401s to JS.
         ownConfig.pushIdentityProvider = null
-        if (pushModule === this) pushModule = null
       }
     } else {
       // Unlike iOS, which can't reach an app-owned instance's storage, identity still follows JS here.
@@ -746,7 +745,8 @@ class PosthogReactNativePluginModule(
   ) {
     try {
       if (requestId != null) {
-        pushIdentityCompletions.remove(requestId)?.invoke(token)
+        // A token minted by another project's JS never reaches this one.
+        pushIdentityCompletions.remove(requestId)?.invoke(token.takeIf { PosthogReactNativePlugin.bridgesIdentity })
       }
     } catch (e: Throwable) {
       logError("providePushIdentityToken", e)
@@ -797,11 +797,11 @@ class PosthogReactNativePluginModule(
     // Modules die on every bridge reload, so the provider closure resolves the live
     // module through this static reference at call time, not a captured setup-time one.
     @Volatile
-    private var pushModule: PosthogReactNativePluginModule? = null
+    internal var pushModule: PosthogReactNativePluginModule? = null
 
-    private val pushIdentityCompletions = java.util.concurrent.ConcurrentHashMap<String, (String?) -> Unit>()
+    internal val pushIdentityCompletions = java.util.concurrent.ConcurrentHashMap<String, (String?) -> Unit>()
 
-    private val bridgingPushIdentityProvider: (String, String, (String?) -> Unit) -> Unit = { distinctId, appId, completion ->
+    internal val bridgingPushIdentityProvider: (String, String, (String?) -> Unit) -> Unit = { distinctId, appId, completion ->
       requestPushIdentityToken(distinctId, appId, completion)
     }
 
@@ -810,6 +810,10 @@ class PosthogReactNativePluginModule(
       appId: String,
       completion: (String?) -> Unit,
     ) {
+      if (!PosthogReactNativePlugin.bridgesIdentity) {
+        declinePushIdentity(completion, "JS runs another project's PostHog client")
+        return
+      }
       val module = pushModule
       val context = module?.reactApplicationContext
       if (module == null || context == null || !context.hasActiveReactInstance()) {

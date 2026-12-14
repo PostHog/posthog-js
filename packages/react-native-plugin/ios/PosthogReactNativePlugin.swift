@@ -422,6 +422,8 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 if jsOptedOut {
                     PostHogSDK.shared.optOut()
                 }
+                // The JS push identity provider now belongs to another project.
+                PosthogReactNativePlugin.pushInstance = nil
                 resolve(nil)
                 return
             }
@@ -559,6 +561,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     private static func makePushIdentityProvider() -> @Sendable (String, String, @escaping @Sendable (String?) -> Void) -> Void {
         { distinctId, appId, completion in
             DispatchQueue.main.async {
+                guard PosthogReactNativePlugin.bridgesIdentity else {
+                    declinePushIdentity(completion, "JS runs another project's PostHog client")
+                    return
+                }
                 guard let instance = PosthogReactNativePlugin.pushInstance, instance.hasPushListeners else {
                     declinePushIdentity(completion, "no JS listener attached")
                     return
@@ -701,9 +707,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         pushConfig: [String: Any]
     ) {
         let pushIdentityProviderEnabled = pushConfig["pushIdentityProviderEnabled"] as? Bool == true
-        if pushIdentityProviderEnabled {
-            PosthogReactNativePlugin.pushInstance = self
-        }
+        PosthogReactNativePlugin.pushInstance = pushIdentityProviderEnabled ? self : nil
         guard let config = PosthogReactNativePlugin.runningConfig() else {
             // Unlike Android, identity doesn't follow JS here: posthog-ios keeps an app-owned
             // instance's config, and so its storage, private.
@@ -1144,7 +1148,8 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             guard let completion = self?.pushIdentityCompletions.removeValue(forKey: requestId) else {
                 return
             }
-            completion(token)
+            // A token minted by another project's JS never reaches this one.
+            completion(PosthogReactNativePlugin.bridgesIdentity ? token : nil)
         }
         resolve(nil)
     }
