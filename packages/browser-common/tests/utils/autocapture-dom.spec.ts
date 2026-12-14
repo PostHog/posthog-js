@@ -779,10 +779,20 @@ describe(`Autocapture utility functions`, () => {
             expect(getDirectAndNestedSpanText(button)).toBe(``)
         })
 
-        it(`should check deeply nested spans in bounded time`, () => {
-            const link = document!.createElement(`a`)
-            link.appendChild(document!.createTextNode(`Item 1`))
-            let current: Element = link
+        function countReads(node: Node, property: 'textContent' | 'parentNode') {
+            const value = node[property]
+            let reads = 0
+            Object.defineProperty(node, property, {
+                get() {
+                    reads++
+                    return value
+                },
+            })
+            return () => reads
+        }
+
+        function appendDeeplyNestedText(root: Element) {
+            let current = root
             for (let i = 0; i < 50; i++) {
                 const span = document!.createElement(`span`)
                 span.appendChild(document!.createTextNode(String(i % 2)))
@@ -790,12 +800,21 @@ describe(`Autocapture utility functions`, () => {
                 current = span
             }
             const inner = document!.createElement(`i`)
-            inner.appendChild(document!.createTextNode('1 '.repeat(49000)))
+            const text = document!.createTextNode('1 '.repeat(49000))
+            inner.appendChild(text)
             current.appendChild(inner)
+            return text
+        }
 
-            const start = Date.now()
-            getDirectAndNestedSpanText(link)
-            expect(Date.now() - start).toBeLessThan(500)
+        it(`should share the card check budget across deeply nested spans`, () => {
+            const link = document!.createElement(`a`)
+            link.appendChild(document!.createTextNode(`Item 1`))
+            const reads = countReads(appendDeeplyNestedText(link), 'textContent')
+
+            expect(getDirectAndNestedSpanText(link)).toBe('')
+            // Three 98k reads fit the 300k budget; the fourth exhausts it, even with 50 spans.
+            expect(reads()).toBeGreaterThan(0)
+            expect(reads()).toBeLessThanOrEqual(4)
         })
 
         it.each([
@@ -834,24 +853,16 @@ describe(`Autocapture utility functions`, () => {
             expect(getDirectAndNestedSpanText(row)).toBe(`1 2 3 4 5 6 7 8 9 0 1 2 3 4 5 6 7 8 9 0`)
         })
 
-        it(`should read the label of a control with deeply nested content in bounded time`, () => {
+        it(`should check the whole control label rather than rescanning it for each ancestor`, () => {
             const button = document!.createElement(`button`)
             button.appendChild(document!.createTextNode(`Next`))
-            let current: Element = button
-            for (let i = 0; i < 50; i++) {
-                const span = document!.createElement(`span`)
-                span.appendChild(document!.createTextNode(String(i % 2)))
-                current.appendChild(span)
-                current = span
-            }
-            const inner = document!.createElement(`i`)
-            inner.appendChild(document!.createTextNode('1 '.repeat(49000)))
-            current.appendChild(inner)
+            const reads = countReads(appendDeeplyNestedText(button), 'textContent')
             document!.body.appendChild(button)
 
-            const start = Date.now()
-            shouldCaptureRageclick(button, { content_ignorelist: true })
-            expect(Date.now() - start).toBeLessThan(500)
+            expect(shouldCaptureRageclick(button, { content_ignorelist: true })).toBe(false)
+            // Two direct text accesses (presence and value) and one split-card check.
+            expect(reads()).toBeGreaterThan(0)
+            expect(reads()).toBeLessThanOrEqual(3)
         })
 
         it(`should not match a content keyword against a card number split across the child elements of a control`, () => {
@@ -937,7 +948,7 @@ describe(`Autocapture utility functions`, () => {
             expect(getSafeText(el)).toBe(``)
         })
 
-        it(`should check a wide subtree under a deeply nested element in bounded time`, () => {
+        it(`should not walk the deep ancestor chain for each child of a wide subtree`, () => {
             let host: Element = document!.body
             for (let i = 0; i < 950; i++) {
                 const div = document!.createElement(`div`)
@@ -954,12 +965,11 @@ describe(`Autocapture utility functions`, () => {
             }
             host.appendChild(link)
 
-            const start = Date.now()
-            const text = getDirectAndNestedSpanText(link)
-            const elapsed = Date.now() - start
-            document!.body.innerHTML = ``
-            expect(text).toBe(`Item 1`)
-            expect(elapsed).toBeLessThan(500)
+            const ancestorReads = countReads(host, 'parentNode')
+            expect(getDirectAndNestedSpanText(link)).toBe(`Item 1`)
+            // Capture eligibility and contenteditable checks walk the ancestors of the link, not each icon.
+            expect(ancestorReads()).toBeGreaterThan(0)
+            expect(ancestorReads()).toBeLessThanOrEqual(2)
         })
 
         it(`should drop the text when child elements hold a card number written one digit per node with whitespace around it`, () => {
