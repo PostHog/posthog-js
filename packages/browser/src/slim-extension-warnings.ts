@@ -3,11 +3,11 @@ import { logger } from '@posthog/browser-common/utils/logger'
 import type { PostHogConfig } from './types'
 
 // Options that do nothing without their extension, which bundles without default extensions
-// (module.slim) only have when the app passes it in __extensionClasses.
+// (module.slim) only have when the app passes it in extensionClasses.
 const CONFIGURED_EXTENSIONS: [
     option: string,
     bundle: string,
-    extensions: (keyof NonNullable<PostHogConfig['__extensionClasses']>)[],
+    extensions: (keyof NonNullable<PostHogConfig['extensionClasses']>)[],
     isRequested: (config: Partial<PostHogConfig>) => boolean,
 ][] = [
     ['autocapture', 'AnalyticsExtensions', ['autocapture'], (c) => !!c.autocapture],
@@ -63,7 +63,7 @@ const CONFIGURED_EXTENSIONS: [
 // PostHog.__warnIfExtensionsMissing by the slim entrypoint.
 export function warnIfConfiguredExtensionsMissing(
     userConfig: Partial<PostHogConfig>,
-    ext: NonNullable<PostHogConfig['__extensionClasses']>
+    ext: NonNullable<PostHogConfig['extensionClasses']>
 ): void {
     CONFIGURED_EXTENSIONS.forEach(([option, bundle, extensions, isRequested]) => {
         if (extensions.some((extension) => !ext[extension]) && isRequested(userConfig)) {
@@ -72,8 +72,8 @@ export function warnIfConfiguredExtensionsMissing(
             const single = extensions.length === 1
             const missing = single ? `${bundle}.${extensions[0]}` : bundle
             const fix = single
-                ? `pass __extensionClasses: { ${extensions[0]}: ${missing} } from 'posthog-js/dist/extension-bundles'`
-                : `spread ${bundle} from 'posthog-js/dist/extension-bundles' into __extensionClasses`
+                ? `pass extensionClasses: { ${extensions[0]}: ${missing} } from 'posthog-js/dist/extension-bundles'`
+                : `spread ${bundle} from 'posthog-js/dist/extension-bundles' into extensionClasses`
             logger.warn(
                 `${option} is set, but ${missing} is not loaded, so it has no effect. With the slim bundle, ${fix}.`
             )

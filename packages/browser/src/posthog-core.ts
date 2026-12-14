@@ -440,7 +440,16 @@ const CONFIG_RENAMES: [keyof PostHogConfig, keyof PostHogConfig][] = [
     ['store_google', 'save_campaign_params'],
     ['verbose', 'debug'],
     ['__preview_cookie_wins_on_conflict', 'cookieWinsOnConflict'],
+    ['__extensionClasses', 'extensionClasses'],
 ]
+
+const getConfiguredExtensionClasses = (config: PostHogConfig): PostHogConfig['extensionClasses'] =>
+    config.extensionClasses ?? config.__extensionClasses
+
+const getExtensionClasses = (config: PostHogConfig): NonNullable<PostHogConfig['extensionClasses']> => ({
+    ...PostHog.__defaultExtensionClasses,
+    ...getConfiguredExtensionClasses(config),
+})
 
 export const configRenames = (origConfig: Partial<PostHogConfig>): Partial<PostHogConfig> => {
     const renames: Partial<PostHogConfig> = {}
@@ -509,11 +518,11 @@ class DeprecatedWebPerformanceObserver {
  * @constructor
  */
 export class PostHog implements PostHogInterface {
-    static __defaultExtensionClasses: PostHogConfig['__extensionClasses'] = {}
+    static __defaultExtensionClasses: PostHogConfig['extensionClasses'] = {}
     // Set by the slim entrypoint only, so bundles with default extensions leave the warning table out.
     static __warnIfExtensionsMissing?: (
         userConfig: Partial<PostHogConfig>,
-        ext: NonNullable<PostHogConfig['__extensionClasses']>
+        ext: NonNullable<PostHogConfig['extensionClasses']>
     ) => void
 
     __loaded: boolean
@@ -626,7 +635,7 @@ export class PostHog implements PostHogInterface {
     // unless a stable ID is supplied.
     // Cookieless mode registers a stable sentinel instead of a new uuid, so it is excluded.
     // Bundles without default extensions (module.slim) only create HistoryAutocapture when it is passed via
-    // __extensionClasses. Without it, a history-based capture_pageview captures the first pageview of each
+    // extensionClasses. Without it, a history-based capture_pageview captures the first pageview of each
     // page load and drops every SPA navigation. The first pageview still arrives, so the setup looks healthy.
     // Warn once, and only when the app set capture_pageview itself: the 'history_change' that comes from
     // `defaults` is also what multi-page sites get, and they lose nothing without the extension.
@@ -637,7 +646,7 @@ export class PostHog implements PostHogInterface {
         if (!this._originalUserConfig || !('capture_pageview' in this._originalUserConfig)) {
             return
         }
-        const ext = { ...PostHog.__defaultExtensionClasses, ...this.config.__extensionClasses }
+        const ext = getExtensionClasses(this.config)
         if (ext.historyAutocapture) {
             return
         }
@@ -658,14 +667,14 @@ export class PostHog implements PostHogInterface {
         logger.warn(
             'capture_pageview is set to capture history changes, but the history autocapture extension is not ' +
                 'loaded, so only the first pageview of each page load is captured. With the slim bundle, pass ' +
-                "__extensionClasses: { historyAutocapture: AnalyticsExtensions.historyAutocapture } from 'posthog-js/dist/extension-bundles', " +
+                "extensionClasses: { historyAutocapture: AnalyticsExtensions.historyAutocapture } from 'posthog-js/dist/extension-bundles', " +
                 'or set capture_pageview: true to capture page loads only.'
         )
     }
 
     // The same silent failure as above, for options the app itself set at init. Remote config can turn
     // features on too, but a site that never asked for them loses nothing without their extension.
-    private _warnIfConfiguredExtensionsMissing(ext: PostHogConfig['__extensionClasses'] = {}): void {
+    private _warnIfConfiguredExtensionsMissing(ext: PostHogConfig['extensionClasses'] = {}): void {
         if (this._hasWarnedAboutMissingExtensions || !this._originalUserConfig) {
             return
         }
@@ -1214,10 +1223,10 @@ export class PostHog implements PostHogInterface {
 
         // Exception hooks must be ready before init returns, even when other extensions are deferred,
         // and after initial identity is established so synchronous console errors carry a distinct_id.
-        const ext = { ...PostHog.__defaultExtensionClasses, ...this.config.__extensionClasses }
+        const ext = getExtensionClasses(this.config)
         if (ext.exceptions) {
             this.exceptions = this.exceptions ?? new ext.exceptions(this)
-            // An exceptions class passed in __extensionClasses may not have it
+            // An exceptions class passed in extensionClasses may not have it
             this.exceptions._loadSavedSuppressionRules?.()
             this._extensions.push(this.exceptions)
         }
@@ -1273,6 +1282,10 @@ export class PostHog implements PostHogInterface {
             )
         }
 
+        if (!isUndefined(config.__extensionClasses)) {
+            logger.warn('`__extensionClasses` is deprecated. Use `extensionClasses` instead.')
+        }
+
         // Not awaited — the first event may miss $device_model, which is fine for a stable per-device dimension.
         if (!this.config.disableDeviceModel) {
             getDeviceModel()
@@ -1313,7 +1326,7 @@ export class PostHog implements PostHogInterface {
 
     private _enrollFeatureFlags(): void {
         const FeatureFlagsClass =
-            this.config.__extensionClasses?.featureFlags ?? PostHog.__defaultExtensionClasses?.featureFlags
+            getConfiguredExtensionClasses(this.config)?.featureFlags ?? PostHog.__defaultExtensionClasses?.featureFlags
         if (!FeatureFlagsClass) {
             return
         }
@@ -1357,7 +1370,7 @@ export class PostHog implements PostHogInterface {
         // we don't support IE11 anymore, so performance.now is safe
         // oxlint-disable-next-line compat/compat
         const initStartTime = performance.now()
-        const ext = { ...PostHog.__defaultExtensionClasses, ...this.config.__extensionClasses }
+        const ext = getExtensionClasses(this.config)
         const initTasks: Array<() => void> = []
 
         // Due to name mangling, we can't easily iterate and assign these extensions
@@ -5271,7 +5284,8 @@ export class PostHog implements PostHogInterface {
                 this.sessionPropsManager = new SessionPropsManager(this, this.sessionManager, this.persistence)
             }
             const SessionRecordingClass =
-                this.config.__extensionClasses?.sessionRecording ?? PostHog.__defaultExtensionClasses?.sessionRecording
+                getConfiguredExtensionClasses(this.config)?.sessionRecording ??
+                PostHog.__defaultExtensionClasses?.sessionRecording
             if (SessionRecordingClass) {
                 this.sessionRecording = this._replaceExtension(
                     this.sessionRecording,

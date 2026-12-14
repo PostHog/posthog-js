@@ -330,7 +330,7 @@ describe('deferred extension initialization', () => {
             try {
                 const posthog = await createPosthogInstance(uuidv7(), {
                     __preview_deferred_init_extensions: true,
-                    __extensionClasses: { surveys: TestSurveys as any },
+                    extensionClasses: { surveys: TestSurveys as any },
                     advanced_disable_decide: false,
                     capture_pageview: false,
                     disable_session_recording: true,
@@ -362,7 +362,7 @@ describe('deferred extension initialization', () => {
 
             const posthog = await createPosthogInstance(token, {
                 __preview_deferred_init_extensions: true,
-                __extensionClasses: { autocapture: TestAutocapture as any },
+                extensionClasses: { autocapture: TestAutocapture as any },
                 advanced_disable_decide: false,
                 capture_pageview: false,
                 disable_session_recording: true,
@@ -433,7 +433,7 @@ describe('deferred extension initialization', () => {
 
             const posthog = await createPosthogInstance(uuidv7(), {
                 __preview_deferred_init_extensions: true,
-                __extensionClasses: { autocapture: TestAutocapture as any },
+                extensionClasses: { autocapture: TestAutocapture as any },
                 capture_pageview: false,
             })
             await posthog.shutdown()
@@ -458,7 +458,7 @@ describe('deferred extension initialization', () => {
             try {
                 const posthog = await createPosthogInstance(uuidv7(), {
                     __preview_deferred_init_extensions: true,
-                    __extensionClasses: { logs: TestLogs as any },
+                    extensionClasses: { logs: TestLogs as any },
                     capture_pageview: false,
                 })
                 await posthog.shutdown()
