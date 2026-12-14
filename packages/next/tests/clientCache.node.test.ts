@@ -474,6 +474,52 @@ describe('clientCache.node cache sharing', () => {
                 })
                 expect(reused).toBe(privacyModeClient)
                 expect(mockPostHogConstructor).toHaveBeenCalledTimes(4)
+
+                // Startup defaultOptIn: false is reused by bare/downgrade callers, carried into derived clients
+                // (even when downstream passes defaultOptIn: true), and fails closed when requested later.
+                const optOutBoot = await getOrCreateNodeClient('phc_privacy_inherit_opt_out', {
+                    host: 'https://privacy-inherit-opt-out.test.com',
+                    defaultOptIn: false,
+                })
+                const bareReusedOptOut = await getOrCreateNodeClient('phc_privacy_inherit_opt_out', {
+                    host: 'https://privacy-inherit-opt-out.test.com',
+                })
+                expect(bareReusedOptOut).toBe(optOutBoot)
+                expect(warnSpy).not.toHaveBeenCalled()
+
+                const downgradeReusedOptOut = await getOrCreateNodeClient('phc_privacy_inherit_opt_out', {
+                    host: 'https://privacy-inherit-opt-out.test.com',
+                    defaultOptIn: true,
+                })
+                expect(downgradeReusedOptOut).toBe(optOutBoot)
+                expect(warnSpy).toHaveBeenCalledTimes(1)
+                expect(String(warnSpy.mock.calls[0]?.[0] ?? '')).toContain('defaultOptIn')
+
+                const optOutPlusPrivacy = await getOrCreateNodeClient('phc_privacy_inherit_opt_out', {
+                    host: 'https://privacy-inherit-opt-out.test.com',
+                    privacyMode: true,
+                    defaultOptIn: true,
+                })
+                expect(optOutPlusPrivacy).not.toBe(optOutBoot)
+                expect(mockPostHogConstructor).toHaveBeenCalledTimes(6)
+                expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
+                    'phc_privacy_inherit_opt_out',
+                    expect.objectContaining({ privacyMode: true, defaultOptIn: false })
+                )
+
+                const bareThenOptOutFirst = await getOrCreateNodeClient('phc_privacy_opt_out_fail_closed', {
+                    host: 'https://privacy-opt-out-fail-closed.test.com',
+                })
+                const bareThenOptOutSecond = await getOrCreateNodeClient('phc_privacy_opt_out_fail_closed', {
+                    host: 'https://privacy-opt-out-fail-closed.test.com',
+                    defaultOptIn: false,
+                })
+                expect(bareThenOptOutSecond).not.toBe(bareThenOptOutFirst)
+                expect(mockPostHogConstructor).toHaveBeenCalledTimes(8)
+                expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
+                    'phc_privacy_opt_out_fail_closed',
+                    expect.objectContaining({ defaultOptIn: false })
+                )
             } finally {
                 warnSpy.mockRestore()
             }
