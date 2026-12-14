@@ -912,6 +912,55 @@ describe('SurveyManager', () => {
             expect(surveyManager.getTestAPI().surveyIsRendered).toBe(false)
         })
 
+        describe('a popover targeted at content inside the open dialog', () => {
+            // Such a survey only qualifies while the dialog is open, so waiting for the dialog to
+            // close would mean it never shows.
+            const surveyInsideDialog = (appearance: Survey['appearance'] = {}): Survey => ({
+                ...mockSurveys[0],
+                id: 'in-dialog-survey',
+                appearance,
+                conditions: { selector: '#billing-dialog .pay', events: null, actions: null, cancelEvents: null },
+            })
+
+            beforeEach(() => {
+                // Radix renders the dialog content with role="dialog" and no aria-modal
+                const dialog = document.createElement('div')
+                dialog.id = 'billing-dialog'
+                dialog.setAttribute('role', 'dialog')
+                dialog.innerHTML = '<button class="pay">Pay</button>'
+                document.body.appendChild(dialog)
+                openModal()
+            })
+
+            afterEach(() => {
+                document.getElementById('billing-dialog')?.remove()
+            })
+
+            it('shows straight away', () => {
+                const survey = surveyInsideDialog()
+                host.getSurveys = vi.fn((cb) => cb([survey]))
+
+                surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+
+                expect(surveyManager.getTestAPI().surveyInFocus).toBe(survey.id)
+                expect(surveyManager.getTestAPI().surveyIsRendered).toBe(true)
+            })
+
+            it('shows when its delay runs out while the dialog is still open', () => {
+                vi.useFakeTimers()
+                const survey = surveyInsideDialog({ surveyPopupDelaySeconds: 10 })
+                host.getSurveys = vi.fn((cb) => cb([survey]))
+
+                surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+                expect(surveyManager.getTestAPI().surveyInFocus).toBe(survey.id)
+                expect(surveyManager.getTestAPI().surveyIsRendered).toBe(false)
+
+                vi.advanceTimersByTime(10_000)
+                expect(surveyManager.getTestAPI().surveyIsRendered).toBe(true)
+                expect(surveyManager.getTestAPI().surveyTimeouts.has(survey.id)).toBe(false)
+            })
+        })
+
         it('shows an explicitly displayed survey straight away, even with a modal open', () => {
             openModal()
             surveyManager.handlePopoverSurvey(mockSurveys[0])

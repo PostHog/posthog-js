@@ -423,8 +423,43 @@ export const retrieveSurveyShadow = (
     }
 }
 
-const isShownOnPage = (element: Element): boolean =>
-    element.getClientRects().length > 0 && window.getComputedStyle(element).visibility !== 'hidden'
+const isInViewport = (rect: DOMRect): boolean =>
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.bottom > 0 &&
+    rect.right > 0 &&
+    rect.top < window.innerHeight &&
+    rect.left < window.innerWidth
+
+// Opacity isn't inherited, so a modal faded out through a wrapper still reports its own opacity as 1
+const isHiddenByOpacity = (element: Element): boolean => {
+    for (let node: Element | null = element; node; node = node.parentElement) {
+        if (parseFloat(window.getComputedStyle(node).opacity) === 0) {
+            return true
+        }
+    }
+    return false
+}
+
+/**
+ * Whether an `aria-modal` element is open on screen. Many apps keep a closed modal mounted and hide
+ * it without `display: none`: faded out with `opacity: 0`, moved off-screen, collapsed to nothing,
+ * or inside an `inert` or `aria-hidden` subtree. Counting those as open would hold popovers back
+ * for as long as the page stays open.
+ */
+const isShownOnPage = (element: Element): boolean => {
+    if (element.closest('[inert], [aria-hidden="true"]')) {
+        return false
+    }
+    if (!Array.from(element.getClientRects()).some(isInViewport)) {
+        return false
+    }
+    const { visibility } = window.getComputedStyle(element)
+    if (visibility === 'hidden' || visibility === 'collapse') {
+        return false
+    }
+    return !isHiddenByOpacity(element)
+}
 
 const hasOpenNativeModalDialog = (): boolean => {
     try {
@@ -455,6 +490,30 @@ export const isPageBlockedByModal = (): boolean => {
         return hasOpenNativeModalDialog()
     } catch (error) {
         logger.warn('Failed to check for an open modal dialog:', error)
+        return false
+    }
+}
+
+// Elements that hold a dialog's content. Radix marks its dialog content with `role="dialog"` (or
+// `alertdialog`) but doesn't set `aria-modal`.
+const DIALOG_CONTENT_SELECTOR = '[aria-modal="true"], [role="dialog"], [role="alertdialog"], dialog[open]'
+
+/**
+ * Whether the survey's CSS selector condition only matches elements inside a dialog, for example a
+ * survey that targets the content of a billing dialog. Such a survey only qualifies while the dialog
+ * is open, so holding it back until the dialog closes (see isPageBlockedByModal) would mean it never
+ * shows. It shows over the dialog instead, as its targeting asks.
+ */
+export const isSurveyTargetedInsideDialog = (survey: Pick<Survey, 'conditions'>): boolean => {
+    const selector = survey.conditions?.selector
+    if (!selector) {
+        return false
+    }
+    try {
+        const matches = Array.from(document.querySelectorAll(selector))
+        return matches.length > 0 && matches.every((element) => !!element.closest(DIALOG_CONTENT_SELECTOR))
+    } catch {
+        // an invalid selector matches nothing, so the survey isn't tied to a dialog
         return false
     }
 }

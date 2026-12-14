@@ -66,6 +66,7 @@ import {
     hasWaitPeriodPassed,
     isPageBlockedByModal,
     isSurveyInProgress,
+    isSurveyTargetedInsideDialog,
     sendSurveyEvent,
     sendSurveyAbandonedEvent,
     setInProgressSurveyState,
@@ -323,7 +324,8 @@ export class SurveyManager {
      * `ignoreDelay` option instead, so it must always honor the full configured delay.
      *
      * `waitForModalToClose` is also internal to the display loop: if a modal dialog opened while
-     * the popup delay was running, the survey stays queued until the modal closes. Explicit
+     * the popup delay was running, the survey stays queued until the modal closes (unless the survey
+     * targets content inside the dialog; see isSurveyTargetedInsideDialog). Explicit
      * `displaySurvey()` calls still show straight away, because the caller chose that moment.
      */
     public handlePopoverSurvey = (
@@ -434,7 +436,7 @@ export class SurveyManager {
                 logger.info(`Survey ${survey.id} no longer eligible when its display delay elapsed; not displaying`)
                 return this._removeSurveyFromFocus(survey)
             }
-            if (waitForModalToClose && isPageBlockedByModal()) {
+            if (waitForModalToClose && isPageBlockedByModal() && !isSurveyTargetedInsideDialog(survey)) {
                 // Keep the survey pending (so cancelSurvey and the loop's eligibility re-check still
                 // apply) and show it as soon as the modal closes, without restarting the delay.
                 logger.info(`A modal is open; survey ${survey.id} will show once it closes`)
@@ -1099,20 +1101,25 @@ export class SurveyManager {
 
             // A popover shown over an open modal dialog can't be clicked or typed into (see
             // isPageBlockedByModal), so hold it back until the modal closes. This cycle runs every
-            // second, so the survey shows shortly after. Checked once per cycle, and only when a
-            // popover could actually be shown.
+            // second, so the survey shows shortly after. The page is checked once per cycle, and only
+            // when a popover could actually be shown. A survey targeted at content inside the dialog
+            // isn't held back: it only qualifies while the dialog is open.
             let pageBlockedByModal: boolean | undefined
-            const isBlockedByModal = (surveyId: string): boolean => {
+            const shouldWaitForModal = (survey: Survey): boolean => {
                 if (isUndefined(pageBlockedByModal)) {
                     pageBlockedByModal = isPageBlockedByModal()
                     if (!pageBlockedByModal) {
                         this._loggedWaitingForModal = false
-                    } else if (!this._loggedWaitingForModal) {
-                        this._loggedWaitingForModal = true
-                        logger.info(`A modal is open; survey ${surveyId} will show once it closes`)
                     }
                 }
-                return pageBlockedByModal
+                if (!pageBlockedByModal || isSurveyTargetedInsideDialog(survey)) {
+                    return false
+                }
+                if (!this._loggedWaitingForModal) {
+                    this._loggedWaitingForModal = true
+                    logger.info(`A modal is open; survey ${survey.id} will show once it closes`)
+                }
+                return true
             }
 
             inAppSurveysQueue.forEach((survey) => {
@@ -1135,7 +1142,7 @@ export class SurveyManager {
                 }
 
                 // Popover Type Logic (only one shown at a time)
-                if (isNull(this._surveyInFocus) && survey.type === SurveyType.Popover && !isBlockedByModal(survey.id)) {
+                if (isNull(this._surveyInFocus) && survey.type === SurveyType.Popover && !shouldWaitForModal(survey)) {
                     this.handlePopoverSurvey(survey, undefined, {
                         resumeDelayFromActivation: true,
                         waitForModalToClose: true,
