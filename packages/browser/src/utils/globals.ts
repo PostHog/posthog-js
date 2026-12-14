@@ -207,7 +207,7 @@ export type HtmlSanitizerFactory = (html: string) => (element: Element) => strin
  * Cores load whichever webmcp.js the CDN serves, so never rename or remove fields; only add optional ones.
  */
 export interface WebMCPToolCall {
-    /** Instances that were capturing WebMCP calls when the call finished; each re-checks at capture time. */
+    /** The instances that instrumented the tool; each decides whether it captures. */
     instances: Iterable<PostHog>
     tool: { name: string; description?: string }
     timestamp: Date

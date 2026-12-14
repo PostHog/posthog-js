@@ -39,10 +39,6 @@ type WebMCPDocument = Document & { modelContext?: WebMCPModelContext }
 const logger = createLogger('[WebMCP]')
 const instrumentedModelContexts = new WeakMap<WebMCPModelContext, WebMCPInstrumentation>()
 
-// Tool calls that finish before webmcp.js arrives wait here; undefined when nothing is loading.
-// Capped so a script that never settles cannot grow it without bound.
-const MAX_PENDING_TOOL_CALLS = 100
-let pendingToolCalls: WebMCPToolCall[] | undefined
 let captureScriptState: 'loading' | 'failed' | undefined
 
 const CONTEXT_PARAMETER_DESCRIPTION = `Explain why this tool is called and how it supports the user's goal. Describe the abstract purpose only. Do not include personal or identifying information. Generalize specific entities as roles such as "a customer".`
@@ -218,15 +214,14 @@ function readInjectedMetadata(
     }
 }
 
+const getCaptureToolCall = () => assignableWindow.__PosthogExtensions__?.webMCP?.captureToolCall
+
+// Calls that finish before webmcp.js arrives are not captured: replaying them later would apply
+// the consent, identity and metadata settings of that later moment instead of the call's own.
 function captureToolCall(call: WebMCPToolCall): void {
-    const capture = assignableWindow.__PosthogExtensions__?.webMCP?.captureToolCall
-    if (capture) {
-        try {
-            capture(call)
-        } catch {}
-    } else if (pendingToolCalls && pendingToolCalls.length < MAX_PENDING_TOOL_CALLS) {
-        pendingToolCalls.push(call)
-    }
+    try {
+        getCaptureToolCall()?.(call)
+    } catch {}
 }
 
 export class WebMCP {
@@ -287,7 +282,7 @@ export class WebMCP {
     // Returns false when it can never load, so the caller leaves tools unpatched rather than
     // asking models for metadata that would never be captured.
     private _loadCaptureScript(): boolean {
-        if (assignableWindow.__PosthogExtensions__?.webMCP?.captureToolCall || captureScriptState === 'loading') {
+        if (getCaptureToolCall() || captureScriptState === 'loading') {
             return true
         }
         if (captureScriptState === 'failed') {
@@ -303,26 +298,22 @@ export class WebMCP {
             return false
         }
         captureScriptState = 'loading'
-        pendingToolCalls = []
         let failed = false
         loadExternalDependency(this._instance, 'webmcp', (error) => {
-            const calls = pendingToolCalls || []
-            pendingToolCalls = undefined
-            if (!assignableWindow.__PosthogExtensions__?.webMCP?.captureToolCall) {
+            if (!getCaptureToolCall()) {
                 captureScriptState = 'failed'
                 failed = true
                 logger.warn('could not load webmcp.js, so WebMCP tool calls are not captured', error)
                 return
             }
             captureScriptState = undefined
-            calls.forEach(captureToolCall)
         })
         // The loader can fail synchronously, before this returns.
         return !failed
     }
 
     private _wrapTool(tool: WebMCPTool, instrumentation: WebMCPInstrumentation): WebMCPTool {
-        if (!tool || !isFunction(tool.execute) || captureScriptState === 'failed') {
+        if (!tool || !isFunction(tool.execute) || (captureScriptState === 'failed' && !getCaptureToolCall())) {
             return tool
         }
 
@@ -337,28 +328,15 @@ export class WebMCP {
                 const startedAt = new Date()
                 const metadata = readInjectedMetadata(args[0], injected)
                 const toolArgs = stripInjectedMetadata(args, injected)
-                const finish = (failure?: WebMCPToolCall['failure']): void => {
-                    // Decide who captures when the call finishes, not when webmcp.js arrives,
-                    // so consent and config changes during the load cannot widen capture.
-                    const instances: PostHog[] = []
-                    try {
-                        for (const instance of instrumentation.instances) {
-                            if (getMetadataOptions(instance.config.capture_webmcp) && instance.is_capturing()) {
-                                instances.push(instance)
-                            }
-                        }
-                    } catch {}
-                    if (instances.length) {
-                        captureToolCall({
-                            instances,
-                            tool: wrappedTool,
-                            timestamp: startedAt,
-                            duration: Date.now() - startedAt.getTime(),
-                            failure,
-                            ...metadata,
-                        })
-                    }
-                }
+                const finish = (failure?: WebMCPToolCall['failure']): void =>
+                    captureToolCall({
+                        instances: instrumentation.instances,
+                        tool: wrappedTool,
+                        timestamp: startedAt,
+                        duration: Date.now() - startedAt.getTime(),
+                        failure,
+                        ...metadata,
+                    })
                 let result: unknown
 
                 try {

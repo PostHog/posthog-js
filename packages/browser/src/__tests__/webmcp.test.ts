@@ -770,15 +770,17 @@ describe('WebMCP before webmcp.js loads', () => {
         loadExternalDependency.mock.calls[0][2](error)
     }
 
-    it('captures calls made while webmcp.js loads once it arrives', () => {
-        const { posthog, result } = runTool()
+    it('captures only calls that finish after webmcp.js arrives, with their injected metadata', () => {
+        const { posthog, tool, result } = runTool()
 
         expect(loadExternalDependency).toHaveBeenCalledWith(posthog, 'webmcp', expect.any(Function))
         expect(result).toEqual({ query: 'q' })
-        expect(posthog.capture).not.toHaveBeenCalled()
 
         finishLoading()
+        expect(posthog.capture).not.toHaveBeenCalled()
 
+        tool.execute({ query: 'q', context: 'Find an order.', llm_model: 'gpt-5' })
+        expect(posthog.capture).toHaveBeenCalledTimes(1)
         expect(posthog.capture).toHaveBeenCalledWith(
             '$mcp_tool_call',
             expect.objectContaining({
@@ -790,12 +792,11 @@ describe('WebMCP before webmcp.js loads', () => {
         )
     })
 
-    it('drops queued calls and keeps tools working when webmcp.js fails to load', () => {
+    it('keeps tools working without capturing when webmcp.js fails to load', () => {
         const { posthog, tool } = runTool()
 
         finishLoading('blocked')
 
-        expect(posthog.capture).not.toHaveBeenCalled()
         expect(tool.execute({ query: 'again', context: 'x', llm_model: 'y' })).toEqual({ query: 'again' })
         expect(posthog.capture).not.toHaveBeenCalled()
     })
@@ -819,15 +820,15 @@ describe('WebMCP before webmcp.js loads', () => {
         expect((document as any).modelContext.registerTool).toBe(registerTool)
     })
 
-    it('does not capture calls made while not capturing, even if capturing starts before webmcp.js arrives', () => {
-        const { posthog } = runTool()
-        vi.mocked(posthog.is_capturing).mockReturnValue(false)
-        ;(registerTool.mock.calls[0][0] as Tool).execute({ query: 'opted out' })
-        vi.mocked(posthog.is_capturing).mockReturnValue(true)
+    it('wraps tools again once webmcp.js arrives after a failed load', () => {
+        runTool()
+        finishLoading('blocked')
+        assignableWindow.__PosthogExtensions__.webMCP = lazyWebMCP
+        const tool = { name: 'late', inputSchema: { type: 'object' }, execute: vi.fn() }
 
-        finishLoading()
+        ;(document as any).modelContext.registerTool(tool)
 
-        expect(posthog.capture).toHaveBeenCalledTimes(1)
+        expect(registerTool.mock.calls[1][0]).not.toBe(tool)
     })
 
     it.each([
