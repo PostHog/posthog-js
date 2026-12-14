@@ -336,7 +336,7 @@ class PosthogReactNativePluginModule(
   @ReactMethod
   override fun isEnabled(promise: Promise) {
     try {
-      promise.resolve(PostHog.isSessionReplayActive())
+      promise.resolve(PosthogReactNativePlugin.bridgesIdentity && PostHog.isSessionReplayActive())
     } catch (e: Throwable) {
       logError("isEnabled", e)
       promise.resolve(false)
@@ -346,6 +346,10 @@ class PosthogReactNativePluginModule(
   @ReactMethod
   override fun getSessionReplayDebugProperties(promise: Promise) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) {
+        promise.resolve(Arguments.createMap())
+        return
+      }
       // Read the config the SDK runs, not the one this module built: the SDK ignores a second setup().
       val integration =
         PostHog.getConfig<PostHogAndroidConfig>()
@@ -366,6 +370,7 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       val integration =
         PostHog.getConfig<PostHogAndroidConfig>()
           ?.integrations
@@ -382,6 +387,7 @@ class PosthogReactNativePluginModule(
   @ReactMethod
   override fun endSession(promise: Promise) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       PostHog.endSession()
     } catch (e: Throwable) {
       logError("endSession", e)
@@ -508,6 +514,7 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       PostHog.startSessionReplay(resumeCurrent)
     } catch (e: Throwable) {
       logError("startRecording", e)
@@ -519,6 +526,7 @@ class PosthogReactNativePluginModule(
   @ReactMethod
   override fun stopRecording(promise: Promise) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       PostHog.stopSessionReplay()
     } catch (e: Throwable) {
       logError("stopRecording", e)
@@ -534,6 +542,7 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       // ReadableMap.toHashMap() is HashMap<String, Any?>; the native API takes Map<String, Any>?.
       @Suppress("UNCHECKED_CAST")
       val nativeProperties = properties?.toHashMap() as Map<String, Any>?
@@ -565,6 +574,10 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) {
+        promise.reject(FATAL_CAPTURE_ERROR_CODE, MISMATCH_MESSAGE)
+        return
+      }
       val parsedTimestamp = parseIso8601(timestamp)
       if (parsedTimestamp == null) {
         promise.reject(FATAL_CAPTURE_ERROR_CODE, "captureFatalException: invalid timestamp '$timestamp'")
@@ -610,7 +623,7 @@ class PosthogReactNativePluginModule(
     message: String?,
     promise: Promise,
   ) {
-    markJsFatalHandled(message ?: "")
+    if (PosthogReactNativePlugin.bridgesIdentity) markJsFatalHandled(message ?: "")
     promise.resolve(null)
   }
 
@@ -643,6 +656,10 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) {
+        promise.reject(PUSH_ERROR_CODE, MISMATCH_MESSAGE)
+        return
+      }
       if (deviceToken.isNullOrBlank()) {
         // A blank token is dropped silently by the native SDK, so surface it here
         // instead of reporting false success.
@@ -672,6 +689,10 @@ class PosthogReactNativePluginModule(
   @ReactMethod
   override fun unregisterPushNotificationToken(promise: Promise) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) {
+        promise.reject(PUSH_ERROR_CODE, MISMATCH_MESSAGE)
+        return
+      }
       PostHog.unregisterPushNotificationToken()
       promise.resolve(null)
     } catch (e: Throwable) {
@@ -686,6 +707,10 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) {
+        promise.reject(PUSH_ERROR_CODE, MISMATCH_MESSAGE)
+        return
+      }
       // subtitle is iOS-only; posthog-android's capturePushNotificationOpened has no
       // subtitle parameter, so JS's value is dropped here.
       val title = if (hasKey(properties, "title")) properties.getString("title") else null
@@ -785,6 +810,8 @@ class PosthogReactNativePluginModule(
 
     private const val PUSH_ERROR_CODE = "PosthogReactNativePluginError"
     private const val FATAL_CAPTURE_ERROR_CODE = "PosthogReactNativePluginFatalCaptureError"
+    private const val MISMATCH_MESSAGE =
+      "PostHog is running natively for a different project token or host, so this call doesn't reach it."
     private const val PUSH_IDENTITY_EVENT = "PostHogPushIdentityRequest"
     private const val PUSH_IDENTITY_REPLY_TTL_MS = 15_000L
 

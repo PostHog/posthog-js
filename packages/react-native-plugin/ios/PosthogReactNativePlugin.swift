@@ -28,6 +28,7 @@ private func containsFatalJsErrorMarker(_ text: String?) -> Bool {
 }
 
 private let fatalCaptureErrorCode = "PosthogReactNativePluginFatalCaptureError"
+private let projectMismatchMessage = "PostHog is running natively for a different project token or host, so this call doesn't reach it."
 
 /// How long a fatal capture waits for its request. JS gives the whole fatal path 2s
 /// (`FATAL_PERSISTENCE_TIMEOUT_MS`) before React Native aborts the app.
@@ -390,18 +391,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         let jsOptedOut = sdkOptions["optOut"] as? Bool ?? false
         let sdkVersion = sdkOptions["sdkVersion"] as? String ?? ""
 
-        // React Native rethrows fatal JS errors natively (RCTFatalException / ExceptionsManager).
-        // Drop that report only when the JS layer saw the crash. Fatals that bypass the JS handler,
-        // such as React render errors, have no marker and are reported natively instead.
-        // A JS layer that sends no flag marks nothing, so its launch's reports are always dropped.
-        if fatalExceptionMarker {
-            do {
-                try JsFatalMarkers.shared.useMarkers()
-            } catch {
-                hedgeLog("Failed to record the fatal JS marker state: \(error.localizedDescription)")
-            }
-        }
-
         // posthog-ios ignores a second setup(), so when the shared instance is already running, such
         // as after a JS reload, use it instead of building a config it would reject, unless it
         // belongs to another project.
@@ -415,6 +404,18 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 }
                 resolve(nil)
                 return
+            }
+        }
+
+        // React Native rethrows fatal JS errors natively (RCTFatalException / ExceptionsManager).
+        // Drop that report only when the JS layer saw the crash. Fatals that bypass the JS handler,
+        // such as React render errors, have no marker and are reported natively instead.
+        // A JS layer that sends no flag marks nothing, so its launch's reports are always dropped.
+        if fatalExceptionMarker {
+            do {
+                try JsFatalMarkers.shared.useMarkers()
+            } catch {
+                hedgeLog("Failed to record the fatal JS marker state: \(error.localizedDescription)")
             }
         }
 
@@ -768,7 +769,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     @objc(isEnabled:reject:)
     func isEnabled(resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock) {
         #if os(iOS)
-            resolve(PostHogSDK.shared.isSessionReplayActive())
+            resolve(PosthogReactNativePlugin.bridgesIdentity && PostHogSDK.shared.isSessionReplayActive())
         #else
             // Session replay is unsupported on macOS.
             resolve(false)
@@ -778,7 +779,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     @objc(getSessionReplayDebugProperties:reject:)
     func getSessionReplayDebugProperties(resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock) {
         #if os(iOS)
-            resolve(PostHogSDK.shared.sessionReplayDebugProperties())
+            resolve(PosthogReactNativePlugin.bridgesIdentity ? PostHogSDK.shared.sessionReplayDebugProperties() : [:])
         #else
             // Session replay is unsupported on macOS.
             resolve([:])
@@ -790,6 +791,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         options: NSDictionary, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
         #if os(iOS)
+            guard PosthogReactNativePlugin.bridgesIdentity else {
+                resolve(nil)
+                return
+            }
             PostHogSDK.shared.setSessionReplayMinimumDuration((options["minimumDurationMs"] as? NSNumber)?.intValue)
         #endif
         // JS sends one after every setup, including on macOS where replay is unsupported, so no log here.
@@ -798,7 +803,9 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
 
     @objc(endSession:reject:)
     func endSession(resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock) {
-        PostHogSDK.shared.endSession()
+        if PosthogReactNativePlugin.bridgesIdentity {
+            PostHogSDK.shared.endSession()
+        }
         resolve(nil)
     }
 
@@ -870,7 +877,9 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         resumeCurrent: Bool, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
         #if os(iOS)
-            PostHogSDK.shared.startSessionRecording(resumeCurrent: resumeCurrent)
+            if PosthogReactNativePlugin.bridgesIdentity {
+                PostHogSDK.shared.startSessionRecording(resumeCurrent: resumeCurrent)
+            }
         #else
             logSessionReplayUnsupportedOnMacOS()
         #endif
@@ -880,7 +889,9 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     @objc(stopRecording:reject:)
     func stopRecording(resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock) {
         #if os(iOS)
-            PostHogSDK.shared.stopSessionRecording()
+            if PosthogReactNativePlugin.bridgesIdentity {
+                PostHogSDK.shared.stopSessionRecording()
+            }
         #else
             logSessionReplayUnsupportedOnMacOS()
         #endif
@@ -892,7 +903,9 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         message: String, properties: [String: Any]?, resolve: RCTPromiseResolveBlock,
         reject _: RCTPromiseRejectBlock
     ) {
-        PostHogSDK.shared.addExceptionStep(message, properties: properties)
+        if PosthogReactNativePlugin.bridgesIdentity {
+            PostHogSDK.shared.addExceptionStep(message, properties: properties)
+        }
         resolve(nil)
     }
 
@@ -917,6 +930,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         distinctId: String, timestamp: String, properties: [String: Any],
         resolve: @escaping RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock
     ) {
+        guard PosthogReactNativePlugin.bridgesIdentity else {
+            reject(fatalCaptureErrorCode, "captureFatalException: \(projectMismatchMessage)", nil)
+            return
+        }
         guard let date = iso8601Formatter.date(from: timestamp) else {
             reject(
                 fatalCaptureErrorCode,
@@ -963,6 +980,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     func markFatalExceptionHandled(
         message: String, resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock
     ) {
+        guard PosthogReactNativePlugin.bridgesIdentity else {
+            resolve(nil)
+            return
+        }
         do {
             try JsFatalMarkers.shared.markFatalHandled(message: message)
             resolve(nil)
@@ -999,6 +1020,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         reject: RCTPromiseRejectBlock
     ) {
         #if os(iOS)
+            guard PosthogReactNativePlugin.bridgesIdentity else {
+                reject("PosthogReactNativePluginError", "registerPushNotificationToken: \(projectMismatchMessage)", nil)
+                return
+            }
             // A blank token is dropped silently by the native SDK, so surface it here
             // instead of reporting false success.
             if deviceToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1016,8 +1041,12 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     }
 
     @objc(unregisterPushNotificationToken:reject:)
-    func unregisterPushNotificationToken(resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock) {
+    func unregisterPushNotificationToken(resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock) {
         #if os(iOS)
+            guard PosthogReactNativePlugin.bridgesIdentity else {
+                reject("PosthogReactNativePluginError", "unregisterPushNotificationToken: \(projectMismatchMessage)", nil)
+                return
+            }
             PostHogSDK.shared.unregisterPushNotificationToken()
         #else
             hedgeLog("unregisterPushNotificationToken is not supported on macOS; nothing to unregister.")
@@ -1027,8 +1056,12 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
 
     @objc(capturePushNotificationOpened:resolve:reject:)
     func capturePushNotificationOpened(
-        properties: [String: Any], resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
+        properties: [String: Any], resolve: RCTPromiseResolveBlock, reject: RCTPromiseRejectBlock
     ) {
+        guard PosthogReactNativePlugin.bridgesIdentity else {
+            reject("PosthogReactNativePluginError", "capturePushNotificationOpened: \(projectMismatchMessage)", nil)
+            return
+        }
         PostHogSDK.shared.capturePushNotificationOpened(
             title: properties["title"] as? String,
             subtitle: properties["subtitle"] as? String,
