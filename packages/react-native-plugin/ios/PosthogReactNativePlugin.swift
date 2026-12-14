@@ -308,7 +308,20 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
 
     // This module dies on every bridge reload, so the provider closure resolves the live
     // module through this static weak reference at call time, not a captured setup-time one.
-    private static weak var pushInstance: PosthogReactNativePlugin?
+    // Written on the module's method queue and read on the main queue, so it's behind configLock.
+    private static weak var _pushInstance: PosthogReactNativePlugin?
+    private static var pushInstance: PosthogReactNativePlugin? {
+        get {
+            configLock.lock()
+            defer { configLock.unlock() }
+            return _pushInstance
+        }
+        set {
+            configLock.lock()
+            defer { configLock.unlock() }
+            _pushInstance = newValue
+        }
+    }
 
     // Main-thread confined, like the rest of the identity-request bookkeeping below.
     private var hasPushListeners = false
@@ -628,44 +641,46 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
 
     // Surveys and session replay are iOS-only in posthog-ios, so the APIs below
     // don't exist on macOS. macOS gets error tracking only.
+    /// Writes only the values that differ, so a reload that changes nothing leaves the running
+    /// recorder's config alone. `willChange` runs once, before the first write.
     private static func applySessionReplayConfig(
-        _ config: PostHogConfig, enabled: Bool, sdkReplayConfig: [String: Any], decideReplayConfig: [String: Any]
+        _ config: PostHogConfig, enabled: Bool, sdkReplayConfig: [String: Any], decideReplayConfig: [String: Any],
+        willChange: (() -> Void)? = nil
     ) {
         #if os(iOS)
+            var notified = false
+            func update<Root: AnyObject, Value: Equatable>(_ root: Root, _ keyPath: ReferenceWritableKeyPath<Root, Value>, _ value: Value) {
+                guard root[keyPath: keyPath] != value else { return }
+                if !notified {
+                    notified = true
+                    willChange?()
+                }
+                root[keyPath: keyPath] = value
+            }
+            let replayConfig = config.sessionReplayConfig
+
             // Always apply the session replay configuration so that recording started later
             // (e.g. startRecording or a linked feature flag) uses the right masking;
             // sessionReplayEnabled only controls whether recording starts at setup.
-            config.sessionReplay = enabled
-            config.sessionReplayConfig.captureTouches = sdkReplayConfig["captureTouches"] as? Bool ?? true
-
-            let maskAllTextInputs = sdkReplayConfig["maskAllTextInputs"] as? Bool ?? true
-            config.sessionReplayConfig.maskAllTextInputs = maskAllTextInputs
-
-            let maskAllImages = sdkReplayConfig["maskAllImages"] as? Bool ?? true
-            config.sessionReplayConfig.maskAllImages = maskAllImages
-
-            let maskAllSandboxedViews = sdkReplayConfig["maskAllSandboxedViews"] as? Bool ?? true
-            config.sessionReplayConfig.maskAllSandboxedViews = maskAllSandboxedViews
+            update(config, \.sessionReplay, enabled)
+            update(replayConfig, \.captureTouches, sdkReplayConfig["captureTouches"] as? Bool ?? true)
+            update(replayConfig, \.maskAllTextInputs, sdkReplayConfig["maskAllTextInputs"] as? Bool ?? true)
+            update(replayConfig, \.maskAllImages, sdkReplayConfig["maskAllImages"] as? Bool ?? true)
+            update(replayConfig, \.maskAllSandboxedViews, sdkReplayConfig["maskAllSandboxedViews"] as? Bool ?? true)
 
             let throttleDelayMs = sdkReplayConfig["throttleDelayMs"] as? Int ?? 1000
+            update(replayConfig, \.throttleDelay, Double(throttleDelayMs) / 1000.0)
 
-            let timeInterval: TimeInterval = Double(throttleDelayMs) / 1000.0
-            config.sessionReplayConfig.throttleDelay = timeInterval
-
-            let captureNetworkTelemetry = sdkReplayConfig["captureNetworkTelemetry"] as? Bool ?? true
-            config.sessionReplayConfig.captureNetworkTelemetry = captureNetworkTelemetry
-
-            let captureLog = sdkReplayConfig["captureLog"] as? Bool ?? true
-            config.sessionReplayConfig.captureLogs = captureLog
-
-            config.sessionReplayConfig.sampleRate = sdkReplayConfig["sampleRate"] as? NSNumber
+            update(replayConfig, \.captureNetworkTelemetry, sdkReplayConfig["captureNetworkTelemetry"] as? Bool ?? true)
+            update(replayConfig, \.captureLogs, sdkReplayConfig["captureLog"] as? Bool ?? true)
+            update(replayConfig, \.sampleRate, sdkReplayConfig["sampleRate"] as? NSNumber)
 
             // posthog-ios 4.0 removed background capture, so screenshotModeBackgroundCapture is ignored.
-            config.sessionReplayConfig.captureMethod = sdkReplayConfig["iOSCaptureMethod"] as? String == "gpu" ? .gpu : .standard
+            update(replayConfig, \.captureMethod, sdkReplayConfig["iOSCaptureMethod"] as? String == "gpu" ? .gpu : .standard)
 
             let endpoint = decideReplayConfig["endpoint"] as? String ?? ""
             if !endpoint.isEmpty {
-                config.snapshotEndpoint = endpoint
+                update(config, \.snapshotEndpoint, endpoint)
             }
         #endif
     }
