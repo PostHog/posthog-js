@@ -1,0 +1,141 @@
+package com.posthogreactnativeplugin
+
+import com.posthog.PostHog
+import com.posthog.PostHogConfig
+import com.posthog.PostHogIntegration
+import com.posthog.PostHogInterface
+import com.posthog.internal.PostHogMemoryPreferences
+import com.posthog.internal.PostHogSessionManager
+import com.posthog.internal.replay.PostHogSessionReplayHandler
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.UUID
+
+class AdoptedInstanceTest {
+  // Records the replay intent posthog-android reports: it calls these only while opted in.
+  private class FakeReplay : PostHogIntegration, PostHogSessionReplayHandler {
+    val requests = mutableListOf<String>()
+
+    override fun install(postHog: PostHogInterface) {}
+
+    override fun start(resumeCurrent: Boolean) {}
+
+    override fun onStartRequested() {
+      requests += "start"
+    }
+
+    override fun onStopRequested() {
+      requests += "stop"
+    }
+
+    override fun stop() {}
+
+    override fun isActive(): Boolean = false
+
+    override fun debugProperties(): Map<String, Any> = emptyMap()
+
+    override fun onEvent(
+      event: String,
+      properties: Map<String, Any>?,
+    ) {}
+
+    override fun onSessionIdChanged() {}
+  }
+
+  private val replay = FakeReplay()
+  private val preferences = PostHogMemoryPreferences()
+
+  private fun setUp(
+    optOut: Boolean,
+    sessionReplay: Boolean,
+  ) {
+    val config =
+      PostHogConfig("phc_test", "http://localhost:1").apply {
+        this.optOut = optOut
+        this.sessionReplay = sessionReplay
+        preloadFeatureFlags = false
+        cachePreferences = preferences
+        addIntegration(replay)
+      }
+    PostHog.setup(config)
+    replay.requests.clear()
+  }
+
+  private fun adopt(
+    optOut: Boolean?,
+    sessionReplayEnabled: Boolean,
+    ownsInstance: Boolean = true,
+    sessionId: UUID = UUID.randomUUID(),
+    distinctId: String = PostHog.distinctId(),
+  ) = reconcileAdoptedInstance(
+    ownsInstance = ownsInstance,
+    cachePreferences = preferences,
+    sessionId = sessionId,
+    distinctId = distinctId,
+    anonymousId = PostHog.getAnonymousId(),
+    optOut = optOut,
+    sessionReplayEnabled = sessionReplayEnabled,
+  )
+
+  @After
+  fun tearDown() {
+    PostHog.close()
+  }
+
+  @Test
+  fun `opting in with replay off doesn't restart the replay armed while opted out`() {
+    setUp(optOut = true, sessionReplay = true)
+
+    adopt(optOut = false, sessionReplayEnabled = false)
+
+    assertFalse(PostHog.isOptOut())
+    assertEquals("stop", replay.requests.last())
+  }
+
+  @Test
+  fun `opting in with replay on starts replay that wasn't armed while opted out`() {
+    setUp(optOut = true, sessionReplay = false)
+
+    adopt(optOut = false, sessionReplayEnabled = true)
+
+    assertFalse(PostHog.isOptOut())
+    assertEquals("start", replay.requests.last())
+  }
+
+  @Test
+  fun `opting out with replay on keeps it armed for the next opt-in`() {
+    setUp(optOut = false, sessionReplay = true)
+
+    adopt(optOut = true, sessionReplayEnabled = true)
+    PostHog.optIn()
+
+    assertFalse(replay.requests.contains("stop"))
+  }
+
+  @Test
+  fun `opting out with replay off clears the intent before opting out`() {
+    setUp(optOut = false, sessionReplay = true)
+
+    adopt(optOut = true, sessionReplayEnabled = false)
+
+    assertTrue(PostHog.isOptOut())
+    assertEquals(listOf("stop"), replay.requests)
+  }
+
+  @Test
+  fun `an app-owned instance keeps the JS session id when the user changes`() {
+    setUp(optOut = false, sessionReplay = false)
+    setIdentify(preferences, "user-a", PostHog.getAnonymousId())
+    val jsSessionId = UUID.randomUUID()
+    PostHogSessionManager.setSessionId(jsSessionId)
+
+    adopt(optOut = null, sessionReplayEnabled = false, ownsInstance = false, sessionId = jsSessionId, distinctId = "user-b")
+
+    assertEquals("user-b", PostHog.distinctId())
+    assertEquals(jsSessionId, PostHogSessionManager.getActiveSessionId())
+    assertTrue(replay.requests.isEmpty())
+  }
+}

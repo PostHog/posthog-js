@@ -449,7 +449,6 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 distinctId: distinctId,
                 anonymousId: anonymousId,
                 optOut: sdkOptions["optOut"] as? Bool,
-                sdkVersion: sdkVersion,
                 sessionReplayEnabled: sessionReplayEnabled,
                 sdkReplayConfig: sdkReplayConfig,
                 decideReplayConfig: decideReplayConfig,
@@ -695,56 +694,95 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         distinctId: String,
         anonymousId: String,
         optOut: Bool?,
-        sdkVersion: String,
         sessionReplayEnabled: Bool,
         sdkReplayConfig: [String: Any],
         decideReplayConfig: [String: Any],
         nativeErrorTrackingAutocapture: Bool,
         pushConfig: [String: Any]
     ) {
-        if pushConfig["pushIdentityProviderEnabled"] as? Bool == true {
+        let pushIdentityProviderEnabled = pushConfig["pushIdentityProviderEnabled"] as? Bool == true
+        if pushIdentityProviderEnabled {
             PosthogReactNativePlugin.pushInstance = self
         }
-        if let config = PosthogReactNativePlugin.runningConfig() {
-            if nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture {
-                hedgeLog("PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
+        guard let config = PosthogReactNativePlugin.runningConfig() else {
+            // Unlike Android, identity doesn't follow JS here: posthog-ios keeps an app-owned
+            // instance's config, and so its storage, private.
+            hedgeLog("PostHog was set up by app code, not @posthog/react-native-plugin, so native events keep their own identity and replay settings.")
+            if let optOut {
+                PosthogReactNativePlugin.applyOptOut(optOut)
             }
-            if !sdkVersion.isEmpty, postHogVersion != sdkVersion {
-                postHogVersion = sdkVersion
+            return
+        }
+        if nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture {
+            hedgeLog("PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
+        }
+        // postHogVersion stays as the first setup set it: posthog-ios reads it unsynchronized, so
+        // it can't change while the SDK runs.
+        PosthogReactNativePlugin.applySessionReplayConfig(
+            config, enabled: sessionReplayEnabled, sdkReplayConfig: sdkReplayConfig, decideReplayConfig: decideReplayConfig,
+            willChange: {
+                // The recorder reads these while it runs; stop it first. The end of this method
+                // restarts it when JS wants replay.
+                #if os(iOS)
+                    if PostHogSDK.shared.isSessionReplayActive() {
+                        PostHogSDK.shared.stopSessionRecording()
+                    }
+                #endif
             }
-            PosthogReactNativePlugin.applySessionReplayConfig(
-                config, enabled: sessionReplayEnabled, sdkReplayConfig: sdkReplayConfig, decideReplayConfig: decideReplayConfig
-            )
-            if pushConfig["pushIdentityProviderEnabled"] as? Bool == true, config.pushIdentityProvider == nil {
-                config.pushIdentityProvider = PosthogReactNativePlugin.makePushIdentityProvider()
-            }
-            if isAnotherUser(
-                PostHogSDK.shared.getDistinctId(), nativeAnonymousId: PostHogSDK.shared.getAnonymousId(),
-                distinctId: distinctId, anonymousId: anonymousId
-            ) {
-                // A logout or account switch while JS reloaded: reset() unregisters the previous user's
-                // push subscription, so it must run before the new ids are written.
-                PostHogSDK.shared.reset()
-            }
-            if let storageManager = config.storageManager {
-                setIdentify(storageManager, distinctId: distinctId, anonymousId: anonymousId)
-            }
+        )
+        // Never cleared: posthog-ios reads it unsynchronized. When a reloaded bundle stops bridging push
+        // identity, no module is registered, so the provider declines every request.
+        if pushIdentityProviderEnabled, config.pushIdentityProvider == nil {
+            config.pushIdentityProvider = PosthogReactNativePlugin.makePushIdentityProvider()
+        }
+
+        // Consent comes first: posthog-ios ignores replay start and stop while opted out and applies
+        // the last replay intent on optIn(), and reset() re-registers push unless opted out.
+        if optOut == true {
             #if os(iOS)
-                // Only the plugin's own recorder, whose masking settings were just applied, and never
-                // while opted out: JS arms replay even then, so a later opt-in can start it.
-                if sessionReplayEnabled, !(optOut ?? PostHogSDK.shared.isOptOut()) {
+                // Clear the replay intent while still opted in (ignored when already opted out), so a
+                // later optIn() doesn't restart a recording JS has turned off.
+                if !sessionReplayEnabled {
+                    PostHogSDK.shared.stopSessionRecording()
+                }
+            #endif
+            PostHogSDK.shared.optOut()
+        }
+        let switchedUser = isAnotherUser(
+            PostHogSDK.shared.getDistinctId(), nativeAnonymousId: PostHogSDK.shared.getAnonymousId(),
+            distinctId: distinctId, anonymousId: anonymousId
+        )
+        if switchedUser {
+            // A logout or account switch while JS reloaded: reset() unregisters the previous user's
+            // push subscription, so it must run before the new ids are written.
+            PostHogSDK.shared.reset()
+        }
+        if let storageManager = config.storageManager {
+            setIdentify(storageManager, distinctId: distinctId, anonymousId: anonymousId)
+        }
+        if optOut == false {
+            PostHogSDK.shared.optIn()
+        }
+        #if os(iOS)
+            // Only once opted in: JS arms replay even while opted out, so a later opt-in can start it.
+            if !PostHogSDK.shared.isOptOut() {
+                if sessionReplayEnabled {
                     PostHogSDK.shared.startSessionRecording(resumeCurrent: true)
                 } else {
                     PostHogSDK.shared.stopSessionRecording()
                 }
-            #endif
-        } else {
-            // Unlike Android, identity doesn't follow JS here: posthog-ios keeps an app-owned
-            // instance's config, and so its storage, private.
-            hedgeLog("PostHog was set up by app code, not @posthog/react-native-plugin, so native events keep their own identity and replay settings.")
-        }
-        if let optOut {
-            PosthogReactNativePlugin.applyOptOut(optOut)
+            }
+        #endif
+        if switchedUser {
+            // reset() cleared the replay flag and loaded flags for its own anonymous id, so the start
+            // above can't record yet. Load them for the user JS just set, then start again.
+            PostHogSDK.shared.reloadFeatureFlags { _ in
+                #if os(iOS)
+                    if sessionReplayEnabled, !PostHogSDK.shared.isOptOut() {
+                        PostHogSDK.shared.startSessionRecording(resumeCurrent: true)
+                    }
+                #endif
+            }
         }
     }
 

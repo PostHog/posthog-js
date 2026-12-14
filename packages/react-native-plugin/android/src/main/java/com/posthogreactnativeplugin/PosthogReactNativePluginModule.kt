@@ -156,6 +156,7 @@ class PosthogReactNativePluginModule(
 
           if (adopting) {
             adoptRunningInstance(
+              sessionId = uuid,
               distinctId = distinctId,
               anonymousId = anonymousId,
               optOut = if (hasKey(sdkOptions, "optOut")) theOptOut else null,
@@ -245,6 +246,7 @@ class PosthogReactNativePluginModule(
    * follows JS too, since posthog-android reads it while recording.
    */
   private fun adoptRunningInstance(
+    sessionId: UUID,
     distinctId: String,
     anonymousId: String,
     optOut: Boolean?,
@@ -261,20 +263,20 @@ class PosthogReactNativePluginModule(
       pushModule = this
     }
     val ownConfig = PosthogReactNativePlugin.ownConfig
-    if (ownConfig != null && ownConfig === config) {
+    val ownsInstance = ownConfig != null && ownConfig === config
+    if (ownConfig != null && ownsInstance) {
       if (sdkVersion.isNotEmpty()) {
         ownConfig.sdkVersion = sdkVersion
       }
       ownConfig.applySessionReplayConfig(sessionReplayEnabled, sdkReplayConfig, decideReplayConfig)
-      if (pushIdentityProviderEnabled && ownConfig.pushIdentityProvider == null) {
-        ownConfig.pushIdentityProvider = bridgingPushIdentityProvider
-      }
-      // Only the plugin's own recorder, whose masking settings were just applied, and never while
-      // opted out: JS arms replay even then, so a later opt-in can start it.
-      if (sessionReplayEnabled && !(optOut ?: PostHog.isOptOut())) {
-        PostHog.startSessionReplay(resumeCurrent = true)
-      } else {
-        PostHog.stopSessionReplay()
+      if (pushIdentityProviderEnabled) {
+        if (ownConfig.pushIdentityProvider == null) {
+          ownConfig.pushIdentityProvider = bridgingPushIdentityProvider
+        }
+      } else if (ownConfig.pushIdentityProvider === bridgingPushIdentityProvider) {
+        // The reloaded bundle no longer bridges push identity, so stop routing 401s to JS.
+        ownConfig.pushIdentityProvider = null
+        if (pushModule === this) pushModule = null
       }
     } else {
       // Unlike iOS, which can't reach an app-owned instance's storage, identity still follows JS here.
@@ -287,17 +289,8 @@ class PosthogReactNativePluginModule(
     if (nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture) {
       Log.w(POSTHOG_TAG, "PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
     }
-    if (isAnotherUser(PostHog.distinctId(), PostHog.getAnonymousId(), distinctId, anonymousId)) {
-      // A logout or account switch while JS reloaded: reset() unregisters the previous user's
-      // push subscription, so it must run before the new ids are written.
-      PostHog.reset()
-    }
-    setIdentify(config.cachePreferences, distinctId, anonymousId)
-    when (optOut) {
-      true -> PostHog.optOut()
-      false -> PostHog.optIn()
-      null -> {}
-    }
+
+    reconcileAdoptedInstance(ownsInstance, config.cachePreferences, sessionId, distinctId, anonymousId, optOut, sessionReplayEnabled)
     // App code may have set PostHog up after the launch Activity was created; native dedupes the tap by message id.
     (config as? PostHogAndroidConfig)?.let { captureColdStartPushOpenIfNeeded(it) }
   }
@@ -491,21 +484,6 @@ class PosthogReactNativePluginModule(
       logError("setAppLanguage", e)
     } finally {
       promise.resolve(null)
-    }
-  }
-
-  private fun setIdentify(
-    cachePreferences: PostHogPreferences?,
-    distinctId: String,
-    anonymousId: String,
-  ) {
-    cachePreferences?.let { preferences ->
-      if (anonymousId.isNotEmpty()) {
-        preferences.setValue(ANONYMOUS_ID, anonymousId)
-      }
-      if (distinctId.isNotEmpty()) {
-        preferences.setValue(DISTINCT_ID, distinctId)
-      }
     }
   }
 
@@ -1036,6 +1014,69 @@ private fun hasKey(
   map: ReadableMap?,
   key: String,
 ): Boolean = runCatching { map != null && map.hasKey(key) && !map.isNull(key) }.getOrDefault(false)
+
+/**
+ * Applies JS consent, identity and session replay to a shared instance that was already running,
+ * in the order posthog-android needs. Replay is touched only on the plugin's own instance.
+ */
+internal fun reconcileAdoptedInstance(
+  ownsInstance: Boolean,
+  cachePreferences: PostHogPreferences?,
+  sessionId: UUID,
+  distinctId: String,
+  anonymousId: String,
+  optOut: Boolean?,
+  sessionReplayEnabled: Boolean,
+) {
+  // Consent comes first: posthog-android ignores replay start and stop while opted out and
+  // applies the last replay intent on optIn(), and reset() re-registers push unless opted out.
+  if (optOut == true) {
+    // Clear the replay intent while still opted in (ignored when already opted out), so a later
+    // optIn() doesn't restart a recording JS has turned off.
+    if (ownsInstance && !sessionReplayEnabled) PostHog.stopSessionReplay()
+    PostHog.optOut()
+  }
+  val switchedUser = isAnotherUser(PostHog.distinctId(), PostHog.getAnonymousId(), distinctId, anonymousId)
+  if (switchedUser) {
+    // A logout or account switch while JS reloaded: reset() unregisters the previous user's
+    // push subscription, so it must run before the new ids are written.
+    PostHog.reset()
+    // reset() starts a native session on an app-owned instance; JS owns the session id.
+    PostHogSessionManager.setSessionId(sessionId)
+  }
+  setIdentify(cachePreferences, distinctId, anonymousId)
+  if (switchedUser) {
+    // reset() loaded flags for its own anonymous id; load them for the user JS just set.
+    PostHog.reloadFeatureFlags()
+  }
+  if (optOut == false) {
+    PostHog.optIn()
+  }
+  // Only the plugin's own recorder, whose masking settings were just applied, and only once
+  // opted in: JS arms replay even while opted out, so a later opt-in can start it.
+  if (ownsInstance && !PostHog.isOptOut()) {
+    if (sessionReplayEnabled) {
+      PostHog.startSessionReplay(resumeCurrent = true)
+    } else {
+      PostHog.stopSessionReplay()
+    }
+  }
+}
+
+internal fun setIdentify(
+  cachePreferences: PostHogPreferences?,
+  distinctId: String,
+  anonymousId: String,
+) {
+  cachePreferences?.let { preferences ->
+    if (anonymousId.isNotEmpty()) {
+      preferences.setValue(ANONYMOUS_ID, anonymousId)
+    }
+    if (distinctId.isNotEmpty()) {
+      preferences.setValue(DISTINCT_ID, distinctId)
+    }
+  }
+}
 
 /**
  * Whether native holds an identified user other than the JS one, rather than an anonymous user or the
