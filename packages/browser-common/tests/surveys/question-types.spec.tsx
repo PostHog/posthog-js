@@ -506,11 +506,11 @@ describe('RatingQuestion', () => {
         expect(submitButton).toBeDisabled()
     })
 
-    it('submit button is enabled initially if question is optional', () => {
+    it('optional question keeps submit disabled and offers skip until a rating is picked', () => {
         const optionalQuestion = { ...ratingQuestion, optional: true }
         render(<RatingQuestion {...baseProps} question={optionalQuestion} initialValue={null} />)
-        const submitButton = screen.getByText(mockAppearance.submitButtonText)
-        expect(submitButton).not.toBeDisabled()
+        expect(screen.getByText(mockAppearance.submitButtonText)).toBeDisabled()
+        expect(screen.getByRole('button', { name: 'Skip' })).toBeEnabled()
     })
 
     it('submit button is enabled after selecting a rating', () => {

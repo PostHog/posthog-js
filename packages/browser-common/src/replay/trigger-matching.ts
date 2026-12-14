@@ -23,7 +23,7 @@ import type {
     SessionRecordingTriggerGroup,
     SessionRecordingUrlTrigger,
 } from '../types/remote-config'
-import { isNullish, isBoolean, isString, isObject, isUndefined } from '@posthog/core'
+import { isNullish, isBoolean, isString, isObject, isUndefined, hasOwnProperty } from '@posthog/core'
 import { logger } from '../utils/logger'
 import { getTargetingUrl, type UrlTargetingInstance } from '../utils/url-targeting-utils'
 
@@ -439,6 +439,10 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
     linkedFlag: string | FlagVariant | null = null
     linkedFlagSeen: boolean = false
     private _flagListenerCleanup: () => void = () => {}
+    private _tracksActivation = false
+    private _trackedFlag: { flag: string; variant: string | null } | null = null
+    private _generation = 0
+    private _onStarted: (flag: string, variant: string | null) => void = () => {}
     constructor(private readonly _instance: ReplayTriggerHost) {}
 
     triggerStatus(): TriggerStatus {
@@ -472,34 +476,75 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
                     : null
                 : config?.linkedFlag) || null
 
-        if (!isNullish(this.linkedFlag) && !this.linkedFlagSeen) {
-            const linkedFlag = isString(this.linkedFlag) ? this.linkedFlag : this.linkedFlag.flag
-            const linkedVariant = isString(this.linkedFlag) ? null : this.linkedFlag.variant
-            this._flagListenerCleanup = this._instance.onFeatureFlags((_flags, variants) => {
-                const flagIsPresent = isObject(variants) && linkedFlag in variants
-                let linkedFlagMatches = false
-                if (flagIsPresent) {
-                    const variantForFlagKey = variants[linkedFlag]
-                    if (isBoolean(variantForFlagKey)) {
-                        linkedFlagMatches = variantForFlagKey === true
-                    } else if (linkedVariant) {
-                        linkedFlagMatches = variantForFlagKey === linkedVariant
-                    } else {
-                        // then this is a variant flag and we want to match any string
-                        linkedFlagMatches = !!variantForFlagKey
-                    }
+        this._onStarted = onStarted
+        const linkedFlag = isNullish(this.linkedFlag)
+            ? null
+            : isString(this.linkedFlag)
+              ? { flag: this.linkedFlag, variant: null }
+              : { flag: this.linkedFlag.flag, variant: this.linkedFlag.variant || null }
+        // A new listener would replay the loaded flags over an override set since, so a live listener already
+        // tracking this flag and variant stays.
+        if (
+            this._tracksActivation &&
+            linkedFlag &&
+            this._trackedFlag?.flag === linkedFlag.flag &&
+            this._trackedFlag?.variant === linkedFlag.variant
+        ) {
+            return
+        }
+        const wasTracking = this._tracksActivation
+        this.stop()
+        // A flag seen before this config with no live listener tracking it (a match before a stop, or an
+        // override) stays latched.
+        if (linkedFlag && (wasTracking || !this.linkedFlagSeen)) {
+            const { flag, variant } = linkedFlag
+            this._tracksActivation = true
+            this._trackedFlag = linkedFlag
+            // The host can call back before onFeatureFlags returns, and that callback can stop this matcher.
+            const generation = this._generation
+            const isStale = () => generation !== this._generation
+            const cleanup = this._instance.onFeatureFlags((_flags, variants) => {
+                if (isStale()) {
+                    return
                 }
-                // onFeatureFlags fires on every flag reload, so only report activation on the
-                // inactive->active transition. Firing on every reload while the flag stays truthy
-                // re-reports linked_flag_matched and (via onStarted -> _onTriggerActivated) restarts
-                // the full-snapshot interval each time, which can postpone periodic full snapshots
-                // indefinitely when flags reload more often than full_snapshot_interval_millis.
-                const isNewActivation = linkedFlagMatches && !this.linkedFlagSeen
-                this.linkedFlagSeen = linkedFlagMatches
-                if (isNewActivation) {
-                    onStarted(linkedFlag, linkedVariant)
-                }
+                this._trackActivation(flag, variant, variants, (...args) => this._onStarted(...args))
             })
+            if (isStale()) {
+                cleanup()
+            } else {
+                this._flagListenerCleanup = cleanup
+            }
+        }
+    }
+
+    private _trackActivation(
+        linkedFlag: string,
+        linkedVariant: string | null,
+        variants: Record<string, string | boolean>,
+        onStarted: (flag: string, variant: string | null) => void
+    ): void {
+        const flagIsPresent = isObject(variants) && hasOwnProperty.call(variants, linkedFlag)
+        let linkedFlagMatches = false
+        if (flagIsPresent) {
+            const variantForFlagKey = variants[linkedFlag]
+            if (isBoolean(variantForFlagKey)) {
+                linkedFlagMatches = variantForFlagKey === true
+            } else if (linkedVariant) {
+                linkedFlagMatches = variantForFlagKey === linkedVariant
+            } else {
+                // then this is a variant flag and we want to match any string
+                linkedFlagMatches = !!variantForFlagKey
+            }
+        }
+        // onFeatureFlags fires on every flag reload, so only report activation on the
+        // inactive->active transition. Firing on every reload while the flag stays truthy
+        // re-reports linked_flag_matched and (via onStarted -> _onTriggerActivated) restarts
+        // the full-snapshot interval each time, which can postpone periodic full snapshots
+        // indefinitely when flags reload more often than full_snapshot_interval_millis.
+        const isNewActivation = linkedFlagMatches && !this.linkedFlagSeen
+        this.linkedFlagSeen = linkedFlagMatches
+        if (isNewActivation) {
+            onStarted(linkedFlag, linkedVariant)
         }
     }
 
@@ -511,7 +556,11 @@ export class LinkedFlagMatching implements TriggerStatusMatching {
     }
 
     stop(): void {
+        this._generation++
         this._flagListenerCleanup()
+        this._flagListenerCleanup = () => {}
+        this._tracksActivation = false
+        this._trackedFlag = null
     }
 }
 

@@ -536,6 +536,32 @@ describe('V1CaptureSender', () => {
     })
   })
 
+  describe('onAccepted', () => {
+    it('counts only the events a 2xx accepted, across attempts', async () => {
+      const { sender, fetch } = makeSender()
+      fetch
+        .mockResolvedValueOnce(
+          makeResponse(200, { results: { u1: { result: 'drop', details: 'billing' }, u2: { result: 'retry' } } })
+        )
+        .mockResolvedValueOnce(makeResponse(200, { results: {} }))
+      const accepted: number[] = []
+
+      await sender.send(v1Events([msg('u1'), msg('u2'), msg('u3')]), { onAccepted: (count) => accepted.push(count) })
+
+      expect(accepted).toEqual([1, 1])
+    })
+
+    it('is not called when the batch fails', async () => {
+      const { sender, fetch } = makeSender({ maxRetries: 0 })
+      fetch.mockResolvedValueOnce(makeResponse(500))
+      const onAccepted = vi.fn()
+
+      await sender.send(v1Events([msg('u1')]), { onAccepted })
+
+      expect(onAccepted).not.toHaveBeenCalled()
+    })
+  })
+
   describe('duplicates_dropped', () => {
     const DUP = { uuid: 'a', details: 'duplicate_event_uuid' }
     const uuidsIn = (fetch: Harness['fetch'], call: number): string[] =>

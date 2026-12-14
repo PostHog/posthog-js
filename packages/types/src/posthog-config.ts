@@ -1031,6 +1031,7 @@ export interface SessionRecordingOptions {
     /**
      * ADVANCED: the sustained mutation byte budget, in bytes per second.
      * Mutation events beyond the budget are dropped and the recording resyncs with a full snapshot.
+     * An iframe attach event may borrow up to one burst allowance per full snapshot beyond the remaining budget.
      * Only takes effect when `__mutationBytesBucketSize` is set.
      * Normally only altered alongside posthog support guidance.
      *
@@ -1040,7 +1041,7 @@ export interface SessionRecordingOptions {
 
     /**
      * ADVANCED: enables the mutation byte budget by setting its burst allowance, in bytes.
-     * Also the largest single mutation event that will be recorded.
+     * Also the largest single mutation event that will be recorded; an iframe attach event can be up to twice this.
      * Unset (the default), the byte budget is off. 1048576 (1MB) is a sensible starting point.
      * Normally only altered alongside posthog support guidance.
      *
@@ -1871,9 +1872,10 @@ export interface PostHogConfig {
      *
      * Claims are forwarded to products such as conversations only when
      * `identity_distinct_id` and `identity_hash` are also present. Claim
-     * verification and consumption happen server-side.
+     * verification and consumption happen server-side. Pass `expires_at`
+     * (a Unix timestamp in seconds) when the server signs the claim with an expiry.
      */
-    identity_claims?: Record<string, { value: string; hash: string }>
+    identity_claims?: Record<string, { value: string; hash: string; expires_at?: number }>
 
     /**
      * Determines whether PostHog should disable web experiments.
@@ -2035,6 +2037,7 @@ export interface PostHogConfig {
     /**
      * Determines the key for the cookie / local storage used to store the information about whether users are opted in/out of capturing.
      * When `null`, we used a key based on your token.
+     * An opt-out also stores its time under the same key with `_out_at` appended, in the same cookie / local storage.
      *
      * @default null
      * @see `ConsentManager._storageKey`

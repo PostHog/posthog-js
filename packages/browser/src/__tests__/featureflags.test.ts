@@ -8,6 +8,7 @@ import { isNumber, isUndefined, MINIMAL_FLAG_CALLED_EVENT_CAMPAIGN_PROPERTIES } 
 import { PostHogConfig } from '../types'
 import type { PostHog } from '../posthog-core'
 import { createMockPostHog, createPosthogInstance } from './helpers/posthog-instance'
+import { LinkedFlagMatching, TriggerGroupMatching } from '@posthog/browser-common/replay/trigger-matching'
 import { SimpleEventEmitter } from '@posthog/browser-common/utils/simple-event-emitter'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { CAMPAIGN_PARAMS } from '@posthog/browser-common/utils/event-utils'
@@ -753,37 +754,37 @@ describe('updateFlags', () => {
     })
 })
 
+const setUpFlagsEndpoint = async (
+    evaluatedAt: () => number | undefined,
+    readFlagFromCallback = false,
+    config: Partial<PostHogConfig> = {}
+): Promise<{ posthog: PostHog; flagsRequests: () => number }> => {
+    const posthog = await createPosthogInstance(uuidv7(), { feature_flag_cache_ttl_ms: 1000, ...config })
+    if (readFlagFromCallback) {
+        posthog.onFeatureFlags(() => {
+            posthog.getFeatureFlag('the-flag')
+        })
+    }
+    let flagsRequests = 0
+    posthog._send_request = vi.fn(({ url, callback }) => {
+        if (String(url).includes('/flags')) {
+            flagsRequests++
+            const value = evaluatedAt()
+            callback?.({
+                statusCode: 200,
+                json: { featureFlags: { 'the-flag': true }, ...(isNumber(value) ? { evaluatedAt: value } : {}) },
+            })
+        }
+    }) as PostHog['_send_request']
+    posthog.featureFlags.reloadFeatureFlags()
+    await vi.advanceTimersByTimeAsync(50)
+    return { posthog, flagsRequests: () => flagsRequests }
+}
+
 describe('stale cache refresh from an onFeatureFlags callback', () => {
     beforeEach(() => {
         vi.spyOn(window.console, 'warn').mockImplementation(() => {})
     })
-
-    const setUpFlagsEndpoint = async (
-        evaluatedAt: () => number | undefined,
-        readFlagFromCallback = false,
-        config: Partial<PostHogConfig> = {}
-    ): Promise<{ posthog: PostHog; flagsRequests: () => number }> => {
-        const posthog = await createPosthogInstance(uuidv7(), { feature_flag_cache_ttl_ms: 1000, ...config })
-        if (readFlagFromCallback) {
-            posthog.onFeatureFlags(() => {
-                posthog.getFeatureFlag('the-flag')
-            })
-        }
-        let flagsRequests = 0
-        posthog._send_request = vi.fn(({ url, callback }) => {
-            if (String(url).includes('/flags')) {
-                flagsRequests++
-                const value = evaluatedAt()
-                callback?.({
-                    statusCode: 200,
-                    json: { featureFlags: { 'the-flag': true }, ...(isNumber(value) ? { evaluatedAt: value } : {}) },
-                })
-            }
-        }) as PostHog['_send_request']
-        posthog.featureFlags.reloadFeatureFlags()
-        await vi.advanceTimersByTimeAsync(50)
-        return { posthog, flagsRequests: () => flagsRequests }
-    }
 
     const countFlagsRequestsPerLoad = async (
         evaluatedAt: () => number | undefined
@@ -987,6 +988,126 @@ describe('stale refresh re-arm after a freshness transition outside a load', () 
         await vi.advanceTimersByTimeAsync(50)
         expect(endpoint.flagsRequests()).toBe(3)
         expect(posthog.getFeatureFlag('the-flag')).toBe(true)
+    })
+})
+
+describe('replay flags are observed, not read', () => {
+    beforeEach(() => {
+        vi.spyOn(window.console, 'warn').mockImplementation(() => {})
+        vi.spyOn(window.console, 'error').mockImplementation(() => {})
+    })
+
+    const exposureEvents = (capture: { mock: { calls: unknown[][] } }): unknown[][] =>
+        capture.mock.calls.filter(([event]) => event === '$feature_flag_called' || event === '$experiment_exposure')
+
+    const linkTo = (posthog: PostHog, flag: string | { flag: string; variant: string } = 'test-flag') => {
+        const matching = new LinkedFlagMatching(posthog)
+        const onStarted = vi.fn()
+        matching.onConfig({ linkedFlag: flag } as any, onStarted)
+        return { matching, onStarted }
+    }
+
+    const triggerGroup = (posthog: PostHog, id: string, flag: string, onStarted = vi.fn()) =>
+        new TriggerGroupMatching(
+            posthog,
+            { id, name: id, sampleRate: 1, conditions: { matchType: 'any', flag } },
+            onStarted
+        )
+
+    const setUp = async () => {
+        const posthog = await createPosthogInstance()
+        const capture = vi.spyOn(posthog, 'capture')
+        return { posthog, capture }
+    }
+
+    it.each<[string, string | boolean, string | { flag: string; variant: string }, boolean]>([
+        ['true', true, 'test-flag', true],
+        ['false', false, 'test-flag', false],
+        ['variant', 'control', { flag: 'test-flag', variant: 'control' }, true],
+    ])('V1 %s linked flag: no event', async (_label, value, flag, activates) => {
+        const { posthog, capture } = await setUp()
+        const { onStarted } = linkTo(posthog, flag)
+        posthog.updateFlags({ 'test-flag': value })
+
+        expect(exposureEvents(capture)).toHaveLength(0)
+        expect(onStarted).toHaveBeenCalledTimes(activates ? 1 : 0)
+    })
+
+    it('V2 three groups on one flag: no event', async () => {
+        const { posthog, capture } = await setUp()
+        const onStarted = vi.fn()
+        const groups = ['a', 'b', 'c'].map((id) => triggerGroup(posthog, id, 'test-flag', onStarted))
+        posthog.updateFlags({ 'test-flag': true })
+
+        expect(exposureEvents(capture)).toHaveLength(0)
+        expect(onStarted).toHaveBeenCalledTimes(3)
+        groups.forEach((group) => group.stop())
+    })
+
+    it('flags reload: no event', async () => {
+        const { posthog, capture } = await setUp()
+        linkTo(posthog)
+        posthog.updateFlags({ 'test-flag': true })
+        posthog.updateFlags({ 'test-flag': false })
+        posthog.updateFlags({ 'test-flag': true })
+
+        expect(exposureEvents(capture)).toHaveLength(0)
+    })
+
+    it('opt out then opt in: no event', async () => {
+        const { posthog, capture } = await setUp()
+        linkTo(posthog)
+        posthog.updateFlags({ 'test-flag': true })
+        posthog.opt_out_capturing()
+        posthog.updateFlags({ 'test-flag': false })
+        posthog.opt_in_capturing({ captureEventName: false })
+        posthog.updateFlags({ 'test-flag': true })
+
+        expect(exposureEvents(capture)).toHaveLength(0)
+    })
+
+    it('an app read of the linked experiment flag still sends one flag-called event and one exposure', async () => {
+        const { posthog, capture } = await setUp()
+        const body = {
+            flags: {
+                'pricing-page': {
+                    key: 'pricing-page',
+                    value: 'annual',
+                    reason: { code: 'experiment_split', condition_index: 0, description: 'Matched rule 1' },
+                    metadata: {
+                        id: 77,
+                        version: 3,
+                        config_version: 2,
+                        description: null,
+                        payload: null,
+                        has_experiment: true,
+                        rule_type: 'experiment',
+                        rule_id: '7f3c2a10-8d4e-4b6a-9c21-5e0f1a2b3c4d',
+                        variant_key: 'annual-first',
+                    },
+                },
+            },
+            errorsWhileComputingFlags: false,
+            requestId: 'request-id',
+            evaluatedAt: 1_800_000_000_000,
+        }
+        posthog._send_request = vi.fn(({ url, callback }) => {
+            if (String(url).includes('/flags')) {
+                callback?.({ statusCode: 200, json: body })
+            }
+        }) as PostHog['_send_request']
+        linkTo(posthog, 'pricing-page')
+        const groups = [triggerGroup(posthog, 'a', 'pricing-page')]
+        posthog.featureFlags.reloadFeatureFlags()
+        await vi.advanceTimersByTimeAsync(50)
+
+        expect(exposureEvents(capture)).toHaveLength(0)
+
+        posthog.getFeatureFlag('pricing-page')
+        const names = capture.mock.calls.map(([event]) => event)
+        expect(names.filter((name) => name === '$feature_flag_called')).toHaveLength(1)
+        expect(names.filter((name) => name === '$experiment_exposure')).toHaveLength(1)
+        groups.forEach((group) => group.stop())
     })
 })
 

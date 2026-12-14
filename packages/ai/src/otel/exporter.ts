@@ -5,11 +5,15 @@ import { redactSpan } from './redact'
 import { stripContent } from './privacy'
 import { isAISpan } from './spans'
 import { warnIfPostHogAiGatewayOtelAttributes } from '../gatewayWarning'
+import { MAX_SPANS_PER_REQUEST } from './constants'
 
 const DEFAULT_OTEL_HOST = 'https://us.i.posthog.com'
 // OpenTelemetry's ExportResultCode.SUCCESS is 0. Keep this local so loading the
 // published subpath does not require the exporter package's transitive dependencies.
 const EXPORT_SUCCESS = 0
+const EXPORT_FAILED = 1
+
+type ExportResultCallback = (result: { code: number; error?: Error }) => void
 
 function normalizeToken(value?: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
@@ -79,6 +83,8 @@ export type PostHogTraceExporterOptions = {
 export class PostHogTraceExporter extends OTLPTraceExporter {
   private readonly disabled: boolean
   private readonly privacyMode: boolean
+  private readonly pendingExports = new Set<Promise<void>>()
+  private shutdownPromise?: Promise<void>
 
   constructor(options: PostHogTraceExporterOptions) {
     const token = normalizeToken(options.projectToken)
@@ -100,7 +106,11 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
     }
   }
 
-  override export(spans: ReadableSpan[], resultCallback: (result: { code: number; error?: Error }) => void): void {
+  override export(spans: ReadableSpan[], resultCallback: ExportResultCallback): void {
+    if (this.shutdownPromise) {
+      resultCallback({ code: EXPORT_FAILED, error: new Error('PostHog trace exporter is shut down') })
+      return
+    }
     if (this.disabled) {
       // Intentionally report success: missing or blank tokens disable exporting as a compatibility no-op.
       // Reporting failure would make OpenTelemetry treat every span as an export error.
@@ -117,6 +127,58 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
       warnIfPostHogAiGatewayOtelAttributes(span.attributes)
     }
     const shareable = this.privacyMode ? aiSpans.map(stripContent) : aiSpans
-    super.export(shareable.map(redactSpan), resultCallback)
+    this.exportInChunks(shareable.map(redactSpan), resultCallback)
+  }
+
+  // The base exporter only awaits requests already in flight, so shutdown and forceFlush
+  // first wait for chunks that are not sent yet.
+  override shutdown(): Promise<void> {
+    this.shutdownPromise ??= Promise.all(this.pendingExports).then(() => super.shutdown())
+    return this.shutdownPromise
+  }
+
+  override async forceFlush(): Promise<void> {
+    await Promise.all(this.pendingExports)
+    await super.forceFlush()
+  }
+
+  // Sends chunks one after another and stops at the first failure, so the callback runs once.
+  private exportInChunks(spans: ReadableSpan[], resultCallback: ExportResultCallback): void {
+    let markDone!: () => void
+    const pending = new Promise<void>((resolve) => (markDone = resolve))
+    this.pendingExports.add(pending)
+    const finish: ExportResultCallback = (result) => {
+      this.pendingExports.delete(pending)
+      markDone()
+      resultCallback(result)
+    }
+
+    const sendChunk = (start: number): void => {
+      const end = start + MAX_SPANS_PER_REQUEST
+      const chunk = spans.slice(start, end)
+      if (end >= spans.length) {
+        super.export(chunk, finish)
+        return
+      }
+      super.export(chunk, (result) => {
+        if (result.code !== EXPORT_SUCCESS) {
+          finish(result)
+          return
+        }
+        try {
+          sendChunk(end)
+        } catch (error) {
+          finish({ code: EXPORT_FAILED, error: error as Error })
+        }
+      })
+    }
+
+    try {
+      sendChunk(0)
+    } catch (error) {
+      this.pendingExports.delete(pending)
+      markDone()
+      throw error
+    }
   }
 }

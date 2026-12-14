@@ -146,15 +146,21 @@ export function getPropertiesFromElement(
     }
 
     const classes = getClassNames(elem)
-    if (!maskAllAttributes && !elementAttributeIgnorelist?.includes('class') && classes.length > 0)
+    if (
+        !maskAllAttributes &&
+        !elementAttributeIgnorelist?.includes('class') &&
+        classes.length > 0 &&
+        shouldCaptureValue(elem.getAttribute('class') ?? '')
+    )
         props['classes'] = classes.filter(function (c) {
             return c !== ''
         })
 
+    const isSensitive = isSensitiveElement(elem)
     // capture the deny list here because this not-a-class class makes it tricky to use this.config in the function below
     each(isAutocapturePrivacyBlocked(elem) ? [] : elem.attributes, function (attr: Attr) {
         // Only capture attributes we know are safe
-        if (isSensitiveElement(elem) && ['name', 'id', 'class', 'aria-label'].indexOf(attr.name) === -1) return
+        if (isSensitive && ['name', 'id', 'class', 'aria-label'].indexOf(attr.name) === -1) return
 
         if (elementAttributeIgnorelist?.includes(attr.name)) return
 
@@ -259,6 +265,7 @@ export function autocapturePropertiesForElement(
         if (
             shouldCaptureEl &&
             isTag(el, 'a') &&
+            !isSensitiveElement(el) &&
             !maskAllElementAttributes &&
             !elementAttributeIgnoreList?.includes('href')
         ) {

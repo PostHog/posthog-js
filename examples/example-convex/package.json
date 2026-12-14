@@ -2,7 +2,7 @@
     "name": "example-convex",
     "version": "0.1.0",
     "private": true,
-    "packageManager": "pnpm@10.23.0",
+    "packageManager": "pnpm@10.34.9",
     "scripts": {
         "dev": "run-p -r 'dev:*'",
         "dev:backend": "convex dev --typecheck-components",

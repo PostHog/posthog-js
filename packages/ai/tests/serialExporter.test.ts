@@ -1,0 +1,74 @@
+import { SerialSpanExporter } from '../src/otel/serialExporter'
+
+describe('SerialSpanExporter', () => {
+  it('rejects exports past the queued span limit while a slow export is in flight', () => {
+    const inner = {
+      export: vi.fn(),
+      forceFlush: vi.fn().mockResolvedValue(undefined),
+      shutdown: vi.fn().mockResolvedValue(undefined),
+    }
+    const exporter = new SerialSpanExporter(inner as any, 2048)
+    const batch = Array.from({ length: 10 }, () => ({}) as any)
+    const results: { code: number }[] = []
+
+    for (let i = 0; i < 300; i++) {
+      exporter.export(batch, (result) => results.push(result))
+    }
+
+    expect(results).toHaveLength(96)
+    expect(results.every((result) => result.code === 1)).toBe(true)
+    expect(inner.export).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a throwing export as failed and still sends the next one', async () => {
+    const error = new Error('boom')
+    const inner = {
+      export: vi
+        .fn()
+        .mockImplementationOnce(() => {
+          throw error
+        })
+        .mockImplementationOnce((_spans: unknown, callback: (result: { code: number }) => void) =>
+          callback({ code: 0 })
+        ),
+      forceFlush: vi.fn().mockResolvedValue(undefined),
+      shutdown: vi.fn().mockResolvedValue(undefined),
+    }
+    const exporter = new SerialSpanExporter(inner as any, 2048)
+    const first = vi.fn()
+    const second = vi.fn()
+
+    exporter.export([], first)
+    exporter.export([], second)
+    await exporter.forceFlush()
+
+    expect(first).toHaveBeenCalledWith({ code: 1, error })
+    expect(second).toHaveBeenCalledWith({ code: 0 })
+    expect(inner.forceFlush).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails exports once shutdown starts and shares one shutdown', async () => {
+    const pending: Array<(result: { code: number }) => void> = []
+    const inner = {
+      export: vi.fn((_spans: unknown, callback: (result: { code: number }) => void) => pending.push(callback)),
+      forceFlush: vi.fn().mockResolvedValue(undefined),
+      shutdown: vi.fn().mockResolvedValue(undefined),
+    }
+    const exporter = new SerialSpanExporter(inner as any, 2048)
+    const first = vi.fn()
+    const late = vi.fn()
+
+    exporter.export([{} as any], first)
+    const shutdown = exporter.shutdown()
+    expect(exporter.shutdown()).toBe(shutdown)
+    exporter.export([{} as any], late)
+
+    expect(late).toHaveBeenCalledWith(expect.objectContaining({ code: 1 }))
+    pending[0]({ code: 0 })
+    await shutdown
+
+    expect(first).toHaveBeenCalledWith({ code: 0 })
+    expect(inner.export).toHaveBeenCalledTimes(1)
+    expect(inner.shutdown).toHaveBeenCalledTimes(1)
+  })
+})

@@ -107,6 +107,9 @@ jobs:
       - name: Check task graph
         run: pnpm test:build-graph
 
+      - name: Check package declaration checker
+        run: pnpm test:package-declarations
+
       - name: Check SDK reference generator
         run: pnpm test:sdk-reference-generator
 
@@ -201,7 +204,7 @@ jobs:
         run: pnpm build
 
       - name: Run Playwright tests
-        run: pnpm exec playwright test --workers=5
+        run: pnpm exec playwright test --workers=5 --reporter=line,html,./playwright/retry-summary.ts
         working-directory: packages/browser
 
       - name: Run browser-next browser tests

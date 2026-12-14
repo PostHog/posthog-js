@@ -5873,6 +5873,66 @@ The part of React Router's `handleError` arguments the handler reads, so `react-
 | <a id="property-handleerror"></a> `handleError?` | (`error`, `args`) => `void` | Your own `handleError`, called for every error after the capture decision, captured or not. Exporting `handleError` replaces React Router's own logging; without this option the handler logs the way React Router does (`console.error`, skipping aborted requests). |
 | <a id="property-shouldcapture"></a> `shouldCapture?` | (`error`, `args`) => `boolean` | Return `false` to skip capturing an error the handler would otherwise capture. It receives the error to capture: for a `data(error, init)` a middleware threw, the `error` inside. |
 
+### `Request`
+
+> **Request** = `object`
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="headers-2"></a> `headers` | `Record`\<`string`, `string` \| `string`[] \| `undefined`\> |
+| <a id="method-1"></a> `method?` | `string` |
+| <a id="originalurl"></a> `originalUrl?` | `string` |
+| <a id="path"></a> `path?` | `string` |
+| <a id="socket"></a> `socket?` | `object` |
+| `socket.remoteAddress?` | `string` |
+| <a id="url-1"></a> `url?` | `string` |
+
+### `Response`
+
+> **Response** = `object`
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="destroyed"></a> `destroyed` | `boolean` |
+| <a id="headerssent"></a> `headersSent` | `boolean` |
+| <a id="statuscode-1"></a> `statusCode` | `number` |
+
+#### Methods
+
+##### once()
+
+> **once**(`event`, `listener`): `unknown`
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `event` | `"finish"` \| `"close"` |
+| `listener` | () => `void` |
+
+###### Returns
+
+`unknown`
+
+##### removeListener()
+
+> **removeListener**(`event`, `listener`): `unknown`
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `event` | `"finish"` \| `"close"` |
+| `listener` | () => `void` |
+
+###### Returns
+
+`unknown`
+
 ### `ResponseBasedBranching`
 
 > **ResponseBasedBranching** = `object`
@@ -6318,6 +6378,7 @@ Options accepted by `startSpan` and `withSpan`.
 | <a id="ratingbuttonactivecolor"></a> `ratingButtonActiveColor?` | `string` |
 | <a id="ratingbuttoncolor"></a> `ratingButtonColor?` | `string` |
 | <a id="shufflequestions"></a> `shuffleQuestions?` | `boolean` |
+| <a id="skipbuttontext"></a> `skipButtonText?` | `string` |
 | <a id="submitbuttoncolor"></a> `submitButtonColor?` | `string` |
 | <a id="submitbuttontext"></a> `submitButtonText?` | `string` |
 | <a id="submitbuttontextcolor"></a> `submitButtonTextColor?` | `string` |
@@ -6403,6 +6464,7 @@ Options accepted by `startSpan` and `withSpan`.
 | <a id="property-introscreendescription"></a> `introScreenDescription?` | `string` |
 | <a id="property-introscreenheader"></a> `introScreenHeader?` | `string` |
 | <a id="property-name-7"></a> `name?` | `string` |
+| <a id="property-skipbuttontext"></a> `skipButtonText?` | `string` |
 | <a id="property-submitbuttontext"></a> `submitButtonText?` | `string` |
 | <a id="property-thankyoumessageclosebuttontext"></a> `thankYouMessageCloseButtonText?` | `string` |
 | <a id="property-thankyoumessagedescription"></a> `thankYouMessageDescription?` | `string` |

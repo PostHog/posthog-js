@@ -1,8 +1,10 @@
+import { PostHog, type EventMessage } from 'posthog-node'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { CallToolRequestSchema, CallToolResultSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { getRequestHeaders, instrumentFastMCP } from '../index'
+import type { BeforeSendFn } from '../types'
 import { EventCapture, fakePostHog } from './test-utils'
 
 /**
@@ -183,5 +185,57 @@ describe('instrumentFastMCP', () => {
     expect(() => instrumentFastMCP(module, fakePostHog(), { logger })).not.toThrow()
 
     expect(logger).toHaveBeenCalledWith(expect.stringMatching(/^Warning: .*FastMCP/))
+  })
+})
+
+describe('instrumentFastMCP with an async beforeSend', () => {
+  const slowBeforeSend: BeforeSendFn = async (event) => {
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    return event
+  }
+  let fastmcp: { FastMCPSession: typeof FakeFastMCPSession }
+
+  beforeEach(() => {
+    fastmcp = { FastMCPSession: class extends FakeFastMCPSession {} }
+  })
+
+  it('sends every capture still inside beforeSend when the host calls shutdown()', async () => {
+    const fetch = vi.fn(async (_url: string, _init: any) => ({
+      status: 200,
+      text: async () => JSON.stringify({ results: {} }),
+      json: async () => ({ results: {} }),
+      headers: { get: () => null },
+    }))
+    const posthog = new PostHog('phc_test', {
+      host: 'http://localhost',
+      fetchRetryCount: 0,
+      captureCompression: 'none',
+      fetch: fetch as any,
+    })
+    instrumentFastMCP(fastmcp, posthog, { beforeSend: slowBeforeSend })
+    const session = await connectSession(fastmcp)
+
+    await session.callEcho()
+    await posthog.shutdown()
+
+    const sent = fetch.mock.calls
+      .filter(([url]) => String(url).endsWith('/i/v1/analytics/events'))
+      .flatMap(([, init]) => JSON.parse(init.body).batch.map((event: any) => event.event))
+    expect(sent).toEqual(expect.arrayContaining(['$mcp_initialize', '$mcp_tool_call']))
+    await session.close()
+  })
+
+  it('captures as before on a client without addPendingPromise', async () => {
+    const captured: EventMessage[] = []
+    const posthog = { ...fakePostHog(), capture: (message: EventMessage) => captured.push(message) }
+    instrumentFastMCP(fastmcp, posthog, { beforeSend: slowBeforeSend })
+    const session = await connectSession(fastmcp)
+
+    await session.callEcho()
+
+    await vi.waitFor(() =>
+      expect(captured.map((message) => message.event)).toEqual(['$mcp_initialize', '$mcp_tool_call'])
+    )
+    await session.close()
   })
 })
