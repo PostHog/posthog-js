@@ -1,5 +1,12 @@
 import { PostHog } from './posthog-rn'
-import { PostHogAutocaptureElement, JsonType } from '@posthog/core'
+import {
+  PostHogAutocaptureElement,
+  JsonType,
+  anchoredSSNRegex,
+  containsAnyCreditCardNumber,
+  maxCheckedElementValueLength,
+  removeCreditCardNumbers,
+} from '@posthog/core'
 import { PostHogAutocaptureOptions } from './types'
 
 interface Element {
@@ -63,101 +70,21 @@ export const defaultPostHogLabelProp = 'ph-label'
 
 const captureAttributePrefix = 'data-ph-capture-attribute-'
 
-// Card numbers and SSNs are kept out of autocapture the same way the browser does it (browser-common
-// autocapture-utils): a card number is a run of whole digit groups that matches a card brand and passes
-// Luhn, and an SSN only counts as a whole value. Text loses just the card numbers and SSNs in it; a prop
-// or capture attribute that holds one is not captured at all.
-const cardNumberRegex =
-  /^(?:(4[0-9]{12}(?:[0-9]{3})?)|(5[1-5][0-9]{14})|(6(?:011|5[0-9]{2})[0-9]{12})|(3[47][0-9]{13})|(3(?:0[0-5]|[68][0-9])[0-9]{11})|((?:2131|1800|35[0-9]{3})[0-9]{11}))$/
-const ssnRegex = /^\d{3}-?\d{2}-?\d{4}$/
-const groupedDigitsRegex = /[0-9][0-9\s-]*[0-9]/g
-const digitGroupSeparatorRegex = /([\s-]+)/
-const maxCardLength = 16
-const maxCardGroups = 5
-const uuidLength = 36
-// longer values are dropped rather than scanned, as in the browser, so one huge prop cannot slow a tap
-const maxCheckedValueLength = 100000
-
-const passesLuhnCheck = (digits: string): boolean => {
-  let sum = 0
-  let shouldDouble = false
-  for (let i = digits.length - 1; i >= 0; i--) {
-    let digit = digits.charCodeAt(i) - 48
-    if (shouldDouble) {
-      digit *= 2
-      if (digit > 9) {
-        digit -= 9
-      }
-    }
-    sum += digit
-    shouldDouble = !shouldDouble
-  }
-  return sum % 10 === 0
-}
-
-// The digit groups of a UUID can look like a card number.
-const isInsideUuid = (text: string, start: number, end: number): boolean => {
-  if (end - start > uuidLength) {
-    return false
-  }
-  const windowStart = Math.max(0, start - uuidLength)
-  const uuidRegex = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
-  const nearbyText = text.slice(windowStart, end + uuidLength)
-  let match: RegExpExecArray | null
-  while ((match = uuidRegex.exec(nearbyText))) {
-    const uuidStart = windowStart + match.index
-    if (uuidStart <= start && end <= uuidStart + uuidLength) {
-      return true
-    }
-    uuidRegex.lastIndex = match.index + 1
-  }
-  return false
-}
-
-// Only whole digit groups can form a card number, so a list of unrelated numbers is kept.
-const removeCardNumbers = (text: string): string =>
-  text.replace(groupedDigitsRegex, (run: string, offset: number) => {
-    const end = offset + run.length
-    // digit groups are at the even indexes, their separators at the odd ones
-    const parts = run.split(digitGroupSeparatorRegex)
-    // every group a match covers is removed, so an overlapping match leaves no card digits
-    let removeUpTo = -1
-    let kept = ''
-    for (let i = 0; i < parts.length; i++) {
-      if (i % 2 === 0) {
-        let digits = ''
-        const lastGroup = Math.min(parts.length, i + 2 * maxCardGroups)
-        for (let j = i; j < lastGroup && digits.length < maxCardLength; j += 2) {
-          digits += parts[j]
-          if (cardNumberRegex.test(digits) && passesLuhnCheck(digits) && !isInsideUuid(text, offset, end)) {
-            removeUpTo = Math.max(removeUpTo, j)
-          }
-        }
-      }
-      if (i > removeUpTo) {
-        kept += parts[i]
-      }
-    }
-    return kept
-  })
-
+// Card numbers and SSNs are kept out of autocapture with the browser's checks, shared through @posthog/core.
+// Text loses just the card numbers and SSNs in it; a prop or capture attribute that holds one is not captured at all.
 const isSafeValue = (value: string): boolean => {
-  if (value.length > maxCheckedValueLength) {
+  if (value.length > maxCheckedElementValueLength) {
     return false
   }
   const trimmed = value.trim()
-  return (
-    !cardNumberRegex.test(trimmed.replace(/[- ]/g, '')) &&
-    removeCardNumbers(trimmed) === trimmed &&
-    !ssnRegex.test(trimmed)
-  )
+  return !containsAnyCreditCardNumber(trimmed) && !anchoredSSNRegex.test(trimmed)
 }
 
 const makeSafeText = (text: string): string => {
-  if (text.length > maxCheckedValueLength) {
+  if (text.length > maxCheckedElementValueLength) {
     return ''
   }
-  const safeText = removeCardNumbers(text.split(/(\s+)/).filter(isSafeValue).join(''))
+  const safeText = removeCreditCardNumbers(text.split(/(\s+)/).filter(isSafeValue).join(''))
   return safeText === text ? text : safeText.replace(/ {2,}/g, ' ').trim()
 }
 
