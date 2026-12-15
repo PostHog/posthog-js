@@ -540,3 +540,64 @@ test('posthog-js npm publishing verifies extension hashes against the uploaded S
         assert.match(job(release, id), /steps: \*publish-package-steps/)
     }
 })
+
+test('check-changesets resolves release-base before checking changesets and passes it to both approval steps', () => {
+    const check = job(release, 'check-changesets')
+    assert.match(check, /release-base: \$\{\{ steps\.release-base\.outputs\.sha \}\}/)
+    assert.ok(check.indexOf('- name: Find the last release commit') < check.indexOf('- name: Check for changesets'))
+
+    const notify = job(release, 'notify-approval-needed')
+    assert.match(notify, /base: \$\{\{ needs\.check-changesets\.outputs\.release-base \}\}/)
+    assert.match(notify, /require_base: true/)
+
+    const bump = job(release, 'version-bump')
+    assert.match(bump, /base: \$\{\{ needs\.check-changesets\.outputs\.release-base \}\}/)
+    assert.match(bump, /require-base: 'true'/)
+
+    const script = stepScript(check, 'Find the last release commit')
+    const root = mkdtempSync(path.join(os.tmpdir(), 'release-base-'))
+    const bot = {
+        GIT_AUTHOR_NAME: 'releaser-posthog-js[bot]',
+        GIT_AUTHOR_EMAIL: '249978072+releaser-posthog-js[bot]@users.noreply.github.com',
+    }
+    try {
+        const git = (args: string[], env?: Record<string, string>) =>
+            execFileSync('git', args, { cwd: root, env: { ...process.env, ...env }, encoding: 'utf8' }).trim()
+        git(['init', '--quiet', '--initial-branch=main'])
+        git(['config', 'user.name', 'Test'])
+        git(['config', 'user.email', 'test@example.com'])
+        git(['config', 'commit.gpgsign', 'false'])
+
+        git(['commit', '--quiet', '--allow-empty', '-m', 'feat: initial'])
+        const first = git(['rev-parse', 'HEAD'])
+        const output = path.join(root, 'output')
+        writeFileSync(output, '')
+        const missing = runScript(script, { GITHUB_SHA: first, GITHUB_OUTPUT: output }, root)
+        assert.equal(missing.status, 1)
+
+        git(['commit', '--quiet', '--allow-empty', '-m', 'chore: update versions and lockfile [version bump]'], bot)
+        const realBump = git(['rev-parse', 'HEAD'])
+        git(['commit', '--quiet', '--allow-empty', '-m', 'docs: mention [version bump]'])
+        git(['commit', '--quiet', '--allow-empty', '-m', 'chore: other bot commit'], bot)
+
+        // A merged side branch must not supply the release base, even when its commit is newer.
+        git(['checkout', '--quiet', '-b', 'side', realBump])
+        const future = '2099-01-01T00:00:00Z'
+        git(['commit', '--quiet', '--allow-empty', '-m', 'chore: forged [version bump]'], {
+            ...bot,
+            GIT_AUTHOR_DATE: future,
+            GIT_COMMITTER_DATE: future,
+        })
+        git(['checkout', '--quiet', 'main'])
+        git(['merge', '--quiet', '--no-ff', '-m', 'Merge side', 'side'])
+        const target = git(['rev-parse', 'HEAD'])
+        git(['commit', '--quiet', '--allow-empty', '-m', 'chore: later [version bump]'], bot)
+
+        writeFileSync(output, '')
+        const found = runScript(script, { GITHUB_SHA: target, GITHUB_OUTPUT: output }, root)
+        assert.equal(found.status, 0, found.stdout + found.stderr)
+        assert.equal(readFileSync(output, 'utf8'), `sha=${realBump}\n`)
+    } finally {
+        rmSync(root, { recursive: true, force: true })
+    }
+})
