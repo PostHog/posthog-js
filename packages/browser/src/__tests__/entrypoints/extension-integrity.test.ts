@@ -41,6 +41,7 @@ const PINNED_KINDS = {
     'web-experiments': true,
     webmcp: true,
     metrics: true,
+    'network-metrics': true,
 } satisfies Record<Exclude<PostHogExtensionKind, 'toolbar' | 'remote-config'>, true>
 
 describe('extension integrity', () => {

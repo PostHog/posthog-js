@@ -9,6 +9,7 @@ export const EXTENSION_INTEGRITY: Record<string, string> = {
     'lazy-recorder.js': 'sha384-~lazy-recorder.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'logs.js': 'sha384-~logs.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'metrics.js': 'sha384-~metrics.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+    'network-metrics.js': 'sha384-~network-metrics.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'product-tours.js': 'sha384-~product-tours.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'recorder.js': 'sha384-~recorder.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'surveys.js': 'sha384-~surveys.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',

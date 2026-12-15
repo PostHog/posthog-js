@@ -1,5 +1,36 @@
 # posthog-js
 
+## 1.462.0
+
+### Minor Changes
+
+- [#6207](https://github.com/PostHog/posthog-js/pull/6207) [`63a5768`](https://github.com/PostHog/posthog-js/commit/63a57686391e0092198ce9c05cb066b4c10323fa) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Load network request metrics (`metrics.network`) on demand from `network-metrics.js`, making `array.js`, `module.js` and `main.js` about 1 KB gzipped smaller; `array.no-external.js` and `posthog-js/no-external` keep it bundled, while `module.slim.no-external` and `disable_external_dependency_loading: true` no longer record network requests unless you `import 'posthog-js/dist/network-metrics'`.
+  (2026-12-15)
+
+- [#6038](https://github.com/PostHog/posthog-js/pull/6038) [`fa886f1`](https://github.com/PostHog/posthog-js/commit/fa886f1039b55b8ab734a225eaecdf2799528693) Thanks [@phillram](https://github.com/phillram)! - Survey link questions can now hide their button with `hideButton`, so an announcement shows only its text and the close button. The button is hidden only when the link question is the survey's only question and the survey shows a close button: a web popup or the React Native survey modal. Inline web surveys keep the button.
+  (2026-12-15)
+
+### Patch Changes
+
+- Updated dependencies [[`63a5768`](https://github.com/PostHog/posthog-js/commit/63a57686391e0092198ce9c05cb066b4c10323fa), [`fa886f1`](https://github.com/PostHog/posthog-js/commit/fa886f1039b55b8ab734a225eaecdf2799528693)]:
+  - @posthog/types@1.429.1
+  - @posthog/core@1.73.4
+  - @posthog/browser-common@0.16.7
+
+## 1.461.1
+
+### Patch Changes
+
+- [#6208](https://github.com/PostHog/posthog-js/pull/6208) [`2ae9416`](https://github.com/PostHog/posthog-js/commit/2ae9416eed4c36de0043c65456a7854fc5d3712a) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Read `document.cookie` less often during `init()` and `capture()` when using `localStorage+cookie` persistence
+  (2026-12-15)
+
+## 1.461.0
+
+### Minor Changes
+
+- [#6199](https://github.com/PostHog/posthog-js/pull/6199) [`76fa289`](https://github.com/PostHog/posthog-js/commit/76fa2896d0fcb277d88123e81004c80a232c087e) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Load WebMCP tool-call capture (`capture_webmcp`) on demand from `webmcp.js`, making `array.js`, `module.js` and `main.js` about 2.7 KB gzipped smaller; builds that never load extension scripts (`array.no-external.js`, `posthog-js/no-external`, `module.slim.no-external`, or `disable_external_dependency_loading: true`) no longer capture WebMCP calls or add `context`/`llm_model` to tools unless you use a build with extensions bundled (`array.full.no-external.js` or `posthog-js/full/no-external`) or `import 'posthog-js/dist/webmcp'`.
+  (2026-12-15)
+
 ## 1.460.0
 
 ### Minor Changes

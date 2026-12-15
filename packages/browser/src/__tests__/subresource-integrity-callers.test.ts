@@ -106,6 +106,7 @@ describe('require_subresource_integrity callers', () => {
                 integrations: { intercom: true, crispChat: true },
                 disable_web_experiments: false,
                 capture_webmcp: true,
+                metrics: { network: true },
             },
             {
                 sessionRecording: { endpoint: '/s/' },
@@ -133,6 +134,7 @@ describe('require_subresource_integrity callers', () => {
             'web-experiments',
             'webmcp',
             'metrics',
+            'network-metrics',
         ]) {
             expect(kinds).toContain(kind)
         }

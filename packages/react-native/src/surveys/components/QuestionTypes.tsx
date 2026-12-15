@@ -172,8 +172,10 @@ export function LinkQuestion({
   question,
   appearance,
   onSubmit,
+  hideButton,
 }: QuestionCommonProps & {
   onSubmit: (clicked: string) => void
+  hideButton?: boolean
 }): JSX.Element {
   question = question as LinkSurveyQuestion
 
@@ -186,6 +188,7 @@ export function LinkQuestion({
           link={question.link}
           appearance={appearance}
           onSubmit={() => onSubmit('link clicked')}
+          skipSubmitButton={hideButton}
         />
       }
     >

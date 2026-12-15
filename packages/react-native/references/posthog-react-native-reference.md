@@ -2211,18 +2211,19 @@ Surveys that rely on these conditions don't appear.
 
 #### Parameters
 
-| Parameter | Type |
-| ------ | ------ |
-| `options` | \{ `appearance`: `SurveyAppearanceTheme`; `client?`: `PostHog`; `initialProgress?`: `SurveyProgress`; `onProgressChange?`: (`progress`, `completed`) => `boolean`; `onResponsesChange?`: (`responses`) => `void`; `onSubmit`: () => `void`; `styleOverrides?`: `StyleProp`\<`ViewStyle`\>; `survey`: `Survey`; `surveyLanguage?`: `string` \| `null`; \} |
-| `options.appearance` | `SurveyAppearanceTheme` |
-| `options.client?` | `PostHog` |
-| `options.initialProgress?` | `SurveyProgress` |
-| `options.onProgressChange?` | (`progress`, `completed`) => `boolean` |
-| `options.onResponsesChange?` | (`responses`) => `void` |
-| `options.onSubmit` | () => `void` |
-| `options.styleOverrides?` | `StyleProp`\<`ViewStyle`\> |
-| `options.survey` | `Survey` |
-| `options.surveyLanguage?` | `string` \| `null` |
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `options` | \{ `appearance`: `SurveyAppearanceTheme`; `client?`: `PostHog`; `hasCloseButton?`: `boolean`; `initialProgress?`: `SurveyProgress`; `onProgressChange?`: (`progress`, `completed`) => `boolean`; `onResponsesChange?`: (`responses`) => `void`; `onSubmit`: () => `void`; `styleOverrides?`: `StyleProp`\<`ViewStyle`\>; `survey`: `Survey`; `surveyLanguage?`: `string` \| `null`; \} | - |
+| `options.appearance` | `SurveyAppearanceTheme` | - |
+| `options.client?` | `PostHog` | - |
+| `options.hasCloseButton?` | `boolean` | Set when the surrounding UI renders a close button. A link question with `hideButton` hides its button only then, because closing is the respondent's only way out of it. |
+| `options.initialProgress?` | `SurveyProgress` | - |
+| `options.onProgressChange?` | (`progress`, `completed`) => `boolean` | - |
+| `options.onResponsesChange?` | (`responses`) => `void` | - |
+| `options.onSubmit` | () => `void` | - |
+| `options.styleOverrides?` | `StyleProp`\<`ViewStyle`\> | - |
+| `options.survey` | `Survey` | - |
+| `options.surveyLanguage?` | `string` \| `null` | - |
 
 #### Returns
 
@@ -2741,10 +2742,11 @@ Result of evaluating a feature flag, including both the flag value and its paylo
 
 #### Type Declaration
 
-| Name | Type |
-| ------ | ------ |
-| `link?` | `string` \| `null` |
-| `type` | *typeof* `SurveyQuestionType.Link` |
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `hideButton?` | `boolean` | Hides the button, so the survey shows only its text and a close button. Honored only when this is the survey's one question and the survey shows a close button: a web popup or the React Native survey modal. Inline web surveys, and SDKs without support for it, keep the button. |
+| `link?` | `string` \| `null` | - |
+| `type` | *typeof* `SurveyQuestionType.Link` | - |
 
 ### `LogAttributes`
 

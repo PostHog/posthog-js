@@ -23,6 +23,7 @@ const lazyLoadedJSFiles = [
     'web-experiments',
     'webmcp',
     'metrics',
+    'network-metrics',
 ]
 
 export type WindowWithPostHog = typeof globalThis & {

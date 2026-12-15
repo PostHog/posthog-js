@@ -77,6 +77,10 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
         expect(bundleExtensions(['MetricsExtensions']).includes('/i/v1/metrics')).toBe(false)
     })
 
+    it('keeps network request recording out of the metrics bundle', () => {
+        expect(bundleExtensions(['MetricsExtensions']).includes('http.client.request.duration')).toBe(false)
+    })
+
     it('keeps WebMCP capture out of the WebMCP bundle', () => {
         expect(bundleExtensions(['WebMCPExtensions']).includes('mcp.tool_call')).toBe(false)
     })

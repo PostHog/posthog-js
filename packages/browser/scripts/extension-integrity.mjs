@@ -13,6 +13,7 @@ export const EXTENSION_FILES = [
     'lazy-recorder.js',
     'logs.js',
     'metrics.js',
+    'network-metrics.js',
     'product-tours.js',
     'recorder.js',
     'surveys.js',

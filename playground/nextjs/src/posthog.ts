@@ -7,6 +7,7 @@
 // import 'posthog-js/dist/web-experiments'
 // import 'posthog-js/dist/webmcp'
 // import 'posthog-js/dist/metrics'
+// import 'posthog-js/dist/network-metrics'
 
 import posthogJS, { PostHog, PostHogConfig } from 'posthog-js'
 import { User } from './auth'
