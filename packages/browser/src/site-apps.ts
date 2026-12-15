@@ -67,6 +67,7 @@ export class SiteApps implements Extension {
         for (const [type, properties] of Object.entries(groupProperties)) {
             groups[type] = { id: groupIds[type], type, properties }
         }
+        // Shallow copy + delete instead of object rest to avoid emitting ES2015 object-rest helpers into array.js
         const { $set_once, $set } = event
         const siteAppEvent: CaptureResult & SiteAppGlobals['event'] = {
             ...event,
