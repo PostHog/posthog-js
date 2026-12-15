@@ -305,6 +305,13 @@ experiments.getWebExperimentsAndEvaluateDisplayLogic()
         expect(code).not.toContain('/i/v1/metrics')
     })
 
+    it.each([
+        ['array.no-external.js', arrayNoExternalJs],
+        ['module.no-external.js', moduleNoExternalJs],
+    ])('bundles the metrics aggregator in %s, which cannot load metrics.js', (_, code) => {
+        expect(code).toContain('/i/v1/metrics')
+    })
+
     it('captures a WebMCP tool call once the built webmcp.js loads', () => {
         const bundle = bundleEntry(`
 import { WebMCPExtensions } from './extension-bundles.js'
