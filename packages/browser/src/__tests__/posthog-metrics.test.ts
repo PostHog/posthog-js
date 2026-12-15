@@ -611,6 +611,36 @@ describe('posthog-metrics', () => {
             expect(sentMetrics()[0].name).toBe('web.before_init')
         })
 
+        it('runs beforeSend once on samples recorded after init() but before a deferred initialize()', async () => {
+            const beforeSend = vi.fn((m) => ({ ...m, name: `web.${m.name}` }))
+            mockPostHog.config.metrics = { beforeSend }
+            metrics.count('orders_created')
+            metrics.initialize()
+            finishLoading()
+            await metrics.flush()
+
+            expect(beforeSend).toHaveBeenCalledTimes(1)
+            expect(sentMetrics()[0].name).toBe('web.orders_created')
+        })
+
+        it('runs beforeSend on samples recorded before init() when metrics.js registers before a deferred initialize()', async () => {
+            mockPostHog.__loaded = false
+            metrics.count('before_init', 1, { attributes: { secret: 's3cr3t', route: '/pay' } })
+            assignableWindow.__PosthogExtensions__.metrics = lazyMetrics
+            mockPostHog.__loaded = true
+            mockPostHog.config.metrics = {
+                beforeSend: (m) => ({ ...m, attributes: { route: m.attributes?.route ?? '' } }),
+            }
+            metrics.count('after_init', 1, { attributes: { route: '/ok' } })
+            await metrics.flush()
+
+            const attributes = sentMetrics().flatMap((metric) => metric.sum.dataPoints[0].attributes)
+            expect(attributes).toEqual([
+                { key: 'route', value: { stringValue: '/pay' } },
+                { key: 'route', value: { stringValue: '/ok' } },
+            ])
+        })
+
         it.each([
             ['reset', () => metrics.reset()],
             ['dispose', () => metrics.dispose()],

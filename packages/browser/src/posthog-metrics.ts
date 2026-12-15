@@ -15,6 +15,9 @@ const MAX_PENDING_SAMPLES = 1000
 const METRIC_TYPES: MetricType[] = ['count', 'gauge', 'histogram']
 type MetricType = MetricSample['type']
 
+// `filtered` marks a sample beforeSend has already run on, so the replay runs it at most once.
+type PendingSample = { sample: MetricSample; filtered: boolean }
+
 // A snapshot, so later changes to the caller's objects don't reach the queued sample.
 const copySample = ({ type, name, value, unit, attributes, bounds }: MetricSample): MetricSample => ({
     type,
@@ -41,7 +44,7 @@ export class PostHogMetrics implements Extension {
     private readonly _logger = createLogger('[metrics]')
 
     private _client: LazyLoadedMetricsInterface | undefined
-    private _pending: MetricSample[] = []
+    private _pending: PendingSample[] = []
     private _clientLoad: Promise<void> | undefined
     private _clientUnavailable = false
     private _warnedUnloadable = false
@@ -56,14 +59,18 @@ export class PostHogMetrics implements Extension {
         this.onConfigChange()
         if (this._pending.length) {
             // Samples recorded before init() were checked against the default config, so check them
-            // against the real consent and beforeSend before anything loads or sends them.
+            // against the real consent and beforeSend before anything loads or sends them. With deferred
+            // init, samples recorded after init() but before this run were checked already.
             const pending = this._pending
             this._pending = []
-            if (this._instance.is_capturing()) {
-                for (const sample of pending) {
-                    const filtered = this._runBeforeSend(sample)
-                    if (filtered) {
-                        this._pending.push(filtered)
+            const capturing = this._instance.is_capturing()
+            for (const item of pending) {
+                if (item.filtered) {
+                    this._pending.push(item)
+                } else if (capturing) {
+                    const sample = this._runBeforeSend(item.sample)
+                    if (sample) {
+                        this._pending.push({ sample, filtered: true })
                     }
                 }
             }
@@ -172,6 +179,7 @@ export class PostHogMetrics implements Extension {
         if (this._clientUnavailable || !this._instance.is_capturing() || this._pending.length >= MAX_PENDING_SAMPLES) {
             return
         }
+        const filtered = this._instance.__loaded
         let pending: MetricSample | null
         try {
             pending = copySample({
@@ -184,7 +192,7 @@ export class PostHogMetrics implements Extension {
             })
             // Likewise for beforeSend: what it rejects or redacts now stays that way, and the replay
             // skips it, so it runs once per sample.
-            if (this._instance.__loaded) {
+            if (filtered) {
                 pending = this._runBeforeSend(pending)
             }
         } catch (e) {
@@ -194,7 +202,7 @@ export class PostHogMetrics implements Extension {
         if (!pending) {
             return
         }
-        this._pending.push(pending)
+        this._pending.push({ sample: pending, filtered })
         // Before init() the config (asset host, integrity, external loading) is not known yet.
         if (this._instance.__loaded) {
             this._loadClient()
@@ -238,12 +246,13 @@ export class PostHogMetrics implements Extension {
             }
         }
         // Whoever registers metrics.js first, queued samples go out before any newer one. Before init()
-        // they wait for initialize() to check them.
+        // they wait for initialize() to check them. A sample beforeSend has not run on yet goes through
+        // the client's own consent check and beforeSend.
         if (this._client && this._pending.length && this._instance.__loaded) {
             const pending = this._pending
             this._pending = []
-            for (const sample of pending) {
-                if (this._client.recordFiltered) {
+            for (const { sample, filtered } of pending) {
+                if (filtered && this._client.recordFiltered) {
                     this._client.recordFiltered(sample)
                 } else {
                     this._client[sample.type](sample.name, sample.value, sample)
@@ -254,7 +263,7 @@ export class PostHogMetrics implements Extension {
     }
 
     private _loadClient(): void {
-        if (this._clientLoad) {
+        if (this._clientLoad || this._clientUnavailable) {
             return
         }
         const loadExternalDependency = this._instance.config.disable_external_dependency_loading
