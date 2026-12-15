@@ -246,6 +246,33 @@ describe('withPostHogConfig webpack sourcemaps', () => {
     })
   })
 
+  it('excludes server sourcemaps under experimental on Next 13.2 to 14, keeping the user settings', async () => {
+    // Those versions ignore the top-level key, and before 14.1 a `*` route key misses every route.
+    vi.spyOn(utils, 'outputFileTracingExcludesLocation').mockReturnValue('experimental')
+
+    const config = await resolveNextConfig({
+      experimental: {
+        serverActions: { bodySizeLimit: '2mb' },
+        outputFileTracingExcludes: { '**': ['./existing/**/*'] },
+      } as NextConfig['experimental'],
+    })
+
+    expect(config.experimental).toEqual({
+      serverActions: { bodySizeLimit: '2mb' },
+      outputFileTracingExcludes: { '**': ['./existing/**/*', '.next/server/**/*.map'] },
+    })
+    expect(config).not.toHaveProperty('outputFileTracingExcludes')
+  })
+
+  it('sets no trace exclusion on a Next version without one', async () => {
+    vi.spyOn(utils, 'outputFileTracingExcludesLocation').mockReturnValue(undefined)
+
+    const config = await resolveNextConfig({})
+
+    expect(config).not.toHaveProperty('outputFileTracingExcludes')
+    expect(config.experimental).toBeUndefined()
+  })
+
   it('keeps server sourcemaps when deleteAfterUpload is disabled', async () => {
     const outputFileTracingExcludes = {
       '*': ['./existing/**/*'],

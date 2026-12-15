@@ -9,6 +9,10 @@ type NextFuncConfig = (phase: string, { defaultConfig }: { defaultConfig: NextCo
 type NextAsyncConfig = (phase: string, { defaultConfig }: { defaultConfig: NextConfig }) => Promise<NextConfig>
 type UserProvidedConfig = NextConfig | NextFuncConfig | NextAsyncConfig
 type TurbopackConfigWithDebugIds = NonNullable<NextConfig['turbopack']> & { debugIds: boolean }
+// Next 13.2 to 14 read `outputFileTracingExcludes` here, and the Next 15 types no longer list it.
+type LegacyExperimentalConfig = NonNullable<NextConfig['experimental']> & {
+  outputFileTracingExcludes?: Record<string, string[]>
+}
 
 // How long after `withPostHogConfig` returns we wait before deciding that
 // Next.js (or an outer wrapper) never invoked our config function. See the
@@ -101,9 +105,26 @@ export function withPostHogConfig(userNextConfig: UserProvidedConfig, posthogCon
     } else if (sourceMapEnabled && resolvedConfig.sourcemaps.deleteAfterUpload) {
       // Next.js traces server source maps before the webpack plugin deletes them. Exclude the maps
       // from the trace so standalone/Vercel packaging does not try to copy the deleted files.
-      nextConfig.outputFileTracingExcludes = {
-        ...userConfig.outputFileTracingExcludes,
-        '*': [...(userConfig.outputFileTracingExcludes?.['*'] ?? []), `${distDir ?? '.next'}/server/**/*.map`],
+      const serverSourceMaps = `${distDir ?? '.next'}/server/**/*.map`
+      const tracingExcludesLocation = utils.outputFileTracingExcludesLocation()
+      if (tracingExcludesLocation === 'top-level') {
+        nextConfig.outputFileTracingExcludes = {
+          ...userConfig.outputFileTracingExcludes,
+          '*': [...(userConfig.outputFileTracingExcludes?.['*'] ?? []), serverSourceMaps],
+        }
+      } else if (tracingExcludesLocation === 'experimental') {
+        // Next 14.0 and older match these route keys without `contains`, so `*` misses every route
+        // with a slash in it, and `**` is what matches all of them.
+        const experimental = userConfig.experimental as LegacyExperimentalConfig | undefined
+        const userExcludes = experimental?.outputFileTracingExcludes
+        const experimentalConfig: LegacyExperimentalConfig = {
+          ...experimental,
+          outputFileTracingExcludes: {
+            ...userExcludes,
+            '**': [...(userExcludes?.['**'] ?? []), serverSourceMaps],
+          },
+        }
+        nextConfig.experimental = experimentalConfig
       }
     }
     return nextConfig
