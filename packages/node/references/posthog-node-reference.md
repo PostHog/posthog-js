@@ -3487,6 +3487,7 @@ Sync with plugin-server/src/types.ts
 | <a id="event"></a> `event?` | `string` | - |
 | <a id="href"></a> `href?` | `string` | - |
 | <a id="href_matching"></a> `href_matching?` | `ActionStepStringMatching` | **Default** `ActionStepStringMatching.Exact` |
+| <a id="properties"></a> `properties?` | `object`[] | Property filters for action step matching. |
 | <a id="selector"></a> `selector?` | `string` | - |
 | <a id="text"></a> `text?` | `string` | - |
 | <a id="text_matching"></a> `text_matching?` | `ActionStepStringMatching` | **Default** `StringMatching.Exact` |

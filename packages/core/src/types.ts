@@ -994,6 +994,14 @@ export type ActionStepType = {
   url?: string
   /** @default StringMatching.Contains */
   url_matching?: ActionStepStringMatching
+  /** Property filters for action step matching. */
+  properties?: {
+    key: string
+    value?: string | number | boolean | (string | number | boolean)[] | null
+    /** The action editor also saves `gte`, `lte`, `is_set` and `is_not_set`. */
+    operator?: PropertyOperator | 'gte' | 'lte' | 'is_set' | 'is_not_set'
+    type?: string
+  }[]
 }
 
 export type Logger = {
