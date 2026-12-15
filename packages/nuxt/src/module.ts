@@ -9,7 +9,9 @@ import {
   hogStdio,
   MISSING_CREDENTIALS_WARNING,
   resolveCliBinaryPath,
+  sourcemapFailureMessage,
   spawnLocal,
+  undeletedSourcemapsMessage,
 } from '@posthog/plugin-utils'
 import { sep } from 'node:path'
 import { existsSync } from 'node:fs'
@@ -297,13 +299,7 @@ export default defineNuxtModule<ModuleOptions>({
       // Maps that were neither uploaded nor deleted would ship, so this fails even with failOnError: false.
       if (undeleted) throw undeleted
       if (!failOnError || failure === undefined) return
-      const message = failure instanceof Error ? failure.message : String(failure)
-      throw new Error(
-        `PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): ${message}`,
-        {
-          cause: failure,
-        }
-      )
+      throw new Error(sourcemapFailureMessage(failure), { cause: failure })
     })
   },
 })
@@ -355,9 +351,7 @@ async function deleteSourcemaps(directory: string) {
       `Deleted ${results.length - undeleted.length} sourcemaps in ${directory} because they were not uploaded and deleteAfterUpload is enabled.`
     )
     if (undeleted.length > 0) {
-      return new Error(
-        `PostHog sourcemaps were not uploaded and could not be deleted, so the build was stopped to avoid publishing them: ${undeleted.join(', ')}`
-      )
+      return new Error(undeletedSourcemapsMessage(undeleted))
     }
   } catch (error) {
     console.error(`Failed to delete sourcemaps (${directory}):`, error)

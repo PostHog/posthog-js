@@ -15,7 +15,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { buildHogEnv, hogMissingCredentials, MISSING_CREDENTIALS_WARNING } from '@posthog/plugin-utils'
+import {
+  buildHogEnv,
+  hogMissingCredentials,
+  MISSING_CREDENTIALS_WARNING,
+  sourcemapFailureMessage,
+  undeletedSourcemapsMessage,
+} from '@posthog/plugin-utils'
 
 // Normalize CRLF → LF so the single-line and end-of-line regexes below work
 // identically on Windows and POSIX checkouts.
@@ -108,6 +114,8 @@ function loadModule({
     // The real check, without the environment of whoever runs the test.
     hogMissingCredentials: (error, config) => hogMissingCredentials(error, config, {}),
     MISSING_CREDENTIALS_WARNING,
+    sourcemapFailureMessage,
+    undeletedSourcemapsMessage,
     spawnLocal: async (bin, args, { env }) => {
       spawnCalls.push({ bin, args: [...args], env })
       if (args.includes('upload') && args.includes(publicDir)) {

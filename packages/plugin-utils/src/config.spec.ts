@@ -20,15 +20,13 @@ describe('resolveConfig', () => {
             expectedHost: 'https://us.i.posthog.com',
         },
     ])('{$name}', ({ personalApiKey, host, expectedPersonalApiKey, expectedHost }) => {
-        const config = resolveConfig(
-            {
-                personalApiKey,
-                projectId: 'project-id',
-                host,
-                cliBinaryPath: '/tmp/hog',
-            },
-            { defaultEnabled: false }
-        )
+        const config = resolveConfig({
+            personalApiKey,
+            projectId: 'project-id',
+            host,
+            cliBinaryPath: '/tmp/hog',
+            sourcemaps: { enabled: false },
+        })
 
         expect(config.personalApiKey).toBe(expectedPersonalApiKey)
         expect(config.host).toBe(expectedHost)

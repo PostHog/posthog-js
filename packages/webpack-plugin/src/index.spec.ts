@@ -4,7 +4,7 @@ import path from 'path'
 import type webpack from 'webpack'
 import { runSourcemapCli } from '@posthog/plugin-utils'
 import { PosthogWebpackPlugin } from './index'
-import type { ResolvedPluginConfig } from './config'
+import type { ResolvedPluginConfig } from '@posthog/plugin-utils'
 
 const mockLoggerError = vi.hoisted(() => vi.fn())
 

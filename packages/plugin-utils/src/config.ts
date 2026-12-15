@@ -89,11 +89,6 @@ export interface ResolvedPluginConfig extends Omit<PluginConfig, 'projectId' | '
     }
 }
 
-export interface ResolveConfigOptions {
-    /** Default value for sourcemaps.enabled when not explicitly set. Defaults to true. */
-    defaultEnabled?: boolean
-}
-
 /**
  * A JavaScript config can still pass these removed options, which TypeScript would have caught.
  * Ignoring them would upload under another release, or fail on a misleading "projectId is required".
@@ -113,7 +108,7 @@ function assertNoRemovedOptions(options: PluginConfig): void {
     }
 }
 
-export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveConfigOptions): ResolvedPluginConfig {
+export function resolveConfig(options: PluginConfig): ResolvedPluginConfig {
     assertNoRemovedOptions(options)
 
     const projectId = options.projectId
@@ -121,8 +116,7 @@ export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveCon
     const host = normalizeHost(options.host)
     const logLevel = options.logLevel ?? 'info'
     const userSourcemaps = options.sourcemaps ?? {}
-    const defaultEnabled = resolveOptions?.defaultEnabled ?? true
-    const enabled = userSourcemaps.enabled ?? defaultEnabled
+    const enabled = userSourcemaps.enabled ?? true
 
     if (enabled && !projectId) {
         throw new Error('projectId is required when sourcemaps are enabled')

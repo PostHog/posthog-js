@@ -611,14 +611,16 @@ describe('posthogRollupPlugin', () => {
         it('fails even with failOnError off when maps that were not uploaded cannot be deleted', async () => {
             // Those maps would ship the original sources with the site.
             const plugin = testPlugin({ ...options, sourcemaps: { failOnError: false } })
-            vi.spyOn(console, 'error').mockImplementation(() => {})
+            const error = vi.spyOn(console, 'error').mockImplementation(() => {})
             vi.spyOn(console, 'warn').mockImplementation(() => {})
             vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('upload failed'))
             vi.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('EPERM: operation not permitted'))
 
             await expect(plugin.writeBundle.handler({ dir } as OutputOptions, bundle)).rejects.toThrow(
-                'Source maps were not uploaded and could not be deleted'
+                'PostHog sourcemaps were not uploaded and could not be deleted'
             )
+            // The cleanup failure stops the build, but the log still says why nothing was uploaded.
+            expect(error).toHaveBeenCalledWith(expect.any(String), 'upload failed')
         })
 
         it('uploads nothing, deletes maps and fails the build when the release cannot be resolved', async () => {
