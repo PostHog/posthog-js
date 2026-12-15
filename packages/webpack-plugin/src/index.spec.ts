@@ -1,10 +1,12 @@
+import { execFileSync } from 'child_process'
 import fs from 'fs/promises'
 import os from 'os'
 import path from 'path'
 import type webpack from 'webpack'
 import { runSourcemapCli } from '@posthog/plugin-utils'
-import { PosthogWebpackPlugin, resolveConfig } from './index'
 import type { ResolvedPluginConfig } from '@posthog/plugin-utils'
+import packageInfo from '../package.json'
+import { PosthogWebpackPlugin, resolveConfig } from './index'
 
 const mockLoggerError = vi.hoisted(() => vi.fn())
 
@@ -340,5 +342,146 @@ describe('PosthogWebpackPlugin', () => {
 
         await new Promise((resolve) => done({ compilation } as webpack.Stats, resolve))
         expect(await exists(renamedMap)).toBe(false)
+    })
+
+    it('fails closed when outputOptions.path is missing during upload with deleteAfterUpload enabled', async () => {
+        const plugin = new PosthogWebpackPlugin(
+            {
+                ...config,
+                sourcemaps: { ...config.sourcemaps, failOnError: false },
+            },
+            true
+        )
+
+        const { compiler } = createCompiler(undefined)
+        plugin.apply(compiler)
+        const [[, afterEmit]] = vi.mocked(compiler.hooks.afterEmit.tapPromise).mock.calls
+        const [[, done]] = vi.mocked(compiler.hooks.done.tapAsync).mock.calls
+        const compilation = createCompilation(outputDirectory, [{ files: new Set(['static/chunks/app.js']) }], [])
+        delete (compilation.outputOptions as { path?: string }).path
+
+        await afterEmit(compilation)
+        const doneError = await new Promise<unknown>((resolve) => done({ compilation } as webpack.Stats, resolve))
+        expect(doneError).toBeInstanceOf(Error)
+        expect((doneError as Error).message).toContain('outputOptions.path is missing')
+    })
+
+    it('still deletes CSS and renamed JS maps when outputOptions.path disappears between afterEmit and done', async () => {
+        const cssMap = path.join(outputDirectory, 'static/css/app.css.map')
+        const renamedMap = path.join(outputDirectory, 'static/chunks/app.rev.js.map')
+        await fs.mkdir(path.dirname(cssMap), { recursive: true })
+        await fs.mkdir(path.dirname(renamedMap), { recursive: true })
+        await fs.writeFile(cssMap, '{}')
+        await fs.writeFile(renamedMap, '{}')
+
+        const { compiler } = createCompiler(undefined)
+        new PosthogWebpackPlugin(config, true).apply(compiler)
+        const [[, afterEmit]] = vi.mocked(compiler.hooks.afterEmit.tapPromise).mock.calls
+        const [[, done]] = vi.mocked(compiler.hooks.done.tapAsync).mock.calls
+        const chunk = { files: new Set(['static/chunks/app.js']) }
+        const compilation = createCompilation(outputDirectory, [chunk], [{ name: 'static/css/app.css.map' }])
+
+        await afterEmit(compilation)
+        chunk.files = new Set(['static/chunks/app.rev.js'])
+        delete (compilation.outputOptions as { path?: string }).path
+
+        await new Promise((resolve) => done({ compilation } as webpack.Stats, resolve))
+        expect(await exists(cssMap)).toBe(false)
+        expect(await exists(renamedMap)).toBe(false)
+    })
+
+    it('fails the build when deleteAfterUpload cannot resolve outputOptions.path after a failed upload', async () => {
+        const plugin = new PosthogWebpackPlugin(
+            {
+                ...config,
+                sourcemaps: { ...config.sourcemaps, failOnError: false },
+            },
+            true
+        )
+
+        const { compiler } = createCompiler(undefined)
+        plugin.apply(compiler)
+        const [[, afterEmit]] = vi.mocked(compiler.hooks.afterEmit.tapPromise).mock.calls
+        const [[, done]] = vi.mocked(compiler.hooks.done.tapAsync).mock.calls
+        const compilation = createCompilation(outputDirectory, [{ files: new Set(['static/chunks/app.js']) }], [])
+
+        runSourcemapCliMock.mockRejectedValueOnce(new Error('upload failed'))
+        await afterEmit(compilation)
+        delete (compilation.outputOptions as { path?: string }).path
+
+        const doneError = await new Promise<unknown>((resolve) => done({ compilation } as webpack.Stats, resolve))
+        expect(doneError).toBeInstanceOf(Error)
+        expect((doneError as Error).message).toContain('outputOptions.path is missing')
+    })
+
+    it('declares webpack as an optional peer dependency while remaining type-compatible with webpack 5', async () => {
+        expect(packageInfo.peerDependencies.webpack).toBe('^5')
+        expect(packageInfo.peerDependenciesMeta.webpack.optional).toBe(true)
+
+        const packageDir = path.resolve(__dirname, '..')
+        await fs.symlink(path.join(packageDir, 'node_modules'), path.join(outputDirectory, 'node_modules'), 'junction')
+        const checkFile = path.join(outputDirectory, 'webpack-assignability.ts')
+        const indexPath = path.join(packageDir, 'src', 'index').replace(/\\/g, '/')
+        await fs.writeFile(
+            checkFile,
+            [
+                "import type webpack from 'webpack'",
+                `import { PosthogWebpackPlugin, type ResolvedPluginConfig } from '${indexPath}'`,
+                'declare const compiler: webpack.Compiler',
+                'declare const compilation: webpack.Compilation',
+                'declare const resolved: ResolvedPluginConfig',
+                "const plugin = new PosthogWebpackPlugin({ projectId: '1' })",
+                'const asInstance: webpack.WebpackPluginInstance = plugin',
+                'const webpackConfig: webpack.Configuration = { plugins: [plugin] }',
+                'plugin.apply(compiler)',
+                'void plugin.processSourceMaps(compilation, resolved)',
+                'type LegacyWebpack5Compiler = Omit<webpack.Compiler, "webpack"> & {',
+                '    webpack: Omit<webpack.Compiler["webpack"], "sources"> & {',
+                '        sources: Omit<webpack.Compiler["webpack"]["sources"], "RawSource" | "ReplaceSource"> & {',
+                '            RawSource: new (source: string | Buffer, convertToString: boolean) => unknown',
+                '            ReplaceSource: new (source: unknown, name: string) => unknown',
+                '        }',
+                '    }',
+                '}',
+                'type LegacyWebpack5Asset = Omit<webpack.Asset, "source"> & {',
+                '    source: { source(): string | Buffer; map(options: object): object }',
+                '}',
+                'type LegacyWebpack5Compilation = Omit<webpack.Compilation, "outputOptions" | "getAsset" | "getAssets"> & {',
+                '    outputOptions: { path?: string | undefined }',
+                '    getAsset(name: string): Readonly<LegacyWebpack5Asset> | undefined',
+                '    getAssets(): Readonly<LegacyWebpack5Asset>[]',
+                '}',
+                'declare const legacyCompiler: LegacyWebpack5Compiler',
+                'declare const legacyCompilation: LegacyWebpack5Compilation',
+                'plugin.apply(legacyCompiler)',
+                'void plugin.processSourceMaps(legacyCompilation, resolved)',
+                'void asInstance',
+                'void webpackConfig',
+            ].join('\n')
+        )
+
+        const tscScript = path.join(packageDir, 'node_modules', 'typescript', 'bin', 'tsc')
+        expect(() =>
+            execFileSync(
+                process.execPath,
+                [
+                    tscScript,
+                    '--ignoreConfig',
+                    '--noEmit',
+                    '--strict',
+                    '--exactOptionalPropertyTypes',
+                    '--moduleResolution',
+                    'bundler',
+                    '--module',
+                    'esnext',
+                    '--target',
+                    'es2022',
+                    '--types',
+                    'node',
+                    checkFile,
+                ],
+                { cwd: packageDir, encoding: 'utf8', stdio: 'pipe' }
+            )
+        ).not.toThrow()
     })
 })
