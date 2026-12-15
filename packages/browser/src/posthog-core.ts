@@ -526,14 +526,26 @@ const CONFIGURED_EXTENSIONS: [
         'tracing_headers',
         'TracingExtensions',
         ['tracingHeaders'],
+        (c) => !!(c.tracing_headers ?? c.addTracingHeaders ?? c.__add_tracing_headers)?.length,
+    ],
+    [
+        'trace_propagation_targets',
+        'TracingExtensions',
+        ['tracingHeaders'],
         (c) =>
-            !!(c.tracing_headers ?? c.addTracingHeaders ?? c.__add_tracing_headers)?.length ||
+            !(c.tracing_headers ?? c.addTracingHeaders ?? c.__add_tracing_headers)?.length &&
             !!c.trace_propagation_targets?.length,
     ],
     ['opt_in_site_apps', 'SiteAppsExtensions', ['siteApps'], (c) => !!c.opt_in_site_apps],
     ['capture_webmcp', 'WebMCPExtensions', ['webMCP'], (c) => !!c.capture_webmcp],
     ['logs.captureConsoleLogs', 'LogsExtensions', ['logs'], (c) => !!c.logs?.captureConsoleLogs],
     ['metrics.network', 'MetricsExtensions', ['metrics'], (c) => !!c.metrics?.network],
+    [
+        'disable_web_experiments: false',
+        'ExperimentsExtensions',
+        ['experiments', 'featureFlags'],
+        (c) => c.disable_web_experiments === false,
+    ],
 ]
 
 /**
@@ -707,9 +719,14 @@ export class PostHog implements PostHogInterface {
         const userConfig = this._originalUserConfig
         CONFIGURED_EXTENSIONS.forEach(([option, bundle, extensions, isRequested]) => {
             if (extensions.some((extension) => !ext[extension]) && isRequested(userConfig)) {
+                // Name a single class rather than the whole bundle, so following the hint doesn't also turn on
+                // sibling features such as autocapture.
+                const fix =
+                    extensions.length === 1
+                        ? `pass __extensionClasses: { ${extensions[0]}: ${bundle}.${extensions[0]} } from 'posthog-js/dist/extension-bundles'`
+                        : `spread ${bundle} from 'posthog-js/dist/extension-bundles' into __extensionClasses`
                 logger.warn(
-                    `${option} is set, but ${bundle} is not loaded, so it has no effect. ` +
-                        `With the slim bundle, spread ${bundle} from 'posthog-js/dist/extension-bundles' into __extensionClasses.`
+                    `${option} is set, but ${bundle} is not loaded, so it has no effect. With the slim bundle, ${fix}.`
                 )
             }
         })

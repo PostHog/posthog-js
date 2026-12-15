@@ -7,6 +7,7 @@ import {
     AllExtensions,
     AnalyticsExtensions,
     ErrorTrackingExtensions,
+    ExperimentsExtensions,
     FeatureFlagsExtensions,
     LogsExtensions,
     SurveysExtensions,
@@ -876,38 +877,93 @@ void exact`
             })
 
             it.each([
-                ['AnalyticsExtensions', { autocapture: true }],
-                ['AnalyticsExtensions', { capture_heatmaps: true }],
-                ['AnalyticsExtensions', { enable_heatmaps: true }],
-                ['AnalyticsExtensions', { capture_dead_clicks: true }],
-                ['AnalyticsExtensions', { capture_performance: { web_vitals: true } }],
-                ['AnalyticsExtensions', { capture_performance: true }],
-                ['ErrorTrackingExtensions', { capture_exceptions: true }],
-                ['ErrorTrackingExtensions', { capture_exceptions: { capture_console_errors: true } }],
+                [{ autocapture: true }, 'autocapture is set', '{ autocapture: AnalyticsExtensions.autocapture }'],
+                [{ capture_heatmaps: true }, 'capture_heatmaps is set', '{ heatmaps: AnalyticsExtensions.heatmaps }'],
+                [{ enable_heatmaps: true }, 'capture_heatmaps is set', '{ heatmaps: AnalyticsExtensions.heatmaps }'],
                 [
-                    'ErrorTrackingExtensions',
+                    { capture_dead_clicks: true },
+                    'capture_dead_clicks is set',
+                    '{ deadClicksAutocapture: AnalyticsExtensions.deadClicksAutocapture }',
+                ],
+                [
+                    { capture_performance: { web_vitals: true } },
+                    'capture_performance.web_vitals is set',
+                    '{ webVitalsAutocapture: AnalyticsExtensions.webVitalsAutocapture }',
+                ],
+                [
+                    { capture_performance: true },
+                    'capture_performance.web_vitals is set',
+                    '{ webVitalsAutocapture: AnalyticsExtensions.webVitalsAutocapture }',
+                ],
+                [{ capture_exceptions: true }, 'capture_exceptions is set', 'spread ErrorTrackingExtensions'],
+                [
+                    { capture_exceptions: { capture_console_errors: true } },
+                    'capture_exceptions is set',
+                    'spread ErrorTrackingExtensions',
+                ],
+                [
                     {
                         capture_exceptions: true,
-                        __extensionClasses: { exceptionObserver: ErrorTrackingExtensions.exceptionObserver },
+                        __extensionClasses: { exceptions: ErrorTrackingExtensions.exceptions },
                     },
+                    'capture_exceptions is set',
+                    'spread ErrorTrackingExtensions',
                 ],
-                ['TracingExtensions', { tracing_headers: ['example.com'] }],
-                ['TracingExtensions', { trace_propagation_targets: ['example.com'] }],
-                ['SiteAppsExtensions', { opt_in_site_apps: true }],
-                ['WebMCPExtensions', { capture_webmcp: true }],
-                ['LogsExtensions', { logs: { captureConsoleLogs: true } }],
-                ['MetricsExtensions', { metrics: { network: true } }],
-            ] as [string, Partial<PostHogConfig>][])('warns once that %s is missing', async (bundle, config) => {
-                const posthog = await createPosthogInstance(undefined, {
+                [
+                    { tracing_headers: ['example.com'], trace_propagation_targets: ['example.com'] },
+                    'tracing_headers is set',
+                    '{ tracingHeaders: TracingExtensions.tracingHeaders }',
+                ],
+                [
+                    { trace_propagation_targets: ['example.com'] },
+                    'trace_propagation_targets is set',
+                    '{ tracingHeaders: TracingExtensions.tracingHeaders }',
+                ],
+                [{ opt_in_site_apps: true }, 'opt_in_site_apps is set', '{ siteApps: SiteAppsExtensions.siteApps }'],
+                [{ capture_webmcp: true }, 'capture_webmcp is set', '{ webMCP: WebMCPExtensions.webMCP }'],
+                [
+                    { logs: { captureConsoleLogs: true } },
+                    'logs.captureConsoleLogs is set',
+                    '{ logs: LogsExtensions.logs }',
+                ],
+                [{ metrics: { network: true } }, 'metrics.network is set', '{ metrics: MetricsExtensions.metrics }'],
+                [
+                    { disable_web_experiments: false },
+                    'disable_web_experiments: false is set',
+                    'spread ExperimentsExtensions',
+                ],
+                [
+                    {
+                        disable_web_experiments: false,
+                        __extensionClasses: { experiments: ExperimentsExtensions.experiments },
+                    },
+                    'disable_web_experiments: false is set',
+                    'spread ExperimentsExtensions',
+                ],
+            ] as [Partial<PostHogConfig>, string, string][])('warns once for %o', async (config, option, fix) => {
+                await createPosthogInstance(undefined, {
                     __preview_deferred_init_extensions: false,
                     capture_pageview: false,
                     debug: true,
                     ...config,
                 })
-                ;(posthog as any)._warnIfConfiguredExtensionsMissing({})
 
                 expect(extensionWarnings()).toHaveLength(1)
-                expect(extensionWarnings()[0][1]).toContain(`but ${bundle} is not loaded`)
+                const msg = String(extensionWarnings()[0][1])
+                expect(msg).toContain(option)
+                expect(msg).toContain(fix)
+            })
+
+            it('warns when extensions are initialized deferred', async () => {
+                await createPosthogInstance(undefined, {
+                    __preview_deferred_init_extensions: true,
+                    capture_pageview: false,
+                    autocapture: true,
+                    debug: true,
+                })
+                await new Promise((resolve) => setTimeout(resolve, 0))
+
+                expect(extensionWarnings()).toHaveLength(1)
             })
 
             it('does not warn when the extension is passed via __extensionClasses', async () => {
@@ -924,7 +980,17 @@ void exact`
 
             it.each([
                 ['the option only comes from defaults', {}],
+                ['debug is off', { autocapture: true, debug: false }],
                 ['the option is off', { autocapture: false }],
+                ['tracing targets are empty', { tracing_headers: [], trace_propagation_targets: [] }],
+                [
+                    'every class of a bundle is passed',
+                    { capture_exceptions: true, __extensionClasses: { ...ErrorTrackingExtensions } },
+                ],
+                [
+                    'every class of a bundle is passed',
+                    { disable_web_experiments: false, __extensionClasses: { ...ExperimentsExtensions } },
+                ],
                 ['every exception source is off', { capture_exceptions: { capture_unhandled_errors: false } }],
                 ['capture_heatmaps overrides enable_heatmaps', { capture_heatmaps: false, enable_heatmaps: true }],
             ])('does not warn when %s', async (_label, config) => {
