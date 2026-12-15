@@ -130,7 +130,10 @@ const buildPersistenceKeyPolicy = (
     groups: ReadonlyArray<readonly [PersistenceKeyPolicyEntry, readonly string[]]>,
     base: Record<string, PersistenceKeyPolicyEntry>
 ): Record<string, PersistenceKeyPolicyEntry> => {
-    const result: Record<string, PersistenceKeyPolicyEntry> = Object.assign({}, base)
+    const result: Record<string, PersistenceKeyPolicyEntry> = {}
+    Object.keys(base).forEach((key) => {
+        result[key] = base[key]
+    })
     groups.forEach(([policy, keys]) => {
         keys.forEach((key) => {
             result[key] = policy

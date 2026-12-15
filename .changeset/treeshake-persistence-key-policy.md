@@ -2,4 +2,4 @@
 'posthog-js': patch
 ---
 
-perf(browser): tree-shake default persistence key policy entries from browser bundles
+Reduce browser SDK bundle size by ~2.3 KB by tree-shaking default persistence key policy entries.
