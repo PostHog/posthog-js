@@ -4,6 +4,8 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 const { execFileSync } = require('child_process')
+const { BASELINE: DECLARATION_BASELINE, checkPackageDeclarations } = require('./check-package-declarations')
+const { BASELINE: IMPORT_BASELINE, checkPackageImports } = require('./check-package-imports')
 
 const repoRoot = process.cwd()
 const tarballDir = process.argv[2] ? path.resolve(process.argv[2]) : path.join(repoRoot, 'target')
@@ -25,6 +27,8 @@ const importPattern =
     /(?:\bimport\s*(?:[\w*{}$\s,]+\s+from\s*)?|\bexport\s*(?:[\w*{}$\s,]+\s+from\s*)?|\bimport\s*\(|\brequire\s*\()\s*["']([^"']+)["']/g
 
 const errors = new Set()
+const baselineHits = new Set()
+const checkedPackages = new Set()
 
 function relativeForError(packageRoot, filePath) {
     return path.relative(packageRoot, filePath).split(path.sep).join('/')
@@ -209,8 +213,24 @@ async function main() {
             for (const target of packageTargets) addExistingEntrypoint(packageRoot, entrypoints, target)
 
             for (const entrypoint of entrypoints) smokeEntrypointGraph(packageRoot, tarball, entrypoint)
+
+            checkedPackages.add(packageJson.name)
+            for (const [violation, file] of checkPackageDeclarations(packageRoot)) {
+                if (DECLARATION_BASELINE.has(violation)) baselineHits.add(violation)
+                else errors.add(`${tarball}: ${violation} (${file})`)
+            }
+            for (const [violation, file] of await checkPackageImports(packageRoot)) {
+                if (IMPORT_BASELINE.has(violation)) baselineHits.add(violation)
+                else errors.add(`${tarball}: ${violation} (${file})`)
+            }
         } finally {
             fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+    }
+
+    for (const violation of [...DECLARATION_BASELINE, ...IMPORT_BASELINE]) {
+        if (checkedPackages.has(violation.slice(0, violation.indexOf(': '))) && !baselineHits.has(violation)) {
+            errors.add(`Fixed violation is still in the baseline, remove it: ${violation}`)
         }
     }
 

@@ -16,8 +16,11 @@ import { LazyLoadedSessionRecording } from '../extensions/replay/external/lazy-l
 
 assignableWindow.__PosthogExtensions__ = assignableWindow.__PosthogExtensions__ || {}
 assignableWindow.__PosthogExtensions__.rrwebPlugins = { getRecordConsolePlugin, getRecordNetworkPlugin }
+// a second evaluation of this bundle replaces the object, so keep the recorder that owns the page
+const recorderOwner = assignableWindow.__PosthogExtensions__.rrweb?.recorderOwner
 assignableWindow.__PosthogExtensions__.rrweb = {
     record: rrwebRecord,
+    recorderOwner,
     version: 'v2',
     wasMaxDepthReached,
     resetMaxDepthState,

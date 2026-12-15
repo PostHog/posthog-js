@@ -141,6 +141,8 @@ export interface V1SendOptions {
    * The send reuses its request ID and `created_at` and continues its attempt numbers.
    */
   retryOf?: V1RequestIdentity
+  /** Called after each 2xx response with how many events the server accepted, so a caller can tell a pass made progress. */
+  onAccepted?: (count: number) => void
 }
 
 /** A capture request's identity, which a resend of the same events keeps. */
@@ -218,7 +220,7 @@ export class V1CaptureSender {
       return []
     }
 
-    const { signal, keepUnsent = false, onDeferred, retryOf } = options
+    const { signal, keepUnsent = false, onDeferred, retryOf, onAccepted } = options
     const requestId = retryOf?.requestId ?? this.generateRequestId()
     // created_at is generated once and stays stable across every retry.
     const createdAt = retryOf?.createdAt ?? new Date(this.now()).toISOString()
@@ -311,6 +313,10 @@ export class V1CaptureSender {
 
           const dropsBefore = drops.length
           const retryable = this.classify(pending, parsed, drops)
+          const accepted = pending.length - (drops.length - dropsBefore) - retryable.length
+          if (accepted > 0) {
+            onAccepted?.(accepted)
+          }
           for (const drop of drops.slice(dropsBefore)) {
             const cause = drop.details === DUPLICATE_EVENT_UUID ? 'dropped as duplicate uuids' : 'dropped by the server'
             loss.add(`${cause} (HTTP ${status})`, 1)

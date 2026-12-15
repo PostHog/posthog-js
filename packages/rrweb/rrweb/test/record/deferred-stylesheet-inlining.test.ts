@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 vi.mock('../../src/record/observers/canvas/canvas', () => ({
   default: () => () => {},
+  initCanvasTransferObserver: () => () => {},
 }));
 
 vi.mock('../../src/record/observers/canvas/2d', () => ({

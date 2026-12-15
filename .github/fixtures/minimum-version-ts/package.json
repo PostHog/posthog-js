@@ -1,7 +1,7 @@
 {
     "name": "posthog-js-minimum-ts-consumer",
     "private": true,
-    "packageManager": "pnpm@11.7.0",
+    "packageManager": "pnpm@11.29.0",
     "engines": {
         "node": ">=22.22.0"
     },

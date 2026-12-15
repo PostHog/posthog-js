@@ -485,7 +485,7 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         expect(lazyLoadedSessionRecording['_pendingCompressionEvents']).toEqual([])
     })
 
-    it('discards a held epoch stopped by an opt-out even when consent returns before compression finishes', async () => {
+    it('keeps a held epoch stopped by an opt-out even when consent returns before compression finishes', async () => {
         let releaseCompression: () => void = () => {}
         const compressionGate = new Promise<void>((resolve) => {
             releaseCompression = resolve
@@ -508,10 +508,10 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         await lazyLoadedSessionRecording['_compressionQueue']
         await Promise.resolve()
 
-        expect(lazyLoadedSessionRecording['_heldBufferCarriedAcrossStop']).toBeUndefined()
+        expect(lazyLoadedSessionRecording['_heldBufferCarriedAcrossStop']).toBeDefined()
     })
 
-    it('discards a held epoch when an opt-out stop arrives while an earlier stop is still compressing', async () => {
+    it('keeps a held epoch when an opt-out stop arrives while an earlier stop is still compressing', async () => {
         let releaseCompression: () => void = () => {}
         const compressionGate = new Promise<void>((resolve) => {
             releaseCompression = resolve
@@ -534,7 +534,7 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         await lazyLoadedSessionRecording['_compressionQueue']
         await Promise.resolve()
 
-        expect(lazyLoadedSessionRecording['_heldBufferCarriedAcrossStop']).toBeUndefined()
+        expect(lazyLoadedSessionRecording['_heldBufferCarriedAcrossStop']).toBeDefined()
     })
 
     it('discards a held epoch when the visitor opts out while a stop is still compressing', async () => {

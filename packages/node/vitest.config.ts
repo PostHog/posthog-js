@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { configDefaults, defineConfig } from 'vitest/config'
 
 process.env.TZ = 'America/Los_Angeles'
+delete process.env.POSTHOG_AI_TRACE_SAMPLE_RATE
 
 export default defineConfig({
   resolve: {

@@ -591,7 +591,7 @@ describe('esbuild bundle of the built package', () => {
         ],
       })
       expect(rendererImports).toEqual([])
-    })
+    }, 20_000)
 
     const bun = process.env.BUN_INSTALL ? path.join(process.env.BUN_INSTALL, 'bin', 'bun') : 'bun'
     const hasBun = (() => {

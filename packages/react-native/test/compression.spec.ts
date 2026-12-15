@@ -1,3 +1,4 @@
+import { Platform } from 'react-native'
 import { gunzipSync, gzipSync } from 'zlib'
 import { PostHog, PostHogOptions } from '../src'
 import { base64ToBytes } from '../src/compression'
@@ -164,6 +165,59 @@ describe('React Native capture compression without CompressionStream', () => {
     client.debug(true)
 
     expect(info.mock.calls.some(([message]) => String(message).includes('sent uncompressed'))).toBe(false)
+  })
+
+  describe('on Android', () => {
+    // React Native's Android networking drops Content-Encoding from binary bodies, so gzip would arrive unlabeled.
+    beforeEach(() => {
+      Platform.OS = 'android'
+    })
+    afterEach(() => {
+      Platform.OS = 'ios'
+    })
+
+    it('sends analytics, AI and OTLP logs uncompressed without calling the plugin', async () => {
+      const client = await newPostHog()
+
+      client.capture('signed_up', { large: LARGE })
+      client.captureAi('$ai_generation', { large: LARGE })
+      client.captureLog({ body: 'hello', attributes: { large: LARGE } })
+      await client.flush()
+      await client.flushLogs()
+
+      expect(requests.map((r) => r.path).sort()).toEqual([AI_PATH, ANALYTICS_PATH, LOGS_PATH])
+      for (const request of requests) {
+        expect(request.headers['Content-Encoding']).toBeUndefined()
+        expect(typeof request.body).toBe('string')
+      }
+      expect(pluginGzip).not.toHaveBeenCalled()
+    })
+
+    it('sends uncompressed with a CompressionStream polyfill', async () => {
+      ;(globalThis as any).CompressionStream = originalCompressionStream
+      try {
+        const client = await newPostHog()
+
+        client.capture('signed_up', { large: LARGE })
+        await client.flush()
+
+        const request = requests.find((r) => r.path === ANALYTICS_PATH)!
+        expect(request.headers['Content-Encoding']).toBeUndefined()
+        expect(typeof request.body).toBe('string')
+      } finally {
+        delete (globalThis as any).CompressionStream
+      }
+    })
+
+    // Gzip is never available here, so this fails if the hint is not limited to iOS.
+    it('does not log the plugin hint in debug mode', async () => {
+      const client = await newPostHog()
+      const info = vi.spyOn((client as any)._logger, 'info').mockImplementation(() => {})
+
+      client.debug(true)
+
+      expect(info.mock.calls.some(([message]) => String(message).includes('sent uncompressed'))).toBe(false)
+    })
   })
 
   it('sends uncompressed when the plugin cannot gzip', async () => {

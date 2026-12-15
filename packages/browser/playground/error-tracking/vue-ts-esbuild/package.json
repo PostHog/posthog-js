@@ -1,6 +1,6 @@
 {
     "name": "vue-ts-esbuild",
-    "packageManager": "pnpm@11.7.0",
+    "packageManager": "pnpm@11.29.0",
     "private": true,
     "version": "0.0.0",
     "type": "module",
@@ -19,7 +19,7 @@
         "@vitejs/plugin-vue": "^5.2.1",
         "@vue/tsconfig": "^0.7.0",
         "typescript": "~5.7.2",
-        "vite": "^6.4.1",
+        "vite": "^6.4.6",
         "vue-tsc": "^2.2.4"
     }
 }
