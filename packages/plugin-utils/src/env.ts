@@ -43,7 +43,7 @@ function suggestOidc(hogEnv: NodeJS.ProcessEnv): void {
  * Maps the host the plugin was given to the one hog should use: the app host for PostHog Cloud,
  * and any other host unchanged.
  */
-export function toHogHost(host: string): string {
+function toHogHost(host: string): string {
     let hostname: string
     try {
         hostname = new URL(host).host
