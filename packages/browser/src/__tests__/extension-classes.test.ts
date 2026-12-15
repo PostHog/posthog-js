@@ -857,6 +857,77 @@ void exact`
             })
         })
 
+        describe('warns when an option is set without its extension', () => {
+            let warnSpy: ReturnType<typeof vi.spyOn>
+
+            const extensionWarnings = () =>
+                warnSpy.mock.calls.filter((args: unknown[]) =>
+                    String(args[1]).includes('extension is not loaded, so it has no effect')
+                )
+
+            beforeEach(() => {
+                PostHog.__defaultExtensionClasses = {}
+                console.log = vi.fn()
+                warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            })
+
+            afterEach(() => {
+                warnSpy.mockRestore()
+            })
+
+            it.each([
+                ['autocapture', { autocapture: true }],
+                ['heatmaps', { capture_heatmaps: true }],
+                ['deadClicksAutocapture', { capture_dead_clicks: true }],
+                ['webVitalsAutocapture', { capture_performance: { web_vitals: true } }],
+                ['webVitalsAutocapture', { capture_performance: true }],
+                ['exceptionObserver', { capture_exceptions: true }],
+                ['tracingHeaders', { tracing_headers: ['example.com'] }],
+                ['tracingHeaders', { trace_propagation_targets: ['example.com'] }],
+                ['siteApps', { opt_in_site_apps: true }],
+                ['webMCP', { capture_webmcp: true }],
+                ['logs', { logs: { captureConsoleLogs: true } }],
+                ['metrics', { metrics: { network: true } }],
+            ] as [string, Partial<PostHogConfig>][])('warns once when %s is missing', async (extension, config) => {
+                const posthog = await createPosthogInstance(undefined, {
+                    __preview_deferred_init_extensions: false,
+                    capture_pageview: false,
+                    debug: true,
+                    ...config,
+                })
+                ;(posthog as any)._warnIfConfiguredExtensionsMissing({})
+
+                expect(extensionWarnings()).toHaveLength(1)
+                expect(extensionWarnings()[0][1]).toContain(`the ${extension} extension`)
+            })
+
+            it('does not warn when the extension is passed via __extensionClasses', async () => {
+                await createPosthogInstance(undefined, {
+                    __preview_deferred_init_extensions: false,
+                    __extensionClasses: { autocapture: AnalyticsExtensions.autocapture },
+                    capture_pageview: false,
+                    autocapture: true,
+                    debug: true,
+                })
+
+                expect(extensionWarnings()).toHaveLength(0)
+            })
+
+            it.each([
+                ['the option only comes from defaults', {}],
+                ['the option is off', { autocapture: false }],
+            ])('does not warn when %s', async (_label, config) => {
+                await createPosthogInstance(undefined, {
+                    __preview_deferred_init_extensions: false,
+                    capture_pageview: false,
+                    debug: true,
+                    ...config,
+                })
+
+                expect(extensionWarnings()).toHaveLength(0)
+            })
+        })
+
         it('onSurveysLoaded calls back with error when extension is not loaded', async () => {
             PostHog.__defaultExtensionClasses = {}
 

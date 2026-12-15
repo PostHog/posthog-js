@@ -491,6 +491,39 @@ class DeprecatedWebPerformanceObserver {
     private __forceAllowLocalhost: boolean = false
 }
 
+// Options that do nothing without their extension, which bundles without default extensions
+// (module.slim) only have when the app passes it in __extensionClasses.
+const CONFIGURED_EXTENSIONS: [
+    option: string,
+    extension: keyof NonNullable<PostHogConfig['__extensionClasses']>,
+    bundle: string,
+    isRequested: (config: Partial<PostHogConfig>) => boolean,
+][] = [
+    ['autocapture', 'autocapture', 'AnalyticsExtensions', (c) => !!c.autocapture],
+    ['capture_heatmaps', 'heatmaps', 'AnalyticsExtensions', (c) => !!(c.capture_heatmaps || c.enable_heatmaps)],
+    ['capture_dead_clicks', 'deadClicksAutocapture', 'AnalyticsExtensions', (c) => !!c.capture_dead_clicks],
+    [
+        'capture_performance.web_vitals',
+        'webVitalsAutocapture',
+        'AnalyticsExtensions',
+        (c) =>
+            c.capture_performance === true || (isObject(c.capture_performance) && !!c.capture_performance.web_vitals),
+    ],
+    ['capture_exceptions', 'exceptionObserver', 'ErrorTrackingExtensions', (c) => !!c.capture_exceptions],
+    [
+        'tracing_headers',
+        'tracingHeaders',
+        'TracingExtensions',
+        (c) =>
+            !!(c.tracing_headers ?? c.addTracingHeaders ?? c.__add_tracing_headers)?.length ||
+            !!c.trace_propagation_targets?.length,
+    ],
+    ['opt_in_site_apps', 'siteApps', 'SiteAppsExtensions', (c) => !!c.opt_in_site_apps],
+    ['capture_webmcp', 'webMCP', 'WebMCPExtensions', (c) => !!c.capture_webmcp],
+    ['logs.captureConsoleLogs', 'logs', 'LogsExtensions', (c) => !!c.logs?.captureConsoleLogs],
+    ['metrics.network', 'metrics', 'MetricsExtensions', (c) => !!c.metrics?.network],
+]
+
 /**
  *
  * This is the SDK reference for the PostHog JavaScript Web SDK.
@@ -584,6 +617,7 @@ export class PostHog implements PostHogInterface {
     private _hasStableInitialDistinctId = false
     private _hasWarnedAboutVolatileIdentity = false
     private _hasWarnedAboutMissingHistoryAutocapture = false
+    private _hasWarnedAboutMissingExtensions = false
     private _isConsentTransition = false
 
     private _removeExtension<T extends Extension>(extension: T | undefined): void {
@@ -649,6 +683,24 @@ export class PostHog implements PostHogInterface {
                 "__extensionClasses: { historyAutocapture: AnalyticsExtensions.historyAutocapture } from 'posthog-js/dist/extension-bundles', " +
                 'or set capture_pageview: true to capture page loads only.'
         )
+    }
+
+    // The same silent failure as above, for options the app itself set at init. Remote config can turn
+    // features on too, but a site that never asked for them loses nothing without their extension.
+    private _warnIfConfiguredExtensionsMissing(ext: PostHogConfig['__extensionClasses'] = {}): void {
+        if (this._hasWarnedAboutMissingExtensions || !this._originalUserConfig) {
+            return
+        }
+        this._hasWarnedAboutMissingExtensions = true
+        const userConfig = this._originalUserConfig
+        CONFIGURED_EXTENSIONS.forEach(([option, extension, bundle, isRequested]) => {
+            if (!ext[extension] && isRequested(userConfig)) {
+                logger.warn(
+                    `${option} is set, but the ${extension} extension is not loaded, so it has no effect. ` +
+                        `With the slim bundle, spread ${bundle} from 'posthog-js/dist/extension-bundles' into __extensionClasses.`
+                )
+            }
+        })
     }
 
     private _warnIfVolatileIdentityWithoutStableId(): void {
@@ -1344,6 +1396,7 @@ export class PostHog implements PostHogInterface {
             this._extensions.push((this.historyAutocapture = new ext.historyAutocapture(this)))
         }
         this._warnIfHistoryAutocaptureMissing()
+        this._warnIfConfiguredExtensionsMissing(ext)
         if (ext.tracingHeaders) {
             this._extensions.push((this.tracingHeaders = new ext.tracingHeaders(this)))
         }
