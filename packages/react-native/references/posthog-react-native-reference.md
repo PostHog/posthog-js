@@ -2510,6 +2510,7 @@ Sync with plugin-server/src/types.ts
 | <a id="event"></a> `event?` | `string` | - |
 | <a id="href"></a> `href?` | `string` | - |
 | <a id="href_matching"></a> `href_matching?` | `ActionStepStringMatching` | **Default** `ActionStepStringMatching.Exact` |
+| <a id="properties"></a> `properties?` | `object`[] | Property filters for action step matching. |
 | <a id="selector"></a> `selector?` | `string` | - |
 | <a id="text"></a> `text?` | `string` | - |
 | <a id="text_matching"></a> `text_matching?` | `ActionStepStringMatching` | **Default** `StringMatching.Exact` |
@@ -2624,7 +2625,7 @@ This is the interface exposed to the `before_send` hook, matching the web SDK's 
 | <a id="set_once"></a> `$set_once?` | `PostHogEventProperties` | Properties to set on the person only once (does not override existing values) |
 | <a id="event-1"></a> `event` | `string` | The name of the event |
 | <a id="options"></a> `options?` | `object` | Settings that tell PostHog how to process the event, sent apart from its properties. |
-| <a id="properties"></a> `properties?` | `PostHogEventProperties` | Properties associated with the event (optional to allow compatibility with Node SDK's EventMessage) |
+| <a id="properties-1"></a> `properties?` | `PostHogEventProperties` | Properties associated with the event (optional to allow compatibility with Node SDK's EventMessage) |
 | <a id="timestamp"></a> `timestamp?` | `Date` | Timestamp for the event |
 | <a id="uuid"></a> `uuid?` | `string` | UUID for the event (optional to allow compatibility with Node SDK's EventMessage). Must be a valid UUID. |
 
