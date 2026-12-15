@@ -5,7 +5,7 @@ import { PostHogMetrics as CorePostHogMetrics, isUndefined, resolveMetricsConfig
 import type { SendMetricsBatchOutcome } from '@posthog/core'
 import { createLogger } from '@posthog/browser-common/utils/logger'
 import { document } from '@posthog/browser-common/utils/globals'
-import type { LazyLoadedMetricsInterface } from '../utils/globals'
+import type { LazyLoadedMetricsInterface, MetricsClientOptions } from '../utils/globals'
 
 const METRICS_ENDPOINT = '/i/v1/metrics'
 // Safety backstop for a `_send_request` that never calls back — same policy
@@ -27,13 +27,20 @@ const BROWSER_DEFAULT_FLUSH_INTERVAL_MS = 60000
  * `PostHogMetrics`; this adapts it to the browser request layer.
  */
 export class MetricsClient implements LazyLoadedMetricsInterface {
-    private readonly _logger = createLogger('[metrics]')
+    private readonly _logger
+    private readonly _sdkInfo
 
     private _core: CorePostHogMetrics | undefined
     // The `metrics` config the current `_core` was built from; a change rebuilds it.
     private _resolvedFrom: PostHog['config']['metrics']
 
-    constructor(private readonly _instance: PostHog) {}
+    constructor(
+        private readonly _instance: PostHog,
+        options?: MetricsClientOptions
+    ) {
+        this._logger = options?.logger ?? createLogger('[metrics]')
+        this._sdkInfo = options?.sdkInfo ?? (() => ({ name: Config.LIB_NAME, version: Config.LIB_VERSION }))
+    }
 
     // Rebuilds the core when `config.metrics` is swapped (e.g. via `set_config`).
     // A rebuild drops the old core's pending window — acceptable for a config
@@ -106,8 +113,8 @@ export class MetricsClient implements LazyLoadedMetricsInterface {
                 return !ph.is_capturing()
             },
             _sendMetricsBatch: (payload: OtlpMetricsPayload) => self._sendMetricsBatch(payload),
-            getLibraryId: () => Config.LIB_NAME,
-            getLibraryVersion: () => Config.LIB_VERSION,
+            getLibraryId: () => self._sdkInfo().name,
+            getLibraryVersion: () => self._sdkInfo().version,
         }
     }
 

@@ -3,6 +3,8 @@ import { PostHogMetrics } from '../posthog-metrics'
 import { PostHog } from '../posthog-core'
 import { assignableWindow } from '../utils/globals'
 import '../entrypoints/metrics'
+import Config from '../config'
+import { MetricsClient } from '../extensions/metrics-client'
 
 const mockLogger = vi.hoisted(() => ({
     info: vi.fn(),
@@ -256,6 +258,42 @@ describe('posthog-metrics', () => {
         expect(vi.getTimerCount()).toBe(0)
         await metrics.flush()
         expect(sentRequests()).toHaveLength(0)
+    })
+
+    describe('metrics.js is a separate bundle', () => {
+        it("reports through the loading bundle's logger and SDK info", async () => {
+            const createClient = vi.spyOn(assignableWindow.__PosthogExtensions__.metrics!, 'createClient')
+            const libName = Config.LIB_NAME
+            Config.LIB_NAME = 'custom-wrapper-sdk'
+            try {
+                metrics.count('orders_created')
+                await metrics.flush()
+            } finally {
+                Config.LIB_NAME = libName
+            }
+
+            expect(createClient.mock.calls[0][1]!.logger).toBe(mockLogger)
+            createClient.mockRestore()
+            const attrs = sentRequests()[0].data.resourceMetrics[0].resource.attributes
+            expect(attrs).toContainEqual({ key: 'telemetry.sdk.name', value: { stringValue: 'custom-wrapper-sdk' } })
+        })
+
+        it('uses the logger and SDK info it is given', async () => {
+            const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+            const client = new MetricsClient(mockPostHog, {
+                logger: logger as any,
+                sdkInfo: () => ({ name: 'custom-wrapper-sdk', version: '9.9.9' }),
+            })
+
+            client.count('negative_count', -1)
+            client.count('valid_count', 1)
+            await client.flush()
+
+            expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Dropping count 'negative_count'"))
+            const attrs = sentRequests()[0].data.resourceMetrics[0].resource.attributes
+            expect(attrs).toContainEqual({ key: 'telemetry.sdk.name', value: { stringValue: 'custom-wrapper-sdk' } })
+            expect(attrs).toContainEqual({ key: 'telemetry.sdk.version', value: { stringValue: '9.9.9' } })
+        })
     })
 
     describe('network metrics', () => {

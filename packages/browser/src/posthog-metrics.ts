@@ -1,4 +1,5 @@
 import { PostHog } from './posthog-core'
+import Config from './config'
 import type { CaptureMetricOptions, HistogramOptions, MetricSample } from './types'
 import { isArray } from '@posthog/core'
 import { createLogger } from '@posthog/browser-common/utils/logger'
@@ -205,7 +206,10 @@ export class PostHogMetrics implements Extension {
             const createClient = assignableWindow.__PosthogExtensions__?.metrics?.createClient
             if (createClient) {
                 try {
-                    this._client = createClient(this._instance)
+                    this._client = createClient(this._instance, {
+                        logger: this._logger,
+                        sdkInfo: () => ({ name: Config.LIB_NAME, version: Config.LIB_VERSION }),
+                    })
                 } catch (e) {
                     this._logger.error('Failed to start metrics', e)
                 }
