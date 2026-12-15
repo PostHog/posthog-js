@@ -1792,6 +1792,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if (uuid !== props.uuid) {
       props = { ...props, uuid }
     }
+    if (!immediate) {
+      // Prepare can wait on I/O (sampling hash, `/flags`), and the debounced flush awaits pending prepares.
+      this.scheduleDebouncedFlush()
+    }
     return this.addPendingPromise(
       this._prepareEventMessage(props, prepareOptions)
         .then(({ distinctId, event, properties, options, uuid, timestamp }) => {

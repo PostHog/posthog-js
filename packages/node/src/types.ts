@@ -668,7 +668,8 @@ export type PostHogOptions = Omit<
    * Sampling runs before feature flag evaluation and `beforeSend`, so a dropped event makes no
    * `/flags` request and the hook never sees it. `captureAi()` still returns the event's uuid, and
    * `prepareEventMessage()` rejects with `null`. Kept events get `$ai_trace_sample_rate` set to this
-   * rate; PostHog does not yet scale counts or costs by it.
+   * rate; a rate of 1 turns sampling off and adds no property. PostHog does not yet scale counts or
+   * costs by it.
    *
    * When unset, `POSTHOG_AI_TRACE_SAMPLE_RATE` is read. A value that is not a number from 0 to 1
    * logs one warning and turns sampling off.
