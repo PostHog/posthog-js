@@ -69,12 +69,13 @@ export function warnIfConfiguredExtensionsMissing(
         if (extensions.some((extension) => !ext[extension]) && isRequested(userConfig)) {
             // Name a single class rather than the whole bundle, so following the hint doesn't also turn on
             // sibling features such as autocapture.
-            const fix =
-                extensions.length === 1
-                    ? `pass __extensionClasses: { ${extensions[0]}: ${bundle}.${extensions[0]} } from 'posthog-js/dist/extension-bundles'`
-                    : `spread ${bundle} from 'posthog-js/dist/extension-bundles' into __extensionClasses`
+            const single = extensions.length === 1
+            const missing = single ? `${bundle}.${extensions[0]}` : bundle
+            const fix = single
+                ? `pass __extensionClasses: { ${extensions[0]}: ${missing} } from 'posthog-js/dist/extension-bundles'`
+                : `spread ${bundle} from 'posthog-js/dist/extension-bundles' into __extensionClasses`
             logger.warn(
-                `${option} is set, but ${bundle} is not loaded, so it has no effect. With the slim bundle, ${fix}.`
+                `${option} is set, but ${missing} is not loaded, so it has no effect. With the slim bundle, ${fix}.`
             )
         }
     })

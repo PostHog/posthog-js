@@ -976,6 +976,19 @@ void exact`
                 expect(msg).toContain(fix)
             })
 
+            it('names the missing class when a sibling class of the bundle is loaded', async () => {
+                await createPosthogInstance(undefined, {
+                    __preview_deferred_init_extensions: false,
+                    __extensionClasses: { autocapture: AnalyticsExtensions.autocapture },
+                    capture_pageview: false,
+                    capture_heatmaps: true,
+                    debug: true,
+                })
+
+                expect(extensionWarnings()).toHaveLength(1)
+                expect(String(extensionWarnings()[0][1])).toContain('AnalyticsExtensions.heatmaps is not loaded')
+            })
+
             it('warns when extensions are initialized deferred', async () => {
                 await createPosthogInstance(undefined, {
                     __preview_deferred_init_extensions: true,
