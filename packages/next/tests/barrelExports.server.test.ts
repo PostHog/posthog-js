@@ -45,6 +45,7 @@ import * as instrumentationEdge from '../src/instrumentation.edge'
 import * as serverEntryNode from '../src/server-entry'
 import * as serverEntryEdge from '../src/server-entry.edge'
 import * as serverEntryBrowser from '../src/server-entry.browser'
+import { ClientPostHogProvider as ServerClientPostHogProvider } from '../src/app/ClientPostHogProvider.server'
 
 const asRecord = (mod: unknown) => mod as Record<string, unknown>
 
@@ -105,6 +106,10 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
                 expect(asRecord(indexNode)[name]).toBeUndefined()
             }
         )
+
+        it('re-exports the server-side guard wrapper for ClientPostHogProvider', () => {
+            expect(indexNode.ClientPostHogProvider).toBe(ServerClientPostHogProvider)
+        })
     })
 
     describe("@posthog/next → 'edge' → index.edge", () => {
@@ -131,6 +136,10 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
             'registerPostHog',
         ])('omits %s', (name) => {
             expect(asRecord(indexEdge)[name]).toBeUndefined()
+        })
+
+        it('re-exports the server-side guard wrapper for ClientPostHogProvider', () => {
+            expect(indexEdge.ClientPostHogProvider).toBe(ServerClientPostHogProvider)
         })
     })
 
@@ -211,6 +220,10 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
 
         it('omits PostHogClientBoundary', () => {
             expect(asRecord(indexReactServer)['PostHogClientBoundary']).toBeUndefined()
+        })
+
+        it('re-exports the server-side guard wrapper for ClientPostHogProvider', () => {
+            expect(indexReactServer.ClientPostHogProvider).toBe(ServerClientPostHogProvider)
         })
     })
 })

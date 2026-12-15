@@ -111,6 +111,7 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
         'index.d.ts',
         'index.client.js',
         'index.edge.js',
+        'app/ClientPostHogProvider.server.js',
         'client/ClientPostHogProvider.js',
         'pages.client.js',
         'pages.client.d.ts',
@@ -141,6 +142,11 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
     it("preserves the 'use client' directive at the top of dist/client/ClientPostHogProvider.js", async () => {
         const source = await fs.readFile(path.join(DIST_DIR, 'client/ClientPostHogProvider.js'), 'utf8')
         expect(source).toMatch(/^['"]use client['"]/)
+    })
+
+    it("keeps dist/app/ClientPostHogProvider.server.js free of 'use client' so RSC validation runs on the server", async () => {
+        const source = await fs.readFile(path.join(DIST_DIR, 'app/ClientPostHogProvider.server.js'), 'utf8')
+        expect(source).not.toMatch(/^['"]use client['"]/)
     })
 })
 
