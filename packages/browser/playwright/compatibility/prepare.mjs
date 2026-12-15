@@ -201,7 +201,7 @@ export async function prepare(data) {
                     name: `compat-${role}`,
                     version: '0.0.0',
                     private: true,
-                    packageManager: 'pnpm@11.7.0',
+                    packageManager: 'pnpm@11.29.0',
                     dependencies,
                 },
                 null,

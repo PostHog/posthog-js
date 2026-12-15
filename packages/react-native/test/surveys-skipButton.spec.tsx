@@ -34,8 +34,9 @@ vi.mock('react-native', async (importOriginal) => ({
       },
       children
     ),
-  TextInput: ({ value, onChangeText }: TextInputProps) =>
-    React.createElement('textarea', { value, onChange: (event: any) => onChangeText?.(event.target.value) }),
+  TextInput: React.forwardRef<HTMLTextAreaElement, TextInputProps>(({ value, onChangeText }, ref) =>
+    React.createElement('textarea', { ref, value, onChange: (event: any) => onChangeText?.(event.target.value) })
+  ),
 }))
 
 const openQuestion: SurveyQuestion = { type: SurveyQuestionType.Open, question: 'Why?', optional: true }
@@ -87,6 +88,15 @@ describe('surveys - skip button', () => {
     expect(submitButton().disabled).toBe(false)
   })
 
+  it('optional open choice keeps Submit disabled until the custom answer has text', () => {
+    renderQuestion({ ...singleChoiceQuestion, choices: ['A', 'Other'], hasOpenChoice: true })
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '   ' } })
+    expect(submitButton().disabled).toBe(true)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Mine' } })
+    expect(submitButton().disabled).toBe(false)
+  })
+
   it('optional rating question disables Submit until a rating is picked', () => {
     renderQuestion(ratingQuestion)
 
@@ -104,20 +114,17 @@ describe('surveys - skip button', () => {
   })
 
   it.each([
-    ['open', openQuestion, ''],
-    ['rating', ratingQuestion, null],
-    ['single choice', singleChoiceQuestion, null],
-    ['multiple choice', multipleChoiceQuestion, []],
-  ] as [string, SurveyQuestion, unknown][])(
-    'Skip on a %s question submits an empty response',
-    (_, question, expected) => {
-      const onSubmit = renderQuestion(question)
+    ['open', openQuestion],
+    ['rating', ratingQuestion],
+    ['single choice', singleChoiceQuestion],
+    ['multiple choice', multipleChoiceQuestion],
+  ] as [string, SurveyQuestion][])('Skip on a %s question records no answer', (_, question) => {
+    const onSubmit = renderQuestion(question)
 
-      fireEvent.click(skipButton())
+    fireEvent.click(skipButton())
 
-      expect(onSubmit).toHaveBeenCalledWith(expected)
-    }
-  )
+    expect(onSubmit).toHaveBeenCalledWith(null)
+  })
 
   it('Skip discards an answer already given', () => {
     const onSubmit = renderQuestion(openQuestion)
@@ -125,7 +132,7 @@ describe('surveys - skip button', () => {
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'because' } })
     fireEvent.click(skipButton())
 
-    expect(onSubmit).toHaveBeenCalledWith('')
+    expect(onSubmit).toHaveBeenCalledWith(null)
   })
 
   it('optional auto-submitting rating question still offers Skip', () => {

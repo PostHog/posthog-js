@@ -259,6 +259,7 @@ describe('ConversationsManager Identity Verification', () => {
                 distinct_id: { value: 'other-user', hash: 'other-user-hash' },
                 hash: { value: 'other-base-hash', hash: 'hash-claim-hash' },
                 hash_organization: { value: 'other-organization-hash', hash: 'nested-hash-claim-hash' },
+                exp_organization: { value: '1893456000', hash: 'expiry-claim-hash' },
             }
 
             manager = new ConversationsManager(mockConfig, mockPosthog)
@@ -282,6 +283,34 @@ describe('ConversationsManager Identity Verification', () => {
             expect(url).not.toContain('other-user')
             expect(url).not.toContain('other-base-hash')
             expect(url).not.toContain('other-organization-hash')
+            expect(url).not.toContain('identity_exp_organization')
+        })
+
+        it.each([
+            ['a string', '1893456000'],
+            ['a decimal', 1893456000.5],
+            ['zero', 0],
+            ['negative', -1],
+        ])('should forward a claim without its expiry when expires_at is %s', async (_case, expiresAt) => {
+            ;(mockPosthog as any).config.identity_distinct_id = 'user_123'
+            ;(mockPosthog as any).config.identity_hash = 'abc123hash'
+            ;(mockPosthog as any).config.identity_claims = {
+                email: { value: 'viewer@example.com', hash: 'email-claim-hash', expires_at: expiresAt },
+            }
+
+            manager = new ConversationsManager(mockConfig, mockPosthog)
+            vi.clearAllMocks()
+
+            await act(async () => {
+                await manager.getTickets()
+            })
+
+            const call = (mockPosthog._send_request as VitestMock).mock.calls.find(
+                (c: any) => c[0].url?.includes('/widget/tickets') && c[0].method === 'GET'
+            )
+            const url = call[0].url as string
+            expect(url).toContain('identity_hash_email=email-claim-hash')
+            expect(url).not.toContain('identity_exp_email')
         })
     })
 
@@ -300,6 +329,71 @@ describe('ConversationsManager Identity Verification', () => {
             const calls = (mockPosthog._send_request as VitestMock).mock.calls
             const ticketCalls = calls.filter((c: any) => c[0].url?.includes('/widget/tickets'))
             expect(ticketCalls.length).toBeGreaterThan(0)
+        })
+
+        it('should drop the previous identity tickets on clearIdentity, including a late response', async () => {
+            const signedTicket = {
+                id: 'ticket-signed',
+                status: 'open',
+                unread_count: 2,
+                last_message: 'Private preview',
+            }
+            const pendingTicketCallbacks: ((response: any) => void)[] = []
+            ;(mockPosthog._send_request as VitestMock).mockImplementation((options) => {
+                if (options.url.includes('/widget/tickets') && options.method === 'GET') {
+                    pendingTicketCallbacks.push(options.callback)
+                }
+            })
+            const respondWithSignedTicket = (callback: (response: any) => void) =>
+                callback({ statusCode: 200, json: { results: [signedTicket], has_more: false } })
+            ;(mockPosthog as any).config.identity_distinct_id = 'user_456'
+            ;(mockPosthog as any).config.identity_hash = 'def456hash'
+            manager.setIdentity()
+            respondWithSignedTicket(pendingTicketCallbacks.shift()!)
+            await flushPromises()
+            expect(manager['_tickets']).toEqual([signedTicket])
+
+            const lateSignedLoad = manager['_loadTickets']()
+            const lateSignedCallback = pendingTicketCallbacks.pop()!
+            delete (mockPosthog as any).config.identity_distinct_id
+            delete (mockPosthog as any).config.identity_hash
+            manager.clearIdentity()
+
+            expect(manager['_tickets']).toEqual([])
+            expect(manager['_unreadCount']).toBe(0)
+
+            respondWithSignedTicket(lateSignedCallback)
+            await lateSignedLoad
+            expect(manager['_tickets']).toEqual([])
+            expect(manager['_unreadCount']).toBe(0)
+        })
+
+        it('should not adopt a ticket that the previous identity created when its response is late', async () => {
+            const defaultSendRequest = (mockPosthog._send_request as VitestMock).getMockImplementation()!
+            let respondToSend: (response: any) => void = () => {}
+            ;(mockPosthog._send_request as VitestMock).mockImplementation((options) => {
+                if (options.method === 'POST' && options.url.endsWith('/widget/message')) {
+                    respondToSend = options.callback
+                    return
+                }
+                defaultSendRequest(options)
+            })
+            ;(mockPosthog as any).config.identity_distinct_id = 'user_456'
+            ;(mockPosthog as any).config.identity_hash = 'def456hash'
+            manager.setIdentity()
+
+            const sent = manager.sendMessage('Sent by the signed-in user')
+            delete (mockPosthog as any).config.identity_distinct_id
+            delete (mockPosthog as any).config.identity_hash
+            manager.clearIdentity()
+            respondToSend({
+                statusCode: 200,
+                json: { ticket_id: 'ticket-signed', message_id: 'msg-1', created_at: '2023-01-01T00:00:00Z' },
+            })
+
+            await expect(sent).resolves.toMatchObject({ ticket_id: 'ticket-signed' })
+            expect(manager.getCurrentTicketId()).toBeNull()
+            expect(manager['_persistence'].loadTicketId()).toBeNull()
         })
 
         it('should use widget_session_id after clearIdentity', async () => {
@@ -338,7 +432,7 @@ describe('ConversationsManager Identity Verification', () => {
             ;(mockPosthog as any).config.identity_distinct_id = 'user_123'
             ;(mockPosthog as any).config.identity_hash = 'abc123hash'
             ;(mockPosthog as any).config.identity_claims = {
-                email: { value: 'viewer@example.com', hash: 'email-claim-hash' },
+                email: { value: 'viewer@example.com', hash: 'email-claim-hash', expires_at: 1893456000 },
                 organization: { value: 'posthog', hash: 'organization-claim-hash' },
             }
             manager = new ConversationsManager(mockConfig, mockPosthog)
@@ -359,8 +453,10 @@ describe('ConversationsManager Identity Verification', () => {
             expect(data.identity_hash).toBe('abc123hash')
             expect(data.identity_email).toBe('viewer@example.com')
             expect(data.identity_hash_email).toBe('email-claim-hash')
+            expect(data.identity_exp_email).toBe('1893456000')
             expect(data.identity_organization).toBe('posthog')
             expect(data.identity_hash_organization).toBe('organization-claim-hash')
+            expect(data.identity_exp_organization).toBeUndefined()
             expect(data.distinct_id).toBe('user_123')
             expect(data.widget_session_id).toBeUndefined()
         })
@@ -379,6 +475,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(url).toContain('identity_hash=abc123hash')
             expect(url).toContain('identity_email=viewer%40example.com')
             expect(url).toContain('identity_hash_email=email-claim-hash')
+            expect(url).toContain('identity_exp_email=1893456000')
             expect(url).toContain('identity_organization=posthog')
             expect(url).toContain('identity_hash_organization=organization-claim-hash')
             expect(url).not.toContain('widget_session_id')
@@ -398,6 +495,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(data.identity_hash).toBe('abc123hash')
             expect(data.identity_email).toBe('viewer@example.com')
             expect(data.identity_hash_email).toBe('email-claim-hash')
+            expect(data.identity_exp_email).toBe('1893456000')
             expect(data.identity_organization).toBe('posthog')
             expect(data.identity_hash_organization).toBe('organization-claim-hash')
             expect(data.widget_session_id).toBeUndefined()
@@ -417,6 +515,7 @@ describe('ConversationsManager Identity Verification', () => {
             expect(url).toContain('identity_hash=abc123hash')
             expect(url).toContain('identity_email=viewer%40example.com')
             expect(url).toContain('identity_hash_email=email-claim-hash')
+            expect(url).toContain('identity_exp_email=1893456000')
             expect(url).toContain('identity_organization=posthog')
             expect(url).toContain('identity_hash_organization=organization-claim-hash')
             expect(url).not.toContain('widget_session_id')

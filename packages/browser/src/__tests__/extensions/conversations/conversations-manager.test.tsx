@@ -1734,6 +1734,40 @@ describe('ConversationsManager', () => {
             expect(getRequestUrls().some((url) => url.includes('/widget/messages/ticket-123'))).toBe(true)
         })
 
+        it('keeps polling the tickets view while the ticket list fails to load after an identity change', async () => {
+            const tickets = [
+                { id: 'ticket-1', status: 'open', unread_count: 0 },
+                { id: 'ticket-2', status: 'open', unread_count: 0 },
+            ]
+            let ticketsStatusCode = 200
+            vi.mocked(mockPosthog._send_request).mockImplementation((options: any) => {
+                if (options.method === 'GET' && options.url.includes('/widget/tickets')) {
+                    options.callback({ statusCode: ticketsStatusCode, json: { results: tickets, has_more: false } })
+                }
+            })
+            manager = new ConversationsManager(mockConfig, mockPosthog)
+            await flushPromises()
+
+            ;(mockPosthog as any).config.identity_distinct_id = 'user_456'
+            ;(mockPosthog as any).config.identity_hash = 'def456hash'
+            ticketsStatusCode = 500
+            manager.setIdentity()
+            await flushMicrotasks()
+            // The poll that was already scheduled fails too, so no ticket list has loaded for the new identity.
+            act(() => {
+                vi.advanceTimersByTime(15000)
+            })
+            await flushMicrotasks()
+
+            ticketsStatusCode = 200
+            vi.clearAllMocks()
+            act(() => {
+                vi.advanceTimersByTime(15000)
+            })
+
+            expect(getRequestUrls().some((url) => url.includes('/widget/tickets'))).toBe(true)
+        })
+
         it('backs off exponentially after repeated 429 poll responses and recovers on success', async () => {
             manager = new ConversationsManager(mockConfig, mockPosthog)
             await flushPromises()

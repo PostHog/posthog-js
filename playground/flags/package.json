@@ -1,6 +1,6 @@
 {
     "name": "flags",
-    "packageManager": "pnpm@11.7.0",
+    "packageManager": "pnpm@11.29.0",
     "version": "1.0.0",
     "description": "PostHog Node.js flags playground",
     "main": "index.js",
