@@ -146,7 +146,9 @@ export default defineNuxtModule<ModuleOptions>({
       posthogServerConfig: options.serverConfig,
     })
 
-    if (!options.sourcemaps?.enabled || nuxt.options.dev) {
+    // `nuxt prepare` builds nothing, so a sourcemaps config error, such as a cliBinaryPath that points
+    // at posthog-cli, fails the build instead of the install.
+    if (!options.sourcemaps?.enabled || nuxt.options.dev || nuxt.options._prepare) {
       return
     }
 

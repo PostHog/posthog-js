@@ -128,7 +128,8 @@ export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveCon
         throw new Error('projectId is required when sourcemaps are enabled')
     }
 
-    // Only a build that uploads checks a configured binary, so one that doesn't spawns nothing.
+    // A config with sourcemaps off spawns nothing. The plugins resolve their config when they load,
+    // so a dev server with sourcemaps on checks the binary too.
     const cliBinaryPath = enabled
         ? resolveCliBinaryPath(options.cliBinaryPath)
         : (options.cliBinaryPath ?? installedHogPath())

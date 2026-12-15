@@ -351,6 +351,336 @@
         "status": "error",
         "error": "missing_context"
       }
+    },
+    {
+      "id": "v2_local.context.unknown_timezone_naive_filter",
+      "family": "context",
+      "flag": {
+        "key": "example-display-key",
+        "active": true
+      },
+      "config": {
+        "version": 2,
+        "return_type": "boolean",
+        "default_value": false,
+        "rules": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "rule_type": "targeted_release",
+            "targeting": {
+              "properties": [
+                {
+                  "key": "signed_up_at",
+                  "type": "person",
+                  "operator": "is_date_before",
+                  "value": "2024-03-31",
+                  "negation": false
+                }
+              ]
+            },
+            "value": true
+          }
+        ]
+      },
+      "context": {
+        "properties": {
+          "signed_up_at": "2024-03-30T23:30:00Z"
+        },
+        "timezone": null
+      },
+      "expected": {
+        "status": "error",
+        "error": "missing_context"
+      }
+    },
+    {
+      "id": "v2_local.context.unknown_timezone_naive_property",
+      "family": "context",
+      "flag": {
+        "key": "example-display-key",
+        "active": true
+      },
+      "config": {
+        "version": 2,
+        "return_type": "boolean",
+        "default_value": false,
+        "rules": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "rule_type": "targeted_release",
+            "targeting": {
+              "properties": [
+                {
+                  "key": "signed_up_at",
+                  "type": "person",
+                  "operator": "is_date_before",
+                  "value": "2024-03-31T00:00:00Z",
+                  "negation": false
+                }
+              ]
+            },
+            "value": true
+          }
+        ]
+      },
+      "context": {
+        "properties": {
+          "signed_up_at": "2024-03-31T00:30:00"
+        },
+        "timezone": null
+      },
+      "expected": {
+        "status": "error",
+        "error": "missing_context"
+      }
+    },
+    {
+      "id": "v2_local.context.unknown_timezone_relative_filter",
+      "family": "context",
+      "flag": {
+        "key": "example-display-key",
+        "active": true
+      },
+      "config": {
+        "version": 2,
+        "return_type": "boolean",
+        "default_value": false,
+        "rules": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "rule_type": "targeted_release",
+            "targeting": {
+              "properties": [
+                {
+                  "key": "signed_up_at",
+                  "type": "person",
+                  "operator": "is_date_after",
+                  "value": "-1d",
+                  "negation": false
+                }
+              ]
+            },
+            "value": true
+          }
+        ]
+      },
+      "context": {
+        "properties": {
+          "signed_up_at": "2024-03-30T12:30:00Z"
+        },
+        "timezone": null
+      },
+      "expected": {
+        "status": "error",
+        "error": "missing_context"
+      }
+    },
+    {
+      "id": "v2_local.context.unknown_timezone_offset_dates",
+      "family": "context",
+      "flag": {
+        "key": "example-display-key",
+        "active": true
+      },
+      "config": {
+        "version": 2,
+        "return_type": "boolean",
+        "default_value": false,
+        "rules": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "rule_type": "targeted_release",
+            "targeting": {
+              "properties": [
+                {
+                  "key": "signed_up_at",
+                  "type": "person",
+                  "operator": "is_date_after",
+                  "value": "2024-03-31T00:00:00+01:00",
+                  "negation": false
+                }
+              ]
+            },
+            "value": true
+          }
+        ]
+      },
+      "context": {
+        "properties": {
+          "signed_up_at": "2024-03-30T23:30:00Z"
+        },
+        "timezone": null
+      },
+      "expected": {
+        "status": "success",
+        "value": true,
+        "reason": "targeting_match",
+        "rule": {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "rule_type": "targeted_release",
+          "index": 0
+        }
+      }
+    },
+    {
+      "id": "v2_local.context.unknown_timezone_epoch_property",
+      "family": "context",
+      "flag": {
+        "key": "example-display-key",
+        "active": true
+      },
+      "config": {
+        "version": 2,
+        "return_type": "boolean",
+        "default_value": false,
+        "rules": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "rule_type": "targeted_release",
+            "targeting": {
+              "properties": [
+                {
+                  "key": "signed_up_at",
+                  "type": "person",
+                  "operator": "is_date_before",
+                  "value": "2024-03-31T00:00:00Z",
+                  "negation": false
+                }
+              ]
+            },
+            "value": true
+          }
+        ]
+      },
+      "context": {
+        "properties": {
+          "signed_up_at": 1711841400
+        },
+        "timezone": null
+      },
+      "expected": {
+        "status": "success",
+        "value": true,
+        "reason": "targeting_match",
+        "rule": {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "rule_type": "targeted_release",
+          "index": 0
+        }
+      }
+    },
+    {
+      "id": "v2_local.context.unknown_timezone_rule_before_date",
+      "family": "context",
+      "flag": {
+        "key": "example-display-key",
+        "active": true
+      },
+      "config": {
+        "version": 2,
+        "return_type": "string",
+        "default_value": "default",
+        "rules": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "rule_type": "targeted_release",
+            "targeting": {
+              "properties": [
+                {
+                  "key": "plan",
+                  "type": "person",
+                  "operator": "exact",
+                  "value": [
+                    "pro"
+                  ],
+                  "negation": false
+                }
+              ]
+            },
+            "value": "first"
+          },
+          {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "rule_type": "targeted_release",
+            "targeting": {
+              "properties": [
+                {
+                  "key": "signed_up_at",
+                  "type": "person",
+                  "operator": "is_date_before",
+                  "value": "2024-03-31",
+                  "negation": false
+                }
+              ]
+            },
+            "value": "second"
+          }
+        ]
+      },
+      "context": {
+        "properties": {
+          "plan": "pro",
+          "signed_up_at": "2024-03-30T23:30:00Z"
+        },
+        "timezone": null
+      },
+      "expected": {
+        "status": "success",
+        "value": "first",
+        "reason": "targeting_match",
+        "rule": {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "rule_type": "targeted_release",
+          "index": 0
+        }
+      }
+    },
+    {
+      "id": "v2_local.context.unknown_timezone_bad_subject",
+      "family": "context",
+      "flag": {
+        "key": "example-display-key",
+        "active": true
+      },
+      "config": {
+        "version": 2,
+        "return_type": "boolean",
+        "default_value": false,
+        "rules": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "rule_type": "targeted_release",
+            "targeting": {
+              "properties": [
+                {
+                  "key": "signed_up_at",
+                  "type": "person",
+                  "operator": "is_date_before",
+                  "value": "2024-03-31",
+                  "negation": true
+                }
+              ]
+            },
+            "value": true
+          }
+        ]
+      },
+      "context": {
+        "properties": {
+          "signed_up_at": "not-a-date"
+        },
+        "timezone": null
+      },
+      "expected": {
+        "status": "success",
+        "value": true,
+        "reason": "targeting_match",
+        "rule": {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "rule_type": "targeted_release",
+          "index": 0
+        }
+      }
     }
   ]
 }

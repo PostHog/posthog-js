@@ -196,10 +196,28 @@ export type PostHogExtensionKind =
     | 'dead-clicks-autocapture'
     | 'remote-config'
     | 'web-experiments'
+    | 'webmcp'
     | ExternalExtensionKind
 
 /** Returns the sanitized form of `html` for the parsing context of each target element. */
 export type HtmlSanitizerFactory = (html: string) => (element: Element) => string
+
+/**
+ * One finished WebMCP tool call, handed from the core instrumentation to the lazily loaded capture code.
+ * Cores load whichever webmcp.js the CDN serves, so never rename or remove fields; only add optional ones.
+ */
+export interface WebMCPToolCall {
+    /** The instances that instrumented the tool; each decides whether it captures. */
+    instances: Iterable<PostHog>
+    tool: { name: string; description?: string }
+    timestamp: Date
+    duration: number
+    failure?: { error: unknown; errorResult: boolean }
+    /** Raw `context` argument, present only when the SDK injected that parameter. */
+    intent?: unknown
+    /** Raw `llm_model` argument, present only when the SDK injected that parameter. */
+    model?: unknown
+}
 
 export interface LazyLoadedSessionRecordingInterface {
     readonly supportsSelectMasking?: boolean
@@ -328,6 +346,9 @@ interface PostHogExtensions {
     }
     webExperiments?: {
         createHtmlSanitizer?: HtmlSanitizerFactory
+    }
+    webMCP?: {
+        captureToolCall?: (call: WebMCPToolCall) => void
     }
     initConversations?: (config: ConversationsRemoteConfig, posthog: PostHog) => LazyLoadedConversationsInterface
 }

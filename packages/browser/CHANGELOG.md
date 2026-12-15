@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.461.0
+
+### Minor Changes
+
+- [#6199](https://github.com/PostHog/posthog-js/pull/6199) [`76fa289`](https://github.com/PostHog/posthog-js/commit/76fa2896d0fcb277d88123e81004c80a232c087e) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Load WebMCP tool-call capture (`capture_webmcp`) on demand from `webmcp.js`, making `array.js`, `module.js` and `main.js` about 2.7 KB gzipped smaller; builds that never load extension scripts (`array.no-external.js`, `posthog-js/no-external`, `module.slim.no-external`, or `disable_external_dependency_loading: true`) no longer capture WebMCP calls or add `context`/`llm_model` to tools unless you use a build with extensions bundled (`array.full.no-external.js` or `posthog-js/full/no-external`) or `import 'posthog-js/dist/webmcp'`.
+  (2026-12-15)
+
 ## 1.460.0
 
 ### Minor Changes

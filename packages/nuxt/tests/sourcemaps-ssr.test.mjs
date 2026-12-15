@@ -171,13 +171,14 @@ for (const { nuxtVersion, compatibilityVersion, expectedServerPlugin } of [
   assert.deepEqual(serverPluginCalls, [expectedServerPlugin])
 }
 
-function setupWithConfig({ clientConfig = {}, serverConfig = {}, prepare = false }) {
+function setupWithConfig({ clientConfig = {}, serverConfig = {}, prepare = false, dev = true, sourcemaps }) {
   const { mod } = loadModule()
   const nuxt = {
-    options: { dev: true, _prepare: prepare, runtimeConfig: { public: {} } },
+    options: { dev, _prepare: prepare, runtimeConfig: { public: {} } },
     hook() {},
+    hooks: { afterEach() {} },
   }
-  mod.setup({ host: 'https://us.i.posthog.com', publicKey: 'phc_test', clientConfig, serverConfig }, nuxt)
+  mod.setup({ host: 'https://us.i.posthog.com', publicKey: 'phc_test', clientConfig, serverConfig, sourcemaps }, nuxt)
   return nuxt.options.runtimeConfig
 }
 
@@ -202,6 +203,12 @@ assert.throws(
 )
 // `nuxt prepare` runs on install, where a config error must not fail the install.
 assert.doesNotThrow(() => setupWithConfig({ serverConfig: { before_send: () => null }, prepare: true }))
+const removedSourcemapsOption = { enabled: true, projectId: '123', envId: '123' }
+assert.throws(
+  () => setupWithConfig({ dev: false, sourcemaps: removedSourcemapsOption }),
+  /sourcemaps\.envId was removed/
+)
+assert.doesNotThrow(() => setupWithConfig({ dev: false, prepare: true, sourcemaps: removedSourcemapsOption }))
 
 class ServerPolicy {
   flushAt = 1
