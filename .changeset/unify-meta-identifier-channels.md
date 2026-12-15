@@ -2,4 +2,4 @@
 'posthog-js': patch
 ---
 
-perf(browser): unify duplicated Meta identifier channel helpers to reduce bundle size
+Reduce browser SDK bundle size by ~1 KB by deduplicating Meta Conversions API identifier (`$fbc`/`$fbp`) handling.
