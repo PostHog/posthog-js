@@ -66,6 +66,14 @@ export interface HogEnvOptions {
  * after `hog ci setup`, `HOG_PERSONAL_API_KEY`, or a `hog auth login` on the machine.
  */
 export function buildHogEnv(options: HogEnvOptions, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+    // hog ignores posthog-cli's dry run, so a build that still names only the old variable would upload
+    // the source it meant to keep local. The other renamed variables only tune an upload.
+    if (env.POSTHOG_CLI_DRY_RUN && !env.HOG_DRY_RUN) {
+        throw new Error(
+            `[PostHog] POSTHOG_CLI_DRY_RUN is set, but the PostHog plugins now run hog, which reads HOG_DRY_RUN. Rename it to HOG_DRY_RUN to keep this build from uploading, or unset it. Migration guide: ${MIGRATION_GUIDE}`
+        )
+    }
+
     const hogEnv: NodeJS.ProcessEnv = { ...env }
 
     // hog prints JSON when stdout is a pipe or an agent runs the build, and HOG_RAW prints the whole result as JSON.

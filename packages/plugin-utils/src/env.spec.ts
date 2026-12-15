@@ -63,6 +63,16 @@ describe('buildHogEnv', () => {
         expect(env.HOG_PROJECT_ID).toBe(PROJECT_ID)
     })
 
+    it("stops a build that sets only posthog-cli's dry run, so it can't upload", () => {
+        expect(() => buildHogEnv(testConfig(), { POSTHOG_CLI_DRY_RUN: '1' })).toThrow('Rename it to HOG_DRY_RUN')
+    })
+
+    it("runs a build that sets hog's dry run next to posthog-cli's", () => {
+        const env = buildHogEnv(testConfig(), { POSTHOG_CLI_DRY_RUN: '1', HOG_DRY_RUN: '1' })
+
+        expect(env.HOG_DRY_RUN).toBe('1')
+    })
+
     it('pins text output, so `release` prints only the id the plugins read', () => {
         const inherited = { HOG_OUTPUT: 'json', HOG_RAW: '1' }
 
