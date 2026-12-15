@@ -403,6 +403,21 @@ describe('posthog-metrics', () => {
             expect(sentMetrics().map((metric) => metric.name)).toEqual(['allowed'])
         })
 
+        it('keeps beforeSend redactions made when recorded, even if the filter changes before metrics.js arrives', async () => {
+            mockPostHog.config.metrics = {
+                beforeSend: (m) => ({ ...m, attributes: { route: m.attributes?.route ?? '' } }),
+            }
+            metrics.count('orders_created', 1, { attributes: { secret: 's3cr3t', route: '/checkout' } })
+            mockPostHog.config.metrics = {}
+
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics()[0].sum.dataPoints[0].attributes).toEqual([
+                { key: 'route', value: { stringValue: '/checkout' } },
+            ])
+        })
+
         it('waits for init() before loading metrics.js, then sends what was queued', async () => {
             mockPostHog.__loaded = false
             metrics.count('before_init')
