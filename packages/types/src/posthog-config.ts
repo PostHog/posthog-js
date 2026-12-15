@@ -1826,6 +1826,11 @@ export interface PostHogConfig {
 
     /**
      * Metrics-specific configuration options for the posthog.metrics API.
+     * The aggregator loads lazily from `metrics.js` on the first `posthog.metrics` call; up to 1000
+     * samples recorded before it arrives are queued, and samples recorded while not capturing are dropped.
+     * `array.no-external.js`, `posthog-js/no-external` and the full bundles include it. `module.slim.no-external`, or a
+     * lazy build with `disable_external_dependency_loading: true`, needs `import 'posthog-js/dist/metrics'` (snippet
+     * users switch to `array.no-external.js` or `array.full.js`).
      *
      * @default undefined
      */

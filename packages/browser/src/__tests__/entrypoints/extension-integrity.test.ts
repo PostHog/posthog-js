@@ -40,6 +40,7 @@ const PINNED_KINDS = {
     'crisp-chat-integration': true,
     'web-experiments': true,
     webmcp: true,
+    metrics: true,
     'network-metrics': true,
 } satisfies Record<Exclude<PostHogExtensionKind, 'toolbar' | 'remote-config'>, true>
 
