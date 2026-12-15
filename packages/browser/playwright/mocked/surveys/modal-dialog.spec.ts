@@ -1,5 +1,5 @@
 import { Page } from '@playwright/test'
-import { expect, test } from '../utils/posthog-playwright-test-base'
+import { expect, test, WindowWithPostHog } from '../utils/posthog-playwright-test-base'
 import { pollUntilEventCaptured } from '../utils/event-capture-utils'
 import { start } from '../utils/setup'
 
@@ -48,11 +48,25 @@ const closeModal = (page: Page) =>
         document.body.style.pointerEvents = ''
     })
 
+// The ids of the surveys that are loaded and eligible to show. getActiveMatchingSurveys doesn't call
+// back while the surveys extension is still loading, so this resolves to [] after a short wait then.
+const activeMatchingSurveyIds = (page: Page) =>
+    page.evaluate(
+        () =>
+            new Promise<string[]>((resolve) => {
+                setTimeout(() => resolve([]), 500)
+                ;(window as WindowWithPostHog).posthog!.getActiveMatchingSurveys((surveys) =>
+                    resolve(surveys.map((survey) => survey.id))
+                )
+            })
+    )
+
 test.describe('surveys - modal dialogs', () => {
     test('waits for an open modal to close before showing a popover', async ({ page, context }) => {
         const surveysAPICall = page.route('**/surveys/**', (route) =>
             route.fulfill({ json: { surveys: [surveyWith('modal-wait')] } })
         )
+        const surveysResponse = page.waitForResponse('**/surveys/**')
 
         await start(
             {
@@ -63,6 +77,11 @@ test.describe('surveys - modal dialogs', () => {
             context
         )
         await surveysAPICall
+        await surveysResponse
+
+        // Only check that the popover is held back once the survey is loaded and eligible, so the
+        // check can't pass just because surveys haven't loaded yet
+        await expect.poll(() => activeMatchingSurveyIds(page), { timeout: 10000 }).toContain('modal-wait')
 
         // the display loop runs every second; give it a few cycles
         await page.waitForTimeout(2500)

@@ -38,7 +38,7 @@ import Config from '../src/config'
 import '@testing-library/jest-dom'
 import * as Preact from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { SURVEY_IN_PROGRESS_PREFIX } from '../src/utils/survey-utils'
+import { SURVEY_IN_PROGRESS_PREFIX, SURVEY_LOGGER } from '../src/utils/survey-utils'
 
 declare const global: any
 
@@ -891,6 +891,25 @@ describe('SurveyManager', () => {
             expect(surveyManager.getTestAPI().surveyIsRendered).toBe(true)
             expect(surveyManager.getTestAPI().surveyTimeouts.has(survey.id)).toBe(false)
             expect(surveyManager.getTestAPI().surveyInFocus).toBe(survey.id)
+        })
+
+        it('logs the wait for a modal once, not on every re-check', () => {
+            vi.useFakeTimers()
+            const infoSpy = vi.spyOn(SURVEY_LOGGER, 'info')
+            const survey = { ...mockSurveys[0], id: 'logged-modal-survey', appearance: { surveyPopupDelaySeconds: 10 } }
+            host.getSurveys = vi.fn((cb) => cb([survey]))
+
+            try {
+                surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+                openModal()
+                // the delay runs out, then the survey re-checks every second for 5 more seconds
+                vi.advanceTimersByTime(15_000)
+
+                const waitLogs = infoSpy.mock.calls.filter(([message]) => String(message).startsWith('A modal is open'))
+                expect(waitLogs).toHaveLength(1)
+            } finally {
+                infoSpy.mockRestore()
+            }
         })
 
         it('can still cancel a popover that is waiting for a modal to close', () => {

@@ -431,6 +431,7 @@ export class SurveyManager {
         // while the delay runs down (e.g. identify() reloads flags and the internal targeting flag
         // flips to false, or the person opts out of capturing), and we must not show a survey that
         // is no longer eligible by the time the delay elapses.
+        let loggedWaitingForModal = false
         const renderIfStillEligible = (): void => {
             if (!this._host.client?.canCapture || !this._shouldDisplaySurvey(survey)) {
                 logger.info(`Survey ${survey.id} no longer eligible when its display delay elapsed; not displaying`)
@@ -439,7 +440,11 @@ export class SurveyManager {
             if (waitForModalToClose && isPageBlockedByModal() && !isSurveyTargetedInsideDialog(survey)) {
                 // Keep the survey pending (so cancelSurvey and the loop's eligibility re-check still
                 // apply) and show it as soon as the modal closes, without restarting the delay.
-                logger.info(`A modal is open; survey ${survey.id} will show once it closes`)
+                // Logged once, not on every re-check.
+                if (!loggedWaitingForModal) {
+                    loggedWaitingForModal = true
+                    logger.info(`A modal is open; survey ${survey.id} will show once it closes`)
+                }
                 const recheckId = window.setTimeout(() => {
                     this._surveyTimeouts.delete(survey.id)
                     renderIfStillEligible()
