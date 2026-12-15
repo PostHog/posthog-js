@@ -10,6 +10,7 @@ import {
   getSurveyInteractionProperty,
   getSurveyResponseKey,
   recordSurveyAnswer,
+  shouldHideLinkQuestionButton,
   surveyHasResponses,
   SURVEY_LANGUAGE_PROPERTY,
 } from '@posthog/core/surveys'
@@ -114,6 +115,7 @@ export function Questions({
   onProgressChange = () => true,
   onResponsesChange = () => {},
   onSubmit,
+  hasCloseButton = false,
 }: {
   survey: Survey
   client?: PostHog
@@ -124,6 +126,11 @@ export function Questions({
   onProgressChange?: (progress: SurveyProgress, completed: boolean) => boolean
   onResponsesChange?: (responses: SurveyResponses) => void
   onSubmit: () => void
+  /**
+   * Set when the surrounding UI renders a close button. A link question with `hideButton` hides its
+   * button only then, because closing is the respondent's only way out of it.
+   */
+  hasCloseButton?: boolean
 }): JSX.Element {
   const [progress, setProgress] = useState(() => initialProgress ?? createSurveyProgress(survey))
   const completedRef = useRef(false)
@@ -181,6 +188,7 @@ export function Questions({
     question,
     appearance,
     styleOverrides,
+    hideButton: shouldHideLinkQuestionButton(survey, question, hasCloseButton),
     onSubmit: (res) =>
       onNextButtonClick({
         res,
@@ -197,6 +205,7 @@ type GetQuestionComponentProps = {
   // Native-only field, which the `as any` below then hid.
   appearance: SurveyAppearanceTheme
   styleOverrides?: StyleProp<ViewStyle>
+  hideButton: boolean
   onSubmit: (res: string | string[] | number | null) => void
 }
 
