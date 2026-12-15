@@ -328,6 +328,42 @@ experiments.getWebExperimentsAndEvaluateDisplayLogic()
         expect(code).toContain('http.client.request.duration')
     })
 
+    it('exports through the built metrics.js with the core logger and SDK info', async () => {
+        const { frameWindow, iframe } = evaluateBundle(metricsJs)
+        const sent: any[] = []
+        const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), critical: vi.fn(), createLogger: vi.fn() }
+        const beforeSend = vi.fn((sample) => sample)
+        const instance = {
+            config: { token: 'test_token', metrics: { beforeSend } },
+            is_capturing: () => true,
+            requestRouter: { endpointFor: (_: string, path: string) => `https://us.i.posthog.com${path}` },
+            _send_request: (options: any) => {
+                sent.push(options)
+                options.callback({ statusCode: 200 })
+            },
+        }
+        try {
+            const client = (frameWindow as any).__PosthogExtensions__.metrics.createClient(instance, {
+                logger,
+                sdkInfo: () => ({ name: 'web-test', version: '9.9.9' }),
+            })
+            client.recordFiltered({ type: 'count', name: 'web.orders_created', value: 2 })
+            expect(beforeSend).not.toHaveBeenCalled()
+            client.count('', 1)
+            await client.flush()
+
+            const payload = sent[0].data.resourceMetrics[0]
+            expect(payload.resource.attributes).toContainEqual({
+                key: 'telemetry.sdk.name',
+                value: { stringValue: 'web-test' },
+            })
+            expect(payload.scopeMetrics[0].metrics[0].name).toBe('web.orders_created')
+            expect(logger.warn).toHaveBeenCalledWith('Dropping metric with empty name')
+        } finally {
+            iframe.remove()
+        }
+    })
+
     it('captures a WebMCP tool call once the built webmcp.js loads', () => {
         const bundle = bundleEntry(`
 import { WebMCPExtensions } from './extension-bundles.js'
