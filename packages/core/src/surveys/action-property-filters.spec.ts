@@ -27,4 +27,23 @@ describe('action step property matching', () => {
     expect(matchActionStepProperties(range, { amount: 150 })).toBe(false)
     expect(matchActionStepProperties(range, { amount: 50 })).toBe(true)
   })
+
+  it('supports the inclusive and presence operators the action editor offers', () => {
+    const inclusive = [
+      { key: 'amount', value: 100, operator: 'gte' as const },
+      { key: 'amount', value: 200, operator: 'lte' as const },
+    ]
+    expect(matchActionStepProperties(inclusive, { amount: 100 })).toBe(true)
+    expect(matchActionStepProperties(inclusive, { amount: '200' })).toBe(true)
+    expect(matchActionStepProperties(inclusive, { amount: 99 })).toBe(false)
+    expect(matchActionStepProperties(inclusive, { amount: 201 })).toBe(false)
+    expect(matchActionStepProperties(inclusive, {})).toBe(false)
+
+    const isSet = [{ key: 'coupon', operator: 'is_set' as const }]
+    const isNotSet = [{ key: 'coupon', operator: 'is_not_set' as const }]
+    expect(matchActionStepProperties(isSet, { coupon: '' })).toBe(true)
+    expect(matchActionStepProperties(isSet, { coupon: null })).toBe(false)
+    expect(matchActionStepProperties(isNotSet, {})).toBe(true)
+    expect(matchActionStepProperties(isNotSet, { coupon: 'x' })).toBe(false)
+  })
 })

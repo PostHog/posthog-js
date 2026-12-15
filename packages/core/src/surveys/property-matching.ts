@@ -387,7 +387,19 @@ export function matchActionStepProperties(
   eventProperties: Properties | undefined
 ): boolean {
   return (properties ?? []).every(({ key, value, operator }) => {
+    const eventValue = eventProperties?.[key]
+    const isSet = eventValue !== undefined && eventValue !== null
+    if (operator === 'is_set' || operator === 'is_not_set') {
+      return isSet === (operator === 'is_set')
+    }
     const values = Array.isArray(value) ? value.map(String) : value == null ? [] : [String(value)]
+    if (operator === 'gte' || operator === 'lte') {
+      const numValue = isSet ? parseFloat(String(eventValue)) : NaN
+      return (
+        !isNaN(numValue) &&
+        values.some((target) => (operator === 'gte' ? numValue >= parseFloat(target) : numValue <= parseFloat(target)))
+      )
+    }
     return matchPropertyFilters({ [key]: { values, operator: operator || 'exact' } }, eventProperties)
   })
 }

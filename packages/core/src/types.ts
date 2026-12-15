@@ -998,7 +998,8 @@ export type ActionStepType = {
   properties?: {
     key: string
     value?: string | number | boolean | (string | number | boolean)[] | null
-    operator?: PropertyOperator
+    /** The action editor also saves `gte`, `lte`, `is_set` and `is_not_set`. */
+    operator?: PropertyOperator | 'gte' | 'lte' | 'is_set' | 'is_not_set'
     type?: string
   }[]
 }
