@@ -1,4 +1,3 @@
-import './default-extensions'
-import { init_from_snippet } from '../posthog-core'
-
-init_from_snippet()
+// Bundled here because these builds cannot load network-metrics.js.
+import './network-metrics'
+import '../snippet-entry'

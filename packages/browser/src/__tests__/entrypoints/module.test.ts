@@ -305,6 +305,13 @@ experiments.getWebExperimentsAndEvaluateDisplayLogic()
         expect(code).not.toContain('http.client.request.duration')
     })
 
+    it.each([
+        ['array.no-external.js', arrayNoExternalJs],
+        ['module.no-external.js', moduleNoExternalJs],
+    ])('bundles network request recording in %s, which cannot load network-metrics.js', (_, code) => {
+        expect(code).toContain('http.client.request.duration')
+    })
+
     it('captures a WebMCP tool call once the built webmcp.js loads', () => {
         const bundle = bundleEntry(`
 import { WebMCPExtensions } from './extension-bundles.js'

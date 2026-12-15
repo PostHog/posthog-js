@@ -1386,8 +1386,8 @@ export interface BrowserMetricsConfig extends MetricsConfig {
      * requests; skip them with a `name` function that returns `null`. Each transport is measured to the
      * boundary its API exposes: a `fetch` to its response headers, an
      * `XMLHttpRequest` to the end of its response body.
-     * The recording code loads lazily from `network-metrics.js`. Builds that cannot load external scripts, or
-     * configs with `disable_external_dependency_loading: true`, need a bundle with extensions included or
+     * The recording code loads lazily from `network-metrics.js`; `array.no-external.js` and `posthog-js/no-external`
+     * bundle it. `module.slim.no-external`, or any build with `disable_external_dependency_loading: true`, needs
      * `import 'posthog-js/dist/network-metrics'`. Requests made before `network-metrics.js` loads are not recorded.
      *
      * @default undefined
