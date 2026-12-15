@@ -14,6 +14,7 @@ import {
     resolveHost,
     resolveUiHost,
     sanitizePublicRegisteredHost,
+    type PostHogClientConfig,
     type ProjectTokenOptions,
 } from '../shared/config.js'
 import { DEFAULT_API_HOST } from '../shared/constants.js'
@@ -41,7 +42,7 @@ export interface BootstrapFlagsConfig {
 
 export interface PostHogProviderProps extends ProjectTokenOptions {
     /** Optional posthog-js configuration overrides. */
-    clientOptions?: Partial<PostHogConfig>
+    clientOptions?: PostHogClientConfig
     /**
      * Options passed to the posthog-node client used for server-side flag evaluation.
      *
