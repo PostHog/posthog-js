@@ -26,6 +26,7 @@ const extensionBundlesDts = fs.readFileSync(path.join(__dirname, '../../../dist/
 const webVitalsSoftNavsJs = fs.readFileSync(path.join(__dirname, '../../../dist/web-vitals-soft-navs.js'), 'utf-8')
 const webVitalsJs = fs.readFileSync(path.join(__dirname, '../../../dist/web-vitals.js'), 'utf-8')
 const webMCPJs = fs.readFileSync(path.join(__dirname, '../../../dist/webmcp.js'), 'utf-8')
+const metricsJs = fs.readFileSync(path.join(__dirname, '../../../dist/metrics.js'), 'utf-8')
 const webVitalsWithAttributionJs = fs.readFileSync(
     path.join(__dirname, '../../../dist/web-vitals-with-attribution.js'),
     'utf-8'
@@ -294,6 +295,14 @@ experiments.getWebExperimentsAndEvaluateDisplayLogic()
         } finally {
             iframe.remove()
         }
+    })
+
+    it.each([
+        ['array.js', arrayJs],
+        ['module.js', moduleJs],
+    ])('leaves the metrics aggregator to metrics.js instead of %s', (_, code) => {
+        expect(metricsJs).toContain('/i/v1/metrics')
+        expect(code).not.toContain('/i/v1/metrics')
     })
 
     it('captures a WebMCP tool call once the built webmcp.js loads', () => {

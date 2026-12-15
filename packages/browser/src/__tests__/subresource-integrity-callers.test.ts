@@ -116,6 +116,7 @@ describe('require_subresource_integrity callers', () => {
                 logs: { captureConsoleLogs: true } as any,
             }
         )
+        posthog.metrics.count('lazy')
 
         const kinds = loadedKinds()
         for (const kind of [
@@ -131,6 +132,7 @@ describe('require_subresource_integrity callers', () => {
             'crisp-chat-integration',
             'web-experiments',
             'webmcp',
+            'metrics',
         ]) {
             expect(kinds).toContain(kind)
         }

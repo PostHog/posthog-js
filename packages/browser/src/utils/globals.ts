@@ -8,7 +8,9 @@ import type { PostHog } from '../posthog-core'
 import type { BufferedConsoleEntry } from '../logs-types'
 import type { SessionIdManager } from '../sessionid'
 import type {
+    CaptureMetricOptions,
     DeadClicksAutoCaptureConfig,
+    HistogramOptions,
     ExternalIntegrationKind,
     Properties,
     RemoteConfig,
@@ -197,6 +199,7 @@ export type PostHogExtensionKind =
     | 'remote-config'
     | 'web-experiments'
     | 'webmcp'
+    | 'metrics'
     | ExternalExtensionKind
 
 /** Returns the sanitized form of `html` for the parsing context of each target element. */
@@ -237,6 +240,18 @@ export interface LazyLoadedSessionRecordingInterface {
     setDocumentWasEverVisible?: (documentWasEverVisible: boolean) => void
     flushBeforeIdentityReset?: () => void
     discardHeldDataOnStop?: () => void
+}
+
+/**
+ * The `posthog.metrics` aggregator in `metrics.js`. Cores load whichever metrics.js the CDN
+ * serves, so never rename or remove members; only add optional ones.
+ */
+export interface LazyLoadedMetricsInterface {
+    count: (name: string, value: number, options?: CaptureMetricOptions) => void
+    gauge: (name: string, value: number, options?: CaptureMetricOptions) => void
+    histogram: (name: string, value: number, options?: HistogramOptions) => void
+    flush: (transport?: 'XHR' | 'fetch' | 'sendBeacon') => Promise<void>
+    reset: () => void
 }
 
 export interface LazyLoadedDeadClicksAutocaptureInterface {
@@ -349,6 +364,9 @@ interface PostHogExtensions {
     }
     webMCP?: {
         captureToolCall?: (call: WebMCPToolCall) => void
+    }
+    metrics?: {
+        createClient?: (instance: PostHog) => LazyLoadedMetricsInterface
     }
     initConversations?: (config: ConversationsRemoteConfig, posthog: PostHog) => LazyLoadedConversationsInterface
 }

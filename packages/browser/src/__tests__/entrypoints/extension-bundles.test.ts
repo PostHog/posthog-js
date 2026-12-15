@@ -73,6 +73,10 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
         expect(code.includes(marker)).toBe(true)
     })
 
+    it('keeps the metrics aggregator out of the metrics bundle', () => {
+        expect(bundleExtensions(['MetricsExtensions']).includes('/i/v1/metrics')).toBe(false)
+    })
+
     it('keeps WebMCP capture out of the WebMCP bundle', () => {
         expect(bundleExtensions(['WebMCPExtensions']).includes('mcp.tool_call')).toBe(false)
     })

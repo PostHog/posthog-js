@@ -1,6 +1,8 @@
 import type { Mock as VitestMock } from 'vitest'
 import { PostHogMetrics } from '../posthog-metrics'
 import { PostHog } from '../posthog-core'
+import { assignableWindow } from '../utils/globals'
+import '../entrypoints/metrics'
 
 const mockLogger = vi.hoisted(() => ({
     info: vi.fn(),
@@ -321,6 +323,134 @@ describe('posthog-metrics', () => {
                 metrics.onConfigChange()
             }
             expect(isFetchWrapped()).toBe(wrapped)
+        })
+    })
+
+    describe('before metrics.js loads', () => {
+        let lazyMetrics: typeof assignableWindow.__PosthogExtensions__.metrics
+        let loadExternalDependency: VitestMock
+
+        beforeEach(() => {
+            lazyMetrics = assignableWindow.__PosthogExtensions__.metrics
+            delete assignableWindow.__PosthogExtensions__.metrics
+            loadExternalDependency = vi.fn()
+            assignableWindow.__PosthogExtensions__.loadExternalDependency = loadExternalDependency
+        })
+
+        afterEach(() => {
+            assignableWindow.__PosthogExtensions__.metrics = lazyMetrics
+            delete assignableWindow.__PosthogExtensions__.loadExternalDependency
+        })
+
+        const finishLoading = (error?: string): void => {
+            if (!error) {
+                assignableWindow.__PosthogExtensions__.metrics = lazyMetrics
+            }
+            loadExternalDependency.mock.calls[0][2](error)
+        }
+
+        const sentMetrics = (): any[] =>
+            sentRequests().flatMap((request) => request.data.resourceMetrics[0].scopeMetrics[0].metrics)
+
+        it('aggregates samples recorded before metrics.js arrives, as they were when recorded', async () => {
+            const attributes = { route: '/checkout' }
+            metrics.count('orders_created', 2, { attributes })
+            metrics.histogram('api_latency', 187, { unit: 'ms' })
+            attributes.route = '/changed'
+
+            expect(loadExternalDependency).toHaveBeenCalledTimes(1)
+            expect(loadExternalDependency).toHaveBeenCalledWith(mockPostHog, 'metrics', expect.any(Function))
+            finishLoading()
+            await metrics.flush()
+
+            const [count, histogram] = sentMetrics()
+            expect(count.sum.dataPoints[0].asDouble).toBe(2)
+            expect(count.sum.dataPoints[0].attributes).toEqual([{ key: 'route', value: { stringValue: '/checkout' } }])
+            expect(histogram.histogram.dataPoints[0].count).toBe(1)
+        })
+
+        it('flush() waits for metrics.js and then sends', async () => {
+            metrics.count('orders_created')
+            const flushed = metrics.flush()
+
+            finishLoading()
+            await flushed
+
+            expect(sentMetrics()[0].name).toBe('orders_created')
+        })
+
+        it('drops samples recorded while not capturing, even if capturing resumes before metrics.js arrives', async () => {
+            ;(mockPostHog.is_capturing as VitestMock).mockReturnValue(false)
+            metrics.count('opted_out')
+            ;(mockPostHog.is_capturing as VitestMock).mockReturnValue(true)
+            metrics.count('opted_in')
+
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics().map((metric) => metric.name)).toEqual(['opted_in'])
+        })
+
+        it('queues at most 1000 samples', async () => {
+            for (let i = 0; i < 1001; i++) {
+                metrics.count('ticks')
+            }
+
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics()[0].sum.dataPoints[0].asDouble).toBe(1000)
+        })
+
+        it('keeps working when metrics.js throws on start', async () => {
+            assignableWindow.__PosthogExtensions__.metrics = {
+                createClient: () => {
+                    throw new Error('boom')
+                },
+            }
+
+            expect(() => metrics.count('orders_created')).not.toThrow()
+            loadExternalDependency.mock.calls[0][2]()
+            await expect(metrics.flush()).resolves.toBeUndefined()
+        })
+
+        it.each([
+            ['reset', () => metrics.reset()],
+            ['dispose', () => metrics.dispose()],
+        ])('sends nothing queued before %s', async (_, clear) => {
+            metrics.count('orders_created')
+            clear()
+
+            finishLoading()
+            await metrics.flush()
+
+            expect(mockPostHog._send_request).not.toHaveBeenCalled()
+        })
+
+        it('drops queued samples and stops queueing when metrics.js fails to load', async () => {
+            metrics.count('orders_created')
+            finishLoading('blocked')
+            metrics.count('orders_created')
+            await metrics.flush()
+
+            expect(loadExternalDependency).toHaveBeenCalledTimes(1)
+            expect(mockPostHog._send_request).not.toHaveBeenCalled()
+        })
+
+        it.each([
+            ['external dependency loading is disabled', { disable_external_dependency_loading: true }],
+            ['the build has no extension loader', {}],
+        ])('sends nothing when %s', async (_, config) => {
+            if (!('disable_external_dependency_loading' in config)) {
+                delete assignableWindow.__PosthogExtensions__.loadExternalDependency
+            }
+            Object.assign(mockPostHog.config, config)
+
+            metrics.count('orders_created')
+            await metrics.flush()
+
+            expect(loadExternalDependency).not.toHaveBeenCalled()
+            expect(mockPostHog._send_request).not.toHaveBeenCalled()
         })
     })
 })
