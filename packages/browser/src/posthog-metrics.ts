@@ -1,5 +1,5 @@
 import { PostHog } from './posthog-core'
-import type { CaptureMetricOptions, HistogramOptions } from './types'
+import type { CaptureMetricOptions, HistogramOptions, MetricSample } from './types'
 import { isArray } from '@posthog/core'
 import { createLogger } from '@posthog/browser-common/utils/logger'
 import { document } from '@posthog/browser-common/utils/globals'
@@ -50,6 +50,9 @@ export class PostHogMetrics implements Extension {
     // Only the network wrappers and the hidden-page drain need to be installed eagerly.
     initialize(): void {
         this.onConfigChange()
+        if (this._pending.length) {
+            this._loadClient()
+        }
         if (!this._disposed && !this._visibilityListening && document?.addEventListener) {
             addEventListener(document, 'visibilitychange', this._onVisibilityChange)
             this._visibilityListening = true
@@ -151,13 +154,54 @@ export class PostHogMetrics implements Extension {
         if (this._clientUnavailable || !this._instance.is_capturing() || this._pending.length >= MAX_PENDING_SAMPLES) {
             return
         }
+        let copied: HistogramOptions | undefined
         try {
-            this._pending.push([type, name, value, copyOptions(options)])
+            copied = copyOptions(options)
+            // Likewise for beforeSend: a sample it rejects now stays rejected. The aggregator runs it
+            // again on replay, so a sample is only sent if the filter accepts it at both times.
+            if (this._instance.__loaded && !this._passesBeforeSend(type, name, value, copyOptions(options))) {
+                return
+            }
         } catch (e) {
             this._logger.warn(`Dropping metric '${name}': options could not be read`, e)
             return
         }
-        this._loadClient()
+        this._pending.push([type, name, value, copied])
+        // Before init() the config (asset host, integrity, external loading) is not known yet.
+        if (this._instance.__loaded) {
+            this._loadClient()
+        }
+    }
+
+    private _passesBeforeSend(
+        type: MetricType,
+        name: string,
+        value: number,
+        options: HistogramOptions | undefined
+    ): boolean {
+        const beforeSend = this._instance.config.metrics?.beforeSend
+        if (!beforeSend) {
+            return true
+        }
+        let sample: MetricSample | null = {
+            name,
+            type,
+            value,
+            unit: options?.unit,
+            attributes: options?.attributes,
+            bounds: options?.bounds,
+        }
+        for (const fn of isArray(beforeSend) ? beforeSend : [beforeSend]) {
+            try {
+                sample = fn(sample)
+            } catch {
+                return false
+            }
+            if (!sample) {
+                return false
+            }
+        }
+        return true
     }
 
     private _getClient(): LazyLoadedMetricsInterface | undefined {

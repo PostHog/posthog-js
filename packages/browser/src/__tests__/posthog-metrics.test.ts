@@ -391,6 +391,31 @@ describe('posthog-metrics', () => {
             expect(sentMetrics().map((metric) => metric.name)).toEqual(['opted_in'])
         })
 
+        it('drops samples beforeSend rejected when recorded, even if the filter changes before metrics.js arrives', async () => {
+            mockPostHog.config.metrics = { beforeSend: (m) => (m.name === 'sensitive' ? null : m) }
+            metrics.count('sensitive')
+            metrics.count('allowed')
+            mockPostHog.config.metrics = {}
+
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics().map((metric) => metric.name)).toEqual(['allowed'])
+        })
+
+        it('waits for init() before loading metrics.js, then sends what was queued', async () => {
+            mockPostHog.__loaded = false
+            metrics.count('before_init')
+            expect(loadExternalDependency).not.toHaveBeenCalled()
+
+            mockPostHog.__loaded = true
+            metrics.initialize()
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics()[0].name).toBe('before_init')
+        })
+
         it('queues at most 1000 samples', async () => {
             for (let i = 0; i < 1001; i++) {
                 metrics.count('ticks')

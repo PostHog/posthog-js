@@ -725,6 +725,7 @@
         "_parkBufferForNextPage",
         "_parse",
         "_partitionProps",
+        "_passesBeforeSend",
         "_patchHistoryMethod",
         "_patchSiteAppElementInsertionMethods",
         "_patchedHostnames",
