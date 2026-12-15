@@ -714,7 +714,9 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
           ...mapVercelParams(params),
         }
 
-        const modelId = mergedOptions.posthogModelOverride ?? model.modelId
+        // A router or gateway reports the model that served the call in a response-metadata part, the
+        // way doGenerate reports it in result.response.modelId.
+        let responseModelId: string | undefined
         const provider = mergedOptions.posthogProviderOverride ?? extractProvider(model)
         const availableTools = extractAvailableToolCalls('vercel', params)
         const baseURL = extractBaseURL(model)
@@ -807,6 +809,10 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
               generatedSources.push(mapSource(chunk))
             }
 
+            if (chunk.type === 'response-metadata' && chunk.modelId) {
+              responseModelId = chunk.modelId
+            }
+
             if (chunk.type === 'error') {
               hasInBandError = true
               inBandError = chunk.error
@@ -840,6 +846,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
             }
 
             finalizationPromise = (async () => {
+              const modelId = mergedOptions.posthogModelOverride ?? responseModelId ?? model.modelId
               const latency = (Date.now() - startTime) / 1000
               const timeToFirstToken = firstTokenTime !== undefined ? (firstTokenTime - startTime) / 1000 : undefined
               const content: OutputContentItem[] = []
@@ -955,7 +962,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
         } catch (error: unknown) {
           await captureStreamGeneration({
             ...baseOptions,
-            model: modelId,
+            model: mergedOptions.posthogModelOverride ?? model.modelId,
             provider: provider,
             input: privacyMode ? '' : mapVercelPrompt(params.prompt as LanguageModelPrompt, phClient),
             output: [],
