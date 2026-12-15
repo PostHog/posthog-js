@@ -19,6 +19,7 @@ import { FeatureFlagsExtension } from '../extension-tokens'
 import { FeatureFlagsCommonExtension } from '@posthog/browser-common/extension-tokens'
 import { SessionRecording } from '../extensions/replay/session-recording'
 import { createPosthogInstance } from './helpers/posthog-instance'
+import { warnIfConfiguredExtensionsMissing } from '../slim-extension-warnings'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { assignableWindow } from '../utils/globals'
 import { logger } from '@posthog/browser-common/utils/logger'
@@ -868,12 +869,33 @@ void exact`
 
             beforeEach(() => {
                 PostHog.__defaultExtensionClasses = {}
+                PostHog.__warnIfExtensionsMissing = warnIfConfiguredExtensionsMissing
                 console.log = vi.fn()
                 warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
             })
 
             afterEach(() => {
+                PostHog.__warnIfExtensionsMissing = undefined
                 warnSpy.mockRestore()
+            })
+
+            it('does not warn outside the slim entrypoint', async () => {
+                PostHog.__warnIfExtensionsMissing = undefined
+                await createPosthogInstance(undefined, {
+                    __preview_deferred_init_extensions: false,
+                    capture_pageview: false,
+                    autocapture: true,
+                    debug: true,
+                })
+
+                expect(extensionWarnings()).toHaveLength(0)
+            })
+
+            it('is registered by the slim entrypoint', async () => {
+                PostHog.__warnIfExtensionsMissing = undefined
+                await import('../entrypoints/module.slim.no-external.es')
+
+                expect(PostHog.__warnIfExtensionsMissing).toBe(warnIfConfiguredExtensionsMissing)
             })
 
             it.each([
