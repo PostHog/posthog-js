@@ -12,6 +12,7 @@ import {
     resolveHostOrDefault,
     resolveProjectToken,
     resolveUiHost,
+    type PostHogClientConfig,
     type ProjectTokenOptions,
 } from '../shared/config.js'
 import { readPostHogCookie, isOptedOut } from '../shared/cookie.js'
@@ -38,7 +39,7 @@ export interface BootstrapFlagsConfig {
 
 export interface PostHogProviderProps extends ProjectTokenOptions {
     /** Optional posthog-js configuration overrides. */
-    clientOptions?: Partial<PostHogConfig>
+    clientOptions?: PostHogClientConfig
     /** Options passed to the posthog-node client used for server-side flag evaluation. */
     serverOptions?: Partial<PostHogOptions>
     /**
