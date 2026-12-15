@@ -486,6 +486,7 @@ const mainModuleTypesEntries = new Set([
     'surveys-preview.es.ts',
     'surveys.ts',
     'tracing-headers.ts',
+    'webmcp.ts',
 ])
 
 // rrdom's dts drops the local `RRNodeType` alias declaration; the renderChunk

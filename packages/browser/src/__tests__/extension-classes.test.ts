@@ -1,3 +1,4 @@
+import '../entrypoints/webmcp'
 import path from 'path'
 import { typeContractDiagnostics } from './helpers/type-contract'
 import { PostHog } from '../posthog-core'

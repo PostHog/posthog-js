@@ -2590,6 +2590,9 @@ export interface PostHogConfig {
      * PostHog wraps tools registered after the SDK initializes. Tool inputs and outputs are not captured.
      * Metadata options are applied when each tool registers. Changing them does not update registered schemas;
      * re-register the tool to apply the new options.
+     * The capture code loads lazily from `webmcp.js`. Builds that cannot load external scripts, or configs with
+     * `disable_external_dependency_loading: true`, need a bundle with extensions included or
+     * `import 'posthog-js/dist/webmcp'`. Calls that finish before `webmcp.js` loads are not captured.
      *
      * @default false
      */
