@@ -1,5 +1,22 @@
 # posthog-js
 
+## 1.462.0
+
+### Minor Changes
+
+- [#6207](https://github.com/PostHog/posthog-js/pull/6207) [`63a5768`](https://github.com/PostHog/posthog-js/commit/63a57686391e0092198ce9c05cb066b4c10323fa) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Load network request metrics (`metrics.network`) on demand from `network-metrics.js`, making `array.js`, `module.js` and `main.js` about 1 KB gzipped smaller; `array.no-external.js` and `posthog-js/no-external` keep it bundled, while `module.slim.no-external` and `disable_external_dependency_loading: true` no longer record network requests unless you `import 'posthog-js/dist/network-metrics'`.
+  (2026-12-15)
+
+- [#6038](https://github.com/PostHog/posthog-js/pull/6038) [`fa886f1`](https://github.com/PostHog/posthog-js/commit/fa886f1039b55b8ab734a225eaecdf2799528693) Thanks [@phillram](https://github.com/phillram)! - Survey link questions can now hide their button with `hideButton`, so an announcement shows only its text and the close button. The button is hidden only when the link question is the survey's only question and the survey shows a close button: a web popup or the React Native survey modal. Inline web surveys keep the button.
+  (2026-12-15)
+
+### Patch Changes
+
+- Updated dependencies [[`63a5768`](https://github.com/PostHog/posthog-js/commit/63a57686391e0092198ce9c05cb066b4c10323fa), [`fa886f1`](https://github.com/PostHog/posthog-js/commit/fa886f1039b55b8ab734a225eaecdf2799528693)]:
+  - @posthog/types@1.429.1
+  - @posthog/core@1.73.4
+  - @posthog/browser-common@0.16.7
+
 ## 1.461.1
 
 ### Patch Changes
