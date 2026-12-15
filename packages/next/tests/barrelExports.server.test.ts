@@ -39,6 +39,9 @@ import * as indexEdge from '../src/index.edge'
 import * as indexReactServer from '../src/index.react-server'
 import * as instrumentationNode from '../src/instrumentation'
 import * as instrumentationEdge from '../src/instrumentation.edge'
+import * as serverEntryNode from '../src/server-entry'
+import * as serverEntryEdge from '../src/server-entry.edge'
+import * as serverEntryBrowser from '../src/server-entry.browser'
 
 const asRecord = (mod: unknown) => mod as Record<string, unknown>
 
@@ -144,6 +147,36 @@ describe('server barrels (default / edge / react-server exports conditions)', ()
 
         it.each(['register', 'createRegister'])('omits %s', (name) => {
             expect(asRecord(instrumentationEdge)[name]).toBeUndefined()
+        })
+    })
+
+    describe("@posthog/next/server → 'node' / 'react-server' → server-entry", () => {
+        it.each([
+            ['registerPostHog', 'function'],
+            ['getServerPostHog', 'function'],
+            ['shutdownPostHog', 'function'],
+        ])('exposes %s as %s', (name, expectedType) => {
+            expect(typeof asRecord(serverEntryNode)[name]).toBe(expectedType)
+        })
+    })
+
+    describe("@posthog/next/server → 'edge' → server-entry.edge", () => {
+        it.each([
+            ['registerPostHog', 'function'],
+            ['getServerPostHog', 'function'],
+            ['shutdownPostHog', 'function'],
+        ])('exposes %s as %s', (name, expectedType) => {
+            expect(typeof asRecord(serverEntryEdge)[name]).toBe(expectedType)
+        })
+    })
+
+    describe("@posthog/next/server → 'browser' → server-entry.browser", () => {
+        it.each([
+            ['registerPostHog', 'function'],
+            ['getServerPostHog', 'function'],
+            ['shutdownPostHog', 'function'],
+        ])('exposes %s as %s', (name, expectedType) => {
+            expect(typeof asRecord(serverEntryBrowser)[name]).toBe(expectedType)
         })
     })
 
