@@ -29,7 +29,13 @@ import type {
 /** Same tagged outcome shape as `SendLogsBatchOutcome` — one policy for all three signals. */
 export type SendTracesBatchOutcome =
   | { kind: 'ok' }
-  | { kind: 'retry-later'; error: unknown; retryAfterMs?: number }
+  | {
+      kind: 'retry-later'
+      error: unknown
+      retryAfterMs?: number
+      /** The send was cancelled locally, as at a process-exit deadline, so the endpoint did not refuse it. */
+      cancelled?: true
+    }
   | {
       kind: 'too-large'
       /**

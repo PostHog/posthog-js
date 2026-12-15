@@ -18,7 +18,11 @@
           "description": "A caller-supplied map never establishes that a property is absent."
         },
         "timezone": {
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The project's IANA timezone. Null means the evaluator does not know it, as when the definitions feed has no timezone."
         },
         "explicit_exact_matching": {
           "type": "boolean"

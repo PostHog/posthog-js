@@ -8,6 +8,7 @@ import {
   getSurveyResponseValue,
   surveyHasResponses,
 } from './events'
+import type { SurveyResponses } from '../types'
 
 describe('survey event helpers', () => {
   const survey = {
@@ -87,28 +88,35 @@ describe('survey event helpers', () => {
     expect(response).not.toBe(responses.$survey_response_q1)
   })
 
-  it('detects non-nullish responses and builds interaction property names', () => {
+  it('detects answered responses and builds interaction property names', () => {
     expect(surveyHasResponses({ $survey_response_q1: null })).toBe(false)
     expect(surveyHasResponses({ $survey_response_q1: 0 })).toBe(true)
+    expect(surveyHasResponses({ $survey_response_q1: '', $survey_response_q2: ' ', $survey_response_q3: [] })).toBe(
+      false
+    )
+    expect(surveyHasResponses({ $survey_response_q1: '', $survey_response_q2: ['a'] })).toBe(true)
     expect(getSurveyInteractionProperty(survey, 'responded')).toBe('$survey_responded/survey-1/2')
   })
 })
 
 describe('recordSurveyAnswer', () => {
-  it.each([0, '', null, ['fast', 'clear']])('records %j without mutating previous answers or snapshots', (response) => {
-    const previous = {
-      responses: { $survey_response_q1: 5 },
-      questionSnapshots: { q1: 'Rate us (French)' },
+  it.each([0, 'Great', null, ['fast', 'clear']])(
+    'records %j without mutating previous answers or snapshots',
+    (response) => {
+      const previous = {
+        responses: { $survey_response_q1: 5 },
+        questionSnapshots: { q1: 'Rate us (French)' },
+      }
+      expect(recordSurveyAnswer(previous, 'q2', response, { id: 'q2', question: 'Anything else?' })).toEqual({
+        responses: { $survey_response_q1: 5, $survey_response_q2: response },
+        questionSnapshots: { q1: 'Rate us (French)', q2: 'Anything else?' },
+      })
+      expect(previous).toEqual({
+        responses: { $survey_response_q1: 5 },
+        questionSnapshots: { q1: 'Rate us (French)' },
+      })
     }
-    expect(recordSurveyAnswer(previous, 'q2', response, { id: 'q2', question: 'Anything else?' })).toEqual({
-      responses: { $survey_response_q1: 5, $survey_response_q2: response },
-      questionSnapshots: { q1: 'Rate us (French)', q2: 'Anything else?' },
-    })
-    expect(previous).toEqual({
-      responses: { $survey_response_q1: 5 },
-      questionSnapshots: { q1: 'Rate us (French)' },
-    })
-  })
+  )
 
   it('replaces the answer and its snapshot when a question is answered again', () => {
     expect(
@@ -125,6 +133,10 @@ describe('recordSurveyAnswer', () => {
       responses: { $survey_response_q1: 0 },
       questionSnapshots: { q1: '' },
     })
+  })
+
+  it.each(['', '  \n ', []])('records the blank response %j as unanswered', (response) => {
+    expect(recordSurveyAnswer({ responses: {} }, 'q1', response).responses).toEqual({ $survey_response_q1: null })
   })
 
   it('accepts progress without snapshots and does not invent missing question text', () => {
@@ -172,12 +184,17 @@ describe('buildSurveyResponseEventProperties', () => {
     expect(properties).not.toHaveProperty('$survey_language')
   })
 
-  it.each([{}, { $survey_response_q1: null }])(
-    'does not count absent or skipped answers as partial completion',
-    (responses) => {
-      expect(buildSurveyResponseEventProperties({ event: 'dismissed', survey, responses })).toMatchObject({
-        $survey_partially_completed: false,
-      })
-    }
-  )
+  it.each<SurveyResponses>([
+    {},
+    { $survey_response_q1: null },
+    { $survey_response_q1: '' },
+    { $survey_response_q1: [] },
+  ])('does not count absent, skipped or blank answers as partial completion', (responses) => {
+    expect(buildSurveyResponseEventProperties({ event: 'dismissed', survey, responses })).toMatchObject({
+      $survey_partially_completed: false,
+    })
+    expect(buildSurveyResponseEventProperties({ event: 'abandoned', survey, responses })).toMatchObject({
+      $survey_partially_completed: false,
+    })
+  })
 })

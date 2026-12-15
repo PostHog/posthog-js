@@ -1,5 +1,12 @@
 # @rrweb/record
 
+## 0.0.90
+
+### Patch Changes
+
+- Updated dependencies [[`66a4ed5`](https://github.com/PostHog/posthog-js/commit/66a4ed50f3c652eccf536d303658907f6dbdc894)]:
+  - @posthog/rrweb@0.1.10
+
 ## 0.0.89
 
 ### Patch Changes

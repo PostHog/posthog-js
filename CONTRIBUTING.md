@@ -7,7 +7,7 @@ This is a pnpm monorepo containing multiple PostHog JavaScript SDKs and developm
 **Key Information:**
 
 - Development Node Version: `24.x` (see `.nvmrc` and `package.json`)
-- Package Manager: `pnpm@11.7.0` (see `package.json`)
+- Package Manager: `pnpm@11.29.0` (see `package.json`)
 - TypeScript Catalogs: `catalog:native` pins `7.0.2`; the default `catalog:` retains `5.8.2` for legacy tooling (see `pnpm-workspace.yaml`)
 - Main Branch: `main`
 
@@ -86,7 +86,7 @@ Some packages have their own contributor guides with extra package-level checks:
 
 Every pnpm workspace, including independent examples, playgrounds, and CI fixtures, sets `minimumReleaseAge: 10080` (seven days). Root workspace members inherit the root policy. Shared `.pnpmfile.cjs` hooks must not lower it. The similarly named `min-release-age` setting in `.npmrc` is not a substitute for pnpm's workspace setting.
 
-Each independent workspace pins a pnpm version with cooldown support in `package.json`. Support starts at pnpm 10.16.0. Existing older pnpm 10 projects use 10.33.0 to avoid a major-version migration; previously unpinned workspaces use the root's 11.7.0. Both support the cooldown. A global pnpm version is not sufficient because project pins can select a different version.
+Each independent workspace pins a pnpm version with cooldown support in `package.json`. Support starts at pnpm 10.16.0. Existing older pnpm 10 projects use 10.34.9 to avoid a major-version migration; previously unpinned workspaces use the root's 11.29.0. Both support the cooldown. A global pnpm version is not sufficient because project pins can select a different version.
 
 Run `pnpm --version` and `pnpm config get minimumReleaseAge` inside the project to verify the selected version and effective policy, including hook overrides. Corepack and pnpm's own version manager use separate caches. With Corepack, run `corepack install` inside the project if its pinned version is not cached. Use the Node version from `.nvmrc` for repository development.
 

@@ -1,5 +1,38 @@
 # posthog-ai
 
+## 8.24.9
+
+### Patch Changes
+
+- [#6185](https://github.com/PostHog/posthog-js/pull/6185) [`474856d`](https://github.com/PostHog/posthog-js/commit/474856df4de77f36438444a9d5ba9c1b56753c4e) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - The Claude Agent SDK integration now leaves `redacted_thinking` blocks out of `$ai_output_choices`, like the Anthropic integration, instead of recording them as a stringified `text` item.
+  (2026-12-15)
+
+- [#6098](https://github.com/PostHog/posthog-js/pull/6098) [`2233789`](https://github.com/PostHog/posthog-js/commit/223378950d0458016c444a06190ccacb1758eaf4) Thanks [@pacocartones](https://github.com/pacocartones)! - Stop Gemini streams from logging an SDK warning for every chunk with a function call, inline data or more than one candidate.
+  (2026-12-15)
+
+## 8.24.8
+
+### Patch Changes
+
+- [#6184](https://github.com/PostHog/posthog-js/pull/6184) [`e0bb8f5`](https://github.com/PostHog/posthog-js/commit/e0bb8f538a788b8f4b741cda801abcc1142a35ac) Thanks [@akash20-09](https://github.com/akash20-09)! - Fix double-counting of cached Claude input tokens when tracing OpenRouter calls with Vercel AI SDK v5.
+  (2026-12-14)
+- Updated dependencies [[`d0df8cb`](https://github.com/PostHog/posthog-js/commit/d0df8cbc4589b4c74d17b2d9e5e50ac22a958de8)]:
+  - posthog-node@6.9.2
+
+## 8.24.7
+
+### Patch Changes
+
+- [#6165](https://github.com/PostHog/posthog-js/pull/6165) [`09ba074`](https://github.com/PostHog/posthog-js/commit/09ba074ca152118dfb4012ba008d98bfc729b113) Thanks [@abhiramshaji-cyber](https://github.com/abhiramshaji-cyber)! - Capture `source` parts from Vercel AI SDK streams in `$ai_output_choices`, matching what non streamed calls already record.
+  (2026-12-14)
+
+## 8.24.6
+
+### Patch Changes
+
+- [#6106](https://github.com/PostHog/posthog-js/pull/6106) [`dfa8b89`](https://github.com/PostHog/posthog-js/commit/dfa8b8912e0b969834845f187743b9ef0524a461) Thanks [@ioannisj](https://github.com/ioannisj)! - Keep OpenTelemetry exports to PostHog at 100 AI spans per request, so large flushes are no longer rejected.
+  (2026-12-10)
+
 ## 8.24.5
 
 ### Patch Changes

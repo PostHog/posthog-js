@@ -1,6 +1,7 @@
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { defaultPostHog } from './helpers/posthog-instance'
 import { PERSISTENCE_FACEBOOK_BROWSER_ID, PERSISTENCE_FACEBOOK_CLICK_ID } from '../constants'
+import { PostHogPersistence } from '../posthog-persistence'
 import type { CaptureResult, PostHogConfig } from '../types'
 
 // capture() runs inside click handlers, so its work adds directly to Interaction to Next Paint.
@@ -261,6 +262,27 @@ describe('capture() hot path', () => {
         )
         posthog.persistence!.register({ unrelated: 'again' })
         expect(posthog.persistence!.props[PERSISTENCE_FACEBOOK_CLICK_ID]).toEqual(fbc)
+    })
+
+    it('reads the shared cookie once per write when the write leaves it unchanged', () => {
+        const { posthog } = setupWithManyFlags({ persistence: 'localStorage+cookie' })
+        const cookieReads = vi.spyOn(document, 'cookie', 'get')
+
+        posthog.persistence!.register({ unrelated: 'change' })
+
+        expect(cookieReads).toHaveBeenCalledTimes(1)
+    })
+
+    it('reads the shared cookie once per write when there is nothing to put in it', () => {
+        const persistence = new PostHogPersistence({
+            name: uuidv7(),
+            persistence: 'localStorage+cookie',
+        } as PostHogConfig)
+        const cookieReads = vi.spyOn(document, 'cookie', 'get')
+
+        persistence.register({ unrelated: 'change' })
+
+        expect(cookieReads).toHaveBeenCalledTimes(1)
     })
 
     it('keeps a newer cookie $fbc over an older sibling localStorage value when the cookie wins', () => {

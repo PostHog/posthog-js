@@ -479,6 +479,70 @@ describe('Claude Agent SDK integration', () => {
     ])
   })
 
+  it('leaves redacted thinking blocks out of the output', async () => {
+    const client = createMockClient()
+    queryMock.mockReturnValue(
+      scriptedQuery([
+        assistantMessage([
+          { type: 'redacted_thinking', data: 'EqQBCkYIBRgCIkB' },
+          { type: 'text', text: 'Hi' },
+        ]),
+        resultMessage(),
+      ])
+    )
+
+    await drain(instrument({ client }).query({ prompt: 'Hi' }))
+
+    const generations = capturedEvents(client, '$ai_generation')
+    expect(generations).toHaveLength(1)
+    expect(generations[0].properties.$ai_output_choices).toEqual([
+      { role: 'assistant', content: [{ type: 'text', text: 'Hi' }] },
+    ])
+  })
+
+  it('still records a generation when a cut-short turn only held a redacted thinking block', async () => {
+    const client = createMockClient()
+    queryMock.mockReturnValue(
+      scriptedQuery([assistantMessage([{ type: 'redacted_thinking', data: 'EqQBCkYIBRgCIkB' }])])
+    )
+
+    await drain(instrument({ client }).query({ prompt: 'Hi' }))
+
+    expect(capturedEvents(client, '$ai_generation')).toHaveLength(1)
+  })
+
+  it.each([false, true])(
+    'leaves streamed redacted thinking blocks out of the output (completed=%s)',
+    async (completed) => {
+      const client = createMockClient()
+      queryMock.mockReturnValue(
+        scriptedQuery([
+          messageStart(),
+          contentBlockStart(0, { type: 'redacted_thinking', data: 'EqQBCkYIBRgCIkB' }),
+          assistantMessage([{ type: 'redacted_thinking', data: 'EqQBCkYIBRgCIkB' }]),
+          contentBlockStart(1, { type: 'text', text: '' }),
+          contentBlockDelta(1, { type: 'text_delta', text: 'Hi' }),
+          assistantMessage([{ type: 'text', text: 'Hi' }]),
+          contentBlockStart(2, { type: 'text', text: '' }),
+          contentBlockDelta(2, { type: 'text_delta', text: 'there' }),
+          ...(completed ? [assistantMessage([{ type: 'text', text: 'there' }]), messageStop(), resultMessage()] : []),
+        ])
+      )
+
+      await drain(instrument({ client }).query({ prompt: 'Hi' }))
+
+      expect(capturedEvents(client, '$ai_generation')[0].properties.$ai_output_choices).toEqual([
+        {
+          role: 'assistant',
+          content: [
+            { type: 'text', text: 'Hi' },
+            { type: 'text', text: 'there' },
+          ],
+        },
+      ])
+    }
+  )
+
   it('falls back to the result aggregate when no stream events arrive', async () => {
     const client = createMockClient()
     queryMock.mockReturnValue(

@@ -7,7 +7,9 @@ import { createLogger } from '@posthog/browser-common/utils/logger'
 import { document } from '@posthog/browser-common/utils/globals'
 import { addEventListener } from '@posthog/browser-common/utils/general-utils'
 import { Extension } from './extensions/types'
-import { startNetworkMetrics } from './extensions/network-metrics'
+import { isPostHogXHR } from './request'
+import { assignableWindow } from './utils/globals'
+import { getExtensionLoader } from './utils/extension-loader'
 
 const METRICS_ENDPOINT = '/i/v1/metrics'
 // Safety backstop for a `_send_request` that never calls back — same policy
@@ -42,6 +44,7 @@ export class PostHogMetrics implements Extension {
     // The `metrics` config the current `_core` was built from; a change rebuilds it.
     private _resolvedFrom: PostHog['config']['metrics']
     private _stopNetworkMetrics: (() => void) | undefined
+    private _networkMetricsLoad: 'loading' | 'failed' | undefined
     private _disposed = false
     private _visibilityListening = false
 
@@ -76,11 +79,46 @@ export class PostHogMetrics implements Extension {
         }
         const enabled = !!this._instance.config.metrics?.network
         if (enabled && !this._stopNetworkMetrics) {
-            this._stopNetworkMetrics = startNetworkMetrics(this._instance)
+            this._startNetworkMetrics()
         } else if (!enabled && this._stopNetworkMetrics) {
             this._stopNetworkMetrics()
             this._stopNetworkMetrics = undefined
         }
+    }
+
+    // Requests made before network-metrics.js loads are not recorded.
+    private _startNetworkMetrics(): void {
+        const start = assignableWindow.__PosthogExtensions__?.networkMetrics?.start
+        if (start) {
+            try {
+                this._stopNetworkMetrics = start(this._instance, isPostHogXHR)
+            } catch (e) {
+                this._logger.error('Failed to start network metrics', e)
+            }
+            return
+        }
+        if (this._networkMetricsLoad) {
+            return
+        }
+        const loadExternalDependency = this._instance.config.disable_external_dependency_loading
+            ? undefined
+            : getExtensionLoader(this._instance)
+        if (!loadExternalDependency) {
+            this._logger.warn(
+                'metrics.network needs network-metrics.js, which this build cannot load. Use a build with extensions bundled or import posthog-js/dist/network-metrics.'
+            )
+            return
+        }
+        this._networkMetricsLoad = 'loading'
+        loadExternalDependency(this._instance, 'network-metrics', (error) => {
+            if (!assignableWindow.__PosthogExtensions__?.networkMetrics?.start) {
+                this._networkMetricsLoad = 'failed'
+                this._logger.warn('could not load network-metrics.js, so network requests are not recorded', error)
+                return
+            }
+            this._networkMetricsLoad = undefined
+            this.onConfigChange()
+        })
     }
 
     // The extension is constructed before `init` applies config, so build the
