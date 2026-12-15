@@ -2,11 +2,10 @@
 
 import React from 'react'
 import { posthog as posthogJs } from 'posthog-js'
-import { isUndefined } from '@posthog/core'
+import { isArray, isFunction, isNull, isUndefined } from '@posthog/core'
 import { PostHogContext } from '@posthog/react'
 import type { PostHogConfig } from 'posthog-js'
 import {
-    getProjectTokenOption,
     isSecretClientProjectToken,
     isUsableClientProjectToken,
     resolveClientOptions,
@@ -38,8 +37,59 @@ function withDefaultTracingHeaders(options: Partial<PostHogConfig>): Partial<Pos
     }
 }
 
+type PendingProviderInit = {
+    projectToken: string
+    clientOptions: Partial<PostHogConfig>
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+    if (!value || typeof value !== 'object') {
+        return false
+    }
+    const proto = Object.getPrototypeOf(value)
+    return proto === Object.prototype || isNull(proto)
+}
+
+function areOptionValuesCompatible(a: unknown, b: unknown, depth: number = 0): boolean {
+    if (Object.is(a, b)) {
+        return true
+    }
+    if (isFunction(a) && isFunction(b)) {
+        return true
+    }
+    if (a instanceof RegExp && b instanceof RegExp) {
+        return a.source === b.source && a.flags === b.flags
+    }
+    if (depth >= 8) {
+        return false
+    }
+    if (isArray(a) && isArray(b)) {
+        return a.length === b.length && a.every((item, index) => areOptionValuesCompatible(item, b[index], depth + 1))
+    }
+    if (isPlainObject(a) && isPlainObject(b)) {
+        const aEntries = Object.entries(a).filter(([, value]) => !isUndefined(value))
+        const bEntries = Object.entries(b).filter(([, value]) => !isUndefined(value))
+        if (aEntries.length !== bEntries.length) {
+            return false
+        }
+        return aEntries.every(
+            ([key, value]) =>
+                Object.prototype.hasOwnProperty.call(b, key) && areOptionValuesCompatible(value, b[key], depth + 1)
+        )
+    }
+    return false
+}
+
+function matchesPendingProviderInit(
+    pending: PendingProviderInit,
+    projectToken: string,
+    clientOptions: Partial<PostHogConfig>
+): boolean {
+    return pending.projectToken === projectToken && areOptionValuesCompatible(pending.clientOptions, clientOptions)
+}
+
 const PostHogBoundaryContext = React.createContext(false)
-let hasPendingProviderInit = false
+let pendingProviderInit: PendingProviderInit | null = null
 
 export interface PostHogClientBoundaryProps {
     projectToken: string
@@ -57,6 +107,8 @@ export function PostHogClientBoundary({ projectToken, clientOptions, children }:
     const hasAncestorBoundary = React.useContext(PostHogBoundaryContext)
     const didInitRef = React.useRef(false)
     const warnedAlreadyLoadedRef = React.useRef(false)
+    const latestConfigRef = React.useRef<PendingProviderInit>({ projectToken, clientOptions })
+    latestConfigRef.current = { projectToken, clientOptions }
 
     // Initialize eagerly during render on the client so that child effects
     // see a fully configured posthog instance. The `__loaded` guard prevents
@@ -65,20 +117,28 @@ export function PostHogClientBoundary({ projectToken, clientOptions, children }:
         didInitRef.current = true
         posthogJs.init(projectToken, withDefaultTracingHeaders(clientOptions))
         if (posthogJs.__loaded) {
-            hasPendingProviderInit = true
+            pendingProviderInit = { projectToken, clientOptions }
         }
     }
 
     React.useEffect(() => {
         if (didInitRef.current) {
-            hasPendingProviderInit = false
+            pendingProviderInit = null
             return
         }
-        if (!hasAncestorBoundary && hasPendingProviderInit) {
-            // An earlier uncommitted render (e.g. Suspense or ErrorBoundary retry)
-            // initialized posthog-js; adopt it on the first committed non-nested boundary.
+        if (
+            !hasAncestorBoundary &&
+            pendingProviderInit &&
+            matchesPendingProviderInit(
+                pendingProviderInit,
+                latestConfigRef.current.projectToken,
+                latestConfigRef.current.clientOptions
+            )
+        ) {
+            // An earlier uncommitted render of this provider (e.g. Suspense or ErrorBoundary retry)
+            // initialized posthog-js; adopt it when the matching non-nested boundary commits.
             didInitRef.current = true
-            hasPendingProviderInit = false
+            pendingProviderInit = null
             return
         }
         if (posthogJs.__loaded && !warnedAlreadyLoadedRef.current) {
@@ -101,7 +161,7 @@ export function PostHogClientBoundary({ projectToken, clientOptions, children }:
     )
 }
 
-export interface ClientPostHogProviderProps extends ProjectTokenOptions {
+export interface ClientPostHogProviderProps extends Omit<ProjectTokenOptions, 'apiKey'> {
     /** Optional posthog-js configuration overrides. */
     clientOptions?: Partial<PostHogConfig>
     children: React.ReactNode
@@ -113,6 +173,10 @@ export interface ClientPostHogProviderProps extends ProjectTokenOptions {
  * Use this directly in a `'use client'` wrapper when you need to pass
  * non-serializable `clientOptions` (such as `before_send` or `loaded`) that
  * cannot cross the React Server Component boundary through `PostHogProvider`.
+ *
+ * Omit `projectToken` to read `NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN`, or pass a
+ * public `phc_` token from your `'use client'` wrapper — never pass a server
+ * secret key across the React Server Component boundary.
  *
  * `ClientPostHogProvider` **replaces** `PostHogProvider` — do not nest both
  * providers in the same tree. Server-side `bootstrapFlags` evaluation is only
@@ -153,9 +217,13 @@ export interface ClientPostHogProviderProps extends ProjectTokenOptions {
  * }
  * ```
  */
-export function ClientPostHogProvider({ clientOptions, children, ...tokenOptions }: ClientPostHogProviderProps) {
+export function ClientPostHogProvider({
+    projectToken: explicitToken,
+    clientOptions,
+    children,
+}: ClientPostHogProviderProps) {
     const warnedRef = React.useRef<{ missing?: boolean; secret?: boolean; nonPhc?: boolean }>({})
-    const projectToken = resolveProjectToken(getProjectTokenOption(tokenOptions), !warnedRef.current.missing)
+    const projectToken = resolveProjectToken(explicitToken, !warnedRef.current.missing)
     if (!projectToken) {
         warnedRef.current.missing = true
         return <>{children}</>

@@ -168,18 +168,6 @@ describe('ClientPostHogProvider', () => {
             expect(mockPostHogJs.init).toHaveBeenCalledWith('phc_from_prop', expect.any(Object))
         })
 
-        it.each([
-            ['deprecated apiKey prop', { apiKey: 'phc_legacy' }, 'phc_legacy'],
-            ['projectToken over deprecated apiKey', { projectToken: 'phc_new', apiKey: 'phc_legacy' }, 'phc_new'],
-        ])('accepts %s', (_case, props, expected) => {
-            render(
-                <ClientPostHogProvider {...props}>
-                    <div>Child</div>
-                </ClientPostHogProvider>
-            )
-            expect(mockPostHogJs.init).toHaveBeenCalledWith(expected, expect.any(Object))
-        })
-
         it('trims projectToken and api_host from props and env vars', () => {
             process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = '  phc_from_env\n'
             process.env.NEXT_PUBLIC_POSTHOG_HOST = '  https://env-host.posthog.com/\t '
@@ -461,6 +449,139 @@ describe('ClientPostHogProvider', () => {
             expect(screen.getByTestId('suspense-child')).toBeInTheDocument()
             expect(mockPostHogJs.init).toHaveBeenCalledTimes(1)
             expect(warnSpy).not.toHaveBeenCalled()
+        } finally {
+            ;(mockPostHogJs.init as vi.Mock).mockReset()
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('warns when a different provider commits in a Suspense fallback after an abandoned init', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+        ;(mockPostHogJs.init as vi.Mock).mockImplementation(() => {
+            mockPostHogJs.__loaded = true
+        })
+
+        let resolveSuspense!: () => void
+        let ready = false
+        const suspensePromise = new Promise<void>((resolve) => {
+            resolveSuspense = () => {
+                ready = true
+                resolve()
+            }
+        })
+
+        function SuspendingChild() {
+            if (!ready) {
+                throw suspensePromise
+            }
+            return <div data-testid="suspense-child-a">Loaded A</div>
+        }
+
+        try {
+            render(
+                <React.Suspense
+                    fallback={
+                        <ClientPostHogProvider projectToken="phc_project_B" clientOptions={{ before_send: () => null }}>
+                            <div data-testid="suspense-fallback-b">Loading B</div>
+                        </ClientPostHogProvider>
+                    }
+                >
+                    <ClientPostHogProvider projectToken="phc_project_A">
+                        <SuspendingChild />
+                    </ClientPostHogProvider>
+                </React.Suspense>
+            )
+
+            expect(screen.getByTestId('suspense-fallback-b')).toBeInTheDocument()
+            expect(mockPostHogJs.init).toHaveBeenCalledTimes(1)
+            expect(mockPostHogJs.init).toHaveBeenCalledWith('phc_project_A', expect.any(Object))
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+            expect(String(warnSpy.mock.calls[0]?.[0] ?? '')).toContain('PostHog was already initialized')
+
+            // Once Suspense resolves and Provider A commits, it adopts its own init without warning.
+            await act(async () => {
+                resolveSuspense()
+                await suspensePromise
+            })
+
+            expect(screen.getByTestId('suspense-child-a')).toBeInTheDocument()
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+        } finally {
+            ;(mockPostHogJs.init as vi.Mock).mockReset()
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('warns on same-token Suspense fallback with different clientOptions and adopts inline options on retry', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+        ;(mockPostHogJs.init as vi.Mock).mockImplementation(() => {
+            mockPostHogJs.__loaded = true
+        })
+
+        let resolveSuspense!: () => void
+        let ready = false
+        const suspensePromise = new Promise<void>((resolve) => {
+            resolveSuspense = () => {
+                ready = true
+                resolve()
+            }
+        })
+
+        function SuspendingChild() {
+            if (!ready) {
+                throw suspensePromise
+            }
+            return <div data-testid="suspense-child-same-token">Loaded</div>
+        }
+
+        function InlineConfiguredProvider({ children }: { children: React.ReactNode }) {
+            return (
+                <ClientPostHogProvider
+                    projectToken="phc_same_token"
+                    clientOptions={{
+                        before_send: (event) => event,
+                        tracing_headers: ['example.com'],
+                        autocapture: { url_allowlist: [/^https:\/\/example\.com/i] },
+                        bootstrap: { featureFlagPayloads: { nested: { a: { b: { c: 1 } } } } },
+                    }}
+                >
+                    {children}
+                </ClientPostHogProvider>
+            )
+        }
+
+        try {
+            render(
+                <React.Suspense
+                    fallback={
+                        <ClientPostHogProvider
+                            projectToken="phc_same_token"
+                            clientOptions={{ opt_out_capturing_by_default: true }}
+                        >
+                            <div data-testid="suspense-fallback-same-token">Fallback</div>
+                        </ClientPostHogProvider>
+                    }
+                >
+                    <InlineConfiguredProvider>
+                        <SuspendingChild />
+                    </InlineConfiguredProvider>
+                </React.Suspense>
+            )
+
+            expect(screen.getByTestId('suspense-fallback-same-token')).toBeInTheDocument()
+            expect(mockPostHogJs.init).toHaveBeenCalledTimes(1)
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+            expect(String(warnSpy.mock.calls[0]?.[0] ?? '')).toContain('PostHog was already initialized')
+
+            // Resolving Suspense re-renders InlineConfiguredProvider with fresh inline function/array/RegExp/nested object
+            // references, which should adopt its own init with no additional warning.
+            await act(async () => {
+                resolveSuspense()
+                await suspensePromise
+            })
+
+            expect(screen.getByTestId('suspense-child-same-token')).toBeInTheDocument()
+            expect(warnSpy).toHaveBeenCalledTimes(1)
         } finally {
             ;(mockPostHogJs.init as vi.Mock).mockReset()
             warnSpy.mockRestore()

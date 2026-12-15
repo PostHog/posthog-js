@@ -6,7 +6,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { PostHogContext, useFeatureFlagEnabled } from '@posthog/react'
 import { posthog as posthogJs } from 'posthog-js'
 import { PostHogProvider } from '../src/app/PostHogProvider'
-import { ClientPostHogProvider } from '../src/client/ClientPostHogProvider'
+import { ClientPostHogProvider as ServerClientPostHogProvider } from '../src/app/ClientPostHogProvider.server'
+import { ClientPostHogProvider, PostHogClientBoundary } from '../src/client/ClientPostHogProvider'
 import { useFeatureFlag } from '../src/client/hooks'
 
 vi.mock('posthog-js', () => {
@@ -206,5 +207,66 @@ describe('ClientPostHogProvider (SSR)', () => {
         } finally {
             warnSpy.mockRestore()
         }
+    })
+
+    describe('server-entry ClientPostHogProvider wrapper (react-server / edge)', () => {
+        it('rejects secret keys on the server before constructing PostHogClientBoundary', () => {
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+
+            try {
+                const element = ServerClientPostHogProvider({
+                    projectToken: 'phx_server_secret_key',
+                    children: <div>Safe child</div>,
+                })
+
+                expect((element as React.ReactElement).type).toBe(React.Fragment)
+                expect(renderToStaticMarkup(element)).toBe('<div>Safe child</div>')
+                expect(mockPostHogJs.init).not.toHaveBeenCalled()
+                expect(warnSpy).toHaveBeenCalledTimes(1)
+                expect(String(warnSpy.mock.calls[0][0])).toContain('phx_')
+                expect(String(warnSpy.mock.calls[0][0])).not.toContain('phx_server_secret_key')
+            } finally {
+                warnSpy.mockRestore()
+            }
+        })
+
+        it('returns children without PostHogClientBoundary when projectToken is missing', () => {
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+
+            try {
+                const element = ServerClientPostHogProvider({
+                    children: <div>No token child</div>,
+                })
+
+                expect((element as React.ReactElement).type).toBe(React.Fragment)
+                expect(renderToStaticMarkup(element)).toBe('<div>No token child</div>')
+                expect(warnSpy).toHaveBeenCalledTimes(1)
+            } finally {
+                warnSpy.mockRestore()
+            }
+        })
+
+        it('hands off valid tokens to PostHogClientBoundary with resolved clientOptions', () => {
+            process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://eu.i.posthog.com'
+            const element = ServerClientPostHogProvider({
+                projectToken: 'phc_valid_server_token',
+                clientOptions: { api_host: '/ingest' },
+                children: <div>Valid child</div>,
+            })
+
+            const boundary = element as React.ReactElement<{
+                projectToken: string
+                clientOptions: Record<string, unknown>
+            }>
+            expect(boundary.type).toBe(PostHogClientBoundary)
+            expect(boundary.props.projectToken).toBe('phc_valid_server_token')
+            expect(boundary.props.clientOptions).toEqual(
+                expect.objectContaining({
+                    api_host: '/ingest',
+                    ui_host: 'https://eu.posthog.com',
+                })
+            )
+            expect(renderToStaticMarkup(element)).toBe('<div>Valid child</div>')
+        })
     })
 })
