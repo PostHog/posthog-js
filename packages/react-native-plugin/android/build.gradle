@@ -28,6 +28,11 @@ def getExtOrIntegerDefault(name) {
 android {
   namespace "com.posthogreactnativeplugin"
 
+  // Lets JVM tests build a React context: android.jar stubs return defaults instead of throwing.
+  testOptions {
+    unitTests.returnDefaultValues = true
+  }
+
   compileSdkVersion getExtOrIntegerDefault("compileSdkVersion")
 
   defaultConfig {
