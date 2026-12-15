@@ -2,7 +2,7 @@
     "name": "example-ai-langgraph",
     "version": "0.1.0",
     "private": true,
-    "packageManager": "pnpm@10.33.0",
+    "packageManager": "pnpm@10.34.9",
     "scripts": {
         "agent": "tsx agent.ts"
     },

@@ -1,5 +1,12 @@
 import { PostHog } from './posthog-rn'
-import { PostHogAutocaptureElement, JsonType } from '@posthog/core'
+import {
+  PostHogAutocaptureElement,
+  JsonType,
+  anchoredSSNRegex,
+  containsAnyCreditCardNumber,
+  maxCheckedElementValueLength,
+  removeCreditCardNumbers,
+} from '@posthog/core'
 import { PostHogAutocaptureOptions } from './types'
 
 interface Element {
@@ -62,6 +69,24 @@ const sanitiseLabel = (label: string): string => {
 export const defaultPostHogLabelProp = 'ph-label'
 
 const captureAttributePrefix = 'data-ph-capture-attribute-'
+
+// Card numbers and SSNs are kept out of autocapture with the browser's checks, shared through @posthog/core.
+// Text loses just the card numbers and SSNs in it; a prop or capture attribute that holds one is not captured at all.
+const isSafeValue = (value: string): boolean => {
+  if (value.length > maxCheckedElementValueLength) {
+    return false
+  }
+  const trimmed = value.trim()
+  return !containsAnyCreditCardNumber(trimmed) && !anchoredSSNRegex.test(trimmed)
+}
+
+const makeSafeText = (text: string): string => {
+  if (text.length > maxCheckedElementValueLength) {
+    return ''
+  }
+  const safeText = removeCreditCardNumbers(text.split(/(\s+)/).filter(isSafeValue).join(''))
+  return safeText === text ? text : safeText.replace(/ {2,}/g, ' ').trim()
+}
 
 // react-native-web internals; skipped only where RNW puts them, so a same-named app component is kept.
 // Verified against RNW 0.20.0 and 0.21.2: createElement wraps in LocaleProvider only when
@@ -203,7 +228,12 @@ const captureFromEvent = (
 
         if (key.indexOf(captureAttributePrefix) === 0) {
           const propertyKey = key.slice(captureAttributePrefix.length)
-          if (propertyKey && ['string', 'number', 'boolean'].includes(typeof value) && value !== '') {
+          if (
+            propertyKey &&
+            ['string', 'number', 'boolean'].includes(typeof value) &&
+            value !== '' &&
+            isSafeValue(String(value))
+          ) {
             elAutocaptureProperties[propertyKey] = value as JsonType
           }
         }
@@ -220,9 +250,15 @@ const captureFromEvent = (
             // Skip style capturing if it fails (e.g., animated styles)
           }
         } else if (['string', 'number', 'boolean'].includes(typeof value)) {
+          const text = typeof value === 'string' ? value : JSON.stringify(value)
           if (key === 'children') {
-            el.$el_text = typeof value === 'string' ? value : JSON.stringify(value)
-          } else {
+            const safeText = makeSafeText(text)
+            // text that was only a card number or SSN is left out
+            if (safeText !== '' || text === '') {
+              el.$el_text = safeText
+            }
+          } else if (key === customLabelProp || isSafeValue(text)) {
+            // the label prop is the app's own name for the element and becomes its tag_name, so it isn't checked
             el[`attr__${key}`] = value as JsonType
           }
         }

@@ -18,6 +18,7 @@ export class MutationThrottler {
     private _bytesRefillRate: number
     private _byteBudgetDisabled: boolean
     private _byteTokens: number
+    private _attachAllowance: number
     private _lastByteRefill: number = Date.now()
     private _resyncIntervalMs: number
     private _resyncTimer: ReturnType<typeof setTimeout> | undefined
@@ -49,6 +50,7 @@ export class MutationThrottler {
         this._bytesRefillRate = this._options.bytesRefillRate ?? DEFAULT_MUTATION_BYTES_REFILL_RATE
         this._byteBudgetDisabled = !Number.isFinite(this._bytesBucketSize) || this._bytesBucketSize <= 0
         this._byteTokens = this._bytesBucketSize
+        this._attachAllowance = this._bytesBucketSize
         const resyncIntervalMs = this._options.resyncIntervalMs
         // guard against 0 (the "scheduled snapshots disabled" config value) and other
         // non-positive values: a zero cooldown would take a full snapshot per dropped mutation
@@ -155,12 +157,20 @@ export class MutationThrottler {
 
         this._refillByteBudget()
         const eventBytes = estimateCompressedEventSize(event)
-        if (eventBytes > this._byteTokens) {
+        // The player rebuilds a cross-origin iframe from its attach event alone, so an attach may borrow up to
+        // one bucket per full snapshot beyond the shared balance (a checkout's stored and fresh copies). The borrow
+        // comes from its own allowance, so the shared balance never goes into debt; a child can set the flag, so it is bounded.
+        const fromShared = data.isAttachIframe ? Math.min(eventBytes, this._byteTokens) : eventBytes
+        const borrowed = eventBytes - fromShared
+        if (data.isAttachIframe ? borrowed > this._attachAllowance : eventBytes > this._byteTokens) {
             this._options.onDroppedOversizedMutation?.(eventBytes)
             this._scheduleResync()
             return
         }
-        this._byteTokens -= eventBytes
+        this._byteTokens -= fromShared
+        if (data.isAttachIframe) {
+            this._attachAllowance -= borrowed
+        }
 
         return event
     }
@@ -183,9 +193,11 @@ export class MutationThrottler {
 
     // Called by the recorder on every full snapshot. Only clears per-node state: full snapshots
     // renumber rrweb nodes, but happen mid-session, so refilling the byte budget here would let
-    // each resync hand back a fresh bucket. The budget refills only in stop().
+    // each resync hand back a fresh bucket. The budget refills only in stop(). The attach allowance
+    // is restored here: the checkout re-emits its iframe attach events right after the snapshot.
     public reset() {
         this._loggedTracker = {}
+        this._attachAllowance = this._bytesBucketSize
         if (this._resyncTimer) {
             clearTimeout(this._resyncTimer)
             this._resyncTimer = undefined

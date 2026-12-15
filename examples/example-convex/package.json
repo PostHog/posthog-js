@@ -2,7 +2,7 @@
     "name": "example-convex",
     "version": "0.1.0",
     "private": true,
-    "packageManager": "pnpm@10.23.0",
+    "packageManager": "pnpm@10.34.9",
     "scripts": {
         "dev": "run-p -r 'dev:*'",
         "dev:backend": "convex dev --typecheck-components",
@@ -31,6 +31,6 @@
         "@vitejs/plugin-react": "^6.0.1",
         "npm-run-all2": "8.0.4",
         "typescript": "^6.0.3",
-        "vite": "^8.0.12"
+        "vite": "^8.4.2"
     }
 }

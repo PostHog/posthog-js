@@ -1,5 +1,33 @@
 # @posthog/mcp
 
+## 1.15.1
+
+### Patch Changes
+
+- [#6173](https://github.com/PostHog/posthog-js/pull/6173) [`fa6f5fd`](https://github.com/PostHog/posthog-js/commit/fa6f5fd20ef3c9a344655435e113429a583e532f) Thanks [@abhiramshaji-cyber](https://github.com/abhiramshaji-cyber)! - `posthog.shutdown()` now waits for MCP captures still inside an async `beforeSend`, so `instrumentFastMCP` hosts no longer lose them. This needs posthog-node 5.8.1 or later for `shutdown()`, and 5.39.2 or later for hosts that only call `posthog.flush()`.
+  (2026-12-13)
+
+## 1.15.0
+
+### Minor Changes
+
+- [#6147](https://github.com/PostHog/posthog-js/pull/6147) [`f762d4f`](https://github.com/PostHog/posthog-js/commit/f762d4fb9b0435711b5e7517dd3eeee97cf25a4a) Thanks [@gesh](https://github.com/gesh)! - Record the capabilities a request declares in `_meta` (`io.modelcontextprotocol/clientCapabilities`, MCP revision 2026-07-28) as `$mcp_client_capabilities` on every MCP event of that request, and accept `requestMeta` on every `PostHogMCP` capture method.
+  (2026-12-11)
+
+## 1.14.3
+
+### Patch Changes
+
+- [#6135](https://github.com/PostHog/posthog-js/pull/6135) [`2995a15`](https://github.com/PostHog/posthog-js/commit/2995a15b610140787691f20d8ed1ffa5797d5af6) Thanks [@AyobamiH](https://github.com/AyobamiH)! - An `isError` tool result whose text starts with an error name, such as `TypeError: ...`, is now reported with type `Error` and its full text, the same as when error-message capture is off. Error-tracking groups for these failures may change after upgrading.
+  (2026-12-10)
+
+## 1.14.2
+
+### Patch Changes
+
+- [#6126](https://github.com/PostHog/posthog-js/pull/6126) [`bfb4c35`](https://github.com/PostHog/posthog-js/commit/bfb4c3575d4b837ffb4bd832c0063cc0948c21f5) Thanks [@marandaneto](https://github.com/marandaneto)! - `instrument()` now logs a warning when a high-level `McpServer` comes from an MCP SDK release with known security advisories (`@modelcontextprotocol/sdk` before 1.32.0 or `@modelcontextprotocol/server` before 2.3.0). Instrumentation still proceeds, and the supported peer versions are unchanged.
+  (2026-12-10)
+
 ## 1.14.1
 
 ### Patch Changes

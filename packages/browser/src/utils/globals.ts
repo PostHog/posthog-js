@@ -195,7 +195,30 @@ export type PostHogExtensionKind =
     | 'product-tours'
     | 'dead-clicks-autocapture'
     | 'remote-config'
+    | 'web-experiments'
+    | 'webmcp'
+    | 'network-metrics'
     | ExternalExtensionKind
+
+/** Returns the sanitized form of `html` for the parsing context of each target element. */
+export type HtmlSanitizerFactory = (html: string) => (element: Element) => string
+
+/**
+ * One finished WebMCP tool call, handed from the core instrumentation to the lazily loaded capture code.
+ * Cores load whichever webmcp.js the CDN serves, so never rename or remove fields; only add optional ones.
+ */
+export interface WebMCPToolCall {
+    /** The instances that instrumented the tool; each decides whether it captures. */
+    instances: Iterable<PostHog>
+    tool: { name: string; description?: string }
+    timestamp: Date
+    duration: number
+    failure?: { error: unknown; errorResult: boolean }
+    /** Raw `context` argument, present only when the SDK injected that parameter. */
+    intent?: unknown
+    /** Raw `llm_model` argument, present only when the SDK injected that parameter. */
+    model?: unknown
+}
 
 export interface LazyLoadedSessionRecordingInterface {
     readonly supportsSelectMasking?: boolean
@@ -277,6 +300,8 @@ interface PostHogExtensions {
         // see rrweb/src/record/observer.ts
         getObserverInitFailures?: () => string[] | undefined
         resetSnapshotCostState?: () => void
+        // the session recorder currently driving `record`; set and cleared by the recorder itself
+        recorderOwner?: object
     }
     rrwebPlugins?: { getRecordConsolePlugin: any; getRecordNetworkPlugin?: any }
     generateSurveys?: (posthog: PostHog, isSurveysEnabled: boolean) => any | undefined
@@ -319,6 +344,16 @@ interface PostHogExtensions {
     }
     initSessionRecording?: ((ph: PostHog, documentWasEverVisible?: boolean) => LazyLoadedSessionRecordingInterface) & {
         supportsSelectMasking?: boolean
+    }
+    webExperiments?: {
+        createHtmlSanitizer?: HtmlSanitizerFactory
+    }
+    webMCP?: {
+        captureToolCall?: (call: WebMCPToolCall) => void
+    }
+    // Cores load whichever network-metrics.js the CDN serves, so keep this signature compatible.
+    networkMetrics?: {
+        start?: (instance: PostHog, isPostHogXHR: (xhr: XMLHttpRequest) => boolean) => () => void
     }
     initConversations?: (config: ConversationsRemoteConfig, posthog: PostHog) => LazyLoadedConversationsInterface
 }

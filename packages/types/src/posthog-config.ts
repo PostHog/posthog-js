@@ -1031,6 +1031,7 @@ export interface SessionRecordingOptions {
     /**
      * ADVANCED: the sustained mutation byte budget, in bytes per second.
      * Mutation events beyond the budget are dropped and the recording resyncs with a full snapshot.
+     * An iframe attach event may borrow up to one burst allowance per full snapshot beyond the remaining budget.
      * Only takes effect when `__mutationBytesBucketSize` is set.
      * Normally only altered alongside posthog support guidance.
      *
@@ -1040,7 +1041,7 @@ export interface SessionRecordingOptions {
 
     /**
      * ADVANCED: enables the mutation byte budget by setting its burst allowance, in bytes.
-     * Also the largest single mutation event that will be recorded.
+     * Also the largest single mutation event that will be recorded; an iframe attach event can be up to twice this.
      * Unset (the default), the byte budget is off. 1048576 (1MB) is a sensible starting point.
      * Normally only altered alongside posthog support guidance.
      *
@@ -1385,6 +1386,9 @@ export interface BrowserMetricsConfig extends MetricsConfig {
      * requests; skip them with a `name` function that returns `null`. Each transport is measured to the
      * boundary its API exposes: a `fetch` to its response headers, an
      * `XMLHttpRequest` to the end of its response body.
+     * The recording code loads lazily from `network-metrics.js`; `array.no-external.js` and `posthog-js/no-external`
+     * bundle it. `module.slim.no-external`, or any build with `disable_external_dependency_loading: true`, needs
+     * `import 'posthog-js/dist/network-metrics'`. Requests made before `network-metrics.js` loads are not recorded.
      *
      * @default undefined
      */
@@ -1871,9 +1875,10 @@ export interface PostHogConfig {
      *
      * Claims are forwarded to products such as conversations only when
      * `identity_distinct_id` and `identity_hash` are also present. Claim
-     * verification and consumption happen server-side.
+     * verification and consumption happen server-side. Pass `expires_at`
+     * (a Unix timestamp in seconds) when the server signs the claim with an expiry.
      */
-    identity_claims?: Record<string, { value: string; hash: string }>
+    identity_claims?: Record<string, { value: string; hash: string; expires_at?: number }>
 
     /**
      * Determines whether PostHog should disable web experiments.
@@ -2035,6 +2040,7 @@ export interface PostHogConfig {
     /**
      * Determines the key for the cookie / local storage used to store the information about whether users are opted in/out of capturing.
      * When `null`, we used a key based on your token.
+     * An opt-out also stores its time under the same key with `_out_at` appended, in the same cookie / local storage.
      *
      * @default null
      * @see `ConsentManager._storageKey`
@@ -2079,6 +2085,11 @@ export interface PostHogConfig {
 
     /**
      * A function that is called when a request to the PostHog API fails.
+     *
+     * This includes requests that get no HTTP response at all, such as ones blocked by an ad blocker or lost
+     * to a network error, CORS or a timeout. Those have `statusCode` 0. `error` holds the underlying error when
+     * the transport reports one, and can be missing, for example when an XHR request fails without timing out.
+     * It is called for every failed attempt, so a request that is retried can call it more than once.
      *
      * @param error - The `RequestResponse` object that occurred.
      */
@@ -2582,6 +2593,9 @@ export interface PostHogConfig {
      * PostHog wraps tools registered after the SDK initializes. Tool inputs and outputs are not captured.
      * Metadata options are applied when each tool registers. Changing them does not update registered schemas;
      * re-register the tool to apply the new options.
+     * The capture code loads lazily from `webmcp.js`. Builds that cannot load external scripts, or configs with
+     * `disable_external_dependency_loading: true`, need a bundle with extensions included or
+     * `import 'posthog-js/dist/webmcp'`. Calls that finish before `webmcp.js` loads are not captured.
      *
      * @default false
      */

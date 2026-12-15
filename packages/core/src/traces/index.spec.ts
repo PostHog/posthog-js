@@ -2899,6 +2899,24 @@ describe('PostHogTraces', () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('failed 8 times in a row'))
     })
 
+    it('does not charge the head batch for sends cancelled locally', async () => {
+      mockInstance._sendTracesBatch.mockResolvedValue({
+        kind: 'retry-later',
+        error: new Error('cancelled'),
+        cancelled: true,
+      })
+      const traces = createTraces({ flushIntervalMs: 1000 })
+      traces.startSpan('first').end()
+
+      for (let i = 0; i < 12; i++) {
+        await traces.flush()
+        await vi.advanceTimersByTimeAsync(310_000)
+      }
+
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('times in a row'))
+      expect((traces as any)._queue).toHaveLength(1)
+    })
+
     it('charges the budget for a timer-path failure after the wait was served out', async () => {
       // The exemption is narrow: an attempt made *early*, inside a window that
       // has not elapsed. A retry the timer fired at the deadline has served the

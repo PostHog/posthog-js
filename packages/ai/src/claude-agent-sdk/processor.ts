@@ -239,6 +239,9 @@ interface QueryState {
   // One model call can deliver its blocks over several assistant messages, so
   // the content of a turn accumulates until the turn closes.
   pendingOutput: ClaudeAgentContentItem[]
+  // Number of assistant blocks behind `pendingOutput`. Skipped blocks (redacted
+  // thinking) add no item there but still take a stream index.
+  pendingBlockCount: number
 }
 
 /**
@@ -410,7 +413,7 @@ export class PostHogClaudeAgentProcessor {
         try {
           state.tracker.finishCurrent()
           await this._captureCompletedGenerations(state, trace, failure)
-          if (!state.tracker.sawStreamEvents && state.pendingOutput.length > 0) {
+          if (!state.tracker.sawStreamEvents && state.pendingBlockCount > 0) {
             state.generationIndex += 1
             await this._captureGeneration(
               {
@@ -467,6 +470,7 @@ export class PostHogClaudeAgentProcessor {
           : [],
       generationIndex: 0,
       pendingOutput: [],
+      pendingBlockCount: 0,
       totalCost: 0,
     }
   }
@@ -592,6 +596,7 @@ export class PostHogClaudeAgentProcessor {
       state.turnCaptured = true
       await this._captureGeneration(generation, state, trace, {}, result)
       state.pendingOutput = []
+      state.pendingBlockCount = 0
       generation = state.tracker.popCompleted()
     }
   }
@@ -619,7 +624,8 @@ export class PostHogClaudeAgentProcessor {
     }
 
     if (!message.parent_tool_use_id) {
-      state.pendingOutput.push(...formatAssistantBlocks(message.message?.content, this._client))
+      state.pendingOutput.push(...formatAssistantBlocks(blocks, this._client))
+      state.pendingBlockCount += blocks.length
     }
   }
 
@@ -642,7 +648,7 @@ export class PostHogClaudeAgentProcessor {
       output: formatContent(
         formatOutput([
           ...state.pendingOutput,
-          ...(generation.streamedOutput?.slice(state.pendingOutput.length).filter(Boolean) ?? []),
+          ...(generation.streamedOutput?.slice(state.pendingBlockCount).filter(Boolean) ?? []),
         ]),
         this._client
       ),
@@ -824,6 +830,7 @@ export class PostHogClaudeAgentProcessor {
         state.tracker.setPendingInput([{ role: 'system', content: state.systemPrompt }])
       }
       state.pendingOutput = []
+      state.pendingBlockCount = 0
     }
   }
 

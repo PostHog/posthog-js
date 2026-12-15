@@ -5,6 +5,8 @@ const { dirname, join } = require('node:path')
 
 const packageRoot = join(__dirname, '..')
 const fixtureRoot = mkdtempSync(join(tmpdir(), 'posthog-ai-otel-module-load-'))
+// pnpm injects NODE_PATH and an ESM resolve hook into scripts; they would let the fixture resolve packages that must stay absent.
+const env = { ...process.env, NODE_PATH: '', NODE_OPTIONS: '' }
 
 function findPackageRoot(packageName) {
   let directory = dirname(require.resolve(packageName, { paths: [packageRoot] }))
@@ -69,7 +71,7 @@ try {
       '--eval',
       `${assertStrictLayout}\nconst { PostHogSpanProcessor } = require('@posthog/ai/otel'); new PostHogSpanProcessor({ projectToken: 'phc_test' }).shutdown().catch(error => { console.error(error); process.exitCode = 1 })`,
     ],
-    { cwd: fixtureRoot, stdio: 'inherit' }
+    { cwd: fixtureRoot, env, stdio: 'inherit' }
   )
   execFileSync(
     process.execPath,
@@ -78,7 +80,7 @@ try {
       '--eval',
       `const { PostHogSpanProcessor } = await import('@posthog/ai/otel'); await new PostHogSpanProcessor({ projectToken: 'phc_test' }).shutdown()`,
     ],
-    { cwd: fixtureRoot, stdio: 'inherit' }
+    { cwd: fixtureRoot, env, stdio: 'inherit' }
   )
 } finally {
   rmSync(fixtureRoot, { recursive: true, force: true })

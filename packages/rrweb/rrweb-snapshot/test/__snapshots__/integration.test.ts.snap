@@ -351,6 +351,20 @@ exports[`integration tests > [html file]: cors-style-sheet.html 1`] = `
   <body></body></html>"
 `;
 
+exports[`integration tests > [html file]: css-urls-above-root.html 1`] = `
+"<!DOCTYPE html><html lang=\\"en\\"><head>
+    <meta charset=\\"UTF-8\\" />
+    <title>css urls that climb above the site root</title>
+    <style>.from-stylesheet { border-image-source: url(\\"http://localhost:3030/images/robot.png\\"); }</style>
+    <style>.from-style-element { background-image: url(\\"http://localhost:3030/images/robot.png\\"); }</style>
+  </head>
+  <body>
+    <div class=\\"from-stylesheet from-style-element\\"></div>
+    <div style=\\"background-image: url('http://localhost:3030/images/robot.png')\\"></div>
+    <div style=\\"background-image: url(http://localhost:3030/images/robot.png)\\"></div>
+  </body></html>"
+`;
+
 exports[`integration tests > [html file]: dialog.html 1`] = `
 "<html><head></head><body>
     <dialog>I'm a dialog</dialog>
