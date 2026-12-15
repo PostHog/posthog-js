@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.461.1
+
+### Patch Changes
+
+- [#6208](https://github.com/PostHog/posthog-js/pull/6208) [`2ae9416`](https://github.com/PostHog/posthog-js/commit/2ae9416eed4c36de0043c65456a7854fc5d3712a) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Read `document.cookie` less often during `init()` and `capture()` when using `localStorage+cookie` persistence
+  (2026-12-15)
+
 ## 1.461.0
 
 ### Minor Changes
