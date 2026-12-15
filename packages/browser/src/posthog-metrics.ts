@@ -104,7 +104,6 @@ export class PostHogMetrics implements Extension {
             ? undefined
             : getExtensionLoader(this._instance)
         if (!loadExternalDependency) {
-            this._networkMetricsLoad = 'failed'
             this._logger.warn(
                 'metrics.network needs network-metrics.js, which this build cannot load. Use a build with extensions bundled or import posthog-js/dist/network-metrics.'
             )

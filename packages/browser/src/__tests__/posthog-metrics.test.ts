@@ -422,6 +422,16 @@ describe('posthog-metrics', () => {
                 expect(loadExternalDependency).not.toHaveBeenCalled()
                 expect(isFetchWrapped()).toBe(false)
             })
+
+            it('loads network-metrics.js once external dependency loading is re-enabled', () => {
+                Object.assign(mockPostHog.config, { disable_external_dependency_loading: true })
+                metrics.initialize()
+
+                Object.assign(mockPostHog.config, { disable_external_dependency_loading: false })
+                metrics.onConfigChange()
+
+                expect(loadExternalDependency).toHaveBeenCalledTimes(1)
+            })
         })
     })
 })
