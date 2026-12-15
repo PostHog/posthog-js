@@ -588,16 +588,25 @@ describe('posthog-metrics', () => {
             expect(sentMetrics()[0].sum.dataPoints[0].asDouble).toBe(2000)
         })
 
-        it('logs a beforeSend that throws before metrics.js arrives', () => {
+        it('logs and drops a sample whose beforeSend throws before metrics.js arrives', async () => {
             const error = new Error('boom')
             mockPostHog.config.metrics = {
-                beforeSend: () => {
-                    throw error
+                beforeSend: (m) => {
+                    if (m.name === 'broken') {
+                        throw error
+                    }
+                    return m
                 },
             }
             metrics.count('broken')
+            metrics.count('allowed')
 
             expect(mockLogger.error).toHaveBeenCalledWith('Error in beforeSend function for metric:', error)
+
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics().map((metric) => metric.name)).toEqual(['allowed'])
         })
 
         it('ignores option keys that would overwrite the sample fields', async () => {
