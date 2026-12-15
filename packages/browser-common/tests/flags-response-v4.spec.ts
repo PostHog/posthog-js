@@ -171,7 +171,7 @@ afterEach(() => {
 describe('the /flags?v=4 response', () => {
     it('reads the contract fixtures of the release that posthog-node records', () => {
         const source = load('SOURCE.json')
-        expect(source.release).toBe('1.43.0')
+        expect(source.release).toBe('1.43.1')
         expect(source.contract_version).toBe('13.1.0')
         for (const name of ['readers.json', 'responses.json', 'legacy_projection.json', 'v2_value_evaluation.json']) {
             const digest = createHash('sha256')

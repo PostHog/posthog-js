@@ -1,8 +1,8 @@
 {
   "description": "Copied unchanged from the released feature flag rules v2 contract in PostHog/posthog-sdk-test-harness. Do not edit these files; copy a newer release instead.",
   "repository": "https://github.com/PostHog/posthog-sdk-test-harness",
-  "release": "1.43.0",
-  "revision": "c6c7d5c932d67bdfab97744627965f65062f2c19",
+  "release": "1.43.1",
+  "revision": "ea70d217a5d72751385e45855b70eca5d218c35b",
   "contract_directory": "contracts/feature_flag_rules_v2",
   "contract_version": "13.1.0",
   "files": {

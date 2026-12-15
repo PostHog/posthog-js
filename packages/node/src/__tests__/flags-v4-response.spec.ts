@@ -135,7 +135,7 @@ describe('the /flags?v=4 response', () => {
 
   it('vendors the contract fixtures unchanged from the recorded release', () => {
     const source = load('SOURCE.json')
-    expect(source.release).toBe('1.43.0')
+    expect(source.release).toBe('1.43.1')
     expect(source.contract_version).toBe('13.1.0')
     for (const [name, entry] of Object.entries<any>(source.files)) {
       const digest = createHash('sha256')
