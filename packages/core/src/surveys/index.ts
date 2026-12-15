@@ -22,9 +22,9 @@ export { canSurveyActivateRepeatedly, doesSurveyActivateByEvent, isSurveyIterati
 export { getSurveyIterationKey, isSurveyKeyForSurvey, type SurveyWithIteration } from './keys'
 export { shouldHideLinkQuestionButton } from './link-question'
 export {
-  getActionStepPropertyFilters,
   isMatchingRegex,
   isValidRegex,
+  matchActionStepProperties,
   matchPropertyFilters,
   propertyComparisons,
 } from './property-matching'

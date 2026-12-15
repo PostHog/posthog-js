@@ -86,4 +86,23 @@ describe('React Native survey activation', () => {
     capture('order confirmed')
     expect(result.current).toHaveLength(1)
   })
+
+  it('requires every filter when an action step filters the same key more than once', () => {
+    const steps = [
+      {
+        event: 'checkout',
+        properties: [
+          { key: 'amount', operator: 'gt' as const, value: 10 },
+          { key: 'amount', operator: 'lt' as const, value: 100 },
+        ],
+      },
+    ]
+    const { result, capture } = renderEligibleSurveys({ actions: { values: [{ id: 1, steps }] } })
+
+    capture('checkout', { amount: 5 })
+    capture('checkout', { amount: 150 })
+    expect(result.current).toEqual([])
+    capture('checkout', { amount: 50 })
+    expect(result.current).toHaveLength(1)
+  })
 })

@@ -378,17 +378,18 @@ export const propertyComparisons: Record<PropertyOperator, (targets: string[], v
     }),
 }
 
-/** Converts action-step properties to the same filter format as survey event triggers. */
-export function getActionStepPropertyFilters(properties: ActionStepType['properties']): PropertyFilters | undefined {
-  if (!properties?.length) {
-    return undefined
-  }
-
-  return properties.reduce<PropertyFilters>((filters, { key, value, operator }) => {
+/**
+ * Matches action-step property filters against event properties. Every filter must match, including
+ * repeated keys such as a `gt` and `lt` range on the same property.
+ */
+export function matchActionStepProperties(
+  properties: ActionStepType['properties'],
+  eventProperties: Properties | undefined
+): boolean {
+  return (properties ?? []).every(({ key, value, operator }) => {
     const values = Array.isArray(value) ? value.map(String) : value == null ? [] : [String(value)]
-    filters[key] = { values, operator: operator || 'exact' }
-    return filters
-  }, Object.create(null))
+    return matchPropertyFilters({ [key]: { values, operator: operator || 'exact' } }, eventProperties)
+  })
 }
 
 /**

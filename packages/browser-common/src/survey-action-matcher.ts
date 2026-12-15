@@ -2,7 +2,7 @@ import type { SurveyActionHost, SurveyCapturedEvent as CaptureResult } from './s
 import type { ActionStepType, SurveyActionType, SurveyElement } from './types/surveys'
 import { SimpleEventEmitter } from './utils/simple-event-emitter'
 import { isUndefined } from '@posthog/core'
-import { getActionStepPropertyFilters, matchPropertyFilters } from '@posthog/core/surveys'
+import { matchActionStepProperties } from '@posthog/core/surveys'
 import { extractTexts, extractHref, matchString, matchTexts } from './utils/elements-chain-utils'
 
 export class ActionMatcher {
@@ -210,6 +210,6 @@ export class ActionMatcher {
     }
 
     private _checkStepProperties(event?: CaptureResult, step?: ActionStepType): boolean {
-        return matchPropertyFilters(getActionStepPropertyFilters(step?.properties), event?.properties)
+        return matchActionStepProperties(step?.properties, event?.properties)
     }
 }

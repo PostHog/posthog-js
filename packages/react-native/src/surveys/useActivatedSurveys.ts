@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import type { PropertyFilters, Survey } from '@posthog/core'
-import { getActionStepPropertyFilters, matchPropertyFilters } from '@posthog/core/surveys'
+import type { Survey } from '@posthog/core'
+import type { Properties } from '@posthog/types'
+import { matchActionStepProperties, matchPropertyFilters } from '@posthog/core/surveys'
 import type { PostHog } from '../posthog-rn'
 
 const SURVEY_SHOWN_EVENT_NAME = 'survey shown'
 
 interface EventSurveyConfig {
   surveyId: string
-  propertyFilters?: PropertyFilters
+  matches: (properties: Properties | undefined) => boolean
 }
 
 export function useActivatedSurveys(posthog: PostHog, surveys: Survey[]): ReadonlySet<string> {
@@ -32,7 +33,7 @@ export function useActivatedSurveys(posthog: PostHog, surveys: Survey[]): Readon
       for (const event of survey.conditions?.events?.values ?? []) {
         register(event.name, {
           surveyId: survey.id,
-          propertyFilters: event.propertyFilters,
+          matches: (properties) => matchPropertyFilters(event.propertyFilters, properties),
         })
       }
       for (const action of survey.conditions?.actions?.values ?? []) {
@@ -41,7 +42,7 @@ export function useActivatedSurveys(posthog: PostHog, surveys: Survey[]): Readon
           if (step?.event && !step.selector && !step.text && !step.href && !step.url) {
             register(step.event, {
               surveyId: survey.id,
-              propertyFilters: getActionStepPropertyFilters(step.properties),
+              matches: (properties) => matchActionStepProperties(step.properties, properties),
             })
           }
         }
@@ -56,7 +57,7 @@ export function useActivatedSurveys(posthog: PostHog, surveys: Survey[]): Readon
         if (eventMap.has(payload.event)) {
           const configs = eventMap.get(payload.event) ?? []
           const matchingSurveyIds = configs
-            .filter((config) => matchPropertyFilters(config.propertyFilters, payload.properties))
+            .filter((config) => config.matches(payload.properties))
             .map((config) => config.surveyId)
 
           if (matchingSurveyIds.length > 0) {

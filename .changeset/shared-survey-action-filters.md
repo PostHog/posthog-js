@@ -3,4 +3,4 @@
 '@posthog/browser-common': patch
 ---
 
-Use the same action property filters in browser and React Native surveys.
+Require every action property filter when a step filters the same key more than once.
