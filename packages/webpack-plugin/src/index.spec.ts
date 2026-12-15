@@ -3,7 +3,7 @@ import os from 'os'
 import path from 'path'
 import type webpack from 'webpack'
 import { runSourcemapCli } from '@posthog/plugin-utils'
-import { PosthogWebpackPlugin } from './index'
+import { PosthogWebpackPlugin, resolveConfig } from './index'
 import type { ResolvedPluginConfig } from '@posthog/plugin-utils'
 
 const mockLoggerError = vi.hoisted(() => vi.fn())
@@ -69,6 +69,14 @@ function createCompiler(version: string | undefined): {
     } as unknown as webpack.Compiler
     return { compiler, sourceMapDevToolPlugin }
 }
+
+describe('resolveConfig', () => {
+    it('keeps a build that turned uploads off by default from uploading', () => {
+        const config = resolveConfig({ projectId: '1' }, { defaultEnabled: false })
+
+        expect(config.sourcemaps.enabled).toBe(false)
+    })
+})
 
 describe('PosthogWebpackPlugin', () => {
     let outputDirectory: string

@@ -556,6 +556,21 @@ describe('posthogRollupPlugin', () => {
             await expect(fs.access(path.join(dir, 'index.js.map'))).rejects.toThrow()
         })
 
+        it('deletes the CSS maps of an output with no chunks to upload', async () => {
+            const plugin = testPlugin(options)
+            vi.spyOn(console, 'log').mockImplementation(() => {})
+            vi.spyOn(console, 'warn').mockImplementation(() => {})
+            await fs.writeFile(path.join(dir, 'style.css.map'), '{}')
+
+            await plugin.writeBundle.handler({ dir } as OutputOptions, {
+                'style.css': { type: 'asset' },
+                'style.css.map': { type: 'asset' },
+            })
+
+            expect(runSourcemapCli).not.toHaveBeenCalled()
+            await expect(fs.access(path.join(dir, 'style.css.map'))).rejects.toThrow()
+        })
+
         it('keeps maps when deleteAfterUpload is off', async () => {
             const plugin = testPlugin({ ...options, sourcemaps: { deleteAfterUpload: false } })
 

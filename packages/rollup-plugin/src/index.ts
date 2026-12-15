@@ -421,7 +421,8 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                     console.log(
                         'No chunks found, skipping sourcemap processing for this stage. Your build may be multi-stage and this stage may not be relevant'
                     )
-                    return
+                    // A stage with only CSS still has maps that would ship.
+                    return skipUpload()
                 }
 
                 // Upload only — the chunk ids were injected in renderChunk, so
