@@ -56,6 +56,17 @@ export interface PluginConfig {
          * `symbol-set` to bind the uploaded symbol sets to a release instead.
          */
         releaseMode?: ReleaseMode
+        /**
+         * Fail the build when PostHog cannot process or upload the sourcemaps, for example because the
+         * personal API key is invalid. Defaults to `true`; set it to `false` to log the error and continue the build.
+         * Even with `false`, the build fails if sourcemaps that were not uploaded cannot be deleted, so they are not published.
+         * Watch builds (`webpack --watch`, `rollup --watch`, `vite build --watch`, `next dev`) always log the error and keep running.
+         * In `@posthog/nextjs-config` this applies to both webpack and Turbopack builds.
+         * A build that gives hog no credentials (no personal API key, no `hog auth login`, no CI trust policy that
+         * covers the run) skips the upload and continues either way. That includes a CI run whose trust policy
+         * stopped matching, which hog can't tell from a run the policy leaves out, such as a pull request.
+         */
+        failOnError?: boolean
     }
 }
 
@@ -74,6 +85,7 @@ export interface ResolvedPluginConfig extends Omit<PluginConfig, 'projectId' | '
         deleteAfterUpload: boolean
         batchSize?: number
         releaseMode: ReleaseMode
+        failOnError: boolean
     }
 }
 
@@ -134,6 +146,7 @@ export function resolveConfig(options: PluginConfig, resolveOptions?: ResolveCon
             build: userSourcemaps.build !== undefined ? String(userSourcemaps.build) : undefined,
             deleteAfterUpload: userSourcemaps.deleteAfterUpload ?? true,
             batchSize: userSourcemaps.batchSize,
+            failOnError: userSourcemaps.failOnError ?? true,
             // A build that doesn't upload never reads hog's environment, so a bad value there can't fail it.
             releaseMode: normalizeReleaseMode(
                 userSourcemaps.releaseMode ?? (enabled ? process.env.HOG_RELEASE_MODE : undefined)

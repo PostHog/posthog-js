@@ -48,7 +48,7 @@ type TestPlugin = {
     }
     writeBundle: {
         sequential: true
-        handler: (options: OutputOptions, bundle: Record<string, unknown>) => Promise<void>
+        handler: (this: unknown, options: OutputOptions, bundle: Record<string, unknown>) => Promise<void>
     }
 }
 
@@ -532,6 +532,7 @@ describe('posthogRollupPlugin', () => {
         })
 
         afterEach(async () => {
+            vi.restoreAllMocks()
             await fs.rm(dir, { recursive: true, force: true })
         })
 
@@ -563,13 +564,77 @@ describe('posthogRollupPlugin', () => {
             await expect(fs.access(path.join(dir, 'index.js.map'))).resolves.toBeUndefined()
         })
 
-        it('keeps maps when the upload fails', async () => {
-            const plugin = testPlugin(options)
+        const watchContext = { meta: { watchMode: true } }
+
+        it.each([
+            { name: 'fails the build', sourcemaps: {}, context: undefined, fails: true },
+            {
+                name: 'continues with failOnError off',
+                sourcemaps: { failOnError: false },
+                context: undefined,
+                fails: false,
+            },
+            // A failed hook stops a watch build from rebuilding.
+            { name: 'keeps a watch build running', sourcemaps: {}, context: watchContext, fails: false },
+        ])('deletes maps and $name when the upload fails', async ({ sourcemaps, context, fails }) => {
+            const plugin = testPlugin({ ...options, sourcemaps })
+            const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+            vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('upload failed'))
+            await fs.writeFile(path.join(dir, 'index.css.map'), '{}')
+
+            const run = plugin.writeBundle.handler.call(context, { dir } as OutputOptions, {
+                ...bundle,
+                'index.css.map': { type: 'asset' },
+            })
+
+            if (fails) {
+                await expect(run).rejects.toThrow('set sourcemaps.failOnError to false to continue the build')
+            } else {
+                await expect(run).resolves.toBeUndefined()
+                expect(error).toHaveBeenCalledWith(expect.any(String), 'upload failed')
+            }
+            await expect(fs.access(path.join(dir, 'index.js.map'))).rejects.toThrow()
+            await expect(fs.access(path.join(dir, 'index.css.map'))).rejects.toThrow()
+        })
+
+        it('keeps maps when the upload fails and deleteAfterUpload is off', async () => {
+            const plugin = testPlugin({ ...options, sourcemaps: { deleteAfterUpload: false } })
+            vi.spyOn(console, 'error').mockImplementation(() => {})
             vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('upload failed'))
 
             await expect(plugin.writeBundle.handler({ dir } as OutputOptions, bundle)).rejects.toThrow('upload failed')
 
             await expect(fs.access(path.join(dir, 'index.js.map'))).resolves.toBeUndefined()
+        })
+
+        it('fails even with failOnError off when maps that were not uploaded cannot be deleted', async () => {
+            // Those maps would ship the original sources with the site.
+            const plugin = testPlugin({ ...options, sourcemaps: { failOnError: false } })
+            vi.spyOn(console, 'error').mockImplementation(() => {})
+            vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('upload failed'))
+            vi.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('EPERM: operation not permitted'))
+
+            await expect(plugin.writeBundle.handler({ dir } as OutputOptions, bundle)).rejects.toThrow(
+                'Source maps were not uploaded and could not be deleted'
+            )
+        })
+
+        it('uploads nothing, deletes maps and fails the build when the release cannot be resolved', async () => {
+            const plugin = testPlugin(options)
+            vi.spyOn(console, 'error').mockImplementation(() => {})
+            vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.mocked(resolveReleaseId).mockRejectedValueOnce(new Error('release lookup failed'))
+            plugin.buildStart()
+
+            const rendered = await plugin.renderChunk.handler('console.log("app");', { fileName: 'index.js' })
+            const run = plugin.writeBundle.handler({ dir } as OutputOptions, bundle)
+
+            expect(rendered).toBeNull()
+            await expect(run).rejects.toThrow('release lookup failed')
+            expect(runSourcemapCli).not.toHaveBeenCalled()
+            await expect(fs.access(path.join(dir, 'index.js.map'))).rejects.toThrow()
         })
 
         it('excludes chunks without a chunk id from the upload', async () => {

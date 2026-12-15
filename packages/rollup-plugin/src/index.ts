@@ -83,6 +83,25 @@ async function renderAddon(addon: RolldownAddon | undefined, chunk: RenderedChun
     return (typeof addon === 'function' ? await addon(chunk) : addon) ?? ''
 }
 
+/** Deletes the files, warning about each one that remains. Returns the ones that remain. */
+async function deleteFiles(filePaths: string[], outcome: 'uploaded' | 'were not uploaded'): Promise<string[]> {
+    const results = await Promise.allSettled(filePaths.map((filePath) => fs.rm(filePath, { force: true })))
+    const undeleted: string[] = []
+    results.forEach((result, index) => {
+        if (result.status === 'rejected') {
+            undeleted.push(filePaths[index])
+            console.warn(
+                `PostHog sourcemaps ${outcome}, but failed to delete source map ${filePaths[index]}: ${result.reason}`
+            )
+        }
+    })
+    return undeleted
+}
+
+function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error)
+}
+
 function joinAddons(...addons: (string | undefined)[]): string {
     return addons.filter(Boolean).join('\n')
 }
@@ -97,6 +116,8 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
     let releaseIdPromise: Promise<string | undefined> | undefined
     let chunkFingerprint = createChunkFingerprint()
     let warnedAboutMissingRelease = false
+    // Set when the release can't be resolved. writeBundle then uploads nothing, like the webpack plugin.
+    let releaseError: unknown
     const chunkIdsByPreliminaryFileName = new Map<string, Set<string>>()
 
     // Lines that generateBundle still has to swap in (see SNIPPET_PLACEHOLDER), per rolldown output.
@@ -138,6 +159,7 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
             releaseIdPromise = undefined
             chunkFingerprint = createChunkFingerprint()
             warnedAboutMissingRelease = false
+            releaseError = undefined
             chunkIdsByPreliminaryFileName.clear()
             pendingSnippetLinesByPreliminaryFileName.clear()
         },
@@ -239,18 +261,30 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                     snippetLines ? `${SNIPPET_PLACEHOLDER}\n${fingerprint}` : fingerprint
                 )
                 rememberChunkId(chunk.fileName, chunkId)
-                return releaseIdPromise.then((releaseId) => {
-                    // A build that identifies no release still symbolicates from its chunk ids, so
-                    // this warns rather than failing, matching what hog does in the same
-                    // situation.
-                    if (!releaseId && !warnedAboutMissingRelease) {
-                        warnedAboutMissingRelease = true
-                        console.warn(
-                            '[posthog-rollup-plugin] no release could be resolved, injecting chunk ids only, so exceptions from this build will report no release. Set sourcemaps.releaseName and sourcemaps.releaseVersion, or build from a git repository or a supported CI environment.'
-                        )
+                return releaseIdPromise.then(
+                    (releaseId) => {
+                        // A build that identifies no release still symbolicates from its chunk ids, so
+                        // this warns rather than failing, matching what hog does in the same
+                        // situation.
+                        if (!releaseId && !warnedAboutMissingRelease) {
+                            warnedAboutMissingRelease = true
+                            console.warn(
+                                '[posthog-rollup-plugin] no release could be resolved, injecting chunk ids only, so exceptions from this build will report no release. Set sourcemaps.releaseName and sourcemaps.releaseVersion, or build from a git repository or a supported CI environment.'
+                            )
+                        }
+                        return inject(chunkId, releaseId)
+                    },
+                    (error) => {
+                        if (releaseError === undefined) {
+                            releaseError = error
+                            console.error(
+                                '[posthog-rollup-plugin] Error resolving the PostHog release:',
+                                errorMessage(error)
+                            )
+                        }
+                        return null
                     }
-                    return inject(chunkId, releaseId)
-                })
+                )
             },
         },
 
@@ -304,9 +338,15 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
             sequential: true,
             async handler(options: OutputOptions, bundle: { [fileName: string]: OutputAsset | OutputChunk }) {
                 if (!posthogOptions.sourcemaps.enabled) return
+                // A failed hook stops a watch build from rebuilding, so watch builds log errors instead.
+                const watchMode = !!(this?.meta as { watchMode?: boolean } | undefined)?.watchMode
+                const failOnError = posthogOptions.sourcemaps.failOnError && !watchMode
                 const filePaths: string[] = []
                 const mapDirectories = new Set<string>()
+                // Maps next to an uploaded chunk, which deleteAfterUpload removes after the upload.
                 const mapPaths: string[] = []
+                // Every JS and CSS map, which deleteAfterUpload removes when nothing was uploaded.
+                const allMapPaths: string[] = []
                 const basePaths: string[] = []
 
                 if (options.dir) {
@@ -319,7 +359,14 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
 
                 for (const fileName in bundle) {
                     const chunk = bundle[fileName]
-                    if (chunk.type !== 'chunk' || !JS_CHUNK_REGEX.test(fileName)) continue
+                    if (chunk.type === 'asset') {
+                        if (fileName.endsWith('.css.map')) allMapPaths.push(path.resolve(...basePaths, fileName))
+                        continue
+                    }
+                    if (!JS_CHUNK_REGEX.test(fileName)) continue
+
+                    const mapFileName = chunk.sourcemapFileName ?? `${fileName}.map`
+                    allMapPaths.push(path.resolve(...basePaths, mapFileName))
 
                     // Prebuilt chunks (`emitFile({type: 'prebuilt-chunk'})`) never
                     // pass through renderChunk and carry no chunk id — including
@@ -334,7 +381,6 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                     // upload no symbols. Fail fast instead. hog follows a visible
                     // map's sourceMappingURL, but only into the selected paths, so
                     // the map's directory joins the selection.
-                    const mapFileName = chunk.sourcemapFileName ?? `${fileName}.map`
                     if (mapFileName === `${fileName}.map`) {
                         mapPaths.push(path.resolve(...basePaths, mapFileName))
                     } else if (options.sourcemap !== 'hidden') {
@@ -349,6 +395,37 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                     }
                 }
 
+                // A failed upload must not ship the original sources that deleteAfterUpload
+                // promises to remove. Maps that were neither uploaded nor deleted would ship, so
+                // this fails even with failOnError: false. Watch builds are local and keep running.
+                async function deleteMapsWithoutUpload() {
+                    if (!posthogOptions.sourcemaps.deleteAfterUpload || allMapPaths.length === 0) return
+                    console.warn(
+                        '[posthog-rollup-plugin] PostHog sourcemaps were not uploaded; deleting them because deleteAfterUpload is enabled.'
+                    )
+                    const undeleted = await deleteFiles(allMapPaths, 'were not uploaded')
+                    if (undeleted.length > 0 && !watchMode) {
+                        throw new Error(
+                            `[posthog-rollup-plugin] Source maps were not uploaded and could not be deleted, so the build was stopped to avoid publishing them: ${undeleted.join(', ')}`
+                        )
+                    }
+                }
+
+                function failOrLog(error: unknown) {
+                    console.error('[posthog-rollup-plugin] Error running PostHog rollup plugin:', errorMessage(error))
+                    if (failOnError) {
+                        throw new Error(
+                            `PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): ${errorMessage(error)}`
+                        )
+                    }
+                }
+
+                if (releaseError !== undefined) {
+                    await deleteMapsWithoutUpload()
+                    failOrLog(releaseError)
+                    return
+                }
+
                 if (filePaths.length === 0) {
                     console.log(
                         'No chunks found, skipping sourcemap processing for this stage. Your build may be multi-stage and this stage may not be relevant'
@@ -360,40 +437,29 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                 // `error-tracking process` (which rewrites the files on disk) is not
                 // needed and would invalidate SRI hashes and content-hashed
                 // file names.
-                let uploaded = true
                 try {
                     await runSourcemapCli(posthogOptions, {
                         filePaths: [...filePaths, ...mapDirectories],
                         command: 'upload',
                     })
                 } catch (error) {
-                    if (!hogMissingCredentials(error, posthogOptions)) throw error
-                    uploaded = false
-                    console.warn(`[posthog-rollup-plugin] ${MISSING_CREDENTIALS_WARNING}`)
+                    // A build can't log in, so missing credentials never fail it.
+                    if (hogMissingCredentials(error, posthogOptions)) {
+                        console.warn(`[posthog-rollup-plugin] ${MISSING_CREDENTIALS_WARNING}`)
+                        await deleteMapsWithoutUpload()
+                        return
+                    }
+                    await deleteMapsWithoutUpload()
+                    failOrLog(error)
+                    return
                 }
 
                 // `--delete-after` also rewrites the .js files, so the plugin
-                // deletes the maps itself. Reached when the upload succeeded or
-                // was skipped for missing credentials. A failed upload throws
-                // above and keeps the maps around.
+                // deletes the maps itself. The sources are already in PostHog, so
+                // a map left behind only warns.
                 if (posthogOptions.sourcemaps.deleteAfterUpload) {
-                    const results = await Promise.allSettled(mapPaths.map((mapPath) => fs.rm(mapPath, { force: true })))
-                    const undeleted: string[] = []
-                    results.forEach((result, index) => {
-                        if (result.status === 'rejected') {
-                            undeleted.push(mapPaths[index])
-                            console.warn(
-                                `PostHog sourcemaps ${uploaded ? 'uploaded' : 'were not uploaded'}, but failed to delete source map ${mapPaths[index]}: ${result.reason}`
-                            )
-                        }
-                    })
-                    // Maps that were neither uploaded nor deleted would ship with the site. After an
-                    // upload the sources are already in PostHog, so a leftover map only warns.
-                    if (!uploaded && undeleted.length > 0) {
-                        throw new Error(
-                            `[posthog-rollup-plugin] Source maps were not uploaded and could not be deleted, so the build was stopped to avoid publishing them: ${undeleted.join(', ')}`
-                        )
-                    }
+                    const cssMapPaths = allMapPaths.filter((mapPath) => mapPath.endsWith('.css.map'))
+                    await deleteFiles([...mapPaths, ...cssMapPaths], 'uploaded')
                 }
             },
         },
