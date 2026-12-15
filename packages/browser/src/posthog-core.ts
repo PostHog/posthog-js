@@ -495,33 +495,45 @@ class DeprecatedWebPerformanceObserver {
 // (module.slim) only have when the app passes it in __extensionClasses.
 const CONFIGURED_EXTENSIONS: [
     option: string,
-    extension: keyof NonNullable<PostHogConfig['__extensionClasses']>,
     bundle: string,
+    extensions: (keyof NonNullable<PostHogConfig['__extensionClasses']>)[],
     isRequested: (config: Partial<PostHogConfig>) => boolean,
 ][] = [
-    ['autocapture', 'autocapture', 'AnalyticsExtensions', (c) => !!c.autocapture],
-    ['capture_heatmaps', 'heatmaps', 'AnalyticsExtensions', (c) => !!(c.capture_heatmaps || c.enable_heatmaps)],
-    ['capture_dead_clicks', 'deadClicksAutocapture', 'AnalyticsExtensions', (c) => !!c.capture_dead_clicks],
+    ['autocapture', 'AnalyticsExtensions', ['autocapture'], (c) => !!c.autocapture],
+    ['capture_heatmaps', 'AnalyticsExtensions', ['heatmaps'], (c) => !!(c.capture_heatmaps ?? c.enable_heatmaps)],
+    ['capture_dead_clicks', 'AnalyticsExtensions', ['deadClicksAutocapture'], (c) => !!c.capture_dead_clicks],
     [
         'capture_performance.web_vitals',
-        'webVitalsAutocapture',
         'AnalyticsExtensions',
+        ['webVitalsAutocapture'],
         (c) =>
             c.capture_performance === true || (isObject(c.capture_performance) && !!c.capture_performance.web_vitals),
     ],
-    ['capture_exceptions', 'exceptionObserver', 'ErrorTrackingExtensions', (c) => !!c.capture_exceptions],
+    [
+        'capture_exceptions',
+        'ErrorTrackingExtensions',
+        ['exceptionObserver', 'exceptions'],
+        (c) =>
+            isObject(c.capture_exceptions)
+                ? !!(
+                      c.capture_exceptions.capture_unhandled_errors ||
+                      c.capture_exceptions.capture_unhandled_rejections ||
+                      c.capture_exceptions.capture_console_errors
+                  )
+                : !!c.capture_exceptions,
+    ],
     [
         'tracing_headers',
-        'tracingHeaders',
         'TracingExtensions',
+        ['tracingHeaders'],
         (c) =>
             !!(c.tracing_headers ?? c.addTracingHeaders ?? c.__add_tracing_headers)?.length ||
             !!c.trace_propagation_targets?.length,
     ],
-    ['opt_in_site_apps', 'siteApps', 'SiteAppsExtensions', (c) => !!c.opt_in_site_apps],
-    ['capture_webmcp', 'webMCP', 'WebMCPExtensions', (c) => !!c.capture_webmcp],
-    ['logs.captureConsoleLogs', 'logs', 'LogsExtensions', (c) => !!c.logs?.captureConsoleLogs],
-    ['metrics.network', 'metrics', 'MetricsExtensions', (c) => !!c.metrics?.network],
+    ['opt_in_site_apps', 'SiteAppsExtensions', ['siteApps'], (c) => !!c.opt_in_site_apps],
+    ['capture_webmcp', 'WebMCPExtensions', ['webMCP'], (c) => !!c.capture_webmcp],
+    ['logs.captureConsoleLogs', 'LogsExtensions', ['logs'], (c) => !!c.logs?.captureConsoleLogs],
+    ['metrics.network', 'MetricsExtensions', ['metrics'], (c) => !!c.metrics?.network],
 ]
 
 /**
@@ -693,10 +705,10 @@ export class PostHog implements PostHogInterface {
         }
         this._hasWarnedAboutMissingExtensions = true
         const userConfig = this._originalUserConfig
-        CONFIGURED_EXTENSIONS.forEach(([option, extension, bundle, isRequested]) => {
-            if (!ext[extension] && isRequested(userConfig)) {
+        CONFIGURED_EXTENSIONS.forEach(([option, bundle, extensions, isRequested]) => {
+            if (extensions.some((extension) => !ext[extension]) && isRequested(userConfig)) {
                 logger.warn(
-                    `${option} is set, but the ${extension} extension is not loaded, so it has no effect. ` +
+                    `${option} is set, but ${bundle} is not loaded, so it has no effect. ` +
                         `With the slim bundle, spread ${bundle} from 'posthog-js/dist/extension-bundles' into __extensionClasses.`
                 )
             }

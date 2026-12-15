@@ -862,7 +862,7 @@ void exact`
 
             const extensionWarnings = () =>
                 warnSpy.mock.calls.filter((args: unknown[]) =>
-                    String(args[1]).includes('extension is not loaded, so it has no effect')
+                    String(args[1]).includes('is not loaded, so it has no effect')
                 )
 
             beforeEach(() => {
@@ -876,19 +876,28 @@ void exact`
             })
 
             it.each([
-                ['autocapture', { autocapture: true }],
-                ['heatmaps', { capture_heatmaps: true }],
-                ['deadClicksAutocapture', { capture_dead_clicks: true }],
-                ['webVitalsAutocapture', { capture_performance: { web_vitals: true } }],
-                ['webVitalsAutocapture', { capture_performance: true }],
-                ['exceptionObserver', { capture_exceptions: true }],
-                ['tracingHeaders', { tracing_headers: ['example.com'] }],
-                ['tracingHeaders', { trace_propagation_targets: ['example.com'] }],
-                ['siteApps', { opt_in_site_apps: true }],
-                ['webMCP', { capture_webmcp: true }],
-                ['logs', { logs: { captureConsoleLogs: true } }],
-                ['metrics', { metrics: { network: true } }],
-            ] as [string, Partial<PostHogConfig>][])('warns once when %s is missing', async (extension, config) => {
+                ['AnalyticsExtensions', { autocapture: true }],
+                ['AnalyticsExtensions', { capture_heatmaps: true }],
+                ['AnalyticsExtensions', { enable_heatmaps: true }],
+                ['AnalyticsExtensions', { capture_dead_clicks: true }],
+                ['AnalyticsExtensions', { capture_performance: { web_vitals: true } }],
+                ['AnalyticsExtensions', { capture_performance: true }],
+                ['ErrorTrackingExtensions', { capture_exceptions: true }],
+                ['ErrorTrackingExtensions', { capture_exceptions: { capture_console_errors: true } }],
+                [
+                    'ErrorTrackingExtensions',
+                    {
+                        capture_exceptions: true,
+                        __extensionClasses: { exceptionObserver: ErrorTrackingExtensions.exceptionObserver },
+                    },
+                ],
+                ['TracingExtensions', { tracing_headers: ['example.com'] }],
+                ['TracingExtensions', { trace_propagation_targets: ['example.com'] }],
+                ['SiteAppsExtensions', { opt_in_site_apps: true }],
+                ['WebMCPExtensions', { capture_webmcp: true }],
+                ['LogsExtensions', { logs: { captureConsoleLogs: true } }],
+                ['MetricsExtensions', { metrics: { network: true } }],
+            ] as [string, Partial<PostHogConfig>][])('warns once that %s is missing', async (bundle, config) => {
                 const posthog = await createPosthogInstance(undefined, {
                     __preview_deferred_init_extensions: false,
                     capture_pageview: false,
@@ -898,7 +907,7 @@ void exact`
                 ;(posthog as any)._warnIfConfiguredExtensionsMissing({})
 
                 expect(extensionWarnings()).toHaveLength(1)
-                expect(extensionWarnings()[0][1]).toContain(`the ${extension} extension`)
+                expect(extensionWarnings()[0][1]).toContain(`but ${bundle} is not loaded`)
             })
 
             it('does not warn when the extension is passed via __extensionClasses', async () => {
@@ -916,6 +925,8 @@ void exact`
             it.each([
                 ['the option only comes from defaults', {}],
                 ['the option is off', { autocapture: false }],
+                ['every exception source is off', { capture_exceptions: { capture_unhandled_errors: false } }],
+                ['capture_heatmaps overrides enable_heatmaps', { capture_heatmaps: false, enable_heatmaps: true }],
             ])('does not warn when %s', async (_label, config) => {
                 await createPosthogInstance(undefined, {
                     __preview_deferred_init_extensions: false,
