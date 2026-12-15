@@ -62,6 +62,19 @@ describe('React Native survey activation', () => {
     expect(result.current).toEqual([])
   })
 
+  it('consumes activation on survey shown even when survey shown is also an action step', () => {
+    const steps = [
+      { event: 'checkout' },
+      { event: 'survey shown', properties: [{ key: '$survey_id', value: 'other' }] },
+    ]
+    const { result, capture } = renderEligibleSurveys({ actions: { values: [{ id: 1, steps }] } })
+
+    capture('checkout')
+    expect(result.current).toHaveLength(1)
+    capture('survey shown', { $survey_id: 'checkout-survey' })
+    expect(result.current).toEqual([])
+  })
+
   it('ignores browser-only action steps and still accepts a separate event trigger', () => {
     const { result, capture } = renderEligibleSurveys({
       actions: { values: [{ id: 1, steps: [{ event: 'checkout', selector: '#pay' }] }] },
