@@ -9,12 +9,22 @@ import { logger } from '@posthog/browser-common/utils/logger'
  * half of distinct IDs, not half of each ID's events.
  *
  * Import it from `posthog-js/customizations` and pass it to `before_send`.
+ * For `<script>` tag installs, load `/static/customizations.full.js` from your regional asset host
+ * and call `posthogCustomizations.sampleByDistinctId(percent)`.
  *
  * @example
  * ```ts
  * import { sampleByDistinctId } from 'posthog-js/customizations'
  *
  * posthog.init('<ph_project_token>', { before_send: sampleByDistinctId(0.4) })
+ * ```
+ *
+ * @example
+ * ```html
+ * <script src="https://us-assets.i.posthog.com/static/customizations.full.js"></script>
+ * <script>
+ *   posthog.init('<ph_project_token>', { before_send: posthogCustomizations.sampleByDistinctId(0.4) })
+ * </script>
  * ```
  *
  * @param percent Fraction of IDs to keep, from 0 (none) to 1 (all).
@@ -40,12 +50,22 @@ export function sampleByDistinctId(percent: number): BeforeSendFn {
  * roughly half of sessions, not half of each session's events.
  *
  * Import it from `posthog-js/customizations` and pass it to `before_send`.
+ * For `<script>` tag installs, load `/static/customizations.full.js` from your regional asset host
+ * and call `posthogCustomizations.sampleBySessionId(percent)`.
  *
  * @example
  * ```ts
  * import { sampleBySessionId } from 'posthog-js/customizations'
  *
  * posthog.init('<ph_project_token>', { before_send: sampleBySessionId(0.25) })
+ * ```
+ *
+ * @example
+ * ```html
+ * <script src="https://us-assets.i.posthog.com/static/customizations.full.js"></script>
+ * <script>
+ *   posthog.init('<ph_project_token>', { before_send: posthogCustomizations.sampleBySessionId(0.25) })
+ * </script>
  * ```
  *
  * @param percent Fraction of sessions to keep, from 0 (none) to 1 (all).
@@ -70,6 +90,27 @@ export function sampleBySessionId(percent: number): BeforeSendFn {
  * Other events are kept. Sampling applies to individual events.
  *
  * Import it from `posthog-js/customizations` and pass it to `before_send`.
+ * For `<script>` tag installs, load `/static/customizations.full.js` from your regional asset host
+ * and call `posthogCustomizations.sampleByEvent(eventNames, percent)`.
+ *
+ * @example
+ * ```ts
+ * import { sampleByEvent } from 'posthog-js/customizations'
+ *
+ * posthog.init('<ph_project_token>', {
+ *   before_send: sampleByEvent(['$dead_click', '$web_vitals'], 0.5),
+ * })
+ * ```
+ *
+ * @example
+ * ```html
+ * <script src="https://us-assets.i.posthog.com/static/customizations.full.js"></script>
+ * <script>
+ *   posthog.init('<ph_project_token>', {
+ *     before_send: posthogCustomizations.sampleByEvent(['$dead_click', '$web_vitals'], 0.5),
+ *   })
+ * </script>
+ * ```
  *
  * @param eventNames Event names to sample.
  * @param percent Fraction of matching events to keep, from 0 (none) to 1 (all).
