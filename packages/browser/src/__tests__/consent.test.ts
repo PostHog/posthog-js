@@ -575,6 +575,55 @@ describe('consentManager', () => {
                     posthog.reset()
                     assertPersistenceValue(null)
                 })
+
+                describe(`the time of the last opt-out`, () => {
+                    const storedOptedOutAt = (): string | null => {
+                        const key = DEFAULT_PERSISTENCE_PREFIX + posthog.config.token + '_out_at'
+                        if (persistenceType === `cookie`) {
+                            return document!.cookie.match(new RegExp(`${key}=([^;]*)`))?.[1] ?? null
+                        }
+                        return assignableWindow.localStorage.getItem(key)
+                    }
+
+                    it(`is stored next to the consent value on an opt-out, and not on an opt-in`, () => {
+                        posthog.opt_in_capturing()
+                        expect(storedOptedOutAt()).toBeNull()
+                        expect(posthog.consent.optedOutAt()).toBeUndefined()
+
+                        const before = Date.now()
+                        posthog.opt_out_capturing()
+
+                        expect(Number(storedOptedOutAt())).toBeGreaterThanOrEqual(before)
+                        expect(posthog.consent.optedOutAt()).toBe(Number(storedOptedOutAt()))
+                    })
+
+                    it.each([
+                        ['opt_in_capturing()', () => posthog.opt_in_capturing()],
+                        ['clear_opt_in_out_capturing()', () => posthog.clear_opt_in_out_capturing()],
+                    ])(`stays when %s follows the opt-out`, (_name, giveConsentBack) => {
+                        posthog.opt_out_capturing()
+                        const optedOutAt = posthog.consent.optedOutAt()
+
+                        giveConsentBack()
+
+                        expect(posthog.has_opted_out_capturing()).toBe(false)
+                        expect(optedOutAt).toBeGreaterThan(0)
+                        expect(posthog.consent.optedOutAt()).toBe(optedOutAt)
+                    })
+
+                    it(`is not stored, and nothing throws, when the consent value cannot be stored`, () => {
+                        const refuse = () => {
+                            throw new Error('storage is not available')
+                        }
+                        vi.spyOn(Storage.prototype, 'setItem').mockImplementation(refuse)
+                        vi.spyOn(document!, 'cookie', 'set').mockImplementation(refuse)
+
+                        expect(() => posthog.opt_out_capturing()).not.toThrow()
+
+                        vi.restoreAllMocks()
+                        expect(storedOptedOutAt()).toBeNull()
+                    })
+                })
             })
         }
     )

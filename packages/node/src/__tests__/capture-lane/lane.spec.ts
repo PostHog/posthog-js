@@ -8,7 +8,11 @@ import { type SerializedV1Event, serializeV1Event } from '@posthog/core/capture-
 
 type SendBehavior = (events: SerializedV1Event[], options: V1SendOptions) => Promise<SerializedV1Event[]>
 
-const accept: SendBehavior = () => Promise.resolve([])
+const accept: SendBehavior = (events, { onAccepted }) => {
+  onAccepted?.(events.length)
+  return Promise.resolve([])
+}
+const reject: SendBehavior = () => Promise.resolve([])
 const keepAll: SendBehavior = (events) => Promise.resolve(events)
 
 function msg(id: string | number, properties: PostHogEventProperties = {}): PostHogEventProperties {
@@ -619,6 +623,28 @@ describe('CaptureLane', () => {
       expect(lane.length).toBe(1)
     })
 
+    it('stops draining when a cycle gets nothing accepted, even as failures queue new events', async () => {
+      const { lane, send, setBehavior } = makeLane()
+      setBehavior((events, options) => {
+        lane.enqueue(msg(`error-${send.mock.calls.length}`))
+        return reject(events, options)
+      })
+      lane.enqueue(msg(1))
+
+      await lane.drain(Date.now() + 1000)
+
+      expect(send).toHaveBeenCalledTimes(1)
+    })
+
+    it('ends a flush whose batch size takes nothing', async () => {
+      const { lane, send } = makeLane({ maxBatchSize: NaN })
+      lane.enqueue(msg(1))
+
+      await lane.drain(Date.now() + 1000)
+
+      expect(send).not.toHaveBeenCalled()
+    })
+
     it('sends again after shutdown finishes', async () => {
       const { lane, batches, setBehavior } = makeLane({}, abortable)
       lane.enqueue(msg(1))
@@ -632,6 +658,24 @@ describe('CaptureLane', () => {
       await lane.flush()
 
       expect(batches.at(-1)).toEqual(['u2'])
+      expect(lane.length).toBe(0)
+    })
+
+    it('keeps what an aborted drain left and sends it on the next flush after endDrain', async () => {
+      const { lane, batches, localDrops, setBehavior } = makeLane({}, abortable)
+      lane.enqueue(msg(1))
+      const drain = lane.drain(Date.now() + 10)
+      await vi.advanceTimersByTimeAsync(10)
+      await drain
+      lane.endDrain()
+
+      expect(lane.length).toBe(1)
+      expect(localDrops).toEqual([])
+
+      setBehavior(accept)
+      await lane.flush()
+
+      expect(batches.at(-1)).toEqual(['u1'])
       expect(lane.length).toBe(0)
     })
   })

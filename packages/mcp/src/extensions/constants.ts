@@ -43,6 +43,7 @@ export const PostHogMCPAnalyticsEvent = {
 export type PostHogMCPAnalyticsEvent = (typeof PostHogMCPAnalyticsEvent)[keyof typeof PostHogMCPAnalyticsEvent]
 
 export const PostHogMCPAnalyticsProperty = {
+  ClientCapabilities: '$mcp_client_capabilities',
   ClientName: '$mcp_client_name',
   ClientUserAgent: '$mcp_client_user_agent',
   ClientVersion: '$mcp_client_version',

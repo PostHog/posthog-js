@@ -8,7 +8,10 @@ import { Survey, SurveyQuestion, type SurveyResponses, maybeAdd, SurveyQuestionB
 import {
   buildSurveyResponseEventProperties,
   getSurveyInteractionProperty,
+  getSurveyResponseKey,
   recordSurveyAnswer,
+  shouldHideLinkQuestionButton,
+  surveyHasResponses,
   SURVEY_LANGUAGE_PROPERTY,
 } from '@posthog/core/surveys'
 import { LinkQuestion, MultipleChoiceQuestion, OpenTextQuestion, RatingQuestion } from './QuestionTypes'
@@ -112,6 +115,7 @@ export function Questions({
   onProgressChange = () => true,
   onResponsesChange = () => {},
   onSubmit,
+  hasCloseButton = false,
 }: {
   survey: Survey
   client?: PostHog
@@ -122,6 +126,11 @@ export function Questions({
   onProgressChange?: (progress: SurveyProgress, completed: boolean) => boolean
   onResponsesChange?: (responses: SurveyResponses) => void
   onSubmit: () => void
+  /**
+   * Set when the surrounding UI renders a close button. A link question with `hideButton` hides its
+   * button only then, because closing is the respondent's only way out of it.
+   */
+  hasCloseButton?: boolean
 }): JSX.Element {
   const [progress, setProgress] = useState(() => initialProgress ?? createSurveyProgress(survey))
   const completedRef = useRef(false)
@@ -149,7 +158,12 @@ export function Questions({
   }): void => {
     if (completedRef.current || progressRef.current !== progress || !canCaptureSurvey(posthog)) return
     const answer = recordSurveyAnswer(progress, questionId, res, surveyQuestions[currentQuestionIndex])
-    const nextStep = nextQuestion(survey, progress, originalQuestionIndex, res)
+    const nextStep = nextQuestion(
+      survey,
+      progress,
+      originalQuestionIndex,
+      answer.responses[getSurveyResponseKey(questionId)] ?? null
+    )
     const completed = nextStep === SurveyQuestionBranchingType.End
     const nextProgress: SurveyProgress = {
       ...progress,
@@ -162,7 +176,7 @@ export function Questions({
     completedRef.current = completed
     setProgress(nextProgress)
     onResponsesChange(answer.responses)
-    if (survey.enable_partial_responses || completed) {
+    if (completed || (survey.enable_partial_responses && surveyHasResponses(answer.responses))) {
       sendSurveyEvent(answer.responses, survey, posthog, surveyLanguage, nextProgress, completed)
     }
     if (completed) onSubmit()
@@ -174,6 +188,7 @@ export function Questions({
     question,
     appearance,
     styleOverrides,
+    hideButton: shouldHideLinkQuestionButton(survey, question, hasCloseButton),
     onSubmit: (res) =>
       onNextButtonClick({
         res,
@@ -190,6 +205,7 @@ type GetQuestionComponentProps = {
   // Native-only field, which the `as any` below then hid.
   appearance: SurveyAppearanceTheme
   styleOverrides?: StyleProp<ViewStyle>
+  hideButton: boolean
   onSubmit: (res: string | string[] | number | null) => void
 }
 

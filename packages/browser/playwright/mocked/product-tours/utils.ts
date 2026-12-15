@@ -1,4 +1,6 @@
 import { BrowserContext, Page } from '@playwright/test'
+import { PRODUCT_TOURS } from '@/constants'
+import type { WindowWithPostHog } from '../utils/posthog-playwright-test-base'
 import { ProductTour, ProductTourStep } from '@/posthog-product-tours-types'
 import { FeatureFlagDetail } from '@/types'
 import { start, StartOptions } from '../utils/setup'
@@ -123,6 +125,12 @@ export async function startWithTours(
         await start(startOptions, page, context)
         await toursApiRoute
         await toursResponse
+        // The response can arrive before the SDK processes it. Caching tours and registering
+        // their event triggers happen synchronously in the same response callback.
+        await page.waitForFunction(
+            (key) => Array.isArray((window as WindowWithPostHog).posthog?.get_property(key)),
+            PRODUCT_TOURS
+        )
     } else {
         await start(startOptions, page, context)
         await toursApiRoute

@@ -1,10 +1,10 @@
 {
   "description": "Copied unchanged from the released feature flag rules v2 contract in PostHog/posthog-sdk-test-harness. Do not edit these files; copy a newer release instead.",
   "repository": "https://github.com/PostHog/posthog-sdk-test-harness",
-  "release": "1.42.0",
-  "revision": "22e9a090fce78926bc365f3a4f2738b26e2e444c",
+  "release": "1.43.1",
+  "revision": "ea70d217a5d72751385e45855b70eca5d218c35b",
   "contract_directory": "contracts/feature_flag_rules_v2",
-  "contract_version": "13.0.0",
+  "contract_version": "13.1.0",
   "files": {
     "readers.json": {
       "source_path": "fixtures/wire/readers.json",
@@ -52,15 +52,15 @@
     },
     "v2_local_evaluation.json": {
       "source_path": "corpus/v2_local_evaluation.json",
-      "sha256": "3834288ea875eb8e52803bea497a9e1fd9e5aed54df00522d9789423e0b21f1d"
+      "sha256": "23870866f94b8440acdd793c238ef6dd0a7d4d0a71f62dfe9aab8a94354864d4"
     },
     "v2_local_evaluation.schema.json": {
       "source_path": "schemas/v2_local_evaluation.schema.json",
-      "sha256": "2378ae2749205a7eda71014d7d2214aa50471dd740929e482e86c3108adb23a3"
+      "sha256": "fd39c33ab2f60132a81b931464db09e68d9bb71400fcf56f2b916ede8d7bc2b9"
     },
     "definitions_feed.json": {
       "source_path": "fixtures/wire/definitions_feed.json",
-      "sha256": "98471499100a7fd67288f48e6aaee84f5d5b433b28479234aff54cba28d32d90"
+      "sha256": "6d3c7bdfa34b6e27221deb646e35e22c4ceaa9bc046d3088f806d87d9d5b7881"
     },
     "definitions_feed_fixture.schema.json": {
       "source_path": "schemas/definitions_feed_fixture.schema.json",
@@ -68,7 +68,7 @@
     },
     "manifest.json": {
       "source_path": "manifest.json",
-      "sha256": "e495df100e2864c4018357b527529106462ecb0fde83a70efa855e8b1ff589c7"
+      "sha256": "38b8a4a2a296fc1d5dc1e58aa448ded1761a269fdd4e5542196358817fab9d19"
     },
     "config/valid/boolean_all_rule_types.json": {
       "source_path": "fixtures/config/valid/boolean_all_rule_types.json",
