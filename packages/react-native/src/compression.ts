@@ -1,3 +1,4 @@
+import { Platform } from 'react-native'
 import { webCompressor, type CaptureCodec } from '@posthog/core/capture-v1'
 
 import { OptionalReactNativePlugin } from './optional/OptionalPlugin'
@@ -25,17 +26,31 @@ export function base64ToBytes(base64: string): Uint8Array {
   return bytes
 }
 
+/**
+ * React Native's Android networking drops `Content-Encoding` from every request whose body is not a string
+ * (`NetworkingModule.kt`), whichever compressor made it, so a gzipped body would reach the server unlabeled.
+ */
+function isAndroid(): boolean {
+  return Platform.OS === 'android'
+}
+
 /** Whether `compressCaptureBody` can gzip here: through `CompressionStream`, or the plugin's native `gzip`. */
 export function isCaptureGzipAvailable(): boolean {
+  if (isAndroid()) {
+    return false
+  }
   return webCompressor.supports('gzip') || typeof OptionalReactNativePlugin?.gzip === 'function'
 }
 
 /**
  * Compresses a capture request body with `CompressionStream` where the runtime has one (react-native-web),
  * and otherwise gzips it natively with `@posthog/react-native-plugin`. Resolves to null, and the body is sent
- * uncompressed, when neither is available or the body is too small for native gzip to pay off.
+ * uncompressed, on Android, when neither is available, or when the body is too small for native gzip to pay off.
  */
 export async function compressCaptureBody(payload: string, codec: CaptureCodec): Promise<Uint8Array | null> {
+  if (isAndroid()) {
+    return null
+  }
   if (webCompressor.supports(codec)) {
     return webCompressor.compress(payload, codec)
   }
