@@ -976,6 +976,18 @@ void exact`
                 expect(msg).toContain(fix)
             })
 
+            it('warns only once per instance', async () => {
+                const posthog = await createPosthogInstance(undefined, {
+                    __preview_deferred_init_extensions: false,
+                    capture_pageview: false,
+                    autocapture: true,
+                    debug: true,
+                })
+                ;(posthog as any)._warnIfConfiguredExtensionsMissing({})
+
+                expect(extensionWarnings()).toHaveLength(1)
+            })
+
             it('names the missing class when a sibling class of the bundle is loaded', async () => {
                 await createPosthogInstance(undefined, {
                     __preview_deferred_init_extensions: false,
