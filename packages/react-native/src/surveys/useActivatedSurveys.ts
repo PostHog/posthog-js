@@ -38,8 +38,15 @@ export function useActivatedSurveys(posthog: PostHog, surveys: Survey[]): Readon
       }
       for (const action of survey.conditions?.actions?.values ?? []) {
         for (const step of action.steps ?? []) {
-          // Native events cannot satisfy an action step that depends on a DOM element or page URL.
-          if (step?.event && !step.selector && !step.text && !step.href && !step.url) {
+          // Native events cannot satisfy an action step that depends on a DOM element or page URL,
+          // and event properties cannot satisfy person, cohort, group or element filters.
+          const nativeStep =
+            !step?.selector &&
+            !step?.text &&
+            !step?.href &&
+            !step?.url &&
+            (step?.properties ?? []).every(({ type }) => !type || type === 'event')
+          if (step?.event && nativeStep) {
             register(step.event, {
               surveyId: survey.id,
               matches: (properties) => matchActionStepProperties(step.properties, properties),

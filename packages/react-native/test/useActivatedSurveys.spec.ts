@@ -105,4 +105,16 @@ describe('React Native survey activation', () => {
     capture('checkout', { amount: 50 })
     expect(result.current).toHaveLength(1)
   })
+
+  it('does not match action steps that filter on person, cohort, group or element properties', () => {
+    const steps = [
+      { event: 'checkout', properties: [{ key: 'id', type: 'cohort', value: 42 }] },
+      { event: 'upgrade', properties: [{ key: 'plan', type: 'person', value: 'pro', operator: 'exact' as const }] },
+    ]
+    const { result, capture } = renderEligibleSurveys({ actions: { values: [{ id: 1, steps }] } })
+
+    capture('checkout', { id: 42 })
+    capture('upgrade', { plan: 'pro' })
+    expect(result.current).toEqual([])
+  })
 })
