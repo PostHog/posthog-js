@@ -1120,6 +1120,69 @@ describe('Vercel AI SDK - Dual Version Support', () => {
       ])
     })
 
+    it.each(['v2', 'v3'] as const)(
+      'should capture the model named by a %s stream response-metadata part, as doGenerate does',
+      async (version) => {
+        const streamModel = createMockStreamingModel(version, [
+          { type: 'response-metadata' as const, modelId: 'gpt-4o-2024-08-06' },
+          { type: 'text-delta' as const, id: 'text-1', delta: 'hi' },
+        ] as any)
+        const result = await withTracing(streamModel, mockPostHogClient, { posthogDistinctId: 'test-user' }).doStream({
+          prompt: [],
+        })
+        const reader = result.stream.getReader()
+        while (!(await reader.read()).done) {}
+        await flushPromises()
+
+        const calls = (mockPostHogClient.capture as vi.Mock).mock.calls
+        expect(calls).toHaveLength(1)
+        expect(calls[0][0].properties.$ai_model).toBe('gpt-4o-2024-08-06')
+      }
+    )
+
+    it.each(['v2', 'v3'] as const)(
+      'should keep the requested model when a %s stream response-metadata part names none',
+      async (version) => {
+        const streamModel = createMockStreamingModel(version, [
+          { type: 'response-metadata' as const, modelId: '' },
+          { type: 'text-delta' as const, id: 'text-1', delta: 'hi' },
+        ] as any)
+        const result = await withTracing(streamModel, mockPostHogClient, { posthogDistinctId: 'test-user' }).doStream({
+          prompt: [],
+        })
+        const reader = result.stream.getReader()
+        while (!(await reader.read()).done) {}
+        await flushPromises()
+
+        const calls = (mockPostHogClient.capture as vi.Mock).mock.calls
+        expect(calls).toHaveLength(1)
+        expect(calls[0][0].properties.$ai_model).toBe(streamModel.modelId)
+      }
+    )
+
+    it.each(['v2', 'v3'] as const)(
+      'should prefer posthogModelOverride over a %s stream response-metadata model',
+      async (version) => {
+        const streamModel = createMockStreamingModel(version, [
+          { type: 'response-metadata' as const, modelId: 'gpt-4o-2024-08-06' },
+          { type: 'text-delta' as const, id: 'text-1', delta: 'hi' },
+        ] as any)
+        const result = await withTracing(streamModel, mockPostHogClient, {
+          posthogDistinctId: 'test-user',
+          posthogModelOverride: 'override-model',
+        }).doStream({
+          prompt: [],
+        })
+        const reader = result.stream.getReader()
+        while (!(await reader.read()).done) {}
+        await flushPromises()
+
+        const calls = (mockPostHogClient.capture as vi.Mock).mock.calls
+        expect(calls).toHaveLength(1)
+        expect(calls[0][0].properties.$ai_model).toBe('override-model')
+      }
+    )
+
     it.each(['v2', 'v3'] as const)('should capture a %s stream that only emits sources', async (version) => {
       const streamModel = createMockStreamingModel(version, [
         { type: 'source' as const, sourceType: 'url' as const, id: 'src-1', url: 'https://a.dev', title: 'A' },
