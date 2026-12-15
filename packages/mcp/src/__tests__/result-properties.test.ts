@@ -511,6 +511,15 @@ describe.each(['eventProperties', 'resultProperties'] as const)('%s host propert
     expect(toolCall.properties.customer).toBe('ada@example.com')
   })
 
+  it('cuts a long string value to the limit $mcp_response strings get', async () => {
+    const note = 'word '.repeat(8_000)
+    const { toolCall, exception } = await captureWith({ note })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.note).toBe(note.slice(0, 32_768) + '...')
+    }
+  })
+
   it.each([
     ['many short values', Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [`key_${i}`, 'x'.repeat(60)]))],
     ['one huge value', { blob: 'word '.repeat(400_000) }],
