@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.10.0
+
+### Minor Changes
+
+- [#6002](https://github.com/PostHog/posthog-js/pull/6002) [`5b0292f`](https://github.com/PostHog/posthog-js/commit/5b0292fd87483c0b802007865c749e2403774289) Thanks [@jakesciotto](https://github.com/jakesciotto)! - Add `aiTraceSampleRate` and `POSTHOG_AI_TRACE_SAMPLE_RATE` to keep or drop whole AI traces by a hash of `$ai_trace_id`
+  (2026-12-15)
+
 ## 6.9.2
 
 ### Patch Changes

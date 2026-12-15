@@ -40,6 +40,7 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
             '[Conversations]',
             '[NetworkMetrics]',
             '[RemoteConfig]',
+            '[WebMCP]',
         ]) {
             expect(code.includes(prefix), prefix).toBe(false)
         }
@@ -64,12 +65,16 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
         ['AnalyticsExtensions', 'previous'],
         ['AnalyticsExtensions', '4[0-9]{12}'],
         ['ExperimentsExtensions', 'utm_source'],
-        ['WebMCPExtensions', '{0,63}'],
+        ['WebMCPExtensions', 'llm_model'],
         ['SessionReplayExtensions', '[SessionRecording]'],
         ['AnalyticsExtensions', '[Heatmaps]'],
     ])('retains helpers needed by %s (%s)', (extension, marker) => {
         const code = bundleExtensions([extension])
         expect(code.includes(marker)).toBe(true)
+    })
+
+    it('keeps WebMCP capture out of the WebMCP bundle', () => {
+        expect(bundleExtensions(['WebMCPExtensions']).includes('mcp.tool_call')).toBe(false)
     })
 
     it('keeps the HTML sanitizer out of the experiments bundle', () => {

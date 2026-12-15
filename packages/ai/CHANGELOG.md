@@ -1,5 +1,15 @@
 # posthog-ai
 
+## 8.24.9
+
+### Patch Changes
+
+- [#6185](https://github.com/PostHog/posthog-js/pull/6185) [`474856d`](https://github.com/PostHog/posthog-js/commit/474856df4de77f36438444a9d5ba9c1b56753c4e) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - The Claude Agent SDK integration now leaves `redacted_thinking` blocks out of `$ai_output_choices`, like the Anthropic integration, instead of recording them as a stringified `text` item.
+  (2026-12-15)
+
+- [#6098](https://github.com/PostHog/posthog-js/pull/6098) [`2233789`](https://github.com/PostHog/posthog-js/commit/223378950d0458016c444a06190ccacb1758eaf4) Thanks [@pacocartones](https://github.com/pacocartones)! - Stop Gemini streams from logging an SDK warning for every chunk with a function call, inline data or more than one candidate.
+  (2026-12-15)
+
 ## 8.24.8
 
 ### Patch Changes

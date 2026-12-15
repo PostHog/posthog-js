@@ -25,6 +25,7 @@ const moduleSlimDts = fs.readFileSync(path.join(__dirname, '../../../dist/module
 const extensionBundlesDts = fs.readFileSync(path.join(__dirname, '../../../dist/extension-bundles.d.ts'), 'utf-8')
 const webVitalsSoftNavsJs = fs.readFileSync(path.join(__dirname, '../../../dist/web-vitals-soft-navs.js'), 'utf-8')
 const webVitalsJs = fs.readFileSync(path.join(__dirname, '../../../dist/web-vitals.js'), 'utf-8')
+const webMCPJs = fs.readFileSync(path.join(__dirname, '../../../dist/webmcp.js'), 'utf-8')
 const webVitalsWithAttributionJs = fs.readFileSync(
     path.join(__dirname, '../../../dist/web-vitals-with-attribution.js'),
     'utf-8'
@@ -290,6 +291,54 @@ experiments.getWebExperimentsAndEvaluateDisplayLogic()
         const { frameWindow, iframe } = evaluateBundle(bundleEntry(entry))
         try {
             expect(frameWindow.document.querySelector('#experiment-target')?.innerHTML).toBe(expected)
+        } finally {
+            iframe.remove()
+        }
+    })
+
+    it('captures a WebMCP tool call once the built webmcp.js loads', () => {
+        const bundle = bundleEntry(`
+import { WebMCPExtensions } from './extension-bundles.js'
+window.__captured = []
+window.__tools = []
+document.modelContext = { registerTool: (tool) => window.__tools.push(tool) }
+window.__PosthogExtensions__ = window.__PosthogExtensions__ || {}
+window.__PosthogExtensions__.loadExternalDependency = (_instance, name, callback) => {
+    window.__requested = name
+    window.eval(window.__webMCPJs)
+    callback()
+}
+const posthog = {
+    config: { capture_webmcp: true },
+    capture: (event, properties) => window.__captured.push({ event, properties }),
+}
+new WebMCPExtensions.webMCP(posthog).initialize()
+document.modelContext.registerTool({
+    name: 'search',
+    description: 'Search orders',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
+    execute: (input) => input.query,
+})
+window.__result = window.__tools[0].execute({ query: 'q', context: 'Find an order.', llm_model: 'gpt-5' })
+`)
+        const { frameWindow, iframe } = evaluateBundle(`window.__webMCPJs = ${JSON.stringify(webMCPJs)};\n${bundle}`)
+        const frame = frameWindow as any
+        try {
+            expect(frame.__requested).toBe('webmcp')
+            expect(frame.__result).toBe('q')
+            expect(frame.__tools[0].inputSchema.properties).toHaveProperty('context')
+            expect(frame.__captured).toEqual([
+                {
+                    event: '$mcp_tool_call',
+                    properties: expect.objectContaining({
+                        $mcp_interface: 'webmcp',
+                        $mcp_tool_name: 'search',
+                        $mcp_is_error: false,
+                        $mcp_intent: 'Find an order.',
+                        $mcp_llm_model: 'gpt-5',
+                    }),
+                },
+            ])
         } finally {
             iframe.remove()
         }

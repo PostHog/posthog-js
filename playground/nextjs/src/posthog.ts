@@ -5,6 +5,7 @@
 // import 'posthog-js/dist/exception-autocapture'
 // import 'posthog-js/dist/tracing-headers'
 // import 'posthog-js/dist/web-experiments'
+// import 'posthog-js/dist/webmcp'
 
 import posthogJS, { PostHog, PostHogConfig } from 'posthog-js'
 import { User } from './auth'
