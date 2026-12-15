@@ -456,6 +456,50 @@ describe('posthog-metrics', () => {
             ])
         })
 
+        it('runs beforeSend once per sample queued before metrics.js arrives', async () => {
+            let calls = 0
+            mockPostHog.config.metrics = {
+                beforeSend: (m) => {
+                    calls++
+                    if (!m.attributes?.allow_export) {
+                        return null
+                    }
+                    const { allow_export: _, ...rest } = m.attributes
+                    return { ...m, name: `web.${m.name}`, value: m.value * 1000, attributes: rest }
+                },
+            }
+            metrics.count('orders_created', 2, { attributes: { allow_export: true, route: '/pay' } })
+            finishLoading()
+            await metrics.flush()
+
+            expect(calls).toBe(1)
+            expect(sentMetrics()).toHaveLength(1)
+            expect(sentMetrics()[0].name).toBe('web.orders_created')
+            expect(sentMetrics()[0].sum.dataPoints[0].asDouble).toBe(2000)
+        })
+
+        it('logs a beforeSend that throws before metrics.js arrives', () => {
+            const error = new Error('boom')
+            mockPostHog.config.metrics = {
+                beforeSend: () => {
+                    throw error
+                },
+            }
+            metrics.count('broken')
+
+            expect(mockLogger.error).toHaveBeenCalledWith('Error in beforeSend function for metric:', error)
+        })
+
+        it('ignores option keys that would overwrite the sample fields', async () => {
+            mockPostHog.config.metrics = { beforeSend: (m) => m }
+            metrics.count('orders_created', 2, { name: 'other', type: 'gauge', value: 9 } as any)
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics()[0].name).toBe('orders_created')
+            expect(sentMetrics()[0].sum.dataPoints[0].asDouble).toBe(2)
+        })
+
         it('waits for init() before loading metrics.js, then sends what was queued', async () => {
             mockPostHog.__loaded = false
             metrics.count('before_init')

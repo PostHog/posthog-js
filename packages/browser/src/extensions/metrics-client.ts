@@ -1,6 +1,6 @@
 import Config from '../config'
 import type { PostHog } from '../posthog-core'
-import type { CaptureMetricOptions, HistogramOptions, OtlpMetricsPayload } from '../types'
+import type { CaptureMetricOptions, HistogramOptions, MetricSample, OtlpMetricsPayload } from '../types'
 import { PostHogMetrics as CorePostHogMetrics, isUndefined, resolveMetricsConfig } from '@posthog/core'
 import type { SendMetricsBatchOutcome } from '@posthog/core'
 import { createLogger } from '@posthog/browser-common/utils/logger'
@@ -70,6 +70,10 @@ export class MetricsClient implements LazyLoadedMetricsInterface {
 
     histogram(name: string, value: number, options?: HistogramOptions): void {
         this._getCore().histogram(name, value, options)
+    }
+
+    recordFiltered(sample: MetricSample): void {
+        this._getCore()._captureFiltered(sample)
     }
 
     /**

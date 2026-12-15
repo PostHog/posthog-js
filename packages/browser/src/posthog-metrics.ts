@@ -13,15 +13,17 @@ import { getExtensionLoader } from './utils/extension-loader'
 const MAX_PENDING_SAMPLES = 1000
 
 const METRIC_TYPES: MetricType[] = ['count', 'gauge', 'histogram']
-type MetricType = 'count' | 'gauge' | 'histogram'
-type PendingSample = [type: MetricType, name: string, value: number, options: HistogramOptions | undefined]
+type MetricType = MetricSample['type']
 
-const copyOptions = (options: HistogramOptions | undefined): HistogramOptions | undefined =>
-    options && {
-        ...options,
-        attributes: options.attributes && { ...options.attributes },
-        bounds: isArray(options.bounds) ? options.bounds.slice() : options.bounds,
-    }
+// A snapshot, so later changes to the caller's objects don't reach the queued sample.
+const copySample = ({ type, name, value, unit, attributes, bounds }: MetricSample): MetricSample => ({
+    type,
+    name,
+    value,
+    unit,
+    attributes: attributes && { ...attributes },
+    bounds: isArray(bounds) ? bounds.slice() : bounds,
+})
 
 /**
  * The `posthog.metrics` extension: a statsd-style pre-aggregating client.
@@ -39,7 +41,7 @@ export class PostHogMetrics implements Extension {
     private readonly _logger = createLogger('[metrics]')
 
     private _client: LazyLoadedMetricsInterface | undefined
-    private _pending: PendingSample[] = []
+    private _pending: MetricSample[] = []
     private _clientLoad: Promise<void> | undefined
     private _clientUnavailable = false
     private _warnedUnloadable = false
@@ -156,11 +158,18 @@ export class PostHogMetrics implements Extension {
         if (this._clientUnavailable || !this._instance.is_capturing() || this._pending.length >= MAX_PENDING_SAMPLES) {
             return
         }
-        let pending: PendingSample | null
+        let pending: MetricSample | null
         try {
-            pending = [type, name, value, copyOptions(options)]
-            // Likewise for beforeSend: what it rejects or redacts now stays that way. The aggregator
-            // runs it again on replay, so a sample is only sent if the filter accepts it at both times.
+            pending = copySample({
+                type,
+                name,
+                value,
+                unit: options?.unit,
+                attributes: options?.attributes,
+                bounds: options?.bounds,
+            })
+            // Likewise for beforeSend: what it rejects or redacts now stays that way, and the replay
+            // skips it, so it runs once per sample.
             if (this._instance.__loaded) {
                 pending = this._runBeforeSend(pending)
             }
@@ -178,27 +187,24 @@ export class PostHogMetrics implements Extension {
         }
     }
 
-    private _runBeforeSend([type, name, value, options]: PendingSample): PendingSample | null {
+    private _runBeforeSend(sample: MetricSample): MetricSample | null {
         const beforeSend = this._instance.config.metrics?.beforeSend
         if (!beforeSend) {
-            return [type, name, value, options]
+            return sample
         }
-        let sample: MetricSample | null = { name, type, value, ...options }
+        let result: MetricSample | null = sample
         for (const fn of isArray(beforeSend) ? beforeSend : [beforeSend]) {
             try {
-                sample = fn(sample)
-            } catch {
+                result = fn(result)
+            } catch (e) {
+                this._logger.error('Error in beforeSend function for metric:', e)
                 return null
             }
-            if (!sample) {
+            if (!result) {
                 return null
             }
         }
-        if (METRIC_TYPES.indexOf(sample.type) === -1) {
-            return null
-        }
-        const { type: filteredType, name: filteredName, value: filteredValue, ...filteredOptions } = sample
-        return [filteredType, filteredName, filteredValue, copyOptions(filteredOptions)]
+        return METRIC_TYPES.indexOf(result.type) === -1 ? null : copySample(result)
     }
 
     private _getClient(): LazyLoadedMetricsInterface | undefined {
@@ -247,8 +253,12 @@ export class PostHogMetrics implements Extension {
                 this._pending = []
                 const client = this._getClient()
                 if (client) {
-                    for (const [type, name, value, options] of pending) {
-                        client[type](name, value, options)
+                    for (const sample of pending) {
+                        if (client.recordFiltered) {
+                            client.recordFiltered(sample)
+                        } else {
+                            client[sample.type](sample.name, sample.value, sample)
+                        }
                     }
                 } else if (!this._disposed) {
                     this._clientUnavailable = true

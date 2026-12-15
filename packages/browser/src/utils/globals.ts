@@ -12,6 +12,7 @@ import type {
     CaptureMetricOptions,
     DeadClicksAutoCaptureConfig,
     HistogramOptions,
+    MetricSample,
     ExternalIntegrationKind,
     Properties,
     RemoteConfig,
@@ -258,6 +259,8 @@ export interface LazyLoadedMetricsInterface {
     count: (name: string, value: number, options?: CaptureMetricOptions) => void
     gauge: (name: string, value: number, options?: CaptureMetricOptions) => void
     histogram: (name: string, value: number, options?: HistogramOptions) => void
+    // Aggregates a sample that already went through metrics.beforeSend. Optional so an older metrics.js still loads.
+    recordFiltered?: (sample: MetricSample) => void
     flush: (transport?: 'XHR' | 'fetch' | 'sendBeacon') => Promise<void>
     reset: () => void
 }
