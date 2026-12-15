@@ -49,11 +49,14 @@ const MAX_INITIALIZE_BYTES = 64 * 1024
 
 // A 2025-era client sends no session until `initialize` has answered, and a
 // 2026-era client never sends `initialize`. Anything else skips the body read.
+// Newer client libraries send `mcp-method` on 2025-era requests too, so only a
+// method other than `initialize` rules the request out; the body decides the era.
 function mayBeInitialize(request: Request): boolean {
+  const declaredMethod = request.headers.get('mcp-method')
   return (
     request.method === 'POST' &&
     !request.headers.has(MCP_SESSION_HEADER) &&
-    !request.headers.has('mcp-method') &&
+    (declaredMethod === null || declaredMethod === 'initialize') &&
     Number(request.headers.get('content-length') ?? 0) <= MAX_INITIALIZE_BYTES
   )
 }
