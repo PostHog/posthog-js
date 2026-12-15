@@ -532,8 +532,83 @@ describe('posthog-metrics', () => {
             }
 
             expect(() => metrics.count('orders_created')).not.toThrow()
-            loadExternalDependency.mock.calls[0][2]()
+            expect(() => metrics.count('orders_created')).not.toThrow()
+            expect(loadExternalDependency).not.toHaveBeenCalled()
             await expect(metrics.flush()).resolves.toBeUndefined()
+        })
+
+        it('settles flush() when replaying the queue throws', async () => {
+            metrics.count('orders_created')
+            const flushed = metrics.flush()
+            assignableWindow.__PosthogExtensions__.metrics = {
+                createClient: () =>
+                    Object.assign(lazyMetrics!.createClient!(mockPostHog), {
+                        recordFiltered: () => {
+                            throw new Error('boom')
+                        },
+                    }),
+            }
+
+            expect(() => loadExternalDependency.mock.calls[0][2]()).toThrow('boom')
+            await expect(flushed).resolves.toBeUndefined()
+        })
+
+        it('sends queued samples before newer ones when metrics.js registers without this load', async () => {
+            metrics.gauge('temp', 10)
+            metrics.count('orders_created', 1)
+            assignableWindow.__PosthogExtensions__.metrics = lazyMetrics
+            metrics.gauge('temp', 20)
+            metrics.count('orders_created', 2)
+            loadExternalDependency.mock.calls[0][2]()
+            await metrics.flush()
+
+            const [gauge, count] = sentMetrics()
+            expect(gauge.gauge.dataPoints[0].asDouble).toBe(20)
+            expect(count.sum.dataPoints[0].asDouble).toBe(3)
+        })
+
+        it('uses an already registered metrics.js at init() instead of loading it', async () => {
+            mockPostHog.__loaded = false
+            metrics.count('before_init')
+            assignableWindow.__PosthogExtensions__.metrics = lazyMetrics
+            mockPostHog.__loaded = true
+            mockPostHog.config.disable_external_dependency_loading = true
+            metrics.initialize()
+            await metrics.flush()
+
+            expect(loadExternalDependency).not.toHaveBeenCalled()
+            expect(mockLogger.warn).not.toHaveBeenCalled()
+            expect(sentMetrics()[0].name).toBe('before_init')
+        })
+
+        it.each([
+            ['opted out', { opt_out_capturing_by_default: true }],
+            ['rejected by beforeSend', { metrics: { beforeSend: () => null } }],
+        ])('does not load metrics.js at init() when every queued sample is %s', (_, config) => {
+            mockPostHog.__loaded = false
+            metrics.count('before_init')
+            mockPostHog.__loaded = true
+            Object.assign(mockPostHog.config, config)
+            if ('opt_out_capturing_by_default' in config) {
+                ;(mockPostHog.is_capturing as VitestMock).mockReturnValue(false)
+            }
+            metrics.initialize()
+
+            expect(loadExternalDependency).not.toHaveBeenCalled()
+        })
+
+        it('runs beforeSend at init() on samples recorded before it', async () => {
+            mockPostHog.__loaded = false
+            metrics.count('before_init')
+            mockPostHog.__loaded = true
+            const beforeSend = vi.fn((m) => ({ ...m, name: `web.${m.name}` }))
+            mockPostHog.config.metrics = { beforeSend }
+            metrics.initialize()
+            finishLoading()
+            await metrics.flush()
+
+            expect(beforeSend).toHaveBeenCalledTimes(1)
+            expect(sentMetrics()[0].name).toBe('web.before_init')
         })
 
         it.each([

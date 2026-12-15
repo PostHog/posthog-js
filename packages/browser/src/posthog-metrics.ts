@@ -55,7 +55,21 @@ export class PostHogMetrics implements Extension {
     initialize(): void {
         this.onConfigChange()
         if (this._pending.length) {
-            this._loadClient()
+            // Samples recorded before init() were checked against the default config, so check them
+            // against the real consent and beforeSend before anything loads or sends them.
+            const pending = this._pending
+            this._pending = []
+            if (this._instance.is_capturing()) {
+                for (const sample of pending) {
+                    const filtered = this._runBeforeSend(sample)
+                    if (filtered) {
+                        this._pending.push(filtered)
+                    }
+                }
+            }
+            if (this._pending.length && !this._getClient()) {
+                this._loadClient()
+            }
         }
         if (!this._disposed && !this._visibilityListening && document?.addEventListener) {
             addEventListener(document, 'visibilitychange', this._onVisibilityChange)
@@ -218,6 +232,21 @@ export class PostHogMetrics implements Extension {
                     })
                 } catch (e) {
                     this._logger.error('Failed to start metrics', e)
+                    this._clientUnavailable = true
+                    this._pending = []
+                }
+            }
+        }
+        // Whoever registers metrics.js first, queued samples go out before any newer one. Before init()
+        // they wait for initialize() to check them.
+        if (this._client && this._pending.length && this._instance.__loaded) {
+            const pending = this._pending
+            this._pending = []
+            for (const sample of pending) {
+                if (this._client.recordFiltered) {
+                    this._client.recordFiltered(sample)
+                } else {
+                    this._client[sample.type](sample.name, sample.value, sample)
                 }
             }
         }
@@ -249,22 +278,15 @@ export class PostHogMetrics implements Extension {
                     return
                 }
                 settled = true
-                const pending = this._pending
-                this._pending = []
-                const client = this._getClient()
-                if (client) {
-                    for (const sample of pending) {
-                        if (client.recordFiltered) {
-                            client.recordFiltered(sample)
-                        } else {
-                            client[sample.type](sample.name, sample.value, sample)
-                        }
+                try {
+                    if (!this._getClient() && !this._disposed) {
+                        this._clientUnavailable = true
+                        this._pending = []
+                        this._logger.warn('could not load metrics.js, so posthog.metrics samples are not sent', error)
                     }
-                } else if (!this._disposed) {
-                    this._clientUnavailable = true
-                    this._logger.warn('could not load metrics.js, so posthog.metrics samples are not sent', error)
+                } finally {
+                    resolve()
                 }
-                resolve()
             }
             try {
                 loadExternalDependency(this._instance, 'metrics', onLoaded)
