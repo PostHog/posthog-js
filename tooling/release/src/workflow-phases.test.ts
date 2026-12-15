@@ -88,6 +88,54 @@ test('recovery has the same barrier, retains explicit force only in immutable ph
     assert.match(recovery, /Updating latest CDN aliases requires region=all/)
 })
 
+test('recovery requires a patched pnpm pin in the selected SDK revision', () => {
+    const script = stepScript(job(recovery, 'validate'), 'Resolve posthog-js source commit')
+    const root = mkdtempSync(path.join(os.tmpdir(), 'recovery-pnpm-'))
+    try {
+        const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim()
+        git('init', '--quiet', '--initial-branch=main')
+        git('config', 'user.name', 'Test')
+        git('config', 'user.email', 'test@example.com')
+        git('config', 'commit.gpgsign', 'false')
+        git('remote', 'add', 'origin', '.')
+        mkdirSync(path.join(root, 'packages/browser'), { recursive: true })
+        writeFileSync(path.join(root, 'packages/browser/package.json'), JSON.stringify({ version: '1.0.0' }))
+        const revisions = [
+            ['pnpm@11.7.0', false],
+            ['pnpm@10.34.4', false],
+            ['pnpm@11.11.0-rc.1', false],
+            ['pnpm@latest', false],
+            ['pnpm@10.34.5', true],
+            ['pnpm@11.11.0', true],
+        ] as const
+        const cases = revisions.map(([packageManager, allowed]) => {
+            writeFileSync(path.join(root, 'package.json'), JSON.stringify({ packageManager }))
+            git('add', '.')
+            git('commit', '--quiet', '-m', packageManager)
+            return { sha: git('rev-parse', 'HEAD'), packageManager, allowed }
+        })
+        for (const { sha, packageManager, allowed } of cases) {
+            const child = runScript(
+                script,
+                {
+                    GITHUB_REF: 'refs/heads/main',
+                    GITHUB_OUTPUT: path.join(root, 'output'),
+                    INPUT_SOURCE_SHA: sha,
+                    TARGET_VERSION: '1.0.0',
+                    REGION: 'all',
+                    UPDATE_LATEST_ALIASES: 'false',
+                    PUBLISH_TO_NPM: 'false',
+                },
+                root
+            )
+            assert.equal(child.status, allowed ? 0 : 1, `${packageManager}: ${child.stdout}${child.stderr}`)
+            if (!allowed) assert.match(child.stdout, /SDK source must pin pnpm/)
+        }
+    } finally {
+        rmSync(root, { recursive: true, force: true })
+    }
+})
+
 test('npm gate fails closed for failed, cancelled or skipped alias promotion on main only', () => {
     const run = stepScript(job(release, 'gate-posthog-js-publish'), 'Require successful')
     for (const result of ['success', 'failure', 'cancelled', 'skipped', '']) {

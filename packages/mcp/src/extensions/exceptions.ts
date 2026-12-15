@@ -89,7 +89,9 @@ export function captureException(
   // coercers don't recognize. Extract the human-readable message first so the
   // exception still carries something useful.
   try {
-    const normalized = isCallToolResult(error) ? extractCallToolResultMessage(error) : error
+    // A returned result has no thrown exception type. Keep its text as a message
+    // rather than letting StringCoercer infer a type from a textual prefix.
+    const normalized = isCallToolResult(error) ? { message: extractCallToolResultMessage(error) } : error
     return builder.buildFromUnknown(normalized)
   } catch {
     // A thrown value can carry getters that throw; the failure still gets recorded.

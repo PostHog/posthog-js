@@ -1,5 +1,107 @@
 # posthog-js
 
+## 1.460.0
+
+### Minor Changes
+
+- [#6087](https://github.com/PostHog/posthog-js/pull/6087) [`38034f5`](https://github.com/PostHog/posthog-js/commit/38034f50eaecb7a4f420d27e53cd4e07d6231eb6) Thanks [@kccrcodes](https://github.com/kccrcodes)! - Call `on_request_error` with `statusCode: 0` when a request gets no HTTP response at all (for example when an ad blocker or a network failure stops it), once per failed attempt
+  (2026-12-14)
+
+### Patch Changes
+
+- [#6086](https://github.com/PostHog/posthog-js/pull/6086) [`df80204`](https://github.com/PostHog/posthog-js/commit/df80204b7e778589733a26315a2150ccd94b13b0) Thanks [@kccrcodes](https://github.com/kccrcodes)! - Warn in the console when `capture`, `identify`, `reset`, or `shutdown` run before `init()`, instead of only in debug mode, including during server-side rendering
+  (2026-12-14)
+- Updated dependencies [[`38034f5`](https://github.com/PostHog/posthog-js/commit/38034f50eaecb7a4f420d27e53cd4e07d6231eb6), [`df80204`](https://github.com/PostHog/posthog-js/commit/df80204b7e778589733a26315a2150ccd94b13b0)]:
+  - @posthog/types@1.429.0
+  - @posthog/browser-common@0.16.6
+
+## 1.459.2
+
+### Patch Changes
+
+- [#6096](https://github.com/PostHog/posthog-js/pull/6096) [`90c6f1d`](https://github.com/PostHog/posthog-js/commit/90c6f1d0a4e2514df918809c5cd5d8e0e51de995) Thanks [@clr182](https://github.com/clr182)! - Resolve relative CSS `url()` paths correctly when they climb above the site root (for example `../images/a.jpg` on `/sign-in`) or the page URL has a `/` in its query, so those images load in session replays.
+  (2026-12-14)
+- Updated dependencies [[`63b6b58`](https://github.com/PostHog/posthog-js/commit/63b6b5802853c6e16004ebb28ae440c1c0310c6b)]:
+  - @posthog/core@1.73.2
+
+## 1.459.1
+
+### Patch Changes
+
+- [#6172](https://github.com/PostHog/posthog-js/pull/6172) [`5e622a6`](https://github.com/PostHog/posthog-js/commit/5e622a600640807faf4232176c060e118e475eb0) Thanks [@ioannisj](https://github.com/ioannisj)! - Stop sending `$feature_flag_called` and `$experiment_exposure` when surveys and product tours check their linked, targeting and feature flags, and when session replay evaluates its linked flag or a trigger group flag. These internal reads no longer count users as exposed to an experiment on those flags. This reverts the replay flag read added in 1.458.0.
+  (2026-12-14)
+- Updated dependencies [[`5e622a6`](https://github.com/PostHog/posthog-js/commit/5e622a600640807faf4232176c060e118e475eb0)]:
+  - @posthog/browser-common@0.16.5
+
+## 1.459.0
+
+### Minor Changes
+
+- [#6174](https://github.com/PostHog/posthog-js/pull/6174) [`cd1ba14`](https://github.com/PostHog/posthog-js/commit/cd1ba147f5868dd1950c78c2955366d38d29d02d) Thanks [@marandaneto](https://github.com/marandaneto)! - Web experiments now load their HTML sanitizer on demand from a separate extension script, `web-experiments.js`, the same way session replay, surveys and other features load theirs. This makes `array.js`, `module.js` and `main.js` about 30 KB smaller. Like those features, builds that never load extension scripts (`array.no-external.js`, `posthog-js/no-external`, `module.slim.no-external`, or any build with `disable_external_dependency_loading: true`) no longer apply HTML changes from web experiments; CSS changes still apply. To keep them, use a build with extensions bundled (`array.full.no-external.js` or `posthog-js/full/no-external`), or add `import 'posthog-js/dist/web-experiments'` next to your `posthog-js` import.
+  (2026-12-14)
+
+## 1.458.10
+
+### Patch Changes
+
+- [#6169](https://github.com/PostHog/posthog-js/pull/6169) [`f781104`](https://github.com/PostHog/posthog-js/commit/f78110447226243a9bbb2f2ba2232d02a23de613) Thanks [@ioannisj](https://github.com/ioannisj)! - Fix scroll depth (`$prev_pageview_max_scroll*` and `$prev_pageview_max_content*`) taking the previous page's values in Next.js Pages Router apps and any router that calls `pushState` before rendering the new page. These metrics will drop after upgrading: the old values were inflated, so this is a correction, not a regression.
+  (2026-12-13)
+
+## 1.458.9
+
+### Patch Changes
+
+- [#6171](https://github.com/PostHog/posthog-js/pull/6171) [`f7abb30`](https://github.com/PostHog/posthog-js/commit/f7abb30436cad32cf5d1aad81131d7e033565719) Thanks [@ioannisj](https://github.com/ioannisj)! - Detect QQ Browser from its `QQBrowser/` and `MQQBrowser/` user agent markers: `$browser` now reports `QQ Browser` instead of `Chrome` (or `Mobile Safari` on iOS), so Chrome counts drop for that traffic.
+  (2026-12-11)
+- Updated dependencies [[`f7abb30`](https://github.com/PostHog/posthog-js/commit/f7abb30436cad32cf5d1aad81131d7e033565719)]:
+  - @posthog/core@1.73.1
+
+## 1.458.8
+
+### Patch Changes
+
+- [#6105](https://github.com/PostHog/posthog-js/pull/6105) [`f63ee6e`](https://github.com/PostHog/posthog-js/commit/f63ee6e1810cff8ee139cb8038eb6101b736f45e) Thanks [@ksvat](https://github.com/ksvat)! - Stop session replay on opt-out, send what it recorded before the opt-out and could already send, and start a new recording on opt-in
+  (2026-12-11)
+
+## 1.458.7
+
+### Patch Changes
+
+- [#6152](https://github.com/PostHog/posthog-js/pull/6152) [`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f) Thanks [@willwearing](https://github.com/willwearing)! - Forward the `expires_at` of signed identity claims to conversations, so the server can verify claims that it signs with an expiry.
+  (2026-12-10)
+
+- [#6152](https://github.com/PostHog/posthog-js/pull/6152) [`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f) Thanks [@willwearing](https://github.com/willwearing)! - Keep the signed identity and Conversations widget requests out of session recordings, including behind a reverse proxy path or a `rewriteRequestPath` hook. Clear the widget's ticket list when the identity changes, and drop Conversations responses that arrive for the previous identity.
+  (2026-12-10)
+- Updated dependencies [[`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f), [`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f)]:
+  - @posthog/browser-common@0.16.4
+  - @posthog/types@1.428.2
+
+## 1.458.6
+
+### Patch Changes
+
+- [#6102](https://github.com/PostHog/posthog-js/pull/6102) [`66a4ed5`](https://github.com/PostHog/posthog-js/commit/66a4ed50f3c652eccf536d303658907f6dbdc894) Thanks [@ioannisj](https://github.com/ioannisj)! - Fix stale cross-origin iframe content in session replay after a full snapshot; the page and the iframe both need this SDK version. In standalone @posthog/rrweb, events relayed from cross-origin iframes no longer count toward checkoutEveryNth.
+  (2026-12-10)
+- Updated dependencies [[`66a4ed5`](https://github.com/PostHog/posthog-js/commit/66a4ed50f3c652eccf536d303658907f6dbdc894)]:
+  - @posthog/browser-common@0.16.3
+
+## 1.458.5
+
+### Patch Changes
+
+- [#6109](https://github.com/PostHog/posthog-js/pull/6109) [`8bcb037`](https://github.com/PostHog/posthog-js/commit/8bcb037ca22538355bc34224951efa411aa5ac1b) Thanks [@gantoine](https://github.com/gantoine)! - Skipping an optional survey question now records no answer (`null`) for every question type, instead of `""` for open text and `[]` for multiple choice. Blank text and empty lists no longer count as answers, so a survey dismissed or abandoned after only skipping is no longer reported as partially completed. With partial responses enabled, no in-progress `survey sent` event is sent until a question has an answer.
+  (2026-12-10)
+- Updated dependencies [[`8bcb037`](https://github.com/PostHog/posthog-js/commit/8bcb037ca22538355bc34224951efa411aa5ac1b)]:
+  - @posthog/core@1.72.2
+  - @posthog/browser-common@0.16.2
+
+## 1.458.4
+
+### Patch Changes
+
+- [#6104](https://github.com/PostHog/posthog-js/pull/6104) [`5f95ec2`](https://github.com/PostHog/posthog-js/commit/5f95ec231f52f00587f9f75c6eb08e532ef24b0a) Thanks [@ksvat](https://github.com/ksvat)! - Keep session replay from one PostHog instance out of another instance's recording when two record the same page
+  (2026-12-10)
+
 ## 1.458.3
 
 ### Patch Changes

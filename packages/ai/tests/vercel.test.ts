@@ -1075,6 +1075,74 @@ describe('Vercel AI SDK - Dual Version Support', () => {
       }
     )
 
+    it.each(['v2', 'v3'] as const)('should capture source parts in %s streams like generate does', async (version) => {
+      const urlSource = { type: 'source' as const, sourceType: 'url' as const, id: 'src-1', url: 'https://posthog.com' }
+      const documentSource = {
+        type: 'source' as const,
+        sourceType: 'document' as const,
+        id: 'src-2',
+        mediaType: 'application/pdf',
+        title: 'Handbook',
+      }
+      const text = { type: 'text', text: 'answer' }
+      const mappedUrlSource = { type: 'source', sourceType: 'url', id: 'src-1', url: 'https://posthog.com', title: '' }
+      const mappedDocumentSource = { type: 'source', sourceType: 'document', id: 'src-2', url: '', title: 'Handbook' }
+
+      const streamModel = createMockStreamingModel(version, [
+        urlSource,
+        { type: 'text-delta' as const, id: 'text-1', delta: 'answer' },
+        documentSource,
+      ] as any)
+      const result = await withTracing(streamModel, mockPostHogClient, { posthogDistinctId: 'test-user' }).doStream({
+        prompt: [],
+      })
+      const reader = result.stream.getReader()
+      while (!(await reader.read()).done) {}
+
+      const generateModel = createMockStreamingModel(version, [])
+      generateModel.doGenerate = vi.fn().mockResolvedValue({
+        content: [urlSource, text, documentSource],
+        usage: version === 'v2' ? { inputTokens: 1, outputTokens: 1 } : v3TokenUsage(1, 1),
+        finishReason: version === 'v2' ? 'stop' : { unified: 'stop', raw: undefined },
+        warnings: [],
+      }) as any
+      await (withTracing(generateModel, mockPostHogClient, { posthogDistinctId: 'test-user' }).doGenerate as any)({
+        prompt: [],
+      })
+
+      const calls = (mockPostHogClient.capture as vi.Mock).mock.calls
+      expect(calls).toHaveLength(2)
+      expect(calls[0][0].properties.$ai_output_choices).toEqual([
+        { role: 'assistant', content: [text, mappedUrlSource, mappedDocumentSource] },
+      ])
+      expect(calls[1][0].properties.$ai_output_choices).toEqual([
+        { role: 'assistant', content: [mappedUrlSource, text, mappedDocumentSource] },
+      ])
+    })
+
+    it.each(['v2', 'v3'] as const)('should capture a %s stream that only emits sources', async (version) => {
+      const streamModel = createMockStreamingModel(version, [
+        { type: 'source' as const, sourceType: 'url' as const, id: 'src-1', url: 'https://a.dev', title: 'A' },
+        { type: 'source' as const, sourceType: 'url' as const, id: 'src-2', url: 'https://b.dev', title: 'B' },
+      ] as any)
+      const result = await withTracing(streamModel, mockPostHogClient, { posthogDistinctId: 'test-user' }).doStream({
+        prompt: [],
+      })
+      const reader = result.stream.getReader()
+      while (!(await reader.read()).done) {}
+
+      const [captureCall] = (mockPostHogClient.capture as vi.Mock).mock.calls
+      expect(captureCall[0].properties.$ai_output_choices).toEqual([
+        {
+          role: 'assistant',
+          content: [
+            { type: 'source', sourceType: 'url', id: 'src-1', url: 'https://a.dev', title: 'A' },
+            { type: 'source', sourceType: 'url', id: 'src-2', url: 'https://b.dev', title: 'B' },
+          ],
+        },
+      ])
+    })
+
     it.each(['v2', 'v3'] as const)(
       'should preserve source errors and capture partial output once in %s streams',
       async (version) => {
@@ -1688,6 +1756,48 @@ describe('Vercel AI SDK - Dual Version Support', () => {
       expect(captureCall[0].properties['$ai_cache_read_input_tokens']).toBe(40)
     })
 
+    it.each([undefined, 'custom'])(
+      'marks OpenRouter V2 cache reads as inclusive with provider override %s',
+      async (override) => {
+        const modelId = 'anthropic/claude-sonnet-4'
+        const baseModel = {
+          ...createMockAnthropicV2Model(modelId, 1100, 1000),
+          provider: 'openrouter',
+          doStream: createMockStreamingModel('v2', [
+            {
+              type: 'finish',
+              usage: { inputTokens: 1100, cachedInputTokens: 1000, outputTokens: 50 },
+              finishReason: 'stop',
+            },
+          ]).doStream,
+        }
+        const model = withTracing(baseModel, mockPostHogClient, {
+          posthogDistinctId: 'test-user',
+          posthogProviderOverride: override,
+        })
+        const prompt: LanguageModelV2CallOptions['prompt'] = [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }]
+
+        await model.doGenerate({ prompt })
+        const { stream } = await model.doStream({ prompt })
+        const reader = stream.getReader()
+        while (!(await reader.read()).done) {
+          // Consume stream
+        }
+        await flushPromises()
+
+        const events = capturedEvents(mockPostHogClient)
+        expect(events).toHaveLength(2)
+        for (const event of events) {
+          expect(event.properties).toMatchObject({
+            $ai_provider: override ?? 'openrouter',
+            $ai_input_tokens: 1100,
+            $ai_cache_read_input_tokens: 1000,
+            $ai_cache_reporting_exclusive: false,
+          })
+        }
+      }
+    )
+
     it('should not subtract cache tokens for Anthropic V2', async () => {
       // V2 Anthropic model: inputTokens is already the uncached value
       const baseModel = createMockAnthropicV2Model('claude-3-sonnet', 100, 1000)
@@ -1707,6 +1817,7 @@ describe('Vercel AI SDK - Dual Version Support', () => {
       // V2 inputTokens should NOT be adjusted - stays at 100
       expect(captureCall[0].properties['$ai_input_tokens']).toBe(100)
       expect(captureCall[0].properties['$ai_cache_read_input_tokens']).toBe(1000)
+      expect(captureCall[0].properties).not.toHaveProperty('$ai_cache_reporting_exclusive')
     })
 
     it('should handle Anthropic V3 streaming with cache tokens', async () => {

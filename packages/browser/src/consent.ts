@@ -7,6 +7,7 @@ import { PersistentStore } from './types'
 import { isNoLike, isYesLike } from '@posthog/core'
 
 const OPT_OUT_PREFIX = '__ph_opt_in_out_'
+const OPTED_OUT_AT_SUFFIX = '_out_at'
 
 export const ConsentStatus = {
     PENDING: -1,
@@ -48,9 +49,12 @@ export class ConsentManager {
             return true
         }
         // we are opted out if we are rejected, or if consent is pending and we are in cookieless mode "on_reject"
+        // read once: session replay asks for every event it records, and a cookie store parses all cookies per read
+        const consent = this.consent
         return (
-            this.isRejected() ||
-            (this.consent === ConsentStatus.PENDING && this._config.cookieless_mode === COOKIELESS_ON_REJECT)
+            consent === ConsentStatus.DENIED ||
+            (consent === ConsentStatus.PENDING &&
+                (this._config.opt_out_capturing_by_default || this._config.cookieless_mode === COOKIELESS_ON_REJECT))
         )
     }
 
@@ -63,24 +67,44 @@ export class ConsentManager {
     }
 
     public isRejected() {
+        const consent = this.consent
         return (
-            this.consent === ConsentStatus.DENIED ||
-            (this.consent === ConsentStatus.PENDING && this._config.opt_out_capturing_by_default)
+            consent === ConsentStatus.DENIED ||
+            (consent === ConsentStatus.PENDING && this._config.opt_out_capturing_by_default)
         )
     }
 
     public optInOut(isOptedIn: boolean) {
-        this._storage._set(
-            this._storageKey,
-            isOptedIn ? 1 : 0,
+        const stored = this._write(this._storageKey, isOptedIn ? 1 : 0)
+        if (!isOptedIn && stored) {
+            this._write(this._storageKey + OPTED_OUT_AT_SUFFIX, Date.now())
+        }
+    }
+
+    /**
+     * When any tab last opted out, in epoch milliseconds. It is stored next to the consent value, so a
+     * tab that only reads the current consent can tell that an opt-out happened and was reversed since
+     * it last looked. Undefined when no opt-out was stored, or an SDK version that does not store it wrote it.
+     */
+    public optedOutAt(): number | undefined {
+        const value = Number(this._storage._get(this._storageKey + OPTED_OUT_AT_SUFFIX))
+        return value > 0 ? value : undefined
+    }
+
+    // The time of the last opt-out stays: another tab that is still recording must be able to see
+    // an opt-out that was cleared before it looked.
+    public reset() {
+        this._storage._remove(this._storageKey, this._config.cross_subdomain_cookie)
+    }
+
+    private _write(key: string, value: number): boolean {
+        return this._storage._set(
+            key,
+            value,
             this._config.cookie_expiration,
             this._config.cross_subdomain_cookie,
             this._config.secure_cookie
         )
-    }
-
-    public reset() {
-        this._storage._remove(this._storageKey, this._config.cross_subdomain_cookie)
     }
 
     private get _storageKey() {

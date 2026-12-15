@@ -125,6 +125,8 @@ import { resolveNodeLogsConfig } from './logs-config'
 // Standard local evaluation rate limit is 600 per minute (10 per second),
 // so the fastest a poller should ever be set is 100ms.
 const MINIMUM_POLLING_INTERVAL = 100
+// The end of an exit flush's budget kept for cancelled sends to hand their records back to the queues.
+const EXIT_FLUSH_SETTLE_MS = 500
 const THIRTY_SECONDS = 30 * 1000
 const MAX_CACHE_SIZE = 50 * 1000
 
@@ -362,6 +364,12 @@ type PrepareEventOptions = {
   contextSession?: boolean
   /** Properties that only the call sets: no layer fills them. */
   callOnlyProperties?: readonly string[]
+  /**
+   * The event is about a visitor who opted out, so no context or registered property or option fills it, and it takes
+   * no active trace: any of those can identify the visitor. Its own properties and options, and the SDK's metadata such
+   * as `$lib`, stay.
+   */
+  forOptedOutVisitor?: boolean
   /** Set the `distinct_id` property to the resolved distinct id. */
   distinctIdProperty?: boolean
   /** How a config version 2 flag event fixes its properties; see `flag-events.ts`. */
@@ -473,6 +481,19 @@ function readKnownAbsentPropertyKeys(options: {
   return result
 }
 
+/**
+ * @internal The exception capture that only one runtime can do, such as for the errors of `Bun.serve` handlers. It starts
+ * with exception autocapture.
+ */
+export type RuntimeExceptionCapture = {
+  stop: () => void
+  /**
+   * Captures the errors waiting for the end of the turn, and returns the flushes of the other clients that got one. An
+   * error that the app's async error handler still handles keeps waiting for it, unless `force` is set, as at shutdown.
+   */
+  capturePending: (force?: boolean) => Array<() => Promise<void>>
+}
+
 // The actual exported Nodejs API.
 export abstract class PostHogBackendClient extends PostHogCoreStateless implements IPostHog {
   private _memoryStorage = new PostHogMemoryStorage()
@@ -497,6 +518,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   private readonly _captureSettings: CaptureSettings
   private _emails?: EmailSender
   private _isShutdown = false
+  // Batches and events delivered when the last exit flush started. Undefined until the first one.
+  private _deliveredAtLastExitFlush?: number
+  // Capture lanes without a flush timer that hold queued events.
+  private _lanesHoldingWithoutTimer = 0
   /** Whether this client captures full AI content: see `enableFullAiCapture` in `PostHogOptions`. */
   public readonly enableFullAiCapture: boolean
   /** Whether PostHog AI integrations redact content: see `privacyMode` in `PostHogOptions`. */
@@ -674,7 +699,19 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     this.errorTracking = new ErrorTracking(this, normalizedOptions, this._logger)
     this._distinctIdHasSentFlagCalls = new Map()
     this.maxCacheSize = normalizedOptions.maxCacheSize || MAX_CACHE_SIZE
+    if (!this.disabled) {
+      this.registerExitFlush()
+    }
   }
+
+  /** Arranges to send what is still queued when the process exits on its own. Only the Node entrypoint can. */
+  protected registerExitFlush(): void {}
+
+  /**
+   * Keeps the client alive for the exit flush while a capture lane without a flush timer holds events, since no timer
+   * does. Only the Node entrypoint has an exit flush.
+   */
+  protected holdForExitFlush(_holding: boolean): void {}
 
   /** Queues the event on its capture lane instead of the core queue. */
   protected override enqueue(
@@ -1024,6 +1061,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
             `[PostHog] Event ${event} has ${bytesBeforeRemoval} bytes of properties, over the ${limit} byte limit for AI events, so it is sent without its content (${bytesAfterRemoval} bytes)`
           ),
         onBackgroundFlush: (flush) => this._onLaneBackgroundFlush(flush),
+        onHoldingWithoutTimer: (holding) => {
+          this._lanesHoldingWithoutTimer += holding ? 1 : -1
+          this.holdForExitFlush(this._lanesHoldingWithoutTimer > 0)
+        },
         logger: this._logger,
       })
       this._captureLanes.set(endpoint, lane)
@@ -1517,7 +1558,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     event: string,
     properties: PostHogEventProperties,
     distinctId: string,
-    flagInputs: Pick<EventMessage, 'groups' | 'flags' | 'sendFeatureFlags' | 'disableGeoip'>
+    flagInputs: Pick<EventMessage, 'groups' | 'flags' | 'sendFeatureFlags' | 'disableGeoip'>,
+    withActiveTrace = true
   ): Promise<PostHogEventProperties> {
     const sdkProperties: PostHogEventProperties = {
       ...this._serviceNameProperties(),
@@ -1532,7 +1574,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     if (this._releaseId) {
       sdkProperties.$release_id = this._releaseId
     }
-    if (event === '$exception') {
+    if (event === '$exception' && withActiveTrace) {
       // Both ids or neither, so a trace id is never paired with another trace's span id.
       if (isUnsetProperty(properties, '$trace_id') && isUnsetProperty(properties, '$span_id')) {
         Object.assign(sdkProperties, await getActiveTraceProperties())
@@ -1823,22 +1865,52 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
   }
 
   /**
+   * @internal Starts the exception capture that only this runtime can do, such as the errors of `Bun.serve` handlers,
+   * when exception autocapture starts.
+   */
+  _startRuntimeExceptionCapture(): RuntimeExceptionCapture {
+    return { stop: () => undefined, capturePending: () => [] }
+  }
+
+  /**
+   * @internal Tells the exception capture that only this runtime can do that the app captured this error, so a capture
+   * of it that waits for an async error handler skips this project.
+   */
+  _noteExplicitCapture(_error: unknown): void {}
+
+  /**
    * Queues an exception event a framework integration built. It skips an error that exception autocapture already sent
    * to this project in this turn, and logs a failure instead of rejecting, so `shutdown()` still flushes the queue.
-   * No context or registered property fills a key in `callOnlyProperties`. Resolves once the event is queued.
+   * With `forOptedOutVisitor`, no context or registered property or option, and no active trace, fills the event. `buildEvent` asks `admit`
+   * once it has parsed the error and before it enriches the frames: an `automatic` capture goes through the exception
+   * rate limiter for request errors there, so an exception the limiter drops costs no enrichment. Resolves once the
+   * event is queued.
    * @internal
    */
   _captureIntegrationException(
     error: unknown,
-    buildEvent: () => Promise<EventMessage>,
-    callOnlyProperties?: readonly string[]
+    buildEvent: (admit: (exception: EventMessage['properties']) => boolean) => Promise<EventMessage | undefined>,
+    { forOptedOutVisitor = false, automatic = false }: { forOptedOutVisitor?: boolean; automatic?: boolean } = {}
   ): Promise<void> {
-    if (!this.errorTracking.claimExplicitCapture(error)) {
+    const alreadyAutocaptured = automatic && this.errorTracking.isAutocaptured(error)
+    const claimed = automatic
+      ? this.errorTracking.claimAutocapture(error)
+      : this.errorTracking.claimExplicitCapture(error)
+    if (!claimed) {
       return Promise.resolve()
     }
+    const admit = (exception: EventMessage['properties']): boolean => {
+      if (!automatic || !this.errorTracking.isRateLimited({ properties: exception }, true)) {
+        return true
+      }
+      if (!alreadyAutocaptured) {
+        this.errorTracking.releaseAutocapture(error)
+      }
+      return false
+    }
     return this.addPendingPromise(
-      buildEvent()
-        .then((msg) => this._sendPreparedEvent('capture', msg, false, { callOnlyProperties }))
+      buildEvent(admit)
+        .then((msg) => msg && this._sendPreparedEvent('capture', msg, false, { forOptedOutVisitor }))
         .catch((captureError) => {
           this._logger.error('Failed to capture an exception:', captureError)
         })
@@ -4107,6 +4179,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     // ~1000ms by giving each phase a fresh full timeout.
     const shutdownDeadlineMs = Date.now() + (shutdownTimeoutMs ?? 30000)
     this._isShutdown = true
+    // An exit flush past its deadline must not cancel what shutdown sends.
+    this.resumeOtlpSends()
+    for (const lane of this._captureLanes.values()) {
+      lane.endDrain()
+    }
     // Sends that started before shutdown keep running alongside the flushes below, within the same budget.
     const emailsDrained = this._emails?.drain()
     // Logs drain alongside the other pipelines rather than ahead of them, so a stalled
@@ -4186,6 +4263,85 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       this._distinctIdHasSentFlagCalls.clear()
       this._experimentExposuresReported.clear()
       resolve?.()
+    }
+  }
+
+  /** Events, and logs, metrics and traces batches, the endpoints have accepted. */
+  private _deliveredCount(): number {
+    let delivered = this.otlpBatchesSent
+    for (const lane of this._captureLanes.values()) {
+      delivered += lane.accepted
+    }
+    return delivered
+  }
+
+  /** Events, log records, metric series and spans waiting to be sent. */
+  private _pendingCount(): number {
+    let count =
+      (this._logs?._pendingCount ?? 0) + (this._metrics?._pendingCount ?? 0) + (this._traces?._pendingCount ?? 0)
+    for (const lane of this._captureLanes.values()) {
+      count += lane.length
+    }
+    return count
+  }
+
+  /**
+   * Sends what is queued, as a process ends on its own, without stopping the client: Node can still run more work
+   * after `beforeExit`. At `deadlineMs` the sends still in flight are cancelled and their records stay queued, so
+   * retries can't hold the process open. After the first, it runs only when something was delivered since the last
+   * one started, so a failing endpoint can't make each `beforeExit` start another, even when an `'error'` listener
+   * captures each failure. Skips a queue the endpoint asked to wait, and anything once the user opted out.
+   * Never rejects.
+   */
+  protected async flushBeforeExit(deadlineMs: number): Promise<void> {
+    let deadlineTimer: ReturnType<typeof safeSetTimeout> | undefined
+    let drained: CaptureLane[] = []
+    let cancelled = false
+    try {
+      if (this.optedOut || this._pendingCount() === 0) {
+        return
+      }
+      const delivered = this._deliveredCount()
+      if (this._deliveredAtLastExitFlush !== undefined && delivered === this._deliveredAtLastExitFlush) {
+        return
+      }
+      this._deliveredAtLastExitFlush = delivered
+      // Sends stop early enough that settling still ends by `deadlineMs`.
+      const sendDeadlineMs = deadlineMs - EXIT_FLUSH_SETTLE_MS
+      drained = [...this._captureLanes.values()]
+      const logFailure = (error: unknown): void => this._logger.error('Failed to send queued data before exit:', error)
+      const flushes = Promise.all(
+        [
+          ...drained.map((lane) => lane.drain(sendDeadlineMs)),
+          // flushInBackground, not flush: it re-arms the logs timer for what stays queued.
+          this._logs?.throttled ? undefined : this._logs?.flushInBackground(),
+          // flushCoalesced, not flush: it starts nothing while a failed send is backing off.
+          this._metrics?.flushCoalesced(),
+          this._traces?.throttled ? undefined : this._traces?.flush(),
+        ].map((flush) => flush?.catch(logFailure))
+      )
+      const deadline = new Promise<'deadline'>((resolve) => {
+        deadlineTimer = safeSetTimeout(() => resolve('deadline'), Math.max(0, sendDeadlineMs - Date.now()))
+      })
+      if ((await Promise.race([flushes, deadline])) === 'deadline' && !this._isShutdown) {
+        cancelled = true
+        this.cancelOtlpSends(new Error('PostHog exit flush deadline reached'))
+        // Cancelled sends settle at once, and what they return to the queues counts as left over.
+        await raceWithTimeout(flushes, Math.max(0, deadlineMs - Date.now()))
+      }
+    } catch (error) {
+      this._logger.error('Failed to send queued data before exit:', error)
+    } finally {
+      clearTimeout(deadlineTimer)
+      if (cancelled) {
+        this.resumeOtlpSends()
+      }
+      // A shutdown that started meanwhile owns the lanes' abort timers.
+      if (!this._isShutdown) {
+        for (const lane of drained) {
+          lane.endDrain()
+        }
+      }
     }
   }
 
@@ -4629,6 +4785,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       eventProperties.distinct_id = eventDistinctId
     }
     if (
+      !prepareOptions.forOptedOutVisitor &&
       (prepareOptions.contextSession ?? true) &&
       contextData?.sessionId &&
       isUnsetProperty(eventProperties, '$session_id')
@@ -4643,22 +4800,24 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       fillProperties(eventProperties, [{ $geoip_disable: disableGeoip }])
     }
 
-    fillProperties(eventProperties, [contextProperties, globalProperties], prepareOptions.callOnlyProperties)
+    if (!prepareOptions.forOptedOutVisitor) {
+      fillProperties(eventProperties, [contextProperties, globalProperties], prepareOptions.callOnlyProperties)
+    }
     fillProperties(eventProperties, [
-      await this._sdkEventProperties(event, eventProperties, eventDistinctId, {
-        groups,
-        flags,
-        sendFeatureFlags,
-        disableGeoip,
-      }),
+      await this._sdkEventProperties(
+        event,
+        eventProperties,
+        eventDistinctId,
+        { groups, flags, sendFeatureFlags, disableGeoip },
+        !prepareOptions.forOptedOutVisitor
+      ),
     ])
     fillLibraryProperties(eventProperties, libraryId, libraryVersion)
 
     const filledOptions: Record<string, JsonType> = { ...callOptions }
     fillIdentifyStylePersonProfile(event, filledOptions, callerPersonProfile, resolvedDistinctId !== undefined)
     fillOptions(filledOptions, [
-      contextOptions,
-      globalOptions,
+      ...(prepareOptions.forOptedOutVisitor ? [] : [contextOptions, globalOptions]),
       resolvedDistinctId !== undefined ? undefined : { process_person_profile: false },
     ])
     dropIdentifyStyleLegacyPersonProfile(event, filledOptions, eventProperties)

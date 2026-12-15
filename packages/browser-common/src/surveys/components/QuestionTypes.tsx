@@ -174,8 +174,8 @@ export function OpenTextQuestion({
                 appearance={appearance}
                 onSubmit={handleSubmit}
                 onPreviewSubmit={handlePreviewSubmit}
-                onSkip={question.optional ? () => onSubmit('') : undefined}
-                onPreviewSkip={() => onPreviewSubmit('')}
+                onSkip={question.optional ? () => onSubmit(null) : undefined}
+                onPreviewSkip={() => onPreviewSubmit(null)}
                 canGoBack={canGoBack}
                 onBack={onBack}
             />
@@ -563,8 +563,8 @@ export function MultipleChoiceQuestion({
                 appearance={appearance}
                 onSubmit={handleSubmit}
                 onPreviewSubmit={handleSubmit}
-                onSkip={question.optional ? () => onSubmit(isMultipleChoiceQuestion ? [] : null) : undefined}
-                onPreviewSkip={() => onPreviewSubmit(isMultipleChoiceQuestion ? [] : null)}
+                onSkip={question.optional ? () => onSubmit(null) : undefined}
+                onPreviewSkip={() => onPreviewSubmit(null)}
                 skipSubmitButton={shouldSkipSubmit}
                 canGoBack={canGoBack}
                 onBack={onBack}
