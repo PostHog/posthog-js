@@ -2,6 +2,7 @@ import { EventMessage, PostHog } from 'posthog-node'
 import { withPrivacyMode, getModelParams, toContentString, isPrivacyModeEnabled } from '../utils'
 import { redactMcpToolCredentials } from '../mcpCredentials'
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base'
+import type { HandleLLMNewTokenCallbackFields, NewTokenIndices } from '@langchain/core/callbacks/base'
 import { version } from '../../package.json'
 import type { Serialized } from '@langchain/core/load/serializable'
 import type { ChainValues } from '@langchain/core/utils/types'
@@ -53,6 +54,8 @@ interface GenerationMetadata extends SpanMetadata {
   baseUrl?: string
   /** The tools used in the generation */
   tools?: Record<string, any>
+  /** Timestamp (in ms) when the first streamed output token arrived */
+  firstTokenTime?: number
 }
 
 /** A run may either be a Span or a Generation */
@@ -178,13 +181,38 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
     this._setLLMMetadata(serialized, runId, prompts, metadata, extraParams, runName)
   }
 
+  public handleLLMNewToken(
+    token: string,
+    _idx: NewTokenIndices,
+    runId: string,
+    _parentRunId?: string,
+    _tags?: string[],
+    fields?: HandleLLMNewTokenCallbackFields
+  ): void {
+    const run = this.runs[runId] as GenerationMetadata | undefined
+    if (!run || !('modelParams' in run) || run.firstTokenTime !== undefined) {
+      return
+    }
+    if (this._isOutputChunk(token, fields)) {
+      run.firstTokenTime = Date.now()
+    }
+  }
+
   public handleLLMEnd(
     output: LLMResult,
     runId: string,
     parentRunId?: string,
     tags?: string[],
-    _extraParams?: Record<string, unknown>
+    extraParams?: Record<string, unknown>
   ): void {
+    // A cache hit replays the cached text through handleLLMNewToken right before this call, so the
+    // run never streamed: drop the time to first token instead of reporting the cache lookup time.
+    if (extraParams?.cached) {
+      const run = this.runs[runId] as GenerationMetadata | undefined
+      if (run && 'modelParams' in run) {
+        run.firstTokenTime = undefined
+      }
+    }
     this._logAndPopGeneration('on_llm_end', runId, parentRunId, { output, tags }, output)
   }
 
@@ -384,6 +412,20 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
     this.runs[runId] = generation
   }
 
+  // Streams can open with an empty role-only chunk, so only count chunks that carry output:
+  // text, tool call deltas, or content blocks such as reasoning.
+  private _isOutputChunk(token: string, fields?: HandleLLMNewTokenCallbackFields): boolean {
+    if (token) {
+      return true
+    }
+    const message = (fields?.chunk as { message?: { tool_call_chunks?: unknown; content?: unknown } } | undefined)
+      ?.message
+    return (
+      (Array.isArray(message?.tool_call_chunks) && message.tool_call_chunks.length > 0) ||
+      (Array.isArray(message?.content) && message.content.length > 0)
+    )
+  }
+
   private _popRunMetadata(runId: string): RunMetadata | undefined {
     const endTime = Date.now()
     const run = this.runs[runId]
@@ -544,6 +586,9 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
       $ai_base_url: run.baseUrl,
       $ai_framework: 'langchain',
       ...eventPropertiesServedTier,
+    }
+    if (run.firstTokenTime !== undefined) {
+      eventProperties['$ai_time_to_first_token'] = (run.firstTokenTime - run.startTime) / 1000
     }
     if (parentRunId) {
       eventProperties['$ai_parent_id'] = parentRunId
