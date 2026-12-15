@@ -12,6 +12,7 @@ export const EXTENSION_FILES = [
     'intercom-integration.js',
     'lazy-recorder.js',
     'logs.js',
+    'network-metrics.js',
     'product-tours.js',
     'recorder.js',
     'surveys.js',

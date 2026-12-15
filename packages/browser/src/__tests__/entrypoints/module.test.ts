@@ -26,6 +26,7 @@ const extensionBundlesDts = fs.readFileSync(path.join(__dirname, '../../../dist/
 const webVitalsSoftNavsJs = fs.readFileSync(path.join(__dirname, '../../../dist/web-vitals-soft-navs.js'), 'utf-8')
 const webVitalsJs = fs.readFileSync(path.join(__dirname, '../../../dist/web-vitals.js'), 'utf-8')
 const webMCPJs = fs.readFileSync(path.join(__dirname, '../../../dist/webmcp.js'), 'utf-8')
+const networkMetricsJs = fs.readFileSync(path.join(__dirname, '../../../dist/network-metrics.js'), 'utf-8')
 const webVitalsWithAttributionJs = fs.readFileSync(
     path.join(__dirname, '../../../dist/web-vitals-with-attribution.js'),
     'utf-8'
@@ -294,6 +295,21 @@ experiments.getWebExperimentsAndEvaluateDisplayLogic()
         } finally {
             iframe.remove()
         }
+    })
+
+    it.each([
+        ['array.js', arrayJs],
+        ['module.js', moduleJs],
+    ])('leaves network request recording to network-metrics.js instead of %s', (_, code) => {
+        expect(networkMetricsJs).toContain('http.client.request.duration')
+        expect(code).not.toContain('http.client.request.duration')
+    })
+
+    it.each([
+        ['array.no-external.js', arrayNoExternalJs],
+        ['module.no-external.js', moduleNoExternalJs],
+    ])('bundles network request recording in %s, which cannot load network-metrics.js', (_, code) => {
+        expect(code).toContain('http.client.request.duration')
     })
 
     it('captures a WebMCP tool call once the built webmcp.js loads', () => {

@@ -197,6 +197,7 @@ export type PostHogExtensionKind =
     | 'remote-config'
     | 'web-experiments'
     | 'webmcp'
+    | 'network-metrics'
     | ExternalExtensionKind
 
 /** Returns the sanitized form of `html` for the parsing context of each target element. */
@@ -349,6 +350,10 @@ interface PostHogExtensions {
     }
     webMCP?: {
         captureToolCall?: (call: WebMCPToolCall) => void
+    }
+    // Cores load whichever network-metrics.js the CDN serves, so keep this signature compatible.
+    networkMetrics?: {
+        start?: (instance: PostHog, isPostHogXHR: (xhr: XMLHttpRequest) => boolean) => () => void
     }
     initConversations?: (config: ConversationsRemoteConfig, posthog: PostHog) => LazyLoadedConversationsInterface
 }

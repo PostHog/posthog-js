@@ -4,7 +4,6 @@ import { convertToURL } from '@posthog/browser-common/utils/request-utils'
 import { window } from '@posthog/browser-common/utils/globals'
 import { createLogger } from '@posthog/browser-common/utils/logger'
 import type { PostHog } from '../posthog-core'
-import { isPostHogXHR } from '../request'
 import { now } from '../utils/now'
 import type { MetricAttributes, NetworkMetricsConfig, NetworkMetricsRequest } from '../types'
 import { patch } from './replay/rrweb-plugins/patch'
@@ -58,6 +57,8 @@ const networkConfig = (instance: PostHog): NetworkMetricsConfig | undefined => {
 }
 
 type Observed = { method: string; url: string }
+
+type IsPostHogXHR = (xhr: XMLHttpRequest) => boolean
 
 // A server-sent event stream stays open for as long as the page listens, so its
 // duration measures the subscription, not a request. Recording it would pin the
@@ -168,7 +169,7 @@ const patchFetch = (instance: PostHog, enabled: Enabled): (() => void) => {
     })
 }
 
-const patchXHR = (instance: PostHog, enabled: Enabled): (() => void) => {
+const patchXHR = (instance: PostHog, enabled: Enabled, isPostHogXHR: IsPostHogXHR): (() => void) => {
     const prototype = window?.XMLHttpRequest?.prototype
     if (!prototype) {
         return noop
@@ -254,12 +255,15 @@ const patchXHR = (instance: PostHog, enabled: Enabled): (() => void) => {
  * While `metrics.network` is off the wrappers pass every request straight
  * through. The returned function removes them; if another wrapper was layered
  * on top and ours cannot be spliced out, it stays in place as a pass-through.
+ *
+ * `isPostHogXHR` comes from the core that sends the SDK's own requests, because
+ * this code loads as its own script and cannot see that core's request registry.
  */
-export const startNetworkMetrics = (instance: PostHog): (() => void) => {
+export const startNetworkMetrics = (instance: PostHog, isPostHogXHR: IsPostHogXHR): (() => void) => {
     let active = true
     const enabled: Enabled = () => (active ? networkConfig(instance) : undefined)
     const restoreFetch = patchFetch(instance, enabled)
-    const restoreXHR = patchXHR(instance, enabled)
+    const restoreXHR = patchXHR(instance, enabled, isPostHogXHR)
     return () => {
         active = false
         restoreFetch()

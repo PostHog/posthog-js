@@ -481,6 +481,7 @@ const mainModuleTypesEntries = new Set([
     'customizations.es.ts',
     'dead-clicks-autocapture.ts',
     'main.cjs.ts',
+    'network-metrics.ts',
     'product-tours-preview.es.ts',
     'product-tours.ts',
     'surveys-preview.es.ts',
