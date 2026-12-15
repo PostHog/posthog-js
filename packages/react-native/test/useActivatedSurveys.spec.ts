@@ -7,7 +7,7 @@ import { useActivatedSurveys } from '../src/surveys/useActivatedSurveys'
 
 vi.mock('../src/native-deps', () => ({ currentDeviceType: 'Mobile' }))
 
-function renderEligibleSurveys(conditions: Survey['conditions']) {
+function renderEligibleSurveys(conditions: Survey['conditions'], inProgressSurveys: ReadonlySet<string> = new Set()) {
   const listeners = new Map<string, (payload?: unknown) => void>()
   const posthog = {
     on: (event: string, handler: (payload?: unknown) => void) => {
@@ -27,7 +27,9 @@ function renderEligibleSurveys(conditions: Survey['conditions']) {
     },
   ]
 
-  const { result } = renderHook(() => getActiveMatchingSurveys(surveys, {}, [], useActivatedSurveys(posthog, surveys)))
+  const { result } = renderHook(() =>
+    getActiveMatchingSurveys(surveys, {}, [], useActivatedSurveys(posthog, surveys), inProgressSurveys)
+  )
   return {
     result,
     capture: (event: string, properties?: Record<string, unknown>) => {
@@ -75,16 +77,40 @@ describe('React Native survey activation', () => {
     expect(result.current).toEqual([])
   })
 
-  it('ignores browser-only action steps and still accepts a separate event trigger', () => {
+  it.each([{ selector: '#pay' }, { text: 'Pay' }, { href: '/pay' }, { url: '/checkout' }])(
+    'ignores browser-only action step %o and still accepts a separate event trigger',
+    (browserOnly) => {
+      const { result, capture } = renderEligibleSurveys({
+        actions: { values: [{ id: 1, steps: [{ event: 'checkout', ...browserOnly }] }] },
+        events: { values: [{ name: 'order confirmed' }] },
+      })
+
+      capture('checkout', { $element_selectors: ['#pay'] })
+      expect(result.current).toEqual([])
+      capture('order confirmed')
+      expect(result.current).toHaveLength(1)
+    }
+  )
+
+  it('keeps a survey whose only action is browser-only ineligible', () => {
     const { result, capture } = renderEligibleSurveys({
       actions: { values: [{ id: 1, steps: [{ event: 'checkout', selector: '#pay' }] }] },
-      events: { values: [{ name: 'order confirmed' }] },
     })
 
-    capture('checkout', { $element_selectors: ['#pay'] })
+    capture('checkout')
     expect(result.current).toEqual([])
-    capture('order confirmed')
-    expect(result.current).toHaveLength(1)
+  })
+
+  it('does not match action steps that filter on person, cohort, group or element properties', () => {
+    const steps = [
+      { event: 'checkout', properties: [{ key: 'id', type: 'cohort', value: 42 }] },
+      { event: 'upgrade', properties: [{ key: 'plan', type: 'person', value: 'pro', operator: 'exact' as const }] },
+    ]
+    const { result, capture } = renderEligibleSurveys({ actions: { values: [{ id: 1, steps }] } })
+
+    capture('checkout', { id: 42 })
+    capture('upgrade', { plan: 'pro' })
+    expect(result.current).toEqual([])
   })
 
   it('requires every filter when an action step filters the same key more than once', () => {
@@ -106,15 +132,18 @@ describe('React Native survey activation', () => {
     expect(result.current).toHaveLength(1)
   })
 
-  it('does not match action steps that filter on person, cohort, group or element properties', () => {
-    const steps = [
-      { event: 'checkout', properties: [{ key: 'id', type: 'cohort', value: 42 }] },
-      { event: 'upgrade', properties: [{ key: 'plan', type: 'person', value: 'pro', operator: 'exact' as const }] },
-    ]
-    const { result, capture } = renderEligibleSurveys({ actions: { values: [{ id: 1, steps }] } })
+  it('treats an empty action list as no action trigger', () => {
+    const { result } = renderEligibleSurveys({ actions: { values: [] } })
 
-    capture('checkout', { id: 42 })
-    capture('upgrade', { plan: 'pro' })
-    expect(result.current).toEqual([])
+    expect(result.current).toHaveLength(1)
+  })
+
+  it('resumes an in-progress action-triggered survey without the action firing again', () => {
+    const { result } = renderEligibleSurveys(
+      { actions: { values: [{ id: 1, steps: [{ event: 'checkout' }] }] } },
+      new Set(['checkout-survey'])
+    )
+
+    expect(result.current).toHaveLength(1)
   })
 })
