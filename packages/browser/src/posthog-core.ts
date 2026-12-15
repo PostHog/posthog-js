@@ -506,6 +506,11 @@ class DeprecatedWebPerformanceObserver {
  */
 export class PostHog implements PostHogInterface {
     static __defaultExtensionClasses: PostHogConfig['__extensionClasses'] = {}
+    // Set by the slim entrypoint only, so bundles with default extensions leave the warning table out.
+    static __warnIfExtensionsMissing?: (
+        userConfig: Partial<PostHogConfig>,
+        ext: NonNullable<PostHogConfig['__extensionClasses']>
+    ) => void
 
     __loaded: boolean
     config: PostHogConfig
@@ -584,6 +589,7 @@ export class PostHog implements PostHogInterface {
     private _hasStableInitialDistinctId = false
     private _hasWarnedAboutVolatileIdentity = false
     private _hasWarnedAboutMissingHistoryAutocapture = false
+    private _hasWarnedAboutMissingExtensions = false
     private _isConsentTransition = false
 
     private _removeExtension<T extends Extension>(extension: T | undefined): void {
@@ -649,6 +655,16 @@ export class PostHog implements PostHogInterface {
                 "__extensionClasses: { historyAutocapture: AnalyticsExtensions.historyAutocapture } from 'posthog-js/dist/extension-bundles', " +
                 'or set capture_pageview: true to capture page loads only.'
         )
+    }
+
+    // The same silent failure as above, for options the app itself set at init. Remote config can turn
+    // features on too, but a site that never asked for them loses nothing without their extension.
+    private _warnIfConfiguredExtensionsMissing(ext: PostHogConfig['__extensionClasses'] = {}): void {
+        if (this._hasWarnedAboutMissingExtensions || !this._originalUserConfig) {
+            return
+        }
+        this._hasWarnedAboutMissingExtensions = true
+        PostHog.__warnIfExtensionsMissing?.(this._originalUserConfig, ext)
     }
 
     private _warnIfVolatileIdentityWithoutStableId(): void {
@@ -1344,6 +1360,7 @@ export class PostHog implements PostHogInterface {
             this._extensions.push((this.historyAutocapture = new ext.historyAutocapture(this)))
         }
         this._warnIfHistoryAutocaptureMissing()
+        this._warnIfConfiguredExtensionsMissing(ext)
         if (ext.tracingHeaders) {
             this._extensions.push((this.tracingHeaders = new ext.tracingHeaders(this)))
         }
