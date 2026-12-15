@@ -429,4 +429,141 @@ describe('captureGlobalError (real posthog-js integration)', () => {
             warnSpy.mockRestore()
         }
     })
+
+    it('attributes cold-path $exception to existing cookie user, active UUIDv7 session, and $exception_source without leaking under cookieless_mode: always', async () => {
+        const { uuidv7 } = await import('@posthog/core')
+        const now = Date.now()
+        const activeSessionId = uuidv7()
+        const expiredSessionId = uuidv7()
+        const token = 'phc_integration_cookie_id'
+        const expiredToken = 'phc_integration_expired_sess'
+        const cookielessToken = 'phc_integration_cookieless'
+
+        document.cookie = `ph_${token}_posthog=${encodeURIComponent(
+            JSON.stringify({
+                distinct_id: 'user-existing-123',
+                $device_id: 'device-123',
+                $user_state: 'identified',
+                $sesid: [now - 60_000, activeSessionId, now - 120_000],
+            })
+        )}; path=/`
+        document.cookie = `ph_${expiredToken}_posthog=${encodeURIComponent(
+            JSON.stringify({
+                distinct_id: 'user-expired-sess',
+                $device_id: 'device-expired',
+                $user_state: 'identified',
+                $sesid: [now - 45 * 60 * 1000, expiredSessionId, now - 60 * 60 * 1000],
+            })
+        )}; path=/`
+        document.cookie = `ph_${cookielessToken}_posthog=${encodeURIComponent(
+            JSON.stringify({
+                distinct_id: 'user-should-not-leak',
+                $device_id: 'device-should-not-leak',
+                $user_state: 'identified',
+                $sesid: [now - 10_000, activeSessionId, now - 20_000],
+            })
+        )}; path=/`
+
+        const capturedActive: CaptureResult[] = []
+        const capturedExpired: CaptureResult[] = []
+        const capturedCookieless: CaptureResult[] = []
+
+        const [{ posthog }, { captureGlobalError }] = await Promise.all([
+            import('posthog-js'),
+            import('../src/client/captureGlobalError'),
+        ])
+        activePostHog = posthog
+
+        captureGlobalError(new Error('Returning user cold crash'), {
+            projectToken: token,
+            clientOptions: {
+                before_send: (event) => {
+                    if (event) {
+                        capturedActive.push(event)
+                    }
+                    return null
+                },
+            },
+        })
+
+        captureGlobalError(new Error('Expired session cold crash'), {
+            projectToken: expiredToken,
+            clientOptions: {
+                before_send: (event) => {
+                    if (event) {
+                        capturedExpired.push(event)
+                    }
+                    return null
+                },
+            },
+        })
+
+        captureGlobalError(new Error('Cookieless cold crash'), {
+            projectToken: cookielessToken,
+            clientOptions: {
+                cookieless_mode: 'always',
+                before_send: (event) => {
+                    if (event) {
+                        capturedCookieless.push(event)
+                    }
+                    return null
+                },
+            },
+        })
+
+        expect(capturedActive).toHaveLength(1)
+        expect(capturedActive[0].properties?.distinct_id).toBe('user-existing-123')
+        expect(capturedActive[0].properties?.$session_id).toBe(activeSessionId)
+        expect(capturedActive[0].properties?.$exception_source).toBe('nextjs.global_error')
+
+        expect(capturedExpired).toHaveLength(1)
+        expect(capturedExpired[0].properties?.distinct_id).toBe('user-expired-sess')
+        expect(capturedExpired[0].properties?.$session_id).not.toBe(expiredSessionId)
+
+        expect(capturedCookieless).toHaveLength(1)
+        expect(capturedCookieless[0].properties?.$cookieless_mode).toBe(true)
+        expect(capturedCookieless[0].properties?.distinct_id).not.toBe('user-should-not-leak')
+    })
+
+    it('routes warm-path captureGlobalError with a different explicit projectToken to an isolated named instance', async () => {
+        const tokenA = 'phc_integration_warm_a'
+        const tokenB = 'phc_integration_warm_b'
+        const capturedA: CaptureResult[] = []
+        const capturedB: CaptureResult[] = []
+
+        const [{ posthog }, { captureGlobalError }] = await Promise.all([
+            import('posthog-js'),
+            import('../src/client/captureGlobalError'),
+        ])
+        activePostHog = posthog
+
+        posthog.init(tokenA, {
+            persistence: 'memory',
+            disable_external_dependency_loading: true,
+            advanced_disable_feature_flags: true,
+            advanced_disable_flags: true,
+            before_send: (event) => {
+                if (event) {
+                    capturedA.push(event)
+                }
+                return null
+            },
+        })
+
+        captureGlobalError(new Error('Warm project B crash'), {
+            projectToken: tokenB,
+            clientOptions: {
+                before_send: (event) => {
+                    if (event) {
+                        capturedB.push(event)
+                    }
+                    return null
+                },
+            },
+        })
+
+        expect(capturedA.filter((e) => e.event === '$exception')).toHaveLength(0)
+        expect(capturedB.filter((e) => e.event === '$exception')).toHaveLength(1)
+        expect(capturedB[0].properties?.$exception_source).toBe('nextjs.global_error')
+    })
 })

@@ -22,10 +22,23 @@ vi.mock('posthog-js', () => {
 
 const mockPostHogJs = posthogJs as vi.Mocked<typeof posthogJs> & {
     __loaded: boolean
+    config?: { token?: string }
     [key: string]: unknown
 }
 
 const COLD_PATH_INSTANCE_PREFIX = '__posthog_next_global_error_'
+
+function clearDocumentCookies(): void {
+    if (typeof document === 'undefined' || !document.cookie) {
+        return
+    }
+    for (const entry of document.cookie.split(';')) {
+        const name = entry.split('=')[0]?.trim()
+        if (name) {
+            document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`
+        }
+    }
+}
 
 describe('captureGlobalError', () => {
     const originalEnv = process.env
@@ -33,6 +46,7 @@ describe('captureGlobalError', () => {
 
     beforeEach(() => {
         vi.clearAllMocks()
+        clearDocumentCookies()
         namedInstances = new Map()
         for (const key of Object.keys(mockPostHogJs)) {
             if (key.startsWith(COLD_PATH_INSTANCE_PREFIX)) {
@@ -42,6 +56,7 @@ describe('captureGlobalError', () => {
         ;(mockPostHogJs.init as vi.Mock).mockReset()
         ;(mockPostHogJs.captureException as vi.Mock).mockReset()
         mockPostHogJs.__loaded = false
+        delete mockPostHogJs.config
         ;(mockPostHogJs.init as vi.Mock).mockImplementation((_token: string, _config: unknown, name?: string) => {
             if (!name || name === 'posthog') {
                 mockPostHogJs.__loaded = true
@@ -114,11 +129,14 @@ describe('captureGlobalError', () => {
         const namedClient = namedInstances.get(expectedName)
         expect(namedClient).toBeDefined()
         expect(namedClient!.captureException).toHaveBeenCalledTimes(1)
-        expect(namedClient!.captureException).toHaveBeenCalledWith(error)
+        expect(namedClient!.captureException).toHaveBeenCalledWith(error, {
+            $exception_source: 'nextjs.global_error',
+        })
     })
 
     it('captures directly on the primary singleton without re-initializing when posthog-js is already loaded', () => {
         mockPostHogJs.__loaded = true
+        mockPostHogJs.config = { token: 'phc_primary' }
         const error = new Error('Already loaded error')
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
 
@@ -127,11 +145,263 @@ describe('captureGlobalError', () => {
 
             expect(mockPostHogJs.init).not.toHaveBeenCalled()
             expect(mockPostHogJs.captureException).toHaveBeenCalledTimes(1)
-            expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error)
+            expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error, {
+                $exception_source: 'nextjs.global_error',
+            })
             expect(warnSpy).not.toHaveBeenCalled()
         } finally {
             warnSpy.mockRestore()
         }
+    })
+
+    it('reuses the primary singleton on the warm path when explicit projectToken matches the loaded token', () => {
+        mockPostHogJs.__loaded = true
+        mockPostHogJs.config = { token: 'phc_project_a' }
+        const error = new Error('Matching explicit token error')
+
+        captureGlobalError(error, { projectToken: '  phc_project_a  ' })
+
+        expect(mockPostHogJs.init).not.toHaveBeenCalled()
+        expect(mockPostHogJs.captureException).toHaveBeenCalledTimes(1)
+        expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error, {
+            $exception_source: 'nextjs.global_error',
+        })
+    })
+
+    it('routes to an isolated named instance on the warm path when explicit projectToken differs from the loaded primary singleton', () => {
+        mockPostHogJs.__loaded = true
+        mockPostHogJs.config = { token: 'phc_project_a' }
+        const error = new Error('Project B error')
+        const expectedName = `${COLD_PATH_INSTANCE_PREFIX}phc_project_b`
+
+        captureGlobalError(error, {
+            projectToken: 'phc_project_b',
+            clientOptions: { api_host: 'https://eu.i.posthog.com' },
+        })
+
+        expect(mockPostHogJs.captureException).not.toHaveBeenCalled()
+        expect(mockPostHogJs.init).toHaveBeenCalledTimes(1)
+        expect(mockPostHogJs.init).toHaveBeenCalledWith(
+            'phc_project_b',
+            expect.objectContaining({
+                api_host: 'https://eu.i.posthog.com',
+                persistence: 'memory',
+                persistence_name: expectedName,
+            }),
+            expectedName
+        )
+        expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error, {
+            $exception_source: 'nextjs.global_error',
+        })
+    })
+
+    it('rejects secret keys on the warm path without capturing on the loaded primary singleton', () => {
+        mockPostHogJs.__loaded = true
+        mockPostHogJs.config = { token: 'phc_project_a' }
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+
+        try {
+            captureGlobalError(new Error('Secret warm-path error'), { projectToken: 'phx_secret_key' })
+
+            expect(mockPostHogJs.init).not.toHaveBeenCalled()
+            expect(mockPostHogJs.captureException).not.toHaveBeenCalled()
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+            expect(String(warnSpy.mock.calls[0][0])).not.toContain('phx_secret_key')
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('bootstraps distinctID, isIdentifiedID, and active sessionID from an existing PostHog cookie on the cold path', () => {
+        const now = Date.now()
+        document.cookie = `ph_phc_cookie_user_posthog=${encodeURIComponent(
+            JSON.stringify({
+                distinct_id: 'user-existing-123',
+                $device_id: 'device-abc',
+                $user_state: 'identified',
+                $sesid: [now - 60_000, 'sess-existing-456', now - 120_000],
+            })
+        )}; path=/`
+        const error = new Error('Cold path returning user error')
+        const expectedName = `${COLD_PATH_INSTANCE_PREFIX}phc_cookie_user`
+
+        captureGlobalError(error, { projectToken: 'phc_cookie_user' })
+
+        expect(mockPostHogJs.init).toHaveBeenCalledWith(
+            'phc_cookie_user',
+            expect.objectContaining({
+                persistence: 'memory',
+                persistence_name: expectedName,
+                bootstrap: {
+                    distinctID: 'user-existing-123',
+                    isIdentifiedID: true,
+                    sessionID: 'sess-existing-456',
+                },
+            }),
+            expectedName
+        )
+        expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error, {
+            $exception_source: 'nextjs.global_error',
+        })
+    })
+
+    it('omits expired idle sessionID while still bootstrapping distinctID from cookie on the cold path', () => {
+        const now = Date.now()
+        document.cookie = `ph_phc_expired_sess_posthog=${encodeURIComponent(
+            JSON.stringify({
+                distinct_id: 'user-returning-789',
+                $device_id: 'device-xyz',
+                $user_state: 'identified',
+                $sesid: [now - 45 * 60 * 1000, 'sess-expired-999', now - 60 * 60 * 1000],
+            })
+        )}; path=/`
+        const expectedName = `${COLD_PATH_INSTANCE_PREFIX}phc_expired_sess`
+
+        captureGlobalError(new Error('Expired session error'), { projectToken: 'phc_expired_sess' })
+
+        const passedConfig = (mockPostHogJs.init as vi.Mock).mock.calls[0][1]
+        expect(passedConfig.bootstrap).toEqual({
+            distinctID: 'user-returning-789',
+            isIdentifiedID: true,
+        })
+        expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledTimes(1)
+    })
+
+    it('skips cookie bootstrap when cookieless_mode is always or when opted out via cookie', () => {
+        const now = Date.now()
+        document.cookie = `ph_phc_cookieless_posthog=${encodeURIComponent(
+            JSON.stringify({
+                distinct_id: 'user-do-not-leak',
+                $device_id: 'device-do-not-leak',
+                $user_state: 'identified',
+                $sesid: [now - 10_000, 'sess-do-not-leak', now - 20_000],
+            })
+        )}; path=/`
+
+        captureGlobalError(new Error('Cookieless error'), {
+            projectToken: 'phc_cookieless',
+            clientOptions: { cookieless_mode: 'always' },
+        })
+        expect((mockPostHogJs.init as vi.Mock).mock.calls[0][1].bootstrap).toBeUndefined()
+
+        document.cookie = `ph_phc_opted_out_posthog=${encodeURIComponent(
+            JSON.stringify({ distinct_id: 'user-opted-out', $user_state: 'identified' })
+        )}; path=/`
+        document.cookie = `__ph_opt_in_out_phc_opted_out=0; path=/`
+
+        captureGlobalError(new Error('Opted out error'), { projectToken: 'phc_opted_out' })
+        expect((mockPostHogJs.init as vi.Mock).mock.calls[1][1].bootstrap).toBeUndefined()
+    })
+
+    it('does not mix cookie identity when explicit clientOptions.bootstrap sets a different distinctID, and ignores undefined overrides', () => {
+        const now = Date.now()
+        document.cookie = `ph_phc_cookie_mismatch_posthog=${encodeURIComponent(
+            JSON.stringify({
+                distinct_id: 'alice',
+                $device_id: 'device-alice',
+                $user_state: 'identified',
+                $sesid: [now - 10_000, 'sess-alice', now - 20_000],
+            })
+        )}; path=/`
+
+        captureGlobalError(new Error('Different user bootstrap'), {
+            projectToken: 'phc_cookie_mismatch',
+            clientOptions: {
+                bootstrap: { distinctID: 'bob' },
+            },
+        })
+
+        expect((mockPostHogJs.init as vi.Mock).mock.calls[0][1].bootstrap).toEqual({
+            distinctID: 'bob',
+        })
+
+        document.cookie = `ph_phc_cookie_undef_posthog=${encodeURIComponent(
+            JSON.stringify({
+                distinct_id: 'alice',
+                $device_id: 'device-alice',
+                $user_state: 'identified',
+                $sesid: [now - 10_000, 'sess-alice', now - 20_000],
+            })
+        )}; path=/`
+
+        captureGlobalError(new Error('Undefined bootstrap overrides'), {
+            projectToken: 'phc_cookie_undef',
+            clientOptions: {
+                bootstrap: { distinctID: undefined, sessionID: undefined },
+            },
+        })
+
+        expect((mockPostHogJs.init as vi.Mock).mock.calls[1][1].bootstrap).toEqual({
+            distinctID: 'alice',
+            isIdentifiedID: true,
+            sessionID: 'sess-alice',
+        })
+    })
+
+    it('still captures on the cold path when reading document.cookie throws a SecurityError', () => {
+        const cookieDescriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie')
+        Object.defineProperty(document, 'cookie', {
+            configurable: true,
+            get() {
+                throw new DOMException('Blocked in sandboxed iframe', 'SecurityError')
+            },
+        })
+
+        try {
+            const error = new Error('Sandboxed iframe crash')
+            const expectedName = `${COLD_PATH_INSTANCE_PREFIX}phc_sandbox`
+            captureGlobalError(error, { projectToken: 'phc_sandbox' })
+
+            expect(mockPostHogJs.init).toHaveBeenCalledWith(
+                'phc_sandbox',
+                expect.objectContaining({ persistence: 'memory', persistence_name: expectedName }),
+                expectedName
+            )
+            expect((mockPostHogJs.init as vi.Mock).mock.calls[0][1].bootstrap).toBeUndefined()
+            expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error, {
+                $exception_source: 'nextjs.global_error',
+            })
+        } finally {
+            if (cookieDescriptor) {
+                Object.defineProperty(document, 'cookie', cookieDescriptor)
+            } else {
+                delete (document as unknown as Record<string, unknown>).cookie
+            }
+        }
+    })
+
+    it('preserves explicit clientOptions.bootstrap fields for matching user over cookie values on the cold path', () => {
+        const now = Date.now()
+        document.cookie = `ph_phc_cookie_merge_posthog=${encodeURIComponent(
+            JSON.stringify({
+                distinct_id: 'user-same',
+                $device_id: 'user-same',
+                $sesid: [now - 10_000, 'sess-from-cookie', now - 20_000],
+            })
+        )}; path=/`
+        const expectedName = `${COLD_PATH_INSTANCE_PREFIX}phc_cookie_merge`
+
+        captureGlobalError(new Error('Bootstrap merge error'), {
+            projectToken: 'phc_cookie_merge',
+            clientOptions: {
+                bootstrap: {
+                    distinctID: 'user-same',
+                    isIdentifiedID: true,
+                },
+            },
+        })
+
+        expect(mockPostHogJs.init).toHaveBeenCalledWith(
+            'phc_cookie_merge',
+            expect.objectContaining({
+                bootstrap: {
+                    distinctID: 'user-same',
+                    isIdentifiedID: true,
+                    sessionID: 'sess-from-cookie',
+                },
+            }),
+            expectedName
+        )
     })
 
     it('reuses the named cold-path instance on subsequent calls with the same token without re-initializing', () => {
@@ -151,8 +421,12 @@ describe('captureGlobalError', () => {
         const namedClient = namedInstances.get(expectedName)
         expect(namedClient).toBeDefined()
         expect(namedClient!.captureException).toHaveBeenCalledTimes(2)
-        expect(namedClient!.captureException).toHaveBeenNthCalledWith(1, firstError)
-        expect(namedClient!.captureException).toHaveBeenNthCalledWith(2, secondError)
+        expect(namedClient!.captureException).toHaveBeenNthCalledWith(1, firstError, {
+            $exception_source: 'nextjs.global_error',
+        })
+        expect(namedClient!.captureException).toHaveBeenNthCalledWith(2, secondError, {
+            $exception_source: 'nextjs.global_error',
+        })
     })
 
     it('creates separate named cold-path instances when called with different explicit projectTokens', () => {
@@ -180,24 +454,22 @@ describe('captureGlobalError', () => {
         const clientA = namedInstances.get(`${COLD_PATH_INSTANCE_PREFIX}phc_tenant_a`)
         const clientB = namedInstances.get(`${COLD_PATH_INSTANCE_PREFIX}phc_tenant_b`)
         expect(clientA?.captureException).toHaveBeenCalledTimes(1)
-        expect(clientA?.captureException).toHaveBeenCalledWith(firstError)
+        expect(clientA?.captureException).toHaveBeenCalledWith(firstError, {
+            $exception_source: 'nextjs.global_error',
+        })
         expect(clientB?.captureException).toHaveBeenCalledTimes(1)
-        expect(clientB?.captureException).toHaveBeenCalledWith(secondError)
+        expect(clientB?.captureException).toHaveBeenCalledWith(secondError, {
+            $exception_source: 'nextjs.global_error',
+        })
     })
 
     describe('project token resolution and validation', () => {
         it.each([
             [
-                'explicit projectToken over apiKey and env vars',
-                { projectToken: '  phc_explicit\n', apiKey: 'phc_deprecated' },
+                'explicit projectToken over env vars',
+                { projectToken: '  phc_explicit\n' },
                 { NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN: 'phc_env', NEXT_PUBLIC_POSTHOG_KEY: 'phc_legacy_env' },
                 'phc_explicit',
-            ],
-            [
-                'deprecated apiKey over env vars',
-                { apiKey: '  phc_deprecated  ' },
-                { NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN: 'phc_env', NEXT_PUBLIC_POSTHOG_KEY: 'phc_legacy_env' },
-                'phc_deprecated',
             ],
             [
                 'NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN over NEXT_PUBLIC_POSTHOG_KEY',
@@ -219,7 +491,9 @@ describe('captureGlobalError', () => {
             captureGlobalError(error, options)
 
             expect(mockPostHogJs.init).toHaveBeenCalledWith(expectedToken, expect.any(Object), expectedName)
-            expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error)
+            expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error, {
+                $exception_source: 'nextjs.global_error',
+            })
         })
 
         it('warns and no-ops when no project token is configured', () => {
@@ -269,7 +543,9 @@ describe('captureGlobalError', () => {
                 captureGlobalError(error, { projectToken: customToken })
 
                 expect(mockPostHogJs.init).toHaveBeenCalledWith(customToken, expect.any(Object), expectedName)
-                expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error)
+                expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error, {
+                    $exception_source: 'nextjs.global_error',
+                })
                 expect(warnSpy).toHaveBeenCalledTimes(1)
                 expect(String(warnSpy.mock.calls[0][0])).not.toContain(customToken)
             } finally {
@@ -360,7 +636,9 @@ describe('captureGlobalError', () => {
             expect(passedConfig).not.toHaveProperty('logs')
             expect(passedConfig).not.toHaveProperty('metrics')
             expect(loadedSpy).not.toHaveBeenCalled()
-            expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error)
+            expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error, {
+                $exception_source: 'nextjs.global_error',
+            })
         })
 
         it('keeps cold-path isolation settings defined when clientOptions contains undefined-valued keys', () => {
@@ -391,7 +669,9 @@ describe('captureGlobalError', () => {
                 }),
                 expectedName
             )
-            expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error)
+            expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error, {
+                $exception_source: 'nextjs.global_error',
+            })
         })
 
         it('reads api_host from NEXT_PUBLIC_POSTHOG_HOST when not set in clientOptions', () => {
@@ -454,28 +734,50 @@ describe('captureGlobalError', () => {
             captureGlobalError(error)
 
             expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error, {
+                $exception_source: 'nextjs.global_error',
                 nextjs_error_digest: 'digest-123',
             })
         })
 
-        it('merges options.properties with error.digest without overwriting explicit caller properties', () => {
+        it('merges options.properties with default metadata and error.digest without overwriting explicit caller properties', () => {
             mockPostHogJs.__loaded = true
             const error = Object.assign(new Error('Digest override'), { digest: 'digest-123' })
 
             captureGlobalError(error, {
                 properties: {
                     area: 'checkout',
+                    $exception_source: 'custom.source',
                     nextjs_error_digest: 'caller-digest',
                 },
             })
 
             expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error, {
                 area: 'checkout',
+                $exception_source: 'custom.source',
                 nextjs_error_digest: 'caller-digest',
             })
         })
 
-        it('includes both nextjs_error_digest and custom options.properties', () => {
+        it('preserves default $exception_source and nextjs_error_digest when options.properties passes undefined values', () => {
+            mockPostHogJs.__loaded = true
+            const error = Object.assign(new Error('Undefined prop override'), { digest: 'digest-keep' })
+
+            captureGlobalError(error, {
+                properties: {
+                    $exception_source: undefined,
+                    nextjs_error_digest: undefined,
+                    area: 'checkout',
+                },
+            })
+
+            expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error, {
+                $exception_source: 'nextjs.global_error',
+                nextjs_error_digest: 'digest-keep',
+                area: 'checkout',
+            })
+        })
+
+        it('includes $exception_source, nextjs_error_digest, and custom options.properties', () => {
             mockPostHogJs.__loaded = true
             const error = Object.assign(new Error('Combined properties'), { digest: 'digest-456' })
 
@@ -484,6 +786,7 @@ describe('captureGlobalError', () => {
             })
 
             expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error, {
+                $exception_source: 'nextjs.global_error',
                 nextjs_error_digest: 'digest-456',
                 section: 'billing',
             })
@@ -501,7 +804,9 @@ describe('captureGlobalError', () => {
 
             captureGlobalError(error)
 
-            expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error)
+            expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error, {
+                $exception_source: 'nextjs.global_error',
+            })
         })
 
         it('still captures the error if reading error.digest throws', () => {
@@ -517,7 +822,10 @@ describe('captureGlobalError', () => {
 
             expect(mockPostHogJs.captureException).toHaveBeenCalledTimes(1)
             expect((mockPostHogJs.captureException as vi.Mock).mock.calls[0][0]).toBe(error)
-            expect((mockPostHogJs.captureException as vi.Mock).mock.calls[0][1]).toEqual({ source: 'global-error' })
+            expect((mockPostHogJs.captureException as vi.Mock).mock.calls[0][1]).toEqual({
+                $exception_source: 'nextjs.global_error',
+                source: 'global-error',
+            })
         })
 
         it('captures non-Error thrown values cleanly', () => {
@@ -525,7 +833,9 @@ describe('captureGlobalError', () => {
 
             captureGlobalError('string error')
 
-            expect(mockPostHogJs.captureException).toHaveBeenCalledWith('string error')
+            expect(mockPostHogJs.captureException).toHaveBeenCalledWith('string error', {
+                $exception_source: 'nextjs.global_error',
+            })
         })
     })
 
@@ -586,7 +896,9 @@ describe('captureGlobalError', () => {
             const error = new Error('Malformed options')
 
             expect(() => captureGlobalError(error, null as any)).not.toThrow()
-            expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error)
+            expect(mockPostHogJs.captureException).toHaveBeenCalledWith(error, {
+                $exception_source: 'nextjs.global_error',
+            })
         })
 
         it('ignores non-plain-object properties and clientOptions at runtime', () => {
@@ -606,7 +918,9 @@ describe('captureGlobalError', () => {
                 expect.objectContaining({ api_host: 'https://us.i.posthog.com' }),
                 expectedName
             )
-            expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error)
+            expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error, {
+                $exception_source: 'nextjs.global_error',
+            })
         })
 
         it('does not throw if global process is undefined', () => {
@@ -626,7 +940,9 @@ describe('captureGlobalError', () => {
                     expect.objectContaining({ api_host: 'https://us.i.posthog.com' }),
                     expectedName
                 )
-                expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error)
+                expect(namedInstances.get(expectedName)?.captureException).toHaveBeenCalledWith(error, {
+                    $exception_source: 'nextjs.global_error',
+                })
             } finally {
                 Object.defineProperty(globalThis, 'process', {
                     value: originalProcess,
