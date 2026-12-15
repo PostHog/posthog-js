@@ -247,15 +247,14 @@ export class WebMCP {
             return
         }
 
+        if (!this._loadCaptureScript()) {
+            return
+        }
+
         const existingInstrumentation = instrumentedModelContexts.get(modelContext)
         if (existingInstrumentation) {
             existingInstrumentation.instances.add(this._instance)
             this._isPatched = true
-            this._loadCaptureScript()
-            return
-        }
-
-        if (!this._loadCaptureScript()) {
             return
         }
 

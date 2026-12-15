@@ -902,6 +902,20 @@ describe('WebMCP before webmcp.js loads', () => {
         expect(first.capture).toHaveBeenCalledTimes(1)
     })
 
+    it("keeps a second instance that cannot load webmcp.js out of an earlier instance's capture", () => {
+        runTool({ capture_webmcp: { intent: false, model: false } })
+        const second = createMockPostHog({
+            config: { capture_webmcp: true, disable_external_dependency_loading: true } as any,
+        })
+
+        new FreshWebMCP(second).initialize()
+        finishLoading()
+        registerLateTool().execute({})
+
+        expect(loadExternalDependency).toHaveBeenCalledTimes(1)
+        expect(second.capture).not.toHaveBeenCalled()
+    })
+
     it.each([
         ['external dependency loading is disabled', { disable_external_dependency_loading: true }],
         ['the build has no extension loader', {}],
