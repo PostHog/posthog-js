@@ -437,6 +437,17 @@ describe('posthog-metrics', () => {
             expect(mockPostHog._send_request).not.toHaveBeenCalled()
         })
 
+        it('drops queued samples without rejecting when the loader throws', async () => {
+            loadExternalDependency.mockImplementation(() => {
+                throw new Error('blocked')
+            })
+
+            metrics.count('orders_created')
+            await expect(metrics.flush()).resolves.toBeUndefined()
+
+            expect(mockPostHog._send_request).not.toHaveBeenCalled()
+        })
+
         it.each([
             ['external dependency loading is disabled', { disable_external_dependency_loading: true }],
             ['the build has no extension loader', {}],

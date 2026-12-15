@@ -193,7 +193,12 @@ export class PostHogMetrics implements Extension {
         }
         // oxlint-disable-next-line compat/compat
         this._clientLoad = new Promise((resolve) => {
-            loadExternalDependency(this._instance, 'metrics', (error) => {
+            let settled = false
+            const onLoaded = (error?: unknown) => {
+                if (settled) {
+                    return
+                }
+                settled = true
                 const pending = this._pending
                 this._pending = []
                 const client = this._getClient()
@@ -206,7 +211,12 @@ export class PostHogMetrics implements Extension {
                     this._logger.warn('could not load metrics.js, so posthog.metrics samples are not sent', error)
                 }
                 resolve()
-            })
+            }
+            try {
+                loadExternalDependency(this._instance, 'metrics', onLoaded)
+            } catch (e) {
+                onLoaded(e)
+            }
         })
     }
 }
