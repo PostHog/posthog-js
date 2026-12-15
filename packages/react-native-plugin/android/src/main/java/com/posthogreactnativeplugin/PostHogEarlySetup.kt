@@ -39,7 +39,11 @@ internal fun writeOptOutMirror(
   context: Context,
   optOut: Boolean,
 ) {
-  context.getSharedPreferences(OPT_OUT_PREFERENCES, Context.MODE_PRIVATE).edit().putBoolean(OPT_OUT_KEY, optOut).apply()
+  try {
+    context.getSharedPreferences(OPT_OUT_PREFERENCES, Context.MODE_PRIVATE).edit().putBoolean(OPT_OUT_KEY, optOut).apply()
+  } catch (ignored: Throwable) {
+    // Never let the mirror keep an opt-out from reaching the running instance.
+  }
 }
 
 private fun readOptOutMirror(context: Context): Boolean? {
