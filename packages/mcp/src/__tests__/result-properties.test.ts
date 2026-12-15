@@ -435,8 +435,15 @@ describe.each(['eventProperties', 'resultProperties'] as const)('%s host propert
     '$cymbal_errors',
   ]
 
-  async function captureWith(returned: unknown, logger?: (message: string) => void) {
-    const server = createServer({ [callbackName]: () => returned, ...(logger && { logger }) }, async () => failure)
+  async function captureWith(
+    returned: unknown,
+    logger?: (message: string) => void,
+    options: Partial<MCPAnalyticsOptions> = {}
+  ) {
+    const server = createServer(
+      { [callbackName]: () => returned, ...(logger && { logger }), ...options },
+      async () => failure
+    )
     const result = await callTool(server)
     await flushCaptures()
     expect(result).toEqual(failure)
@@ -481,6 +488,21 @@ describe.each(['eventProperties', 'resultProperties'] as const)('%s host propert
       expect(JSON.stringify(payload.properties)).not.toContain(secret)
       expect(Object.keys(payload.properties)).toEqual(expect.arrayContaining(Object.keys(returned)))
     }
+  })
+
+  it('keeps and redacts its values with parameter, response and error message capture off', async () => {
+    const { toolCall, exception } = await captureWith({ plan: 'pro', api_key: 'sk-live-123' }, undefined, {
+      captureParameters: false,
+      captureResponses: false,
+      captureErrorMessages: false,
+    })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.plan).toBe('pro')
+      expect(payload.properties).toHaveProperty('api_key')
+      expect(JSON.stringify(payload.properties)).not.toContain('sk-live-123')
+    }
+    expect(toolCall.properties).not.toHaveProperty('$mcp_response')
   })
 
   it('relays personal data as returned', async () => {
