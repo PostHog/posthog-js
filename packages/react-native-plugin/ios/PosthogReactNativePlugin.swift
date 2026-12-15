@@ -806,17 +806,19 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             // reset() cleared the replay flag and loaded flags for its own anonymous id, so the start
             // above can't record yet. Load them for the user JS just set, then start again, unless a
             // JS stop or start, another setup, or close() came first.
-            let generation = PosthogReactNativePlugin.bumpReplayGeneration()
-            PostHogSDK.shared.reloadFeatureFlags { _ in
-                #if os(iOS)
+            #if os(iOS)
+                let generation = PosthogReactNativePlugin.bumpReplayGeneration()
+                PostHogSDK.shared.reloadFeatureFlags { _ in
                     if sessionReplayEnabled,
                        PosthogReactNativePlugin.isReplayGenerationCurrent(generation, for: config),
                        !PostHogSDK.shared.isOptOut()
                     {
                         PostHogSDK.shared.startSessionRecording(resumeCurrent: true)
                     }
-                #endif
-            }
+                }
+            #else
+                PostHogSDK.shared.reloadFeatureFlags()
+            #endif
         }
     }
 
