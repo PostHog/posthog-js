@@ -1,6 +1,6 @@
 import path from 'path'
 import type { Replayer } from '@posthog/rrweb'
-import type { eventWithTime } from '../../../src/extensions/replay/types/rrweb-types'
+import type { eventWithTime } from '@posthog/browser-common/replay/rrweb-types'
 import { expect, test, type WindowWithPostHog } from '../utils/posthog-playwright-test-base'
 import { start, waitForSessionRecordingToStart } from '../utils/setup'
 

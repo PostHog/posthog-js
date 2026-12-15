@@ -6,10 +6,10 @@ const nextConfig = {
 }
 
 export default withPostHogConfig(nextConfig, {
-    personalApiKey: process.env.POSTHOG_PERSONAL_API_KEY!,
+    personalApiKey: process.env.POSTHOG_PERSONAL_API_KEY, // Optional in CI with OIDC (`hog ci setup`)
     projectId: process.env.POSTHOG_PROJECT_ID!,
     host: process.env.NEXT_PUBLIC_POSTHOG_API_HOST,
-    cliBinaryPath: process.env.POSTHOG_CLI_PATH, // Optional
+    cliBinaryPath: process.env.HOG_PATH, // Optional
     logLevel: 'debug',
     sourcemaps: {
         releaseName: 'example-nextjs',

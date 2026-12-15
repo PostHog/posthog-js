@@ -76,7 +76,8 @@ export function sendRequest(
     request(options, (response, retryAfterMs) => {
         instance.rateLimiter.checkForLimiting(response)
 
-        if (response.statusCode >= 400) {
+        // statusCode 0 means no HTTP response arrived at all (ad blocker, network failure, CORS, timeout)
+        if (response.statusCode >= 400 || response.statusCode === 0) {
             instance.config.on_request_error?.(response)
         }
 

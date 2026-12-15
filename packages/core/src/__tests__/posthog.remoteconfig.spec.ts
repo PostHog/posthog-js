@@ -1,4 +1,4 @@
-import { PostHogRemoteConfig } from '@/types'
+import { PostHogPersistedProperty, PostHogRemoteConfig } from '@/types'
 import { createTestClient, PostHogCoreTestClient, PostHogCoreTestClientMocks, waitForPromises } from '@/testing'
 
 // Subclass to track onRemoteConfig calls
@@ -7,6 +7,10 @@ class TestClientWithRemoteConfig extends PostHogCoreTestClient {
 
   protected onRemoteConfig(response: PostHogRemoteConfig): void {
     this.onRemoteConfigCalls.push(response)
+  }
+
+  public async flagsConfigAsync(): Promise<void> {
+    await this.flagsAsync({ sendAnonDistinctId: true, fetchConfig: true })
   }
 }
 
@@ -267,6 +271,103 @@ describe('PostHog onRemoteConfig', () => {
     })
   })
 
+  describe('the session recording switch a /flags response carries', () => {
+    const createClient = (
+      remoteConfigResponse: Record<string, unknown>,
+      flagsResponse: Record<string, unknown>
+    ): void => {
+      ;[posthog, mocks] = createTestClientWithRemoteConfig('TEST_API_KEY', { flushAt: 1 }, (_mocks) => {
+        _mocks.fetch.mockImplementation((url) => {
+          const body = url.includes('/config') ? remoteConfigResponse : url.includes('/flags/') ? flagsResponse : {}
+          return Promise.resolve({
+            status: 200,
+            text: () => Promise.resolve('ok'),
+            json: () => Promise.resolve(body),
+          })
+        })
+      })
+    }
+    const flags = { flags: {}, featureFlags: {}, featureFlagPayloads: {}, requestId: 'req-flags' }
+    const cachedRemoteConfig = (): Omit<PostHogRemoteConfig, 'surveys'> | undefined =>
+      posthog.getPersistedProperty(PostHogPersistedProperty.RemoteConfig)
+
+    it('turns the cached /config switch off and keeps the rest of it', async () => {
+      createClient(
+        {
+          hasFeatureFlags: true,
+          errorTracking: { autocaptureExceptions: true },
+          sessionRecording: { endpoint: '/s/', consoleLogRecordingEnabled: false },
+        },
+        { ...flags, sessionRecording: false }
+      )
+
+      await posthog.reloadRemoteConfigAsync()
+      await waitForPromises()
+
+      expect(cachedRemoteConfig()).toMatchObject({
+        hasFeatureFlags: true,
+        errorTracking: { autocaptureExceptions: true },
+        sessionRecording: false,
+      })
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionReplay)).toBeUndefined()
+    })
+
+    it('leaves the cached /config switch alone for a /flags replay config', async () => {
+      createClient(
+        { hasFeatureFlags: true, sessionRecording: false },
+        { ...flags, sessionRecording: { endpoint: '/s/', sampleRate: '0.5' } }
+      )
+
+      await posthog.reloadRemoteConfigAsync()
+      await waitForPromises()
+
+      expect(cachedRemoteConfig()?.sessionRecording).toBe(false)
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionReplay)).toEqual({
+        endpoint: '/s/',
+        sampleRate: '0.5',
+      })
+    })
+
+    it('restores the cached /config replay config when a later /flags turns replay back on', async () => {
+      const sessionRecording = { endpoint: '/s/', consoleLogRecordingEnabled: true, sampleRate: '0.5' }
+      let flagsResponse: Record<string, unknown> = { ...flags, sessionRecording: false }
+      ;[posthog, mocks] = createTestClientWithRemoteConfig('TEST_API_KEY', { flushAt: 1 }, (_mocks) => {
+        _mocks.fetch.mockImplementation((url) => {
+          const body = url.includes('/config')
+            ? { hasFeatureFlags: true, sessionRecording }
+            : url.includes('/flags/')
+              ? flagsResponse
+              : {}
+          return Promise.resolve({ status: 200, text: () => Promise.resolve('ok'), json: () => Promise.resolve(body) })
+        })
+      })
+
+      await posthog.reloadRemoteConfigAsync()
+      await waitForPromises()
+      expect(cachedRemoteConfig()?.sessionRecording).toBe(false)
+
+      flagsResponse = { ...flags, sessionRecording: { endpoint: '/s/', sampleRate: '0.5' } }
+      await posthog.reloadFeatureFlagsAsync()
+      await waitForPromises()
+
+      expect(cachedRemoteConfig()?.sessionRecording).toEqual(sessionRecording)
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.SessionReplay)).toEqual({
+        endpoint: '/s/',
+        sampleRate: '0.5',
+      })
+    })
+
+    it('leaves the cached /config switch alone when /flags carries none', async () => {
+      const sessionRecording = { endpoint: '/s/', consoleLogRecordingEnabled: false }
+      createClient({ hasFeatureFlags: true, sessionRecording }, flags)
+
+      await posthog.reloadRemoteConfigAsync()
+      await waitForPromises()
+
+      expect(cachedRemoteConfig()?.sessionRecording).toEqual(sessionRecording)
+    })
+  })
+
   describe('disableRemoteFeatureFlags', () => {
     const mockRemoteConfigEndpoint = (
       remoteConfigResponse: Record<string, unknown>
@@ -318,6 +419,39 @@ describe('PostHog onRemoteConfig', () => {
       })
       const flagsCalls = mocks.fetch.mock.calls.filter(([url]) => url.includes('/flags/'))
       expect(flagsCalls).toHaveLength(0)
+    })
+
+    it('turns the cached /config switch off for a config-fetching /flags response', async () => {
+      ;[posthog, mocks] = createTestClientWithRemoteConfig(
+        'TEST_API_KEY',
+        { flushAt: 1, disableRemoteFeatureFlags: true },
+        (_mocks) => {
+          _mocks.fetch.mockImplementation((url) =>
+            Promise.resolve({
+              status: 200,
+              text: () => Promise.resolve('ok'),
+              json: () =>
+                Promise.resolve(
+                  url.includes('/flags/')
+                    ? { featureFlags: {}, flags: {}, requestId: 'req-flags', sessionRecording: false }
+                    : {}
+                ),
+            })
+          )
+        }
+      )
+      posthog.setPersistedProperty(PostHogPersistedProperty.RemoteConfig, {
+        hasFeatureFlags: true,
+        sessionRecording: { endpoint: '/s/' },
+      })
+
+      await posthog.flagsConfigAsync()
+      await waitForPromises()
+
+      expect(posthog.getPersistedProperty<PostHogRemoteConfig>(PostHogPersistedProperty.RemoteConfig)).toMatchObject({
+        hasFeatureFlags: true,
+        sessionRecording: false,
+      })
     })
 
     it('does not wipe locally supplied flags when remote config has no feature flags', async () => {

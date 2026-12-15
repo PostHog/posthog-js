@@ -1,3 +1,4 @@
+/* oxlint-disable typescript/no-require-imports, eslint/prefer-rest-params, eslint/no-console, posthog-js/no-direct-array-check, posthog-js/no-direct-number-check, posthog-js/no-direct-null-check, compat/compat -- a CommonJS Node test adapter, not SDK source, so the browser and SDK source rules do not apply */
 /**
  * PostHog Browser SDK Compliance Adapter
  *
@@ -31,7 +32,7 @@ if (typeof localStorage === 'undefined') {
         },
         get length() {
             return Object.keys(this._data).length
-        }
+        },
     }
 }
 
@@ -71,7 +72,7 @@ function normalizeAllowedHarnessHost(rawHost) {
 
 // Override XMLHttpRequest to track requests BEFORE importing PostHog
 const OriginalXHR = global.XMLHttpRequest
-global.XMLHttpRequest = function() {
+global.XMLHttpRequest = function () {
     const xhr = new OriginalXHR()
     const originalOpen = xhr.open
     const originalSend = xhr.send
@@ -79,17 +80,22 @@ global.XMLHttpRequest = function() {
     let requestUrl = ''
     let requestBody = null
 
-    xhr.open = function(method, url, ...args) {
+    xhr.open = function (method, url, ...args) {
         requestUrl = url
         return originalOpen.apply(this, [method, url, ...args])
     }
 
-    xhr.send = function(body) {
+    xhr.send = function (body) {
         requestBody = body
 
         const originalOnReadyStateChange = xhr.onreadystatechange
-        xhr.onreadystatechange = function() {
-            if (xhr.readyState === 4 && requestUrl && (requestUrl.includes('/e') || requestUrl.includes('/batch')) && !requestUrl.includes('/flags')) {
+        xhr.onreadystatechange = function () {
+            if (
+                xhr.readyState === 4 &&
+                requestUrl &&
+                (requestUrl.includes('/e') || requestUrl.includes('/batch')) &&
+                !requestUrl.includes('/flags')
+            ) {
                 try {
                     let events = []
 
@@ -113,13 +119,13 @@ global.XMLHttpRequest = function() {
                         status_code: xhr.status,
                         retry_attempt: retryCount,
                         event_count: events.length,
-                        uuid_list: events.map(e => e.uuid).filter(Boolean),
+                        uuid_list: events.map((e) => e.uuid).filter(Boolean),
                     })
 
                     if (xhr.status === 200) {
                         state.totalEventsSent += events.length
                     }
-                } catch (e) {
+                } catch {
                     // Ignore parsing errors
                 }
             }
@@ -188,13 +194,13 @@ global.fetch = async (url, options) => {
                 status_code: response.status,
                 retry_attempt: retryCount,
                 event_count: events.length,
-                uuid_list: events.map(e => e.uuid).filter(Boolean),
+                uuid_list: events.map((e) => e.uuid).filter(Boolean),
             })
 
             if (response.status === 200) {
                 state.totalEventsSent += events.length
             }
-        } catch (e) {
+        } catch {
             // Ignore parsing errors
         }
     }
@@ -238,7 +244,7 @@ async function parseResponse(response) {
     if (response.status === 200) {
         try {
             parsed.json = JSON.parse(text)
-        } catch (error) {
+        } catch {
             // Ignore non-JSON success bodies.
         }
     }
@@ -270,9 +276,12 @@ async function sendBatchAttempt(batch, retriesPerformedSoFar = 0) {
     }
 
     if (isRetryableCaptureStatus(response.statusCode) && retriesPerformedSoFar < state.maxRetries) {
-        const timer = setTimeout(() => {
-            sendBatchAttempt(batch, retriesPerformedSoFar + 1)
-        }, retryDelayMs(response.statusCode, retriesPerformedSoFar))
+        const timer = setTimeout(
+            () => {
+                sendBatchAttempt(batch, retriesPerformedSoFar + 1)
+            },
+            retryDelayMs(response.statusCode, retriesPerformedSoFar)
+        )
         state.instance?.__complianceRetryTimers?.push(timer)
     }
 }
@@ -302,7 +311,7 @@ function discardInstance() {
                 state.instance._retryQueue._poller = undefined
             }
             state.instance.__request_queue = []
-        } catch (error) {
+        } catch {
             // Best-effort cleanup only. Each test gets a fresh SDK instance below.
         }
     }
@@ -375,7 +384,7 @@ app.post('/capture', (req, res) => {
         return res.status(400).json({ error: 'SDK not initialized' })
     }
 
-    const { distinct_id, event, properties } = req.body
+    const { distinct_id, event, properties, timestamp } = req.body
 
     if (!distinct_id || !event) {
         return res.status(400).json({ error: 'distinct_id and event are required' })
@@ -386,7 +395,7 @@ app.post('/capture', (req, res) => {
         state.instance.register({ distinct_id })
 
         // Capture event
-        state.instance.capture(event, properties)
+        state.instance.capture(event, properties, timestamp ? { timestamp: new Date(timestamp) } : undefined)
 
         // Get UUID from last captured event
         const lastEvent = state.capturedEvents[state.capturedEvents.length - 1]

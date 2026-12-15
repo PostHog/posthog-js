@@ -216,8 +216,6 @@ function removeTourFromDom(tourId: string): void {
     container?.remove()
 }
 
-const PRODUCT_TOUR_TARGETING_FLAG_PREFIX = 'product-tour-targeting-'
-
 export class ProductTourManager {
     private _instance: PostHog
     private _activeTour: ProductTour | null = null
@@ -972,9 +970,7 @@ export class ProductTourManager {
         if (!flagKey) {
             return true
         }
-        const isFeatureEnabled = !!this._instance.featureFlags?.isFeatureEnabled(flagKey, {
-            send_event: !flagKey.startsWith(PRODUCT_TOUR_TARGETING_FLAG_PREFIX),
-        })
+        const isFeatureEnabled = !!this._instance.featureFlags?.isFeatureEnabled(flagKey, { send_event: false })
         let flagVariantCheck = true
         if (flagVariant) {
             const flagVariantValue = this._instance.featureFlags?.getFeatureFlag(flagKey, { send_event: false })

@@ -21,7 +21,7 @@ export const stripLeadingDollar = function (s: string): string {
 }
 
 export function isDistinctIdStringLike(value: string): boolean {
-  return ['distinct_id', 'distinctid'].includes(value.toLowerCase())
+  return includes(['distinct_id', 'distinctid'], value.toLowerCase())
 }
 
 export function safeJsonStringify(value: unknown): string {

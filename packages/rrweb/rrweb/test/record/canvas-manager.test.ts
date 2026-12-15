@@ -8,7 +8,10 @@ import MutationBuffer from '../../src/record/mutation';
 // getContext patch is undone on every path that gives up on canvas capture.
 const contextObserverControl = vi.hoisted(() => ({ reset: vi.fn() }));
 
-vi.mock('../../src/record/observers/canvas/canvas', () => ({
+vi.mock('../../src/record/observers/canvas/canvas', async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import('../../src/record/observers/canvas/canvas')
+  >()),
   default: () => contextObserverControl.reset,
 }));
 
@@ -156,6 +159,35 @@ describe('CanvasManager FPS observer', () => {
     createCanvasManager(win);
 
     expect(contextObserverControl.reset).toHaveBeenCalledTimes(1);
+  });
+
+  it('should keep tagging worker canvases in Firefox when the worker fails to construct', () => {
+    // full snapshots still read canvases, so the tag must outlive frame capture
+    workerControl.throwOnConstruct = true;
+    class FakeCanvas {
+      transferControlToOffscreen() {
+        return {};
+      }
+    }
+    const win = {
+      document: { querySelectorAll: vi.fn(() => []) },
+      OffscreenCanvas: class {},
+      HTMLCanvasElement: FakeCanvas,
+      navigator: {
+        userAgent:
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:162.0) Gecko/20100101 Firefox/162.0',
+      },
+    };
+
+    const manager = createCanvasManager(win);
+    const canvas = new FakeCanvas() as FakeCanvas & { __context?: string };
+    canvas.transferControlToOffscreen();
+    expect(canvas.__context).toBe('offscreen');
+
+    manager.reset();
+    const later = new FakeCanvas() as FakeCanvas & { __context?: string };
+    later.transferControlToOffscreen();
+    expect(later.__context).toBeUndefined();
   });
 
   it('should stop the rAF loop when the worker fires an error event', () => {
@@ -536,6 +568,63 @@ describe('CanvasManager FPS observer', () => {
 
     expect(workerControl.instances[0].postMessage).toHaveBeenCalledWith(
       expect.objectContaining({ id: 42, bitmap: fakeBitmap }),
+      [fakeBitmap],
+    );
+  });
+
+  it('should not read a canvas a worker renders to, and keep reading the others', async () => {
+    const makeCanvas = (extra: object = {}) =>
+      ({
+        width: 300,
+        height: 150,
+        clientWidth: 300,
+        clientHeight: 150,
+        getContext: vi.fn(),
+        ...extra,
+      }) as unknown as HTMLCanvasElement;
+    const offscreenCanvas = makeCanvas({ __context: 'offscreen' });
+    const plainCanvas = makeCanvas();
+
+    const mirror = createMirror();
+    // @ts-expect-error -- using internal method to set up mirror state
+    mirror.add(offscreenCanvas, { id: 1 });
+    // @ts-expect-error -- using internal method to set up mirror state
+    mirror.add(plainCanvas, { id: 2 });
+
+    const win = {
+      document: {
+        querySelectorAll: vi.fn((selector: string) =>
+          selector === 'canvas' ? [offscreenCanvas, plainCanvas] : [],
+        ),
+      },
+      OffscreenCanvas: class {},
+      HTMLCanvasElement: { prototype: { getContext: vi.fn() } },
+    };
+
+    new CanvasManager({
+      recordCanvas: true,
+      mutationCb: vi.fn(),
+      win,
+      blockClass: 'rr-block',
+      blockSelector: null,
+      mirror,
+      sampling: 4,
+      dataURLOptions: {},
+    });
+
+    const fakeBitmap = { close: vi.fn() } as unknown as ImageBitmap;
+    vi.stubGlobal('createImageBitmap', vi.fn().mockResolvedValue(fakeBitmap));
+
+    flushRaf(1000);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(vi.mocked(createImageBitmap)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(createImageBitmap)).toHaveBeenCalledWith(
+      plainCanvas,
+      expect.anything(),
+    );
+    expect(workerControl.instances[0].postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 2 }),
       [fakeBitmap],
     );
   });

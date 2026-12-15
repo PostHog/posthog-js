@@ -1,5 +1,6 @@
 import { window as commonWindow } from '@posthog/browser-common/utils/globals'
 import type { Client } from '@posthog/browser-common'
+import type { WebVitalsCallbackFlavor, WebVitalsCallbacks } from '@posthog/browser-common/web-vitals'
 import type { DeferredStylesheetStats, MutationCost, SnapshotCost } from '@posthog/rrweb-record'
 import type { ErrorTracking } from '@posthog/core'
 
@@ -27,14 +28,14 @@ import type {
     UserProvidedTraits,
 } from '../posthog-conversations-types'
 // only importing types here, so won't affect the bundle
-// oxlint-disable-next-line posthog-js/no-external-replay-imports
-import type { SessionRecordingStatus, TriggerType } from '../extensions/replay/external/triggerMatching'
+import type { SessionRecordingStatus, TriggerType } from '@posthog/browser-common/replay/trigger-matching'
 import type {
     TraceparentTargets,
     TracingHeadersDistinctId,
     TracingHeadersHostnames,
+    TracingHeadersSessionManagerProvider,
 } from '../extensions/tracing-headers-types'
-import type { eventWithTime } from '../extensions/replay/types/rrweb-types'
+import type { eventWithTime } from '@posthog/browser-common/replay/rrweb-types'
 
 /*
  * Browser-v1's contract with its lazily loaded bundles and legacy window globals.
@@ -176,36 +177,7 @@ export type AssignableWindow = Window &
 
 export type ExternalExtensionKind = 'intercom-integration' | 'crisp-chat-integration'
 
-/** Subset of the web-vitals library's `ReportOpts` passed to metric observers. */
-export interface WebVitalsReportOpts {
-    reportAllChanges?: boolean
-    reportSoftNavs?: boolean
-}
-
-/**
- * Options only the attribution build understands, so they are passed to attributed
- * observers and never to the observers in the default bundle.
- */
-export interface WebVitalsAttributionReportOpts extends WebVitalsReportOpts {
-    includeProcessedEventEntries?: boolean
-}
-
-export type WebVitalsCallbackFlavor =
-    | 'web-vitals'
-    | 'web-vitals-with-attribution'
-    | 'web-vitals-soft-navs'
-    | 'web-vitals-with-attribution-soft-navs'
-
-export type WebVitalsMetricCallbacks = {
-    onLCP: (onReport: (metric: any) => void, opts?: WebVitalsReportOpts) => void
-    onCLS: (onReport: (metric: any) => void, opts?: WebVitalsReportOpts) => void
-    onFCP: (onReport: (metric: any) => void, opts?: WebVitalsReportOpts) => void
-    onINP: (onReport: (metric: any) => void, opts?: WebVitalsReportOpts) => void
-}
-
-export type WebVitalsCallbacks = WebVitalsMetricCallbacks & {
-    withoutAttribution?: WebVitalsMetricCallbacks
-}
+export type { WebVitalsCallbacks } from '@posthog/browser-common/web-vitals'
 
 export type PostHogExtensionKind =
     | 'toolbar'
@@ -223,7 +195,30 @@ export type PostHogExtensionKind =
     | 'product-tours'
     | 'dead-clicks-autocapture'
     | 'remote-config'
+    | 'web-experiments'
+    | 'webmcp'
+    | 'network-metrics'
     | ExternalExtensionKind
+
+/** Returns the sanitized form of `html` for the parsing context of each target element. */
+export type HtmlSanitizerFactory = (html: string) => (element: Element) => string
+
+/**
+ * One finished WebMCP tool call, handed from the core instrumentation to the lazily loaded capture code.
+ * Cores load whichever webmcp.js the CDN serves, so never rename or remove fields; only add optional ones.
+ */
+export interface WebMCPToolCall {
+    /** The instances that instrumented the tool; each decides whether it captures. */
+    instances: Iterable<PostHog>
+    tool: { name: string; description?: string }
+    timestamp: Date
+    duration: number
+    failure?: { error: unknown; errorResult: boolean }
+    /** Raw `context` argument, present only when the SDK injected that parameter. */
+    intent?: unknown
+    /** Raw `llm_model` argument, present only when the SDK injected that parameter. */
+    model?: unknown
+}
 
 export interface LazyLoadedSessionRecordingInterface {
     readonly supportsSelectMasking?: boolean
@@ -242,6 +237,7 @@ export interface LazyLoadedSessionRecordingInterface {
     tryAddCustomEvent(tag: string, payload: any): boolean
     setDocumentWasEverVisible?: (documentWasEverVisible: boolean) => void
     flushBeforeIdentityReset?: () => void
+    discardHeldDataOnStop?: () => void
 }
 
 export interface LazyLoadedDeadClicksAutocaptureInterface {
@@ -304,6 +300,8 @@ interface PostHogExtensions {
         // see rrweb/src/record/observer.ts
         getObserverInitFailures?: () => string[] | undefined
         resetSnapshotCostState?: () => void
+        // the session recorder currently driving `record`; set and cleared by the recorder itself
+        recorderOwner?: object
     }
     rrwebPlugins?: { getRecordConsolePlugin: any; getRecordNetworkPlugin?: any }
     generateSurveys?: (posthog: PostHog, isSurveysEnabled: boolean) => any | undefined
@@ -326,13 +324,15 @@ interface PostHogExtensions {
             hostnames: TracingHeadersHostnames,
             distinctId: TracingHeadersDistinctId,
             sessionManager?: SessionIdManager,
-            traceparentTargets?: TraceparentTargets
+            traceparentTargets?: TraceparentTargets,
+            getSessionManager?: TracingHeadersSessionManagerProvider
         ) => () => void
         _patchXHR: (
             hostnames: TracingHeadersHostnames,
             distinctId: TracingHeadersDistinctId,
             sessionManager?: SessionIdManager,
-            traceparentTargets?: TraceparentTargets
+            traceparentTargets?: TraceparentTargets,
+            getSessionManager?: TracingHeadersSessionManagerProvider
         ) => () => void
     }
     initDeadClicksAutocapture?: (
@@ -344,6 +344,16 @@ interface PostHogExtensions {
     }
     initSessionRecording?: ((ph: PostHog, documentWasEverVisible?: boolean) => LazyLoadedSessionRecordingInterface) & {
         supportsSelectMasking?: boolean
+    }
+    webExperiments?: {
+        createHtmlSanitizer?: HtmlSanitizerFactory
+    }
+    webMCP?: {
+        captureToolCall?: (call: WebMCPToolCall) => void
+    }
+    // Cores load whichever network-metrics.js the CDN serves, so keep this signature compatible.
+    networkMetrics?: {
+        start?: (instance: PostHog, isPostHogXHR: (xhr: XMLHttpRequest) => boolean) => () => void
     }
     initConversations?: (config: ConversationsRemoteConfig, posthog: PostHog) => LazyLoadedConversationsInterface
 }

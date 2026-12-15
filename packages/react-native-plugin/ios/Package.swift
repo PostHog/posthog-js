@@ -1,4 +1,4 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 6.2
 
 import PackageDescription
 
@@ -29,9 +29,12 @@ let package = Package(
         ),
     ],
     dependencies: reactNativeDependencies + [
+        // Surveys render in JS, so leave out the `Surveys` trait. Another package that asks for the default
+        // traits still turns it on, and the plugin then turns native surveys off at runtime.
         .package(
             url: "https://github.com/PostHog/posthog-ios.git",
-            .upToNextMinor(from: "3.98.1")
+            .upToNextMinor(from: "4.2.2"),
+            traits: ["SessionReplay", "CrashReporting"]
         ),
     ],
     targets: [
@@ -60,11 +63,22 @@ let package = Package(
                 "PosthogReactNativePlugin.swift",
             ],
             sources: ["PosthogReactNativePlugin.mm"],
-            publicHeadersPath: "."
+            publicHeadersPath: ".",
+            // CocoaPods gets RCT_NEW_ARCH_ENABLED and C++20 from install_modules_dependencies.
+            // React Native's SwiftPM build is New Architecture only, and the TurboModule category
+            // compiles only under RCT_NEW_ARCH_ENABLED. DEBUG/NDEBUG match the prebuilt React
+            // framework's C++ ABI.
+            cxxSettings: [
+                .define("RCT_NEW_ARCH_ENABLED", to: "1"),
+                .define("DEBUG", .when(configuration: .debug)),
+                .define("NDEBUG", .when(configuration: .release)),
+            ]
         ),
     ],
     // Match the CocoaPods integration's Swift 5 language mode. The plugin has
     // main-thread-confined Objective-C bridge state that is not yet annotated
     // for Swift 6's strict concurrency checks.
-    swiftLanguageModes: [.v5]
+    swiftLanguageModes: [.v5],
+    // React Native's C++ headers need C++20.
+    cxxLanguageStandard: .cxx20
 )

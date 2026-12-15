@@ -5,6 +5,7 @@ import type {
   PostHogCoreOptions,
   PostHogEventProperties,
   PostHogCaptureOptions,
+  PostHogCaptureOptionsWithEventOptions,
   JsonType,
   PostHogRemoteConfig,
   FeatureFlagValue,
@@ -27,6 +28,7 @@ import {
   createFlagsResponseFromFlagsAndPayloads,
   flagDetailsToResults,
   getEnabledFromValue,
+  isEnabledFlagValue,
   getFeatureFlagValue,
   getFlagValuesFromFlags,
   getPayloadsFromFlags,
@@ -56,7 +58,87 @@ interface PendingFlagsRequest extends FlagsAsyncOptions {
   }[]
 }
 
-export abstract class PostHogCore extends PostHogCoreStateless {
+const resolveSendFeatureFlagEvent = (options?: FeatureFlagResultOptions): boolean | undefined =>
+  options?.sendFeatureFlagEvent ?? options?.sendEvent
+
+// Whether stored flag details hold no flags from a successful load or bootstrap. Details stored before
+// the `noFlagsCached` marker existed count as holding none when a failed or quota-limited load left them empty,
+// unless they carry `minimalFlagCalledEvents`, which every successful load has written since RN 4.58.0.
+const holdsNoCachedFlags = (storedDetails: PostHogFlagsStorageFormat): boolean => {
+  if (storedDetails.noFlagsCached !== undefined) {
+    return storedDetails.noFlagsCached
+  }
+  const failedOrQuotaLimited =
+    storedDetails.requestError !== undefined ||
+    storedDetails.quotaLimited?.includes(QuotaLimitedFeature.FeatureFlags) === true
+  return (
+    failedOrQuotaLimited &&
+    storedDetails.minimalFlagCalledEvents === undefined &&
+    Object.keys(storedDetails.flags ?? {}).length === 0
+  )
+}
+
+// The per-event `options` a caller or the SDK passed with the capture options, which capture v1 sends apart from the properties.
+const eventOptionsOf = (options?: PostHogCaptureOptions): { [key: string]: JsonType } | undefined => {
+  const eventOptions = (options as { options?: unknown } | undefined)?.options
+  return isObject(eventOptions) ? (eventOptions as { [key: string]: JsonType }) : undefined
+}
+
+// Events that identify, alias, merge or update a person or group.
+const IDENTITY_EVENTS = ['$identify', '$create_alias', '$merge_dangerously', '$groupidentify', '$set', '$set_once']
+
+const isFilledString = (value: unknown): value is string => typeof value === 'string' && value.length > 0
+
+// Fills the SDK's own `$lib` and `$lib_version` as a pair, as posthog-ios and posthog-android 4.0 do: an event without
+// a `$lib` gets both, an event naming this SDK's `$lib` without a version gets the version, and another library's
+// `$lib` is left as it is.
+function fillLibraryIdentity(properties: PostHogEventProperties, lib: JsonType, libVersion: JsonType): void {
+  if (!isFilledString(properties.$lib)) {
+    properties.$lib = lib
+    properties.$lib_version = libVersion
+  } else if (properties.$lib === lib && !isFilledString(properties.$lib_version)) {
+    properties.$lib_version = libVersion
+  }
+}
+
+// The person-properties hash of a queued message's distinct id, `$set` and `$set_once`, or null when either isn't an
+// object or can't be hashed, such as one holding a cycle or a BigInt.
+// Null when the properties can't be serialized, such as a cycle or a BigInt, which skips the duplicate check, as on
+// posthog-android.
+function personPropertiesHashOrNull(
+  distinctId: string,
+  userPropertiesToSet?: { [key: string]: JsonType },
+  userPropertiesToSetOnce?: { [key: string]: JsonType }
+): string | null {
+  try {
+    return getPersonPropertiesHash(distinctId, userPropertiesToSet, userPropertiesToSetOnce)
+  } catch {
+    return null
+  }
+}
+
+function sentPersonPropertiesHash(message: PostHogEventProperties): string | null {
+  const properties = (isObject(message.properties) ? message.properties : {}) as PostHogEventProperties
+  const set = properties.$set
+  const setOnce = properties.$set_once
+  if ((!isNullish(set) && !isObject(set)) || (!isNullish(setOnce) && !isObject(setOnce))) {
+    return null
+  }
+  return personPropertiesHashOrNull(
+    String(message.distinct_id),
+    set as { [key: string]: JsonType } | undefined,
+    setOnce as { [key: string]: JsonType } | undefined
+  )
+}
+
+// How far session activity moves before its timestamp is stored again. The browser SDK uses the same value.
+const SESSION_ACTIVITY_PERSIST_GRANULARITY_MS = 5_000
+
+/**
+ * The PostHog client core without the feature flag getters that `getFeatureFlagResult()`,
+ * `getAllFeatureFlags()` and `updateFlags()` replace.
+ */
+export abstract class PostHogCoreBase extends PostHogCoreStateless {
   // options
   private sendFeatureFlagEvent: boolean
   private disableRemoteFeatureFlags: boolean
@@ -68,17 +150,27 @@ export abstract class PostHogCore extends PostHogCoreStateless {
   protected _flagsResponsePromise?: Promise<PostHogFeatureFlagsResponse | undefined>
   protected _sessionExpirationTimeSeconds: number
   private _sessionMaxLengthSeconds: number = 24 * 60 * 60 // 24 hours
+  // The latest session activity, and the session timestamp stored at the time, which lags it by less than
+  // SESSION_ACTIVITY_PERSIST_GRANULARITY_MS.
+  private _sessionActivity?: { sessionId: string; timestamp: number; storedTimestamp: number }
   protected sessionProps: PostHogEventProperties = {}
 
   // Track if an additional reload was requested while a request was in flight
   // This prevents dropping reload requests (e.g., from identify()) when preload is in progress
   private _pendingFlagsRequest?: PendingFlagsRequest
+  // Incremented by reset() and identity changes so a /flags response evaluated for a discarded identity is dropped.
+  private _flagsIdentityEpoch = 0
+
+  // The cached /config sessionRecording that a /flags `false` replaced, so a later /flags object can restore it.
+  private _sessionRecordingReplacedByFlags?: { value: PostHogRemoteConfig['sessionRecording'] }
 
   // person profiles
   protected _personProfiles: 'always' | 'identified_only' | 'never'
 
   // cache for person properties to avoid duplicate $set events
   protected _cachedPersonProperties: string | null = null
+  // The hash a person-properties update being captured records once queued, or null to clear the stored one
+  private _pendingPersonPropertiesHash: string | null | undefined = undefined
 
   constructor(projectToken: string, options?: PostHogCoreOptions) {
     // Default for stateful mode is to not disable geoip. Only override if explicitly set
@@ -125,9 +217,11 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     const bootstrapFeatureFlags = bootstrap.featureFlags
     const bootstrapFeatureFlagPayloads = bootstrap.featureFlagPayloads ?? {}
     if (bootstrapFeatureFlags && Object.keys(bootstrapFeatureFlags).length) {
+      // Bootstrapped payloads are already decoded values, so a string payload stays a string.
       const normalizedBootstrapFeatureFlagDetails = createFlagsResponseFromFlagsAndPayloads(
         bootstrapFeatureFlags,
-        bootstrapFeatureFlagPayloads
+        bootstrapFeatureFlagPayloads,
+        this.usesLegacyFlagValues() ? parsePayload : (payload) => payload
       )
 
       if (Object.keys(normalizedBootstrapFeatureFlagDetails.flags).length > 0) {
@@ -137,6 +231,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
         const newFeatureFlagDetails = {
           ...this.getStoredFlagDetails(),
           requestError: undefined,
+          noFlagsCached: undefined,
           flags: {
             ...normalizedBootstrapFeatureFlagDetails.flags,
             ...Object.fromEntries(
@@ -202,6 +297,8 @@ export abstract class PostHogCore extends PostHogCoreStateless {
         ...(propertiesToKeep || []),
       ]
 
+      this._flagsIdentityEpoch++
+
       // clean up props
       this.clearProps()
 
@@ -236,8 +333,21 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     }
   }
 
+  /**
+   * Whether flag values keep the legacy semantics: a flag whose variant is an empty string reads as enabled,
+   * `$active_feature_flags` lists every loaded flag, bootstrapped string payloads are parsed as JSON, and every
+   * `$feature_flag_called` event carries `$used_bootstrap_value`. {@link PostHogCore} keeps them for posthog-js-lite.
+   */
+  protected usesLegacyFlagValues(): boolean {
+    return false
+  }
+
+  private isFlagValueEnabled(value: FeatureFlagValue): boolean {
+    return this.usesLegacyFlagValues() ? getEnabledFromValue(value) : isEnabledFlagValue(value)
+  }
+
   protected getCommonEventProperties(): PostHogEventProperties {
-    const featureFlags = this.getFeatureFlags()
+    const featureFlags = this.getFeatureFlagValues()
 
     const featureVariantProperties: Record<string, FeatureFlagValue> = {}
     if (featureFlags) {
@@ -246,30 +356,165 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       }
     }
     return {
-      ...maybeAdd('$active_feature_flags', featureFlags ? Object.keys(featureFlags) : undefined),
+      ...maybeAdd(
+        '$active_feature_flags',
+        featureFlags
+          ? Object.keys(featureFlags).filter(
+              (key) => this.usesLegacyFlagValues() || isEnabledFlagValue(featureFlags[key])
+            )
+          : undefined
+      ),
       ...featureVariantProperties,
       ...super.getCommonEventProperties(),
     }
   }
 
-  private enrichProperties(properties?: PostHogEventProperties): PostHogEventProperties {
+  private enrichProperties(
+    properties?: PostHogEventProperties,
+    options?: PostHogCaptureOptions
+  ): PostHogEventProperties {
     const userProperties = properties || {}
-    return {
-      ...this.props, // Persisted properties first
-      ...this.sessionProps, // Followed by session properties
-      ...this.getCommonEventProperties(), // Followed by SDK context and FF props
-      ...userProperties, // User specified properties win over all of the above
-      $session_id: this.getSessionId(),
+    if (this.usesLegacyEventPropertyOrder()) {
+      return {
+        ...this.props, // Persisted properties first
+        ...this.sessionProps, // Followed by session properties
+        ...this.getCommonEventProperties(), // Followed by SDK context and FF props
+        ...userProperties, // User specified properties win over all of the above
+        $session_id: this.getSessionId(),
+      }
     }
+    // As in native 4.0: the SDK's own properties, then registered and session properties, then the caller's. A
+    // per-call `disableGeoip` sits under the caller's `$geoip_disable`. A `null`, `undefined` or blank `$session_id`
+    // counts as unset, and `$lib` and `$lib_version` fill last, as a pair. The SDK session is read, which records
+    // session activity and can rotate the session, unless the caller's properties carry a `$session_id`; a
+    // registered `$session_id` still wins for the event. A caller `$groups` map adds to the registered groups, its
+    // key winning per group type, instead of replacing them.
+    const { $lib, $lib_version, ...sdkProperties } = this.getCommonEventProperties()
+    const callerSessionId = userProperties.$session_id
+    const sessionId = isFilledString(callerSessionId) && callerSessionId.trim() ? undefined : this.getSessionId()
+    const registered: PostHogEventProperties = {
+      ...sdkProperties,
+      ...this.props,
+      ...this.sessionProps,
+      ...(options?.disableGeoip != null && { $geoip_disable: options.disableGeoip }),
+    }
+    const enriched: PostHogEventProperties = { ...registered, ...userProperties }
+    if (isObject(registered.$groups) && isObject(userProperties.$groups)) {
+      enriched.$groups = { ...registered.$groups, ...userProperties.$groups }
+    }
+    if (!isFilledString(enriched.$session_id) || !enriched.$session_id.trim()) {
+      enriched.$session_id = sessionId ?? this.getSessionId()
+    }
+    fillLibraryIdentity(enriched, $lib, $lib_version)
+    return enriched
+  }
+
+  /**
+   * Whether events use the posthog-js-lite / React Native 4.x property order: the SDK's own properties, such as
+   * `$lib`, `$os` and `$feature/<key>`, replace registered ones, the SDK's `$session_id` replaces a registered or
+   * caller one, the client-level `disableGeoip` setting replaces a registered or caller `$geoip_disable`, and
+   * `capture()` and `identify()` register a caller `$groups`, which on `capture()` then replaces the registered
+   * groups for that event.
+   * {@link PostHogCore} keeps it for posthog-js-lite and `@posthog/electron`.
+   */
+  protected usesLegacyEventPropertyOrder(): boolean {
+    return false
+  }
+
+  /**
+   * Whether events use the posthog-js-lite / React Native 4.x person state: the SDK's `$process_person_profile` and
+   * `$is_identified` replace a registered or caller value, identity events carry a registered
+   * `$process_person_profile`, and `$autocapture` events get neither. {@link PostHogCore} keeps it for
+   * posthog-js-lite and `@posthog/electron`.
+   */
+  protected usesLegacyEventPersonState(): boolean {
+    return false
+  }
+
+  // A registered or caller `$process_person_profile` or `$is_identified` wins over the SDK's value, as in native
+  // 4.0. On a personless event the SDK sets the `process_person_profile: false` capture option, unless the caller
+  // set that option, and returns the options to send the event with; PostHog processes the person when both are
+  // missing. The option is set before `before_send`, which can't undo it by editing properties. A `null`
+  // `$process_person_profile` counts as unset; a `null` or `undefined` `$is_identified` still wins, so the event is
+  // sent without it. The legacy person state always sets the SDK's values as properties.
+  private stampPersonState(
+    properties: PostHogEventProperties,
+    options?: PostHogCaptureOptions
+  ): PostHogCaptureOptions | undefined {
+    const hasPersonProcessing = this._hasPersonProcessing()
+    let stampedOptions = options
+    if (this.usesLegacyEventPersonState()) {
+      properties['$process_person_profile'] = hasPersonProcessing
+    } else if (properties['$process_person_profile'] == null) {
+      delete properties['$process_person_profile']
+      const eventOptions = eventOptionsOf(options)
+      if (!hasPersonProcessing && eventOptions?.process_person_profile == null) {
+        const personless: PostHogCaptureOptions & { options: { [key: string]: JsonType } } = {
+          ...options,
+          options: { ...eventOptions, process_person_profile: false },
+        }
+        stampedOptions = personless
+      }
+    }
+    if (this.usesLegacyEventPersonState() || !Object.prototype.hasOwnProperty.call(properties, '$is_identified')) {
+      properties['$is_identified'] = this._isIdentified()
+    }
+    // If the event has person processing, ensure that all future events will too
+    if (hasPersonProcessing) {
+      this._requirePersonProcessing('capture')
+    }
+    return stampedOptions
+  }
+
+  // The capture options' `options` go on the message, which capture v1 sends as the event's options. Outside the
+  // legacy property order, an event's `$geoip_disable`, then a per-call `disableGeoip`, win over the client-level
+  // setting. enrichProperties already layered the per-call value under the caller's and over the registered one.
+  protected prepareMessage(message: any, options?: PostHogCaptureOptions): PostHogEventProperties {
+    const eventGeoipDisable = message?.properties?.['$geoip_disable']
+    const geoipDisable = this.usesLegacyEventPropertyOrder()
+      ? undefined
+      : eventGeoipDisable != null
+        ? eventGeoipDisable
+        : options?.disableGeoip
+    const prepared = super.prepareMessage(message, options)
+    if (geoipDisable != null) {
+      ;(prepared.properties as PostHogEventProperties)['$geoip_disable'] = geoipDisable
+    }
+    const eventOptions = eventOptionsOf(options)
+    if (eventOptions) {
+      prepared.options = { ...eventOptions }
+    }
+    return prepared
+  }
+
+  // A registered `$process_person_profile` is left off identity events: PostHog drops `$identify`, `$create_alias`
+  // and `$groupidentify` when person processing is off, so a registered `false` would break identify, alias and
+  // group. `before_send` can still set it.
+  private enrichIdentityProperties(
+    properties: PostHogEventProperties,
+    options?: PostHogCaptureOptions
+  ): PostHogEventProperties {
+    const enriched = this.enrichProperties(properties, options)
+    if (!this.usesLegacyEventPersonState()) {
+      delete enriched['$process_person_profile']
+    }
+    return enriched
   }
 
   // enrichProperties already merged the common properties under the caller's, so only fill in
-  // the ones that are missing instead of overriding the caller.
+  // the ones that are missing instead of overriding the caller. Outside the legacy property order,
+  // `$lib` and `$lib_version` fill as a pair.
   protected mergeCommonEventProperties(properties: PostHogEventProperties): PostHogEventProperties {
-    return {
-      ...this.getCommonEventProperties(),
-      ...properties,
+    if (this.usesLegacyEventPropertyOrder()) {
+      return {
+        ...this.getCommonEventProperties(),
+        ...properties,
+      }
     }
+    const { $lib, $lib_version, ...sdkProperties } = this.getCommonEventProperties()
+    const merged: PostHogEventProperties = { ...sdkProperties, ...properties }
+    fillLibraryIdentity(merged, $lib, $lib_version)
+    return merged
   }
 
   /**
@@ -289,27 +534,43 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     }
 
     let sessionId = this.getPersistedProperty<string>(PostHogPersistedProperty.SessionId)
-    const sessionLastTimestamp = this.getPersistedProperty<number>(PostHogPersistedProperty.SessionLastTimestamp) || 0
+    const storedLastTimestamp = this.getPersistedProperty<number>(PostHogPersistedProperty.SessionLastTimestamp) || 0
+    // A stored session or timestamp this client didn't write, such as another tab's, wins over the in-memory one.
+    const activity = this._sessionActivity
+    const sessionLastTimestamp =
+      sessionId && activity?.sessionId === sessionId && activity.storedTimestamp === storedLastTimestamp
+        ? activity.timestamp
+        : storedLastTimestamp
     const sessionStartTimestamp = this.getPersistedProperty<number>(PostHogPersistedProperty.SessionStartTimestamp) || 0
     const now = Date.now()
     const sessionLastDif = now - sessionLastTimestamp
     const sessionStartDif = now - sessionStartTimestamp
+    let rotated = false
     if (
       !sessionId ||
       sessionLastDif > this._sessionExpirationTimeSeconds * 1000 ||
       sessionStartDif > this._sessionMaxLengthSeconds * 1000
     ) {
       sessionId = uuidv7()
+      rotated = true
       this.setPersistedProperty(PostHogPersistedProperty.SessionId, sessionId)
       this.setPersistedProperty(PostHogPersistedProperty.SessionStartTimestamp, now)
     }
-    this.setPersistedProperty(PostHogPersistedProperty.SessionLastTimestamp, now)
+    // Storing the timestamp on every call rewrites the whole store on React Native, so it is stored only once it
+    // has moved by the granularity. Expiry uses the in-memory timestamp, so the session expires on time.
+    let storedTimestamp = storedLastTimestamp
+    if (rotated || Math.abs(now - storedLastTimestamp) >= SESSION_ACTIVITY_PERSIST_GRANULARITY_MS) {
+      this.setPersistedProperty(PostHogPersistedProperty.SessionLastTimestamp, now)
+      storedTimestamp = now
+    }
+    this._sessionActivity = { sessionId, timestamp: now, storedTimestamp }
 
     return sessionId
   }
 
   resetSessionId(): void {
     this.wrap(() => {
+      this._sessionActivity = undefined
       this.setPersistedProperty(PostHogPersistedProperty.SessionId, null)
       this.setPersistedProperty(PostHogPersistedProperty.SessionLastTimestamp, null)
       this.setPersistedProperty(PostHogPersistedProperty.SessionStartTimestamp, null)
@@ -374,8 +635,24 @@ export abstract class PostHogCore extends PostHogCoreStateless {
    *** TRACKING
    ***/
 
+  /**
+   * Whether `identify()` drops this distinct id: a whitespace-only one, and an empty one unless the legacy
+   * person state keeps `identify('')` sending `$set` for the current user.
+   */
+  protected isIgnoredIdentifyId(distinctId: string | undefined): boolean {
+    if (typeof distinctId !== 'string' || distinctId.trim() !== '') {
+      return false
+    }
+    return distinctId !== '' || !this.usesLegacyEventPersonState()
+  }
+
   identify(distinctId?: string, properties?: PostHogEventProperties, options?: PostHogCaptureOptions): void {
     this.wrap(() => {
+      if (this.isIgnoredIdentifyId(distinctId)) {
+        this._logger.warn('identify() was called with an empty or whitespace-only distinct id, so it is ignored.')
+        return
+      }
+
       if (!this._requirePersonProcessing('posthog.identify')) {
         return
       }
@@ -387,7 +664,8 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       const idWasSupplied = !!distinctId
       distinctId = distinctId || previousDistinctId
 
-      if (properties?.$groups) {
+      // The legacy property order registers a caller `$groups`, as `capture()` does there.
+      if (this.usesLegacyEventPropertyOrder() && properties?.$groups) {
         this.groups(properties.$groups as PostHogGroupProperties)
       }
 
@@ -398,11 +676,14 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       // if no $set is provided we assume all properties are $set
       const userProps = properties?.$set || properties
 
-      const allProperties = this.enrichProperties({
-        $anon_distinct_id: this.getAnonymousId(),
-        ...maybeAdd('$set', userProps),
-        ...maybeAdd('$set_once', userPropsOnce),
-      })
+      const allProperties = this.enrichIdentityProperties(
+        {
+          $anon_distinct_id: this.getAnonymousId(),
+          ...maybeAdd('$set', userProps),
+          ...maybeAdd('$set_once', userPropsOnce),
+        },
+        options
+      )
 
       // Safely cast userProps and userPropsOnce to object types for hash and setPersonProperties
       const userPropsObj = isObject(userProps) ? (userProps as { [key: string]: JsonType }) : undefined
@@ -412,6 +693,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       const shouldTransitionToIdentified = idWasSupplied && !identityChanged && !this._isIdentified()
 
       if (identityChanged) {
+        this._flagsIdentityEpoch++
         // Reads made while opted out belong to the previous identity
         this.flagCallsPendingOptIn = new Set()
         // We keep the AnonymousId to be used by flags calls and identify to link the previousId
@@ -421,10 +703,13 @@ export abstract class PostHogCore extends PostHogCoreStateless {
         this.setPersistedProperty(PostHogPersistedProperty.PersonMode, 'identified')
         this.reloadFeatureFlags()
 
-        super.identifyStateless(distinctId, allProperties, options)
-
-        // Update the cached person properties hash
-        this._cachedPersonProperties = getPersonPropertiesHash(distinctId, userPropsObj, userPropsOnceObj)
+        const newDistinctId = distinctId
+        this._captureWithPersonPropertiesHash(
+          this._surelyProcessesPerson(options)
+            ? personPropertiesHashOrNull(newDistinctId, userPropsObj, userPropsOnceObj)
+            : null,
+          () => super.identifyStateless(newDistinctId, allProperties, options)
+        )
       } else if (shouldTransitionToIdentified) {
         // Matching id while still anonymous (e.g. a non-identified bootstrap seeded the same id):
         // upgrade to identified and emit one person-processed $set. There is no anonymous id to
@@ -434,11 +719,14 @@ export abstract class PostHogCore extends PostHogCoreStateless {
         const setProps = userPropsObj || {}
         const setOnceProps = userPropsOnceObj || {}
         this.setPersonPropertiesForFlags({ $set: setProps, $set_once: setOnceProps }, false)
-        this.capture('$set', { $set: setProps, $set_once: setOnceProps })
-
-        // The transition event must fire even when an identical property call was cached earlier;
-        // cache only after capture so deduplication cannot suppress it.
-        this._cachedPersonProperties = getPersonPropertiesHash(distinctId, userPropsObj, userPropsOnceObj)
+        // The transition event must fire even when an identical property call was cached earlier,
+        // so it skips the duplicate check and only records the hash once queued.
+        this._captureWithPersonPropertiesHash(
+          this._surelyProcessesPerson(options)
+            ? personPropertiesHashOrNull(distinctId, userPropsObj, userPropsOnceObj)
+            : null,
+          () => this.capture('$set', { $set: setProps, $set_once: setOnceProps }, options)
+        )
 
         // The identified state itself is not part of the flags request; reload only when the
         // caller supplied properties that can affect flag evaluation.
@@ -448,7 +736,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       } else if (userPropsObj || userPropsOnceObj) {
         // If the distinct_id is not changing, but we have user properties to set, we can check if they have changed
         // and if so, send a $set event
-        this.setPersonProperties(userPropsObj, userPropsOnceObj)
+        this.setPersonProperties(userPropsObj, userPropsOnceObj, true, options)
       }
     })
   }
@@ -463,36 +751,37 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     this.wrap(() => {
       const distinctId = this.getDistinctId()
 
-      if (properties?.$groups) {
+      // The legacy property order registers a caller `$groups`, which can reload feature flags and turn on person
+      // processing. Otherwise the caller's groups apply to this event only.
+      if (this.usesLegacyEventPropertyOrder() && properties?.$groups) {
         this.groups(properties.$groups as PostHogGroupProperties)
       }
 
-      const allProperties = this.enrichProperties(properties)
-
-      // Add $process_person_profile flag to event properties
-      const hasPersonProcessing = this._hasPersonProcessing()
-      allProperties['$process_person_profile'] = hasPersonProcessing
-      allProperties['$is_identified'] = this._isIdentified()
-
-      // If the event has person processing, ensure that all future events will too
-      if (hasPersonProcessing) {
-        this._requirePersonProcessing('capture')
+      const allProperties = this.enrichProperties(properties, options)
+      // A registered `$process_person_profile` doesn't apply to identity events or person updates.
+      if (
+        !this.usesLegacyEventPersonState() &&
+        IDENTITY_EVENTS.includes(event) &&
+        properties?.['$process_person_profile'] == null
+      ) {
+        delete allProperties['$process_person_profile']
       }
+      const stampedOptions = this.stampPersonState(allProperties, options)
 
-      super.captureStateless(distinctId, event, allProperties, options)
+      super.captureStateless(distinctId, event, allProperties, stampedOptions)
     })
   }
 
-  alias(alias: string): void {
+  alias(alias: string, options?: PostHogCaptureOptions): void {
     this.wrap(() => {
       if (!this._requirePersonProcessing('posthog.alias')) {
         return
       }
 
       const distinctId = this.getDistinctId()
-      const allProperties = this.enrichProperties({})
+      const allProperties = this.enrichIdentityProperties({}, options)
 
-      super.aliasStateless(alias, distinctId, allProperties)
+      super.aliasStateless(alias, distinctId, allProperties, options)
     })
   }
 
@@ -504,17 +793,21 @@ export abstract class PostHogCore extends PostHogCoreStateless {
   ): void {
     this.wrap(() => {
       const distinctId = this.getDistinctId()
+      const autocaptureProperties: PostHogEventProperties = {
+        ...this.enrichProperties(properties, options),
+        $event_type: eventType,
+        $elements: elements,
+      }
+      const stampedOptions = this.usesLegacyEventPersonState()
+        ? options
+        : this.stampPersonState(autocaptureProperties, options)
       const payload = {
         distinct_id: distinctId,
         event: '$autocapture',
-        properties: {
-          ...this.enrichProperties(properties),
-          $event_type: eventType,
-          $elements: elements,
-        },
+        properties: autocaptureProperties,
       }
 
-      this.enqueue('autocapture', payload, options)
+      this.enqueue('autocapture', payload, stampedOptions)
     })
   }
 
@@ -579,7 +872,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       }
 
       const distinctId = this.getDistinctId()
-      const eventProperties = this.enrichProperties({})
+      const eventProperties = this.enrichIdentityProperties({}, options)
       super.groupIdentifyStateless(groupType, groupKey, groupProperties, options, distinctId, eventProperties)
     })
   }
@@ -746,6 +1039,39 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     }
   }
 
+  // SDKs read the project's replay switch from the cached /config, which a newer /flags can turn off.
+  // Only the off switch is copied: a /flags object may omit settings /config carries (console logs,
+  // sample rate), and a /config off stays until the next /config says otherwise. A later /flags object
+  // undoes only an off that /flags itself wrote.
+  private syncRemoteConfigSessionRecording(response: PostHogRemoteConfig): void {
+    const remoteConfig = this.getPersistedProperty<Omit<PostHogRemoteConfig, 'surveys'>>(
+      PostHogPersistedProperty.RemoteConfig
+    )
+    if (response.sessionRecording === false) {
+      if (remoteConfig?.sessionRecording === false) {
+        return
+      }
+      this._sessionRecordingReplacedByFlags = { value: remoteConfig?.sessionRecording }
+      this.setPersistedProperty<Omit<PostHogRemoteConfig, 'surveys'>>(PostHogPersistedProperty.RemoteConfig, {
+        ...remoteConfig,
+        sessionRecording: false,
+      })
+      return
+    }
+    const replaced = this._sessionRecordingReplacedByFlags
+    if (!response.sessionRecording || !replaced) {
+      return
+    }
+    this._sessionRecordingReplacedByFlags = undefined
+    if (remoteConfig?.sessionRecording !== false) {
+      return
+    }
+    this.setPersistedProperty<Omit<PostHogRemoteConfig, 'surveys'>>(PostHogPersistedProperty.RemoteConfig, {
+      ...remoteConfig,
+      sessionRecording: replaced.value,
+    })
+  }
+
   private async _remoteConfigAsync(): Promise<PostHogRemoteConfig | undefined> {
     this._remoteConfigResponsePromise = this._initPromise
       .then(() => {
@@ -791,6 +1117,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
               PostHogPersistedProperty.RemoteConfig,
               remoteConfigWithoutSurveys
             )
+            this._sessionRecordingReplacedByFlags = undefined
 
             this.cacheSessionReplay('remote config', response)
 
@@ -828,6 +1155,11 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     return this._remoteConfigResponsePromise
   }
 
+  /** The device's IANA time zone, such as `Europe/Berlin`, sent as `timezone` on `/flags` requests. */
+  protected getFlagsRequestTimezone(): string | undefined {
+    return undefined
+  }
+
   // An SDK can discard an obsolete result without recording it as a request failure.
   protected getFlagsForContext(
     ...args: Parameters<PostHogCoreStateless['getFlags']>
@@ -839,8 +1171,11 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     const sendAnonDistinctId = options?.sendAnonDistinctId ?? true
     const fetchConfig = options?.fetchConfig ?? false
     const triggerOnRemoteConfig = options?.triggerOnRemoteConfig ?? false
+    let discardedForPreviousIdentity = false
+    let queuedReloadForNewIdentity: Promise<PostHogFeatureFlagsResponse | undefined> | undefined
     this._flagsResponsePromise = this._initPromise
       .then(async () => {
+        const identityEpoch = this._flagsIdentityEpoch
         const distinctId = this.getDistinctId()
         const groups = this.props.$groups || {}
         const personProperties =
@@ -855,6 +1190,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
           $anon_distinct_id: sendAnonDistinctId ? this.getAnonymousId() : undefined,
           // Only set by the React Native SDK; omitted from JSON when DeviceId is not persisted
           $device_id: deviceId ?? undefined,
+          ...maybeAdd('timezone', this.getFlagsRequestTimezone()),
           ...(this.disableRemoteFeatureFlags ? { disable_flags: true } : {}),
         }
 
@@ -868,14 +1204,26 @@ export abstract class PostHogCore extends PostHogCoreStateless {
         )
 
         if (result === undefined) return undefined
+        if (identityEpoch !== this._flagsIdentityEpoch) {
+          this._logger.info('[FEATURE FLAGS] Discarding flags evaluated before reset() or identify().')
+          if (result.success) {
+            this.cacheSessionReplay('flags', result.response)
+            this.syncRemoteConfigSessionRecording(result.response)
+            this.maybeNotifyRemoteConfig(triggerOnRemoteConfig, result.response)
+          }
+          discardedForPreviousIdentity = true
+          return undefined
+        }
         if (!result.success) {
           if (!this.disableRemoteFeatureFlags) {
             // Keep the persisted gate alongside the kept flags — a failed request is not a
             // signal that the server turned minimal flag-called events off.
+            const storedDetails = this.getStoredFlagDetails()
             this.setKnownFeatureFlagDetails({
               flags: this.getKnownFeatureFlagDetails()?.flags ?? {},
               requestError: result.error,
-              minimalFlagCalledEvents: this.getStoredFlagDetails()?.minimalFlagCalledEvents,
+              minimalFlagCalledEvents: storedDetails?.minimalFlagCalledEvents,
+              noFlagsCached: !storedDetails || holdsNoCachedFlags(storedDetails),
             })
           }
           return undefined
@@ -885,10 +1233,12 @@ export abstract class PostHogCore extends PostHogCoreStateless {
 
         if (res?.quotaLimited?.includes(QuotaLimitedFeature.FeatureFlags)) {
           if (!this.disableRemoteFeatureFlags) {
+            const storedDetails = this.getStoredFlagDetails()
             this.setKnownFeatureFlagDetails({
               flags: this.getKnownFeatureFlagDetails()?.flags ?? {},
               quotaLimited: res.quotaLimited,
-              minimalFlagCalledEvents: this.getStoredFlagDetails()?.minimalFlagCalledEvents,
+              minimalFlagCalledEvents: storedDetails?.minimalFlagCalledEvents,
+              noFlagsCached: !storedDetails || holdsNoCachedFlags(storedDetails),
             })
           }
           this._logger.warn(
@@ -900,6 +1250,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
         if (res?.featureFlags) {
           if (this.disableRemoteFeatureFlags) {
             this.cacheSessionReplay('flags', res)
+            this.syncRemoteConfigSessionRecording(res)
             this.maybeNotifyRemoteConfig(triggerOnRemoteConfig, res)
             return res
           }
@@ -927,6 +1278,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
           // emits 'featureflags' — listeners (e.g. RN session replay re-evaluation) read this
           // config and must see the version matching the new flag values.
           this.cacheSessionReplay('flags', res)
+          this.syncRemoteConfigSessionRecording(res)
           this.setKnownFeatureFlagDetails({
             flags: newFeatureFlagDetails.flags,
             requestId: res.requestId,
@@ -949,6 +1301,13 @@ export abstract class PostHogCore extends PostHogCoreStateless {
         // Check if there's a pending reload request and execute it
         const pendingRequest = this._pendingFlagsRequest
         if (pendingRequest) {
+          // Registered here rather than when discarding: the reset()/identify() reload only queues
+          // itself after awaiting _initPromise, so it may not be pending yet at that point.
+          if (discardedForPreviousIdentity) {
+            queuedReloadForNewIdentity = new Promise((resolve, reject) => {
+              pendingRequest.waiters.push({ resolve, reject })
+            })
+          }
           this._pendingFlagsRequest = undefined
           this._logger.info('Executing pending feature flags reload.')
           // Execute the pending request and resolve its promise with the result
@@ -961,7 +1320,8 @@ export abstract class PostHogCore extends PostHogCoreStateless {
             .catch((e) => pendingRequest.waiters.forEach((w) => w.reject(e)))
         }
       })
-    return this._flagsResponsePromise
+    const res = await this._flagsResponsePromise
+    return queuedReloadForNewIdentity ?? res
   }
 
   private setKnownFeatureFlagDetails(flagsResponse: PostHogFlagsStorageFormat | null): void {
@@ -992,13 +1352,18 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       return createFlagsResponseFromFlagsAndPayloads(featureFlags ?? {}, featureFlagPayloads ?? {})
     }
 
-    return normalizeFlagsResponse(
-      storedDetails as PostHogV1FlagsResponse | PostHogV2FlagsResponse
+    return normalizeFlagsResponse(storedDetails as PostHogV1FlagsResponse | PostHogV2FlagsResponse, (payload) =>
+      this.decodeFeatureFlagPayload(payload)
     ) as PostHogFeatureFlagDetails
   }
 
   private getStoredFlagDetails(): PostHogFlagsStorageFormat | undefined {
     return this.getPersistedProperty<PostHogFlagsStorageFormat>(PostHogPersistedProperty.FeatureFlagDetails)
+  }
+
+  /** Whether the latest feature flag load failed. A quota-limited response is not a failure. */
+  protected didLatestFeatureFlagsLoadFail(): boolean {
+    return this.getStoredFlagDetails()?.requestError !== undefined
   }
 
   protected isMinimalFlagCalledEventsEnabled(): boolean {
@@ -1040,7 +1405,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     if (!details) {
       return undefined
     }
-    return getPayloadsFromFlags(details.flags)
+    return getPayloadsFromFlags(details.flags, (payload) => this.decodeFeatureFlagPayload(payload))
   }
 
   /**
@@ -1048,15 +1413,46 @@ export abstract class PostHogCore extends PostHogCoreStateless {
    * off result; `undefined` means no evaluation is available for the key.
    */
   getFeatureFlagResult(key: string, options?: FeatureFlagResultOptions): FeatureFlagResult | undefined {
-    return this._getFeatureFlagResult(key, options)
+    return this._getFeatureFlagResult(key, { sendEvent: resolveSendFeatureFlagEvent(options) })
+  }
+
+  /** Decodes a flag's stored serialized payload. */
+  protected decodeFeatureFlagPayload(payload: any): JsonType {
+    return parsePayload(payload)
+  }
+
+  // A v1 response carries raw payloads, so they're decoded with this client's decoder as they're read.
+  protected getFlagsResponseFormat(): {
+    version: 2 | 4
+    read: (body: unknown) => PostHogFeatureFlagsResponse
+  } {
+    return {
+      version: super.getFlagsResponseFormat().version,
+      read: (body) =>
+        normalizeFlagsResponse(body as PostHogV1FlagsResponse | PostHogV2FlagsResponse, (payload) =>
+          this.decodeFeatureFlagPayload(payload)
+        ),
+    }
   }
 
   /**
    * Returns all currently cached feature flags as `FeatureFlagResult`s. This is a synchronous read of
    * the flags from the last load (no network request) and does not send a `$feature_flag_called` event.
+   *
+   * Returns `undefined` while no flags are cached, such as before the first successful load or when no
+   * flags were bootstrapped, and a list, empty when no flags apply, once they are.
    */
-  getAllFeatureFlags(): FeatureFlagResult[] {
-    return flagDetailsToResults(this.getFeatureFlagDetails()?.flags ?? {})
+  getAllFeatureFlags(): FeatureFlagResult[] | undefined {
+    const flags = this.getFeatureFlagDetails()?.flags
+    const storedDetails = this.getStoredFlagDetails()
+    if (!flags || (storedDetails && holdsNoCachedFlags(storedDetails))) {
+      return undefined
+    }
+    return flagDetailsToResults(
+      flags,
+      (payload) => this.decodeFeatureFlagPayload(payload),
+      (value) => this.isFlagValueEnabled(value)
+    )
   }
 
   protected _getFeatureFlagResult(
@@ -1134,8 +1530,11 @@ export abstract class PostHogCore extends PostHogCoreStateless {
         ...maybeAdd('$feature_flag_reason', featureFlag?.reason?.description ?? featureFlag?.reason?.code),
         ...maybeAdd('$feature_flag_bootstrapped_response', bootstrappedResponse),
         ...maybeAdd('$feature_flag_bootstrapped_payload', bootstrappedPayload),
-        // If we haven't yet received a response from the /flags endpoint, we must have used the bootstrapped value
-        $used_bootstrap_value: !this.getPersistedProperty(PostHogPersistedProperty.FlagsEndpointWasHit),
+        // If we haven't yet received a response from the /flags endpoint, we must have used the bootstrapped value.
+        // Only a bootstrapped flag gets it, as in posthog-ios and posthog-android, unless legacy flag values are kept.
+        ...(this.usesLegacyFlagValues() || bootstrappedResponse !== undefined
+          ? { $used_bootstrap_value: !this.getPersistedProperty(PostHogPersistedProperty.FlagsEndpointWasHit) }
+          : {}),
         ...maybeAdd('$feature_flag_request_id', details?.requestId),
         ...maybeAdd('$feature_flag_evaluated_at', details?.evaluatedAt),
         ...maybeAdd('$feature_flag_error', featureFlagError),
@@ -1162,53 +1561,23 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     }
 
     const rawPayload = featureFlag?.metadata?.payload
-    const payload = rawPayload !== undefined ? parsePayload(rawPayload) : null
+    const payload = rawPayload !== undefined ? this.decodeFeatureFlagPayload(rawPayload) : null
     return {
       key,
-      enabled: getEnabledFromValue(flagValue),
+      enabled: this.isFlagValueEnabled(flagValue),
       variant: getVariantFromValue(flagValue),
       payload,
     }
   }
 
-  /**
-   * Returns the current feature flag value. For backwards compatibility, a missing key can resolve
-   * to `false` once a non-empty flag response has been stored. Use `getFeatureFlagResult()` when
-   * code must distinguish a conclusive off result from an unavailable key.
-   */
+  /** Returns the current feature flag value, or `undefined` when no evaluation is available for the key. */
   getFeatureFlag(key: string, options?: FeatureFlagResultOptions): FeatureFlagValue | undefined {
-    const result = this._getFeatureFlagResult(key, {
-      missingFlagBehavior: 'getFeatureFlag',
-      sendEvent: options?.sendEvent,
-    })
+    const result = this._getFeatureFlagResult(key, { sendEvent: resolveSendFeatureFlagEvent(options) })
     return result?.variant ?? result?.enabled
   }
 
-  /**
-   * @deprecated Use `getFeatureFlagResult()` instead, which returns the flag value and payload from a single evaluation.
-   */
-  getFeatureFlagPayload(key: string): JsonType | undefined {
-    const result = this._getFeatureFlagResult(key, { missingFlagBehavior: 'getFeatureFlagPayload', sendEvent: false })
-    return result?.payload
-  }
-
-  /**
-   * Returns the payload of every loaded flag, keyed by flag key.
-   *
-   * @deprecated Use `getAllFeatureFlags()` instead, which returns each flag's value and payload together.
-   */
-  getFeatureFlagPayloads(): PostHogFlagsResponse['featureFlagPayloads'] | undefined {
-    return this.getFeatureFlagDetails()?.featureFlagPayloads
-  }
-
-  /**
-   * Returns the value of every loaded flag, keyed by flag key.
-   *
-   * @deprecated Use `getAllFeatureFlags()` instead, which returns each flag's value and payload together.
-   */
-  getFeatureFlags(): PostHogFlagsResponse['featureFlags'] | undefined {
-    // NOTE: We don't check for _initPromise here as the function is designed to be
-    // callable before the state being loaded anyways
+  /** The value of every loaded flag, keyed by flag key, with local overrides applied. */
+  protected getFeatureFlagValues(): PostHogFlagsResponse['featureFlags'] | undefined {
     return this.getFeatureFlagDetails()?.featureFlags
   }
 
@@ -1233,7 +1602,8 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       if (!overriddenFlags[key]) {
         delete flags[key]
       } else {
-        flags[key] = updateFlagValue(flags[key], overriddenFlags[key])
+        // An override can name a flag that never loaded, which has no stored detail to take the key from.
+        flags[key] = { ...updateFlagValue(flags[key], overriddenFlags[key]), key }
       }
     }
 
@@ -1242,31 +1612,14 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       flags,
     }
 
-    return normalizeFlagsResponse(result) as PostHogFeatureFlagDetails
-  }
-
-  /**
-   * Returns the values and payloads of every loaded flag, as two maps keyed by flag key.
-   *
-   * @deprecated Use `getAllFeatureFlags()` instead, which returns each flag's value and payload together.
-   */
-  getFeatureFlagsAndPayloads(): {
-    flags: PostHogFlagsResponse['featureFlags'] | undefined
-    payloads: PostHogFlagsResponse['featureFlagPayloads'] | undefined
-  } {
-    const flags = this.getFeatureFlags()
-    const payloads = this.getFeatureFlagPayloads()
-
-    return {
-      flags,
-      payloads,
-    }
+    return normalizeFlagsResponse(result, (payload) =>
+      this.decodeFeatureFlagPayload(payload)
+    ) as PostHogFeatureFlagDetails
   }
 
   /**
    * Returns whether the current feature flag value is enabled. When no evaluation is available,
-   * `defaultValue` is returned if provided; without one, the legacy missing-key behavior of
-   * `getFeatureFlag()` applies.
+   * `defaultValue` is returned if provided; without one, `getFeatureFlag()` decides the result.
    */
   isFeatureEnabled(key: string, options: IsFeatureEnabledOptions & { defaultValue: boolean }): boolean
   isFeatureEnabled(key: string, options?: IsFeatureEnabledOptions): boolean | undefined
@@ -1275,7 +1628,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       const response = this.getFeatureFlag(key, options)
       return response === undefined ? undefined : !!response
     }
-    const result = this._getFeatureFlagResult(key, { sendEvent: options.sendEvent })
+    const result = this._getFeatureFlagResult(key, { sendEvent: resolveSendFeatureFlagEvent(options) })
     const value = result?.variant ?? result?.enabled
     return value === undefined ? options.defaultValue : !!value
   }
@@ -1290,7 +1643,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     cb?: (err?: Error, flags?: PostHogFlagsResponse['featureFlags']) => void
   }): void {
     if (this.disableRemoteFeatureFlags && !this.disabled) {
-      this._initPromise.then(() => options?.cb?.(undefined, this.getFeatureFlags()))
+      this._initPromise.then(() => options?.cb?.(undefined, this.getFeatureFlagValues()))
       return
     }
     this.flagsAsync({ sendAnonDistinctId: true })
@@ -1309,57 +1662,21 @@ export abstract class PostHogCore extends PostHogCoreStateless {
     return await this.remoteConfigAsync()
   }
 
-  async reloadFeatureFlagsAsync(
+  /** Reloads feature flags and resolves with every loaded flag's value. */
+  protected async loadFeatureFlagsAsync(
     sendAnonDistinctId?: boolean
   ): Promise<PostHogFlagsResponse['featureFlags'] | undefined> {
     if (this.disableRemoteFeatureFlags && !this.disabled) {
       await this._initPromise
-      return this.getFeatureFlags()
+      return this.getFeatureFlagValues()
     }
     return (await this.flagsAsync({ sendAnonDistinctId: sendAnonDistinctId }))?.featureFlags
-  }
-
-  onFeatureFlags(cb: (flags: PostHogFlagsResponse['featureFlags']) => void): () => void {
-    return this.on('featureflags', async () => {
-      const flags = this.getFeatureFlags()
-      if (flags) {
-        cb(flags)
-      }
-    })
-  }
-
-  /**
-   * Calls `cb` with the flag's value whenever flags load.
-   *
-   * @deprecated Use `onFeatureFlags()` and read the flag with `getFeatureFlagResult()` in the callback.
-   */
-  onFeatureFlag(key: string, cb: (value: FeatureFlagValue) => void): () => void {
-    return this.on('featureflags', async () => {
-      const flagResponse = this.getFeatureFlag(key)
-      if (flagResponse !== undefined) {
-        cb(flagResponse)
-      }
-    })
-  }
-
-  /**
-   * Overrides the values of the given flags locally until cleared with `null`.
-   *
-   * @deprecated Use `updateFlags()` instead. To keep the values from being replaced by the next flags load, also set `disableRemoteFeatureFlags`.
-   */
-  async overrideFeatureFlag(flags: PostHogFlagsResponse['featureFlags'] | null): Promise<void> {
-    this.wrap(() => {
-      if (flags === null) {
-        return this.setPersistedProperty(PostHogPersistedProperty.OverrideFeatureFlags, null)
-      }
-      return this.setPersistedProperty(PostHogPersistedProperty.OverrideFeatureFlags, flags)
-    })
   }
 
   /**
    * Replaces (or merges into) the stored feature flags and payloads with locally supplied
    * values, exactly as if they had been returned by the flags endpoint: the values are
-   * persisted, `getFeatureFlag()`/`getFeatureFlagPayload()` read them back, and
+   * persisted, `getFeatureFlag()`/`getFeatureFlagResult()` read them back, and
    * `onFeatureFlags` listeners fire. Makes no network request.
    *
    * Intended for apps that evaluate flags outside the SDK (e.g. server-side local
@@ -1385,7 +1702,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       for (const key in existingDetails) {
         const storedPayload = existingDetails[key].metadata?.payload
         if (!existingDetails[key].failed && storedPayload !== undefined) {
-          existingPayloads[key] = parsePayload(storedPayload)
+          existingPayloads[key] = this.decodeFeatureFlagPayload(storedPayload)
         }
       }
       const finalFlags = { ...existingFlags, ...flags }
@@ -1656,11 +1973,13 @@ export abstract class PostHogCore extends PostHogCoreStateless {
    * @param userPropertiesToSetOnce - Optional: An object of properties to store about the user.
    *   If a property is previously set, this does not override that value.
    * @param reloadFeatureFlags - Whether to reload feature flags after setting the properties. Defaults to true.
+   * @param options - Optional capture options for the `$set` event
    */
   setPersonProperties(
     userPropertiesToSet?: { [key: string]: JsonType },
     userPropertiesToSetOnce?: { [key: string]: JsonType },
-    reloadFeatureFlags = true
+    reloadFeatureFlags = true,
+    options?: PostHogCaptureOptions
   ): void {
     this.wrap(() => {
       const isSetEmpty = isNullish(userPropertiesToSet) || isEmptyObject(userPropertiesToSet)
@@ -1673,10 +1992,11 @@ export abstract class PostHogCore extends PostHogCoreStateless {
         return
       }
 
-      const hash = getPersonPropertiesHash(this.getDistinctId(), userPropertiesToSet, userPropertiesToSetOnce)
+      const hash = personPropertiesHashOrNull(this.getDistinctId(), userPropertiesToSet, userPropertiesToSetOnce)
+      const tracksHash = this._surelyProcessesPerson(options)
 
       // If exactly this $set call has been sent before, don't send it again - determine based on hash of properties
-      if (this._cachedPersonProperties === hash) {
+      if (tracksHash && hash !== null && this._cachedPersonProperties === hash) {
         this._logger.info(
           'A duplicate setPersonProperties call was made with the same properties. It has been ignored.'
         )
@@ -1689,10 +2009,56 @@ export abstract class PostHogCore extends PostHogCoreStateless {
         reloadFeatureFlags
       )
 
-      this.capture('$set', { $set: userPropertiesToSet || {}, $set_once: userPropertiesToSetOnce || {} })
-
-      this._cachedPersonProperties = hash
+      // An update that may be personless leaves the person unchanged, so it must not suppress the next one.
+      this._captureWithPersonPropertiesHash(tracksHash ? hash : null, () =>
+        this.capture('$set', { $set: userPropertiesToSet || {}, $set_once: userPropertiesToSetOnce || {} }, options)
+      )
     })
+  }
+
+  /**
+   * Whether an update with these capture options surely processes the person: its
+   * `process_person_profile` option is missing, `null` or the Boolean `true`. Other values are not
+   * parsed, because PostHog decides how to read them. Used to skip a duplicate before capture; the
+   * event as sent decides whether the hash is recorded (see {@link _recordPersonPropertiesHash}).
+   */
+  private _surelyProcessesPerson(options?: PostHogCaptureOptionsWithEventOptions): boolean {
+    const eventOptions: unknown = options?.options
+    const setting: unknown = isObject(eventOptions) ? eventOptions.process_person_profile : undefined
+    return isNullish(setting) || setting === true
+  }
+
+  // Runs `capture`, which captures one person-properties update synchronously, so the update's hash is recorded
+  // or cleared once it is queued. An update that `before_send` drops, or that isn't queued, leaves the hash alone.
+  private _captureWithPersonPropertiesHash(hash: string | null, capture: () => void): void {
+    this._pendingPersonPropertiesHash = hash
+    try {
+      capture()
+    } finally {
+      this._pendingPersonPropertiesHash = undefined
+    }
+  }
+
+  /**
+   * Records the pending hash from the update as sent, after `before_send`, or clears the stored one. The update
+   * surely processes the person when it keeps its name and its distinct id, `$set` and `$set_once`, and its
+   * `process_person_profile` option (or, when that is missing or null, its `$process_person_profile` property)
+   * is missing, null or the Boolean `true`.
+   */
+  private _recordPersonPropertiesHash(
+    captured: { hash: string | null; event: unknown; payloadHash: string | null },
+    sent: PostHogEventProperties
+  ): void {
+    const option = isObject(sent.options) ? (sent.options as PostHogEventProperties).process_person_profile : undefined
+    const properties = (isObject(sent.properties) ? sent.properties : {}) as PostHogEventProperties
+    const setting = isNullish(option) ? properties.$process_person_profile : option
+    const surelyProcessesPerson =
+      captured.hash !== null &&
+      sent.event === captured.event &&
+      (isNullish(setting) || setting === true) &&
+      captured.payloadHash !== null &&
+      sentPersonPropertiesHash(sent) === captured.payloadHash
+    this._cachedPersonProperties = surelyProcessesPerson ? captured.hash : null
   }
 
   /**
@@ -1723,8 +2089,13 @@ export abstract class PostHogCore extends PostHogCoreStateless {
    *
    * @param propertyNames - The name (or names) of the person properties to remove.
    * @param reloadFeatureFlags - Whether to reload feature flags after removing the properties. Defaults to true.
+   * @param options - Optional capture options for the `$set` event
    */
-  unsetPersonProperties(propertyNames: string | string[], reloadFeatureFlags = true): void {
+  unsetPersonProperties(
+    propertyNames: string | string[],
+    reloadFeatureFlags = true,
+    options?: PostHogCaptureOptions
+  ): void {
     this.wrap(() => {
       const names = (isArray(propertyNames) ? propertyNames : [propertyNames]).filter(
         (name) => isString(name) && name.length > 0
@@ -1751,7 +2122,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
         this.reloadFeatureFlags()
       }
 
-      this.capture('$set', { $unset: names })
+      this.capture('$set', { $unset: names }, options)
 
       // Invalidate the setPersonProperties dedupe cache so a subsequent set of an unset
       // property is not skipped as a duplicate.
@@ -1768,10 +2139,24 @@ export abstract class PostHogCore extends PostHogCoreStateless {
    * queued messages; type is a no-op, while library and library_version are only used as fallbacks
    * for the official properties.$lib and properties.$lib_version fields.
    * CaptureEvent exposes a subset matching the web SDK's
-   * CaptureResult: uuid, event, properties, $set, $set_once, timestamp.
+   * CaptureResult: uuid, event, properties, $set, $set_once, timestamp, plus options when the event has them.
    * Note: $set/$set_once are extracted from properties.$set and properties.$set_once.
    */
   protected processBeforeEnqueue(message: PostHogEventProperties): PostHogEventProperties | null {
+    // Taken first, so a capture nested in `before_send` never records it.
+    const hash = this._pendingPersonPropertiesHash
+    this._pendingPersonPropertiesHash = undefined
+    // Read before `before_send`, which can change the message in place.
+    const captured =
+      hash === undefined ? undefined : { hash, event: message.event, payloadHash: sentPersonPropertiesHash(message) }
+    const result = this._runBeforeSendOnMessage(message)
+    if (result && captured) {
+      this._recordPersonPropertiesHash(captured, result)
+    }
+    return result
+  }
+
+  private _runBeforeSendOnMessage(message: PostHogEventProperties): PostHogEventProperties | null {
     if (!this._beforeSend) {
       return message
     }
@@ -1787,6 +2172,9 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       $set_once: props.$set_once as PostHogEventProperties | undefined,
       // Convert timestamp to Date if it's a string (from currentISOTime())
       timestamp: typeof timestamp === 'string' ? new Date(timestamp) : (timestamp as unknown as Date | undefined),
+    }
+    if (message.options !== undefined) {
+      captureEvent.options = message.options as CaptureEvent['options']
     }
 
     const result = this._runBeforeSend(captureEvent)
@@ -1815,6 +2203,7 @@ export abstract class PostHogCore extends PostHogCoreStateless {
       event: result.event,
       properties: resultProps,
       timestamp: result.timestamp as unknown as JsonType,
+      ...(result.options !== undefined ? { options: result.options as JsonType } : {}),
     }
   }
 
@@ -1841,11 +2230,139 @@ export abstract class PostHogCore extends PostHogCoreStateless {
           return null
         }
       } catch (e) {
-        this._logger.error(`Error in before_send function for event '${captureEvent.event}':`, e)
+        // The error's message can carry the data the hook was redacting, so only its type is logged.
+        const errorType = e instanceof Error ? e.name : typeof e
+        this._logger.error(`Error in before_send function for event '${captureEvent.event}' (${errorType})`)
         return null
       }
     }
 
     return result
+  }
+}
+
+/** The PostHog client core, including the deprecated feature flag getters. */
+export abstract class PostHogCore extends PostHogCoreBase {
+  protected usesLegacyEventPersonState(): boolean {
+    return true
+  }
+
+  protected usesLegacyEventPropertyOrder(): boolean {
+    return true
+  }
+
+  protected usesLegacyFlagValues(): boolean {
+    return true
+  }
+
+  async reloadFeatureFlagsAsync(
+    sendAnonDistinctId?: boolean
+  ): Promise<PostHogFlagsResponse['featureFlags'] | undefined> {
+    return this.loadFeatureFlagsAsync(sendAnonDistinctId)
+  }
+
+  /**
+   * Returns all currently cached feature flags as `FeatureFlagResult`s, with local overrides applied, or an
+   * empty list while none are cached. This is a synchronous read of the flags from the last load (no network
+   * request) and does not send a `$feature_flag_called` event.
+   */
+  getAllFeatureFlags(): FeatureFlagResult[] {
+    return flagDetailsToResults(this.getFeatureFlagDetails()?.flags ?? {})
+  }
+
+  onFeatureFlags(cb: (flags: PostHogFlagsResponse['featureFlags']) => void): () => void {
+    return this.on('featureflags', async () => {
+      const flags = this.getFeatureFlagValues()
+      if (flags) {
+        cb(flags)
+      }
+    })
+  }
+
+  /**
+   * Returns the current feature flag value. For backwards compatibility, a missing key can resolve
+   * to `false` once a non-empty flag response has been stored. Use `getFeatureFlagResult()` when
+   * code must distinguish a conclusive off result from an unavailable key.
+   */
+  getFeatureFlag(key: string, options?: FeatureFlagResultOptions): FeatureFlagValue | undefined {
+    const result = this._getFeatureFlagResult(key, {
+      missingFlagBehavior: 'getFeatureFlag',
+      sendEvent: resolveSendFeatureFlagEvent(options),
+    })
+    return result?.variant ?? result?.enabled
+  }
+
+  /**
+   * @deprecated Use `getFeatureFlagResult()` instead, which returns the flag value and payload from a single evaluation.
+   */
+  getFeatureFlagPayload(key: string): JsonType | undefined {
+    const result = this._getFeatureFlagResult(key, { missingFlagBehavior: 'getFeatureFlagPayload', sendEvent: false })
+    return result?.payload
+  }
+
+  /**
+   * Returns the payload of every loaded flag, keyed by flag key.
+   *
+   * @deprecated Use `getAllFeatureFlags()` instead, which returns each flag's value and payload together.
+   */
+  getFeatureFlagPayloads(): PostHogFlagsResponse['featureFlagPayloads'] | undefined {
+    return this.getFeatureFlagDetails()?.featureFlagPayloads
+  }
+
+  /**
+   * Returns the value of every loaded flag, keyed by flag key.
+   *
+   * @deprecated Use `getAllFeatureFlags()` instead, which returns each flag's value and payload together.
+   */
+  getFeatureFlags(): PostHogFlagsResponse['featureFlags'] | undefined {
+    // NOTE: We don't check for _initPromise here as the function is designed to be
+    // callable before the state being loaded anyways
+    return this.getFeatureFlagDetails()?.featureFlags
+  }
+
+  /**
+   * Returns the values and payloads of every loaded flag, as two maps keyed by flag key.
+   *
+   * @deprecated Use `getAllFeatureFlags()` instead, which returns each flag's value and payload together.
+   */
+  getFeatureFlagsAndPayloads(): {
+    flags: PostHogFlagsResponse['featureFlags'] | undefined
+    payloads: PostHogFlagsResponse['featureFlagPayloads'] | undefined
+  } {
+    const flags = this.getFeatureFlags()
+    const payloads = this.getFeatureFlagPayloads()
+
+    return {
+      flags,
+      payloads,
+    }
+  }
+
+  /**
+   * Calls `cb` with the flag's value whenever flags load.
+   *
+   * @deprecated Use `onFeatureFlags()` and read the flag with `getFeatureFlagResult()` in the callback.
+   */
+  onFeatureFlag(key: string, cb: (value: FeatureFlagValue) => void): () => void {
+    return this.on('featureflags', async () => {
+      const flagResponse = this.getFeatureFlag(key)
+      if (flagResponse !== undefined) {
+        cb(flagResponse)
+      }
+    })
+  }
+
+  /**
+   * Overrides the values of the given flags locally until cleared with `null`.
+   *
+   * @deprecated Use `updateFlags()` instead. To keep the values from being replaced by the next flags load, also set `disableRemoteFeatureFlags`.
+   */
+  async overrideFeatureFlag(flags: PostHogFlagsResponse['featureFlags'] | null): Promise<void> {
+    this.wrap(() => {
+      if (flags === null) {
+        return this.setPersistedProperty(PostHogPersistedProperty.OverrideFeatureFlags, null)
+      }
+      return this.setPersistedProperty(PostHogPersistedProperty.OverrideFeatureFlags, flags)
+    })
   }
 }

@@ -29,6 +29,7 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
     File: vi.fn().mockImplementation((_dir: any, _key: string) => ({
       text: mockFileText,
       write: mockFileWrite,
+      move: vi.fn(),
     })),
   },
 }))
@@ -70,12 +71,13 @@ describe('Expo SDK 54 stable - new File API detection', () => {
     expect((OptionalExpoFileSystem as any).File).toHaveBeenCalledWith(mockDocument, 'test-key')
   })
 
-  it('should use File.write for setItem', () => {
+  it('should use File.write for setItem', async () => {
     const storage = buildOptimisticAsyncStorage()!
 
-    storage.setItem('test-key', 'test-value')
+    await storage.setItem('test-key', 'test-value')
     expect((OptionalExpoFileSystem as any).File).toHaveBeenCalledWith(mockDocument, 'test-key')
     expect(mockFileWrite).toHaveBeenCalledWith('test-value')
+    expect((OptionalExpoFileSystem as any).File).toHaveBeenCalledWith(mockDocument, 'test-key.tmp')
   })
 
   it('should return null when getItem fails', async () => {

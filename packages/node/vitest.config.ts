@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url'
 import { configDefaults, defineConfig } from 'vitest/config'
 
 process.env.TZ = 'America/Los_Angeles'
+delete process.env.POSTHOG_AI_TRACE_SAMPLE_RATE
 
 export default defineConfig({
   resolve: {
@@ -27,7 +28,9 @@ export default defineConfig({
     clearMocks: true,
     silent: true,
     pool: 'forks',
-    exclude: [...configDefaults.exclude, 'src/__tests__/utils/**'],
+    // Real bundler runs are CPU-bound and time out when they share runners with the
+    // whole monorepo's unit tests, so they run alone via vitest.bundlers.config.ts.
+    exclude: [...configDefaults.exclude, 'src/__tests__/utils/**', 'src/__tests__/extensions/esbuild-bundle.spec.ts'],
     coverage: {
       enabled: true,
       provider: 'v8',

@@ -1,6 +1,6 @@
 import { rspack } from '@rslib/core'
 import { build, type Platform, type Plugin } from 'esbuild'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { minify } from 'terser'
 
 const execFileAsync = promisify(execFile)
 
@@ -547,6 +548,81 @@ describe('esbuild bundle of the built package', () => {
         rmSync(tmpDir, { recursive: true, force: true })
       }
     }, 20_000)
+  })
+
+  describe('when a minifier folds constants before resolving imports, like Bun', () => {
+    const captureOnlyApp = `import { PostHog } from 'posthog-node'\nconst client = new PostHog('phc_test')\nclient.capture({ distinctId: 'user', event: 'test' })\nawait client.shutdown()\n`
+
+    it('leaves no static @react-email/render import after terser minifies a bundle', async () => {
+      const firstPass = await build({
+        stdin: { contents: captureOnlyApp, resolveDir: packageRoot },
+        bundle: true,
+        platform: 'node',
+        format: 'esm',
+        write: false,
+        logLevel: 'silent',
+        plugins: [withoutOpenTelemetry],
+        alias: withoutReactEmailRender,
+      })
+      const minified = await minify(firstPass.outputFiles[0].text, {
+        module: true,
+        compress: { passes: 3, unsafe: true },
+      })
+
+      // esbuild tolerates unresolvable imports inside try/catch, so record resolution attempts instead
+      const rendererImports: string[] = []
+      await build({
+        stdin: { contents: minified.code!, resolveDir: packageRoot },
+        bundle: true,
+        platform: 'node',
+        format: 'esm',
+        write: false,
+        logLevel: 'silent',
+        plugins: [
+          {
+            name: 'record-react-email-render',
+            setup(pluginBuild) {
+              pluginBuild.onResolve({ filter: /^@react-email\/render$/ }, (args) => {
+                rendererImports.push(args.path)
+                return { path: args.path, external: true }
+              })
+            },
+          },
+        ],
+      })
+      expect(rendererImports).toEqual([])
+    }, 20_000)
+
+    const bun = process.env.BUN_INSTALL ? path.join(process.env.BUN_INSTALL, 'bin', 'bun') : 'bun'
+    const hasBun = (() => {
+      try {
+        execFileSync(bun, ['--version'], { timeout: 5_000 })
+        return true
+      } catch {
+        return false
+      }
+    })()
+
+    it.skipIf(!hasBun).each([{ compile: false }, { compile: true }])(
+      'Bun.build with minify (compile: $compile) succeeds when @react-email/render is not installed',
+      async ({ compile }) => {
+        const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'posthog-node-bun-'))
+        try {
+          mkdirSync(path.join(tmpDir, 'node_modules'), { recursive: true })
+          symlinkSync(packageRoot, path.join(tmpDir, 'node_modules', 'posthog-node'), 'dir')
+          writeFileSync(path.join(tmpDir, 'index.ts'), captureOnlyApp)
+          writeFileSync(
+            path.join(tmpDir, 'build.ts'),
+            `const notInstalled = { name: 'not-installed', setup(b) { b.onResolve({ filter: /^@react-email\\/render$/ }, () => ({ path: '/not-installed/@react-email/render' })) } }\nconst result = await Bun.build({ entrypoints: ['./index.ts'], ${compile ? "compile: { outfile: './app' }" : "outdir: './out'"}, plugins: [notInstalled], external: ['@opentelemetry/api'], format: 'esm', minify: true, target: 'bun', throw: false })\nconsole.log(JSON.stringify({ success: result.success, logs: result.logs.map((l) => l.message) }))\n`
+          )
+          const { stdout } = await execFileAsync(bun, ['build.ts'], { cwd: tmpDir, timeout: 50_000 })
+          expect(JSON.parse(stdout.trim())).toEqual({ success: true, logs: [] })
+        } finally {
+          rmSync(tmpDir, { recursive: true, force: true })
+        }
+      },
+      60_000
+    )
   })
 
   it.each([

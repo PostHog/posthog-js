@@ -247,7 +247,7 @@ describe('posthogRollupPlugin', () => {
 
             it('still injects chunk ids when no release can be resolved', async () => {
                 // Chunk ids alone still symbolicate, so a build with no identifiable release warns
-                // instead of failing, the way posthog-cli does.
+                // instead of failing, the way hog does.
                 vi.mocked(resolveReleaseId).mockResolvedValue(undefined)
                 const plugin = testPlugin(eventOptions)
                 const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -610,7 +610,7 @@ describe('posthogRollupPlugin', () => {
             expect(runSourcemapCli).not.toHaveBeenCalled()
         })
 
-        it('keeps maps the CLI cannot discover under custom sourcemapFileNames', async () => {
+        it('selects the folder of visible maps under custom sourcemapFileNames, and keeps the maps', async () => {
             const plugin = testPlugin(options)
             await fs.mkdir(path.join(dir, 'maps'))
             await fs.writeFile(path.join(dir, 'maps', 'index.js.map'), '{}')
@@ -619,6 +619,11 @@ describe('posthogRollupPlugin', () => {
                 'index.js': { type: 'chunk', code: injectedCode, sourcemapFileName: 'maps/index.js.map' },
             })
 
+            // hog reads a map only inside the selected paths.
+            expect(runSourcemapCli).toHaveBeenCalledWith(
+                expect.anything(),
+                expect.objectContaining({ filePaths: [path.join(dir, 'index.js'), path.join(dir, 'maps')] })
+            )
             await expect(fs.access(path.join(dir, 'maps', 'index.js.map'))).resolves.toBeUndefined()
         })
     })

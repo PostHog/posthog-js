@@ -178,13 +178,16 @@ export function trackConsole(level: string, tracker: ExceptionHook): void {
   }
 
   const originalMethod = con[level]
-  con[level] = function (...args: any[]): void {
+  const wrapper = function (...args: any[]): void {
     const message = args.join(' ')
     const error = args.find((arg) => arg instanceof Error)
     const syntheticException = new Error('Synthetic PostHog Error')
     tracker(error ?? message, false, syntheticException)
     return originalMethod?.(...args)
   }
+  // Lets PostHog's own warnings reach the real console without being reported as exceptions.
+  ;(wrapper as any).__rrweb_original__ = originalMethod
+  con[level] = wrapper
 }
 
 function addWebUnhandledRejectionListener(tracker: ExceptionHook): void {

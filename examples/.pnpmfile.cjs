@@ -7,11 +7,9 @@ module.exports = {
                 if (deps) {
                     for (const dep in deps) {
                         if (
-                            [
-                                '@posthog/cli',
-                                'posthog-react-native-plugin',
-                                'posthog-react-native-session-replay',
-                            ].includes(dep)
+                            dep === 'posthog-react-native-plugin' ||
+                            // hog's platform binaries are published from PostHog/posthog, not built here.
+                            dep.startsWith('@posthog/hog-')
                         ) {
                             continue
                         }
@@ -36,13 +34,13 @@ module.exports = {
                 preferFrozenLockfile: false,
                 verifyDepsBeforeRun: true,
                 minimumReleaseAge: 10080,
-                minimumReleaseAgeExclude: ['node-forge@1.3.2', 'dompurify@3.3.2', '@posthog/cli'],
+                minimumReleaseAgeExclude: ['node-forge@1.3.2', 'dompurify@3.3.2', 'hog', '@posthog/hog-*'],
                 overrides: {
                     ...config.overrides,
                     // 1.20.2 was published manually and fails the trusted-publisher policy.
                     fastq: '1.20.1',
                 },
-                onlyBuiltDependencies: ['@posthog/cli'],
+                onlyBuiltDependencies: [],
             })
         },
     },

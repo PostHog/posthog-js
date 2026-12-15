@@ -321,6 +321,47 @@ describe('PosthogWebpackPlugin emitted integrity', () => {
         error.mockRestore()
     })
 
+    function failToDeleteMaps() {
+        const rm = fs.rm
+        return vi
+            .spyOn(fs, 'rm')
+            .mockImplementation(async (file, options) =>
+                String(file).endsWith('.map') ? Promise.reject(new Error('read-only file system')) : rm(file, options)
+            )
+    }
+
+    it.each([
+        [
+            'release resolution',
+            'event',
+            true,
+            () => vi.mocked(resolveReleaseId).mockRejectedValueOnce(new Error('bad key')),
+        ],
+        [
+            'release resolution',
+            'event',
+            false,
+            () => vi.mocked(resolveReleaseId).mockRejectedValueOnce(new Error('bad key')),
+        ],
+        ['upload', 'symbol-set', true, () => vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('bad key'))],
+        ['upload', 'symbol-set', false, () => vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('bad key'))],
+    ] as const)(
+        'fails the build when %s fails in %s mode and the maps cannot be deleted (failOnError=%s)',
+        async (_, releaseMode, failOnError, fail) => {
+            const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+            fail()
+            const rm = failToDeleteMaps()
+            try {
+                await expect(build(true, releaseMode, {}, 1, failOnError)).rejects.toThrow(
+                    'PostHog sourcemaps were not uploaded and could not be deleted'
+                )
+            } finally {
+                rm.mockRestore()
+                error.mockRestore()
+            }
+        }
+    )
+
     it('keeps watch builds running when the upload fails', async () => {
         const error = vi.spyOn(console, 'error').mockImplementation(() => {})
         vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('bad key'))
@@ -345,6 +386,39 @@ describe('PosthogWebpackPlugin emitted integrity', () => {
         expect(runSourcemapCli).toHaveBeenCalled()
         expect(buildError).toBeNull()
         error.mockRestore()
+    })
+
+    it('keeps watch builds running when maps from a failed upload cannot be deleted', async () => {
+        const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+        vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('bad key'))
+        const rm = failToDeleteMaps()
+        await fs.writeFile(path.join(directory, 'entry.js'), 'module.exports = 1\n')
+        const compiler = webpack({
+            mode: 'production',
+            context: directory,
+            entry: './entry.js',
+            devtool: 'source-map',
+            output: { path: path.join(directory, 'dist') },
+            plugins: [
+                new PosthogWebpackPlugin({
+                    personalApiKey: 'dummy',
+                    projectId: '1',
+                    cliBinaryPath: 'mock-cli',
+                    sourcemaps: { releaseMode: 'symbol-set', deleteAfterUpload: true },
+                }),
+            ],
+        })!
+        try {
+            const buildError = await new Promise((resolve) => {
+                const watching = compiler.watch({}, (err) => watching.close(() => resolve(err)))
+            })
+            expect(runSourcemapCli).toHaveBeenCalled()
+            expect(rm).toHaveBeenCalledWith(expect.stringMatching(/\.map$/), { force: true })
+            expect(buildError).toBeNull()
+        } finally {
+            rm.mockRestore()
+            error.mockRestore()
+        }
     })
 
     it('deletes all maps and preserves emitted integrity on a mid-injection failure', async () => {

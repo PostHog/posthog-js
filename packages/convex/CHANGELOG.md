@@ -1,5 +1,52 @@
 # @posthog/convex
 
+## 3.0.0
+
+### Major Changes
+
+- [#6071](https://github.com/PostHog/posthog-js/pull/6071) [`211b144`](https://github.com/PostHog/posthog-js/commit/211b144a69d87dfbfb1c63959bcc597db6f24274) Thanks [@marandaneto](https://github.com/marandaneto)! - `@posthog/nuxt` and `@posthog/convex` now depend on posthog-node 6, which sends events through PostHog's v1 capture API. If you set the host (Nuxt `host`, Convex `POSTHOG_HOST`) to your own reverse proxy, the proxy must forward `/i/v1/analytics/events` and pass the `Authorization` header through before you upgrade. A proxy that only forwards `/batch/` drops every event without an error. Forward only the PostHog project token in `Authorization`, and strip any other value, such as session tokens your app adds to its own requests. See the posthog-node 6.0.0 migration guide for the `serverConfig` options and server client API that `@posthog/nuxt` exposes.
+
+  `@posthog/nuxt` removes the deprecated `sourcemaps.envId`, `sourcemaps.version` and `sourcemaps.project` options. Use `projectId`, `releaseVersion` and `releaseName` instead. A build that still sets one of them fails before uploading anything.
+
+  `@posthog/nuxt` exception autocapture reads `disableCaptureUrlHashes` (and still the deprecated `disable_capture_url_hashes`), and sends the `process_person_profile: false` event option so a registered option cannot turn on person processing. `@posthog/convex` keeps posthog-node 5's rules for event properties: it always labels its events `posthog-convex`, keeps GeoIP off unless the call passes `disableGeoip: false`, and lets explicit `groups` replace a `$groups` property. Its `identify` action now calls posthog-node's `identifyImmediate()`. Read the posthog-node 6.0.0 migration guide before you upgrade `@posthog/convex` too: PostHog now drops an event whose distinct ID or event name is over 200 UTF-8 bytes, where posthog-node 5 shortened the distinct ID and kept the event. Following posthog-node 6, `captureException` ignores exception properties the SDK owns, such as `$exception_list` and `$exception_level`, in `additionalProperties` or a `beforeSend` result. To keep sensitive details out of PostHog, remove them from the error before passing it to `captureException`.
+
+  `@posthog/openfeature-node-provider` accepts `posthog-node` `^5.21.2 || ^6.0.0` as a peer dependency, so it no longer allows a future posthog-node 7. (2026-12-08)
+
+## 2.4.1
+
+### Patch Changes
+
+- [#5996](https://github.com/PostHog/posthog-js/pull/5996) [`04aa59f`](https://github.com/PostHog/posthog-js/commit/04aa59f5129532b7681b0d1548e20cec5e151bff) Thanks [@andehen](https://github.com/andehen)! - Local flag evaluation leaves regex filters with nested repetition, such as `(a+)+`, or with more repetition than the flags service compiles, such as `\w{210}`, to the flags service instead of matching them locally.
+  (2026-12-04)
+- Updated dependencies [[`04aa59f`](https://github.com/PostHog/posthog-js/commit/04aa59f5129532b7681b0d1548e20cec5e151bff), [`942eaa4`](https://github.com/PostHog/posthog-js/commit/942eaa4e5e7e194e39eccd3695e2cccfe6e1e451)]:
+  - @posthog/core@1.71.4
+  - posthog-node@6.5.2
+
+## 2.4.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e)]:
+  - posthog-node@6.5.0
+
+## 2.3.0
+
+### Minor Changes
+
+- [#5911](https://github.com/PostHog/posthog-js/pull/5911) [`76be0f2`](https://github.com/PostHog/posthog-js/commit/76be0f23410ced8882d7cba90a2c51fdb99d308d) Thanks [@posthog](https://github.com/apps/posthog)! - Add an event-only component, `@posthog/convex/events-only/convex.config`, that registers no flag-refresh cron.
+  (2026-12-03)
+
+### Patch Changes
+
+- Updated dependencies [[`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`dba0fad`](https://github.com/PostHog/posthog-js/commit/dba0fadd1cc53440d037b55ce0158b5d8b5f79a2), [`b194f6e`](https://github.com/PostHog/posthog-js/commit/b194f6ea78f24d3577e5631bc1049192f6379fe2)]:
+  - posthog-node@6.4.0
+  - @posthog/core@1.70.0
+
 ## 2.2.0
 
 ### Minor Changes

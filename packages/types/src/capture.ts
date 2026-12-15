@@ -5,9 +5,9 @@
 import type { Properties } from './common'
 
 /**
- * These are known events PostHog events that can be processed by the `beforeCapture` function
- * That means PostHog functionality does not rely on receiving 100% of these for calculations
- * So, it is safe to sample them to reduce the volume of events sent to PostHog
+ * These are known PostHog events that can be processed by the `before_send` hook.
+ * PostHog does not rely on receiving 100% of these events for core calculations,
+ * so it is safe to sample them to reduce volume.
  */
 export type KnownEventName =
     | '$heatmaps_data'
@@ -22,7 +22,7 @@ export type KnownEventName =
     | '$rageclick'
 
 /**
- * Known events that can be safely edited in beforeCapture without breaking PostHog functionality
+ * Known events that require extra care when editing in `before_send` because core PostHog features depend on them.
  */
 export type KnownUnsafeEditableEvent =
     | '$set'

@@ -548,10 +548,10 @@ export interface ErrorTrackingOptions extends ExceptionRateLimiterConfig {
     /**
      * Release identity for manual and automatically captured exceptions only.
      * Supply either a PostHog release id, or the name and version of a release that already
-     * exists in the project, as given to `posthog-cli` through `--release-name`,
+     * exists in the project, as given to `hog error-tracking` through `--release-name`,
      * `--release-version`, and optional `--build`. A Git commit SHA can be used as the version.
      * This option does not create releases. Create the release first, for example with
-     * `posthog-cli release resolve`.
+     * `hog error-tracking release`.
      *
      * Explicit event, session, or super-property release identity takes precedence over this
      * option, which takes precedence over a build-injected release id. Name/version configuration
@@ -1031,6 +1031,7 @@ export interface SessionRecordingOptions {
     /**
      * ADVANCED: the sustained mutation byte budget, in bytes per second.
      * Mutation events beyond the budget are dropped and the recording resyncs with a full snapshot.
+     * An iframe attach event may borrow up to one burst allowance per full snapshot beyond the remaining budget.
      * Only takes effect when `__mutationBytesBucketSize` is set.
      * Normally only altered alongside posthog support guidance.
      *
@@ -1040,7 +1041,7 @@ export interface SessionRecordingOptions {
 
     /**
      * ADVANCED: enables the mutation byte budget by setting its burst allowance, in bytes.
-     * Also the largest single mutation event that will be recorded.
+     * Also the largest single mutation event that will be recorded; an iframe attach event can be up to twice this.
      * Unset (the default), the byte budget is off. 1048576 (1MB) is a sensible starting point.
      * Normally only altered alongside posthog support guidance.
      *
@@ -1385,6 +1386,9 @@ export interface BrowserMetricsConfig extends MetricsConfig {
      * requests; skip them with a `name` function that returns `null`. Each transport is measured to the
      * boundary its API exposes: a `fetch` to its response headers, an
      * `XMLHttpRequest` to the end of its response body.
+     * The recording code loads lazily from `network-metrics.js`; `array.no-external.js` and `posthog-js/no-external`
+     * bundle it. `module.slim.no-external`, or any build with `disable_external_dependency_loading: true`, needs
+     * `import 'posthog-js/dist/network-metrics'`. Requests made before `network-metrics.js` loads are not recorded.
      *
      * @default undefined
      */
@@ -1445,7 +1449,7 @@ export interface CapturePageviewOptions {
 
 /**
  * Configuration options for the PostHog JavaScript SDK.
- * @see https://posthog.com/docs/libraries/js#config
+ * @see https://posthog.com/docs/libraries/js/config
  */
 export interface PostHogConfig {
     /** URL of your PostHog instance.
@@ -1559,7 +1563,7 @@ export interface PostHogConfig {
     cross_subdomain_cookie: boolean
 
     /**
-     * Determines how PostHog stores information about the user. See [persistence](https://posthog.com/docs/libraries/js#persistence) for details.
+     * Determines how PostHog stores information about the user. See [persistence](https://posthog.com/docs/libraries/js/persistence) for details.
      *
      * PostHog stores the distinct ID, session ID, device ID, feature flags, super properties, and some config in the browser.
      *
@@ -1647,17 +1651,16 @@ export interface PostHogConfig {
     store_google?: boolean
 
     /**
-     * Used to extend the list of campaign parameters that are saved by default.
+     * Used to extend the list of campaign parameters that are saved by default (such as `utm_source` and `utm_medium`).
      *
-     * @see {CAMPAIGN_PARAMS} from './utils/event-utils' - Default campaign parameters like utm_source, utm_medium, etc.
      * @default []
      */
     custom_campaign_params: string[]
 
     /**
-     * Used to extend the list of user agents that are blocked by default.
+     * Extends the list of user-agent substrings that PostHog blocks from capturing (case-insensitive).
+     * `posthog-js` already blocks `Chrome-Lighthouse`, but third-party SEO crawlers built on Lighthouse (such as Ahrefs or Semrush) often send an ordinary browser user agent. Add a substring unique to that tool rather than a full browser user-agent string so real visitors aren't blocked.
      *
-     * @see {DEFAULT_BLOCKED_UA_STRS} from './utils/blocked-uas' - Default list of blocked user agents.
      * @default []
      */
     custom_blocked_useragents: string[]
@@ -1872,9 +1875,10 @@ export interface PostHogConfig {
      *
      * Claims are forwarded to products such as conversations only when
      * `identity_distinct_id` and `identity_hash` are also present. Claim
-     * verification and consumption happen server-side.
+     * verification and consumption happen server-side. Pass `expires_at`
+     * (a Unix timestamp in seconds) when the server signs the claim with an expiry.
      */
-    identity_claims?: Record<string, { value: string; hash: string }>
+    identity_claims?: Record<string, { value: string; hash: string; expires_at?: number }>
 
     /**
      * Determines whether PostHog should disable web experiments.
@@ -2036,6 +2040,7 @@ export interface PostHogConfig {
     /**
      * Determines the key for the cookie / local storage used to store the information about whether users are opted in/out of capturing.
      * When `null`, we used a key based on your token.
+     * An opt-out also stores its time under the same key with `_out_at` appended, in the same cookie / local storage.
      *
      * @default null
      * @see `ConsentManager._storageKey`
@@ -2080,6 +2085,11 @@ export interface PostHogConfig {
 
     /**
      * A function that is called when a request to the PostHog API fails.
+     *
+     * This includes requests that get no HTTP response at all, such as ones blocked by an ad blocker or lost
+     * to a network error, CORS or a timeout. Those have `statusCode` 0. `error` holds the underlying error when
+     * the transport reports one, and can be missing, for example when an XHR request fails without timing out.
+     * It is called for every failed attempt, so a request that is retried can call it more than once.
      *
      * @param error - The `RequestResponse` object that occurred.
      */
@@ -2556,6 +2566,8 @@ export interface PostHogConfig {
     /**
      * Determines whether to capture heatmaps.
      * When set, this overrides the project setting. When unset, the project setting applies.
+     * When the project limits heatmap capture to a list of URLs, heatmap data is only sent for matching URLs,
+     * even when this is set to `true`. Heatmap data is held until the project's setting is known.
      *
      * @see {HeatmapConfig}
      * @default undefined
@@ -2581,6 +2593,9 @@ export interface PostHogConfig {
      * PostHog wraps tools registered after the SDK initializes. Tool inputs and outputs are not captured.
      * Metadata options are applied when each tool registers. Changing them does not update registered schemas;
      * re-register the tool to apply the new options.
+     * The capture code loads lazily from `webmcp.js`. Builds that cannot load external scripts, or configs with
+     * `disable_external_dependency_loading: true`, need a bundle with extensions included or
+     * `import 'posthog-js/dist/webmcp'`. Calls that finish before `webmcp.js` loads are not captured.
      *
      * @default false
      */

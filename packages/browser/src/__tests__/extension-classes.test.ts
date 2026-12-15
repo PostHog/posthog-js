@@ -1,3 +1,4 @@
+import '../entrypoints/webmcp'
 import path from 'path'
 import { typeContractDiagnostics } from './helpers/type-contract'
 import { PostHog } from '../posthog-core'
@@ -103,6 +104,21 @@ describe('__extensionClasses enrollment', () => {
 
         expect(posthog.autocapture).toBeInstanceOf(MockAutocapture)
         expect(constructorArgument).toBe(posthog)
+    })
+
+    it('initializes with an exceptions class that cannot load saved suppression rules', async () => {
+        PostHog.__defaultExtensionClasses = {}
+        // e.g. a custom class, or one from another version of the SDK
+        class MockExceptions {
+            constructor(_instance: PostHog) {}
+        }
+
+        const posthog = await createPosthogInstance(undefined, {
+            __extensionClasses: { exceptions: MockExceptions as any },
+            capture_pageview: false,
+        })
+
+        expect(posthog.exceptions).toBeInstanceOf(MockExceptions)
     })
 
     it('preserves the PostHog lifecycle contract for custom feature flags classes', async () => {

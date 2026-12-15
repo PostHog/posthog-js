@@ -42,7 +42,7 @@ export default function App() {
       // OptionalReactNativePlugin.setup(
       //   'e58ed763-928c-4155-bee9-fdbaaadc15f3',
       //   {
-      //     apiKey: 'phc_QFbR1y41s5sxnNTZoyKG2NJo2RlsCIWkUfdpawgb40D',
+      //     projectToken: 'phc_QFbR1y41s5sxnNTZoyKG2NJo2RlsCIWkUfdpawgb40D',
       //     host: 'https://us.i.posthog.com',
       //   },
       //   {

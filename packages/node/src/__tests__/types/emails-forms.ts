@@ -3,7 +3,14 @@ import { render, toPlainText } from '@react-email/render'
 import { createElement, type ReactElement, type ReactNode } from 'react'
 import { PostHog as EdgePostHog } from '../../entrypoints/index.edge'
 import { PostHog } from '../../entrypoints/index.node'
-import type { EmailReactElement, EmailReactRenderer, PostHogOptions, SendEmailOptions } from '../../exports'
+import type {
+  BatchEmailOptions,
+  BatchEmailRecipient,
+  EmailReactElement,
+  EmailReactRenderer,
+  PostHogOptions,
+  SendEmailOptions,
+} from '../../exports'
 
 const react = { type: 'p', props: { children: 'Reset' }, key: null }
 const jsxReact = createElement('p', null, 'Reset')
@@ -14,7 +21,14 @@ const templateId = '0190f6d2-7c1e-4b3a-9f5e-1c2d3e4f5a6b'
 export const forms: SendEmailOptions[] = [
   { to, templateId, templateData: { name: 'Jane' } },
   { to, templateKey: 'reset', subject: 'Reset', html: '<p>Reset</p>', replyTo: ['help@example.com'] },
-  { to, templateKey: 'reset', subject: 'Reset', text: 'Reset', from: 'security@example.com', captureEngagement: false },
+  {
+    to,
+    templateKey: 'reset',
+    subject: 'Reset',
+    text: 'Reset',
+    from: 'security@example.com',
+    captureEngagement: false,
+  },
   {
     to,
     templateKey: 'receipt',
@@ -31,6 +45,7 @@ export const forms: SendEmailOptions[] = [
   { to, templateKey: 'welcome', subject: 'Welcome', html: '<p>Hi</p>', tracking: false },
   { to, templateKey: 'welcome', subject: 'Welcome', html: '<p>Hi</p>', tracking: { clicks: true } },
   { to, templateKey: 'welcome', subject: 'Welcome', html: '<p>Hi</p>', sensitive: false },
+  { to, templateKey: 'weekly-digest', subject: 'Your week', html: '<p>News</p>', category: 'newsletter' },
   {
     to,
     templateKey: 'invite',
@@ -42,6 +57,16 @@ export const forms: SendEmailOptions[] = [
   { to, templateKey: 'reset', subject: 'Reset', react },
   { to, templateKey: 'reset', subject: 'Reset', react: jsxReact },
   { to, templateKey: 'reset', subject: 'Reset', react, text: 'Reset' },
+  { to, templateId, scheduledAt: new Date('2026-12-01T09:00:00Z') },
+  { to, templateKey: 'reminder', subject: 'Reminder', html: '<p>Soon</p>', scheduledAt: '2026-12-01T10:00:00+01:00' },
+  {
+    to,
+    templateKey: 'order-shipped',
+    subject: 'Shipped',
+    html: '<p>Shipped</p>',
+    headers: { 'X-Entity-Ref-ID': 'order-1234' },
+    tags: { plan: 'pro' },
+  },
 ]
 
 export const wrongCombinations: SendEmailOptions[] = [
@@ -55,6 +80,8 @@ export const wrongCombinations: SendEmailOptions[] = [
   { to, templateId, sensitive: false },
   // @ts-expect-error tracking takes only opens, clicks and engagement
   { to, templateKey: 'welcome', subject: 'Welcome', html: '<p>Hi</p>', tracking: { open: false } },
+  // @ts-expect-error a template made in PostHog takes no category
+  { to, templateId, category: 'newsletter' },
   // @ts-expect-error a template made in PostHog keeps its own sender
   { to, templateId, from: 'security@example.com' },
   // @ts-expect-error the code form needs html, text or both
@@ -65,6 +92,10 @@ export const wrongCombinations: SendEmailOptions[] = [
   { to, templateKey: 'reset', subject: 'Reset', html: '<p>Reset</p>', templateData: { name: 'J' } },
   // @ts-expect-error a template made in PostHog keeps its own copies
   { to, templateId, cc: 'finance@example.com' },
+  // @ts-expect-error a send with templateId takes no headers
+  { to, templateId, headers: { 'X-Entity-Ref-ID': 'order-1234' } },
+  // @ts-expect-error a send with templateId takes no tags
+  { to, templateId, tags: { plan: 'pro' } },
   // @ts-expect-error a template made in PostHog keeps its own attachments
   { to, templateId, attachments: [{ filename: 'a.txt', content: 'YQ==' }] },
   {
@@ -79,6 +110,30 @@ export const wrongCombinations: SendEmailOptions[] = [
   { to, templateKey: 'reset', subject: 'Reset', react, html: '<p>Reset</p>' },
   // @ts-expect-error a template made in PostHog sets its own content
   { to, templateId, react },
+  // @ts-expect-error scheduledAt takes a Date or an ISO 8601 time, not milliseconds
+  { to, templateId, scheduledAt: 1795597200000 },
+]
+
+export const batchForms: BatchEmailOptions[] = [
+  { templateId, templateData: { plan: 'pro' } },
+  { templateKey: 'digest', subject: 'Your week', html: '<p>Hi</p>', from: 'news@example.com', tracking: false },
+  { templateKey: 'digest', subject: 'Your week', react },
+  { templateId, maxRetries: 0 },
+  // @ts-expect-error each recipient carries its own address
+  { to, templateId },
+  // @ts-expect-error a batch takes no copies
+  { templateKey: 'digest', subject: 'Your week', html: '<p>Hi</p>', cc: 'finance@example.com' },
+  // @ts-expect-error a batch takes no files
+  { templateKey: 'digest', subject: 'Your week', html: '<p>Hi</p>', attachments: [] },
+  // @ts-expect-error a batch takes no schedule
+  { templateId, scheduledAt: '2026-12-01T09:00:00Z' },
+]
+
+export const recipients: BatchEmailRecipient[] = [
+  { to },
+  { to, distinctId: 'user_1', templateData: { name: 'Jane' }, idempotencyKey: 'digest:user_1' },
+  // @ts-expect-error a recipient takes no copies
+  { to, cc: 'finance@example.com' },
 ]
 
 export const reactRenderers: EmailReactRenderer[] = [

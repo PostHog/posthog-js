@@ -38,6 +38,9 @@ const PINNED_KINDS = {
     'dead-clicks-autocapture': true,
     'intercom-integration': true,
     'crisp-chat-integration': true,
+    'web-experiments': true,
+    webmcp: true,
+    'network-metrics': true,
 } satisfies Record<Exclude<PostHogExtensionKind, 'toolbar' | 'remote-config'>, true>
 
 describe('extension integrity', () => {

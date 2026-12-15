@@ -8,6 +8,19 @@ SDK usage examples and code snippets live in the official documentation so they 
 
 - [Nuxt library docs](https://posthog.com/docs/libraries/nuxt-js)
 
+## Unsupported option values
+
+`posthogConfig.clientConfig` and `posthogConfig.serverConfig` accept plain
+data only. Nuxt serializes module options into its runtime config as JSON, which
+drops functions such as `before_send`, strips the methods from class instances,
+and turns a `RegExp` into an empty object. `nuxt dev` and `nuxt build` fail
+when one of these options contains such a value. In `autocapture.url_allowlist`
+and `autocapture.url_ignorelist`, write the pattern as a string. Flags such as
+`i` are not kept. For a case-insensitive match, put both cases of each letter
+in the pattern: `/private/i` becomes `'[Pp][Rr][Ii][Vv][Aa][Tt][Ee]'`. For other
+options a string is an exact value, so a `RegExp` cannot be set in
+`posthogConfig`.
+
 ## Server request context
 
 Set `posthogConfig.serverConfig.requestContext` to `true` to add incoming

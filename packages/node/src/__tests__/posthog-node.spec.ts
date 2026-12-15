@@ -3755,6 +3755,61 @@ describe('PostHog Node.js', () => {
         })
       )
     })
+
+    it.each([
+      ['a/b?c#d e', 'a%2Fb%3Fc%23d%20e'],
+      ['50%', '50%25'],
+      ['a%2Fb', 'a%252Fb'],
+      ['café', 'caf%C3%A9'],
+      ['../../../users/@me/#', '..%2F..%2F..%2Fusers%2F%40me%2F%23'],
+    ])('should send the flag key %s as one path segment', async (flagKey, segment) => {
+      const client = createRemoteConfigClient()
+      mockedFetch.mockResolvedValue(remoteConfigResponse(200, JSON.stringify({ a: 1 })))
+
+      await expect(client.getRemoteConfigPayload(flagKey)).resolves.toEqual({ a: 1 })
+
+      expect(mockedFetch).toHaveBeenCalledTimes(1)
+      expect(mockedFetch.mock.calls[0][0]).toBe(
+        `http://example.com/api/projects/@current/feature_flags/${segment}/remote_config?token=TEST_API_KEY`
+      )
+    })
+
+    it('should keep the path of a host with a path in front of the encoded flag key', async () => {
+      const client = new PostHog('TEST_API_KEY', {
+        host: 'http://example.com/posthog',
+        fetchRetryCount: 0,
+        disableCompression: true,
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        enableLocalEvaluation: false,
+      })
+      mockedFetch.mockClear()
+      mockedFetch.mockResolvedValue(remoteConfigResponse(200, JSON.stringify({ a: 1 })))
+
+      await expect(client.getRemoteConfigPayload('../../../users/@me/#')).resolves.toEqual({ a: 1 })
+
+      expect(mockedFetch).toHaveBeenCalledTimes(1)
+      expect(mockedFetch.mock.calls[0][0]).toBe(
+        'http://example.com/posthog/api/projects/@current/feature_flags/..%2F..%2F..%2Fusers%2F%40me%2F%23/remote_config?token=TEST_API_KEY'
+      )
+    })
+
+    it.each<unknown>(['', '.', '..', '\uD800', [''], ['.'], ['..'], new String('..'), { toString: () => '..' }])(
+      'should send no request, emit an error and resolve undefined for the flag key %p',
+      async (flagKey) => {
+        const client = createRemoteConfigClient()
+        mockedFetch.mockResolvedValue(remoteConfigResponse(200, JSON.stringify({ a: 1 })))
+        const errors: unknown[] = []
+        client.on('error', (error) => errors.push(error))
+
+        await expect(client.getRemoteConfigPayload(flagKey as string)).resolves.toBeUndefined()
+
+        expect(mockedFetch).not.toHaveBeenCalled()
+        expect(errors).toEqual([expect.any(Error)])
+        await expect(client.getRemoteConfigPayload('test-flag')).resolves.toEqual({ a: 1 })
+        expect(mockedFetch).toHaveBeenCalledTimes(1)
+      }
+    )
+
     it.each([
       [401, '{"detail":"Authentication failed"}'],
       [404, '{"detail":"Not found."}'],

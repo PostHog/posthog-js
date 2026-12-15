@@ -1,5 +1,5 @@
 import { defaultConfig } from '../../../posthog-core'
-import { buildNetworkRequestOptions } from '../../../extensions/replay/external/config'
+import { buildNetworkRequestOptions } from '@posthog/browser-common/replay/network-config'
 import { CapturedNetworkRequest } from '../../../types'
 
 describe('config', () => {
@@ -170,7 +170,38 @@ describe('config', () => {
                     undefined,
                     'https://app.posthog.com/ingest',
                 ],
-            ])('ignores ingestion paths', (capturedRequest, expected, apiHost?: string) => {
+                [
+                    {
+                        name: 'https://us.posthog.com/api/conversations/v1/widget/tickets?identity_hash=abc&identity_hash_email=def',
+                    },
+                    undefined,
+                    undefined,
+                ],
+                [
+                    {
+                        // the widget calls through a reverse proxy too
+                        name: 'https://app.example.com/ingest/api/conversations/v1/widget/message',
+                    },
+                    undefined,
+                    'https://app.example.com/ingest',
+                ],
+                [
+                    {
+                        // a trailing slash on the reverse proxy path
+                        name: 'https://app.example.com/ingest/api/conversations/v1/widget/tickets?identity_hash=abc',
+                    },
+                    undefined,
+                    'https://app.example.com/ingest/',
+                ],
+                [
+                    {
+                        // a trailing slash on a relative reverse proxy path
+                        name: 'https://app.posthog.com/ingest/s/?_=123',
+                    },
+                    undefined,
+                    '/ingest/',
+                ],
+            ])('ignores ingestion and Conversations widget paths', (capturedRequest, expected, apiHost?: string) => {
                 const networkOptions = buildNetworkRequestOptions(
                     { ...defaultConfig(), api_host: apiHost || 'https://us.posthog.com' },
                     {}

@@ -16,18 +16,20 @@ export const PERSISTENCE_FACEBOOK_CLICK_ID = '$fbc_persistence'
 export const FACEBOOK_BROWSER_ID = '$fbp'
 export const PERSISTENCE_FACEBOOK_BROWSER_ID = '$fbp_persistence'
 export const EVENT_TIMERS_KEY = '__timers'
-export { AUTOCAPTURE_DISABLED_SERVER_SIDE } from '@posthog/browser-common/constants'
+export {
+    AUTOCAPTURE_DISABLED_SERVER_SIDE,
+    EXCEPTION_CAPTURE_ENABLED_SERVER_SIDE,
+} from '@posthog/browser-common/constants'
+export {
+    ERROR_TRACKING_SUPPRESSION_RULES,
+    ERROR_TRACKING_CAPTURE_EXTENSION_EXCEPTIONS,
+} from '@posthog/browser-common/error-tracking'
 export const HEATMAPS_ENABLED_SERVER_SIDE = '$heatmaps_enabled_server_side'
-export const EXCEPTION_CAPTURE_ENABLED_SERVER_SIDE = '$exception_capture_enabled_server_side'
-export const ERROR_TRACKING_SUPPRESSION_RULES = '$error_tracking_suppression_rules'
-export const ERROR_TRACKING_CAPTURE_EXTENSION_EXCEPTIONS = '$error_tracking_capture_extension_exceptions'
-export const WEB_VITALS_ENABLED_SERVER_SIDE = '$web_vitals_enabled_server_side'
+export const HEATMAPS_URL_ALLOWLIST = '$heatmaps_url_allowlist'
+export { WEB_VITALS_ENABLED_SERVER_SIDE, WEB_VITALS_ALLOWED_METRICS } from '@posthog/browser-common/constants'
 export const DEAD_CLICKS_ENABLED_SERVER_SIDE = '$dead_clicks_enabled_server_side'
 export const PRODUCT_TOURS_ENABLED_SERVER_SIDE = '$product_tours_enabled_server_side'
 export const LOGS_CAPTURE_ENABLED_SERVER_SIDE = '$logs_capture_enabled_server_side'
-export const WEB_VITALS_ALLOWED_METRICS = '$web_vitals_allowed_metrics'
-export const SESSION_RECORDING_REMOTE_CONFIG = '$session_recording_remote_config'
-export const RECORDING_REMOTE_CONFIG_TTL_MS = 1000 * 60 * 60
 // @deprecated can be removed along with eager loaded replay
 export const SESSION_RECORDING_ENABLED_SERVER_SIDE = '$session_recording_enabled_server_side'
 // @deprecated can be removed along with eager loaded replay
@@ -39,24 +41,10 @@ export const SESSION_RECORDING_MASKING = '$session_recording_masking'
 // @deprecated can be removed along with eager loaded replay
 export const SESSION_RECORDING_CANVAS_RECORDING = '$session_recording_canvas_recording'
 // @deprecated can be removed along with eager loaded replay
-export const SESSION_RECORDING_SAMPLE_RATE = '$replay_sample_rate'
-// @deprecated can be removed along with eager loaded replay
 export const SESSION_RECORDING_MINIMUM_DURATION = '$replay_minimum_duration'
 // @deprecated can be removed along with eager loaded replay
 export const SESSION_RECORDING_SCRIPT_CONFIG = '$replay_script_config'
-export const SESSION_RECORDING_OVERRIDE_SAMPLING = '$replay_override_sampling'
-export const SESSION_RECORDING_OVERRIDE_LINKED_FLAG = '$replay_override_linked_flag'
-export const SESSION_RECORDING_OVERRIDE_URL_TRIGGER = '$replay_override_url_trigger'
-export const SESSION_RECORDING_OVERRIDE_EVENT_TRIGGER = '$replay_override_event_trigger'
 export const SESSION_ID = '$sesid'
-export const SESSION_RECORDING_IS_SAMPLED = '$session_is_sampled'
-export const SESSION_RECORDING_PAST_MINIMUM_DURATION = '$session_past_minimum_duration'
-export const SESSION_RECORDING_URL_TRIGGER_ACTIVATED_SESSION = '$session_recording_url_trigger_activated_session'
-export const SESSION_RECORDING_EVENT_TRIGGER_ACTIVATED_SESSION = '$session_recording_event_trigger_activated_session'
-// V2 Trigger Groups: Per-group persistence key prefixes (suffix with group ID)
-export const SESSION_RECORDING_TRIGGER_V2_GROUP_EVENT_PREFIX = '$posthog_sr_group_event_trigger_'
-export const SESSION_RECORDING_TRIGGER_V2_GROUP_URL_PREFIX = '$posthog_sr_group_url_trigger_'
-export const SESSION_RECORDING_TRIGGER_V2_GROUP_SAMPLING_PREFIX = '$posthog_sr_group_sampling_'
 export const SESSION_RECORDING_FIRST_FULL_SNAPSHOT_TIMESTAMP = '$debug_first_full_snapshot_timestamp'
 export const SESSION_RECORDING_FLUSHED_SIZE = '$sess_rec_flush_size'
 export const GROUPS = '$groups'
@@ -69,6 +57,7 @@ export const CONVERSATIONS_LEGACY_TICKET_ID = '$conversations_ticket_id'
 export const CONVERSATIONS_LEGACY_WIDGET_STATE = '$conversations_widget_state'
 export const CONVERSATIONS_LEGACY_USER_TRAITS = '$conversations_user_traits'
 export const USER_STATE = '$user_state'
+export const USER_ID = '$user_id'
 export const CLIENT_SESSION_PROPS = '$client_session_props'
 export const CAPTURE_RATE_LIMIT = '$capture_rate_limit'
 
@@ -92,18 +81,34 @@ export const SDK_DEBUG_EXTENSIONS_INIT_METHOD = '$sdk_debug_extensions_init_meth
 export const SDK_DEBUG_EXTENSIONS_INIT_TIME_MS = '$sdk_debug_extensions_init_time_ms'
 export const SDK_DEBUG_RECORDING_SCRIPT_NOT_LOADED = '$sdk_debug_recording_script_not_loaded'
 export const SDK_DEBUG_REPLAY_STALE_CONFIG = '$sdk_debug_replay_stale_config'
-export const SDK_DEBUG_REPLAY_EVENT_TRIGGER_STATUS = '$sdk_debug_replay_event_trigger_status'
-export const SDK_DEBUG_REPLAY_LINKED_FLAG_TRIGGER_STATUS = '$sdk_debug_replay_linked_flag_trigger_status'
-export const SDK_DEBUG_REPLAY_MATCHED_RECORDING_TRIGGER_GROUPS = '$sdk_debug_replay_matched_recording_trigger_groups'
-export const SDK_DEBUG_REPLAY_PENDING_TRIGGER_CONDITIONS = '$sdk_debug_replay_pending_trigger_conditions'
-export const SDK_DEBUG_REPLAY_REMOTE_TRIGGER_MATCHING_CONFIG = '$sdk_debug_replay_remote_trigger_matching_config'
-export const SDK_DEBUG_REPLAY_TRIGGER_GROUPS_COUNT = '$sdk_debug_replay_trigger_groups_count'
-export const SDK_DEBUG_REPLAY_URL_TRIGGER_STATUS = '$sdk_debug_replay_url_trigger_status'
 export const SDK_DEBUG_REPLAY_RRWEB_ATTACHED = '$sdk_debug_rrweb_attached'
 export const SDK_DEBUG_REPLAY_RRWEB_START_ATTEMPTED = '$sdk_debug_rrweb_start_attempted'
-export const SESSION_RECORDING_START_REASON = '$session_recording_start_reason'
 
 export const SURVEYS_REQUEST_TIMEOUT_MS = 10000
+export {
+    SESSION_RECORDING_REMOTE_CONFIG,
+    RECORDING_REMOTE_CONFIG_TTL_MS,
+    SESSION_RECORDING_SAMPLE_RATE,
+    SESSION_RECORDING_OVERRIDE_SAMPLING,
+    SESSION_RECORDING_OVERRIDE_LINKED_FLAG,
+    SESSION_RECORDING_OVERRIDE_URL_TRIGGER,
+    SESSION_RECORDING_OVERRIDE_EVENT_TRIGGER,
+    SESSION_RECORDING_IS_SAMPLED,
+    SESSION_RECORDING_PAST_MINIMUM_DURATION,
+    SESSION_RECORDING_URL_TRIGGER_ACTIVATED_SESSION,
+    SESSION_RECORDING_EVENT_TRIGGER_ACTIVATED_SESSION,
+    SESSION_RECORDING_TRIGGER_V2_GROUP_EVENT_PREFIX,
+    SESSION_RECORDING_TRIGGER_V2_GROUP_URL_PREFIX,
+    SESSION_RECORDING_TRIGGER_V2_GROUP_SAMPLING_PREFIX,
+    SDK_DEBUG_REPLAY_EVENT_TRIGGER_STATUS,
+    SDK_DEBUG_REPLAY_LINKED_FLAG_TRIGGER_STATUS,
+    SDK_DEBUG_REPLAY_MATCHED_RECORDING_TRIGGER_GROUPS,
+    SDK_DEBUG_REPLAY_PENDING_TRIGGER_CONDITIONS,
+    SDK_DEBUG_REPLAY_REMOTE_TRIGGER_MATCHING_CONFIG,
+    SDK_DEBUG_REPLAY_TRIGGER_GROUPS_COUNT,
+    SDK_DEBUG_REPLAY_URL_TRIGGER_STATUS,
+    SESSION_RECORDING_START_REASON,
+} from '@posthog/browser-common/replay/replay-constants'
 export {
     SURVEYS,
     SURVEYS_ACTIVATED,
@@ -138,7 +143,6 @@ export const EVENT_GROUPIDENTIFY = '$groupidentify'
 /* Z-INDEX HIERARCHY: tours > surveys > support */
 export const Z_INDEX_TOURS = 2147483646
 export const Z_INDEX_SURVEYS = 2147483645
-export const Z_INDEX_CONVERSATIONS = 2147483644
 
 export {
     PERSISTENCE_EARLY_ACCESS_FEATURES,
@@ -157,4 +161,5 @@ export {
     PERSISTENCE_OVERRIDE_FEATURE_FLAGS,
     PERSISTENCE_OVERRIDE_FEATURE_FLAG_PAYLOADS,
     DOM_EVENT_VISIBILITYCHANGE,
+    Z_INDEX_CONVERSATIONS,
 } from '@posthog/browser-common/constants'

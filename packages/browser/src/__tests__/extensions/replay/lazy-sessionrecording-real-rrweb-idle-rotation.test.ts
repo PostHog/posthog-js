@@ -2,7 +2,7 @@
 import { createMockPostHog, createMockConfig } from '../../helpers/posthog-instance'
 import { PostHog } from '../../../posthog-core'
 import { Property, RemoteConfig, RemoteConfigResult } from '../../../types'
-import { EventType, IncrementalSource, type eventWithTime } from '../../../extensions/replay/types/rrweb-types'
+import { EventType, IncrementalSource, type eventWithTime } from '@posthog/browser-common/replay/rrweb-types'
 import { ConsentManager } from '../../../consent'
 import { SimpleEventEmitter } from '@posthog/browser-common/utils/simple-event-emitter'
 
@@ -14,10 +14,22 @@ const MINUTE = 60 * 1000
 const FULL_SNAPSHOT_INTERVAL = 5 * MINUTE
 const RECORDING_BUFFER_TIMEOUT = 2000
 
-type HarnessOptions = { compress?: boolean; strayRecorder?: boolean }
+type HarnessOptions = {
+    compress?: boolean
+    strayRecorder?: boolean
+    // the replay recorder never sees rrweb's first full snapshot, as in recordings that play back black
+    dropFirstFullSnapshot?: boolean
+    // rrweb in a frame that doesn't emit (e.g. a same-origin iframe with recordCrossOriginIframes) returns a stop handle without recording
+    nonEmittingFrame?: boolean
+}
 
 // rrweb reads Date.now once at import, so every module loads after the fake clock is installed
-async function createHarness({ compress = false, strayRecorder = false }: HarnessOptions = {}) {
+async function createHarness({
+    compress = false,
+    strayRecorder = false,
+    dropFirstFullSnapshot = false,
+    nonEmittingFrame = false,
+}: HarnessOptions = {}) {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'info').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -90,6 +102,7 @@ async function createHarness({ compress = false, strayRecorder = false }: Harnes
     let latest = 0
     let onEmit: ((e: eventWithTime) => void) | undefined
     let stray: (() => void) | undefined
+    let fullSnapshotDropped = false
     const record: any = (options: any) => {
         if (strayRecorder && !stray) {
             // another recorder on the page that starts before replay's and stops after it
@@ -99,13 +112,19 @@ async function createHarness({ compress = false, strayRecorder = false }: Harnes
         latest = id
         recorders.live.add(id)
         recorders.maxLive = Math.max(recorders.maxLive, recorders.live.size)
-        const stop = realRecord({
-            ...options,
-            emit: (e: eventWithTime, isCheckout?: boolean) => {
-                options.emit(e, isCheckout)
-                onEmit?.(e)
-            },
-        })
+        const stop = nonEmittingFrame
+            ? () => {}
+            : realRecord({
+                  ...options,
+                  emit: (e: eventWithTime, isCheckout?: boolean) => {
+                      if (dropFirstFullSnapshot && !fullSnapshotDropped && e.type === EventType.FullSnapshot) {
+                          fullSnapshotDropped = true
+                          return
+                      }
+                      options.emit(e, isCheckout)
+                      onEmit?.(e)
+                  },
+              })
         return () => {
             if (recorders.live.delete(id) && id !== latest) {
                 recorders.lateStops++
@@ -395,6 +414,157 @@ describe('replay recorder with the real rrweb recorder', () => {
                 recordingAtFailure: false,
                 liveRecorders: 1,
             },
+        })
+    })
+
+    it('restarts rrweb when it stops recording before the replay recorder has any full snapshot', async () => {
+        const h = await createHarness({ strayRecorder: true, dropFirstFullSnapshot: true })
+        h.stopStray()
+        const brokenAt = Date.now()
+        expect(h.isRecording()).toBe(false)
+
+        for (let i = 0; i < 3; i++) {
+            await h.click()
+            await h.mutate()
+            vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+            await h.settle()
+        }
+
+        const events = h.shipped(h.lazy()._sessionId as string, brokenAt)
+        expect({
+            isRecording: h.isRecording(),
+            fullSnapshot: events.some((e) => e.type === EventType.FullSnapshot),
+            restartMarker: events.some(
+                (e) => e.type === EventType.Custom && (e.data as any).tag === '$replay_recorder_restarted'
+            ),
+            restarts: h.lazy().sdkDebugProperties.$sdk_debug_replay_rrweb_restarts,
+            liveRecorders: h.recorders.live.size,
+            lateStops: h.recorders.lateStops,
+        }).toEqual({
+            isRecording: true,
+            fullSnapshot: true,
+            restartMarker: true,
+            restarts: 1,
+            liveRecorders: 1,
+            lateStops: 0,
+        })
+    })
+
+    it('does not restart rrweb in a frame where it never records', async () => {
+        const h = await createHarness({ nonEmittingFrame: true })
+        for (let i = 0; i < 3; i++) {
+            expect(h.lazy().tryAddCustomEvent('in-frame', {})).toBe(false)
+            vi.advanceTimersByTime(10 * MINUTE)
+            await h.settle()
+        }
+
+        expect({
+            restarts: h.lazy().sdkDebugProperties.$sdk_debug_replay_rrweb_restarts,
+            recorderStarts: h.recorders.starts,
+        }).toEqual({ restarts: undefined, recorderStarts: 1 })
+    })
+
+    it('restarts rrweb stopped after its first full snapshot when posthog started during DOMContentLoaded', async () => {
+        // inside a DOMContentLoaded handler: readyState is interactive and the event won't reach new listeners
+        Object.defineProperty(document, 'readyState', { value: 'interactive', configurable: true })
+        try {
+            const h = await createHarness({ strayRecorder: true })
+            await h.click()
+            vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+            await h.settle()
+            h.stopStray()
+            const brokenAt = Date.now()
+
+            for (let i = 0; i < 6; i++) {
+                await h.click()
+                await h.mutate()
+                vi.advanceTimersByTime(MINUTE)
+            }
+            vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+            await h.settle()
+
+            const events = h.shipped(h.lazy()._sessionId as string, brokenAt)
+            expect({
+                isRecording: h.isRecording(),
+                fullSnapshot: events.some((e) => e.type === EventType.FullSnapshot),
+                restarts: h.lazy().sdkDebugProperties.$sdk_debug_replay_rrweb_restarts,
+            }).toEqual({ isRecording: true, fullSnapshot: true, restarts: 1 })
+        } finally {
+            delete (document as any).readyState
+        }
+    })
+
+    describe('while rrweb waits for DOMContentLoaded', () => {
+        afterEach(() => {
+            delete (document as any).readyState
+        })
+
+        it('does not restart rrweb that has not taken its first full snapshot yet', async () => {
+            Object.defineProperty(document, 'readyState', { value: 'loading', configurable: true })
+            const h = await createHarness()
+            vi.advanceTimersByTime(MINUTE)
+            expect(h.isRecording()).toBe(false)
+
+            // a custom event fails after the document is interactive but before rrweb's deferred init runs
+            Object.defineProperty(document, 'readyState', { value: 'interactive', configurable: true })
+            expect(h.lazy().tryAddCustomEvent('before-init', {})).toBe(false)
+            document.dispatchEvent(new Event('DOMContentLoaded'))
+            vi.advanceTimersByTime(MINUTE)
+            await h.click()
+            vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+            await h.settle()
+
+            const events = h.shipped(h.lazy()._sessionId as string, 0)
+            expect({
+                isRecording: h.isRecording(),
+                fullSnapshot: events.some((e) => e.type === EventType.FullSnapshot),
+                restarts: h.lazy().sdkDebugProperties.$sdk_debug_replay_rrweb_restarts,
+                recorderStarts: h.recorders.starts,
+            }).toEqual({
+                isRecording: true,
+                fullSnapshot: true,
+                restarts: undefined,
+                recorderStarts: 1,
+            })
+        })
+
+        it('does not restart rrweb while slow deferred scripts hold DOMContentLoaded back', async () => {
+            Object.defineProperty(document, 'readyState', { value: 'loading', configurable: true })
+            const h = await createHarness()
+            const maskOnReady = () => document.getElementById('t')!.classList.add('ph-mask')
+            // oxlint-disable-next-line posthog-js/no-add-event-listener
+            document.addEventListener('DOMContentLoaded', maskOnReady)
+
+            try {
+                Object.defineProperty(document, 'readyState', { value: 'interactive', configurable: true })
+                expect(h.lazy().tryAddCustomEvent('before-init', {})).toBe(false)
+                // deferred scripts keep DOMContentLoaded from firing for longer than any fixed grace period
+                vi.advanceTimersByTime(MINUTE)
+                document.dispatchEvent(new Event('DOMContentLoaded'))
+                vi.advanceTimersByTime(MINUTE)
+                await h.click()
+                vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+                await h.settle()
+            } finally {
+                document.removeEventListener('DOMContentLoaded', maskOnReady)
+            }
+
+            const fullSnapshots = h
+                .shipped(h.lazy()._sessionId as string, 0)
+                .filter((e) => e.type === EventType.FullSnapshot)
+            expect({
+                isRecording: h.isRecording(),
+                fullSnapshots: fullSnapshots.length,
+                unmaskedText: JSON.stringify(fullSnapshots).includes('"textContent":"0"'),
+                restarts: h.lazy().sdkDebugProperties.$sdk_debug_replay_rrweb_restarts,
+                recorderStarts: h.recorders.starts,
+            }).toEqual({
+                isRecording: true,
+                fullSnapshots: 1,
+                unmaskedText: false,
+                restarts: undefined,
+                recorderStarts: 1,
+            })
         })
     })
 })

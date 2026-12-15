@@ -111,7 +111,8 @@ it.each(cases)('replays provider-backed Gemini $group through the built SDK and 
       expect(Number.isFinite(event.properties.$ai_time_to_first_token)).toBe(true)
     } else {
       expect(caller.status).toBe(testCase.status)
-      expect(caller.usage).toEqual(terminal.usage)
+      // SDK automatic continuation merges unary hops and records the first hop's input tokens.
+      expect(caller.usage).toEqual({ ...terminal.usage, initial_input_tokens: terminal.usage.total_input_tokens })
     }
 
     if ('text' in testCase) {

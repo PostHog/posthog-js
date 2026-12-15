@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { before, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { createServer } from 'node:http'
@@ -124,6 +124,35 @@ async function ingestion(t, status = 200) {
     return { server, port, received, requests: () => requests, host: `http://127.0.0.1:${port}` }
 }
 
+// The first real request on a fresh CI runner can exceed the fixtures' 500ms requestTimeout.
+// Best-effort with one deadline including teardown, so a stuck warm-up cannot block or fail the tests.
+before(async () => {
+    const cleanups = []
+    const context = { after: (cleanup) => cleanups.push(cleanup) }
+    const warmUp = async () => {
+        try {
+            const { launch } = await setup(context)
+            const target = await ingestion(context)
+            const warm = await launch(target.host, { options: { requestTimeout: 15000 } })
+            await warm.command('capture', 'warm-up')
+            await warm.command('flush')
+        } finally {
+            for (const cleanup of cleanups.reverse()) await cleanup()
+        }
+    }
+    let timer
+    const deadline = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timed out after 20s')), 20000)
+    })
+    try {
+        await Promise.race([warmUp(), deadline])
+    } catch (error) {
+        console.warn(`Delivery warm-up failed; continuing: ${error.message}`)
+    } finally {
+        clearTimeout(timer)
+    }
+})
+
 test(
     'idle native app.quit releases ownership without SDK shutdown or reclaim tombstones',
     { timeout: 30000 },
@@ -171,16 +200,21 @@ test(
 )
 
 test('native cancelled quit retains ownership and a usable client', { timeout: 30000 }, async (t) => {
-    const { launch, storage } = await setup(t)
+    const { launch, storage, state } = await setup(t)
     const target = await ingestion(t)
-    const owner = await launch(target.host)
+    const owner = await launch(target.host, { options: { requestTimeout: 10000 } })
     const [namespace] = await readdir(storage)
     const lock = join(storage, namespace, '.owner')
-    const before = await readFile(lock, 'utf8')
+    const lockBefore = await readFile(lock, 'utf8')
     await owner.command('cancelQuit')
     const captured = await owner.command('capture', 'after-native-cancel')
     assert.equal(captured.error, undefined)
-    assert.equal(await readFile(lock, 'utf8'), before)
+    assert.equal(await readFile(lock, 'utf8'), lockBefore)
+    assert.deepEqual(
+        (await state()).queue.map(({ message }) => message.event),
+        ['after-native-cancel']
+    )
+    assert.equal(target.requests(), 0)
     assert.equal((await owner.command('flush')).error, undefined)
     assert.deepEqual(
         target.received.map(({ event }) => event),

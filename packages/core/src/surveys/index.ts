@@ -20,6 +20,7 @@ export {
 } from './translations'
 export { canSurveyActivateRepeatedly, doesSurveyActivateByEvent, isSurveyIterationBased } from './activation'
 export { getSurveyIterationKey, isSurveyKeyForSurvey, type SurveyWithIteration } from './keys'
+export { shouldHideLinkQuestionButton } from './link-question'
 export {
   getActionStepPropertyFilters,
   isMatchingRegex,

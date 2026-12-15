@@ -28,7 +28,7 @@ const config: webpack.Configuration = {
             projectId: process.env.POSTHOG_PROJECT_ID,
             host: process.env.POSTHOG_API_HOST,
             logLevel: 'error',
-            cliBinaryPath: process.env.POSTHOG_CLI_PATH,
+            cliBinaryPath: process.env.HOG_PATH,
             sourcemaps: {
                 enabled: true,
                 releaseName: packageJson.name,

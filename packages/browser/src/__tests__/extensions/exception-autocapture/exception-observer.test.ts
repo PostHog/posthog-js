@@ -7,7 +7,6 @@ import { assignableWindow } from '../../../utils/globals'
 import { createPosthogInstance } from '../../helpers/posthog-instance'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 
-import posthogErrorWrappingFunctions from '../../../entrypoints/exception-autocapture'
 import { afterEach } from 'vitest'
 
 /** help out jsdom */
@@ -39,13 +38,6 @@ describe('Exception Observer', () => {
     const beforeSendMock = vi.fn().mockImplementation((e) => e)
     const loadScriptMock = vi.fn()
 
-    const addErrorWrappingFlagToWindow = () => {
-        // assignableWindow.onerror = vi.fn()
-        // assignableWindow.onerror__POSTHOG_INSTRUMENTED__ = true
-
-        assignableWindow.__PosthogExtensions__.errorWrappingFunctions = posthogErrorWrappingFunctions
-    }
-
     const expectNoHandlers = () => {
         expect((window?.console?.error as any)?.__POSTHOG_INSTRUMENTED__).toBeUndefined()
         expect((window?.onerror as any)?.__POSTHOG_INSTRUMENTED__).toBeUndefined()
@@ -53,12 +45,8 @@ describe('Exception Observer', () => {
     }
 
     beforeEach(async () => {
-        loadScriptMock.mockImplementation((_ph, _path, callback) => {
-            addErrorWrappingFlagToWindow()
-            callback()
-        })
-
-        posthog = await createPosthogInstance(uuidv7(), { before_send: beforeSendMock })
+        posthog = await createPosthogInstance(uuidv7(), { before_send: beforeSendMock, capture_exceptions: false })
+        posthog.config.capture_exceptions = undefined
         assignableWindow.__PosthogExtensions__ = {
             loadExternalDependency: loadScriptMock,
         }
@@ -85,10 +73,7 @@ describe('Exception Observer', () => {
             expect((window?.onunhandledrejection as any).__POSTHOG_INSTRUMENTED__).toBe(true)
         })
 
-        it('does not call loadExternalDependency if script is already loaded', () => {
-            addErrorWrappingFlagToWindow()
-            loadScriptMock.mockClear()
-
+        it('does not load an external dependency when started', () => {
             exceptionObserver.startIfEnabledOrStop()
 
             expect(loadScriptMock).not.toHaveBeenCalled()
@@ -219,6 +204,79 @@ describe('Exception Observer', () => {
                 },
             })
         })
+
+        describe('when the SDK is served from the PostHog CDN', () => {
+            const cdnBundle = 'https://us-assets.i.posthog.com/static/array.js'
+            const isSdkSource = (file: string) =>
+                /\/packages\/(browser|browser-common|core)\/src\//.test(file) && !file.includes('__tests__')
+            let originalPrepareStackTrace: typeof Error.prepareStackTrace
+            let originalConsoleError: typeof console.error
+            let observer: ExceptionObserver
+
+            beforeEach(() => {
+                // Report the SDK's own source frames as the CDN bundle, as a browser does for the snippet.
+                originalPrepareStackTrace = Error.prepareStackTrace
+                Error.prepareStackTrace = (error, callSites) =>
+                    [
+                        String(error),
+                        ...callSites.map((site) => {
+                            const file = site.getFileName() ?? ''
+                            const location = `${isSdkSource(file) ? cdnBundle : file}:${site.getLineNumber()}:${site.getColumnNumber()}`
+                            const name = site.getFunctionName()
+                            return name ? `    at ${name} (${location})` : `    at ${location}`
+                        }),
+                    ].join('\n')
+
+                // setup.js makes console.error throw, so we need to replace it
+                originalConsoleError = window!.console.error
+                window!.console.error = vi.fn()
+
+                posthog.config.capture_exceptions = {
+                    capture_console_errors: true,
+                    capture_unhandled_errors: false,
+                    capture_unhandled_rejections: false,
+                }
+                observer = new ExceptionObserver(posthog)
+            })
+
+            afterEach(() => {
+                observer['_stopCapturing']()
+                window!.console.error = originalConsoleError
+                Error.prepareStackTrace = originalPrepareStackTrace
+            })
+
+            it('captures console.error of a non-Error value', () => {
+                window!.console.error('console error from the app')
+
+                const captureCall = beforeSendMock.mock.calls.find(
+                    (call: any) => call[0]?.properties?.$exception_list?.[0]?.value === 'console error from the app'
+                )
+                expect(captureCall).toBeDefined()
+                const frames = captureCall[0].properties.$exception_list[0].stacktrace.frames
+                expect(frames[frames.length - 1].filename).toContain('posthog.com/static')
+            })
+
+            it('still drops a console error whose own stack ends in the SDK', () => {
+                observer.captureException(
+                    {
+                        $exception_list: [
+                            {
+                                type: 'Error',
+                                value: 'thrown by the SDK',
+                                mechanism: { handled: true, type: 'onconsole', synthetic: false },
+                                stacktrace: {
+                                    type: 'raw',
+                                    frames: [{ filename: cdnBundle, platform: 'javascript:web' }],
+                                },
+                            },
+                        ],
+                    } as any,
+                    'capture_console_errors'
+                )
+
+                expect(beforeSendMock).not.toHaveBeenCalled()
+            })
+        })
     })
 
     it('preserves console provenance through reinstalls and stops capturing when disabled', () => {
@@ -276,9 +334,11 @@ describe('Exception Observer', () => {
         const originalOnUnhandledRejection = vi.fn()
 
         beforeEach(() => {
+            exceptionObserver['_stopCapturing']()
             vi.clearAllMocks()
             window!.onerror = originalOnError
             window!.onunhandledrejection = originalOnUnhandledRejection
+            exceptionObserver.startIfEnabledOrStop()
 
             exceptionObserver.onRemoteConfig({ ok: true, config: { autocaptureExceptions: true } as FlagsResponse })
         })
@@ -329,11 +389,11 @@ describe('Exception Observer', () => {
     })
 
     describe('when no flags response', () => {
-        it('cannot be started', () => {
-            expect(exceptionObserver.isEnabled).toBe(false)
-            expectNoHandlers()
-            exceptionObserver['_startCapturing']()
-            expectNoHandlers()
+        it('installs handlers but buffers captures', () => {
+            expect(exceptionObserver.isEnabled).toBe(true)
+            expect((window!.onerror as any).__POSTHOG_INSTRUMENTED__).toBe(true)
+            window!.onerror?.call(window, 'startup error', 'app.js', 1, 1, new Error('startup error'))
+            expect(beforeSendMock).not.toHaveBeenCalled()
         })
     })
 

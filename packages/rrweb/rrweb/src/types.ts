@@ -63,6 +63,8 @@ export type recordOptions<T> = {
   maskAllElementAttributes?: boolean;
   maskAttributeFn?: MaskAttributeFn;
   slimDOMOptions?: SlimDOMOptions | 'all' | true;
+  /** DOM depth past which a serialized subtree is cut, `DEFAULT_MAX_DEPTH` when unset. */
+  maxDepth?: number;
   ignoreCSSAttributes?: Set<string>;
   /**
    * Limit which DOM attributes the MutationObserver watches, by passing the
@@ -160,6 +162,7 @@ export type observerParam = {
   userTriggeredOnInput: boolean;
   collectFonts: boolean;
   slimDOMOptions: SlimDOMOptions;
+  maxDepth?: number;
   dataURLOptions: DataURLOptions;
   doc: Document;
   mirror: Mirror;
@@ -201,6 +204,7 @@ export type MutationBufferParam = Pick<
   | 'canvasMaskingConfigured'
   | 'inlineImages'
   | 'slimDOMOptions'
+  | 'maxDepth'
   | 'dataURLOptions'
   | 'doc'
   | 'mirror'

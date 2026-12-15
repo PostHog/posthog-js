@@ -1,6 +1,9 @@
 import type { Mock as VitestMock } from 'vitest'
 import { PostHogMetrics } from '../posthog-metrics'
 import { PostHog } from '../posthog-core'
+import { assignableWindow } from '../utils/globals'
+import '../entrypoints/network-metrics'
+import { isPostHogXHR } from '../request'
 
 const mockLogger = vi.hoisted(() => ({
     info: vi.fn(),
@@ -321,6 +324,114 @@ describe('posthog-metrics', () => {
                 metrics.onConfigChange()
             }
             expect(isFetchWrapped()).toBe(wrapped)
+        })
+
+        describe('before network-metrics.js loads', () => {
+            let networkMetrics: typeof assignableWindow.__PosthogExtensions__.networkMetrics
+            let loadExternalDependency: VitestMock
+
+            beforeEach(() => {
+                networkMetrics = assignableWindow.__PosthogExtensions__.networkMetrics
+                delete assignableWindow.__PosthogExtensions__.networkMetrics
+                loadExternalDependency = vi.fn()
+                assignableWindow.__PosthogExtensions__.loadExternalDependency = loadExternalDependency
+                ;(mockPostHog.config as any).metrics = { network: true }
+            })
+
+            afterEach(() => {
+                assignableWindow.__PosthogExtensions__.networkMetrics = networkMetrics
+                delete assignableWindow.__PosthogExtensions__.loadExternalDependency
+            })
+
+            const finishLoading = (error?: string): void => {
+                if (!error) {
+                    assignableWindow.__PosthogExtensions__.networkMetrics = networkMetrics
+                }
+                loadExternalDependency.mock.calls[0][2](error)
+            }
+
+            it('wraps fetch once network-metrics.js arrives', () => {
+                metrics.initialize()
+
+                expect(loadExternalDependency).toHaveBeenCalledWith(
+                    mockPostHog,
+                    'network-metrics',
+                    expect.any(Function)
+                )
+                expect(isFetchWrapped()).toBe(false)
+
+                finishLoading()
+
+                expect(isFetchWrapped()).toBe(true)
+            })
+
+            it("passes network-metrics.js this core's check for the SDK's own requests", () => {
+                const start = vi.fn(() => vi.fn())
+                assignableWindow.__PosthogExtensions__.networkMetrics = { start }
+
+                metrics.initialize()
+
+                expect(start).toHaveBeenCalledWith(mockPostHog, isPostHogXHR)
+            })
+
+            it('keeps working when network-metrics.js throws on start', () => {
+                assignableWindow.__PosthogExtensions__.networkMetrics = {
+                    start: () => {
+                        throw new Error('boom')
+                    },
+                }
+
+                expect(() => metrics.initialize()).not.toThrow()
+                expect(isFetchWrapped()).toBe(false)
+            })
+
+            it.each([
+                ['metrics.network is turned off', () => ((mockPostHog.config as any).metrics = { network: false })],
+                ['the extension is disposed', () => metrics.dispose()],
+            ])('does not wrap fetch when %s before network-metrics.js arrives', (_, change) => {
+                metrics.initialize()
+                change()
+
+                finishLoading()
+
+                expect(isFetchWrapped()).toBe(false)
+            })
+
+            it('loads network-metrics.js once, and not again after it fails', () => {
+                metrics.initialize()
+                metrics.onConfigChange()
+                finishLoading('blocked')
+
+                metrics.onConfigChange()
+
+                expect(loadExternalDependency).toHaveBeenCalledTimes(1)
+                expect(isFetchWrapped()).toBe(false)
+            })
+
+            it.each([
+                ['external dependency loading is disabled', { disable_external_dependency_loading: true }],
+                ['the build has no extension loader', {}],
+            ])('does not wrap fetch when %s', (_, config) => {
+                if (!('disable_external_dependency_loading' in config)) {
+                    delete assignableWindow.__PosthogExtensions__.loadExternalDependency
+                }
+                Object.assign(mockPostHog.config, config)
+
+                metrics.initialize()
+
+                expect(loadExternalDependency).not.toHaveBeenCalled()
+                expect(isFetchWrapped()).toBe(false)
+            })
+
+            it('loads network-metrics.js once external dependency loading is re-enabled', () => {
+                Object.assign(mockPostHog.config, { disable_external_dependency_loading: true })
+                metrics.initialize()
+
+                Object.assign(mockPostHog.config, { disable_external_dependency_loading: false })
+                metrics.onConfigChange()
+
+                expect(loadExternalDependency).toHaveBeenCalledTimes(1)
+            })
         })
     })
 })

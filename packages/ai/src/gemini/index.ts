@@ -44,6 +44,21 @@ function appendStreamedText(content: FormattedContent, type: 'text' | 'reasoning
   content.push({ type, text })
 }
 
+/**
+ * The chunk's text, read from the first candidate's parts as the SDK's `text` getter does,
+ * because that getter calls console.warn for every chunk with a non-text part (a function
+ * call, inline data) or more than one candidate. Chunks without candidates use `text`.
+ */
+function streamedChunkText(chunk: GeminiResponse): string | undefined {
+  if (!chunk.candidates) {
+    return chunk.text
+  }
+  const texts = (chunk.candidates[0]?.content?.parts ?? [])
+    .filter((part) => typeof part.text === 'string' && part.thought !== true)
+    .map((part) => part.text)
+  return texts.length > 0 ? texts.join('') : undefined
+}
+
 interface MonitoringGeminiConfig extends GoogleGenAIOptions {
   posthog: PostHog
 }
@@ -73,7 +88,7 @@ export class PostHogGoogleGenAI {
     this.phClient = posthog
     this.client = new GoogleGenAI(geminiConfig)
     this.models = new WrappedModels(this.client, this.phClient)
-    this.interactions = new WrappedInteractions(this.client, this.phClient)
+    this.interactions = new WrappedInteractions(this.client, this.phClient, geminiConfig.httpOptions?.timeout)
   }
 }
 
@@ -150,8 +165,9 @@ export class WrappedModels {
       const stream = await this.client.models.generateContentStream(geminiParams as GenerateContentParameters)
 
       for await (const chunk of stream) {
+        const chunkText = streamedChunkText(chunk)
         // Track first token time when we get text content
-        if (firstTokenTime === undefined && chunk.text) {
+        if (firstTokenTime === undefined && chunkText) {
           firstTokenTime = Date.now()
         }
         const chunkWebSearchCount = calculateGoogleWebSearchCount(chunk)
@@ -159,18 +175,22 @@ export class WrappedModels {
           usage.webSearchCount = chunkWebSearchCount
         }
 
-        // chunk.text skips thought parts, so read thought summaries from the
-        // first candidate's parts (the candidate chunk.text reads). Gemini
-        // streams thoughts before the answer, so record them first.
+        // chunkText skips thought parts, so read thought summaries from the
+        // first candidate's parts (the candidate chunkText reads). Gemini
+        // streams thoughts before the answer, so record them first. The first
+        // thought starts the time to first token, as reasoning does elsewhere.
         for (const part of chunk.candidates?.[0]?.content?.parts ?? []) {
           if (part.thought === true && part.text) {
+            if (firstTokenTime === undefined) {
+              firstTokenTime = Date.now()
+            }
             appendStreamedText(accumulatedContent, 'reasoning', part.text)
           }
         }
 
         // Handle text content
-        if (chunk.text) {
-          appendStreamedText(accumulatedContent, 'text', chunk.text)
+        if (chunkText) {
+          appendStreamedText(accumulatedContent, 'text', chunkText)
         }
 
         // Track finish reason from candidates
