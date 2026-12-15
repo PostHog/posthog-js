@@ -60,7 +60,7 @@ export function useActivatedSurveys(posthog: PostHog, surveys: Survey[]): Readon
 
   useEffect(() => {
     if (eventMap.size > 0) {
-      return posthog.on('capture', (payload: { event: string; properties?: Record<string, unknown> }) => {
+      const onEvent = (payload: { event: string; properties?: Record<string, unknown> }): void => {
         if (eventMap.has(payload.event)) {
           const configs = eventMap.get(payload.event) ?? []
           const matchingSurveyIds = configs
@@ -84,7 +84,10 @@ export function useActivatedSurveys(posthog: PostHog, surveys: Survey[]): Readon
             })
           }
         }
-      })
+      }
+      // identify() and autocapture() emit under their own types, not 'capture'.
+      const unsubscribers = ['capture', 'identify', 'autocapture'].map((type) => posthog.on(type, onEvent))
+      return () => unsubscribers.forEach((unsubscribe) => unsubscribe())
     }
   }, [eventMap, posthog])
 

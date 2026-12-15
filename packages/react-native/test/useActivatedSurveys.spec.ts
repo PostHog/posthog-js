@@ -32,8 +32,8 @@ function renderEligibleSurveys(conditions: Survey['conditions'], inProgressSurve
   )
   return {
     result,
-    capture: (event: string, properties?: Record<string, unknown>) => {
-      act(() => listeners.get('capture')?.({ event, properties }))
+    capture: (event: string, properties?: Record<string, unknown>, type = 'capture') => {
+      act(() => listeners.get(type)?.({ event, properties }))
     },
     reset: () => act(() => listeners.get('surveysReset')?.()),
   }
@@ -62,6 +62,16 @@ describe('React Native survey activation', () => {
     expect(result.current).toHaveLength(1)
     reset()
     expect(result.current).toEqual([])
+  })
+
+  it.each([
+    ['$identify', 'identify'],
+    ['$autocapture', 'autocapture'],
+  ])('activates on %s, which the client emits as %s rather than capture', (event, type) => {
+    const { result, capture } = renderEligibleSurveys({ actions: { values: [{ id: 1, steps: [{ event }] }] } })
+
+    capture(event, {}, type)
+    expect(result.current.map(({ id }) => id)).toEqual(['checkout-survey'])
   })
 
   it('consumes activation on survey shown even when survey shown is also an action step', () => {
