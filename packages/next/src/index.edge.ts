@@ -2,7 +2,7 @@
 // PostHogProvider, which relies on Next.js server rendering APIs.
 export { postHogMiddleware } from './middleware/postHogMiddleware.js'
 export { captureRequestError, createOnRequestError, onRequestError, withPostHogProxy } from './server.edge.js'
-export { ClientPostHogProvider } from './client/ClientPostHogProvider.js'
+export { ClientPostHogProvider } from './app/ClientPostHogProvider.server.js'
 export { PostHogPageView } from './client/PostHogPageView.js'
 export { DEFAULT_INGEST_PATH } from './shared/constants.js'
 export { usePostHog, useFeatureFlag, useActiveFeatureFlags, PostHogFeature } from './client/hooks.js'

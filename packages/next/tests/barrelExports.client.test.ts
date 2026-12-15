@@ -28,6 +28,7 @@ vi.mock('posthog-js', () => {
 
 import * as pagesClient from '../src/pages.client'
 import * as indexClient from '../src/index.client'
+import { ClientPostHogProvider as BrowserClientPostHogProvider } from '../src/client/ClientPostHogProvider'
 
 const asRecord = (mod: unknown) => mod as Record<string, unknown>
 
@@ -73,6 +74,10 @@ describe('client barrels (browser exports condition)', () => {
             'createOnRequestError',
         ])('omits %s', (name) => {
             expect(asRecord(indexClient)[name]).toBeUndefined()
+        })
+
+        it('re-exports the client implementation for ClientPostHogProvider', () => {
+            expect(indexClient.ClientPostHogProvider).toBe(BrowserClientPostHogProvider)
         })
     })
 })
