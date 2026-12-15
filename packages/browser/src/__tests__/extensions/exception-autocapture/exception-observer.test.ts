@@ -204,6 +204,79 @@ describe('Exception Observer', () => {
                 },
             })
         })
+
+        describe('when the SDK is served from the PostHog CDN', () => {
+            const cdnBundle = 'https://us-assets.i.posthog.com/static/array.js'
+            const isSdkSource = (file: string) =>
+                /\/packages\/(browser|browser-common|core)\/src\//.test(file) && !file.includes('__tests__')
+            let originalPrepareStackTrace: typeof Error.prepareStackTrace
+            let originalConsoleError: typeof console.error
+            let observer: ExceptionObserver
+
+            beforeEach(() => {
+                // Report the SDK's own source frames as the CDN bundle, as a browser does for the snippet.
+                originalPrepareStackTrace = Error.prepareStackTrace
+                Error.prepareStackTrace = (error, callSites) =>
+                    [
+                        String(error),
+                        ...callSites.map((site) => {
+                            const file = site.getFileName() ?? ''
+                            const location = `${isSdkSource(file) ? cdnBundle : file}:${site.getLineNumber()}:${site.getColumnNumber()}`
+                            const name = site.getFunctionName()
+                            return name ? `    at ${name} (${location})` : `    at ${location}`
+                        }),
+                    ].join('\n')
+
+                // setup.js makes console.error throw, so we need to replace it
+                originalConsoleError = window!.console.error
+                window!.console.error = vi.fn()
+
+                posthog.config.capture_exceptions = {
+                    capture_console_errors: true,
+                    capture_unhandled_errors: false,
+                    capture_unhandled_rejections: false,
+                }
+                observer = new ExceptionObserver(posthog)
+            })
+
+            afterEach(() => {
+                observer['_stopCapturing']()
+                window!.console.error = originalConsoleError
+                Error.prepareStackTrace = originalPrepareStackTrace
+            })
+
+            it('captures console.error of a non-Error value', () => {
+                window!.console.error('console error from the app')
+
+                const captureCall = beforeSendMock.mock.calls.find(
+                    (call: any) => call[0]?.properties?.$exception_list?.[0]?.value === 'console error from the app'
+                )
+                expect(captureCall).toBeDefined()
+                const frames = captureCall[0].properties.$exception_list[0].stacktrace.frames
+                expect(frames[frames.length - 1].filename).toContain('posthog.com/static')
+            })
+
+            it('still drops a console error whose own stack ends in the SDK', () => {
+                observer.captureException(
+                    {
+                        $exception_list: [
+                            {
+                                type: 'Error',
+                                value: 'thrown by the SDK',
+                                mechanism: { handled: true, type: 'onconsole', synthetic: false },
+                                stacktrace: {
+                                    type: 'raw',
+                                    frames: [{ filename: cdnBundle, platform: 'javascript:web' }],
+                                },
+                            },
+                        ],
+                    } as any,
+                    'capture_console_errors'
+                )
+
+                expect(beforeSendMock).not.toHaveBeenCalled()
+            })
+        })
     })
 
     it('preserves console provenance through reinstalls and stops capturing when disabled', () => {

@@ -1973,7 +1973,7 @@ export class PostHogFeatureFlags implements Extension {
         let payload: JsonType | undefined
         try {
             // Every client keeps `v=2` here, whatever response format it requests for its flags: this
-            // reads only the top-level `featureFlagPayloads`, not the flag records.
+            // reads only the payloads from the v2 flag records.
             // Preserve the legacy request's explicit undefined compression field.
             // oxlint-disable-next-line typescript/consistent-type-assertions
             const response = await client.sendRequest('/flags/?v=2', {
@@ -1984,8 +1984,10 @@ export class PostHogFeatureFlags implements Extension {
                 sentAt: 'body',
                 timeoutMs: this._config.requestTimeoutMs,
             } as SendRequestInit)
-            const payloads = (response.json as Partial<FlagsResponse> | undefined)?.featureFlagPayloads
-            payload = payloads?.[key] || undefined
+            const json = response.json as Partial<FlagsResponse> | undefined
+            const payloads = json ? normalizeFlagsResponse(json, this._logger).featureFlagPayloads : undefined
+            payload =
+                payloads && hasOwnProperty.call(payloads, key) ? parsePayload(payloads[key] || undefined) : undefined
         } catch (error) {
             this._logger.error('Remote config feature flag request failed', error)
             return

@@ -1515,6 +1515,40 @@ describe('LangChainCallbackHandler', () => {
     expect(captureCall[0].properties['$ai_cache_creation_1h_input_tokens']).toBe(200)
   })
 
+  it.each([
+    ['response_metadata.usage next to usage_metadata', true],
+    ['llmOutput.usage', false],
+  ])('should capture Anthropic thinking tokens from %s', (_, hasUsageMetadata) => {
+    const serialized = {
+      lc: 1,
+      type: 'constructor' as const,
+      id: ['langchain', 'chat_models', 'anthropic', 'ChatAnthropic'],
+      kwargs: {},
+    }
+
+    const runId = 'run_anthropic_thinking_tokens_test'
+    const metadata = { ls_model_name: 'claude-sonnet-4-6', ls_provider: 'anthropic' }
+    handler.handleLLMStart(serialized, ['What is 27 * 43?'], runId, undefined, {}, undefined, metadata)
+
+    const rawUsage = { input_tokens: 20, output_tokens: 900, output_tokens_details: { thinking_tokens: 700 } }
+    const message = new AIMessage({
+      content: '1161',
+      response_metadata: hasUsageMetadata ? { usage: rawUsage } : {},
+      usage_metadata: hasUsageMetadata ? { input_tokens: 20, output_tokens: 900, total_tokens: 920 } : undefined,
+    })
+
+    handler.handleLLMEnd(
+      { generations: [[{ text: '1161', message }]], llmOutput: hasUsageMetadata ? {} : { usage: rawUsage } },
+      runId
+    )
+
+    expect(mockPostHogClient.capture).toHaveBeenCalledTimes(1)
+    const [captureCall] = (mockPostHogClient.capture as vi.Mock).mock.calls
+
+    expect(captureCall[0].properties['$ai_output_tokens']).toBe(900)
+    expect(captureCall[0].properties['$ai_reasoning_tokens']).toBe(700)
+  })
+
   it('should preserve Anthropic cache creation TTLs from Bedrock Converse response metadata', async () => {
     const serialized = {
       lc: 1,

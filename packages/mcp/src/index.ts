@@ -27,6 +27,7 @@ import {
   newSessionId,
 } from './extensions/session'
 import { validateServerBuild } from './extensions/server-build'
+import { warnIfVulnerableMcpSdk } from './extensions/sdk-advisories'
 import { instrumentLowLevelServer } from './extensions/instrument-lowlevel'
 import { instrumentHighLevelServer } from './extensions/instrument-highlevel'
 import { getFeedbackToolDescriptor, resolveCollectFeedbackOptions } from './extensions/feedback'
@@ -81,6 +82,7 @@ function instrument(server: unknown, posthog: PostHog, options: MCPAnalyticsOpti
     }
 
     const validatedServer = isCompatibleServerType(server, logger)
+    warnIfVulnerableMcpSdk(validatedServer, options?.logger ? logger : undefined)
     const lowLevelServer = getLowLevelServer(validatedServer)
     const existingData = getServerTrackingData(lowLevelServer)
 
@@ -376,6 +378,7 @@ export type {
   CollectFeedbackConfig,
   InitializeCaptureData,
   InputAliasMap,
+  InputRequiredCaptureData,
   McpAnalytics,
   McpCaptureCommon,
   MCPAnalyticsContextOptions,

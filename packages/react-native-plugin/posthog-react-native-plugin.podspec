@@ -63,6 +63,19 @@ Pod::Spec.new do |s|
     if conflict
       raise "#{s.name} can't be installed with the `#{conflict}` pod: it brings posthog-ios 3.x, whose `PostHog` module clashes with the posthog-ios 4.x Swift package that #{s.name} uses, and the Xcode build fails with `Redefinition of module 'PostHog'`. #{conflict_fixes[conflict]}"
     end
+    # Before Xcode 26.3, posthog-ios builds without session replay and crash reporting
+    # when it is added at project level, as `spm_dependency` does, and this plugin's
+    # Swift then fails to compile. This reads the Xcode that `pod install` runs under.
+    # If your build step uses a newer Xcode than that, set the opt-out variable. The
+    # check only applies when a target uses the plugin, on any platform: the plugin's
+    # `errorTrackingConfig.autoCapture` line is outside its `os(iOS)` blocks, so macOS
+    # fails the same way. It is skipped when `xcodebuild` is missing or unreadable.
+    if plugin_targets.any? && ENV['POSTHOG_SKIP_XCODE_VERSION_CHECK'] != '1'
+      xcode_version = (`xcodebuild -version 2>/dev/null`[/^Xcode (\d+(?:\.\d+)*)/, 1] rescue nil)
+      if xcode_version && Gem::Version.new(xcode_version) < Gem::Version.new('26.3')
+        raise "#{s.name} #{s.version} needs Xcode 26.3 or later, but `pod install` is running with Xcode #{xcode_version}. Before 26.3, posthog-ios builds without session replay and crash reporting when added with `spm_dependency`, so the plugin fails to compile. Select Xcode 26.3 or later (on EAS, use an image that has it). If your build step already uses a newer Xcode than the one `pod install` sees, set POSTHOG_SKIP_XCODE_VERSION_CHECK=1."
+      end
+    end
   end
   spm_dependency(s,
     url: 'https://github.com/PostHog/posthog-ios.git',

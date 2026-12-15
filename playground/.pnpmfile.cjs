@@ -6,11 +6,8 @@ module.exports = {
             function rewriteLocalDeps(deps) {
                 if (deps) {
                     for (const dep in deps) {
-                        if (
-                            dep === 'posthog-react-native-session-replay' ||
-                            // hog's platform binaries are published from PostHog/posthog, not built here.
-                            dep.startsWith('@posthog/hog-')
-                        ) {
+                        // hog's platform binaries are published from PostHog/posthog, not built here.
+                        if (dep.startsWith('@posthog/hog-')) {
                             continue
                         }
                         if (dep.startsWith('posthog') || dep.startsWith('@posthog')) {

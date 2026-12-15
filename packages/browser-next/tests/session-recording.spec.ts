@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { createPostHog as createRoot } from '../src/composition/npm/index'
 import { createSessionRecording } from '../src/products/session-recording/session-recording'
+import { createReplayTriggerHost } from '../src/products/session-recording/replay-trigger-host'
+import { flags } from '../src/products/flags/flags'
 import type { BrowserExtension } from '../src/core/context/browser-client'
 import type { IPostHog } from '../src/core/types'
 import { MutationThrottler } from '@posthog/browser-common/replay/mutation-throttler'
@@ -962,6 +964,8 @@ describe('session recording ingestion controls', () => {
         const flags = {
             name: 'featureFlags',
             setup() {},
+            getFeatureFlag: () => undefined,
+            getAllFeatureFlags: () => [],
             onFeatureFlags(callback: (flags: any[], errorsLoading: boolean) => void) {
                 publish = (results) => callback(results, false)
                 return { dispose() {} }
@@ -984,6 +988,8 @@ describe('session recording ingestion controls', () => {
         const flags = {
             name: 'featureFlags',
             setup() {},
+            getFeatureFlag: () => undefined,
+            getAllFeatureFlags: () => [],
             onFeatureFlags(callback: (flags: any[], errorsLoading: boolean) => void) {
                 publish = (results) => callback(results, false)
                 return { dispose() {} }
@@ -1000,6 +1006,69 @@ describe('session recording ingestion controls', () => {
         publish!([{ key: 'replay-flag', enabled: true, variant: 'control' }])
 
         expect(status(posthog)).toBe('buffering')
+    })
+
+    describe('linked flag observation', () => {
+        const flagCalledEvents = (captured: ReturnType<typeof vi.fn>) =>
+            captured.mock.calls.map(([event]) => event).filter((event) => event.event === '$feature_flag_called')
+
+        it('follows the linked flag without sending $feature_flag_called', async () => {
+            const product = flags({
+                featureFlagEvaluation: false,
+                bootstrap: { featureFlags: { 'replay-flag': true } },
+            })
+            const { replay, posthog } = await setup({ linkedFlag: 'replay-flag' }, {}, { extensions: [product] })
+            const captured = vi.fn()
+            posthog.onEvent(captured)
+            await started(replay)
+            await vi.waitFor(() => expect(status(posthog)).toBe('active'))
+
+            product.updateFlags({ 'replay-flag': false })
+            expect(status(posthog)).toBe('buffering')
+            product.updateFlags({ 'replay-flag': true })
+            expect(status(posthog)).toBe('active')
+
+            expect(flagCalledEvents(captured)).toHaveLength(0)
+        })
+
+        it('gives the trigger matching no flag reads or capture checks', async () => {
+            const { posthog } = await setup({})
+            const triggerHost = createReplayTriggerHost(posthog)
+
+            expect(triggerHost).not.toHaveProperty('featureFlags')
+            expect(triggerHost).not.toHaveProperty('is_capturing')
+        })
+
+        it('disposes the flags subscription when the first flags callback stops replay', async () => {
+            const product = flags({
+                featureFlagEvaluation: false,
+                bootstrap: { featureFlags: { 'replay-flag': true } },
+            })
+            const dispose = vi.fn()
+            const delivered = vi.fn()
+            const stopReplay = vi.fn()
+            const subscribe = product.onFeatureFlags.bind(product)
+            product.onFeatureFlags = (callback) => {
+                const subscription = subscribe((...args) => {
+                    delivered()
+                    callback(...args)
+                    stopReplay()
+                })
+                return {
+                    dispose: () => {
+                        dispose()
+                        subscription.dispose()
+                    },
+                }
+            }
+            const { replay } = await setup({ linkedFlag: 'replay-flag' }, {}, { extensions: [product] })
+            stopReplay.mockImplementation(() => replay.stopSessionRecording())
+            await vi.waitFor(() => expect(delivered).toHaveBeenCalledTimes(1))
+
+            expect(dispose).toHaveBeenCalledTimes(1)
+            product.updateFlags({ 'replay-flag': 'variant' })
+            expect(delivered).toHaveBeenCalledTimes(1)
+        })
     })
 
     it('pauses on a blocklisted URL', async () => {

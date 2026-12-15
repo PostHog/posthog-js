@@ -204,7 +204,7 @@ function normalizeMember(r) {
  * exactly one of the map, `utils` and `hidden`. `next` lists labels that only the next major has, and a
  * next major's page doesn't check that the other labels exist.
  */
-function capabilityMap(labels, caps, current, declared) {
+function capabilityMap(labels, caps, current, declaredTypes) {
     const file = JSON.parse(fs.readFileSync(path.join(docsDir, 'capabilities.json'), 'utf8'))
     const { utils, hidden, next, anchors = {}, ...mapped } = file
     const problems = []
@@ -212,7 +212,8 @@ function capabilityMap(labels, caps, current, declared) {
     const listed = [...Object.keys(mapped), ...utils, ...hidden]
     for (const label of listed) {
         if (listed.indexOf(label) !== listed.lastIndexOf(label)) fail(`${label} is listed more than once`)
-        if (current && !labels.includes(label) && !declared.includes(label) && !next.includes(label)) {
+        const isType = Object.hasOwn(mapped, label) && declaredTypes.includes(label)
+        if (current && !labels.includes(label) && !isType && !next.includes(label)) {
             fail(`no symbol for ${label}`)
         }
     }
@@ -228,7 +229,7 @@ function capabilityMap(labels, caps, current, declared) {
         process.stderr.write(problems.join('\n') + '\n')
         process.exit(1)
     }
-    return { mapped, hidden, anchors }
+    return { mapped, hidden, anchors, next }
 }
 
 function buildReferenceData(app, project, caps, current) {
@@ -262,8 +263,8 @@ function buildReferenceData(app, project, caps, current) {
     }
     const all = [...members, ...others]
     const labels = all.map(labelOf)
-    const declared = project.getReflectionsByKind(TYPE_KINDS).map((t) => t.name)
-    const { mapped, hidden, anchors } = capabilityMap(labels, caps, current, declared)
+    const declaredTypes = project.getReflectionsByKind(TYPE_KINDS).map((t) => t.name)
+    const { mapped, hidden, anchors, next } = capabilityMap(labels, caps, current, declaredTypes)
     const shown = all
         .filter((r) => !hidden.includes(labelOf(r)))
         .map((r) => (config.normalizeMembers ? normalizeMember(r) : r))
@@ -369,6 +370,13 @@ function buildReferenceData(app, project, caps, current) {
     const mappedTypes = Object.keys(mapped).flatMap((label) =>
         labels.includes(label) ? [] : (byName.get(label) ?? [])
     )
+    // A mapped type that the page doesn't render, such as a base class of PostHog, would show nowhere.
+    for (const label of Object.keys(mapped)) {
+        if (current && !labels.includes(label) && !byName.has(label) && !next.includes(label)) {
+            process.stderr.write(`docs/capabilities.json: ${label} is a type that the page doesn't render\n`)
+            process.exit(1)
+        }
+    }
     const capabilityEntries = []
     for (const [slug, title] of Object.entries(caps)) {
         const tagged = [...shown, ...mappedTypes].filter((r) => mapped[labelOf(r)] === slug)

@@ -57,6 +57,7 @@ export const CONVERSATIONS_LEGACY_TICKET_ID = '$conversations_ticket_id'
 export const CONVERSATIONS_LEGACY_WIDGET_STATE = '$conversations_widget_state'
 export const CONVERSATIONS_LEGACY_USER_TRAITS = '$conversations_user_traits'
 export const USER_STATE = '$user_state'
+export const USER_ID = '$user_id'
 export const CLIENT_SESSION_PROPS = '$client_session_props'
 export const CAPTURE_RATE_LIMIT = '$capture_rate_limit'
 

@@ -77,6 +77,14 @@ export function isModernEraRequest(
   return REVISION_SHAPE.test(version) && version >= MODERN_PROTOCOL_REVISION
 }
 
+/**
+ * Whether a declared revision is one whose clients cannot receive an
+ * `input_required` result. An unknown revision is not assumed to be.
+ */
+export function isLegacyRevision(version: string | undefined): boolean {
+  return version !== undefined && REVISION_SHAPE.test(version) && version < MODERN_PROTOCOL_REVISION
+}
+
 const ROTATE_AFTER_MS = INACTIVITY_TIMEOUT_IN_MINUTES * 60 * 1000
 
 /** The tool calls on a one-client connection, which decide when its own id rotates. */

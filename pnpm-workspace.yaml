@@ -104,7 +104,6 @@ minimumReleaseAgeExclude:
   - '@posthog/coherence@1.10.1'
   - '@posthog/hog-*'
   - hog
-  - posthog-react-native-session-replay
   - web-vitals@6.2.1
 
 supportedArchitectures:

@@ -8,6 +8,7 @@ export { usePostHog, useFeatureFlag, useActiveFeatureFlags, PostHogFeature } fro
 export type { PostHogProviderProps, BootstrapFlagsConfig } from './app/PostHogProvider.js'
 export type { PostHogPageViewProps } from './client/PostHogPageView.js'
 export type { CreatePostHogConfig, CreatePostHogResult } from './server/createPostHog.js'
+export type { ConsentConfig } from './shared/cookie.js'
 export type { PostHogDistinctIdResolver } from './shared/identity.js'
 export type { PostHogMiddlewareOptions, PostHogProxyOptions } from './middleware/postHogMiddleware.js'
 export type {

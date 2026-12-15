@@ -67,6 +67,18 @@ function getExceptionStatus(exception: unknown): number | undefined {
     const status = (exception as any).getStatus()
     return typeof status === 'number' ? status : undefined
   }
+  // Nest also accepts http-errors instances, which have status fields instead of getStatus().
+  if (
+    exception instanceof Error &&
+    'statusCode' in exception &&
+    typeof exception.statusCode === 'number' &&
+    'status' in exception &&
+    exception.status === exception.statusCode &&
+    'expose' in exception &&
+    typeof exception.expose === 'boolean'
+  ) {
+    return exception.statusCode
+  }
   return undefined
 }
 

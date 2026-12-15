@@ -20,6 +20,8 @@ const lazyLoadedJSFiles = [
     'web-vitals',
     'web-vitals-with-attribution',
     'dead-clicks-autocapture',
+    'web-experiments',
+    'webmcp',
 ]
 
 export type WindowWithPostHog = typeof globalThis & {

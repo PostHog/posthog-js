@@ -1,6 +1,6 @@
 # Getting started
 
-The Node.js SDK runs on your server, on Node.js 20 or later.
+The Node.js SDK runs on your server, on Node.js 22.22 or later.
 
 To send your first event, install `posthog-node`, create one client with your project token and host from your [project settings](https://app.posthog.com/project/settings), and call `capture` with a `distinctId` and an event name.
 

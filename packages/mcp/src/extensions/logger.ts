@@ -41,6 +41,14 @@ export function createLogger(logger: LoggerFn | undefined): LoggerFn {
   return logger ? (message) => writeLog(logger, message) : log
 }
 
+/**
+ * For a mistake the host has to hear about, so it is visible without a logger.
+ * `console.warn` writes to stderr, which the STDIO transport leaves to logging.
+ */
+export function warn(message: string): void {
+  writeLog(activeLogger ?? ((text) => console.warn(`[PostHog] ${text}`)), message)
+}
+
 /** Logs through the legacy module-level logger configured by {@link setLogger}. */
 export function log(message: string): void {
   writeLog(activeLogger, message)

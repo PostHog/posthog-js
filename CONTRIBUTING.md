@@ -7,7 +7,7 @@ This is a pnpm monorepo containing multiple PostHog JavaScript SDKs and developm
 **Key Information:**
 
 - Development Node Version: `24.x` (see `.nvmrc` and `package.json`)
-- Package Manager: `pnpm@11.7.0` (see `package.json`)
+- Package Manager: `pnpm@11.29.0` (see `package.json`)
 - TypeScript Catalogs: `catalog:native` pins `7.0.2`; the default `catalog:` retains `5.8.2` for legacy tooling (see `pnpm-workspace.yaml`)
 - Main Branch: `main`
 
@@ -80,13 +80,13 @@ Some packages have their own contributor guides with extra package-level checks:
 ## Workspace
 
 - This repository is structured as a pnpm workspace and each SDK and tooling package is a member of this global workspace.
-- Example and playground projects are independent pnpm workspaces. Run `pnpm install` inside the specific project folder. Projects using the shared `.pnpmfile.cjs` rewrite PostHog dependencies to local tarballs, with exclusions such as hog's `@posthog/hog-*` binaries and `posthog-react-native-session-replay`. Check the project's `pnpm-workspace.yaml` and referenced pnpmfile for its exact behavior.
+- Example and playground projects are independent pnpm workspaces. Run `pnpm install` inside the specific project folder. Projects using the shared `.pnpmfile.cjs` rewrite PostHog dependencies to local tarballs, with exclusions such as hog's `@posthog/hog-*` binaries. Check the project's `pnpm-workspace.yaml` and referenced pnpmfile for its exact behavior.
 
 ## Dependency cooldown
 
 Every pnpm workspace, including independent examples, playgrounds, and CI fixtures, sets `minimumReleaseAge: 10080` (seven days). Root workspace members inherit the root policy. Shared `.pnpmfile.cjs` hooks must not lower it. The similarly named `min-release-age` setting in `.npmrc` is not a substitute for pnpm's workspace setting.
 
-Each independent workspace pins a pnpm version with cooldown support in `package.json`. Support starts at pnpm 10.16.0. Existing older pnpm 10 projects use 10.33.0 to avoid a major-version migration; previously unpinned workspaces use the root's 11.7.0. Both support the cooldown. A global pnpm version is not sufficient because project pins can select a different version.
+Each independent workspace pins a pnpm version with cooldown support in `package.json`. Support starts at pnpm 10.16.0. Existing older pnpm 10 projects use 10.34.9 to avoid a major-version migration; previously unpinned workspaces use the root's 11.29.0. Both support the cooldown. A global pnpm version is not sufficient because project pins can select a different version.
 
 Run `pnpm --version` and `pnpm config get minimumReleaseAge` inside the project to verify the selected version and effective policy, including hook overrides. Corepack and pnpm's own version manager use separate caches. With Corepack, run `corepack install` inside the project if its pinned version is not cached. Use the Node version from `.nvmrc` for repository development.
 
@@ -143,6 +143,9 @@ pnpm lint:fix
 # Create tarballs for all packages
 pnpm package
 
+# Smoke test the tarballs, including that consumers can resolve every bare import in the published types and JavaScript
+pnpm check:package-tarballs
+
 # Watch mode - auto-regenerate tarballs on changes
 pnpm package:watch
 
@@ -165,6 +168,14 @@ The contract checks production TypeScript using the existing compiler and compil
 Builds already perform different kinds of checking: browser, React Native and Convex compile with TypeScript, Next compiles with tsgo, the native plugin uses Bob's TypeScript target, Rslib generates declarations, and AI/React/web use tsdown declaration generation. These build paths remain unchanged. The explicit command provides consistent whole-source coverage independent of which bundler emits declarations; do not add a second Turbo invocation inside package scripts or prepend redundant checks to SDK builds. rrweb retains its mandatory pre-build semantic gate described below.
 
 The Library checks unit job runs `pnpm check-types` for every package. `pnpm test:build-graph` discovers SDK and rrweb manifests to enforce coverage and dependency ordering, and injects a semantic error into a temporary workspace to verify that the root command fails even when builds succeed. New SDK packages must provide a semantic `check-types` leaf task. Do not weaken compiler options or replace semantic checking with transpilation/declaration-only validation.
+
+### Published declaration imports
+
+Workspace hoisting lets a package's emitted `.d.ts` files import a package that's only in its `devDependencies`, such as `@types/express` in #6078. `check:package-tarballs` reads each packed tarball and fails when its published types import a package that its `dependencies` or `peerDependencies` don't declare (directly or through `@types/*`). It also fails when a package without `engines.node` imports a Node.js built-in, or when the root types entry imports an optional peer, which every consumer would then need. Import optional peers only from a subpath that their users opt into, or use local structural types like `extensions/nestjs.ts` in posthog-node. `scripts/check-package-declarations.js` lists the few accepted exceptions with their reasons; the check fails when an entry no longer applies.
+
+### Published JavaScript imports
+
+Bundlers follow every static import in a package, so an optional peer imported from the root entry point is bundled when installed and breaks the build when missing, as in #5872. Hiding the specifier in a variable keeps webpack and Vite out, but minifiers such as Bun's copy a constant back into the `import()` call, and Bun then tries to resolve it (#6081). `check:package-tarballs` bundles each published entry point with esbuild, before and after minifying with terser, and fails when a bundler would resolve a package the manifest doesn't declare, when minifying reveals an import that isn't a required dependency, or when the root entry point imports an optional peer. Pass a hidden specifier as a default parameter value, which minifiers don't inline. `scripts/check-package-imports.js` lists the accepted exceptions with their reasons.
 
 ### rrweb declaration builds
 

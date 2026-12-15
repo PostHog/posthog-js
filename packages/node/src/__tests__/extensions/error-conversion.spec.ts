@@ -29,6 +29,13 @@ describe('error conversion', () => {
     return await errorPropertiesBuilder.modifyFrames($exception_list)
   }
 
+  it('keeps the exception when a file name has a bare percent sign', async () => {
+    const error = new Error('boom')
+    error.stack = 'Error: boom\n    at run (file:///srv/50%25.js:3:5)'
+    const [exception] = await getExceptionList(error)
+    expect(exception.stacktrace?.frames?.[0]).toMatchObject({ module: '50%' })
+  })
+
   it('should create an exception list from a string', async () => {
     const exceptionList = await getExceptionList('My string error')
     expect(exceptionList.length).toEqual(1)

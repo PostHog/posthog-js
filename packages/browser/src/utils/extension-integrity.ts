@@ -17,4 +17,6 @@ export const EXTENSION_INTEGRITY: Record<string, string> = {
         'sha384-~web-vitals-with-attribution-soft-navs.js~~~~~~~~~~~~~~~~~~~~~~~',
     'web-vitals-with-attribution.js': 'sha384-~web-vitals-with-attribution.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'web-vitals.js': 'sha384-~web-vitals.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+    'web-experiments.js': 'sha384-~web-experiments.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+    'webmcp.js': 'sha384-~webmcp.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
 }

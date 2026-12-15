@@ -41,6 +41,21 @@ export const PERSONAL_DATA_URL_PARAMS = /* @__PURE__ */ (() => [
     'sscid',
 ])()
 
+const decodeQueryKey = (key: string): string => {
+    const withSpaces = key.replace(/\+/g, ' ')
+    try {
+        return decodeURIComponent(withSpaces)
+    } catch {
+        return withSpaces.replace(/(?:%[0-9a-fA-F]{2})+/g, (seq) => {
+            try {
+                return decodeURIComponent(seq)
+            } catch {
+                return seq.replace(/%[0-7][0-9a-fA-F]/g, (ascii) => decodeURIComponent(ascii))
+            }
+        })
+    }
+}
+
 // replace any query params in the url with the provided mask value. Tries to keep the URL as instant as possible,
 // including preserving malformed text in most cases
 export const maskQueryParams = function <T extends string | undefined>(
@@ -48,7 +63,7 @@ export const maskQueryParams = function <T extends string | undefined>(
     maskedParams: string[] | undefined,
     mask: string
 ): T extends string ? string : undefined {
-    if (!url || !maskedParams || !maskedParams.length) {
+    if (!url || !maskedParams || !maskedParams.length || !url.includes('?')) {
         return url as any
     }
 
@@ -59,9 +74,21 @@ export const maskQueryParams = function <T extends string | undefined>(
     const hash = splitHash[1]
 
     const splitQuery: string[] = withoutHash.split(/\?(.*)/)
-    const queryString: string = splitQuery[1]!
+    const queryString = splitQuery[1]
+    if (queryString == null) {
+        return url as any
+    }
+
+    const maskedParamSet = new Set(maskedParams)
+    const isMaskedKey = (rawKey: string): boolean => {
+        if (maskedParamSet.has(rawKey)) {
+            return true
+        }
+        return (rawKey.includes('%') || rawKey.includes('+')) && maskedParamSet.has(decodeQueryKey(rawKey))
+    }
+
     const urlWithoutQueryAndHash: string = splitQuery[0]!
-    const queryParts = (queryString || '').split('&')
+    const queryParts = queryString.split('&')
 
     // use an array of strings rather than an object to preserve ordering and duplicates
     const paramStrings: string[] = []
@@ -70,7 +97,7 @@ export const maskQueryParams = function <T extends string | undefined>(
         // Check nested keys too, but mask a listed value through to the next &.
         const pieces = queryParts[i]!.split('?')
         let j = 0
-        while (j < pieces.length && !maskedParams.includes(pieces[j]!.split('=')[0]!)) {
+        while (j < pieces.length && !isMaskedKey(pieces[j]!.split('=')[0]!)) {
             j++
         }
         if (j < pieces.length) {
@@ -85,10 +112,7 @@ export const maskQueryParams = function <T extends string | undefined>(
         }
     }
 
-    let result = urlWithoutQueryAndHash
-    if (queryString != null) {
-        result += '?' + paramStrings.join('&')
-    }
+    let result = urlWithoutQueryAndHash + '?' + paramStrings.join('&')
     if (hash != null) {
         result += '#' + hash
     }

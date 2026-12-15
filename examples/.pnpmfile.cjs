@@ -7,7 +7,7 @@ module.exports = {
                 if (deps) {
                     for (const dep in deps) {
                         if (
-                            ['posthog-react-native-plugin', 'posthog-react-native-session-replay'].includes(dep) ||
+                            dep === 'posthog-react-native-plugin' ||
                             // hog's platform binaries are published from PostHog/posthog, not built here.
                             dep.startsWith('@posthog/hog-')
                         ) {

@@ -1,5 +1,39 @@
 # @posthog/nextjs-config
 
+## 1.14.2
+
+### Patch Changes
+
+- [#6151](https://github.com/PostHog/posthog-js/pull/6151) [`cdc4330`](https://github.com/PostHog/posthog-js/commit/cdc43305e1752274b5fbfd509dedbebba65ce442) Thanks [@ablaszkiewicz](https://github.com/ablaszkiewicz)! - The webpack plugin now uploads source maps as soon as webpack writes them, ahead of other plugins' steps at that point, and deletes them only when the build is done. Before, it uploaded at the end of the build, after a plugin such as Sentry's had already deleted the browser maps. A Next.js app that also uses `@sentry/nextjs` then uploaded no browser maps, its client stack traces stayed minified, and hog reported that it found no artifacts. Turbopack builds are unchanged.
+  (2026-12-10)
+- Updated dependencies [[`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f), [`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f), [`cdc4330`](https://github.com/PostHog/posthog-js/commit/cdc43305e1752274b5fbfd509dedbebba65ce442)]:
+  - posthog-js@1.458.7
+  - @posthog/webpack-plugin@1.10.2
+
+## 1.14.1
+
+### Patch Changes
+
+- [#6121](https://github.com/PostHog/posthog-js/pull/6121) [`9c1a810`](https://github.com/PostHog/posthog-js/commit/9c1a810df00b18351753a095708cc3c3137b51dd) Thanks [@ablaszkiewicz](https://github.com/ablaszkiewicz)! - A build no longer fails when it gives hog no credentials, such as before `hog auth login` or in a pull-request build without the key: it skips the source map upload, deletes the maps when `deleteAfterUpload` is on, and keeps building whatever `failOnError` says. A CI run that its OIDC trust policy doesn't cover counts as having no credentials too, including one whose policy stopped matching, since hog can't tell it from a run the policy leaves out, such as a pull request. A build with a personal API key, in its environment or in the file `HOG_DOTENV_FILE` names, still follows `failOnError` when hog stops for a person, because the key needs fixing. The skip prints a warning rather than an error. Maps that were neither uploaded nor deleted now stop the build in the rollup plugin and Nuxt too, Nuxt also deletes server maps that weren't uploaded, and the webpack plugin deletes a map that `output.sourceMapFilename` put in another folder.
+  (2026-12-10)
+- Updated dependencies [[`9c1a810`](https://github.com/PostHog/posthog-js/commit/9c1a810df00b18351753a095708cc3c3137b51dd), [`66a4ed5`](https://github.com/PostHog/posthog-js/commit/66a4ed50f3c652eccf536d303658907f6dbdc894)]:
+  - @posthog/plugin-utils@2.2.1
+  - @posthog/webpack-plugin@1.10.1
+  - posthog-js@1.458.6
+
+## 1.14.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e)]:
+  - @posthog/webpack-plugin@1.10.0
+  - @posthog/plugin-utils@2.2.0
+
 ## 1.13.1
 
 ### Patch Changes

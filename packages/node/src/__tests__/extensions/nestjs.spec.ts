@@ -678,6 +678,36 @@ describe('PostHogInterceptor', () => {
       expect(batchCalls.length).toBe(0)
     })
 
+    it('should skip 4xx http-errors exceptions by default', async () => {
+      const error = Object.assign(new Error('Not Found'), { status: 404, statusCode: 404, expose: true })
+      const context = createMockContext({ statusCode: 200 })
+
+      await expect(lastValueFrom(interceptor.intercept(context, createMockCallHandler(error)))).rejects.toBe(error)
+      await waitForFlushTimer(posthog)
+
+      expect(captureRequests(mockedFetch)).toHaveLength(0)
+    })
+
+    it('should capture the status of 5xx http-errors exceptions', async () => {
+      const error = Object.assign(new Error('Service Unavailable'), { status: 503, statusCode: 503, expose: false })
+      const context = createMockContext({ statusCode: 200 })
+
+      await expect(lastValueFrom(interceptor.intercept(context, createMockCallHandler(error)))).rejects.toBe(error)
+      await waitForFlushTimer(posthog)
+
+      expect(getLastBatchEvents()![0].properties.$response_status_code).toBe(503)
+    })
+
+    it('should not interpret an application error with only statusCode as an http-errors exception', async () => {
+      const error = Object.assign(new Error('Application error'), { statusCode: 404 })
+      const context = createMockContext({ statusCode: 500 })
+
+      await expect(lastValueFrom(interceptor.intercept(context, createMockCallHandler(error)))).rejects.toBe(error)
+      await waitForFlushTimer(posthog)
+
+      expect(getLastBatchEvents()![0].properties.$response_status_code).toBe(500)
+    })
+
     it('should capture 5xx HttpException-like errors', async () => {
       const error: any = new Error('Service Unavailable')
       error.getStatus = () => 503
@@ -694,6 +724,17 @@ describe('PostHogInterceptor', () => {
   })
 
   describe('exception capture with custom minStatusToCapture', () => {
+    it('should capture http-errors 4xx exceptions when configured to include them', async () => {
+      const interceptor = new PostHogInterceptor(posthog, { captureExceptions: { minStatusToCapture: 400 } })
+      const error = Object.assign(new Error('Not Found'), { status: 404, statusCode: 404, expose: true })
+      const context = createMockContext({ statusCode: 200 })
+
+      await expect(lastValueFrom(interceptor.intercept(context, createMockCallHandler(error)))).rejects.toBe(error)
+      await waitForFlushTimer(posthog)
+
+      expect(getLastBatchEvents()![0].properties.$response_status_code).toBe(404)
+    })
+
     it('should capture 4xx when minStatusToCapture is set to 400', async () => {
       const interceptor = new PostHogInterceptor(posthog, {
         captureExceptions: { minStatusToCapture: 400 },

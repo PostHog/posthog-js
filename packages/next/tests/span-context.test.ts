@@ -23,7 +23,7 @@ describe('Next.js optional span context', () => {
     let client: PostHog
     let provider: BasicTracerProvider
     let exporter: InMemorySpanExporter
-    const config = { apiKey: 'phc_test', options: { host: 'https://example.com' } }
+    const config = { projectToken: 'phc_test', options: { host: 'https://example.com' } }
 
     beforeAll(() => context.setGlobalContextManager(manager.enable()))
     afterAll(() => {
@@ -33,7 +33,11 @@ describe('Next.js optional span context', () => {
     beforeEach(() => {
         client = new PostHog('phc_test', {
             disableCompression: true,
-            fetch: async () => ({ status: 200, text: async () => '{}', json: async () => ({}) }),
+            fetch: async () => ({
+                status: 200,
+                text: async () => '{"results":{}}',
+                json: async () => ({ results: {} }),
+            }),
         })
         cachedClient.mockResolvedValue(client)
         const defaultHeaders = new Headers({
@@ -145,7 +149,22 @@ describe('Next.js optional span context', () => {
             expect(requestClient.getContext()?.distinctId).toBe('trusted-person')
         )
         expect(getDistinctId).toHaveBeenCalledTimes(1)
-        expect(cachedClient).toHaveBeenLastCalledWith(config.apiKey, config.options)
+        expect(cachedClient).toHaveBeenLastCalledWith(config.projectToken, config.options)
+    })
+
+    it.each([
+        ['deprecated apiKey', { apiKey: 'phc_legacy' }, 'phc_legacy'],
+        ['projectToken over deprecated apiKey', { projectToken: 'phc_new', apiKey: 'phc_legacy' }, 'phc_new'],
+    ])('accepts %s in createContextSpanProcessor and withPostHogContext', async (_case, tokenConfig, expected) => {
+        const options = { host: 'https://example.com' }
+        const bridge = createPostHogSpanContext({ ...tokenConfig, options })
+
+        await bridge.createContextSpanProcessor()
+        expect(cachedClient).toHaveBeenLastCalledWith(expected, options)
+
+        cachedClient.mockClear()
+        await bridge.withPostHogContext(() => undefined)
+        expect(cachedClient).toHaveBeenLastCalledWith(expected, options)
     })
 
     it.each(['success', 'failure'])('keeps context for async SDK work after %s', async (outcome) => {
@@ -251,5 +270,90 @@ describe('Next.js optional span context', () => {
         expect(exporter.getFinishedSpans().map((span) => span.attributes)).toEqual(
             expect.arrayContaining([{ sessionId: 'first' }, { sessionId: 'second' }])
         )
+    })
+
+    it('applies trusted getDistinctId from createPostHog().getPostHog() inside withPostHogContext without getDistinctId', async () => {
+        const { bridge } = await setup()
+        const { getPostHog } = createPostHog({ ...config, getDistinctId: () => 'trusted-person' })
+
+        const captured = new Promise<string>((resolve) =>
+            client.on('capture', (message) => resolve(message.distinct_id))
+        )
+
+        await bridge.withPostHogContext(async (requestClient) => {
+            expect(requestClient.getContext()?.distinctId).toBe('header-person')
+            const scoped = await getPostHog()
+            expect(scoped.getContext()?.distinctId).toBe('trusted-person')
+            scoped.capture({ event: 'trusted_event' })
+        })
+
+        expect(await captured).toBe('trusted-person')
+    })
+
+    it('guards shared singleton mutators on the non-opted-out client passed to withPostHogContext', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const shutdownSpy = vi.spyOn(client, 'shutdown')
+        const overrideSpy = vi.spyOn(client, 'overrideFeatureFlags')
+        const onSpy = vi.spyOn(client, 'on')
+        const { bridge } = await setup()
+
+        try {
+            await bridge.withPostHogContext(async (requestClient) => {
+                await expect(requestClient.shutdown()).resolves.toBeUndefined()
+                requestClient.overrideFeatureFlags(['flag-a'])
+                const unsubscribe = (requestClient as any).on('capture', vi.fn())
+                expect(typeof unsubscribe).toBe('function')
+                expect(() => unsubscribe()).not.toThrow()
+            })
+
+            expect(shutdownSpy).not.toHaveBeenCalled()
+            expect(overrideSpy).not.toHaveBeenCalled()
+            expect(onSpy).not.toHaveBeenCalled()
+            expect(warnSpy).toHaveBeenCalledTimes(3)
+        } finally {
+            warnSpy.mockRestore()
+            shutdownSpy.mockRestore()
+            overrideSpy.mockRestore()
+            onSpy.mockRestore()
+        }
+    })
+
+    it.each([
+        ['consent config opt_out_capturing_by_default', { consent: { opt_out_capturing_by_default: true } }, undefined],
+        ['consent cookie 0', {}, '0'],
+    ])('drops captures and returns empty flags when opted out via %s', async (_label, overrides, consentCookie) => {
+        const captureSpy = vi.spyOn(client, 'capture')
+        const getAllFlagsSpy = vi.spyOn(client, 'getAllFlags')
+        const evaluateFlagsSpy = vi.spyOn(client, 'evaluateFlags')
+        const { bridge } = await setup(overrides)
+
+        try {
+            await requests.run(
+                {
+                    headers: new Headers({
+                        'x-posthog-session-id': 'request-session',
+                        'x-posthog-distinct-id': 'request-person',
+                    }),
+                    consent: consentCookie,
+                },
+                () =>
+                    bridge.withPostHogContext(async (requestClient) => {
+                        requestClient.capture({ event: 'dropped_event' })
+                        expect(await requestClient.getAllFlags()).toEqual({})
+                        const evaluated = await requestClient.evaluateFlags()
+                        expect(evaluated.isEnabled('flag-a')).toBe(false)
+                        expect(evaluated.getFlag('flag-a')).toBeUndefined()
+                        expect(evaluated.onlyAccessed().keys).toEqual([])
+                    })
+            )
+
+            expect(captureSpy).not.toHaveBeenCalled()
+            expect(getAllFlagsSpy).not.toHaveBeenCalled()
+            expect(evaluateFlagsSpy).not.toHaveBeenCalled()
+        } finally {
+            captureSpy.mockRestore()
+            getAllFlagsSpy.mockRestore()
+            evaluateFlagsSpy.mockRestore()
+        }
     })
 })

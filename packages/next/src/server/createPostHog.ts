@@ -1,12 +1,31 @@
 import type { PostHogOptions, IPostHog } from 'posthog-node'
 import { getRequestScopedPostHog } from './getPostHog.js'
 import type { PostHogDistinctIdResolver } from '../shared/identity.js'
+import { getProjectTokenOption, type ProjectTokenOptions } from '../shared/config.js'
+import type { ConsentConfig } from '../shared/cookie.js'
 
-export interface CreatePostHogConfig {
-    /** PostHog project API key. If omitted, reads from `NEXT_PUBLIC_POSTHOG_KEY`. */
-    apiKey?: string
+export interface CreatePostHogConfig extends ProjectTokenOptions {
     /** Optional `posthog-node` configuration (e.g., `{ host: '...' }`). */
     options?: Partial<PostHogOptions>
+    /**
+     * Consent configuration matching your client-side `PostHogProvider` / `postHogMiddleware`
+     * settings (`opt_out_capturing_by_default`, `consent_persistence_name`,
+     * `opt_out_capturing_cookie_prefix`).
+     *
+     * Defaults to checking the `__ph_opt_in_out_<token>` cookie and treating users as
+     * opted in unless the cookie opts them out. When a request is opted out, `getPostHog()`
+     * returns a request-scoped opted-out client that drops captures and telemetry (including
+     * `$feature_flag_called` events) while still allowing server-side feature flag evaluation
+     * when an explicit `distinctId` is provided.
+     *
+     * @example
+     * ```ts
+     * export const { getPostHog } = createPostHog({
+     *     consent: { opt_out_capturing_by_default: true },
+     * })
+     * ```
+     */
+    consent?: ConsentConfig
     /**
      * Resolves a trusted distinct id for the current request, such as an auth
      * session user id. A non-empty result overrides the client-provided
@@ -74,6 +93,12 @@ export interface CreatePostHogResult {
  */
 export function createPostHog(config: CreatePostHogConfig = {}): CreatePostHogResult {
     return {
-        getPostHog: () => getRequestScopedPostHog(config.apiKey, config.options, config.getDistinctId),
+        getPostHog: () =>
+            getRequestScopedPostHog(
+                getProjectTokenOption(config),
+                config.options,
+                config.getDistinctId,
+                config.consent
+            ),
     }
 }

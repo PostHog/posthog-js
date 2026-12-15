@@ -17,7 +17,7 @@ import type {
   TracesConfig,
 } from '@posthog/core'
 import { ContextData, ContextOptions } from './extensions/context/types'
-import type { V1EventOptions } from './capture-v1/types'
+import type { V1EventOptions } from '@posthog/core/capture-v1'
 
 /** Processing options sent with an event to capture v1. */
 export type EventOptions = V1EventOptions
@@ -542,15 +542,16 @@ export type PostHogOptions = Omit<
   /**
    * Timeout in milliseconds for each `posthog.emails` request: a send, a status read, a preferences
    * change, or one attachment upload. Raise it when large files upload slowly. Rendering a `react`
-   * element has the same limit.
+   * element has the same limit. `shutdown()` doesn't wait past its own timeout for a request still
+   * in flight, so keep this below the shutdown timeout, 30 seconds by default.
    *
    * @default 15000
    */
   emailRequestTimeoutMs?: number
   /**
    * Number of retries for a `posthog.emails` call after a network error, a rate limit, or an
-   * unavailable service. Every retry of a send carries the same idempotency key. Set to 0 when a
-   * job runner already retries the send. A send's own `maxRetries` overrides it.
+   * unavailable service. Every retry of a send or a batch carries the same idempotency keys. Set to 0
+   * when a job runner already retries the send. A call's own `maxRetries` overrides it.
    *
    * @default 2
    */
@@ -1243,8 +1244,8 @@ export interface IPostHog {
   readonly metrics: Metrics
 
   /**
-   * @description The `posthog.emails` API: sends transactional email from PostHog email templates.
-   * Needs `secretKey`, a project secret API key with the `transactional_email:write` scope.
+   * @description The `posthog.emails` API: sends transactional email from PostHog templates or from content
+   * your code rendered, reads send status, and sets topic preferences. Needs `secretKey`.
    */
   readonly emails: Emails
 

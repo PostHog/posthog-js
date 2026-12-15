@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm'
 import type { NextConfig } from 'next'
 import * as utils from './utils'
 import { PosthogWebpackPlugin, type PluginConfig } from '@posthog/webpack-plugin'
-import { installedHogPath } from '@posthog/plugin-utils'
+import { installedHogPath, MISSING_CREDENTIALS_WARNING } from '@posthog/plugin-utils'
 import { withPostHogConfig } from './config'
 
 vi.mock('next/package.json', () => ({ default: { version: '16.3.8' } }))
@@ -527,6 +527,46 @@ describe('withPostHogConfig Turbopack sourcemap hook', () => {
       )
     }
   )
+
+  describe('when hog exits 3', () => {
+    beforeEach(() => {
+      vi.stubEnv('HOG_PERSONAL_API_KEY', '')
+      vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)
+      vi.spyOn(utils, 'resolveReleaseId').mockResolvedValue(undefined)
+      vi.spyOn(utils, 'processSourceMaps').mockRejectedValue(
+        Object.assign(new Error('Command failed with code 3'), { exitCode: 3 })
+      )
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      vi.unstubAllEnvs()
+    })
+
+    const runHook = async (sourcemaps: Partial<PluginConfig['sourcemaps']>, personalApiKey?: string) => {
+      await fs.writeFile(path.join(distDir, 'static/app.js.map'), '{}')
+      const config = await resolveNextConfig(
+        {},
+        { ...pluginConfig, personalApiKey, sourcemaps: { ...pluginConfig.sourcemaps, ...sourcemaps } }
+      )
+      return config.compiler!.runAfterProductionCompile!({ distDir, projectDir: distDir })
+    }
+
+    it('deletes unuploaded maps and keeps building without credentials, even with failOnError', async () => {
+      await expect(runHook({ failOnError: true })).resolves.toBeUndefined()
+
+      await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
+      expect(console.warn).toHaveBeenCalledWith(`[@posthog/nextjs-config] ${MISSING_CREDENTIALS_WARNING}`)
+      expect(console.error).not.toHaveBeenCalled()
+    })
+
+    it('fails with failOnError when the build gave hog a key, since the key needs fixing', async () => {
+      await expect(runHook({ failOnError: true }, 'phx_test')).rejects.toThrow('PostHog sourcemap processing failed')
+
+      await expect(fs.access(path.join(distDir, 'static/app.js.map'))).rejects.toThrow()
+    })
+  })
 
   async function turbopackHookWithCacheReadError(upload: 'fails' | 'succeeds', code: string, distDirOverride?: string) {
     vi.spyOn(utils, 'supportsTurbopackDebugIds').mockReturnValue(true)

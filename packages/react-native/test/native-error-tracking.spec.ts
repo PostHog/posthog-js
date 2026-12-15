@@ -3,14 +3,9 @@ import { PostHog } from '../src/posthog-rn'
 import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
 import { setupFetch, setupReplayV1ConfigFetch, waitForExpect, waitForNativePluginEvaluation } from './test-utils'
 
-const pluginVersion = vi.hoisted(() => ({ current: '2.12.0' as string | undefined }))
-
 vi.mock('../src/optional/OptionalPlugin', () => ({
-  get OptionalReactNativePluginVersion() {
-    return pluginVersion.current
-  },
+  OptionalReactNativePluginVersion: '3.0.0',
   OptionalReactNativePlugin: {
-    start: vi.fn(() => Promise.resolve()),
     setup: vi.fn(() => Promise.resolve()),
     startSession: vi.fn(() => Promise.resolve()),
     endSession: vi.fn(() => Promise.resolve()),
@@ -19,6 +14,9 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
     startRecording: vi.fn(() => Promise.resolve()),
     stopRecording: vi.fn(() => Promise.resolve()),
     addExceptionStep: vi.fn(() => Promise.resolve()),
+    setOptOut: vi.fn(async () => {}),
+    reset: vi.fn(async () => {}),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
 }))
 
@@ -37,9 +35,6 @@ const mockPlugin = OptionalReactNativePlugin as unknown as {
 }
 
 const resetMockPlugin = (): void => {
-  mockPlugin.start.mockImplementation(() => Promise.resolve())
-  // `setup` may have been deleted by the legacy-plugin test; restore it if so.
-  mockPlugin.setup = mockPlugin.setup ?? vi.fn()
   mockPlugin.setup.mockImplementation(() => Promise.resolve())
   mockPlugin.startSession.mockImplementation(() => Promise.resolve())
   mockPlugin.endSession.mockImplementation(() => Promise.resolve())
@@ -55,7 +50,6 @@ describe('native error tracking', () => {
 
   beforeEach(() => {
     Platform.OS = originalPlatform
-    pluginVersion.current = '2.12.0'
     resetMockPlugin()
     vi.clearAllMocks()
     setupFetch()
@@ -75,7 +69,6 @@ describe('native error tracking', () => {
     await waitForNativePluginEvaluation(posthog)
 
     expect(mockPlugin.setup).not.toHaveBeenCalled()
-    expect(mockPlugin.start).not.toHaveBeenCalled()
 
     await posthog.shutdown()
   })
@@ -118,29 +111,6 @@ describe('native error tracking', () => {
     const [, , pluginConfig] = mockPlugin.setup.mock.calls[0]
     expect(pluginConfig.errorTracking.androidNdkCrashes).toBe(true)
     expect(pluginConfig.errorTracking.nativeAutocapture).toBe(false)
-
-    await posthog.shutdown()
-  })
-
-  it('ignores androidNdkCrashes with a plugin older than 2.12.0', async () => {
-    Platform.OS = 'android'
-    pluginVersion.current = '2.11.0'
-    const posthog = new PostHog('test-token', {
-      persistence: 'memory',
-      flushInterval: 0,
-      capturePushNotificationSubscriptions: false,
-      capturePushNotificationOpened: false,
-      errorTracking: { autocapture: { androidNdkCrashes: true } },
-    })
-    const warnSpy = vi.spyOn((posthog as any)._logger, 'warn')
-
-    await posthog.ready()
-    await waitForNativePluginEvaluation(posthog)
-
-    expect(mockPlugin.setup).not.toHaveBeenCalled()
-    expect(warnSpy.mock.calls.flat().join(' ')).toContain(
-      'errorTracking.autocapture.androidNdkCrashes requires @posthog/react-native-plugin 2.12.0 or later'
-    )
 
     await posthog.shutdown()
   })
@@ -207,38 +177,6 @@ describe('native error tracking', () => {
     expect(mockPlugin.startRecording).toHaveBeenCalled()
 
     await posthog.shutdown()
-  })
-
-  it('with the legacy plugin (no setup), starts replay via start() and does not report native crash capture as started', async () => {
-    // Emulates posthog-react-native-session-replay: the legacy package has no setup().
-    delete (mockPlugin as { setup?: vi.Mock }).setup
-    // _logger only emits when debug is on (isDebug = whether debug() was called), so spy on the
-    // console and enable debug before init runs.
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
-
-    const posthog = new PostHog('test-token', {
-      persistence: 'memory',
-      flushInterval: 0,
-      enableSessionReplay: true,
-      errorTracking: { autocapture: { nativeCrashes: true } },
-    })
-    posthog.debug(true)
-
-    await posthog.ready()
-
-    await waitForExpect(100, () => {
-      expect(mockPlugin.start).toHaveBeenCalledTimes(1)
-    })
-
-    // nativeCrashes was requested but the legacy plugin can't do it: we must warn AND must
-    // not claim it started.
-    expect(warnSpy.mock.calls.flat().join(' ')).toContain('Native error tracking is not available')
-    expect(logSpy.mock.calls.flat().join(' ')).not.toContain('Native error tracking started')
-
-    await posthog.shutdown()
-    warnSpy.mockRestore()
-    logSpy.mockRestore()
   })
 
   it('routes to error-tracking-only setup() when session replay is gated off by a linked flag', async () => {

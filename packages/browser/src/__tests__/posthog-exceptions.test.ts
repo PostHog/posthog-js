@@ -76,7 +76,10 @@ describe('PostHogExceptions', () => {
             exceptions.onRemoteConfig({ ok: true, config: remoteResponse as RemoteConfig })
             expect(exceptions['_suppressionRules']).toEqual([suppressionRule])
             expect(posthog.persistence!.props[ERROR_TRACKING_SUPPRESSION_RULES]).toEqual([suppressionRule])
-            expect(new PostHogExceptions(posthog)['_suppressionRules']).toEqual([suppressionRule])
+
+            const nextPageLoad = new PostHogExceptions(posthog)
+            nextPageLoad._loadSavedSuppressionRules()
+            expect(nextPageLoad['_suppressionRules']).toEqual([suppressionRule])
         })
 
         it('does not overwrite persistence when called with empty config', () => {
@@ -87,13 +90,15 @@ describe('PostHogExceptions', () => {
                 [ERROR_TRACKING_CAPTURE_EXTENSION_EXCEPTIONS]: true,
             })
 
-            // Create new instance to pick up persisted values
+            // The next page load picks up the persisted values
             const newExceptions = new PostHogExceptions(posthog)
+            newExceptions._loadSavedSuppressionRules()
 
             // Call with empty config (server returned no setting for this feature)
             newExceptions.onRemoteConfig({ ok: true, config: {} as RemoteConfig })
 
             // Should NOT have overwritten the existing values
+            expect(newExceptions['_suppressionRules']).toEqual([suppressionRule])
             expect(posthog.persistence!.props[ERROR_TRACKING_SUPPRESSION_RULES]).toEqual([suppressionRule])
             expect(posthog.persistence!.props[ERROR_TRACKING_CAPTURE_EXTENSION_EXCEPTIONS]).toBe(true)
         })
@@ -115,6 +120,14 @@ describe('PostHogExceptions', () => {
 
             expect(posthog.persistence!.props[ERROR_TRACKING_SUPPRESSION_RULES]).toEqual([])
             expect(posthog.persistence!.props[ERROR_TRACKING_CAPTURE_EXTENSION_EXCEPTIONS]).toBe(false)
+        })
+    })
+
+    describe('_loadSavedSuppressionRules', () => {
+        it('ignores a saved value that is not a list of rules', () => {
+            posthog.persistence?.register({ [ERROR_TRACKING_SUPPRESSION_RULES]: 'not a list' })
+            exceptions._loadSavedSuppressionRules()
+            expect(exceptions['_suppressionRules']).toEqual([])
         })
     })
 

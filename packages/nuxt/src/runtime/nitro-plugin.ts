@@ -81,6 +81,8 @@ export function setupPostHogNitroPlugin({ useRuntimeConfig, onError, onClose, wr
   }
 
   if (posthogServerConfig.enableExceptionAutocapture) {
+    const stripUrlHash =
+      (posthogServerConfig.disableCaptureUrlHashes ?? posthogServerConfig.disable_capture_url_hashes) === true
     onError((error, request) => {
       const props: JsonType = {
         $process_person_profile: false,
@@ -90,7 +92,7 @@ export function setupPostHogNitroPlugin({ useRuntimeConfig, onError, onClose, wr
           // Prefix origin-form targets to preserve leading double slashes as part of the path.
           const target = request.path.startsWith('/') ? `http://localhost${request.path}` : request.path
           const url = new URL(target, 'http://localhost')
-          props.path = url.pathname + (posthogServerConfig.disable_capture_url_hashes === true ? '' : url.hash)
+          props.path = url.pathname + (stripUrlHash ? '' : url.hash)
         } catch {
           // A malformed request URL must not prevent capturing the original exception.
         }
@@ -105,7 +107,11 @@ export function setupPostHogNitroPlugin({ useRuntimeConfig, onError, onClose, wr
       client.withContext(
         scope,
         () => {
-          client.captureException(error, scope.distinctId ?? uuidv7(), props)
+          client.captureException(error, {
+            distinctId: scope.distinctId ?? uuidv7(),
+            properties: props,
+            options: { process_person_profile: false },
+          })
         },
         { fresh: true }
       )

@@ -1,0 +1,683 @@
+import { safeSetTimeout, uuidv7, type Logger, type PostHogEventProperties } from '@posthog/core'
+import {
+  canonicalizeUuid,
+  serializeV1Event,
+  utf8Length,
+  wireProblem,
+  type CaptureDroppedEvent,
+  type SerializedV1Event,
+  type V1CaptureSender,
+  type V1RequestIdentity,
+  type V1SendDeferral,
+} from '@posthog/core/capture-v1'
+import type { ExpoFileStorage } from './native-deps'
+
+// The properties capture_ai removes from an event over the size cap, so the rest of it is still sent.
+const AI_CONTENT_PROPERTIES = [
+  '$ai_input',
+  '$ai_output',
+  '$ai_output_choices',
+  '$ai_input_state',
+  '$ai_output_state',
+  '$ai_tools',
+]
+
+/** Capture drops AI events whose properties are over 8 MiB; the whole-event measure allows 64 KiB for the rest. */
+export const CAPTURE_AI_DEFAULT_MAX_EVENT_BYTES = 8 * 1024 * 1024 + 64 * 1024
+export const CAPTURE_AI_DEFAULT_MAX_QUEUE_SIZE = 100
+export const CAPTURE_AI_DEFAULT_TIMEOUT_MS = 60_000
+const CAPTURE_AI_MAX_QUEUE_BYTES = 50 * 1024 * 1024
+const CAPTURE_AI_BATCH_BYTE_TARGET = 5 * 1024 * 1024
+const MAX_RESEND_WAIT_MS = 30_000
+// How many times reading an event's file may fail before the event is dropped.
+const MAX_FILE_READ_ATTEMPTS = 3
+// What _readFile returns when reading the file threw, so the event stays queued to be read again.
+const READ_FAILED = Symbol('read failed')
+
+export interface CaptureAiLaneSettings {
+  flushAt: number
+  maxBatchSize: number
+  flushIntervalMs: number
+  maxQueueSize: number
+  maxEventBytes: number
+}
+
+/**
+ * Where queued AI events are stored across launches: each event's JSON in its own file. The folder is the queue: a
+ * file's name holds what the queue needs without reading it, and names sort in the order the events were queued.
+ */
+export interface CaptureAiEventFiles {
+  storage: Pick<ExpoFileStorage, 'getItem' | 'setItem' | 'removeItem' | 'keys'>
+  suffix: string
+  /** The project token whose folder `storage` reads. */
+  projectToken: string
+}
+
+// The stored AI event files each project token's running lanes hold. Same-token clients share a folder, so a lane
+// restores only files no running lane holds, or two clients that flush together send the same stored events twice.
+const heldFilesByProjectToken = new Map<string, Set<string>>()
+
+/** A file's name before the suffix: a fresh UUIDv7, then the event's size, properties size and uuid. */
+const FILE_NAME =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}_(\d+)_(\d+)_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
+
+const fileName = ({ uuid, bytes, propertiesBytes }: QueuedAiEvent): string =>
+  `${uuidv7()}_${bytes}_${propertiesBytes}_${uuid}`
+
+/** A queued event. With files, its `json` is let go once its file is written, and read back when its batch is sent. */
+type QueuedAiEvent = Omit<SerializedV1Event, 'json'> & { json?: string }
+
+/**
+ * The `captureAi()` delivery lane: its own durable queue, flush cycle, resend wait and sender, so a
+ * slow or failing AI upload never holds back analytics events, and the reverse. Events are queued
+ * already serialized, so each one is serialized once. With `files`, each event is written once to its
+ * own file and deleted once it leaves the queue; only each file's name stays in memory, and a batch's
+ * events are read from their files when it is sent. Without `files`, the queue is kept in memory.
+ */
+export class CaptureAiLane {
+  private _chain: Promise<void>
+  private _automaticFlushQueued = false
+  private _flushTimer?: ReturnType<typeof setTimeout>
+  private _resendTimer?: ReturnType<typeof setTimeout>
+  private _resendAt = 0
+  private _resendCount = 0
+  // The events the last request left to send again, which a resend of exactly those events sends as a retry of it.
+  private _resend?: { events: QueuedAiEvent[]; request: V1RequestIdentity }
+  private _shutdownWait?: { timer: ReturnType<typeof setTimeout>; resolve: () => void }
+  private _batchSize: number
+  // The batch size before a timeout lowered it; each delivered batch doubles `_batchSize` back towards it.
+  private _batchSizeBeforeTimeout: number | undefined
+  private _stopped = false
+  // Aborts the request in flight, including one still being compressed, when the lane stops.
+  private _sendAbort?: AbortController
+  // Once shutdown starts it sends every resend itself, so no timer may send on its own.
+  private _shuttingDown = false
+  private _events: QueuedAiEvent[] = []
+  private _loaded = false
+  private readonly _loadPromise: Promise<void>
+  // Each file's name starts with a fresh UUIDv7, so no stored file is ever overwritten.
+  private _fileNames = new Map<QueuedAiEvent, string>()
+  // File writes and deletes run one at a time, in the order they were queued.
+  private _fileOps: Promise<void> = Promise.resolve()
+  // JSON for a file whose write hasn't started; deleting the file first drops it, so an evicted event's JSON isn't kept.
+  private _unwritten = new Map<string, string>()
+  // How many times reading each event's file has failed.
+  private _failedReads = new WeakMap<QueuedAiEvent, number>()
+
+  constructor(
+    private readonly _files: CaptureAiEventFiles | undefined,
+    private readonly _settings: CaptureAiLaneSettings,
+    private readonly _sender: () => V1CaptureSender,
+    private readonly _logger: Logger,
+    private readonly _onLocalDrops: (drops: CaptureDroppedEvent[]) => void
+  ) {
+    this._batchSize = _settings.maxBatchSize
+    // Every drain runs after the load, so a flush before storage has loaded still sends an earlier launch's events.
+    this._loadPromise = this._load().catch((e) => this._logger.error('Loading stored AI events failed:', e))
+    this._chain = this._loadPromise
+  }
+
+  /** Resolves once stored events have loaded and every queued file write and delete has landed. Never rejects. */
+  async waitForPersist(): Promise<void> {
+    // Events captured while stored events load get their files only once they have.
+    if (!this._loaded) {
+      await this._loadPromise
+    }
+    await this._fileOps
+  }
+
+  /** Queues an already built and normalized event and returns its uuid as sent; undefined when it is dropped instead. */
+  enqueue(message: PostHogEventProperties): string | undefined {
+    if (this._stopped) {
+      return undefined
+    }
+    const name = String(message.event)
+    const uuid = typeof message.uuid === 'string' ? canonicalizeUuid(message.uuid) : undefined
+    const drop = (details: string): undefined => {
+      this._onLocalDrops([{ uuid: uuid ?? String(message.uuid), details }])
+      return undefined
+    }
+    // Core gives every event a valid uuid, which the event's file name holds.
+    const problem = uuid === undefined ? 'invalid uuid' : wireProblem(message)
+    if (problem || uuid === undefined) {
+      this._logger.warn(`Dropping AI event "${name}": ${problem}.`)
+      return drop('invalid event')
+    }
+    let event: SerializedV1Event
+    const { maxEventBytes, flushAt } = this._settings
+    try {
+      event = serializeV1Event({ ...message, uuid })
+      const stripped = event.bytes > maxEventBytes ? removeAiContent(message, event.propertiesBytes) : undefined
+      if (stripped) {
+        const before = event.bytes
+        event = serializeV1Event({ ...stripped, uuid })
+        if (event.bytes <= maxEventBytes) {
+          this._logger.warn(`Removed the content of AI event "${name}": ${before} bytes is now ${event.bytes} bytes.`)
+        }
+      }
+    } catch (e) {
+      // The error's message can carry event data, such as a prompt, so only its type is logged.
+      const errorType = e instanceof Error ? e.name : typeof e
+      this._logger.error(`Dropping AI event "${name}": it could not be serialized (${errorType}).`)
+      return drop('unserializable event')
+    }
+    if (event.bytes > maxEventBytes) {
+      this._logger.warn(`Dropping AI event "${name}": ${event.bytes} bytes is over the ${maxEventBytes}-byte limit.`)
+      return drop('event too large')
+    }
+
+    const { queue, queuedBytes } = this._setTrimmedQueue([...this._events, event])
+    if (queue.length >= flushAt || queuedBytes >= CAPTURE_AI_BATCH_BYTE_TARGET) {
+      this._flushInBackground()
+    } else {
+      this._scheduleFlush()
+    }
+    return event.uuid
+  }
+
+  /** Sends every queued AI event now, unless the endpoint asked to wait; then it resolves without sending. Never rejects. */
+  flush(): Promise<void> {
+    return this._queueDrain(false)
+  }
+
+  /**
+   * Joins a flush already in flight, then sends what is left, waiting out each resend wait that ends within
+   * `timeoutMs`. It stops once a flush sends nothing, then stops the lane's timers so nothing sends after shutdown.
+   */
+  async shutdown(timeoutMs: number): Promise<void> {
+    const deadline = Date.now() + timeoutMs
+    this._shuttingDown = true
+    this._clearFlushTimer()
+    this._clearResendTimer()
+    try {
+      await this._chain
+      while (!this._stopped && this._events.length > 0 && Date.now() < deadline) {
+        const holdMs = Math.max(0, this._resendAt - Date.now())
+        if (holdMs > 0) {
+          if (Date.now() + holdMs >= deadline) {
+            return
+          }
+          await new Promise<void>((resolve) => {
+            this._shutdownWait = { timer: safeSetTimeout(resolve, holdMs), resolve }
+          })
+          this._shutdownWait = undefined
+          if (this._stopped) {
+            return
+          }
+          this._resendAt = 0
+          continue
+        }
+        const queued = this._events.length
+        await this.flush()
+        if (this._events.length >= queued) {
+          return
+        }
+      }
+    } finally {
+      this.stop()
+    }
+  }
+
+  stop(): void {
+    // What this lane leaves on disk goes back to the folder, for a later same-token client to restore. Only the
+    // first stop releases it: by a later one, another lane may hold the same files.
+    if (!this._stopped) {
+      for (const file of this._fileNames.values()) {
+        this._heldFiles()?.delete(file)
+      }
+    }
+    this._stopped = true
+    this._sendAbort?.abort()
+    this._clearFlushTimer()
+    this._clearResendTimer()
+    this._resendAt = 0
+    if (this._shutdownWait) {
+      clearTimeout(this._shutdownWait.timer)
+      this._shutdownWait.resolve()
+      this._shutdownWait = undefined
+    }
+  }
+
+  private _flushInBackground(): void {
+    if (this._automaticFlushQueued) {
+      return
+    }
+    this._automaticFlushQueued = true
+    void this._queueDrain(true)
+  }
+
+  private _queueDrain(automatic: boolean): Promise<void> {
+    const next = this._chain
+      .then(() => {
+        if (automatic) {
+          this._automaticFlushQueued = false
+        }
+        return this._drain()
+      })
+      .catch((e) => this._logger.error('AI event flush failed:', e))
+    this._chain = next
+    return next
+  }
+
+  private async _drain(): Promise<void> {
+    this._clearFlushTimer()
+    if (this._stopped || Date.now() < this._resendAt) {
+      return
+    }
+    let remaining = this._events.length
+    // Events whose read failed in this drain wait for the resend timer instead of being read again at once.
+    const failedReads = new Set<QueuedAiEvent>()
+    // stop() can run while a request is in flight, when the shutdown deadline passes.
+    while (remaining > 0 && !this._stopped) {
+      const resend = this._resend
+      this._resend = undefined
+      // Eviction can break the match; then the events left go out in a new request.
+      const exactResend =
+        resend !== undefined &&
+        this._events.length >= resend.events.length &&
+        resend.events.every((item, index) => this._events[index] === item)
+      const queued = exactResend
+        ? resend.events
+        : this._takeBatch(failedReads.size > 0 ? this._events.filter((event) => !failedReads.has(event)) : this._events)
+      if (queued.length === 0) {
+        break
+      }
+      const { batch, retried } = await this._readBatch(queued)
+      if (this._stopped) {
+        return
+      }
+      retried.forEach((event) => failedReads.add(event))
+      remaining -= queued.length - batch.size
+      if (batch.size === 0) {
+        await this.waitForPersist()
+        continue
+      }
+      let deferral: V1SendDeferral | undefined
+      const sendAbort = (this._sendAbort = new AbortController())
+      const kept = await this._sender().send([...batch.keys()], {
+        signal: sendAbort.signal,
+        keepUnsent: true,
+        // A batch missing an unreadable event is no longer the same request.
+        retryOf: exactResend && batch.size === queued.length ? resend.request : undefined,
+        onDeferred: (reason) => {
+          deferral = reason
+        },
+      })
+      this._sendAbort = undefined
+      const keptEvents = new Set(kept)
+      const sentEvents = new Set([...batch].filter(([event]) => !keptEvents.has(event)).map(([, item]) => item))
+      if (sentEvents.size > 0) {
+        this._setQueue(this._events.filter((event) => !sentEvents.has(event)))
+      }
+      await this.waitForPersist()
+
+      if (!deferral) {
+        if (this._batchSizeBeforeTimeout !== undefined) {
+          this._batchSize = Math.min(this._batchSizeBeforeTimeout, this._batchSize * 2)
+          if (this._batchSize >= this._batchSizeBeforeTimeout) {
+            this._batchSizeBeforeTimeout = undefined
+          }
+        }
+        this._resendCount = 0
+        this._resendAt = 0
+        this._clearResendTimer()
+        remaining -= batch.size
+        continue
+      }
+      if (deferral.tooLarge) {
+        this._batchSize = Math.max(1, Math.floor(batch.size / 2))
+        this._batchSizeBeforeTimeout = undefined
+        continue
+      }
+      // The whole request has one deadline, so a batch too big for the network to upload in time is resent in halves.
+      if (deferral.timedOut && batch.size > 1) {
+        this._batchSizeBeforeTimeout ??= this._batchSize
+        this._batchSize = Math.max(1, Math.floor(batch.size / 2))
+        this._scheduleResend(deferral.retryAfterMs)
+        return
+      }
+      const keptInOrder = [...batch].filter(([event]) => keptEvents.has(event)).map(([, item]) => item)
+      // A lone event that keeps timing out goes to the back of the queue, so the events behind it still go out.
+      if (
+        deferral.timedOut &&
+        keptInOrder.length === 1 &&
+        this._events.length > 1 &&
+        this._events.includes(keptInOrder[0])
+      ) {
+        const [stuck] = keptInOrder
+        // In memory only: after a relaunch the folder's order puts it back where it was captured.
+        this._setQueue([...this._events.filter((event) => event !== stuck), stuck])
+        this._scheduleResend(deferral.retryAfterMs)
+        return
+      }
+      if (keptInOrder.length > 0) {
+        this._resend = { events: keptInOrder, request: deferral.request }
+      }
+      this._scheduleResend(deferral.retryAfterMs)
+      return
+    }
+    if (!this._stopped && this._events.some((event) => failedReads.has(event))) {
+      this._scheduleResend(undefined)
+    }
+  }
+
+  private _takeBatch(queue: QueuedAiEvent[]): QueuedAiEvent[] {
+    const batch: QueuedAiEvent[] = []
+    let bytes = 0
+    for (const event of queue) {
+      if (batch.length >= this._batchSize || (batch.length > 0 && bytes + event.bytes > CAPTURE_AI_BATCH_BYTE_TARGET)) {
+        break
+      }
+      batch.push(event)
+      bytes += event.bytes
+    }
+    return batch
+  }
+
+  /**
+   * The batch's events as sent, each with its queued event. Events whose file is missing or cut off are dropped from
+   * the queue. An event whose read threw moves to the back of the queue to be read again, and is dropped once
+   * reading it has failed `MAX_FILE_READ_ATTEMPTS` times; `retried` lists those still queued to be read again. An
+   * event evicted while its read was pending stays out of the queue.
+   */
+  private async _readBatch(
+    queued: QueuedAiEvent[]
+  ): Promise<{ batch: Map<SerializedV1Event, QueuedAiEvent>; retried: QueuedAiEvent[] }> {
+    const jsons = await Promise.all(queued.map((item) => item.json ?? this._readFile(item)))
+    const batch = new Map<SerializedV1Event, QueuedAiEvent>()
+    if (this._stopped) {
+      return { batch, retried: [] }
+    }
+    const stillQueued = new Set(this._events)
+    const unreadable = new Set<QueuedAiEvent>()
+    const retried: QueuedAiEvent[] = []
+    queued.forEach((item, i) => {
+      const json = jsons[i]
+      if (json === READ_FAILED) {
+        const failures = (this._failedReads.get(item) ?? 0) + 1
+        if (failures >= MAX_FILE_READ_ATTEMPTS) {
+          unreadable.add(item)
+        } else if (stillQueued.has(item)) {
+          this._failedReads.set(item, failures)
+          retried.push(item)
+        }
+      } else if (json === undefined) {
+        unreadable.add(item)
+      } else {
+        batch.set({ uuid: item.uuid, json, bytes: item.bytes, propertiesBytes: item.propertiesBytes }, item)
+      }
+    })
+    if (unreadable.size > 0) {
+      this._logger.warn(`Dropping ${unreadable.size} stored AI event(s) that could not be read back.`)
+    }
+    if (unreadable.size > 0 || retried.length > 0) {
+      const moved = new Set(retried)
+      // In memory only: after a relaunch the folder's order puts them back where they were captured.
+      this._setQueue([...this._events.filter((item) => !unreadable.has(item) && !moved.has(item)), ...retried])
+    }
+    return { batch, retried }
+  }
+
+  private _scheduleFlush(): void {
+    if (this._stopped || this._shuttingDown || this._flushTimer || this._settings.flushIntervalMs <= 0) {
+      return
+    }
+    this._flushTimer = safeSetTimeout(() => {
+      this._flushTimer = undefined
+      this._flushInBackground()
+    }, this._settings.flushIntervalMs)
+  }
+
+  private _clearFlushTimer(): void {
+    if (this._flushTimer) {
+      clearTimeout(this._flushTimer)
+      this._flushTimer = undefined
+    }
+  }
+
+  private _clearResendTimer(): void {
+    if (this._resendTimer) {
+      clearTimeout(this._resendTimer)
+      this._resendTimer = undefined
+    }
+  }
+
+  private _scheduleResend(retryAfterMs: number | undefined): void {
+    if (this._stopped) {
+      return
+    }
+    const jitter = 0.75 + 0.5 * Math.random()
+    // Cap before jitter so waits at the ceiling stay spread out.
+    const baseMs = Math.min(1000 * 2 ** Math.min(this._resendCount, 5), MAX_RESEND_WAIT_MS)
+    const backoffMs = Math.min(baseMs * jitter, MAX_RESEND_WAIT_MS)
+    const waitMs =
+      retryAfterMs === undefined ? backoffMs : Math.max(backoffMs, Math.min(retryAfterMs, MAX_RESEND_WAIT_MS))
+    this._resendCount++
+    this._resendAt = Date.now() + waitMs
+    this._clearResendTimer()
+    if (this._shuttingDown) {
+      return
+    }
+    this._resendTimer = safeSetTimeout(() => {
+      this._resendTimer = undefined
+      // Timers can fire a little early, which would otherwise leave the hold in place with nothing rescheduled.
+      this._resendAt = 0
+      this._flushInBackground()
+    }, waitMs)
+  }
+
+  private async _load(): Promise<void> {
+    const restored: QueuedAiEvent[] = []
+    const tooLarge: CaptureDroppedEvent[] = []
+    try {
+      if (this._files) {
+        const held = this._heldFiles()!
+        const files = (await this._listFiles()).sort()
+        for (const file of files) {
+          // A lane stopped while listing claims nothing, or the files it claimed would stay held for good.
+          if (this._stopped) {
+            break
+          }
+          if (held.has(file)) {
+            continue
+          }
+          held.add(file)
+          const [, bytes, propertiesBytes, uuid] = FILE_NAME.exec(file)!
+          // An earlier launch can have queued it under a higher `captureAiMaxEventBytes`.
+          if (Number(bytes) > this._settings.maxEventBytes) {
+            tooLarge.push({ uuid, details: 'event too large' })
+            this._removeFile(file)
+            continue
+          }
+          const item: QueuedAiEvent = { uuid, bytes: Number(bytes), propertiesBytes: Number(propertiesBytes) }
+          this._fileNames.set(item, file)
+          restored.push(item)
+        }
+      }
+    } finally {
+      if (tooLarge.length > 0) {
+        this._logger.warn(
+          `Dropping ${tooLarge.length} stored AI event(s) over the ${this._settings.maxEventBytes}-byte limit.`
+        )
+        this._onLocalDrops(tooLarge)
+      }
+      this._loaded = true
+      // Events captured while stored events loaded go after the earlier launch's, and get their files now.
+      if (!this._stopped && (restored.length > 0 || this._events.length > 0)) {
+        this._events = [...restored, ...this._events]
+        this._setTrimmedQueue([...this._events])
+      }
+      if (this._events.length > 0) {
+        this._scheduleFlush()
+      }
+    }
+  }
+
+  /** The event's JSON from its file, undefined when the file is missing or was cut off mid-write, or READ_FAILED. */
+  private async _readFile(item: QueuedAiEvent): Promise<string | undefined | typeof READ_FAILED> {
+    const file = this._fileNames.get(item)
+    if (!this._files || file === undefined) {
+      return undefined
+    }
+    let json: string | null
+    try {
+      json = await this._files.storage.getItem(file + this._files.suffix)
+    } catch (e) {
+      this._logger.error('Reading a stored AI event failed:', e)
+      return READ_FAILED
+    }
+    // A file cut off mid-write is shorter than the size its name records.
+    return typeof json === 'string' && utf8Length(json) === item.bytes ? json : undefined
+  }
+
+  /** The names of this project's AI event files on disk; none when the directory can't be listed. */
+  private async _listFiles(): Promise<string[]> {
+    const { storage, suffix } = this._files!
+    try {
+      return (await storage.keys())
+        .filter((key) => key.endsWith(suffix))
+        .map((key) => key.slice(0, -suffix.length))
+        .filter((file) => FILE_NAME.test(file))
+    } catch (e) {
+      this._logger.error('Listing stored AI events failed:', e)
+      return []
+    }
+  }
+
+  /** Drops the oldest events beyond the queue's count and byte caps, then stores what is left. */
+  private _setTrimmedQueue(queue: QueuedAiEvent[]): { queue: QueuedAiEvent[]; queuedBytes: number } {
+    let queuedBytes = queue.reduce((total, item) => total + item.bytes, 0)
+    const evicted: CaptureDroppedEvent[] = []
+    while (
+      queue.length > this._settings.maxQueueSize ||
+      (queuedBytes > CAPTURE_AI_MAX_QUEUE_BYTES && queue.length > 1)
+    ) {
+      const oldest = queue.shift()!
+      queuedBytes -= oldest.bytes
+      evicted.push({ uuid: oldest.uuid, details: 'queue full' })
+    }
+    if (evicted.length > 0) {
+      this._logger.warn(`AI event queue is full; dropped the oldest ${evicted.length} event(s).`)
+    }
+    this._setQueue(queue)
+    if (evicted.length > 0) {
+      this._onLocalDrops(evicted)
+    }
+    return { queue, queuedBytes }
+  }
+
+  private _setQueue(queue: QueuedAiEvent[]): void {
+    const previous = this._events
+    this._events = queue
+    // Until stored events have loaded, the files in use are unknown; _load stores these events once they have.
+    if (!this._files || !this._loaded) {
+      return
+    }
+    const kept = new Set(queue)
+    for (const event of previous) {
+      const file = this._fileNames.get(event)
+      if (file !== undefined && !kept.has(event)) {
+        // A batch being sent has already read its JSON, so a removed event's copy can go now, not after its write.
+        event.json = undefined
+        this._fileNames.delete(event)
+        this._removeFile(file)
+      }
+    }
+    for (const event of queue) {
+      if (!this._fileNames.has(event)) {
+        const file = fileName(event)
+        this._fileNames.set(event, file)
+        this._heldFiles()?.add(file)
+        // Only events captured this launch are without a file, and they still hold their JSON.
+        void this._writeFile(file, event.json!).then((stored) => {
+          if (stored) {
+            event.json = undefined
+          }
+        })
+      }
+    }
+  }
+
+  /** Resolves true once `json` is in the file, or false when the write failed or the file was deleted first. */
+  private _writeFile(file: string, json: string): Promise<boolean> {
+    const { storage, suffix } = this._files!
+    this._unwritten.set(file, json)
+    return this._queueFileOp(async () => {
+      const content = this._unwritten.get(file)
+      if (content === undefined) {
+        return false
+      }
+      this._unwritten.delete(file)
+      try {
+        await storage.setItem(file + suffix, content)
+        return true
+      } catch (e) {
+        this._logger.error('Storing an AI event failed:', e)
+        return false
+      }
+    })
+  }
+
+  /** Deletes the file once the writes queued before it land; a file whose write hasn't started is never written. */
+  private _removeFile(file: string): void {
+    if (this._unwritten.delete(file)) {
+      this._heldFiles()?.delete(file)
+      return
+    }
+    const { storage, suffix } = this._files!
+    void this._queueFileOp(async () => {
+      try {
+        await storage.removeItem(file + suffix)
+      } catch (e) {
+        this._logger.error('Deleting a stored AI event failed:', e)
+      } finally {
+        // Held until the delete lands, so a lane loading meanwhile doesn't restore it.
+        this._heldFiles()?.delete(file)
+      }
+    })
+  }
+
+  private _heldFiles(): Set<string> | undefined {
+    if (!this._files) {
+      return undefined
+    }
+    let held = heldFilesByProjectToken.get(this._files.projectToken)
+    if (!held) {
+      held = new Set()
+      heldFilesByProjectToken.set(this._files.projectToken, held)
+    }
+    return held
+  }
+
+  private _queueFileOp<T>(op: () => Promise<T>): Promise<T> {
+    const result = this._fileOps.then(op)
+    this._fileOps = result.then(
+      () => {},
+      () => {}
+    )
+    return result
+  }
+}
+
+/**
+ * A copy of the message without its AI content properties, marked with why and how many `properties` bytes it had, or
+ * undefined when it has none of them.
+ */
+function removeAiContent(message: PostHogEventProperties, propertiesBytes: number): PostHogEventProperties | undefined {
+  const properties = message.properties
+  if (typeof properties !== 'object' || properties === null) {
+    return undefined
+  }
+  if (!AI_CONTENT_PROPERTIES.some((key) => key in properties)) {
+    return undefined
+  }
+  const kept = Object.fromEntries(Object.entries(properties).filter(([key]) => !AI_CONTENT_PROPERTIES.includes(key)))
+  return {
+    ...message,
+    properties: {
+      ...kept,
+      $ai_content_removal_reason: 'event_too_large',
+      $ai_event_bytes_before_removal: propertiesBytes,
+    },
+  }
+}

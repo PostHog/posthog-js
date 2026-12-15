@@ -20,6 +20,22 @@ export interface SendEmailBase {
   idempotencyKey?: string
   /** Overrides the client's `emailRequestMaxRetries` for this send. `0` turns retries off. */
   maxRetries?: number
+  /**
+   * When to send the email, at most 7 days ahead: a `Date`, or an ISO 8601 time with an offset, such as
+   * `2026-12-01T09:00:00Z` or `2026-12-01T10:00:00+01:00`. A time that has passed sends the email now. PostHog keeps
+   * the time to the millisecond, and the client rounds a finer time up to the next millisecond.
+   *
+   * Only PostHog Cloud schedules emails: on any other host, such as a self-hosted PostHog or a proxy, the client sends
+   * nothing and returns an error with code `scheduling_requires_cloud`. Work out a relative time, such as an hour from
+   * now, once, and send the same time when you send again with the same `idempotencyKey`.
+   *
+   * When the time has passed by PostHog's clock, PostHog sends the email now. The client accepts that as a send now
+   * when the time is at most 60 seconds after its first request to send the email, since the two clocks can drift.
+   * Uploading attachments comes before that request, and a retry doesn't move it. When PostHog accepts the email but
+   * doesn't confirm the time, such as when it sends now a later time, the client returns an error with code
+   * `schedule_not_confirmed` and the email's `messageId`.
+   */
+  scheduledAt?: Date | string
 }
 
 /**
@@ -240,6 +256,11 @@ export interface SendEmailResult {
   /** True when PostHog had already accepted this idempotency key and returned the first send's result. */
   replayed: boolean
   warnings: EmailWarning[]
+  /**
+   * Only for a send with `scheduledAt`: the time the email waits for, as an ISO 8601 UTC timestamp, or `null` when
+   * the time had passed and the email goes out now.
+   */
+  scheduledAt?: string | null
 }
 
 /**
@@ -248,16 +269,96 @@ export interface SendEmailResult {
  */
 export type SendEmailResponse = { data: SendEmailResult; error: null } | { data: null; error: EmailError }
 
+/** What every batch takes, whatever its form. The recipients, and what is per recipient, go in `recipients`. */
+export interface BatchEmailBase {
+  /** Overrides the client's `emailRequestMaxRetries` for this batch. `0` turns retries off. */
+  maxRetries?: number
+  to?: never
+  distinctId?: never
+  idempotencyKey?: never
+  scheduledAt?: never
+}
+
+export type BatchTemplateEmailOptions = BatchEmailBase &
+  TemplateEmailForm &
+  Without<CodeEmailFields & { html: string; text: string; react: EmailReactElement }>
+
+export type BatchCodeEmailOptions = BatchEmailBase &
+  CodeEmailForm & { cc?: never; bcc?: never; attachments?: never } & Without<TemplateEmailForm>
+
+/**
+ * The email every recipient of `posthog.emails.batch()` gets: a template made in PostHog, or content from your code.
+ * A batch takes no copies, files or schedule. Send those with `posthog.emails.send()`.
+ */
+export type BatchEmailOptions = BatchTemplateEmailOptions | BatchCodeEmailOptions
+
+/** One recipient of `posthog.emails.batch()`, who gets their own email. */
+export interface BatchEmailRecipient {
+  /** One recipient email address. */
+  to: string
+  /** The recipient's distinct ID in your product, as for `send()`. */
+  distinctId?: string
+  /** Only with `templateId`: values merged over the batch's `templateData` for this recipient. */
+  templateData?: Record<string, unknown>
+  /**
+   * As for `send()`, 1 to 255 visible ASCII characters, and unique within the batch. Without it, the client makes a
+   * UUID, which the recipient's result returns. Pass a key derived from what the email is for, such as
+   * `digest:2026-11-23:user_1`, so sending the batch again queues no second email for a recipient PostHog already
+   * accepted.
+   */
+  idempotencyKey?: string
+}
+
+/**
+ * What happened to one recipient of a batch:
+ *
+ * - `queued`: PostHog queued the email.
+ * - `failed`: PostHog didn't queue the email, and `error` says why.
+ * - `unconfirmed`: the client can't tell whether PostHog queued the email, because the request went unanswered,
+ *   PostHog answered that it couldn't tell either, such as `delivery_unavailable`, PostHog's error for the
+ *   recipient carried no code, PostHog answered 409
+ *   with any code but `batch_unavailable` (such as `idempotency_key_in_flight`, `idempotency_key_reused`, or no
+ *   code), or PostHog refused a retry of a request it may have queued. `error` keeps
+ *   the code and `statusCode` of PostHog's answer when PostHog answered (a 404 for the whole batch that names
+ *   no field reads `not_found` when its code is missing, blank or `api_error`), with the client's own message and same-key `fix` in
+ *   place of PostHog's text, and `id` is the message ID when PostHog named one.
+ *   Send the recipient again, unchanged and with the same `idempotencyKey`, within 24 hours of the first request with
+ *   that key: PostHog queues no second email for a key it has.
+ */
+export type BatchEmailRecipientResult = {
+  /** The recipient's position in the `recipients` you passed. */
+  index: number
+  to: string
+  /** The key the email went out with, yours or the one the client made. */
+  idempotencyKey: string
+} & (
+  | { status: 'queued'; id: string; replayed: boolean }
+  | { status: 'failed' | 'unconfirmed'; id: string | null; error: EmailError }
+)
+
+/** What happened to each recipient of a batch, in the order you passed them. */
+export interface BatchEmailResult {
+  results: BatchEmailRecipientResult[]
+  warnings: EmailWarning[]
+}
+
+/**
+ * What `posthog.emails.batch()` resolves to. Exactly one of `data` and `error` is set. The promise does not reject.
+ * An `error` from the batch request, refused or unanswered, carries `error.results`.
+ */
+export type BatchEmailResponse = { data: BatchEmailResult; error: null } | { data: null; error: EmailError }
+
 /**
  * What happened to an email. Later SDK versions can see values this list does not have yet.
  *
+ * - `scheduled`: the email waits for the time `send()` scheduled it for.
  * - `queued`: the email waits to go out.
  * - `sent`: PostHog handed the email to the email provider.
  * - `failed`: the email was not sent, and `reason` says why.
  * - `delivered`: the recipient's mail server accepted the email.
  * - `bounced` and `complained`: the recipient's mail provider reported them after delivery.
  */
-export type EmailDeliveryStatus = 'queued' | 'sent' | 'failed' | 'delivered' | 'bounced' | 'complained'
+export type EmailDeliveryStatus = 'scheduled' | 'queued' | 'sent' | 'failed' | 'delivered' | 'bounced' | 'complained'
 
 /** The status of an email that `posthog.emails.send()` queued. */
 export interface EmailStatus {
@@ -342,6 +443,27 @@ export interface Emails {
    * call can reuse it), and don't resend it through another email provider.
    */
   send(options: SendEmailOptions): Promise<SendEmailResponse>
+
+  /**
+   * Queue one email per recipient, from one transactional email template or one piece of content from your code.
+   *
+   * A batch takes at most 100 recipients and sends them in one request. More than 100 recipients is an error before
+   * anything is sent. Network errors, rate limits, an in-flight idempotency key and an unavailable service are retried
+   * with the same idempotency keys, so a retry queues no second email. When the client shuts down, a batch waiting to retry ends at once with `client_closed` and sends no retry. A request already sent runs to its answer or its timeout, so pass your own `idempotencyKey` for each recipient when the process may exit mid-batch. PostHog refuses a batch over its size limits with
+   * `content_too_large`, and the status says which kind: with 413 (also when the 413 carries no code, such as a
+   * proxy's page) the batch is too large for PostHog to send at once,
+   * so split the recipients into smaller batches, or, for one recipient, send a smaller email; with 400 the content
+   * or `templateData` that every recipient shares is too large for a batch, so send those emails one at a time with
+   * `emails.send()`. That advice holds for `failed` recipients only: when an earlier attempt wasn't confirmed, the
+   * recipients are `unconfirmed`, so send them again with the same `idempotencyKey`s, not split or one at a time
+   * with new keys, and read each recipient's result. Each attempt waits for PostHog's answer as long as a send does: the client's
+   * `emailRequestTimeoutMs`, 15 seconds by default.
+   *
+   * Resolves to `{ data, error }` and does not reject. `data.results` says what happened to each recipient: a refused
+   * recipient doesn't fail the batch. When PostHog refuses the whole request or doesn't answer it, `error.results`
+   * says what happened to each recipient, and an `unconfirmed` one says how to send it again safely.
+   */
+  batch(email: BatchEmailOptions, recipients: BatchEmailRecipient[]): Promise<BatchEmailResponse>
 
   /**
    * Read the status of an email that `send()` queued, for 30 days after the send. Needs

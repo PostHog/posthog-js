@@ -2,7 +2,7 @@
     "name": "example-nextjs",
     "version": "0.1.0",
     "private": true,
-    "packageManager": "pnpm@10.23.0",
+    "packageManager": "pnpm@10.34.9",
     "scripts": {
         "dev": "next dev",
         "dev:turbo": "next dev --turbo",
@@ -21,7 +21,7 @@
         "react-dom": "^19.2.1"
     },
     "devDependencies": {
-        "@types/node": "^20",
+        "@types/node": "^22",
         "@types/react": "^19",
         "@types/react-dom": "^19",
         "eslint": "^9",

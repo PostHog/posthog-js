@@ -8,7 +8,9 @@ import { Survey, SurveyQuestion, type SurveyResponses, maybeAdd, SurveyQuestionB
 import {
   buildSurveyResponseEventProperties,
   getSurveyInteractionProperty,
+  getSurveyResponseKey,
   recordSurveyAnswer,
+  surveyHasResponses,
   SURVEY_LANGUAGE_PROPERTY,
 } from '@posthog/core/surveys'
 import { LinkQuestion, MultipleChoiceQuestion, OpenTextQuestion, RatingQuestion } from './QuestionTypes'
@@ -149,7 +151,12 @@ export function Questions({
   }): void => {
     if (completedRef.current || progressRef.current !== progress || !canCaptureSurvey(posthog)) return
     const answer = recordSurveyAnswer(progress, questionId, res, surveyQuestions[currentQuestionIndex])
-    const nextStep = nextQuestion(survey, progress, originalQuestionIndex, res)
+    const nextStep = nextQuestion(
+      survey,
+      progress,
+      originalQuestionIndex,
+      answer.responses[getSurveyResponseKey(questionId)] ?? null
+    )
     const completed = nextStep === SurveyQuestionBranchingType.End
     const nextProgress: SurveyProgress = {
       ...progress,
@@ -162,7 +169,7 @@ export function Questions({
     completedRef.current = completed
     setProgress(nextProgress)
     onResponsesChange(answer.responses)
-    if (survey.enable_partial_responses || completed) {
+    if (completed || (survey.enable_partial_responses && surveyHasResponses(answer.responses))) {
       sendSurveyEvent(answer.responses, survey, posthog, surveyLanguage, nextProgress, completed)
     }
     if (completed) onSubmit()
