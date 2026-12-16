@@ -1061,6 +1061,7 @@
         "_styleRuleSourceHandoff",
         "_stylesheetContext",
         "_subscribeSession",
+        "_supersedePendingSurvey",
         "_suppressNextFreshStartHold",
         "_suppressionRules",
         "_surfacesCheckedAt",

@@ -793,6 +793,104 @@ describe('SurveyManager', () => {
         })
     })
 
+    describe('an explicit popover display while another popover holds focus', () => {
+        const explicitPopover = { displayType: DisplaySurveyType.Popover, ignoreConditions: true, ignoreDelay: false }
+
+        const automaticSurvey = (delaySeconds: number): Survey => ({
+            ...mockSurveys[0],
+            id: 'automatic-survey',
+            appearance: { surveyPopupDelaySeconds: delaySeconds },
+        })
+        const explicitSurvey = (): Survey => ({ ...mockSurveys[0], id: 'explicit-survey', appearance: {} })
+
+        const isOnScreen = (survey: Survey): boolean =>
+            Boolean(
+                document.querySelector(getSurveyContainerClass(survey, true))?.shadowRoot?.querySelector('.ph-survey')
+            )
+
+        afterEach(() => {
+            vi.useRealTimers()
+            document.body.innerHTML = ''
+        })
+
+        it('takes over from an automatic popover that is still counting down its delay', () => {
+            vi.useFakeTimers()
+            const pending = automaticSurvey(10)
+            const explicit = explicitSurvey()
+            host.getSurveys = vi.fn((cb) => cb([pending]))
+
+            // the display loop reserves the automatic survey and starts its 10s delay
+            surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(pending.id)
+            expect(surveyManager.getTestAPI().surveyTimeouts.has(pending.id)).toBe(true)
+
+            act(() => {
+                surveyManager.handlePopoverSurvey(explicit, explicitPopover)
+            })
+
+            // the pending survey's timer is gone, so it cannot render next to the explicit one
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(explicit.id)
+            expect(surveyManager.getTestAPI().surveyTimeouts.has(pending.id)).toBe(false)
+
+            act(() => {
+                vi.advanceTimersByTime(10_000)
+            })
+
+            expect(isOnScreen(explicit)).toBe(true)
+            expect(isOnScreen(pending)).toBe(false)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(explicit.id)
+
+            // closing the explicit survey frees the slot; the superseded survey is still eligible,
+            // so the display loop reserves it again with a fresh delay
+            act(() => {
+                surveyManager.getTestAPI().removeSurveyFromFocus(explicit)
+            })
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(null)
+
+            surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(pending.id)
+            expect(surveyManager.getTestAPI().surveyTimeouts.has(pending.id)).toBe(true)
+        })
+
+        it('does not show the explicit popover while another popover is on screen', () => {
+            const shown = automaticSurvey(0)
+            const explicit = explicitSurvey()
+            host.getSurveys = vi.fn((cb) => cb([shown]))
+
+            act(() => {
+                surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+            })
+            expect(isOnScreen(shown)).toBe(true)
+
+            act(() => {
+                surveyManager.handlePopoverSurvey(explicit, explicitPopover)
+            })
+
+            expect(isOnScreen(explicit)).toBe(false)
+            expect(isOnScreen(shown)).toBe(true)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(shown.id)
+            expect(surveyManager.getTestAPI().surveyIsRendered).toBe(true)
+        })
+
+        it('still re-renders the survey that is already on screen when it is displayed again', () => {
+            const shown = automaticSurvey(0)
+            host.getSurveys = vi.fn((cb) => cb([shown]))
+
+            act(() => {
+                surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+            })
+
+            act(() => {
+                surveyManager.handlePopoverSurvey(shown, { ...explicitPopover, position: SurveyPosition.TopLeft })
+            })
+
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(shown.id)
+            const { shadow } = retrieveSurveyShadow(shown, host)
+            const container = (shadow as unknown as HTMLElement).querySelector('.ph-survey') as HTMLElement
+            expect(container.style.left).toBe('0px')
+        })
+    })
+
     describe('waits for feature flags to load before trusting the internal targeting flag', () => {
         // Regression guard: a recurring survey re-showed and recorded a duplicate response because
         // the display loop read a stale-but-eligible cached internal targeting flag on a quick

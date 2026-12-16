@@ -322,6 +322,13 @@ export class SurveyManager {
         if (!this._host.client?.canCapture) {
             return
         }
+        // Only one popover is on screen at a time. The display loop never gets here while a
+        // survey holds focus, so this only stops an explicit `displaySurvey()` call, and it runs
+        // before anything below overwrites the shown survey's display state.
+        if (this._surveyIsRendered && !isNull(this._surveyInFocus) && this._surveyInFocus !== surveyParam.id) {
+            logger.warn(`Survey ${this._surveyInFocus} is already displayed. Not displaying survey ${surveyParam.id}.`)
+            return
+        }
         const { survey: translatedSurvey, language: surveyLanguage } = this._translateSurveyForRendering(surveyParam)
         this._currentLanguage = surveyLanguage
         this._surveyPopupProps = null
@@ -342,6 +349,7 @@ export class SurveyManager {
             return
         }
 
+        this._supersedePendingSurvey(survey.id)
         this._addSurveyToFocus(survey)
 
         // Calculate position style for NextToTrigger positioning
@@ -1117,6 +1125,25 @@ export class SurveyManager {
             logger.error(`Survey ${this._surveyInFocus} already in focus. Cannot add survey ${survey.id}.`)
         }
         this._surveyInFocus = survey.id
+    }
+
+    /**
+     * Take the popover slot from a different survey that holds it only as a reservation (still
+     * waiting out its popup delay), so that survey cannot render beside this one when its timer
+     * fires. The superseded survey was never shown: it emits no event and is not marked seen, and
+     * if it is still eligible the display loop reserves it again once the slot is free.
+     *
+     * Only clears the timer and the focus. The caller has already written its own display state
+     * (language, options) over the pending survey's, so this must not reset it as `cancelSurvey` does.
+     */
+    private _supersedePendingSurvey(surveyId: string): void {
+        const pendingSurveyId = this._surveyInFocus
+        if (isNull(pendingSurveyId) || pendingSurveyId === surveyId || this._surveyIsRendered) {
+            return
+        }
+        logger.info(`Survey ${surveyId} supersedes pending survey ${pendingSurveyId}`)
+        this._clearSurveyTimeout(pendingSurveyId)
+        this._surveyInFocus = null
     }
 
     private _removeSurveyFromDom(survey: Pick<Survey, 'id' | 'type' | 'appearance'>): void {
