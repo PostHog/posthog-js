@@ -833,6 +833,7 @@
         "_registerSurveyTriggers",
         "_register_single",
         "_registeredEventTourIds",
+        "_releaseClosingSurvey",
         "_releaseHoldAfterStop",
         "_releaseHoldAndFlush",
         "_releaseRrweb",
