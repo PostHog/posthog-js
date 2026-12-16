@@ -1,5 +1,24 @@
 # @posthog/browser-common
 
+## 0.16.8
+
+### Patch Changes
+
+- [#6145](https://github.com/PostHog/posthog-js/pull/6145) [`a4368b2`](https://github.com/PostHog/posthog-js/commit/a4368b2cce62761765a4e60a333cca571daced6b) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Stop capturing web vitals when `set_config` disables `capture_performance`, and start them when it enables it.
+  (2026-12-16)
+
+- [#6143](https://github.com/PostHog/posthog-js/pull/6143) [`fc78e4d`](https://github.com/PostHog/posthog-js/commit/fc78e4da23e4d7f11ed11458520dc5b21a129776) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - fix: a listener that throws on an emitted event such as `eventCaptured` no longer stops `capture()`, so the event is still sent
+  (2026-12-16)
+
+- [#6215](https://github.com/PostHog/posthog-js/pull/6215) [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Require every action property filter when a step filters the same key more than once.
+  (2026-12-16)
+
+- [#6215](https://github.com/PostHog/posthog-js/pull/6215) [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Match `gte`, `lte`, `is_set` and `is_not_set` property filters on survey action steps.
+  (2026-12-16)
+- Updated dependencies [[`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb), [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3)]:
+  - @posthog/types@1.429.2
+  - @posthog/core@1.73.5
+
 ## 0.16.7
 
 ### Patch Changes

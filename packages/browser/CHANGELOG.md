@@ -1,5 +1,30 @@
 # posthog-js
 
+## 1.463.0
+
+### Minor Changes
+
+- [#6209](https://github.com/PostHog/posthog-js/pull/6209) [`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Load the `posthog.metrics` aggregator on demand from `metrics.js`, making `array.js`, `module.js` and `main.js` about 3 KB gzipped smaller; samples recorded before it loads are queued (up to 1000), and `array.no-external.js`, `posthog-js/no-external` and the full bundles keep it bundled, while `module.slim.no-external` and lazy builds with `disable_external_dependency_loading: true` no longer send `posthog.metrics` samples unless you `import 'posthog-js/dist/metrics'` (snippet users switch to `array.no-external.js` or `array.full.js`).
+  (2026-12-16)
+
+### Patch Changes
+
+- [#6210](https://github.com/PostHog/posthog-js/pull/6210) [`2e380e6`](https://github.com/PostHog/posthog-js/commit/2e380e69ea7a9c40bb0f7c2a54a4899be653243c) Thanks [@kccrcodes](https://github.com/kccrcodes)! - Send queued analytics events before replay batches on page unload, including when ingestion URLs are rewritten.
+  (2026-12-16)
+
+- [#6145](https://github.com/PostHog/posthog-js/pull/6145) [`a4368b2`](https://github.com/PostHog/posthog-js/commit/a4368b2cce62761765a4e60a333cca571daced6b) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Stop capturing web vitals when `set_config` disables `capture_performance`, and start them when it enables it.
+  (2026-12-16)
+
+- [#6143](https://github.com/PostHog/posthog-js/pull/6143) [`fc78e4d`](https://github.com/PostHog/posthog-js/commit/fc78e4da23e4d7f11ed11458520dc5b21a129776) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - fix: a listener that throws on an emitted event such as `eventCaptured` no longer stops `capture()`, so the event is still sent
+  (2026-12-16)
+
+- [#6213](https://github.com/PostHog/posthog-js/pull/6213) [`58c3e1e`](https://github.com/PostHog/posthog-js/commit/58c3e1e02c481739fcd27d6c0588ac2489917ab2) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Warn (with `debug` on) when an option such as `autocapture`, `capture_heatmaps`, `capture_exceptions` or `capture_webmcp` is set but its extension is missing from a slim bundle's `__extensionClasses`
+  (2026-12-16)
+- Updated dependencies [[`a4368b2`](https://github.com/PostHog/posthog-js/commit/a4368b2cce62761765a4e60a333cca571daced6b), [`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb), [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858), [`fc78e4d`](https://github.com/PostHog/posthog-js/commit/fc78e4da23e4d7f11ed11458520dc5b21a129776), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3)]:
+  - @posthog/browser-common@0.16.8
+  - @posthog/types@1.429.2
+  - @posthog/core@1.73.5
+
 ## 1.462.0
 
 ### Minor Changes
