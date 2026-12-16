@@ -585,6 +585,7 @@ export type PostHogOptions = Omit<
   /**
    * The interval in milliseconds between polls for refreshing feature flag definitions. Defaults to 30 seconds.
    * The minimum is 5000 ms (5 seconds); a lower value, including a negative one, is raised to it with a warning.
+   * The maximum is 2147483647 ms (about 24.8 days), the longest delay setTimeout supports; a higher value is lowered to it with a warning.
    * Set to 0 or null to disable automatic polling. Definitions are still loaded on initialization;
    * call reloadFeatureFlags() to refresh them manually. Until refreshed, local evaluation uses the last loaded definitions.
    */

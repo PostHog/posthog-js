@@ -124,6 +124,8 @@ import type { Emails } from './emails/types'
 import { resolveNodeLogsConfig } from './logs-config'
 
 const MINIMUM_POLLING_INTERVAL = 5 * 1000
+// setTimeout fires after 1ms for any delay above this, which would defeat the minimum.
+const MAXIMUM_POLLING_INTERVAL = 2147483647
 // The end of an exit flush's budget kept for cancelled sends to hand their records back to the queues.
 const EXIT_FLUSH_SETTLE_MS = 500
 const THIRTY_SECONDS = 30 * 1000
@@ -149,6 +151,12 @@ function resolveFeatureFlagsPollingInterval(
       `featureFlagsPollingInterval ${interval}ms is below the minimum, so it was raised to ${MINIMUM_POLLING_INTERVAL}ms. Set it to 0 or null to disable automatic polling.`
     )
     return MINIMUM_POLLING_INTERVAL
+  }
+  if (interval > MAXIMUM_POLLING_INTERVAL) {
+    warn(
+      `featureFlagsPollingInterval ${interval}ms is above the maximum timer delay, so it was lowered to ${MAXIMUM_POLLING_INTERVAL}ms. Set it to 0 or null to disable automatic polling.`
+    )
+    return MAXIMUM_POLLING_INTERVAL
   }
   return interval
 }
