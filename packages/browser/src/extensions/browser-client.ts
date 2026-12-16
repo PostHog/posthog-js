@@ -54,71 +54,8 @@ const FLAGS_TLS_DURATION_METRIC = 'posthog.flags.request.tls_duration'
 const FLAGS_FIRST_BYTE_DURATION_METRIC = 'posthog.flags.request.first_byte_duration'
 const FLAGS_DOWNLOAD_DURATION_METRIC = 'posthog.flags.request.download_duration'
 
-// Returns false when any time is unset or out of order. A cross-origin entry without
-// Timing-Allow-Origin reports 0 for every time after the fetch start.
-const inOrder = (times: (number | undefined)[]): boolean => {
-    for (let i = 0; i < times.length; i++) {
-        if (!times[i] || (i > 0 && times[i]! < times[i - 1]!)) {
-            return false
-        }
-    }
-    return true
-}
-
-// `responseEnd` is the entry's response end, capped at the SDK callback.
-const connectionPhases = (
-    entry: PerformanceResourceTiming,
-    responseEnd: number
-): { durations: [string, number][]; attributes: MetricAttributes } | undefined => {
-    const {
-        startTime,
-        domainLookupStart,
-        domainLookupEnd,
-        connectStart,
-        connectEnd,
-        secureConnectionStart,
-        requestStart,
-        responseStart,
-    } = entry
-    // A service worker can answer the request without the network. Its times then describe the worker.
-    if (
-        entry.workerStart > 0 ||
-        !inOrder([
-            startTime,
-            domainLookupStart,
-            domainLookupEnd,
-            connectStart,
-            connectEnd,
-            requestStart,
-            responseStart,
-            responseEnd,
-        ]) ||
-        (secureConnectionStart && !inOrder([connectStart, secureConnectionStart, connectEnd]))
-    ) {
-        return undefined
-    }
-    const dns = domainLookupEnd - domainLookupStart
-    const connect = connectEnd - connectStart
-    const tls: [string, number][] = secureConnectionStart
-        ? [[FLAGS_TLS_DURATION_METRIC, connectEnd - secureConnectionStart]]
-        : []
-    const durations: [string, number][] = [
-        [FLAGS_BLOCKED_DURATION_METRIC, requestStart - startTime - dns - connect],
-        [FLAGS_DNS_DURATION_METRIC, dns],
-        [FLAGS_CONNECT_DURATION_METRIC, connect],
-        ...tls,
-        [FLAGS_FIRST_BYTE_DURATION_METRIC, responseStart - requestStart],
-        [FLAGS_DOWNLOAD_DURATION_METRIC, responseEnd - responseStart],
-    ]
-    // When the connection started before this fetch, the browser sets every connection time to the fetch start.
-    // DNS and connect time are then 0, and any wait for that connection counts as blocked time.
-    const attributes: MetricAttributes = { 'posthog.connection.reused': connect === 0 }
-    // The ALPN ID, such as `h2`, `h3` or `http/1.1`.
-    if (entry.nextHopProtocol) {
-        attributes['posthog.connection.protocol'] = entry.nextHopProtocol
-    }
-    return { durations, attributes }
-}
+// A cross-origin entry without Timing-Allow-Origin reports 0 for every time after the fetch start.
+const inOrder = (times: number[]): boolean => times.every((time, i) => time && (i === 0 || time >= times[i - 1]))
 
 // OTel: a 4xx or 5xx response reports its status as the error type. Without a response,
 // the request timed out (an AbortError) or failed for another reason.
@@ -448,13 +385,53 @@ export class BrowserClientAdapter implements Client {
                 FLAGS_SPLIT_DURATION_BOUNDS,
                 attributes
             )
-            const phases = connectionPhases(entry, responseEnd)
-            if (phases) {
-                const phaseAttributes = { ...attributes, ...phases.attributes }
-                for (const [metric, duration] of phases.durations) {
-                    this._recordFlagsHistogram(metric, duration, FLAGS_SPLIT_DURATION_BOUNDS, phaseAttributes)
-                }
+            const {
+                startTime,
+                domainLookupStart,
+                domainLookupEnd,
+                connectStart,
+                connectEnd,
+                secureConnectionStart,
+                requestStart,
+                responseStart,
+                nextHopProtocol,
+            } = entry
+            // A service worker can answer the request without the network. Its times then describe the worker.
+            if (
+                entry.workerStart > 0 ||
+                !inOrder([
+                    startTime,
+                    domainLookupStart,
+                    domainLookupEnd,
+                    connectStart,
+                    connectEnd,
+                    requestStart,
+                    responseStart,
+                    responseEnd,
+                ]) ||
+                (secureConnectionStart && !inOrder([connectStart, secureConnectionStart, connectEnd]))
+            ) {
+                return
             }
+            const dns = domainLookupEnd - domainLookupStart
+            const connect = connectEnd - connectStart
+            // When the connection started before this fetch, the browser sets every connection time to the fetch start.
+            // DNS and connect time are then 0, and any wait for that connection counts as blocked time.
+            const phaseAttributes: MetricAttributes = { ...attributes, 'posthog.connection.reused': connect === 0 }
+            // The ALPN ID, such as `h2`, `h3` or `http/1.1`.
+            if (nextHopProtocol) {
+                phaseAttributes['posthog.connection.protocol'] = nextHopProtocol
+            }
+            const record = (metric: string, durationMs: number) =>
+                this._recordFlagsHistogram(metric, durationMs, FLAGS_SPLIT_DURATION_BOUNDS, phaseAttributes)
+            record(FLAGS_BLOCKED_DURATION_METRIC, requestStart - startTime - dns - connect)
+            record(FLAGS_DNS_DURATION_METRIC, dns)
+            record(FLAGS_CONNECT_DURATION_METRIC, connect)
+            if (secureConnectionStart) {
+                record(FLAGS_TLS_DURATION_METRIC, connectEnd - secureConnectionStart)
+            }
+            record(FLAGS_FIRST_BYTE_DURATION_METRIC, responseStart - requestStart)
+            record(FLAGS_DOWNLOAD_DURATION_METRIC, responseEnd - responseStart)
         } catch (e) {
             logger.error('Failed to record the /flags request timing split', e)
         }

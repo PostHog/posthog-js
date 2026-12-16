@@ -1420,8 +1420,8 @@ export interface BrowserMetricsConfig extends MetricsConfig {
      * request to the first response byte) and `posthog.flags.request.download_duration`
      * (to the last byte). `posthog.flags.request.tls_duration` records the TLS part of
      * connect time. These histograms add two attributes. `posthog.connection.reused` is
-     * true when the request used a connection that started before it, so its DNS and
-     * connect time are 0. `posthog.connection.protocol` is the ALPN ID, such as `h2`.
+     * true when the request used a connection that started before it. Its DNS and
+     * connect time are then 0. `posthog.connection.protocol` is the ALPN ID, such as `h2`.
      * Browsers report detailed timing for a cross-origin request only when the response
      * has a `Timing-Allow-Origin` header that allows the page's origin. An attempt that
      * gets no response, such as one the SDK aborts on timeout, records no phases. Neither

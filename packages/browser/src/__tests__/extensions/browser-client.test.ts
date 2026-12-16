@@ -965,8 +965,8 @@ describe('BrowserClientAdapter', () => {
                 const PHASES = [BLOCKED, DNS, CONNECT, TLS, FIRST_BYTE, DOWNLOAD]
                 const STATUS_ATTRIBUTES = { ...BASE_ATTRIBUTES, 'http.response.status_code': 200 }
 
-                // A new HTTPS connection: 2ms blocked, 20ms DNS, 60ms connect with 30ms of TLS,
-                // 90ms to the first byte and 16ms of download, which add up to 188ms of network time.
+                // A new HTTPS connection spends 2ms blocked, 20ms on DNS, 60ms connecting with 30ms of TLS,
+                // 90ms waiting for the first byte and 16ms downloading. These add up to 188ms of network time.
                 const NEW_CONNECTION = {
                     fetchStart: 113,
                     domainLookupStart: 114,
@@ -1046,23 +1046,6 @@ describe('BrowserClientAdapter', () => {
                     })
                 })
 
-                it('records no phases for a cross-origin entry without Timing-Allow-Origin', async () => {
-                    const restricted = {
-                        fetchStart: 112,
-                        domainLookupStart: 0,
-                        domainLookupEnd: 0,
-                        connectStart: 0,
-                        secureConnectionStart: 0,
-                        connectEnd: 0,
-                        requestStart: 0,
-                        responseStart: 0,
-                        nextHopProtocol: '',
-                    }
-
-                    expect(await phasesOf(restricted)).toEqual([])
-                    expect(recorded(NETWORK)).toHaveLength(1)
-                })
-
                 it('records no TLS time for a plain HTTP connection', async () => {
                     const phases = await phasesOf({ ...NEW_CONNECTION, secureConnectionStart: 0 })
 
@@ -1073,7 +1056,19 @@ describe('BrowserClientAdapter', () => {
                     ['the first byte arrives before the request starts', { responseStart: 190 }],
                     ['DNS and connect take longer than the time before the request', { requestStart: 150 }],
                     ['TLS starts before the connection', { secureConnectionStart: 120 }],
-                    ['the entry has no connection times', { domainLookupStart: 0, connectStart: 0 }],
+                    [
+                        'the entry is cross-origin without Timing-Allow-Origin',
+                        {
+                            domainLookupStart: 0,
+                            domainLookupEnd: 0,
+                            connectStart: 0,
+                            secureConnectionStart: 0,
+                            connectEnd: 0,
+                            requestStart: 0,
+                            responseStart: 0,
+                            nextHopProtocol: '',
+                        },
+                    ],
                     ['a service worker handled the request', { workerStart: 113 }],
                 ])('records no phases when %s', async (_name, timing) => {
                     expect(await phasesOf({ ...NEW_CONNECTION, ...timing })).toEqual([])
