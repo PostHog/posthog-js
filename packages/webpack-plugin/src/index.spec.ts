@@ -61,12 +61,16 @@ async function exists(filePath: string): Promise<boolean> {
     }
 }
 
-function createCompiler(version: string | undefined): {
+function createCompiler(
+    version: string | undefined,
+    watchMode = false
+): {
     compiler: webpack.Compiler
     sourceMapDevToolPlugin: vi.Mock
 } {
     const sourceMapDevToolPlugin = vi.fn().mockImplementation(() => ({ apply: vi.fn() }))
     const compiler = {
+        watchMode,
         webpack: { SourceMapDevToolPlugin: sourceMapDevToolPlugin, version },
         hooks: { afterEmit: { tapPromise: vi.fn() }, done: { tapAsync: vi.fn() }, compilation: { tap: vi.fn() } },
     } as unknown as webpack.Compiler
@@ -249,35 +253,41 @@ describe('PosthogWebpackPlugin', () => {
         expect(await exists(path.join(outputDirectory, 'maps/app.js.map'))).toBe(false)
     })
 
-    it('logs JavaScript map deletion failures without failing the successful upload', async () => {
-        await fs.writeFile(path.join(outputDirectory, 'app.js.map'), '{}')
+    it('logs and rejects when JavaScript map deletion fails after upload', async () => {
+        const failedJsSourceMap = path.join(outputDirectory, 'app.js.map')
+        await fs.writeFile(failedJsSourceMap, '{}')
         const originalRm = fs.rm.bind(fs)
         vi.spyOn(fs, 'rm').mockImplementation(async (file, options) => {
-            if (file === path.join(outputDirectory, 'app.js.map')) throw new Error('permission denied')
+            if (file === failedJsSourceMap) throw new Error('permission denied')
             return originalRm(file, options)
         })
         const compilation = createCompilation(outputDirectory, [{ files: new Set(['app.js']) }], [])
-        await expect(
-            new PosthogWebpackPlugin(config, true).processSourceMaps(compilation, config)
-        ).resolves.toBeUndefined()
-        expect(await exists(path.join(outputDirectory, 'app.js.map'))).toBe(true)
+        await expect(new PosthogWebpackPlugin(config, true).processSourceMaps(compilation, config)).rejects.toThrow(
+            `PostHog sourcemaps were uploaded, but could not be deleted, so the build was stopped to avoid publishing them: ${failedJsSourceMap}`
+        )
+        expect(await exists(failedJsSourceMap)).toBe(true)
         expect(mockLoggerError).toHaveBeenCalledWith(
             'PostHog sourcemaps uploaded, but failed to delete source map:',
-            path.join(outputDirectory, 'app.js.map'),
+            failedJsSourceMap,
             expect.any(Error)
         )
     })
 
-    it('continues deleting CSS source maps and logs each deletion failure', async () => {
+    it('continues deleting remaining CSS and JavaScript maps and rejects with all undeleted paths', async () => {
         const originalRm = fs.rm.bind(fs)
         const failedCssSourceMap = path.join(outputDirectory, 'static/css/app.css.map')
         const deletedCssSourceMap = path.join(outputDirectory, 'static/css/vendor.css.map')
+        const deletedJsSourceMap = path.join(outputDirectory, 'static/chunks/app.js.map')
+        const failedJsSourceMap = path.join(outputDirectory, 'static/chunks/vendor.js.map')
         await fs.mkdir(path.dirname(failedCssSourceMap), { recursive: true })
+        await fs.mkdir(path.dirname(deletedJsSourceMap), { recursive: true })
         await fs.writeFile(failedCssSourceMap, '{}')
         await fs.writeFile(deletedCssSourceMap, '{}')
+        await fs.writeFile(deletedJsSourceMap, '{}')
+        await fs.writeFile(failedJsSourceMap, '{}')
 
         vi.spyOn(fs, 'rm').mockImplementation(async (filePath, options) => {
-            if (filePath === failedCssSourceMap) {
+            if (filePath === failedCssSourceMap || filePath === failedJsSourceMap) {
                 throw new Error('permission denied')
             }
 
@@ -287,20 +297,120 @@ describe('PosthogWebpackPlugin', () => {
         const plugin = new PosthogWebpackPlugin(config, true)
         const compilation = createCompilation(
             outputDirectory,
-            [{ files: new Set(['static/chunks/app.js']) }],
+            [{ files: new Set(['static/chunks/app.js', 'static/chunks/vendor.js']) }],
             [{ name: 'static/css/app.css.map' }, { name: 'static/css/vendor.css.map' }]
         )
 
-        await plugin.processSourceMaps(compilation, config)
+        await expect(plugin.processSourceMaps(compilation, config)).rejects.toThrow(
+            `PostHog sourcemaps were uploaded, but could not be deleted, so the build was stopped to avoid publishing them: ${failedCssSourceMap}, ${failedJsSourceMap}`
+        )
 
         expect(await exists(failedCssSourceMap)).toBe(true)
         expect(await exists(deletedCssSourceMap)).toBe(false)
+        expect(await exists(deletedJsSourceMap)).toBe(false)
+        expect(await exists(failedJsSourceMap)).toBe(true)
         expect(mockLoggerError).toHaveBeenCalledWith(
             'PostHog sourcemaps uploaded, but failed to delete CSS source map:',
             failedCssSourceMap,
             'permission denied'
         )
+        expect(mockLoggerError).toHaveBeenCalledWith(
+            'PostHog sourcemaps uploaded, but failed to delete source map:',
+            failedJsSourceMap,
+            expect.any(Error)
+        )
     })
+
+    it.each([
+        { kind: 'JavaScript', failOnError: false },
+        { kind: 'JavaScript', failOnError: true },
+        { kind: 'CSS', failOnError: false },
+        { kind: 'CSS', failOnError: true },
+    ] as const)(
+        'fails non-watch builds closed when $kind map deletion fails after upload (failOnError=$failOnError)',
+        async ({ kind, failOnError }) => {
+            const failedMap = path.join(
+                outputDirectory,
+                kind === 'JavaScript' ? 'static/chunks/app.js.map' : 'static/css/app.css.map'
+            )
+            await fs.mkdir(path.dirname(failedMap), { recursive: true })
+            await fs.writeFile(failedMap, '{}')
+            const originalRm = fs.rm.bind(fs)
+            vi.spyOn(fs, 'rm').mockImplementation(async (filePath, options) => {
+                if (filePath === failedMap) throw new Error('permission denied')
+                return originalRm(filePath, options)
+            })
+
+            const plugin = new PosthogWebpackPlugin(
+                {
+                    ...config,
+                    sourcemaps: { ...config.sourcemaps, failOnError },
+                },
+                true
+            )
+            const { compiler } = createCompiler(undefined)
+            plugin.apply(compiler)
+            const [[, afterEmit]] = vi.mocked(compiler.hooks.afterEmit.tapPromise).mock.calls
+            const [[, done]] = vi.mocked(compiler.hooks.done.tapAsync).mock.calls
+            const compilation = createCompilation(
+                outputDirectory,
+                [{ files: new Set(['static/chunks/app.js']) }],
+                kind === 'CSS' ? [{ name: 'static/css/app.css.map' }] : []
+            )
+
+            await afterEmit(compilation)
+            const doneError = await new Promise<unknown>((resolve) => done({ compilation } as webpack.Stats, resolve))
+            const expectedMessage = `PostHog sourcemaps were uploaded, but could not be deleted, so the build was stopped to avoid publishing them: ${failedMap}`
+            expect(doneError).toBeInstanceOf(Error)
+            expect((doneError as Error).message).toBe(expectedMessage)
+            expect(mockLoggerError).toHaveBeenCalledWith('Error running PostHog webpack plugin:', expectedMessage)
+        }
+    )
+
+    it.each([
+        { kind: 'JavaScript', failOnError: false },
+        { kind: 'JavaScript', failOnError: true },
+        { kind: 'CSS', failOnError: false },
+        { kind: 'CSS', failOnError: true },
+    ] as const)(
+        'logs without failing watch builds when $kind map deletion fails after upload (failOnError=$failOnError)',
+        async ({ kind, failOnError }) => {
+            const failedMap = path.join(
+                outputDirectory,
+                kind === 'JavaScript' ? 'static/chunks/app.js.map' : 'static/css/app.css.map'
+            )
+            await fs.mkdir(path.dirname(failedMap), { recursive: true })
+            await fs.writeFile(failedMap, '{}')
+            const originalRm = fs.rm.bind(fs)
+            vi.spyOn(fs, 'rm').mockImplementation(async (filePath, options) => {
+                if (filePath === failedMap) throw new Error('permission denied')
+                return originalRm(filePath, options)
+            })
+
+            const plugin = new PosthogWebpackPlugin(
+                {
+                    ...config,
+                    sourcemaps: { ...config.sourcemaps, failOnError },
+                },
+                true
+            )
+            const { compiler } = createCompiler(undefined, true)
+            plugin.apply(compiler)
+            const [[, afterEmit]] = vi.mocked(compiler.hooks.afterEmit.tapPromise).mock.calls
+            const [[, done]] = vi.mocked(compiler.hooks.done.tapAsync).mock.calls
+            const compilation = createCompilation(
+                outputDirectory,
+                [{ files: new Set(['static/chunks/app.js']) }],
+                kind === 'CSS' ? [{ name: 'static/css/app.css.map' }] : []
+            )
+
+            await afterEmit(compilation)
+            const doneError = await new Promise<unknown>((resolve) => done({ compilation } as webpack.Stats, resolve))
+            const expectedMessage = `PostHog sourcemaps were uploaded, but could not be deleted, so the build was stopped to avoid publishing them: ${failedMap}`
+            expect(doneError).toBeUndefined()
+            expect(mockLoggerError).toHaveBeenCalledWith('Error running PostHog webpack plugin:', expectedMessage)
+        }
+    )
 
     it('uploads before other afterEmit taps and deletes the maps only when done', async () => {
         const sourceMap = path.join(outputDirectory, 'static/chunks/app.js.map')

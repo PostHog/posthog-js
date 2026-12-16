@@ -343,7 +343,7 @@ export class PosthogWebpackPlugin {
                 }
                 const errorMessage = error instanceof Error ? error.message : error
                 this.logger.error('Error running PostHog webpack plugin:', errorMessage)
-                // Maps that were neither uploaded nor deleted would ship, so this fails even with
+                // Maps that deleteAfterUpload could not delete would ship, so this fails even with
                 // failOnError: false. Watch builds are local and must keep rebuilding.
                 if (error instanceof SourceMapCleanupError && !compiler.watchMode) return callback(error)
                 if (failOnError) return callback(new Error(sourcemapFailureMessage(error)))
@@ -444,17 +444,24 @@ export class PosthogWebpackPlugin {
                     ...chunkIdFiles(compilation).map((file) => path.resolve(outputDirectory, file)),
                 ]),
             ]
-            await this.deleteCssSourceMaps(compilation, outputDirectory)
+            const undeleted = await this.deleteCssSourceMaps(compilation, outputDirectory)
             const results = await Promise.allSettled(filePaths.map((file) => fs.rm(`${file}.map`, { force: true })))
             results.forEach((result, index) => {
                 if (result.status === 'rejected') {
+                    const sourceMapPath = `${filePaths[index]}.map`
+                    undeleted.push(sourceMapPath)
                     this.logger.error(
                         'PostHog sourcemaps uploaded, but failed to delete source map:',
-                        `${filePaths[index]}.map`,
+                        sourceMapPath,
                         result.reason
                     )
                 }
             })
+            if (undeleted.length > 0) {
+                throw new SourceMapCleanupError(
+                    `PostHog sourcemaps were uploaded, but could not be deleted, so the build was stopped to avoid publishing them: ${undeleted.join(', ')}`
+                )
+            }
         }
     }
 
@@ -507,7 +514,7 @@ export class PosthogWebpackPlugin {
         }
     }
 
-    private async deleteCssSourceMaps(compilation: WebpackCompilation, outputDirectory: string): Promise<void> {
+    private async deleteCssSourceMaps(compilation: WebpackCompilation, outputDirectory: string): Promise<string[]> {
         const cssSourceMaps = compilation
             .getAssets()
             .filter((asset) => asset.name.endsWith('.css.map'))
@@ -517,8 +524,10 @@ export class PosthogWebpackPlugin {
             cssSourceMaps.map((filePath) => fs.rm(filePath, { force: true }))
         )
 
+        const undeleted: string[] = []
         deletionResults.forEach((result, index) => {
             if (result.status === 'rejected') {
+                undeleted.push(cssSourceMaps[index])
                 const errorMessage = result.reason instanceof Error ? result.reason.message : result.reason
                 this.logger.error(
                     'PostHog sourcemaps uploaded, but failed to delete CSS source map:',
@@ -527,5 +536,6 @@ export class PosthogWebpackPlugin {
                 )
             }
         })
+        return undeleted
     }
 }
