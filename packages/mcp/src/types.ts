@@ -275,7 +275,8 @@ export interface MCPAnalyticsOptions {
    * Attach extra event properties on every auto-captured event, spread into the PostHog event
    * properties. Keys the SDK owns are ignored: any starting with `$mcp_` or `$exception_`, and
    * `$session_id`, `$set`, `$groups`, `$process_person_profile`, `$debug_images`, `$cymbal_errors`;
-   * change those in `beforeSend`, or set person processing through `eventOptions`. Values get the
+   * set `$set` and `$groups` through `identify`, person processing through `eventOptions`, and
+   * change the rest in `beforeSend`. Values get the
    * credential redaction and size limits `$mcp_response` gets. A return that is not a key-value
    * object, or a throw, is logged and adds nothing.
    */

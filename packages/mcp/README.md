@@ -593,8 +593,9 @@ instrument(server, posthog, {
 
 `eventProperties` and `resultProperties` cannot set a property the SDK owns: a key starting with
 `$mcp_` or `$exception_`, or `$session_id`, `$set`, `$groups`, `$process_person_profile`,
-`$debug_images`, or `$cymbal_errors`. The SDK ignores those keys and keeps the rest. Change them in
-`beforeSend` instead, or set person processing through `eventOptions`. Their values get the same
+`$debug_images`, or `$cymbal_errors`. The SDK ignores those keys and keeps the rest. Set person properties
+and groups per request through `identify` (`properties`, `groups`), person processing through
+`eventOptions`, and change the rest in `beforeSend`. Their values get the same
 credential redaction and size limits as `$mcp_response`.
 
 ### What `$mcp_llm_model` records, and when it stays empty
