@@ -1,4 +1,4 @@
-import { isArray, isFunction, isNull, isObject, isUndefined } from '@posthog/core'
+import { isArray, isFunction, isNull, isObject, isString, isUndefined } from '@posthog/core'
 
 type WaitUntil = (promise: Promise<unknown>) => void
 
@@ -10,6 +10,8 @@ type CacheablePostHogOptions = {
     privacyMode?: boolean
     disabled?: boolean
     defaultOptIn?: boolean
+    enableLocalEvaluation?: boolean
+    fetch?: unknown
 }
 
 type PostHogConstructor<TClient, TOptions extends CacheablePostHogOptions> = new (
@@ -22,6 +24,8 @@ type PrivacyProfile = {
     privacyMode: boolean
     disabled: boolean
     defaultOptOut: boolean
+    disableLocalEvaluation: boolean
+    fetch?: unknown
 }
 
 type CacheMeta = {
@@ -86,6 +90,24 @@ function computePrivacyFlags(options?: CacheablePostHogOptions): string {
     return flags
 }
 
+function normalizeCacheHost(host?: string): string {
+    const trimmed = isString(host) ? host.trim() : ''
+    if (!trimmed) {
+        return ''
+    }
+    try {
+        // oxlint-disable-next-line compat/compat
+        const parsed = new URL(trimmed)
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            const normalizedPath = parsed.pathname.replace(/\/+$/, '')
+            return `${parsed.origin}${normalizedPath}${parsed.search}${parsed.hash}`
+        }
+    } catch {
+        // Fall back to trimming trailing slashes for non-URL host strings.
+    }
+    return trimmed.replace(/\/+$/, '')
+}
+
 function toPrivacyProfile(options?: CacheablePostHogOptions): PrivacyProfile {
     const beforeSend = options?.beforeSend ?? options?.before_send
     return {
@@ -93,6 +115,8 @@ function toPrivacyProfile(options?: CacheablePostHogOptions): PrivacyProfile {
         privacyMode: options?.privacyMode === true,
         disabled: options?.disabled === true,
         defaultOptOut: options?.defaultOptIn === false,
+        disableLocalEvaluation: options?.enableLocalEvaluation === false,
+        fetch: isFunction(options?.fetch) ? options.fetch : undefined,
     }
 }
 
@@ -117,7 +141,16 @@ function inheritBaselineProtections<TOptions extends CacheablePostHogOptions>(
     const inheritPrivacyMode = baseline.privacyMode && !requested.privacyMode
     const inheritDisabled = baseline.disabled && !requested.disabled
     const inheritDefaultOptOut = baseline.defaultOptOut && !requested.defaultOptOut
-    if (inheritedBeforeSend.length === 0 && !inheritPrivacyMode && !inheritDisabled && !inheritDefaultOptOut) {
+    const inheritDisableLocalEval = baseline.disableLocalEvaluation && !requested.disableLocalEvaluation
+    const inheritFetch = !isUndefined(baseline.fetch) && isUndefined(requested.fetch)
+    if (
+        inheritedBeforeSend.length === 0 &&
+        !inheritPrivacyMode &&
+        !inheritDisabled &&
+        !inheritDefaultOptOut &&
+        !inheritDisableLocalEval &&
+        !inheritFetch
+    ) {
         return options
     }
     const { before_send: _beforeSendAlias, ...rest } = options ?? {}
@@ -129,6 +162,8 @@ function inheritBaselineProtections<TOptions extends CacheablePostHogOptions>(
         ...(inheritPrivacyMode || requested.privacyMode ? { privacyMode: true } : {}),
         ...(inheritDisabled || requested.disabled ? { disabled: true } : {}),
         ...(inheritDefaultOptOut || requested.defaultOptOut ? { defaultOptIn: false } : {}),
+        ...(inheritDisableLocalEval ? { enableLocalEvaluation: false } : {}),
+        ...(inheritFetch ? { fetch: baseline.fetch } : {}),
     } as Partial<TOptions>
 }
 
@@ -225,10 +260,6 @@ function snapshotDefinedOptions(options?: object): Record<string, unknown> {
     return snapshot
 }
 
-function clearWarnedSignaturesForKey(warnedSignatures: Map<string, Set<string>>, key: string): void {
-    warnedSignatures.delete(key)
-}
-
 function warnOnIgnoredOptions(meta: CacheMeta, key: string, options?: object, cacheOptions?: ClientCacheOptions): void {
     if (!options) {
         return
@@ -291,7 +322,8 @@ const autoDetectedWaitUntil: Promise<WaitUntil | undefined> = import(/* webpackI
  *   with `beforeSend`, `privacyMode`, or `defaultOptIn: false`) is shared and inherited everywhere.
  * - Callers requiring privacy flags not present on any cached client fail closed
  *   and receive a new client with those protections enforced, plus the `beforeSend`,
- *   `privacyMode`, `disabled`, and `defaultOptIn: false` protections of the first client for that key.
+ *   `privacyMode`, `disabled`, `defaultOptIn: false`, `enableLocalEvaluation: false`,
+ *   and custom `fetch` protections of the first client for that key.
  *
  * When an existing client is reused, subsequent calls with different non-key options
  * (e.g. `flushAt`, `flushInterval`, `secretKey`, or a different `beforeSend` function)
@@ -307,7 +339,7 @@ export async function getOrCreatePostHogClient<TClient, TOptions extends Cacheab
     options?: Partial<TOptions>,
     cacheOptions?: ClientCacheOptions
 ): Promise<TClient> {
-    const baseKey = `${projectToken}:${options?.host ?? ''}`
+    const baseKey = `${projectToken}:${normalizeCacheHost(options?.host)}`
     const requiredFlags = computePrivacyFlags(options)
     const meta = getCacheMeta(cache)
     const matched = findCachedClient(cache, baseKey, requiredFlags)
@@ -349,7 +381,7 @@ export async function getOrCreatePostHogClient<TClient, TOptions extends Cacheab
         const client = await pending
         if (cache.get(clientKey) === pending && initialSnapshot) {
             meta.initialOptions.set(clientKey, initialSnapshot)
-            clearWarnedSignaturesForKey(meta.warnedSignatures, clientKey)
+            meta.warnedSignatures.delete(clientKey)
         }
         return client
     } catch (error) {
