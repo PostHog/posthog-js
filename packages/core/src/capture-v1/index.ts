@@ -37,5 +37,11 @@ export {
 } from './sender'
 export { serializeBuiltV1Event, serializeV1Event, utf8Length, wireProblem, type SerializedV1Event } from './serialize'
 export { readEventOptions } from './transform'
-export { AI_CAPTURE_ENDPOINT, ANALYTICS_CAPTURE_ENDPOINT, type CaptureEndpoint, type V1EventOptions } from './types'
+export {
+  AI_CAPTURE_ENDPOINT,
+  ANALYTICS_CAPTURE_ENDPOINT,
+  type CaptureEndpoint,
+  type V1Event,
+  type V1EventOptions,
+} from './types'
 export { canonicalizeUuid, eventUuidv7 } from './uuid'
