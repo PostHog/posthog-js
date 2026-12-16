@@ -135,7 +135,7 @@ function loadModule({
   return { mod, spawnCalls, deletedFiles, logs, pluginCalls, serverPluginCalls }
 }
 
-async function runRegistration({ nuxtVersion, compatibilityVersion }) {
+async function runRegistration({ nuxtVersion, compatibilityVersion, clientLoading }) {
   const { mod, pluginCalls, serverPluginCalls } = loadModule({ nuxtVersion })
   const nuxt = {
     options: {
@@ -150,6 +150,7 @@ async function runRegistration({ nuxtVersion, compatibilityVersion }) {
     {
       host: 'https://us.i.posthog.com',
       publicKey: 'phc_test',
+      clientLoading,
       clientConfig: {},
       serverConfig: {},
     },
@@ -169,6 +170,14 @@ for (const { nuxtVersion, compatibilityVersion, expectedServerPlugin } of [
   const { pluginCalls, serverPluginCalls } = await runRegistration({ nuxtVersion, compatibilityVersion })
   assert.deepEqual(pluginCalls, [{ src: './runtime/vue-plugin', mode: 'client' }])
   assert.deepEqual(serverPluginCalls, [expectedServerPlugin])
+}
+
+for (const [clientLoading, expectedClientPlugin] of [
+  ['eager', './runtime/vue-plugin'],
+  ['lazy', './runtime/vue-plugin-lazy'],
+]) {
+  const { pluginCalls } = await runRegistration({ nuxtVersion: '4.1.2', clientLoading })
+  assert.deepEqual(pluginCalls, [{ src: expectedClientPlugin, mode: 'client' }])
 }
 
 function setupWithConfig({ clientConfig = {}, serverConfig = {}, prepare = false }) {
