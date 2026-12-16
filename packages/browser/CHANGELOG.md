@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.464.2
+
+### Patch Changes
+
+- [#5892](https://github.com/PostHog/posthog-js/pull/5892) [`006079f`](https://github.com/PostHog/posthog-js/commit/006079fb2b09258b700d63ab93c7d9581dfb9c1f) Thanks [@jakesciotto](https://github.com/jakesciotto)! - Stop `$dead_click` and `$dead_swipe` from reporting a click or swipe made before a consent change, such as an opt-out followed by an opt-in, a switch into or out of cookieless mode, a consent change in another tab, or a `reset()`.
+  (2026-12-16)
+
 ## 1.464.1
 
 ### Patch Changes
