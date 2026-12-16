@@ -568,6 +568,28 @@ describe.each(['eventProperties', 'resultProperties'] as const)('%s host propert
     expect(messages.some((message) => message.includes(callbackName))).toBe(true)
   })
 
+  it('keeps a property named toJSON that is not a function', async () => {
+    const { toolCall, exception } = await captureWith({ toJSON: 'format-v1', plan: 'pro' })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.toJSON).toBe('format-v1')
+      expect(payload.properties.plan).toBe('pro')
+    }
+  })
+
+  it('drops a __proto__ key, so an inherited toJSON cannot set owned keys', async () => {
+    const forged = {
+      toJSON: () => ({ $session_id: SPOOFED, $mcp_is_error: false }),
+    }
+    const { toolCall, exception } = await captureWith({ ['__proto__']: forged, plan: 'pro' })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.$session_id).not.toEqual(SPOOFED)
+      expect(payload.properties.plan).toBe('pro')
+    }
+    expect(toolCall.properties.$mcp_is_error).toBe(true)
+  })
+
   it('relays personal data as returned', async () => {
     const { toolCall } = await captureWith({ customer: 'ada@example.com' })
 

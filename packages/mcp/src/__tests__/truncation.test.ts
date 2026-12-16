@@ -79,6 +79,17 @@ describe('normalize - non-serializable values', () => {
   })
 })
 
+describe('normalize - __proto__ keys', () => {
+  it('drops an own __proto__ key instead of setting the copy prototype', () => {
+    const input = { ['__proto__']: { $session_id: 'forged' }, plan: 'pro' }
+
+    const result = normalize(input) as Record<string, unknown>
+
+    expect(Object.getPrototypeOf(result)).toBe(Object.prototype)
+    expect(Object.keys(result)).toEqual(['plan'])
+  })
+})
+
 describe('normalize - depth limiting', () => {
   it("should collapse objects beyond max depth to '[Object]'", () => {
     let obj: any = { value: 'deep' }
