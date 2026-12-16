@@ -837,6 +837,17 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
     })
   }
 
+  private removeGroupPropertiesForFlags(groupType: string): void {
+    const properties = this.getPersistedProperty<Record<string, JsonType>>(PostHogPersistedProperty.GroupProperties)
+    if (!properties || !(groupType in properties)) {
+      return
+    }
+
+    const remaining = { ...properties }
+    delete remaining[groupType]
+    this.setPersistedProperty(PostHogPersistedProperty.GroupProperties, remaining)
+  }
+
   group(
     groupType: string,
     groupKey: string | number,
@@ -846,6 +857,13 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
     this.wrap(() => {
       const existingGroups = (this.props.$groups as PostHogGroupProperties) || {}
       const isNewGroup = existingGroups[groupType] !== groupKey
+
+      // Flag properties describe the previous key, so drop them before groups() reloads flags. This lives here and
+      // not in groups(), which `$groups` on a single event also goes through. 42 and '42' are the same group.
+      const previousKey = existingGroups[groupType]
+      if (previousKey !== undefined && String(previousKey) !== String(groupKey) && this._personProfiles !== 'never') {
+        this.removeGroupPropertiesForFlags(groupType)
+      }
 
       this.groups({
         [groupType]: groupKey,

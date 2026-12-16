@@ -138,9 +138,7 @@ export class RetryQueue {
     }
 
     clearStoredReplayHandoff(): void {
-        if (this._instance.config.cookieless_mode !== COOKIELESS_ALWAYS) {
-            sessionStore._remove(this._replayHandoffKey)
-        }
+        sessionStore._remove(this._replayHandoffKey)
     }
 
     private _restoreReplayHandoff(options: RetriableRequestWithOptions): void {
@@ -205,13 +203,14 @@ export class RetryQueue {
         this._areWeOnline = true
         const { config, consent } = this._instance
         if (
+            config.cookieless_mode === COOKIELESS_ALWAYS ||
             consent.isOptedOut() ||
             config.disable_persistence ||
             config.before_send ||
             config.session_recording?.selectMaskingFn
         ) {
             this.clearStoredReplayHandoff()
-        } else if (config.cookieless_mode !== COOKIELESS_ALWAYS && config.persistence !== 'memory') {
+        } else if (config.persistence !== 'memory') {
             const saved = sessionStore._parse(this._replayHandoffKey)
             if (isNumber(saved?.savedAt) && !isReplayHandoffFresh(saved.savedAt, Date.now())) {
                 this.clearStoredReplayHandoff()

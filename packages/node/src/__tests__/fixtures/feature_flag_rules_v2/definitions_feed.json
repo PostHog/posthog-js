@@ -508,7 +508,8 @@
       }
     },
     "minimal_flag_called_events": false,
-    "property_matching_version": 2
+    "property_matching_version": 2,
+    "timezone": "UTC"
   },
   "context": {
     "identifier": "person-example",

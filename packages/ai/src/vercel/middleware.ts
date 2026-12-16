@@ -25,6 +25,7 @@ import {
   isPrivacyModeEnabled,
   uint8ArrayToBase64,
 } from '../utils'
+import type { TokenUsage } from '../types'
 import { captureAiGeneration } from '../captureAiGeneration'
 import { redactBase64DataUrl, sanitizeVercel } from '../sanitization'
 import { isObject, isString } from '../typeGuards'
@@ -303,6 +304,14 @@ const mapVercelPrompt = (
   return inputs
 }
 
+const mapSource = (source: Extract<LanguageModelStreamPart, { type: 'source' }>): OutputContentItem => ({
+  type: 'source',
+  sourceType: source.sourceType,
+  id: source.id,
+  url: ('url' in source && source.url) || '',
+  title: source.title || '',
+})
+
 const mapVercelOutput = (
   result: LanguageModelContent[],
   client: FullAiCaptureGate | undefined,
@@ -331,13 +340,7 @@ const mapVercelOutput = (
       return mapOutputFile(item, client, budget)
     }
     if (item.type === 'source') {
-      return {
-        type: 'source',
-        sourceType: item.sourceType,
-        id: item.id,
-        url: (item as any).url || '',
-        title: item.title || '',
-      }
+      return mapSource(item)
     }
     // Fallback for unknown types - try to extract text if possible
     return { type: 'text', text: truncate(JSON.stringify(item), client) }
@@ -516,15 +519,15 @@ const isAnthropicClaudeModel = (modelId: string, provider: string): boolean => {
   return /claude|anthropic/i.test(modelId)
 }
 
-// For Anthropic providers in V3, inputTokens.total is the sum of all tokens (uncached + cache read + cache write).
-// Our cost calculation expects inputTokens to be only the uncached portion for Anthropic.
-// This helper subtracts cache tokens from inputTokens for Anthropic V3 models.
-const adjustAnthropicV3CacheTokens = (
-  model: LanguageModel,
-  modelId: string,
-  provider: string,
-  usage: { inputTokens?: number; cacheReadInputTokens?: unknown; cacheCreationInputTokens?: unknown }
-): void => {
+const applyCacheAccounting = (model: LanguageModel, modelId: string, provider: string, usage: TokenUsage): void => {
+  // OpenRouter V2 reports prompt_tokens including cache reads, even for Claude.
+  // Use the underlying provider because a display override doesn't change the usage format.
+  if (model.specificationVersion === 'v2' && extractProvider(model) === 'openrouter') {
+    usage.cacheReportingExclusive = false
+    return
+  }
+
+  // Anthropic V3 totals include cache reads and writes. Ingestion expects the uncached portion.
   if (isV3Model(model) && isAnthropicClaudeModel(modelId, provider)) {
     const cacheReadTokens = (usage.cacheReadInputTokens as number) || 0
     const cacheWriteTokens = (usage.cacheCreationInputTokens as number) || 0
@@ -642,7 +645,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
             rawUsage: rawUsageData,
           }
 
-          adjustAnthropicV3CacheTokens(model, modelId, provider, usage)
+          applyCacheAccounting(model, modelId, provider, usage)
 
           // Extract finish reason - V2 returns a string, V3 returns an object with .unified
           const rawFinishReason = result.finishReason
@@ -711,13 +714,16 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
           ...mapVercelParams(params),
         }
 
-        const modelId = mergedOptions.posthogModelOverride ?? model.modelId
+        // A router or gateway reports the model that served the call in a response-metadata part, the
+        // way doGenerate reports it in result.response.modelId.
+        let responseModelId: string | undefined
         const provider = mergedOptions.posthogProviderOverride ?? extractProvider(model)
         const availableTools = extractAvailableToolCalls('vercel', params)
         const baseURL = extractBaseURL(model)
 
         const fileBudget = newFileBudget()
         const generatedFiles: OutputContentItem[] = []
+        const generatedSources: OutputContentItem[] = []
         // Map to track in-progress tool calls
         const toolCallsInProgress = new Map<
           string,
@@ -799,6 +805,14 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
               }
             }
 
+            if (chunk.type === 'source') {
+              generatedSources.push(mapSource(chunk))
+            }
+
+            if (chunk.type === 'response-metadata' && chunk.modelId) {
+              responseModelId = chunk.modelId
+            }
+
             if (chunk.type === 'error') {
               hasInBandError = true
               inBandError = chunk.error
@@ -832,6 +846,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
             }
 
             finalizationPromise = (async () => {
+              const modelId = mergedOptions.posthogModelOverride ?? responseModelId ?? model.modelId
               const latency = (Date.now() - startTime) / 1000
               const timeToFirstToken = firstTokenTime !== undefined ? (firstTokenTime - startTime) / 1000 : undefined
               const content: OutputContentItem[] = []
@@ -855,7 +870,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
                 }
               }
 
-              content.push(...generatedFiles)
+              content.push(...generatedFiles, ...generatedSources)
 
               const output =
                 content.length > 0
@@ -873,7 +888,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
                 webSearchCount,
                 rawUsage: privacyMode ? { usage } : { usage, providerMetadata },
               }
-              adjustAnthropicV3CacheTokens(model, modelId, provider, finalUsage)
+              applyCacheAccounting(model, modelId, provider, finalUsage)
 
               const finishError =
                 stopReason === 'error' ? new Error('Vercel AI SDK stream finished with an error') : undefined
@@ -947,7 +962,7 @@ export const wrapVercelLanguageModel = <T extends VercelLanguageModel>(
         } catch (error: unknown) {
           await captureStreamGeneration({
             ...baseOptions,
-            model: modelId,
+            model: mergedOptions.posthogModelOverride ?? model.modelId,
             provider: provider,
             input: privacyMode ? '' : mapVercelPrompt(params.prompt as LanguageModelPrompt, phClient),
             output: [],

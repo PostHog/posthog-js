@@ -1,27 +1,32 @@
-import Config from './config'
 import { PostHog } from './posthog-core'
-import type { CaptureMetricOptions, HistogramOptions, OtlpMetricsPayload } from './types'
-import { PostHogMetrics as CorePostHogMetrics, isUndefined, resolveMetricsConfig } from '@posthog/core'
-import type { SendMetricsBatchOutcome } from '@posthog/core'
+import Config from './config'
+import type { CaptureMetricOptions, HistogramOptions, MetricSample } from './types'
+import { isArray } from '@posthog/core'
 import { createLogger } from '@posthog/browser-common/utils/logger'
 import { document } from '@posthog/browser-common/utils/globals'
 import { addEventListener } from '@posthog/browser-common/utils/general-utils'
 import { Extension } from './extensions/types'
-import { startNetworkMetrics } from './extensions/network-metrics'
+import { isPostHogXHR } from './request'
+import { assignableWindow, LazyLoadedMetricsInterface } from './utils/globals'
+import { getExtensionLoader } from './utils/extension-loader'
 
-const METRICS_ENDPOINT = '/i/v1/metrics'
-// Safety backstop for a `_send_request` that never calls back — same policy
-// as logs: above the request layer's own 60s timeout so a real request
-// always settles via its callback first.
-const METRICS_SEND_TIMEOUT_MS = 90000
-// Every tab of an app writes to the same series, and the backend keeps a
-// bounded number of points per series per hour. One export a minute per tab,
-// instead of core's 10s, gives six times the headroom with no extra series, and
-// folds more requests into each histogram point. A closing tab's partial window
-// still goes out through the pagehide `sendBeacon` drain, and a backgrounded
-// tab's through the `visibilitychange` flush below, since mobile browsers can
-// kill a hidden tab without firing `pagehide`.
-const BROWSER_DEFAULT_FLUSH_INTERVAL_MS = 60000
+const MAX_PENDING_SAMPLES = 1000
+
+const METRIC_TYPES: MetricType[] = ['count', 'gauge', 'histogram']
+type MetricType = MetricSample['type']
+
+// `filtered` marks a sample beforeSend has already run on, so the replay runs it at most once.
+type PendingSample = { sample: MetricSample; filtered: boolean }
+
+// A snapshot, so later changes to the caller's objects don't reach the queued sample.
+const copySample = ({ type, name, value, unit, attributes, bounds }: MetricSample): MetricSample => ({
+    type,
+    name,
+    value,
+    unit,
+    attributes: attributes && { ...attributes },
+    bounds: isArray(bounds) ? bounds.slice() : bounds,
+})
 
 /**
  * The `posthog.metrics` extension: a statsd-style pre-aggregating client.
@@ -32,26 +37,48 @@ const BROWSER_DEFAULT_FLUSH_INTERVAL_MS = 60000
  * posthog.metrics.histogram('api_latency', 187, { unit: 'ms' })
  * ```
  *
- * Aggregation, series identity, and flush policy live in core's
- * `PostHogMetrics`; this wrapper adapts it to the browser request layer.
+ * The aggregator loads from `metrics.js` on first use. Samples recorded before
+ * it arrives wait in a capped queue and are aggregated once it loads.
  */
 export class PostHogMetrics implements Extension {
     private readonly _logger = createLogger('[metrics]')
 
-    private _core: CorePostHogMetrics | undefined
-    // The `metrics` config the current `_core` was built from; a change rebuilds it.
-    private _resolvedFrom: PostHog['config']['metrics']
+    private _client: LazyLoadedMetricsInterface | undefined
+    private _pending: PendingSample[] = []
+    private _clientLoad: Promise<void> | undefined
+    private _clientUnavailable = false
+    private _warnedUnloadable = false
     private _stopNetworkMetrics: (() => void) | undefined
+    private _networkMetricsLoad: 'loading' | 'failed' | undefined
     private _disposed = false
     private _visibilityListening = false
 
     constructor(private readonly _instance: PostHog) {}
 
-    // The aggregator builds lazily on the first capture so it sees post-init
-    // config; only the network wrappers and the hidden-page drain need to be
-    // installed eagerly.
+    // Only the network wrappers and the hidden-page drain need to be installed eagerly.
     initialize(): void {
         this.onConfigChange()
+        if (this._pending.length) {
+            // Samples recorded before init() were checked against the default config, so check them
+            // against the real consent and beforeSend before anything loads or sends them. With deferred
+            // init, samples recorded after init() but before this run were checked already.
+            const pending = this._pending
+            this._pending = []
+            const capturing = this._instance.is_capturing()
+            for (const item of pending) {
+                if (item.filtered) {
+                    this._pending.push(item)
+                } else if (capturing) {
+                    const sample = this._runBeforeSend(item.sample)
+                    if (sample) {
+                        this._pending.push({ sample, filtered: true })
+                    }
+                }
+            }
+            if (this._pending.length && !this._getClient()) {
+                this._loadClient()
+            }
+        }
         if (!this._disposed && !this._visibilityListening && document?.addEventListener) {
             addEventListener(document, 'visibilitychange', this._onVisibilityChange)
             this._visibilityListening = true
@@ -76,48 +103,61 @@ export class PostHogMetrics implements Extension {
         }
         const enabled = !!this._instance.config.metrics?.network
         if (enabled && !this._stopNetworkMetrics) {
-            this._stopNetworkMetrics = startNetworkMetrics(this._instance)
+            this._startNetworkMetrics()
         } else if (!enabled && this._stopNetworkMetrics) {
             this._stopNetworkMetrics()
             this._stopNetworkMetrics = undefined
         }
     }
 
-    // The extension is constructed before `init` applies config, so build the
-    // core lazily and rebuild when `config.metrics` is swapped (e.g. via
-    // `set_config`). A rebuild drops the old core's pending window — acceptable
-    // for a config swap, which is rare and usually happens at startup.
-    // A disposed extension returns no core, so a late capture cannot restart the flush timer.
-    private _getCore(): CorePostHogMetrics | undefined {
-        if (this._disposed) {
-            return undefined
-        }
-        const metricsConfig = this._instance?.config?.metrics
-        if (!this._core || this._resolvedFrom !== metricsConfig) {
-            this._core?.reset()
-            this._resolvedFrom = metricsConfig
-            const resolved = resolveMetricsConfig(metricsConfig)
-            if (isUndefined(metricsConfig?.flushIntervalMs)) {
-                resolved.flushIntervalMs = BROWSER_DEFAULT_FLUSH_INTERVAL_MS
+    // Requests made before network-metrics.js loads are not recorded.
+    private _startNetworkMetrics(): void {
+        const start = assignableWindow.__PosthogExtensions__?.networkMetrics?.start
+        if (start) {
+            try {
+                this._stopNetworkMetrics = start(this._instance, isPostHogXHR)
+            } catch (e) {
+                this._logger.error('Failed to start network metrics', e)
             }
-            this._core = new CorePostHogMetrics(this._createHost(), resolved, this._logger)
+            return
         }
-        return this._core
+        if (this._networkMetricsLoad) {
+            return
+        }
+        const loadExternalDependency = this._instance.config.disable_external_dependency_loading
+            ? undefined
+            : getExtensionLoader(this._instance)
+        if (!loadExternalDependency) {
+            this._logger.warn(
+                'metrics.network needs network-metrics.js, which this build cannot load. Use a build with extensions bundled or import posthog-js/dist/network-metrics.'
+            )
+            return
+        }
+        this._networkMetricsLoad = 'loading'
+        loadExternalDependency(this._instance, 'network-metrics', (error) => {
+            if (!assignableWindow.__PosthogExtensions__?.networkMetrics?.start) {
+                this._networkMetricsLoad = 'failed'
+                this._logger.warn('could not load network-metrics.js, so network requests are not recorded', error)
+                return
+            }
+            this._networkMetricsLoad = undefined
+            this.onConfigChange()
+        })
     }
 
     /** Add to a counter — things that only go up. Value defaults to 1. */
     count(name: string, value: number = 1, options?: CaptureMetricOptions): void {
-        this._getCore()?.count(name, value, options)
+        this._record('count', name, value, options)
     }
 
     /** Record the current value of something that goes up and down. */
     gauge(name: string, value: number, options?: CaptureMetricOptions): void {
-        this._getCore()?.gauge(name, value, options)
+        this._record('gauge', name, value, options)
     }
 
     /** Record one observation of a distribution (latency, payload size). */
     histogram(name: string, value: number, options?: HistogramOptions): void {
-        this._getCore()?.histogram(name, value, options)
+        this._record('histogram', name, value, options)
     }
 
     /**
@@ -126,25 +166,24 @@ export class PostHogMetrics implements Extension {
      * awaiting an in-flight send that will never finish during unload — and
      * the payload is handed to that transport in the same tick, so the
      * pagehide `sendBeacon` drain survives the page going away. A drained
-     * window is not retried; the page is gone either way.
+     * window is not retried; the page is gone either way. Before `metrics.js`
+     * loads, a flush without a transport waits for it; one with a transport
+     * has nothing to send.
      */
     flush(transport?: 'XHR' | 'fetch' | 'sendBeacon'): Promise<void> {
-        if (!this._core) {
+        const client = this._getClient()
+        if (client) {
+            return client.flush(transport)
+        }
+        if (transport || !this._clientLoad) {
             return Promise.resolve()
         }
-        if (transport) {
-            const payload = this._core.drainWindow()
-            if (payload) {
-                void this._sendMetricsBatch(payload, transport)
-            }
-
-            return Promise.resolve()
-        }
-        return this._core.flush().catch((err) => this._logger.error('PostHog metrics flush failed:', err))
+        return this._clientLoad.then(() => this._getClient()?.flush())
     }
 
     reset(): void {
-        this._core?.reset()
+        this._pending = []
+        this._client?.reset()
     }
 
     /**
@@ -159,90 +198,146 @@ export class PostHogMetrics implements Extension {
         this._visibilityListening = false
         this._stopNetworkMetrics?.()
         this._stopNetworkMetrics = undefined
-        this._core?.reset()
+        this.reset()
     }
 
-    // Host adapter for core's `PostHogMetrics`; structurally checked against
-    // `MetricsHost` at the `new CorePostHogMetrics` call.
-    private _createHost() {
-        const ph = this._instance
-        const self = this
-        return {
-            get isDisabled() {
-                return false
-            },
-            // The browser gates capture through `is_capturing()`.
-            get optedOut() {
-                return !ph.is_capturing()
-            },
-            _sendMetricsBatch: (payload: OtlpMetricsPayload) => self._sendMetricsBatch(payload),
-            getLibraryId: () => Config.LIB_NAME,
-            getLibraryVersion: () => Config.LIB_VERSION,
+    private _record(type: MetricType, name: string, value: number, options: HistogramOptions | undefined): void {
+        if (this._disposed) {
+            return
+        }
+        const client = this._getClient()
+        if (client) {
+            client[type](name, value, options)
+            return
+        }
+        // Consent is checked when the sample is recorded, not when metrics.js arrives,
+        // so a later opt-in cannot pick up samples recorded while opted out.
+        if (this._clientUnavailable || !this._instance.is_capturing() || this._pending.length >= MAX_PENDING_SAMPLES) {
+            return
+        }
+        const filtered = this._instance.__loaded
+        let pending: MetricSample | null
+        try {
+            pending = copySample({
+                type,
+                name,
+                value,
+                unit: options?.unit,
+                attributes: options?.attributes,
+                bounds: options?.bounds,
+            })
+            // Likewise for beforeSend: what it rejects or redacts now stays that way, and the replay
+            // skips it, so it runs once per sample.
+            if (filtered) {
+                pending = this._runBeforeSend(pending)
+            }
+        } catch (e) {
+            this._logger.warn(`Dropping metric '${name}': options could not be read`, e)
+            return
+        }
+        if (!pending) {
+            return
+        }
+        this._pending.push({ sample: pending, filtered })
+        // Before init() the config (asset host, integrity, external loading) is not known yet.
+        if (this._instance.__loaded) {
+            this._loadClient()
         }
     }
 
-    private _sendMetricsBatch(
-        payload: OtlpMetricsPayload,
-        transport?: 'XHR' | 'fetch' | 'sendBeacon'
-    ): Promise<SendMetricsBatchOutcome> {
+    private _runBeforeSend(sample: MetricSample): MetricSample | null {
+        const beforeSend = this._instance.config.metrics?.beforeSend
+        if (!beforeSend) {
+            return sample
+        }
+        let result: MetricSample | null = sample
+        for (const fn of isArray(beforeSend) ? beforeSend : [beforeSend]) {
+            try {
+                result = fn(result)
+            } catch (e) {
+                this._logger.error('Error in beforeSend function for metric:', e)
+                return null
+            }
+            if (!result) {
+                return null
+            }
+        }
+        return METRIC_TYPES.indexOf(result.type) === -1 ? null : copySample(result)
+    }
+
+    private _getClient(): LazyLoadedMetricsInterface | undefined {
+        if (!this._client && !this._disposed) {
+            const createClient = assignableWindow.__PosthogExtensions__?.metrics?.createClient
+            if (createClient) {
+                try {
+                    this._client = createClient(this._instance, {
+                        logger: this._logger,
+                        sdkInfo: () => ({ name: Config.LIB_NAME, version: Config.LIB_VERSION }),
+                    })
+                } catch (e) {
+                    this._logger.error('Failed to start metrics', e)
+                    this._clientUnavailable = true
+                    this._pending = []
+                }
+            }
+        }
+        // Whoever registers metrics.js first, queued samples go out before any newer one. Before init()
+        // they wait for initialize() to check them. A sample beforeSend has not run on yet goes through
+        // the client's own consent check and beforeSend.
+        if (this._client && this._pending.length && this._instance.__loaded) {
+            const pending = this._pending
+            this._pending = []
+            for (const { sample, filtered } of pending) {
+                if (filtered && this._client.recordFiltered) {
+                    this._client.recordFiltered(sample)
+                } else {
+                    this._client[sample.type](sample.name, sample.value, sample)
+                }
+            }
+        }
+        return this._client
+    }
+
+    private _loadClient(): void {
+        if (this._clientLoad || this._clientUnavailable) {
+            return
+        }
+        const loadExternalDependency = this._instance.config.disable_external_dependency_loading
+            ? undefined
+            : getExtensionLoader(this._instance)
+        if (!loadExternalDependency) {
+            this._pending = []
+            if (!this._warnedUnloadable) {
+                this._warnedUnloadable = true
+                this._logger.warn(
+                    'posthog.metrics needs metrics.js, which this build cannot load. Use a build with extensions bundled or import posthog-js/dist/metrics.'
+                )
+            }
+            return
+        }
         // oxlint-disable-next-line compat/compat
-        return new Promise((resolve) => {
+        this._clientLoad = new Promise((resolve) => {
             let settled = false
-            const settle = (outcome: SendMetricsBatchOutcome): void => {
+            const onLoaded = (error?: unknown) => {
                 if (settled) {
                     return
                 }
                 settled = true
-                clearTimeout(timer)
-                resolve(outcome)
-            }
-
-            // Backstop for `_send_request` paths that never call back, so the
-            // promise always settles and core's flush can't wedge.
-            const timer = setTimeout(
-                () => settle({ kind: 'retry-later', error: new Error('metrics request timed out') }),
-                METRICS_SEND_TIMEOUT_MS
-            )
-
-            this._instance._send_request({
-                method: 'POST',
-                url: this._metricsUrl(),
-                data: payload,
-                compression: 'best-available',
-                batchKey: 'metrics',
-                ...(transport && { transport }),
-                // A hidden tab can be frozen before async CompressionStream
-                // finishes, so the request would never reach fetch. Metrics
-                // payloads are small, so synchronous gzip is cheap.
-                ...(document?.visibilityState === 'hidden' && { preferSyncCompression: true }),
-                // Notify on the drop paths (not loaded, rate limited) so they retry, not stall.
-                fireCallbackOnDrop: true,
-                callback: (response) => {
-                    const status = response.statusCode
-                    if (status >= 200 && status < 300) {
-                        settle({ kind: 'ok' })
-                    } else if (status === 413) {
-                        settle({ kind: 'too-large' })
-                    } else if (status === 0 || status === 408 || status === 429 || status >= 500) {
-                        // Transient (network / timeout / rate-limit / server error): keep and retry.
-                        settle({
-                            kind: 'retry-later',
-                            error: response.error ?? new Error(`metrics request failed with status ${status}`),
-                        })
-                    } else {
-                        // Client error (4xx): won't succeed on retry, drop.
-                        settle({ kind: 'fatal', error: new Error(`metrics request failed with status ${status}`) })
+                try {
+                    if (!this._getClient() && !this._disposed) {
+                        this._clientUnavailable = true
+                        this._pending = []
+                        this._logger.warn('could not load metrics.js, so posthog.metrics samples are not sent', error)
                     }
-                },
-            })
+                } finally {
+                    resolve()
+                }
+            }
+            try {
+                loadExternalDependency(this._instance, 'metrics', onLoaded)
+            } catch (e) {
+                onLoaded(e)
+            }
         })
-    }
-
-    private _metricsUrl(): string {
-        return (
-            this._instance.requestRouter.endpointFor('api', METRICS_ENDPOINT) +
-            '?token=' +
-            encodeURIComponent(this._instance.config.token)
-        )
     }
 }

@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 
-import type { PropertyFilters, Survey } from '@posthog/core'
-import { doesSurveyActivateByEvent, matchPropertyFilters } from '@posthog/core/surveys'
-import { PostHog } from '../posthog-rn'
+import type { Survey } from '@posthog/core'
+import type { Properties } from '@posthog/types'
+import { matchActionStepProperties, matchPropertyFilters } from '@posthog/core/surveys'
+import type { PostHog } from '../posthog-rn'
 
 const SURVEY_SHOWN_EVENT_NAME = 'survey shown'
 
 interface EventSurveyConfig {
   surveyId: string
-  propertyFilters?: PropertyFilters
+  matches: (properties: Properties | undefined) => boolean
 }
 
 export function useActivatedSurveys(posthog: PostHog, surveys: Survey[]): ReadonlySet<string> {
@@ -21,14 +22,37 @@ export function useActivatedSurveys(posthog: PostHog, surveys: Survey[]): Readon
 
   const eventMap = useMemo(() => {
     const newEventMap = new Map<string, EventSurveyConfig[]>()
-    for (const survey of surveys.filter(doesSurveyActivateByEvent)) {
+
+    const register = (eventName: string, config: EventSurveyConfig): void => {
+      const configs = newEventMap.get(eventName) ?? []
+      configs.push(config)
+      newEventMap.set(eventName, configs)
+    }
+
+    for (const survey of surveys) {
       for (const event of survey.conditions?.events?.values ?? []) {
-        const configs = newEventMap.get(event.name) ?? []
-        configs.push({
+        register(event.name, {
           surveyId: survey.id,
-          propertyFilters: event.propertyFilters,
+          matches: (properties) => matchPropertyFilters(event.propertyFilters, properties),
         })
-        newEventMap.set(event.name, configs)
+      }
+      for (const action of survey.conditions?.actions?.values ?? []) {
+        for (const step of action.steps ?? []) {
+          // Native events cannot satisfy an action step that depends on a DOM element or page URL,
+          // and event properties cannot satisfy person, cohort, group or element filters.
+          const nativeStep =
+            !step?.selector &&
+            !step?.text &&
+            !step?.href &&
+            !step?.url &&
+            (step?.properties ?? []).every(({ type }) => !type || type === 'event')
+          if (step?.event && nativeStep) {
+            register(step.event, {
+              surveyId: survey.id,
+              matches: (properties) => matchActionStepProperties(step.properties, properties),
+            })
+          }
+        }
       }
     }
     return newEventMap
@@ -36,17 +60,18 @@ export function useActivatedSurveys(posthog: PostHog, surveys: Survey[]): Readon
 
   useEffect(() => {
     if (eventMap.size > 0) {
-      return posthog.on('capture', (payload: { event: string; properties?: Record<string, unknown> }) => {
+      const onEvent = (payload: { event: string; properties?: Record<string, unknown> }): void => {
         if (eventMap.has(payload.event)) {
           const configs = eventMap.get(payload.event) ?? []
           const matchingSurveyIds = configs
-            .filter((config) => matchPropertyFilters(config.propertyFilters, payload.properties))
+            .filter((config) => config.matches(payload.properties))
             .map((config) => config.surveyId)
 
           if (matchingSurveyIds.length > 0) {
             setActivatedSurveys((current) => new Set([...current, ...matchingSurveyIds]))
           }
-        } else if (payload.event === SURVEY_SHOWN_EVENT_NAME) {
+        }
+        if (payload.event === SURVEY_SHOWN_EVENT_NAME) {
           const surveyId = payload.properties?.$survey_id as string | undefined
           if (surveyId) {
             setActivatedSurveys((current) => {
@@ -59,7 +84,10 @@ export function useActivatedSurveys(posthog: PostHog, surveys: Survey[]): Readon
             })
           }
         }
-      })
+      }
+      // identify() and autocapture() emit under their own types, not 'capture'.
+      const unsubscribers = ['capture', 'identify', 'autocapture'].map((type) => posthog.on(type, onEvent))
+      return () => unsubscribers.forEach((unsubscribe) => unsubscribe())
     }
   }, [eventMap, posthog])
 

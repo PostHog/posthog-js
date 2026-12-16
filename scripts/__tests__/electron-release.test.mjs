@@ -68,7 +68,7 @@ test('native optional-feature CI keeps merged fixtures on one pinned macOS runti
     assert.match(workflow, /permissions: \{\}/)
     assert.match(workflow, /contents: read/)
     assert.match(workflow, /node-version: 24/)
-    assert.match(workflow, /version: 11\.7\.0/)
+    assert.match(workflow, /version: 11\.29\.0/)
     assert.match(workflow, /42\.4\.0/)
     assert.match(workflow, /pnpm install --filter @posthog\/electron\.\.\. --frozen-lockfile --ignore-scripts/)
     assert.match(workflow, /node packages\/electron\/node_modules\/electron\/install\.js/)

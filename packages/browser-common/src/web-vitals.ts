@@ -240,6 +240,14 @@ export class WebVitalsAutocapture implements Extension {
         }
     }
 
+    public startIfEnabledOrStop(): void {
+        if (this.isEnabled) {
+            this.startIfEnabled()
+        } else {
+            this._clearBuffer()
+        }
+    }
+
     public onRemoteConfig(result: DeepReadonly<RemoteConfigResult>): void {
         if (!this._client || this._disposed || !result.ok) {
             // Failure behaves like a response without a capturePerformance key.
@@ -330,7 +338,8 @@ export class WebVitalsAutocapture implements Extension {
     }
 
     private _addToBuffer = (metric: any) => {
-        if (!this._client || this._disposed) return
+        // web-vitals observers can't be disconnected, so ignore their reports while capture is off
+        if (!this._client || this._disposed || !this.isEnabled) return
         this._buffer = this._buffer || {
             navigationKey: undefined,
             url: undefined,

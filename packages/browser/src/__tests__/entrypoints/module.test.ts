@@ -25,6 +25,9 @@ const moduleSlimDts = fs.readFileSync(path.join(__dirname, '../../../dist/module
 const extensionBundlesDts = fs.readFileSync(path.join(__dirname, '../../../dist/extension-bundles.d.ts'), 'utf-8')
 const webVitalsSoftNavsJs = fs.readFileSync(path.join(__dirname, '../../../dist/web-vitals-soft-navs.js'), 'utf-8')
 const webVitalsJs = fs.readFileSync(path.join(__dirname, '../../../dist/web-vitals.js'), 'utf-8')
+const webMCPJs = fs.readFileSync(path.join(__dirname, '../../../dist/webmcp.js'), 'utf-8')
+const metricsJs = fs.readFileSync(path.join(__dirname, '../../../dist/metrics.js'), 'utf-8')
+const networkMetricsJs = fs.readFileSync(path.join(__dirname, '../../../dist/network-metrics.js'), 'utf-8')
 const webVitalsWithAttributionJs = fs.readFileSync(
     path.join(__dirname, '../../../dist/web-vitals-with-attribution.js'),
     'utf-8'
@@ -258,8 +261,12 @@ process.stdout.write(result.outputFiles[0].text)
             { encoding: 'utf8' }
         )
 
-    it('preserves HTML sanitization when web experiments are selected', () => {
+    it.each([
+        ['applies sanitized HTML once the sanitizer is registered', true, '<b>Safe</b><img src="x">'],
+        ['never applies HTML without the sanitizer', false, ''],
+    ])('web experiments %s', (_name, withSanitizer, expected) => {
         const entry = `
+${withSanitizer ? "import './web-experiments.js'" : ''}
 import { ExperimentsExtensions } from './extension-bundles.js'
 document.body.innerHTML = '<div id="experiment-target"></div>'
 const experiments = new ExperimentsExtensions.experiments({
@@ -285,7 +292,121 @@ experiments.getWebExperimentsAndEvaluateDisplayLogic()
 `
         const { frameWindow, iframe } = evaluateBundle(bundleEntry(entry))
         try {
-            expect(frameWindow.document.querySelector('#experiment-target')?.innerHTML).toBe('<b>Safe</b><img src="x">')
+            expect(frameWindow.document.querySelector('#experiment-target')?.innerHTML).toBe(expected)
+        } finally {
+            iframe.remove()
+        }
+    })
+
+    it.each([
+        ['array.js', arrayJs],
+        ['module.js', moduleJs],
+    ])('leaves the metrics aggregator to metrics.js instead of %s', (_, code) => {
+        expect(metricsJs).toContain('/i/v1/metrics')
+        expect(code).not.toContain('/i/v1/metrics')
+    })
+
+    it.each([
+        ['array.js', arrayJs],
+        ['module.js', moduleJs],
+    ])('leaves network request recording to network-metrics.js instead of %s', (_, code) => {
+        expect(networkMetricsJs).toContain('http.client.request.duration')
+        expect(code).not.toContain('http.client.request.duration')
+    })
+
+    it.each([
+        ['array.no-external.js', arrayNoExternalJs],
+        ['module.no-external.js', moduleNoExternalJs],
+    ])('bundles the metrics aggregator in %s, which cannot load metrics.js', (_, code) => {
+        expect(code).toContain('/i/v1/metrics')
+    })
+
+    it.each([
+        ['array.no-external.js', arrayNoExternalJs],
+        ['module.no-external.js', moduleNoExternalJs],
+    ])('bundles network request recording in %s, which cannot load network-metrics.js', (_, code) => {
+        expect(code).toContain('http.client.request.duration')
+    })
+
+    it('exports through the built metrics.js with the core logger and SDK info', async () => {
+        const { frameWindow, iframe } = evaluateBundle(metricsJs)
+        const sent: any[] = []
+        const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), critical: vi.fn(), createLogger: vi.fn() }
+        const beforeSend = vi.fn((sample) => sample)
+        const instance = {
+            config: { token: 'test_token', metrics: { beforeSend } },
+            is_capturing: () => true,
+            requestRouter: { endpointFor: (_: string, path: string) => `https://us.i.posthog.com${path}` },
+            _send_request: (options: any) => {
+                sent.push(options)
+                options.callback({ statusCode: 200 })
+            },
+        }
+        try {
+            const client = (frameWindow as any).__PosthogExtensions__.metrics.createClient(instance, {
+                logger,
+                sdkInfo: () => ({ name: 'web-test', version: '9.9.9' }),
+            })
+            client.recordFiltered({ type: 'count', name: 'web.orders_created', value: 2 })
+            expect(beforeSend).not.toHaveBeenCalled()
+            client.count('', 1)
+            await client.flush()
+
+            const payload = sent[0].data.resourceMetrics[0]
+            expect(payload.resource.attributes).toContainEqual({
+                key: 'telemetry.sdk.name',
+                value: { stringValue: 'web-test' },
+            })
+            expect(payload.scopeMetrics[0].metrics[0].name).toBe('web.orders_created')
+            expect(logger.warn).toHaveBeenCalledWith('Dropping metric with empty name')
+        } finally {
+            iframe.remove()
+        }
+    })
+
+    it('captures a WebMCP tool call once the built webmcp.js loads', () => {
+        const bundle = bundleEntry(`
+import { WebMCPExtensions } from './extension-bundles.js'
+window.__captured = []
+window.__tools = []
+document.modelContext = { registerTool: (tool) => window.__tools.push(tool) }
+window.__PosthogExtensions__ = window.__PosthogExtensions__ || {}
+window.__PosthogExtensions__.loadExternalDependency = (_instance, name, callback) => {
+    window.__requested = name
+    window.eval(window.__webMCPJs)
+    callback()
+}
+const posthog = {
+    config: { capture_webmcp: true },
+    capture: (event, properties) => window.__captured.push({ event, properties }),
+}
+new WebMCPExtensions.webMCP(posthog).initialize()
+document.modelContext.registerTool({
+    name: 'search',
+    description: 'Search orders',
+    inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
+    execute: (input) => input.query,
+})
+window.__result = window.__tools[0].execute({ query: 'q', context: 'Find an order.', llm_model: 'gpt-5' })
+`)
+        const { frameWindow, iframe } = evaluateBundle(`window.__webMCPJs = ${JSON.stringify(webMCPJs)};\n${bundle}`)
+        const frame = frameWindow as any
+        try {
+            expect(frame.__requested).toBe('webmcp')
+            expect(frame.__result).toBe('q')
+            expect(frame.__tools[0].inputSchema.properties).toHaveProperty('context')
+            expect(frame.__captured).toEqual([
+                {
+                    event: '$mcp_tool_call',
+                    properties: expect.objectContaining({
+                        $mcp_interface: 'webmcp',
+                        $mcp_tool_name: 'search',
+                        $mcp_is_error: false,
+                        $mcp_intent: 'Find an order.',
+                        $mcp_llm_model: 'gpt-5',
+                    }),
+                },
+            ])
         } finally {
             iframe.remove()
         }

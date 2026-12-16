@@ -195,6 +195,68 @@ describe('web vitals', () => {
     })
 
     describe.each([
+        ['capture_performance: false', false],
+        ['capture_performance.web_vitals: false', { web_vitals: false }],
+    ])('when set_config turns web vitals off with %s', (_name, disabled) => {
+        const start = async (capturePerformance: PostHogConfig['capture_performance']) => {
+            const onCLS = vi.fn()
+            assignableWindow.__PosthogExtensions__ = {
+                postHogWebVitalsCallbacks: { onCLS, onLCP: vi.fn(), onFCP: vi.fn(), onINP: vi.fn() },
+            }
+            const instance = await createPosthogInstance(uuidv7(), {
+                capture_performance: capturePerformance,
+                capture_pageview: false,
+            })
+            const capture = vi.spyOn(instance, 'capture')
+            const webVitalsEvents = () => capture.mock.calls.filter(([event]) => event === '$web_vitals')
+            return { instance, onCLS, webVitalsEvents }
+        }
+
+        const flush = () => vi.advanceTimersByTime(DEFAULT_FLUSH_TO_CAPTURE_TIMEOUT_MILLISECONDS + 1)
+
+        it('drops buffered metrics and ignores later reports', async () => {
+            const { instance, onCLS, webVitalsEvents } = await start({
+                web_vitals: true,
+                web_vitals_attribution: false,
+            })
+            const report = onCLS.mock.calls[0][0]
+            report({ name: 'CLS', value: 0.1 })
+
+            instance.set_config({ capture_performance: disabled })
+            flush()
+            report({ name: 'CLS', value: 0.2 })
+            window.dispatchEvent(new Event('pagehide'))
+            flush()
+
+            expect(webVitalsEvents()).toHaveLength(0)
+        })
+
+        it('captures again once re-enabled, without registering the observers twice', async () => {
+            const { instance, onCLS, webVitalsEvents } = await start({
+                web_vitals: true,
+                web_vitals_attribution: false,
+            })
+
+            instance.set_config({ capture_performance: disabled })
+            instance.set_config({ capture_performance: { web_vitals: true, web_vitals_attribution: false } })
+            onCLS.mock.calls[0][0]({ name: 'CLS', value: 0.3 })
+            flush()
+
+            expect(onCLS).toHaveBeenCalledOnce()
+            expect(webVitalsEvents()).toHaveLength(1)
+        })
+
+        it('starts when set_config enables web vitals after init', async () => {
+            const { instance, onCLS } = await start(disabled)
+            expect(onCLS).not.toHaveBeenCalled()
+
+            instance.set_config({ capture_performance: { web_vitals: true, web_vitals_attribution: false } })
+
+            expect(onCLS).toHaveBeenCalledOnce()
+        })
+    })
+
+    describe.each([
         [
             undefined,
             ['CLS', 'FCP', 'INP', 'LCP'] as SupportedWebVitalsMetrics[],

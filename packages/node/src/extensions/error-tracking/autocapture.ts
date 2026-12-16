@@ -96,13 +96,13 @@ export type AutocaptureClient = {
   shutdown: () => Promise<void>
 }
 
-type ContextRunner = <T>(run: () => T) => T
+export type ContextRunner = <T>(run: () => T) => T
 
 type AsyncHooksModule = { AsyncLocalStorage?: { snapshot?: () => ContextRunner } }
 
 // The async context an exception was reported in: every AsyncLocalStorage, so each client's request context and the
 // active OpenTelemetry span. A capture that a flush or shutdown elsewhere forces early still reports that request.
-function snapshotAsyncContext(): ContextRunner {
+export function snapshotAsyncContext(): ContextRunner {
   try {
     const process = globalThis.process as { getBuiltinModule?: (id: string) => unknown } | undefined
     const asyncHooks = process?.getBuiltinModule?.('node:async_hooks') as AsyncHooksModule | undefined
@@ -253,7 +253,7 @@ function captureTargets(state: AutocaptureState): AutocaptureClient[] {
 // runs after them: a throw from our listener would turn every rejection into a crash. Not unref'd: an unref'd immediate
 // does not wake an idle event loop, which would stretch the turn until the next I/O or timer, and drop an occurrence
 // that comes in the meantime.
-function nextTurn(callback: () => void): void {
+export function nextTurn(callback: () => void): void {
   if (typeof globalThis.setImmediate === 'function') {
     setImmediate(callback)
   } else {
@@ -656,6 +656,46 @@ export function claimExplicitCapture(error: unknown, key: string): boolean {
   recordCapture(state, error, key, 'app')
   state.deferred.get(error)?.skipKeys.add(key)
   return true
+}
+
+/**
+ * Records an error that an integration captured on its own, as exception autocapture records the errors it captures, so
+ * a captureException call for the same error in the same turn is skipped. Returns false when the app captured the error
+ * for the project during this turn, so the app's capture wins. Two automatic captures of one error object, such as two
+ * requests that throw a shared error, both go ahead: the integration dedupes them by request.
+ */
+export function claimIntegrationAutocapture(error: unknown, key: string): boolean {
+  const state = posthogGlobal[STATE_KEY]
+  if (!state) {
+    return true
+  }
+  if (state.capturedThisTurn.get(error)?.get(key) === 'app') {
+    return false
+  }
+  recordCapture(state, error, key, 'autocapture')
+  return true
+}
+
+/**
+ * Takes back the record claimIntegrationAutocapture made, when the integration then did not send the error, so a later
+ * captureException call for it in the same turn is not skipped as a duplicate. Callers release only a claim they made:
+ * an earlier automatic capture of the error went out, so its record stays.
+ */
+export function releaseIntegrationAutocapture(error: unknown, key: string): void {
+  const captured = posthogGlobal[STATE_KEY]?.capturedThisTurn.get(error)
+  if (captured?.get(key) === 'autocapture') {
+    captured.delete(key)
+  }
+}
+
+export function wasAutocaptured(error: unknown, key: string): boolean {
+  return posthogGlobal[STATE_KEY]?.capturedThisTurn.get(error)?.get(key) === 'autocapture'
+}
+
+/** The keys of the projects that the app captured this error for during this turn, by claimExplicitCapture. */
+export function appCapturedProjects(error: unknown): string[] {
+  const captured = posthogGlobal[STATE_KEY]?.capturedThisTurn.get(error)
+  return captured === undefined ? [] : [...captured].filter(([, source]) => source === 'app').map(([key]) => key)
 }
 
 /**

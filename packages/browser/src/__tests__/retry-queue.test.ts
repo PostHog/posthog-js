@@ -340,14 +340,24 @@ describe('RetryQueue', () => {
             }
         })
 
-        it('does not access the handoff key in always-cookieless mode', async () => {
-            const remove = vi.spyOn(Storage.prototype, 'removeItem')
+        it('removes a saved handoff without reading or rewriting it in always-cookieless mode', async () => {
+            const token = uuidv7()
+            const key = 'ph_replay_retry_' + JSON.stringify([token, token])
+            window.sessionStorage.setItem(key, 'pending')
+            const read = vi.spyOn(Storage.prototype, 'getItem')
+            const write = vi.spyOn(Storage.prototype, 'setItem')
             try {
-                const ph = await createPosthogInstance(undefined, { cookieless_mode: 'always' })
-                await ph.shutdown()
-                expect(remove).not.toHaveBeenCalledWith(expect.stringContaining('ph_replay_retry_'))
+                const ph = await createPosthogInstance(token, { cookieless_mode: 'always', before_send: undefined })
+                try {
+                    expect(read).not.toHaveBeenCalledWith(key)
+                    expect(write).not.toHaveBeenCalledWith(key, expect.anything())
+                    expect(window.sessionStorage.getItem(key)).toBeNull()
+                } finally {
+                    await ph.shutdown()
+                }
             } finally {
-                remove.mockRestore()
+                read.mockRestore()
+                write.mockRestore()
             }
         })
 

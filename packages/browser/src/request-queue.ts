@@ -44,10 +44,12 @@ export class RequestQueue {
         const requests = this._queue.length > 0 ? this._formatQueue() : {}
         const requestValues = Object.values(requests)
 
-        // Always force events to be sent before recordings, as events are more important, and recordings are bigger and thus less likely to arrive
+        // Send events before recordings: events matter more, and recordings are larger
+        // and less likely to fit the unload beacon budget. Check timestampMode rather
+        // than the URL, which may be absolute or rewritten.
         const sortedRequests = [
-            ...requestValues.filter((r) => r.url.indexOf('/e') === 0),
-            ...requestValues.filter((r) => r.url.indexOf('/e') !== 0),
+            ...requestValues.filter((r) => r.timestampMode === 'capture-body'),
+            ...requestValues.filter((r) => r.timestampMode !== 'capture-body'),
         ]
         sortedRequests.map((req) => {
             // A split beacon's fallback can acknowledge only part of the batch. Keep identifiers pending on unload.

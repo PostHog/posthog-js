@@ -1274,11 +1274,13 @@ export class PostHog extends PostHogCoreBase {
       !this._loggedNoGzip &&
       this._analyticsCompression === 'gzip' &&
       Platform.OS !== 'web' &&
+      // On Android this is a React Native limit, not a missing plugin, so the hint below doesn't apply.
+      Platform.OS !== 'android' &&
       !isCaptureGzipAvailable()
     ) {
       this._loggedNoGzip = true
       this._logger.info(
-        'Requests are sent uncompressed: gzip on iOS and Android needs @posthog/react-native-plugin 3.0 or later. See https://posthog.com/docs/libraries/react-native'
+        'Requests are sent uncompressed: gzip on iOS needs @posthog/react-native-plugin 3.0 or later. See https://posthog.com/docs/libraries/react-native'
       )
     }
   }

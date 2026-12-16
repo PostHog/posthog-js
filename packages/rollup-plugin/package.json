@@ -1,6 +1,6 @@
 {
     "name": "@posthog/rollup-plugin",
-    "version": "1.8.0",
+    "version": "1.8.1",
     "bugs": {
         "url": "https://github.com/PostHog/posthog-js/issues"
     },
@@ -45,7 +45,7 @@
         "@posthog-tooling/tsconfig-base": "workspace:*",
         "@rslib/core": "catalog:",
         "rollup": "~4.53.2",
-        "vite": "^8.0.16",
+        "vite": "catalog:",
         "@vitest/coverage-v8": "catalog:",
         "vitest": "catalog:",
         "typescript": "catalog:native"
