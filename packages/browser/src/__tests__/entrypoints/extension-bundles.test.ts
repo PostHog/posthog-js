@@ -1,7 +1,6 @@
 // @vitest-environment node
 
 import { buildSync } from 'esbuild'
-import fs from 'fs'
 import path from 'path'
 
 describe('Published extension bundle tree shaking', () => {
@@ -41,6 +40,7 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
             '[Conversations]',
             '[NetworkMetrics]',
             '[RemoteConfig]',
+            '[WebMCP]',
         ]) {
             expect(code.includes(prefix), prefix).toBe(false)
         }
@@ -65,7 +65,7 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
         ['AnalyticsExtensions', 'previous'],
         ['AnalyticsExtensions', '4[0-9]{12}'],
         ['ExperimentsExtensions', 'utm_source'],
-        ['WebMCPExtensions', '{0,63}'],
+        ['WebMCPExtensions', 'llm_model'],
         ['SessionReplayExtensions', '[SessionRecording]'],
         ['AnalyticsExtensions', '[Heatmaps]'],
     ])('retains helpers needed by %s (%s)', (extension, marker) => {
@@ -73,11 +73,20 @@ export const extensionClasses = { ${extensions.map((name) => `...${name}`).join(
         expect(code.includes(marker)).toBe(true)
     })
 
-    it('preserves DOMPurify source locations through its tree-shaking wrapper', () => {
-        const map = JSON.parse(
-            fs.readFileSync(path.resolve(__dirname, '../../../dist/extension-bundles.js.map'), 'utf8')
-        )
-        expect(map.sources.some((source: string) => source.endsWith('/dompurify/dist/purify.es.mjs'))).toBe(true)
+    it('keeps the metrics aggregator out of the metrics bundle', () => {
+        expect(bundleExtensions(['MetricsExtensions']).includes('/i/v1/metrics')).toBe(false)
+    })
+
+    it('keeps network request recording out of the metrics bundle', () => {
+        expect(bundleExtensions(['MetricsExtensions']).includes('http.client.request.duration')).toBe(false)
+    })
+
+    it('keeps WebMCP capture out of the WebMCP bundle', () => {
+        expect(bundleExtensions(['WebMCPExtensions']).includes('mcp.tool_call')).toBe(false)
+    })
+
+    it('keeps the HTML sanitizer out of the experiments bundle', () => {
+        expect(bundleExtensions(['ExperimentsExtensions']).includes('DOMPurify')).toBe(false)
     })
 
     it.each([

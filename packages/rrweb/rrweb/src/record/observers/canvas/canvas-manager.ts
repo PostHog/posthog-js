@@ -15,7 +15,10 @@ import { isBlocked } from '../../../utils';
 import { CanvasContext } from '@posthog/rrweb-types';
 import { computeFrameMaskRegions, SKIP_FRAME } from './canvas-mask';
 import initCanvas2DMutationObserver from './2d';
-import initCanvasContextObserver from './canvas';
+import initCanvasContextObserver, {
+  initCanvasTransferObserver,
+  OFFSCREEN_CONTEXT,
+} from './canvas';
 import initCanvasWebGLMutationObserver from './webgl';
 import ImageBitmapDataURLWorker from '../../workers/image-bitmap-data-url-worker?worker&inline';
 import type { ImageBitmapDataURLRequestWorker } from '../../workers/image-bitmap-data-url-worker';
@@ -47,6 +50,7 @@ export class CanvasManager {
 
   private mutationCb: canvasMutationCallback;
   private resetObservers?: listenerHandler;
+  private resetTransferObserver?: listenerHandler;
   private frozen = false;
   private locked = false;
   private rafIdTimestamp: number | null = null;
@@ -86,6 +90,7 @@ export class CanvasManager {
     this.torndown = true;
     this.pendingCanvasMutations.clear();
     this.resetObservers && this.resetObservers();
+    this.resetTransferObserver && this.resetTransferObserver();
     if (this.rafIdTimestamp !== null) {
       cancelAnimationFrame(this.rafIdTimestamp);
       this.rafIdTimestamp = null;
@@ -141,6 +146,7 @@ export class CanvasManager {
     this.mutationCb = options.mutationCb;
     this.mirror = options.mirror;
 
+    if (recordCanvas) this.resetTransferObserver = initCanvasTransferObserver(win);
     if (recordCanvas && sampling === 'all')
       this.initCanvasMutationObserver(
         win,
@@ -342,6 +348,9 @@ export class CanvasManager {
           // Uncaught (in promise) DOMException: Failed to execute 'createImageBitmap' on 'Window': The source image width is 0.
           // Assuming the same happens with height
           if (canvas.width === 0 || canvas.height === 0) return;
+
+          // a worker renders this canvas, and reading it can freeze Firefox
+          if ((canvas as ICanvas).__context === OFFSCREEN_CONTEXT) return;
 
           snapshotInProgressMap.set(id, true);
           try {

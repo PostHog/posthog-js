@@ -123,7 +123,7 @@ const NUMBER = definition('page-size', filters([targeted(25)], 'number', 10))
 const OBJECT = definition('reader-layout', filters([targeted({ columns: 2, sidebar: { open: true } })], 'object', null))
 const NULL_DEFAULT = definition(
   'quiet-hours',
-  filters([targeted(true, [person('plan', 'exact', 'pro')])], 'boolean', null)
+  filters([targeted('evening', [person('plan', 'exact', 'pro')])], 'string', null)
 )
 const SPLIT = definition('shelf-order', filters([experiment()], 'string', 'title'), { has_experiment: true })
 const UNKNOWN_VERSION = definition('future-format', { ...filters([targeted(true)]), version: 3 })
@@ -647,6 +647,16 @@ const UNDECIDED: Record<string, [PostHogFeatureFlag, Json, string]> = {
     { shelf: '7' },
     'unsupported_definition',
   ],
+  'a number filter that holds text': [
+    definition('future-format', filters([targeted(true, [person('age', 'gt', 'thirty')])])),
+    { age: 31 },
+    'unsupported_definition',
+  ],
+  'a boolean flag with a null default': [
+    definition('future-format', filters([targeted(true)], 'boolean', null)),
+    {},
+    'unsupported_definition',
+  ],
 }
 
 describe('a flag the evaluator cannot decide', () => {
@@ -787,12 +797,11 @@ const FEED_CONTEXT = FEED.context
 
 function feedClient(remote?: Json): ReturnType<typeof createClient> {
   // The client never knows that a property map is complete, and takes exact matching and the
-  // timezone from the feed, so the fixture's context must be one it uses. A feed of a contract
-  // release before the feed's `timezone` is served with the context's.
+  // timezone from the feed, so the fixture's context must be one it uses.
   expect(FEED_CONTEXT.properties_complete).toBe(false)
   expect(FEED_CONTEXT.explicit_exact_matching).toBe(FEED.feed.property_matching_version === 2)
-  expect(FEED.feed.timezone ?? FEED_CONTEXT.timezone).toBe(FEED_CONTEXT.timezone)
-  return setUp({ definitions: { timezone: FEED_CONTEXT.timezone, ...FEED.feed }, remote })
+  expect(FEED.feed.timezone).toBe(FEED_CONTEXT.timezone)
+  return setUp({ definitions: FEED.feed, remote })
 }
 
 /** A local record in the shape of a corpus `expected` member. */
@@ -1812,10 +1821,13 @@ describe('the corpora through the client', () => {
 
     // Results through the client; results it cannot reproduce; errors and parse errors.
     expect([reached.length, succeeding.length - reached.length, REPLAYED.length - succeeding.length]).toEqual([
-      218, 8, 43,
+      218, 8, 51,
     ])
-    // The cases in another timezone than UTC run with the timezone the feed names.
-    expect(reached.filter((testCase) => testCase.context.timezone !== 'UTC').length).toBe(8)
+    // The cases in another timezone than UTC run with the timezone the feed names, and the cases
+    // with a null timezone with a feed that names none.
+    const timezones = reached.map((testCase) => testCase.context.timezone)
+    expect(timezones.filter((timezone) => timezone !== null && timezone !== 'UTC').length).toBe(8)
+    expect(timezones.filter((timezone) => timezone === null).length).toBe(4)
     const throughClient = new Set(THROUGH_CLIENT())
     expect(REPLAYED.filter((testCase) => !throughClient.has(testCase)).map((testCase) => testCase.id)).toEqual([
       'v2_boolean.threshold.p0_above',

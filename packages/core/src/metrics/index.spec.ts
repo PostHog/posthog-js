@@ -129,6 +129,27 @@ describe('PostHogMetrics', () => {
     })
   })
 
+  describe('_captureFiltered', () => {
+    it('aggregates the sample without running beforeSend again', async () => {
+      const beforeSend = vi.fn(() => null)
+      const metrics = createMetrics({ beforeSend })
+      metrics._captureFiltered({ type: 'count', name: 'web.orders_created', value: 2 })
+      await metrics.flush()
+
+      expect(beforeSend).not.toHaveBeenCalled()
+      expect(sentMetrics()[0].name).toBe('web.orders_created')
+      expect(sentMetrics()[0].sum!.dataPoints[0].asDouble).toBe(2)
+    })
+
+    it('drops the sample while opted out', async () => {
+      const metrics = createMetrics(undefined, createMockInstance({ optedOut: true }))
+      metrics._captureFiltered({ type: 'count', name: 'orders_created', value: 1 })
+      await metrics.flush()
+
+      expect(metrics._pendingCount).toBe(0)
+    })
+  })
+
   describe('aggregation semantics', () => {
     it('sums count samples for the same series into one delta data point', async () => {
       const metrics = createMetrics()

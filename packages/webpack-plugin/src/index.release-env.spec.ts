@@ -6,7 +6,12 @@ import path from 'node:path'
 import vm from 'node:vm'
 import webpack from 'webpack'
 import { ErrorTracking } from '@posthog/core'
-import { determineChunkIdFromSource, resolveReleaseId, runSourcemapCli } from '@posthog/plugin-utils'
+import {
+    determineChunkIdFromSource,
+    MISSING_CREDENTIALS_WARNING,
+    resolveReleaseId,
+    runSourcemapCli,
+} from '@posthog/plugin-utils'
 import { PosthogWebpackPlugin, resolveConfig } from './index'
 
 vi.mock('@posthog/plugin-utils', async (importOriginal) => ({
@@ -282,6 +287,54 @@ describe('build-time releases with chunk-hashed webpack runtimes (#5332)', () =>
         const context = execute(result.javascript, false, '')
         expect(context.readExternalReleaseId()).toBeUndefined()
         expect((await context.loadLazy()).default).toBe('unchanged lazy module')
+    })
+
+    describe('when hog exits 3', () => {
+        const compileWithKey = (outputPath: string, personalApiKey?: string) =>
+            compile({
+                mode: 'production',
+                context: directory,
+                entry: './entry.js',
+                devtool: false,
+                output: { path: outputPath, filename: '[name].js', chunkFilename: '[name].js' },
+                plugins: [
+                    new PosthogWebpackPlugin(
+                        resolveConfig({ projectId: '1', personalApiKey, cliBinaryPath: 'mock-cli' })
+                    ),
+                ],
+            })
+
+        beforeEach(() => {
+            vi.stubEnv('HOG_PERSONAL_API_KEY', '')
+            vi.mocked(resolveReleaseId).mockResolvedValue(undefined)
+            vi.mocked(runSourcemapCli).mockRejectedValue(
+                Object.assign(new Error('Command failed with code 3'), { exitCode: 3 })
+            )
+        })
+
+        afterEach(() => {
+            vi.unstubAllEnvs()
+        })
+
+        it('keeps building and ships no maps without credentials', async () => {
+            const outputPath = path.join(directory, 'dist')
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+            await compileWithKey(outputPath)
+
+            expect((await fs.readdir(outputPath)).filter((file) => file.endsWith('.map'))).toEqual([])
+            expect(warn).toHaveBeenCalledWith('[PostHog Webpack]', MISSING_CREDENTIALS_WARNING)
+            expect(error).not.toHaveBeenCalled()
+        })
+
+        it('fails the build when it gave hog a key, since the key needs fixing', async () => {
+            const outputPath = path.join(directory, 'dist')
+
+            await expect(compileWithKey(outputPath, 'phx_test')).rejects.toThrow('PostHog sourcemap processing failed')
+
+            expect((await fs.readdir(outputPath)).filter((file) => file.endsWith('.map'))).toEqual([])
+        })
     })
 
     it('does not change release injection for standalone webpack consumers', async () => {

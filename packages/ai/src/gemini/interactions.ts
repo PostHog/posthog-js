@@ -75,7 +75,16 @@ function outputFromSteps(steps: unknown, fallbackText?: string): FormattedMessag
   if (Array.isArray(steps)) {
     for (const rawStep of steps) {
       const step = record(rawStep)
-      if (step?.type === 'model_output' && Array.isArray(step.content)) {
+      if (step?.type === 'thought' && Array.isArray(step.summary)) {
+        // Thought summaries are captured as reasoning, like thought parts in generateContent.
+        const text = step.summary
+          .map((part) => {
+            const summary = record(part)
+            return summary?.type === 'text' ? (string(summary.text) ?? '') : ''
+          })
+          .join('')
+        if (text) content.push({ type: 'reasoning', text })
+      } else if (step?.type === 'model_output' && Array.isArray(step.content)) {
         content.push(...step.content)
       } else if (step?.type === 'function_call' && string(step.name)) {
         content.push({
@@ -269,6 +278,7 @@ interface StreamStep {
   id?: unknown
   name?: unknown
   content?: unknown[]
+  summary?: unknown[]
   arguments?: unknown
   argumentChunks?: string
 }
@@ -541,6 +551,7 @@ export class WrappedInteractions {
               steps.set(index, {
                 ...step,
                 content: Array.isArray(step?.content) ? step.content.map((item) => ({ ...record(item) })) : [],
+                summary: Array.isArray(step?.summary) ? step.summary.map((item) => ({ ...record(item) })) : [],
               })
           } else if (eventType === 'step.delta') {
             const index = stepIndex(item?.index)
@@ -563,6 +574,14 @@ export class WrappedInteractions {
               firstTokenTime ??= Date.now()
             } else if (step && delta?.type === 'arguments_delta' && typeof delta.arguments === 'string') {
               step.argumentChunks = `${step.argumentChunks ?? ''}${delta.arguments}`
+              firstTokenTime ??= Date.now()
+            } else if (step && delta?.type === 'thought_summary' && record(delta.content)) {
+              // Thinking starts the time to first token, as it does for generateContent.
+              const part = record(delta.content)!
+              const last = record(step.summary?.at(-1))
+              if (part.type === 'text' && last?.type === 'text' && typeof part.text === 'string') {
+                last.text = `${last.text ?? ''}${part.text}`
+              } else step.summary?.push({ ...part })
               firstTokenTime ??= Date.now()
             }
           } else if (eventType === 'interaction.completed') {

@@ -91,6 +91,7 @@ describe('require_subresource_integrity callers', () => {
     })
 
     it('disables each lazily loaded feature without throwing or retrying', () => {
+        Object.defineProperty(document, 'modelContext', { configurable: true, value: { registerTool: vi.fn() } })
         const { posthog, onCapture } = init(
             {
                 advanced_disable_flags: true,
@@ -102,6 +103,9 @@ describe('require_subresource_integrity callers', () => {
                 logs: { captureConsoleLogs: true },
                 disable_conversations: false,
                 integrations: { intercom: true, crispChat: true },
+                disable_web_experiments: false,
+                capture_webmcp: true,
+                metrics: { network: true },
             },
             {
                 sessionRecording: { endpoint: '/s/' },
@@ -111,6 +115,7 @@ describe('require_subresource_integrity callers', () => {
                 logs: { captureConsoleLogs: true } as any,
             }
         )
+        posthog.metrics.count('lazy')
 
         const kinds = loadedKinds()
         for (const kind of [
@@ -123,6 +128,10 @@ describe('require_subresource_integrity callers', () => {
             'tracing-headers',
             'intercom-integration',
             'crisp-chat-integration',
+            'web-experiments',
+            'webmcp',
+            'metrics',
+            'network-metrics',
         ]) {
             expect(kinds).toContain(kind)
         }
@@ -136,6 +145,7 @@ describe('require_subresource_integrity callers', () => {
         )
         vi.advanceTimersByTime(60_000)
         expect(loadedKinds()).toHaveLength(kinds.length)
+        Reflect.deleteProperty(document, 'modelContext')
     })
 
     it('keeps its own loader when another core replaces the shared global', () => {

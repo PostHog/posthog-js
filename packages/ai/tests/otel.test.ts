@@ -136,7 +136,7 @@ describe('PostHogTraceExporter AI span filtering', () => {
 
     expect(getSuperExport()).toHaveBeenCalledWith(
       [expect.objectContaining({ name: 'gen_ai.chat' }), expect.objectContaining({ name: 'llm.completion' })],
-      callback
+      expect.any(Function)
     )
   })
 
@@ -156,7 +156,10 @@ describe('PostHogTraceExporter AI span filtering', () => {
 
     exporter.export([makeSpan('some.operation', { 'gen_ai.model': 'gpt-4' }), makeSpan('other.operation')], callback)
 
-    expect(getSuperExport()).toHaveBeenCalledWith([expect.objectContaining({ name: 'some.operation' })], callback)
+    expect(getSuperExport()).toHaveBeenCalledWith(
+      [expect.objectContaining({ name: 'some.operation' })],
+      expect.any(Function)
+    )
   })
 
   it('redacts multimodal content before exporting', () => {
@@ -316,5 +319,166 @@ describe('PostHogTraceExporter AI span filtering', () => {
     expect(exported[0].events).toEqual(
       privacyMode ? [{ ...exceptionEvent, attributes: { 'exception.type': 'AI_APICallError' } }] : events
     )
+  })
+})
+
+describe('PostHogTraceExporter request size limit', () => {
+  afterEach(() => {
+    getSuperExport().mockReset()
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  function makeSpans(count: number): ReadableSpan[] {
+    return Array.from({ length: count }, (_, i) => makeSpan(`gen_ai.chat.${i}`))
+  }
+
+  function chunkSizes(): number[] {
+    return getSuperExport().mock.calls.map((call) => call[0].length)
+  }
+
+  it('sends at most 100 spans per request, in order, and reports success once', () => {
+    getSuperExport().mockImplementation((_spans, callback) => callback({ code: 0 }))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    const callback = vi.fn()
+
+    exporter.export(makeSpans(250), callback)
+
+    expect(chunkSizes()).toEqual([100, 100, 50])
+    const sentNames = getSuperExport()
+      .mock.calls.flatMap((call) => call[0])
+      .map((span: ReadableSpan) => span.name)
+    expect(sentNames).toEqual(makeSpans(250).map((span) => span.name))
+    expect(callback).toHaveBeenCalledTimes(1)
+    expect(callback).toHaveBeenCalledWith({ code: 0 })
+  })
+
+  it('stops at the first failed chunk and reports that failure once', () => {
+    const failure = { code: 1, error: new Error('rejected') }
+    getSuperExport()
+      .mockImplementationOnce((_spans, callback) => callback({ code: 0 }))
+      .mockImplementationOnce((_spans, callback) => callback(failure))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    const callback = vi.fn()
+
+    exporter.export(makeSpans(250), callback)
+
+    expect(chunkSizes()).toEqual([100, 100])
+    expect(callback).toHaveBeenCalledTimes(1)
+    expect(callback).toHaveBeenCalledWith(failure)
+  })
+
+  it('waits for each chunk to finish before sending the next', () => {
+    const pending: Array<(result: { code: number }) => void> = []
+    getSuperExport().mockImplementation((_spans, callback) => pending.push(callback))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    const callback = vi.fn()
+
+    exporter.export(makeSpans(150), callback)
+    expect(chunkSizes()).toEqual([100])
+
+    pending[0]({ code: 0 })
+    expect(chunkSizes()).toEqual([100, 50])
+    expect(callback).not.toHaveBeenCalled()
+
+    pending[1]({ code: 0 })
+    expect(callback).toHaveBeenCalledWith({ code: 0 })
+  })
+
+  it.each(['shutdown', 'forceFlush'] as const)('%s waits for every chunk of an in-flight export', async (method) => {
+    const pending: Array<(result: { code: number }) => void> = []
+    getSuperExport().mockImplementation((_spans, callback) => pending.push(callback))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    let settled = false
+    exporter.export(makeSpans(250), vi.fn())
+
+    const done = exporter[method]().then(() => (settled = true))
+    for (let i = 0; i < 3; i++) {
+      await Promise.resolve()
+      expect(settled).toBe(false)
+      pending[i]({ code: 0 })
+    }
+    await done
+
+    expect(chunkSizes()).toEqual([100, 100, 50])
+    expect(method === 'shutdown' ? getSuperShutdown() : getSuperForceFlush()).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails exports once shutdown starts without sending them, and shares one shutdown', async () => {
+    const pending: Array<(result: { code: number }) => void> = []
+    getSuperExport().mockImplementation((_spans, callback) => pending.push(callback))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    exporter.export(makeSpans(100), vi.fn())
+
+    const shutdown = exporter.shutdown()
+    expect(exporter.shutdown()).toBe(shutdown)
+    const late = vi.fn()
+    exporter.export(makeSpans(101), late)
+    expect(late).toHaveBeenCalledWith(expect.objectContaining({ code: 1 }))
+
+    pending[0]({ code: 0 })
+    await shutdown
+
+    expect(chunkSizes()).toEqual([100])
+    expect(getSuperShutdown()).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a failed export when sending a later chunk throws', async () => {
+    const error = new Error('send failed')
+    const pending: Array<(result: { code: number }) => void> = []
+    getSuperExport()
+      .mockImplementationOnce((_spans, callback) => pending.push(callback))
+      .mockImplementationOnce(() => {
+        throw error
+      })
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    const callback = vi.fn()
+
+    exporter.export(makeSpans(250), callback)
+    pending[0]({ code: 0 })
+
+    expect(callback).toHaveBeenCalledTimes(1)
+    expect(callback).toHaveBeenCalledWith({ code: 1, error })
+    await exporter.shutdown()
+  })
+
+  it.each([
+    [100, [100]],
+    [101, [100, 1]],
+    [200, [100, 100]],
+  ])('splits %i spans into requests of %j', (count, expected) => {
+    getSuperExport().mockImplementation((_spans, callback) => callback({ code: 0 }))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    const callback = vi.fn()
+
+    exporter.export(makeSpans(count), callback)
+
+    expect(chunkSizes()).toEqual(expected)
+    expect(callback).toHaveBeenCalledTimes(1)
+    expect(callback).toHaveBeenCalledWith({ code: 0 })
+  })
+
+  it('counts only the AI spans it sends toward the limit', () => {
+    getSuperExport().mockImplementation((_spans, callback) => callback({ code: 0 }))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    const spans = makeSpans(150).flatMap((span, i) => (i < 60 ? [span, makeSpan(`http.request.${i}`)] : [span]))
+
+    exporter.export(spans, vi.fn())
+
+    expect(chunkSizes()).toEqual([100, 50])
+  })
+
+  it('splits spans into requests after privacy mode strips their content', () => {
+    getSuperExport().mockImplementation((_spans, callback) => callback({ code: 0 }))
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN, privacyMode: true })
+    const spans = Array.from({ length: 150 }, (_, i) => makeSpan(`gen_ai.chat.${i}`, { 'gen_ai.prompt': 'secret' }))
+
+    exporter.export(spans, vi.fn())
+
+    expect(chunkSizes()).toEqual([100, 50])
+    const sent = getSuperExport().mock.calls.flatMap((call) => call[0])
+    expect(sent.some((span: ReadableSpan) => 'gen_ai.prompt' in span.attributes)).toBe(false)
   })
 })

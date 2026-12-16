@@ -38,7 +38,13 @@ function createGetModuleFromFilename(
 
     // The file name might be URI-encoded which we want to decode to
     // the original file name.
-    const decodedFile = decodeURIComponent(file)
+    // A file named `50%.js` makes decodeURIComponent throw, which would drop the whole exception.
+    let decodedFile = file
+    try {
+      decodedFile = decodeURIComponent(file)
+    } catch {
+      // keep the raw name
+    }
 
     if (!dir) {
       // No dirname whatsoever

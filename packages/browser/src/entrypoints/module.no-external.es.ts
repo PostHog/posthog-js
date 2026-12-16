@@ -1,50 +1,6 @@
-import './default-extensions'
-import { init_as_module } from '../posthog-core'
-
-export { PostHog } from '../posthog-core'
-export * from '../types'
-export {
-    DisplaySurveyType,
-    SurveyEventName,
-    SurveyEventProperties,
-    SurveyEventType,
-    SurveyPosition,
-    SurveyQuestionBranchingType,
-    SurveyQuestionType,
-    SurveySchedule,
-    SurveyTabPosition,
-    SurveyType,
-    SurveyWidgetType,
-} from '@posthog/browser-common'
-export type {
-    PropertyOperator,
-    PropertyFilters,
-    SurveyEventWithFilters,
-    SurveyAppearance,
-    SurveyQuestion,
-    SurveyQuestionDescriptionContentType,
-    BasicSurveyQuestion,
-    LinkSurveyQuestion,
-    RatingSurveyQuestion,
-    MultipleSurveyQuestion,
-    Survey,
-    SurveyWithTypeAndAppearance,
-    SurveyActionType,
-    ActionStepStringMatching,
-    ActionStepType,
-    SurveyCallback,
-    SurveyElement,
-    SurveyRenderReason,
-    DisplaySurveyPopoverOptions,
-    DisplaySurveyOptions,
-    SurveyConfig,
-    SurveyResponseValue,
-} from '@posthog/browser-common'
-export * from '../posthog-product-tours-types'
-export * from '../posthog-conversations-types'
-
-/**
- * The default PostHog JavaScript Web SDK singleton instance.
- */
-export const posthog = init_as_module()
+// Bundled here because these builds cannot load metrics.js or network-metrics.js.
+import './metrics'
+import './network-metrics'
+import posthog from '../module-entry'
+export * from '../module-entry'
 export default posthog

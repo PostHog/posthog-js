@@ -145,7 +145,8 @@ const loadScript = (posthog: PostHog, url: string, callback: LoadCallback, integ
         document?.addEventListener('DOMContentLoaded', addScript)
     }
 
-    if (document?.body || findScript(url)) {
+    // Without a document (web workers, SSR), addScript reports the failure instead of waiting forever.
+    if (!document || document.body || findScript(url)) {
         addScript()
     } else {
         waitForDocumentBody()

@@ -1,4 +1,5 @@
-import { init_as_module } from '../posthog-core'
+import { init_as_module, PostHog } from '../posthog-core'
+import { warnIfConfiguredExtensionsMissing } from '../slim-extension-warnings'
 
 declare module '@posthog/types' {
     interface TreeShakeableConfig {
@@ -48,5 +49,7 @@ export type {
 export * from '../posthog-product-tours-types'
 export * from '../posthog-conversations-types'
 export type * as BundleTypes from '../extensions/extension-bundles'
+PostHog.__warnIfExtensionsMissing = warnIfConfiguredExtensionsMissing
+
 export const posthog = init_as_module()
 export default posthog

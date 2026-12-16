@@ -1,6 +1,6 @@
 import type { Replayer } from '../';
 import type { canvasMutationCommand } from '@posthog/rrweb-types';
-import { deserializeArg } from './deserialize-args';
+import { canvasContextMember, deserializeArgLists } from './deserialize-args';
 
 export default async function canvasMutation({
   event,
@@ -22,26 +22,32 @@ export default async function canvasMutation({
     return;
   }
 
-  // step 1, deserialize args, they may be async
-  const mutationArgsPromises = mutations.map(
-    async (mutation: canvasMutationCommand): Promise<unknown[]> => {
-      return Promise.all(mutation.args.map(deserializeArg(imageMap, ctx)));
-    },
+  const methods = mutations.map((mutation: canvasMutationCommand) =>
+    mutation.setter
+      ? undefined
+      : canvasContextMember(ctx, mutation.property, 'method'),
   );
-  const args = await Promise.all(mutationArgsPromises);
+  // step 1, deserialize args, they may be async. Only a command with a method
+  // to call is decoded: a setter takes its recorded value, and decoding the
+  // arguments of an unknown method could load an image for a rejected command.
+  const args = await deserializeArgLists(
+    imageMap,
+    ctx,
+    mutations.map((mutation, index) => (methods[index] ? mutation.args : [])),
+  );
   // step 2 apply all mutations
   args.forEach((args, index) => {
     const mutation = mutations[index];
     try {
       if (mutation.setter) {
-        // skip some read-only type checks
-        (ctx as unknown as Record<string, unknown>)[mutation.property] =
-          mutation.args[0];
+        const setter = canvasContextMember(ctx, mutation.property, 'setter');
+        setter?.call(ctx, mutation.args[0]);
         return;
       }
-      const original = ctx[
-        mutation.property as Exclude<keyof typeof ctx, 'canvas'>
-      ] as (ctx: CanvasRenderingContext2D, args: unknown[]) => void;
+      const original = methods[index];
+      if (!original) {
+        throw new Error(`Unknown canvas method: ${String(mutation.property)}`);
+      }
 
       /**
        * We have serialized the image source into base64 string during recording,

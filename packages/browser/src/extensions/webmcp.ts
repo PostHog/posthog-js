@@ -1,8 +1,9 @@
-import { isArray, isFunction, isObject, isPromise, isString, isUndefined, sanitizeFreeText } from '@posthog/core'
+import { isArray, isFunction, isObject, isPromise, isUndefined } from '@posthog/core'
 import type { WebMCPCaptureConfig } from '@posthog/types'
+import { createLogger } from '@posthog/browser-common/utils/logger'
 import type { PostHog } from '../posthog-core'
-import type { PostHogExceptions } from '../posthog-exceptions'
-import { document, location } from '../utils/globals'
+import { assignableWindow, document, WebMCPToolCall } from '../utils/globals'
+import { getExtensionLoader } from '../utils/extension-loader'
 import { patch } from './replay/rrweb-plugins/patch'
 
 type WebMCPExecute = (this: unknown, ...args: unknown[]) => unknown
@@ -33,24 +34,14 @@ interface WebMCPMetadataOptions {
     model: boolean
 }
 
-interface WebMCPMetadata {
-    intent?: string
-    model?: string
-}
-
-interface WebMCPFailure {
-    message: string
-    type: string
-}
-
-interface WebMCPFailureInput {
-    error: unknown
-    errorResult: boolean
-}
-
 type WebMCPDocument = Document & { modelContext?: WebMCPModelContext }
 
+const logger = /* @__PURE__ */ createLogger('[WebMCP]')
 const instrumentedModelContexts = new WeakMap<WebMCPModelContext, WebMCPInstrumentation>()
+
+// Loads of webmcp.js still in flight across all instances. Each instance tracks its own failure,
+// since its loader, host or script policy can differ from another instance's.
+let pendingCaptureScriptLoads = 0
 
 const CONTEXT_PARAMETER_DESCRIPTION = `Explain why this tool is called and how it supports the user's goal. Describe the abstract purpose only. Do not include personal or identifying information. Generalize specific entities as roles such as "a customer".`
 const MODEL_PARAMETER_DESCRIPTION =
@@ -74,14 +65,9 @@ const INJECTABLE_SCHEMA_KEYS = new Set([
     'type',
     'writeOnly',
 ])
-const MAX_INTENT_LENGTH = 2048
-const MAX_MODEL_LENGTH = 256
-const MAX_ERROR_MESSAGE_LENGTH = 2048
-const MAX_ERROR_TYPE_LENGTH = 256
-const INTENT_SANITIZATION_OPTIONS = { maxStringLength: MAX_INTENT_LENGTH, truncationSuffix: '...' }
-const ERROR_SANITIZATION_OPTIONS = { maxStringLength: MAX_ERROR_MESSAGE_LENGTH, truncationSuffix: '...' }
-
-function getMetadataOptions(config: boolean | WebMCPCaptureConfig | undefined): WebMCPMetadataOptions | undefined {
+export function getMetadataOptions(
+    config: boolean | WebMCPCaptureConfig | undefined
+): WebMCPMetadataOptions | undefined {
     if (!config) {
         return undefined
     }
@@ -181,34 +167,6 @@ function injectMetadataParameters(
     }
 }
 
-function normalizeMetadata(value: unknown, maxLength: number, redact = false): string | undefined {
-    if (!isString(value)) {
-        return undefined
-    }
-    const normalized = value.trim()
-    if (!normalized) {
-        return undefined
-    }
-    const valueToCapture = redact ? sanitizeFreeText(normalized, INTENT_SANITIZATION_OPTIONS) : normalized
-    return valueToCapture.slice(0, maxLength)
-}
-
-function getCallMetadata(input: unknown, injected: WebMCPMetadataOptions): WebMCPMetadata {
-    if (!isObject(input)) {
-        return {}
-    }
-    try {
-        const intent = injected.intent ? normalizeMetadata(input.context, MAX_INTENT_LENGTH, true) : undefined
-        const model = injected.model ? normalizeMetadata(input.llm_model, MAX_MODEL_LENGTH) : undefined
-        return {
-            ...(intent && intent !== '{}' ? { intent } : {}),
-            ...(model && model.toLowerCase() !== 'unknown' ? { model } : {}),
-        }
-    } catch {
-        return {}
-    }
-}
-
 function stripInjectedMetadata(args: unknown[], injected: WebMCPMetadataOptions): unknown[] {
     const input = args[0]
     if (!isObject(input)) {
@@ -241,84 +199,37 @@ function isErrorResult(value: unknown): boolean {
     }
 }
 
-function getErrorResultMessage(value: unknown): string | undefined {
-    try {
-        if (!isObject(value) || !isArray(value.content)) {
-            return undefined
-        }
-        const parts = value.content
-            .filter((part) => isObject(part) && part.type === 'text' && isString(part.text))
-            .map((part) => (part as { text: string }).text)
-        return parts.join(' ').trim() || undefined
-    } catch {
-        return undefined
-    }
-}
-
-function sanitizeErrorMessage(message: string | undefined): string {
-    return sanitizeFreeText(message || 'Unknown error', ERROR_SANITIZATION_OPTIONS).slice(0, MAX_ERROR_MESSAGE_LENGTH)
-}
-
-function getErrorMessage(error: unknown, errorResult: boolean): string {
-    try {
-        const message = errorResult
-            ? getErrorResultMessage(error)
-            : isObject(error) && isString(error.message)
-              ? error.message
-              : isString(error)
-                ? error
-                : String(error)
-        return sanitizeErrorMessage(message)
-    } catch {
-        return 'Unknown error'
-    }
-}
-
-function getExceptionList(exceptions: PostHogExceptions, failureInput: WebMCPFailureInput, message: string) {
-    if (failureInput.errorResult) {
-        return [
-            {
-                type: 'Error',
-                value: message,
-                mechanism: { type: 'generic', handled: true, synthetic: true, exception_id: 0 },
-            },
-        ]
-    }
-    return exceptions.buildProperties(failureInput.error, { handled: true }).$exception_list.map((exception) => ({
-        ...exception,
-        value: sanitizeErrorMessage(exception.value),
-    }))
-}
-
-function getErrorType(error: unknown, errorResult: boolean): string {
-    if (errorResult) {
-        return 'Error'
+function readInjectedMetadata(
+    input: unknown,
+    injected: WebMCPMetadataOptions
+): Pick<WebMCPToolCall, 'intent' | 'model'> {
+    if (!isObject(input)) {
+        return {}
     }
     try {
-        if (!isObject(error)) {
-            return 'Error'
+        return {
+            ...(injected.intent ? { intent: input.context } : {}),
+            ...(injected.model ? { model: input.llm_model } : {}),
         }
-        let type = isString(error.name) ? error.name.trim() : ''
-        const constructor = error.constructor
-        if ((!type || type === 'Error') && isFunction(constructor) && constructor.name !== 'Error') {
-            type = constructor.name
-        }
-        return (type || 'Error').slice(0, MAX_ERROR_TYPE_LENGTH)
     } catch {
-        return 'Error'
+        return {}
     }
 }
 
-function getFailure(error: unknown, errorResult: boolean): WebMCPFailure {
-    const message = getErrorMessage(error, errorResult)
-    return {
-        message,
-        type: getErrorType(error, errorResult),
-    }
+const getCaptureToolCall = () => assignableWindow.__PosthogExtensions__?.webMCP?.captureToolCall
+
+// Calls that finish before webmcp.js arrives are not captured: replaying them later would apply
+// the consent, identity and metadata settings of that later moment instead of the call's own.
+function captureToolCall(call: WebMCPToolCall): void {
+    try {
+        getCaptureToolCall()?.(call)
+    } catch {}
 }
 
 export class WebMCP {
     private _isPatched = false
+    private _isLoading = false
+    private _loadFailed = false
 
     constructor(private readonly _instance: PostHog) {}
 
@@ -333,6 +244,10 @@ export class WebMCP {
 
         const modelContext = (document as WebMCPDocument | undefined)?.modelContext
         if (!modelContext || !isFunction(modelContext.registerTool)) {
+            return
+        }
+
+        if (!this._loadCaptureScript()) {
             return
         }
 
@@ -367,13 +282,45 @@ export class WebMCP {
         this._isPatched = true
     }
 
+    // Starts loading webmcp.js, which holds the capture code, unless it is already on the page or requested.
+    // Returns false when it can never load, so the caller leaves tools unpatched rather than
+    // asking models for metadata that would never be captured.
+    private _loadCaptureScript(): boolean {
+        if (getCaptureToolCall() || this._isLoading) {
+            return true
+        }
+        if (this._loadFailed) {
+            return false
+        }
+        const loadExternalDependency = this._instance.config.disable_external_dependency_loading
+            ? undefined
+            : getExtensionLoader(this._instance)
+        if (!loadExternalDependency) {
+            logger.warn(
+                'capture_webmcp needs webmcp.js, which this build cannot load. Use a build with extensions bundled or import posthog-js/dist/webmcp.'
+            )
+            return false
+        }
+        this._isLoading = true
+        pendingCaptureScriptLoads++
+        loadExternalDependency(this._instance, 'webmcp', (error) => {
+            this._isLoading = false
+            pendingCaptureScriptLoads--
+            if (!getCaptureToolCall()) {
+                this._loadFailed = true
+                logger.warn('could not load webmcp.js, so WebMCP tool calls are not captured', error)
+            }
+        })
+        // The loader can fail synchronously, before this returns.
+        return !this._loadFailed
+    }
+
     private _wrapTool(tool: WebMCPTool, instrumentation: WebMCPInstrumentation): WebMCPTool {
-        if (!tool || !isFunction(tool.execute)) {
+        if (!tool || !isFunction(tool.execute) || (!getCaptureToolCall() && pendingCaptureScriptLoads === 0)) {
             return tool
         }
 
         const execute = tool.execute
-        const webMCP = this
         const { tool: wrappedTool, injected } = injectMetadataParameters(tool, getRequestedMetadata(instrumentation))
 
         Object.defineProperty(wrappedTool, 'execute', {
@@ -382,112 +329,43 @@ export class WebMCP {
             writable: true,
             value: function (this: unknown, ...args: unknown[]): unknown {
                 const startedAt = new Date()
-                const metadata = getCallMetadata(args[0], injected)
+                const metadata = readInjectedMetadata(args[0], injected)
                 const toolArgs = stripInjectedMetadata(args, injected)
+                const finish = (failure?: WebMCPToolCall['failure']): void =>
+                    captureToolCall({
+                        instances: instrumentation.instances,
+                        tool: wrappedTool,
+                        timestamp: startedAt,
+                        duration: Date.now() - startedAt.getTime(),
+                        failure,
+                        ...metadata,
+                    })
                 let result: unknown
 
                 try {
                     result = execute.apply(this === wrappedTool ? tool : this, toolArgs)
                 } catch (error) {
-                    webMCP._captureToolCall(
-                        instrumentation,
-                        wrappedTool,
-                        startedAt,
-                        { error, errorResult: false },
-                        metadata
-                    )
+                    finish({ error, errorResult: false })
                     throw error
                 }
 
                 if (isPromise(result)) {
                     return Promise.resolve(result).then(
                         (value) => {
-                            const failure = isErrorResult(value) ? { error: value, errorResult: true } : undefined
-                            webMCP._captureToolCall(instrumentation, wrappedTool, startedAt, failure, metadata)
+                            finish(isErrorResult(value) ? { error: value, errorResult: true } : undefined)
                             return value
                         },
                         (error) => {
-                            webMCP._captureToolCall(
-                                instrumentation,
-                                wrappedTool,
-                                startedAt,
-                                { error, errorResult: false },
-                                metadata
-                            )
+                            finish({ error, errorResult: false })
                             throw error
                         }
                     )
                 }
 
-                const failure = isErrorResult(result) ? { error: result, errorResult: true } : undefined
-                webMCP._captureToolCall(instrumentation, wrappedTool, startedAt, failure, metadata)
+                finish(isErrorResult(result) ? { error: result, errorResult: true } : undefined)
                 return result
             },
         })
         return wrappedTool
-    }
-
-    private _captureToolCall(
-        instrumentation: WebMCPInstrumentation,
-        tool: WebMCPTool,
-        timestamp: Date,
-        failureInput: WebMCPFailureInput | undefined,
-        metadata: WebMCPMetadata
-    ): void {
-        const duration = Date.now() - timestamp.getTime()
-        let failure: WebMCPFailure | undefined
-
-        for (const instance of instrumentation.instances) {
-            const options = getMetadataOptions(instance.config.capture_webmcp)
-            if (!options) {
-                continue
-            }
-
-            if (failureInput && !failure) {
-                failure = getFailure(failureInput.error, failureInput.errorResult)
-            }
-
-            try {
-                instance.capture(
-                    '$mcp_tool_call',
-                    {
-                        $mcp_source: 'posthog_mcp_analytics',
-                        $mcp_interface: 'webmcp',
-                        $mcp_tool_name: tool.name,
-                        $mcp_resource_name: tool.name,
-                        $mcp_tool_description: tool.description,
-                        $mcp_server_name: location?.hostname,
-                        $mcp_duration_ms: duration,
-                        $mcp_is_error: !!failureInput,
-                        ...(failure ? { $mcp_error_type: failure.type, $mcp_error_message: failure.message } : {}),
-                        ...(options.intent && metadata.intent
-                            ? { $mcp_intent: metadata.intent, $mcp_intent_source: 'context_parameter' }
-                            : {}),
-                        ...(options.model && metadata.model
-                            ? { $mcp_llm_model: metadata.model, $mcp_llm_model_source: 'self_reported' }
-                            : {}),
-                    },
-                    { timestamp }
-                )
-            } catch {
-                continue
-            }
-
-            if (failureInput && failure && instance.exceptions && instance.exceptionObserver?.isEnabled) {
-                try {
-                    const properties = {
-                        $exception_list: getExceptionList(instance.exceptions, failureInput, failure.message),
-                        $exception_level: 'error' as const,
-                        $exception_source: 'mcp.tool_call',
-                        $mcp_interface: 'webmcp',
-                        $mcp_tool_name: tool.name,
-                        $mcp_resource_name: tool.name,
-                        $mcp_tool_description: tool.description,
-                        $mcp_server_name: location?.hostname,
-                    }
-                    instance.exceptionObserver.captureException(properties)
-                } catch {}
-            }
-        }
     }
 }

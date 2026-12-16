@@ -796,6 +796,7 @@ interface InProgressSurveyState {
     // $survey_questions[].question in sent/dismissed events reflects the language the user saw,
     // not the language active at event-fire time after a mid-session switch.
     questionSnapshots?: Record<string, string> | undefined
+    hasSentAnswer?: boolean | undefined
 }
 
 const getInProgressSurveyStateKey = (survey: Pick<Survey, 'id' | 'current_iteration'>): string => {

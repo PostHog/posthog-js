@@ -2,7 +2,7 @@
 
 Native iOS and Android features for [`posthog-react-native`](https://github.com/PostHog/posthog-js/tree/main/packages/react-native). Install it in every iOS and Android app that uses `posthog-react-native`:
 
-- Gzip for analytics, AI and log requests (posthog-react-native 5.0 and later). Without the plugin, these requests are sent uncompressed on iOS and Android.
+- Gzip for analytics, AI and log requests on iOS (posthog-react-native 5.0 and later). Without the plugin, these requests are sent uncompressed. Android always sends them uncompressed, because React Native drops their `Content-Encoding` header.
 - Session replay
 - Native crash reporting
 - Push notification capture

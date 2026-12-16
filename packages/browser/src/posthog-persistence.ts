@@ -566,9 +566,16 @@ export class PostHogPersistence {
             return
         }
         try {
-            const expected = JSON.stringify(
-                getCookiePersistedProperties(props, this._config.cookie_persisted_properties || [])
-            )
+            const cookieProperties = getCookiePersistedProperties(props, this._config.cookie_persisted_properties || [])
+            // The store writes no cookie for an empty set, so there is nothing of ours to read back.
+            if (isEmptyObject(cookieProperties)) {
+                return
+            }
+            const expected = JSON.stringify(cookieProperties)
+            // The snapshot ends as `expected` whatever the cookie holds, so skip reading it back.
+            if (expected === this._lastSeenMetaIdentifierCookieValue) {
+                return
+            }
             const current = cookieStore._get(this._name) || undefined
             if (current === expected) {
                 this._lastSeenMetaIdentifierCookieValue = current
