@@ -1091,6 +1091,9 @@ describe('FlagDefinitionCacheProvider Integration', () => {
 
     const malformedCases: [string, unknown][] = [
       ['cache data that is not an object', 'not-an-object'],
+      ['an empty string', ''],
+      ['false', false],
+      ['zero', 0],
       ['flags that are not an array', { ...cachedDefinitions, flags: { 'test-flag': {} } }],
       ['a flag that is not an object', { ...cachedDefinitions, flags: ['test-flag'] }],
       ['a flag without a string key', { ...cachedDefinitions, flags: [{ ...cachedDefinitions.flags[0], key: 1 }] }],

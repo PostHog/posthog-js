@@ -1308,7 +1308,8 @@ class FeatureFlagsPoller {
 
     try {
       const cached = await this.callCacheProvider('getFlagDefinitions', (provider) => provider.getFlagDefinitions())
-      if (cached) {
+      // undefined is the documented miss; null is accepted too, as many cache clients return it.
+      if (cached !== undefined && cached !== null) {
         const malformedReason = malformedCacheDataReason(cached)
         if (malformedReason) {
           throw new Error(`malformed flag definitions: ${malformedReason}`)
