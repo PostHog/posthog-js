@@ -20,6 +20,7 @@ import {
   getHoldoutVariant,
   getFeatureFlagVariantLookupTable,
   InconclusiveMatchError,
+  isPlainObject,
   matchFeatureFlagProperty,
   parseFeatureFlagSemver,
   raceWithTimeout,
@@ -54,6 +55,31 @@ function definitionsOf(flagData: FlagDefinitionCacheInput): PostHogFeatureFlag[]
 }
 
 /**
+ * Why cache data cannot be loaded, or undefined when it can. Older cache data, and the raw
+ * flag-definitions JSON some SDKs store, can omit `cohorts` and `group_type_mapping`; they read as empty.
+ */
+function malformedCacheDataReason(flagData: unknown): string | undefined {
+  if (!isPlainObject(flagData)) {
+    return 'cache data is not an object'
+  }
+  const hasFlagsWithKeys = (flags: unknown): boolean =>
+    Array.isArray(flags) && flags.every((flag) => isPlainObject(flag) && typeof flag.key === 'string')
+  if (!hasFlagsWithKeys(flagData.flags)) {
+    return '`flags` is not an array of flags with a string `key`'
+  }
+  const configV2Flags = flagData[CONFIG_V2_FLAGS_CACHE_FIELD]
+  if (configV2Flags != null && !hasFlagsWithKeys(configV2Flags)) {
+    return `\`${CONFIG_V2_FLAGS_CACHE_FIELD}\` is not an array of flags with a string \`key\``
+  }
+  for (const field of ['group_type_mapping', 'groupTypeMapping', 'cohorts']) {
+    if (flagData[field] != null && !isPlainObject(flagData[field])) {
+      return `\`${field}\` is not an object`
+    }
+  }
+  return undefined
+}
+
+/**
  * What local evaluation reads from cache data, as JSON with sorted object members, so data that a
  * cache provider stores in another member order, or under one of the two spellings, is the same.
  */
@@ -62,7 +88,7 @@ function definitionsFingerprint(flagData: FlagDefinitionCacheInput): string {
     {
       flags: definitionsOf(flagData),
       group_type_mapping: flagData.group_type_mapping ?? flagData.groupTypeMapping ?? {},
-      cohorts: flagData.cohorts,
+      cohorts: flagData.cohorts ?? {},
       property_matching_version: flagData.property_matching_version ?? flagData.propertyMatchingVersion,
       minimal_flag_called_events: (flagData.minimal_flag_called_events ?? flagData.minimalFlagCalledEvents) === true,
       // Dates without an offset read in it.
@@ -1149,7 +1175,7 @@ class FeatureFlagsPoller {
     this.parsedConfigV2Definitions = parseConfigV2Definitions(flags)
     this.filteredOutFlagKeys = filteredOutFlagKeys
     this.groupTypeMapping = flagData.group_type_mapping ?? flagData.groupTypeMapping ?? {}
-    this.cohorts = flagData.cohorts
+    this.cohorts = flagData.cohorts ?? {}
     this.propertyMatchingVersion = flagData.property_matching_version ?? flagData.propertyMatchingVersion
     this.timeZone = knownTimeZone(flagData.timezone)
     this.loadedSuccessfullyOnce = true
@@ -1244,6 +1270,10 @@ class FeatureFlagsPoller {
     try {
       const cached = await this.awaitCacheProvider('getFlagDefinitions', this.cacheProvider.getFlagDefinitions())
       if (cached) {
+        const malformedReason = malformedCacheDataReason(cached)
+        if (malformedReason) {
+          throw new Error(`malformed flag definitions: ${malformedReason}`)
+        }
         // The ETag validates the definitions this client fetched. A 304 for it would keep other
         // definitions read from the cache, such as the legacy feed an older release wrote, until
         // the feed changes.

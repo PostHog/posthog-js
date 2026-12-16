@@ -850,6 +850,105 @@ describe('FlagDefinitionCacheProvider Integration', () => {
     })
   })
 
+  describe('Malformed cache data', () => {
+    const cachedDefinitions: FlagDefinitionCacheData = {
+      ...testFlagData,
+      flags: [{ ...testFlagData.flags[0], filters: { groups: [{}] } }],
+    }
+
+    const createClient = (options: PostHogOptions = {}): void => {
+      posthog = new PostHog('TEST_API_KEY', {
+        host: 'http://example.com',
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        flagDefinitionCacheProvider: mockCacheProvider,
+        featureFlagsPollingInterval: null,
+        fetchRetryCount: 0,
+        ...options,
+      })
+      posthog.on('error', onErrorMock)
+    }
+
+    const malformedCases: [string, unknown][] = [
+      ['cache data that is not an object', 'not-an-object'],
+      ['flags that are not an array', { ...cachedDefinitions, flags: { 'test-flag': {} } }],
+      ['a flag that is not an object', { ...cachedDefinitions, flags: ['test-flag'] }],
+      ['a flag without a string key', { ...cachedDefinitions, flags: [{ ...cachedDefinitions.flags[0], key: 1 }] }],
+      ['config version 2 flags that are not an array', { ...cachedDefinitions, flags_v2: {} }],
+      ['a config version 2 flag without a key', { ...cachedDefinitions, flags_v2: [{ id: 2 }] }],
+      ['cohorts that are not an object', { ...cachedDefinitions, cohorts: [] }],
+      ['a group type mapping that is not an object', { ...cachedDefinitions, group_type_mapping: 'company' }],
+      ['a legacy group type mapping that is not an object', { ...cachedDefinitions, groupTypeMapping: ['company'] }],
+    ]
+
+    it.each(malformedCases)('reports %s and keeps the loaded definitions', async (_name, malformed) => {
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValue(false)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue(cachedDefinitions)
+      createClient()
+      await posthog.reloadFeatureFlags()
+      expect(posthog.isLocalEvaluationReady()).toBe(true)
+      const onLoad = vi.fn()
+      posthog.on('localEvaluationFlagsLoaded', onLoad)
+
+      mockCacheProvider.getFlagDefinitions.mockReturnValue(malformed as FlagDefinitionCacheData)
+      await expect(posthog.reloadFeatureFlags()).resolves.toBeUndefined()
+
+      expect(onErrorMock).toHaveBeenCalledTimes(1)
+      expect(onErrorMock).toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringContaining('Failed to load from cache: Error: malformed') })
+      )
+      expect(onLoad).not.toHaveBeenCalled()
+      expect(
+        await posthog.getFeatureFlag('test-flag', 'user', { onlyEvaluateLocally: true, sendFeatureFlagEvents: false })
+      ).toBe(true)
+      expect(mockedFetch).not.toHaveBeenCalled()
+    })
+
+    it('fetches from the API when malformed cache data is all there is', async () => {
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValue(false)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue({ ...cachedDefinitions, cohorts: 'none' } as any)
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+      createClient()
+
+      await posthog.reloadFeatureFlags()
+
+      expect(onErrorMock).toHaveBeenCalledWith(
+        expect.objectContaining({ message: expect.stringContaining('Failed to load from cache: Error: malformed') })
+      )
+      expect(mockedFetch).toHaveBeenCalledWith(...anyLocalEvalCall)
+      expect(posthog.isLocalEvaluationReady()).toBe(true)
+    })
+
+    it('reads missing cohorts and group type mapping as empty', async () => {
+      const warn = vi.mocked(console.warn)
+      warn.mockClear()
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValue(false)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue({
+        flags: [
+          cachedDefinitions.flags[0],
+          {
+            ...cachedDefinitions.flags[0],
+            key: 'cohort-flag',
+            filters: { groups: [{ properties: [{ key: 'id', value: 7, type: 'cohort' }] }] },
+          },
+        ],
+      } as any)
+      createClient()
+
+      await posthog.reloadFeatureFlags()
+
+      expect(onErrorMock).not.toHaveBeenCalled()
+      expect(posthog.isLocalEvaluationReady()).toBe(true)
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('(reason: unsupported_definition): cohort-flag'))
+      expect(
+        await posthog.getFeatureFlag('test-flag', 'user', { onlyEvaluateLocally: true, sendFeatureFlagEvents: false })
+      ).toBe(true)
+      expect(
+        await posthog.getFeatureFlag('cohort-flag', 'user', { onlyEvaluateLocally: true, sendFeatureFlagEvents: false })
+      ).toBeUndefined()
+      expect(mockedFetch).not.toHaveBeenCalled()
+    })
+  })
+
   describe('Async/Sync Compatibility', () => {
     it('works with sync getFlagDefinitions', async () => {
       mockCacheProvider.getFlagDefinitions.mockReturnValue(testFlagData)

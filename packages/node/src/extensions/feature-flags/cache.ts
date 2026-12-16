@@ -101,8 +101,8 @@ export interface FlagDefinitionCacheProvider<CacheData extends FlagDefinitionCac
   /**
    * Retrieve cached flag definitions.
    *
-   * Called when the poller is refreshing in-memory flag definitions. If this returns undefined,
-   * throws an error, or returns an async result that does not settle within 10 seconds, the
+   * Called when the poller is refreshing in-memory flag definitions. If this returns undefined or
+   * malformed data, throws an error, or returns an async result that does not settle within 10 seconds, the
    * poller will fetch fresh data from the PostHog API if no flag definitions are in memory and a
    * secretKey or personalApiKey is configured. Otherwise, existing in-memory definitions are
    * retained until the next refresh.
