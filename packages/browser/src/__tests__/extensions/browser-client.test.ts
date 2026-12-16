@@ -979,6 +979,18 @@ describe('BrowserClientAdapter', () => {
                     nextHopProtocol: 'h2',
                 }
 
+                const REUSED_CONNECTION = {
+                    fetchStart: 113,
+                    domainLookupStart: 113,
+                    domainLookupEnd: 113,
+                    connectStart: 113,
+                    secureConnectionStart: 113,
+                    connectEnd: 113,
+                    requestStart: 120,
+                    responseStart: 284,
+                    nextHopProtocol: 'h3',
+                }
+
                 const phasesOf = async (
                     timing: Partial<PerformanceResourceTiming>,
                     responseEnd = 300
@@ -1020,19 +1032,7 @@ describe('BrowserClientAdapter', () => {
                 })
 
                 it('marks a reused connection and records zero connection setup time', async () => {
-                    const reused = {
-                        fetchStart: 113,
-                        domainLookupStart: 113,
-                        domainLookupEnd: 113,
-                        connectStart: 113,
-                        secureConnectionStart: 113,
-                        connectEnd: 113,
-                        requestStart: 120,
-                        responseStart: 284,
-                        nextHopProtocol: 'h3',
-                    }
-
-                    expect(await phasesOf(reused)).toEqual([
+                    expect(await phasesOf(REUSED_CONNECTION)).toEqual([
                         [BLOCKED, 8],
                         [DNS, 0],
                         [CONNECT, 0],
@@ -1046,8 +1046,51 @@ describe('BrowserClientAdapter', () => {
                     })
                 })
 
-                it('records no TLS time for a plain HTTP connection', async () => {
-                    const phases = await phasesOf({ ...NEW_CONNECTION, secureConnectionStart: 0 })
+                it.each([
+                    ['a new connection', {}, false],
+                    ['every connection time equal to the fetch start', REUSED_CONNECTION, true],
+                    [
+                        'a connect that starts and ends in one clock tick after DNS',
+                        { secureConnectionStart: 134, connectEnd: 134 },
+                        false,
+                    ],
+                    [
+                        'a connect that starts and ends in one clock tick after the fetch start',
+                        {
+                            domainLookupStart: 120,
+                            domainLookupEnd: 120,
+                            connectStart: 120,
+                            secureConnectionStart: 120,
+                            connectEnd: 120,
+                        },
+                        false,
+                    ],
+                    [
+                        'every connection time equal to a fetch start that follows a redirect',
+                        {
+                            fetchStart: 150,
+                            domainLookupStart: 150,
+                            domainLookupEnd: 150,
+                            connectStart: 150,
+                            secureConnectionStart: 150,
+                            connectEnd: 150,
+                        },
+                        true,
+                    ],
+                ] as [string, Partial<PerformanceResourceTiming>, boolean][])(
+                    'sets reused for %s',
+                    async (_name, timing, reused) => {
+                        await phasesOf({ ...NEW_CONNECTION, ...timing })
+
+                        expect(recorded(CONNECT)[0][2].attributes['posthog.connection.reused']).toBe(reused)
+                    }
+                )
+
+                it.each([
+                    ['is 0', 0],
+                    ['is missing', undefined],
+                ])('records no TLS time when the TLS start %s', async (_name, secureConnectionStart) => {
+                    const phases = await phasesOf({ ...NEW_CONNECTION, secureConnectionStart })
 
                     expect(phases.map(([metric]) => metric)).toEqual([BLOCKED, DNS, CONNECT, FIRST_BYTE, DOWNLOAD])
                 })
@@ -1074,6 +1117,10 @@ describe('BrowserClientAdapter', () => {
                         },
                     ],
                     ['a service worker handled the request', { workerStart: 113 }],
+                    ['DNS starts before the fetch starts', { fetchStart: 170 }],
+                    ['the fetch starts before the entry', { fetchStart: 111 }],
+                    ['the fetch start is 0', { fetchStart: 0 }],
+                    ['the fetch start is missing', { fetchStart: undefined }],
                 ] as [string, Partial<PerformanceResourceTiming>, number?][])(
                     'records no phases when %s',
                     async (_name, timing, responseEnd) => {

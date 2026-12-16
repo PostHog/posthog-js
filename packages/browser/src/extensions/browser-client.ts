@@ -398,6 +398,7 @@ export class BrowserClientAdapter implements Client {
     ): void {
         const {
             startTime,
+            fetchStart,
             domainLookupStart,
             domainLookupEnd,
             connectStart,
@@ -412,6 +413,7 @@ export class BrowserClientAdapter implements Client {
             entry.workerStart > 0 ||
             !inOrder([
                 startTime,
+                fetchStart,
                 domainLookupStart,
                 domainLookupEnd,
                 connectStart,
@@ -428,7 +430,11 @@ export class BrowserClientAdapter implements Client {
         const connect = connectEnd - connectStart
         // When the connection started before this fetch, the browser sets every connection time to the fetch start.
         // DNS and connect time are then 0, and any wait for that connection counts as blocked time.
-        const phaseAttributes: MetricAttributes = { ...attributes, 'posthog.connection.reused': connect === 0 }
+        // A new connection can also report 0 connect time, because browsers coarsen these times.
+        const phaseAttributes: MetricAttributes = {
+            ...attributes,
+            'posthog.connection.reused': connectEnd === fetchStart,
+        }
         // The ALPN ID, such as `h2`, `h3` or `http/1.1`.
         if (nextHopProtocol) {
             phaseAttributes['posthog.connection.protocol'] = nextHopProtocol
