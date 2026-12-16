@@ -701,6 +701,11 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       const shouldEnableLocalEvaluation = normalizedOptions.enableLocalEvaluation !== false
 
       if (shouldEnableLocalEvaluation) {
+        if (this.options.featureFlagsPollingInterval === null) {
+          console.warn(
+            '[PostHog] Automatic feature flag definition polling is disabled (featureFlagsPollingInterval is 0 or null). Definitions refresh only when you call reloadFeatureFlags().'
+          )
+        }
         this.featureFlagsPoller = new FeatureFlagsPoller({
           pollingInterval: this.options.featureFlagsPollingInterval,
           personalApiKey: normalizedOptions.personalApiKey,

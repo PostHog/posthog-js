@@ -1688,8 +1688,6 @@ describe('PostHog Node.js', () => {
       [NaN, 30000],
       [Infinity, 30000],
       [5000, 5000],
-      [0, null],
-      [null, null],
     ])('resolves featureFlagsPollingInterval %s to %s without a warning', async (input, expected) => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
       posthog = new PostHog('TEST_API_KEY', {
@@ -1704,6 +1702,28 @@ describe('PostHog Node.js', () => {
       expect(warnSpy.mock.calls.filter(([line]) => String(line).includes('featureFlagsPollingInterval'))).toEqual([])
       warnSpy.mockRestore()
     })
+
+    it.each([0, null])(
+      'logs one warning that automatic polling is disabled when featureFlagsPollingInterval is %s',
+      async (featureFlagsPollingInterval) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        posthog = new PostHog('TEST_API_KEY', {
+          host: 'http://example.com',
+          fetchRetryCount: 0,
+          personalApiKey: 'TEST_PERSONAL_API_KEY',
+          featureFlagsPollingInterval,
+          disableCompression: true,
+        })
+
+        expect(posthog.options.featureFlagsPollingInterval).toBeNull()
+        expect(warnSpy.mock.calls.filter(([line]) => String(line).includes('featureFlagsPollingInterval'))).toEqual([
+          [
+            '[PostHog] Automatic feature flag definition polling is disabled (featureFlagsPollingInterval is 0 or null). Definitions refresh only when you call reloadFeatureFlags().',
+          ],
+        ])
+        warnSpy.mockRestore()
+      }
+    )
 
     it('should trim whitespace-sensitive api keys and host during initialization', async () => {
       posthog = new PostHog('  TEST_API_KEY\n', {
