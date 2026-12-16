@@ -507,6 +507,22 @@ describe.each(['eventProperties', 'resultProperties'] as const)('%s host propert
     expect(toolCall.properties).not.toHaveProperty('$mcp_response')
   })
 
+  it('sends what toJSON returns, as serializing the object would', async () => {
+    const account = {
+      id: 'acct_1',
+      email: 'ada@example.com',
+      toJSON() {
+        return { id: this.id }
+      },
+    }
+    const { toolCall, exception } = await captureWith({ account, plan: 'pro' })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.account).toEqual({ id: 'acct_1' })
+      expect(payload.properties.plan).toBe('pro')
+    }
+  })
+
   it('relays personal data as returned', async () => {
     const { toolCall } = await captureWith({ customer: 'ada@example.com' })
 

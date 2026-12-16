@@ -62,7 +62,8 @@ function visit(
   remainingDepth: number,
   maxBreadth: number,
   maxStringLength: number,
-  walk: Walk
+  walk: Walk,
+  jsonResolved = false
 ): unknown {
   // null
   if (value === null) {
@@ -118,6 +119,12 @@ function visit(
   // Date
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? '[Invalid Date]' : value.toISOString()
+  }
+
+  // What serializing the object sends, as JSON.stringify calls it once per value: a model's
+  // toJSON can leave out fields, such as an email, that its own properties still hold.
+  if (!jsonResolved && typeof value === 'object' && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
+    return visit((value as { toJSON: () => unknown }).toJSON(), remainingDepth, maxBreadth, maxStringLength, walk, true)
   }
 
   // Objects and arrays from here — need depth/breadth/circular checks
