@@ -785,6 +785,7 @@
         "_recordActivationTimestamp",
         "_recordConsoleEntry",
         "_recordFlagsHistogram",
+        "_recordFlagsPhases",
         "_recordFlagsSplit",
         "_recordLivenessSignal",
         "_recordingStatus",

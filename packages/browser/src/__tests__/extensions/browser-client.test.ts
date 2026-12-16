@@ -1059,6 +1059,7 @@ describe('BrowserClientAdapter', () => {
                     ['DNS ends before it starts', { domainLookupEnd: 113 }],
                     ['the connection ends before it starts', { connectEnd: 130, secureConnectionStart: 0 }],
                     ['TLS starts after the connection ends', { secureConnectionStart: 200 }],
+                    ['the callback comes before the first byte', { responseStart: 341 }, 345],
                     [
                         'the entry is cross-origin without Timing-Allow-Origin',
                         {
@@ -1073,15 +1074,13 @@ describe('BrowserClientAdapter', () => {
                         },
                     ],
                     ['a service worker handled the request', { workerStart: 113 }],
-                ])('records no phases when %s', async (_name, timing) => {
-                    expect(await phasesOf({ ...NEW_CONNECTION, ...timing })).toEqual([])
-                    expect(recorded(NETWORK)).toHaveLength(1)
-                })
-
-                it('records no phases when the callback comes before the first byte', async () => {
-                    expect(await phasesOf({ ...NEW_CONNECTION, responseStart: 341 }, 345)).toEqual([])
-                    expect(recorded(NETWORK)).toHaveLength(1)
-                })
+                ] as [string, Partial<PerformanceResourceTiming>, number?][])(
+                    'records no phases when %s',
+                    async (_name, timing, responseEnd) => {
+                        expect(await phasesOf({ ...NEW_CONNECTION, ...timing }, responseEnd)).toEqual([])
+                        expect(recorded(NETWORK)).toHaveLength(1)
+                    }
+                )
 
                 it('ends download time at the callback when the entry ends after it', async () => {
                     const phases = await phasesOf(NEW_CONNECTION, 341)
