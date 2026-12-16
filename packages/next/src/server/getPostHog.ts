@@ -1,12 +1,20 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { inertSpan, isFunction, isNull, type Span, type StartSpanOptions } from '@posthog/core'
-import { FeatureFlagEvaluations, type IPostHog } from 'posthog-node'
+import { FeatureFlagEvaluations, type PostHog, type PostHogOptions, type IPostHog } from 'posthog-node'
+import { getOrCreateNodeClient, resolveNodeProjectToken } from './clientCache.node.js'
+import { normalizeConfigValue } from '../shared/config.js'
 import {
     ASYNC_SINGLETON_MUTATORS,
     SYNC_SINGLETON_MUTATORS,
     guardSingletonMutators,
     interceptSingletonMutator,
 } from './guardSingletonMutators.js'
+
+export interface ResolvedPostHogRequest {
+    client: PostHog
+    contextData?: Parameters<IPostHog['withContext']>[0]
+    optedOut?: boolean
+}
 
 export { guardSingletonMutators }
 
@@ -302,4 +310,24 @@ export function withRequestContext(client: IPostHog, contextData: Parameters<IPo
             return value
         },
     }) as IPostHog
+}
+
+export async function getConfiguredPostHogClient(
+    projectToken?: string,
+    options?: Partial<PostHogOptions>,
+    callerLabel = 'createPostHog'
+): Promise<{ client: PostHog; resolvedProjectToken?: string }> {
+    const resolvedProjectToken = resolveNodeProjectToken(projectToken)
+    const explicitHost = normalizeConfigValue(options?.host)
+    const { host: _ignoredHost, ...restOptions } = options ?? {}
+    const resolvedOptions =
+        options || explicitHost
+            ? {
+                  ...restOptions,
+                  ...(explicitHost ? { host: explicitHost } : {}),
+              }
+            : undefined
+    const client = await getOrCreateNodeClient(resolvedProjectToken ?? '', resolvedOptions, { callerLabel })
+
+    return { client, resolvedProjectToken }
 }

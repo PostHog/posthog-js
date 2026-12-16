@@ -1,10 +1,13 @@
-import type { PostHog, PostHogOptions, IPostHog } from 'posthog-node'
+import type { PostHogOptions, IPostHog } from 'posthog-node'
 import { cookies, headers } from 'next/headers.js'
-import { getOrCreateNodeClient, resolveNodeProjectToken } from './clientCache.node.js'
-import { createOptedOutPostHogProxy, withRequestContext } from './getPostHog.js'
+import {
+    createOptedOutPostHogProxy,
+    getConfiguredPostHogClient,
+    withRequestContext,
+    type ResolvedPostHogRequest,
+} from './getPostHog.js'
 import { awaitRequestIO } from './requestIO.js'
 import { readPostHogCookie, isOptedOut, type ConsentConfig } from '../shared/cookie.js'
-import { normalizeConfigValue } from '../shared/config.js'
 import { readTracingHeaders, buildContextData } from '../shared/tracing-headers.js'
 import { resolveServerDistinctId, type PostHogDistinctIdResolver } from '../shared/identity.js'
 
@@ -40,33 +43,13 @@ function resolveServerDistinctIdOncePerRequest(
     return result
 }
 
-export async function getConfiguredPostHogClient(
-    projectToken?: string,
-    options?: Partial<PostHogOptions>,
-    callerLabel = 'createPostHog'
-): Promise<{ client: PostHog; resolvedProjectToken?: string }> {
-    const resolvedProjectToken = resolveNodeProjectToken(projectToken)
-    const explicitHost = normalizeConfigValue(options?.host)
-    const { host: _ignoredHost, ...restOptions } = options ?? {}
-    const resolvedOptions =
-        options || explicitHost
-            ? {
-                  ...restOptions,
-                  ...(explicitHost ? { host: explicitHost } : {}),
-              }
-            : undefined
-    const client = await getOrCreateNodeClient(resolvedProjectToken ?? '', resolvedOptions, { callerLabel })
-
-    return { client, resolvedProjectToken }
-}
-
 export async function resolvePostHogRequest(
     projectToken?: string,
     options?: Partial<PostHogOptions>,
     getDistinctId?: PostHogDistinctIdResolver,
     consent?: ConsentConfig,
     callerLabel = 'createPostHog'
-): Promise<{ client: PostHog; contextData?: Parameters<IPostHog['withContext']>[0]; optedOut?: boolean }> {
+): Promise<ResolvedPostHogRequest> {
     const { client, resolvedProjectToken } = await getConfiguredPostHogClient(projectToken, options, callerLabel)
 
     if (!resolvedProjectToken) {

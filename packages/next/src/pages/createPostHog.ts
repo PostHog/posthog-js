@@ -1,6 +1,6 @@
-import { isFunction, isObject } from '@posthog/core'
 import type { GetServerSidePropsContext } from 'next'
 import type { IPostHog } from 'posthog-node'
+import { normalizePagesPostHogContext } from './context.js'
 import { getServerSidePostHog } from './getServerSidePostHog.js'
 import { getProjectTokenOption } from '../shared/config.js'
 import type { CreatePostHogConfig as AppCreatePostHogConfig } from '../server/createPostHog.js'
@@ -43,20 +43,6 @@ export interface PagesCreatePostHogResult {
         (req: PagesPostHogContext['req'], res: PagesPostHogContext['res']): Promise<IPostHog>
         (ctx: PagesPostHogContext | GetServerSidePropsContext): Promise<IPostHog>
     }
-}
-
-function isNonCallableObject(value: unknown): value is Record<string, unknown> {
-    return isObject(value) && !isFunction(value)
-}
-
-function isPagesPostHogContext(value: unknown): value is PagesPostHogContext {
-    return (
-        isNonCallableObject(value) &&
-        'req' in value &&
-        isNonCallableObject(value.req) &&
-        'res' in value &&
-        isNonCallableObject(value.res)
-    )
 }
 
 /**
@@ -105,16 +91,7 @@ export function createPostHog(config: CreatePostHogConfig = {}): PagesCreatePost
         ctxOrReq: PagesPostHogContext | PagesPostHogContext['req'],
         res?: PagesPostHogContext['res']
     ): Promise<IPostHog> {
-        let ctx: PagesPostHogContext
-        if (isPagesPostHogContext(ctxOrReq)) {
-            ctx = ctxOrReq
-        } else if (isNonCallableObject(ctxOrReq) && isNonCallableObject(res)) {
-            ctx = { req: ctxOrReq as PagesPostHogContext['req'], res }
-        } else {
-            throw new TypeError(
-                '[PostHog Next.js] getPostHog() requires a Pages Router context ({ req, res }) or (req, res).'
-            )
-        }
+        const ctx = normalizePagesPostHogContext(ctxOrReq, res, 'getPostHog()')
         return getServerSidePostHog(
             ctx,
             getProjectTokenOption(config),
