@@ -185,6 +185,15 @@ describe('DeadClicksAutocapture', () => {
                 (ph: PostHog) => ph.consent.optInOut(false),
             ],
             [
+                'another tab grants consent to a cookieless visitor who then accepts here too',
+                'on_reject' as const,
+                (ph: PostHog) => ph.opt_out_capturing(),
+                (ph: PostHog) => {
+                    ph.consent.optInOut(true)
+                    ph.opt_in_capturing()
+                },
+            ],
+            [
                 'another tab opts out across a check and grants consent again',
                 undefined,
                 () => {},
@@ -195,6 +204,20 @@ describe('DeadClicksAutocapture', () => {
                 },
             ],
         ])('reports only the click made after %s', async (_, cookielessMode, setup, transition) => {
+            for (const secondClickDelayMs of [1000, 600]) {
+                await expectOnlySecondClickReported(cookielessMode, setup, transition, secondClickDelayMs)
+            }
+        })
+
+        // the 600ms delay puts the second click 700ms after the first, so it also checks that the
+        // candidate from before the change does not suppress it as a duplicate. Both delays keep the
+        // second click's checks clear of the 2500-2750ms age window that _checkClicks drops
+        const expectOnlySecondClickReported = async (
+            cookielessMode: 'on_reject' | undefined,
+            setup: (ph: PostHog) => void,
+            transition: (ph: PostHog) => void,
+            secondClickDelayMs: number
+        ) => {
             const beforeSend = vi.fn().mockImplementation((e) => e)
             const instance = await createPosthogInstance(uuidv7(), {
                 capture_dead_clicks: true,
@@ -207,14 +230,14 @@ describe('DeadClicksAutocapture', () => {
             click()
             vi.advanceTimersByTime(100)
             transition(instance)
-            vi.advanceTimersByTime(1000)
+            vi.advanceTimersByTime(secondClickDelayMs)
             const secondClickAt = Date.now()
             click()
             vi.advanceTimersByTime(5000)
 
             const deadClicks = beforeSend.mock.calls.filter(([e]) => e.event === '$dead_click')
             expect(deadClicks.map(([e]) => e.properties.$dead_click_event_timestamp)).toEqual([secondClickAt])
-        })
+        }
     })
 
     describe('config', () => {

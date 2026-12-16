@@ -120,6 +120,34 @@ describe('LazyLoadedDeadClicksAutocapture - dead swipes', () => {
             expect(fakeInstance.capture).not.toHaveBeenCalled()
         })
 
+        it('reports a swipe made soon after another swipe whose gesture spanned a consent change in another tab', () => {
+            triggerTouchEvent(document.body, 'touchstart', [{ x: 100, y: 200 }])
+            fakeInstance.has_opted_out_capturing = () => true
+            triggerTouchEvent(document.body, 'touchend', [{ x: 100, y: 40 }])
+
+            vi.setSystemTime(1350)
+            triggerSwipe(document.body, { x: 100, y: 200 }, { x: 100, y: 40 })
+
+            vi.setSystemTime(4500)
+            lazyLoadedDeadClicksAutocapture['_checkClicks']()
+
+            expect(fakeInstance.capture).toHaveBeenCalledTimes(1)
+            expect(fakeInstance.capture).toHaveBeenCalledWith('$dead_swipe', expect.anything(), {
+                timestamp: new Date(1350),
+            })
+        })
+
+        it('does not report or count a swipe once capturing has stopped', () => {
+            triggerSwipe(document.body, { x: 100, y: 200 }, { x: 100, y: 40 })
+            fakeInstance.is_capturing = () => false
+
+            vi.setSystemTime(4000)
+            lazyLoadedDeadClicksAutocapture['_checkClicks']()
+
+            expect(fakeInstance.capture).not.toHaveBeenCalled()
+            expect(lazyLoadedDeadClicksAutocapture['_deadSwipesCaptured']).toBe(0)
+        })
+
         it('does not store a candidate for a tiny movement below the threshold', () => {
             triggerSwipe(document.body, { x: 100, y: 100 }, { x: 110, y: 105 })
 

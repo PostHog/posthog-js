@@ -666,6 +666,10 @@ class LazyLoadedDeadClicksAutocapture implements LazyLoadedDeadClicksAutocapture
         if (isUndefined(start) || this._deadSwipesCaptured >= this._config.max_dead_swipes_per_page_load) {
             return
         }
+        // a gesture that spans a consent change can never report, so drop it before the hit-test
+        if (!this._isCapturing() || start.consentOptedOut !== this._isOptedOut()) {
+            return
+        }
 
         const touchEvent = event as TouchEvent
         const touch = touchEvent.changedTouches?.[0]
@@ -745,8 +749,12 @@ class LazyLoadedDeadClicksAutocapture implements LazyLoadedDeadClicksAutocapture
             return true
         }
 
+        // a candidate queued under another consent state is dropped at its check, so it must not
+        // suppress a click made after the change
+        const consentOptedOut = this._isOptedOut()
         const alreadySeenInLastSecond = this._clicks.some((c) => {
             return (
+                c.consentOptedOut === consentOptedOut &&
                 c.type === candidate.type &&
                 c.node === candidate.node &&
                 Math.abs(c.timestamp - candidate.timestamp) < 1000
@@ -794,7 +802,7 @@ class LazyLoadedDeadClicksAutocapture implements LazyLoadedDeadClicksAutocapture
         this._clicks = []
 
         for (const click of clicksToCheck) {
-            if (click.consentOptedOut !== this._isOptedOut()) {
+            if (!this._isCapturing() || click.consentOptedOut !== this._isOptedOut()) {
                 continue
             }
             click.mutationDelayMs =
