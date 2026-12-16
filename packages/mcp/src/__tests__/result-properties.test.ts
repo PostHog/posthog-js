@@ -533,6 +533,43 @@ describe.each(['eventProperties', 'resultProperties'] as const)('%s host propert
     }
   })
 
+  it('passes toJSON its property key, as serializing the object would', async () => {
+    const account = {
+      id: 'acct_1',
+      email: 'ada@example.com',
+      toJSON(key: string) {
+        return key === 'account' ? { id: this.id } : this
+      },
+    }
+    const { toolCall, exception } = await captureWith({ account })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.account).toEqual({ id: 'acct_1' })
+    }
+  })
+
+  it('reads a toJSON on the returned object before the owned-key and key-value checks', async () => {
+    class Account {
+      id = 'acct_1'
+      email = 'ada@example.com'
+      toJSON() {
+        return { $session_id: SPOOFED, account_id: this.id }
+      }
+    }
+    const { toolCall, exception } = await captureWith(new Account())
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.account_id).toBe('acct_1')
+      expect(payload.properties).not.toHaveProperty('email')
+      expect(payload.properties.$session_id).not.toEqual(SPOOFED)
+    }
+
+    const messages: string[] = []
+    const { toolCall: stringCall } = await captureWith({ toJSON: () => 'ab' }, (message) => messages.push(message))
+    expect(stringCall.properties).not.toHaveProperty('0')
+    expect(messages.some((message) => message.includes(callbackName))).toBe(true)
+  })
+
   it('relays personal data as returned', async () => {
     const { toolCall } = await captureWith({ customer: 'ada@example.com' })
 

@@ -21,22 +21,25 @@ function isSdkOwnedKey(key: string): boolean {
 /**
  * What an `eventProperties` or `resultProperties` callback returned, as the event carries it: the
  * keys the SDK owns dropped unread, then the entry and nesting limits, the credential passes
- * without the random-key check, and the string limit `$mcp_response` gets. Null for a nullish return, and for anything that is not a key-value object,
- * which is logged as a failure.
+ * without the random-key check, and the string limit `$mcp_response` gets. A toJSON on the return is
+ * read first, as serializing it would. Null for a nullish return, and for anything that is not a
+ * key-value object, which is logged as a failure.
  */
 export function captureHostProperties(callbackName: string, returned: unknown, logger: LoggerFn): JsonRecord | null {
-  if (returned == null) {
-    return null
-  }
-  if (typeof returned !== 'object' || Array.isArray(returned)) {
-    logger(`${callbackName} must return a key-value object; its value is ignored`)
-    return null
-  }
   try {
+    const value = resolveToJSON(returned)
+    if (value == null) {
+      return null
+    }
+    if (typeof value !== 'object' || Array.isArray(value)) {
+      logger(`${callbackName} must return a key-value object; its value is ignored`)
+      return null
+    }
     const hostOwned: JsonRecord = {}
-    for (const key of Object.keys(returned)) {
-      if (!isSdkOwnedKey(key)) {
-        hostOwned[key] = (returned as JsonRecord)[key]
+    for (const key of Object.keys(value)) {
+      // A toJSON left on the resolved value would run again in `normalize`, after this filter.
+      if (key !== 'toJSON' && !isSdkOwnedKey(key)) {
+        hostOwned[key] = (value as JsonRecord)[key]
       }
     }
     // The string limit comes last, so the credential passes see each value whole.
@@ -45,4 +48,10 @@ export function captureHostProperties(callbackName: string, returned: unknown, l
     logger(`${callbackName} callback error: ${e}`)
     return null
   }
+}
+
+/** What serializing the return sends at its top level: JSON.stringify calls its toJSON with the key `''`. */
+function resolveToJSON(returned: unknown): unknown {
+  const toJSON = (returned as { toJSON?: unknown } | null | undefined)?.toJSON
+  return typeof returned === 'object' && typeof toJSON === 'function' ? toJSON.call(returned, '') : returned
 }
