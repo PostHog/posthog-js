@@ -169,6 +169,7 @@ jobs:
         runs-on: ubuntu-latest
         outputs:
             has-changesets: ${{ steps.check.outputs.has-changesets }}
+            release-base: ${{ steps.release-base.outputs.sha }}
         steps:
             - name: Checkout repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -208,6 +209,21 @@ jobs:
                   fi
                   echo "✓ Pending changesets release only $RELEASE_PACKAGE"
 
+            # The approval guard checks every PR since this commit, so PRs from a cancelled or
+            # failed release are still checked when their changesets ship with the next one.
+            # Runs before the check below, so a failure never sets has-changesets.
+            - name: Find the last release commit
+              id: release-base
+              run: |
+                  set -euo pipefail
+                  base=$(git log -1 --first-parent --format=%H --fixed-strings --grep='[version bump]' \
+                      --author='<249978072+releaser-posthog-js[bot]@users.noreply.github.com>' "$GITHUB_SHA")
+                  if [ -z "$base" ]; then
+                      echo "::error::No release commit before $GITHUB_SHA."
+                      exit 1
+                  fi
+                  echo "sha=$base" >> "$GITHUB_OUTPUT"
+
             - name: Check for changesets
               id: check
               run: |
@@ -227,10 +243,12 @@ jobs:
         name: Notify Slack - Approval Needed
         needs: check-changesets
         if: needs.check-changesets.outputs.has-changesets == 'true'
-        uses: PostHog/.github/.github/workflows/notify-approval-needed.yml@f0431489d137b9e7474fc428cf176e4c668cc4a2
+        uses: PostHog/.github/.github/workflows/notify-approval-needed.yml@1788e9b8df911b95fb20fab3ddfa5564f4441b0c # main
         with:
             slack_channel_id: ${{ vars.SLACK_APPROVALS_CLIENT_LIBRARIES_CHANNEL_ID }}
             slack_user_group_id: ${{ vars.GROUP_CLIENT_LIBRARIES_SLACK_GROUP_ID }}
+            base: ${{ needs.check-changesets.outputs.release-base }}
+            require_base: true
         secrets:
             slack_bot_token: ${{ secrets.SLACK_CLIENT_LIBRARIES_BOT_TOKEN }}
             posthog_project_api_key: ${{ secrets.POSTHOG_PROJECT_API_KEY }}
@@ -277,9 +295,11 @@ jobs:
         steps:
             - name: Block approval by the authors of the released PRs
               id: guard
-              uses: PostHog/.github/.github/actions/release-approval-guard@f0431489d137b9e7474fc428cf176e4c668cc4a2 # main
+              uses: PostHog/.github/.github/actions/release-approval-guard@1788e9b8df911b95fb20fab3ddfa5564f4441b0c # main
               with:
                   environment: 'NPM Release'
+                  base: ${{ needs.check-changesets.outputs.release-base }}
+                  require-base: 'true'
 
             - name: Notify Slack - Approval Rejected
               if: failure() && steps.guard.outcome == 'failure' && steps.guard.outputs.violations_mrkdwn != ''
@@ -319,13 +339,14 @@ jobs:
               with:
                   client-id: ${{ secrets.GH_APP_POSTHOG_JS_RELEASER_APP_ID }}
                   private-key: ${{ secrets.GH_APP_POSTHOG_JS_RELEASER_PRIVATE_KEY }} # Secrets available only inside the `NPM Release` environment, requires approval from a maintainer
+                  permission-contents: write
 
             - name: Checkout repository
               uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   ref: ${{ needs.release-context.outputs.branch }}
                   fetch-depth: 0
-                  token: ${{ steps.releaser.outputs.token }}
+                  persist-credentials: false
 
             - name: Update to latest ${{ needs.release-context.outputs.branch }} before generating release artifacts
               env:
@@ -347,7 +368,7 @@ jobs:
               run: |
                   pnpm bump
               env:
-                  GITHUB_TOKEN: ${{ steps.releaser.outputs.token }}
+                  GITHUB_TOKEN: ${{ github.token }}
 
             - name: Generate Markdown SDK references
               env:
@@ -539,6 +560,7 @@ jobs:
               with:
                   ref: ${{ needs.recover-posthog-js-s3.outputs.source-sha || needs.version-bump.outputs.commit-hash }}
                   fetch-depth: 0
+                  persist-credentials: false
 
             - name: Setup environment
               uses: ./.github/actions/setup
@@ -639,9 +661,10 @@ jobs:
                   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   PACKAGE_NAME: ${{ matrix.package.name }}
                   PACKAGE_VERSION: ${{ steps.check-package-version.outputs.committed-version }}
+                  RELEASE_SHA: ${{ needs.recover-posthog-js-s3.outputs.source-sha || needs.version-bump.outputs.commit-hash }}
               run: |
                   set -euo pipefail
-                  release_sha=$(git rev-parse HEAD)
+                  release_sha="$RELEASE_SHA"
                   tag="$PACKAGE_NAME@$PACKAGE_VERSION"
                   encoded_tag=$(jq -rn --arg tag "$tag" '$tag | @uri')
                   create_error=$(mktemp)
@@ -674,9 +697,10 @@ jobs:
                   MAINTENANCE: ${{ needs.release-context.outputs.maintenance }}
                   PACKAGE_NAME: ${{ matrix.package.name }}
                   PACKAGE_VERSION: ${{ steps.check-package-version.outputs.committed-version }}
+                  RELEASE_SHA: ${{ needs.recover-posthog-js-s3.outputs.source-sha || needs.version-bump.outputs.commit-hash }}
               run: |
                   set -euo pipefail
-                  release_sha=$(git rev-parse HEAD)
+                  release_sha="$RELEASE_SHA"
                   tag="$PACKAGE_NAME@$PACKAGE_VERSION"
                   # A maintenance release must not become the repository's latest release.
                   latest_option=()
@@ -1133,7 +1157,7 @@ jobs:
                       tooling/release
 
             - name: Setup Node.js
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 24
                   package-manager-cache: false
@@ -1155,14 +1179,14 @@ jobs:
 
             - name: Configure AWS credentials (US)
               if: matrix.region.name == 'us'
-              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+              uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_US }}
                   aws-region: ${{ matrix.region.aws_region }}
 
             - name: Configure AWS credentials (EU)
               if: matrix.region.name == 'eu'
-              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+              uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_EU }}
                   aws-region: ${{ matrix.region.aws_region }}
@@ -1212,7 +1236,7 @@ jobs:
                       tooling/release
 
             - name: Setup Node.js
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 24
                   package-manager-cache: false
@@ -1234,14 +1258,14 @@ jobs:
 
             - name: Configure AWS credentials (US)
               if: matrix.region.name == 'us'
-              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+              uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_US }}
                   aws-region: ${{ matrix.region.aws_region }}
 
             - name: Configure AWS credentials (EU)
               if: matrix.region.name == 'eu'
-              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+              uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_EU }}
                   aws-region: ${{ matrix.region.aws_region }}
@@ -1484,7 +1508,7 @@ jobs:
                   persist-credentials: false
 
             - name: Setup Node.js
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 24
 
@@ -1703,7 +1727,7 @@ jobs:
                       tooling/release
 
             - name: Setup Node.js
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 24
                   package-manager-cache: false
@@ -1742,14 +1766,14 @@ jobs:
             # back to the EU role if the US variable were empty.
             - name: Configure AWS credentials (US)
               if: matrix.region.name == 'us'
-              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+              uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_US }}
                   aws-region: ${{ matrix.region.aws_region }}
 
             - name: Configure AWS credentials (EU)
               if: matrix.region.name == 'eu'
-              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+              uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_EU }}
                   aws-region: ${{ matrix.region.aws_region }}
@@ -1851,7 +1875,7 @@ jobs:
                       tooling/release
 
             - name: Setup Node.js
-              uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
               with:
                   node-version: 24
                   package-manager-cache: false
@@ -1890,14 +1914,14 @@ jobs:
             # back to the EU role if the US variable were empty.
             - name: Configure AWS credentials (US)
               if: matrix.region.name == 'us'
-              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+              uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_US }}
                   aws-region: ${{ matrix.region.aws_region }}
 
             - name: Configure AWS credentials (EU)
               if: matrix.region.name == 'eu'
-              uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+              uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
               with:
                   role-to-assume: ${{ vars.AWS_S3_UPLOAD_ROLE_ARN_EU }}
                   aws-region: ${{ matrix.region.aws_region }}

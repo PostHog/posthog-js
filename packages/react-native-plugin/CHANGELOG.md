@@ -1,5 +1,19 @@
 # @posthog/react-native-plugin
 
+## 3.0.2
+
+### Patch Changes
+
+- [#6161](https://github.com/PostHog/posthog-js/pull/6161) [`a9b2a6a`](https://github.com/PostHog/posthog-js/commit/a9b2a6a07c642dc01203b28811740c71613d5745) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Keep native identity, consent, session replay and push following JS after a JS reload or when PostHog was set up natively first. A native instance from another project keeps its own identity and data, and only an opt-out from JS reaches it
+  (2026-12-16)
+
+## 3.0.1
+
+### Patch Changes
+
+- [#6192](https://github.com/PostHog/posthog-js/pull/6192) [`57c85dd`](https://github.com/PostHog/posthog-js/commit/57c85ddbd99349ec46ee936421b5fd6f4a7f02c5) Thanks [@nihar777](https://github.com/nihar777)! - Require Xcode 26.3 or later for the native plugin with CocoaPods: `pod install` now fails early on older Xcode, and the docs say so
+  (2026-12-14)
+
 ## 3.0.0
 
 ### Major Changes

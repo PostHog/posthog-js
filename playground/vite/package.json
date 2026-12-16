@@ -12,7 +12,7 @@
     "devDependencies": {
         "@posthog/rollup-plugin": "*",
         "typescript": "~5.9.3",
-        "vite": "^7.2.4",
+        "vite": "^7.3.8",
         "vite-plugin-sri": "^0.0.2"
     }
 }

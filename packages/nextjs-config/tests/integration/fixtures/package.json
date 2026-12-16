@@ -4,7 +4,7 @@
   "packageManager": "pnpm@11.29.0",
   "dependencies": {
     "core-js": "3.49.0",
-    "cross-spawn": "7.0.6",
+    "cross-spawn": "7.1.1",
     "dompurify": "3.5.0",
     "fflate": "0.4.9",
     "hog": "1.0.0",

@@ -1163,14 +1163,26 @@ export function absolutifyURLs(cssText: string | null, href: string): string {
       }
       const filePathNoHash = filePath.split('#')[0];
       const maybeHash = filePath.substring(filePathNoHash.length);
-      const stack = href.split('#')[0].split('/');
+      // The base's query and fragment are not part of its path, and either can
+      // contain `/`.
+      const stack = href.split('#')[0].split('?')[0].split('/');
       const parts = filePathNoHash.split('/');
-      stack.pop();
+      // For `scheme://host/...` the first three entries of the stack are the
+      // origin (`https:`, ``, `host`). A browser stops `..` at the site root, so
+      // never pop into them: doing so drops the host and records
+      // `https://images/a.jpg` for `../images/a.jpg`.
+      const originLength = URL_PROTOCOL_MATCH.test(href) ? 3 : 0;
+      const popPathSegment = () => {
+        if (stack.length > originLength) {
+          stack.pop();
+        }
+      };
+      popPathSegment();
       for (const part of parts) {
         if (part === '.') {
           continue;
         } else if (part === '..') {
-          stack.pop();
+          popPathSegment();
         } else {
           stack.push(part);
         }

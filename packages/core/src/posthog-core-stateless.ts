@@ -320,7 +320,13 @@ export type SendLogsBatchOutcome =
        */
       measuredLocally?: boolean
     }
-  | { kind: 'retry-later'; error: unknown; retryAfterMs?: number }
+  | {
+      kind: 'retry-later'
+      error: unknown
+      retryAfterMs?: number
+      /** The send was cancelled locally, as at a process-exit deadline, so the endpoint did not refuse it. */
+      cancelled?: true
+    }
   | { kind: 'fatal'; error: unknown }
 
 /**
@@ -339,7 +345,13 @@ type SendOtlpBatchOutcome =
        */
       measuredLocally?: boolean
     }
-  | { kind: 'retry-later'; error: unknown; retryAfterMs?: number }
+  | {
+      kind: 'retry-later'
+      error: unknown
+      retryAfterMs?: number
+      /** The send was cancelled locally, as at a process-exit deadline, so the endpoint did not refuse it. */
+      cancelled?: true
+    }
   | { kind: 'fatal'; error: unknown }
 
 export enum QuotaLimitedFeature {
@@ -371,6 +383,9 @@ export abstract class PostHogCoreStateless {
   private flushPromises: Set<Promise<any>> = new Set()
   private _dequeuedMessagesCount: number = 0
   private shutdownPromise: Promise<void> | null = null
+  private _otlpSendsController = new AbortController()
+  /** Logs, metrics and traces batches the endpoint accepted, so a host can tell whether a flush delivered anything. */
+  protected otlpBatchesSent = 0
   protected requestTimeout: number
   private featureFlagsRequestTimeoutMs: number
   private featureFlagsRequestMaxRetries: number
@@ -1982,6 +1997,8 @@ export abstract class PostHogCoreStateless {
     if (this.disabled) {
       return { kind: 'fatal', error: new Error('The client is disabled') }
     }
+    // Read before compression awaits, so a cancel during it still applies once sends have resumed.
+    const signal = this._otlpSendsController.signal
 
     // Serialised behind a guard: a payload too big to hold as one string throws
     // `RangeError` here, which escapes the tagged-outcome contract and leaves the
@@ -2038,6 +2055,7 @@ export abstract class PostHogCoreStateless {
         fetchOptions,
         { type: 'successful-write' },
         {
+          signal,
           retryCheck: (err) => {
             if (isPostHogFetchContentTooLargeError(err)) {
               return false
@@ -2052,6 +2070,7 @@ export abstract class PostHogCoreStateless {
           },
         }
       )
+      this.otlpBatchesSent++
       return { kind: 'ok' }
     } catch (err) {
       if (isPostHogFetchContentTooLargeError(err)) {
@@ -2059,9 +2078,29 @@ export abstract class PostHogCoreStateless {
       }
       if (isPostHogFetchRetryableError(err)) {
         const retryAfterMs = err instanceof PostHogFetchHttpError ? err.retryAfterMs : undefined
-        return { kind: 'retry-later', error: err, ...(retryAfterMs !== undefined && { retryAfterMs }) }
+        return {
+          kind: 'retry-later',
+          error: err,
+          ...(retryAfterMs !== undefined && { retryAfterMs }),
+          ...(signal.aborted && { cancelled: true as const }),
+        }
       }
       return { kind: 'fatal', error: err }
+    }
+  }
+
+  /**
+   * Cancels the logs, metrics and traces sends in flight, and every one that starts until `resumeOtlpSends()`. They
+   * report `retry-later` and keep their records. Lets a host stop at a deadline without retries keeping the process alive.
+   */
+  protected cancelOtlpSends(reason: Error): void {
+    this._otlpSendsController.abort(reason)
+  }
+
+  /** Lets logs, metrics and traces sends run again after `cancelOtlpSends()`. */
+  protected resumeOtlpSends(): void {
+    if (this._otlpSendsController.signal.aborted) {
+      this._otlpSendsController = new AbortController()
     }
   }
 
@@ -2112,13 +2151,18 @@ export abstract class PostHogCoreStateless {
     const retriableOptions = { ...this._retryOptions, ...retryOptions }
     let attempt = 0
 
+    const { signal } = retriableOptions
     return await retriable(
       async () => {
         attempt++
+        if (signal?.aborted) {
+          throw new PostHogFetchNetworkError(signal.reason)
+        }
         const ctrl = new AbortController()
         const timeoutMs = requestTimeout ?? this.requestTimeout
         const requestDeadline = Date.now() + timeoutMs
         let timer: ReturnType<typeof safeSetTimeout>
+        let onCancel: (() => void) | undefined
         // `fetch` is SDK-injectable, so it may ignore abort while resolving headers or
         // consuming the body. Race both phases against one request deadline rather than
         // relying only on standards-compliant AbortSignal behavior.
@@ -2129,6 +2173,12 @@ export abstract class PostHogCoreStateless {
             reject(timeoutError)
             ctrl.abort(timeoutError)
           }, timeoutMs)
+          // Cancelled from outside, as at a process-exit deadline: end this attempt the same way as a timeout.
+          onCancel = (): void => {
+            reject(signal?.reason)
+            ctrl.abort(signal?.reason)
+          }
+          signal?.addEventListener('abort', onCancel, { once: true })
         })
 
         let res: PostHogFetchResponse | undefined
@@ -2201,6 +2251,9 @@ export abstract class PostHogCoreStateless {
           }
         } finally {
           clearTimeout(timer)
+          if (onCancel) {
+            signal?.removeEventListener('abort', onCancel)
+          }
           if (ctrl.signal.aborted && res) {
             // Do not await after the deadline: injected body cancellation may itself never settle.
             void cancelBody()
@@ -2210,7 +2263,7 @@ export abstract class PostHogCoreStateless {
       {
         ...retriableOptions,
         retryCheck: (error) => {
-          const shouldRetry = retriableOptions.retryCheck(error)
+          const shouldRetry = !signal?.aborted && retriableOptions.retryCheck(error)
           if (shouldRetry && attempt <= retriableOptions.retryCount && error instanceof PostHogFetchHttpError) {
             // This response will not be surfaced, so release its body without delaying the retry.
             error.cancelResponseBody()

@@ -105,7 +105,6 @@ class PosthogReactNativePluginModule(
       Runnable {
         try {
           val uuid = UUID.fromString(sessionId)
-          PostHogSessionManager.setSessionId(uuid)
 
           val context = this.reactApplicationContext
           val projectToken = getString(sdkOptions, "projectToken", "")
@@ -134,23 +133,51 @@ class PosthogReactNativePluginModule(
               ?.filterValues { it is String }
               ?.mapValues { it.value as String }
 
+          // posthog-android ignores a second setup(), so when the shared instance is already running,
+          // such as after a JS reload, use it instead, unless it belongs to another project.
+          val adopting = isSharedInstanceSetUp()
+          if (adopting) {
+            PosthogReactNativePlugin.bridgesIdentity = isSameProjectAsRunning(PostHog.getConfig(), PosthogReactNativePlugin.ownConfig, projectToken, host)
+            if (!PosthogReactNativePlugin.bridgesIdentity) {
+              Log.w(
+                POSTHOG_TAG,
+                "PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, " +
+                  "so it keeps its own identity and settings until the app restarts.",
+              )
+              if (theOptOut) PostHog.optOut()
+              // The JS push identity provider now belongs to another project.
+              pushModule = null
+              return@Runnable
+            }
+          }
+
+          PostHogSessionManager.setSessionId(uuid)
+          // Set before setup so the cold-start push open captured below carries it. The shared
+          // instance keeps it across setup, and an empty value clears one an earlier JS client left.
+          PostHog.setAppLanguage(getString(sdkOptions, "appLanguage", ""))
+
+          if (adopting) {
+            adoptRunningInstance(
+              sessionId = uuid,
+              distinctId = distinctId,
+              anonymousId = anonymousId,
+              optOut = if (hasKey(sdkOptions, "optOut")) theOptOut else null,
+              sdkVersion = theSdkVersion,
+              sessionReplayEnabled = sessionReplayEnabled,
+              sdkReplayConfig = sdkReplayConfig,
+              decideReplayConfig = decideReplayConfig,
+              nativeErrorTrackingAutocapture = nativeErrorTrackingAutocapture,
+              pushConfig = pushConfig,
+            )
+            return@Runnable
+          }
+
           val config =
             PostHogAndroidConfig(projectToken, host).apply {
+              applyReactNativeDefaults()
               debug = debugValue
               optOut = theOptOut
-              // JS owns consent: posthog-js core keeps its own store, so the value above is the
-              // answer, not a default the SDK may override from its own persisted copy.
-              persistOptOut = false
               preloadFeatureFlags = thePreloadFeatureFlags
-              // React Native apps usually translate in JS, so the resources' locale often isn't
-              // the language on screen. JS reports the language it displays through setAppLanguage.
-              detectAppLanguage = false
-              // Surveys render in JS. posthog-android otherwise turns native surveys on and shows
-              // them through posthog-android-surveys-compose when that module is on the classpath.
-              surveys = false
-              captureDeepLinks = false
-              captureApplicationLifecycleEvents = false
-              captureScreenViews = false
               flushAt = theFlushAt
               theRequestHeaders?.let { requestHeaders = it }
               applyErrorTrackingConfig(nativeErrorTrackingAutocapture, androidNdkCrashes)
@@ -164,30 +191,7 @@ class PosthogReactNativePluginModule(
 
               applyBeforeSend(fatalExceptionMarker)
 
-              // Always apply the session replay configuration so that recording started later
-              // (e.g. startRecording or a linked feature flag) uses the right masking;
-              // sessionReplayEnabled only controls whether recording starts at setup.
-              val maskAllTextInputs = getBoolean(sdkReplayConfig, "maskAllTextInputs", DEFAULT_MASK_ALL_TEXT_INPUTS)
-              val maskAllImages = getBoolean(sdkReplayConfig, "maskAllImages", DEFAULT_MASK_ALL_IMAGES)
-              val captureLog = getBoolean(sdkReplayConfig, "captureLog", DEFAULT_CAPTURE_LOG)
-
-              val throttleDelayMs = getInt(sdkReplayConfig, "throttleDelayMs", DEFAULT_THROTTLE_DELAY_MS)
-
-              sessionReplay = sessionReplayEnabled
-              sessionReplayConfig.captureTouches = getBoolean(sdkReplayConfig, "captureTouches", true)
-              sessionReplayConfig.captureLogcat = captureLog
-              sessionReplayConfig.throttleDelayMs = throttleDelayMs.toLong()
-              sessionReplayConfig.maskAllImages = maskAllImages
-              sessionReplayConfig.maskAllTextInputs = maskAllTextInputs
-              sessionReplayConfig.sampleRate = getDoubleOrNull(sdkReplayConfig, "sampleRate")
-              sessionReplayConfig.verifyScreenshotMaskAlignment =
-                getBoolean(sdkReplayConfig, "verifyScreenshotMaskAlignment", false)
-              applyScreenshotConfig(sdkReplayConfig, sessionReplayConfig)
-
-              val endpoint = getString(decideReplayConfig, "endpoint", "")
-              if (endpoint.isNotEmpty()) {
-                snapshotEndpoint = endpoint
-              }
+              applySessionReplayConfig(sessionReplayEnabled, sdkReplayConfig, decideReplayConfig)
 
               // Only set when present: setup() from a posthog-react-native that predates push sends
               // no push config, and there the native defaults (both true) must win, matching posthog-android.
@@ -203,9 +207,7 @@ class PosthogReactNativePluginModule(
               // change how the native SDK handles a 401 on the subscription call.
               if (getBoolean(pushConfig, "pushIdentityProviderEnabled", false)) {
                 pushModule = this@PosthogReactNativePluginModule
-                pushIdentityProvider = { distinctId, appId, completion ->
-                  requestPushIdentityToken(distinctId, appId, completion)
-                }
+                pushIdentityProvider = bridgingPushIdentityProvider
               }
 
               if (theSdkVersion.isNotEmpty()) {
@@ -213,10 +215,11 @@ class PosthogReactNativePluginModule(
                 sdkVersion = theSdkVersion
               }
             }
-          // Set before setup so the cold-start push open captured below carries it. The shared
-          // instance keeps it across setup, and an empty value clears one an earlier JS client left.
-          PostHog.setAppLanguage(getString(sdkOptions, "appLanguage", ""))
           PostHogAndroid.setup(context, config)
+          if (PostHog.getConfig<PostHogConfig>() === config) {
+            PosthogReactNativePlugin.ownConfig = config
+          }
+          PosthogReactNativePlugin.bridgesIdentity = true
 
           setIdentify(config.cachePreferences, distinctId, anonymousId)
 
@@ -236,12 +239,68 @@ class PosthogReactNativePluginModule(
     }
   }
 
+  /**
+   * Mirrors JS state into a shared instance that was set up before this `setup()`.
+   *
+   * Identity, consent, the app language and the session id can change at runtime, so they follow
+   * JS. Settings posthog-android reads only at setup, such as crash autocapture, push and request
+   * headers, stay as the earlier setup left them. When the plugin made that setup, replay masking
+   * follows JS too, since posthog-android reads it while recording.
+   */
+  private fun adoptRunningInstance(
+    sessionId: UUID,
+    distinctId: String,
+    anonymousId: String,
+    optOut: Boolean?,
+    sdkVersion: String,
+    sessionReplayEnabled: Boolean,
+    sdkReplayConfig: ReadableMap?,
+    decideReplayConfig: ReadableMap?,
+    nativeErrorTrackingAutocapture: Boolean,
+    pushConfig: ReadableMap?,
+  ) {
+    val config = PostHog.getConfig<PostHogConfig>() ?: return
+    val pushIdentityProviderEnabled = getBoolean(pushConfig, "pushIdentityProviderEnabled", false)
+    pushModule = if (pushIdentityProviderEnabled) this else null
+    val ownConfig = PosthogReactNativePlugin.ownConfig
+    val ownsInstance = ownConfig != null && ownConfig === config
+    if (ownConfig != null && ownsInstance) {
+      if (sdkVersion.isNotEmpty()) {
+        ownConfig.sdkVersion = sdkVersion
+      }
+      ownConfig.applySessionReplayConfig(sessionReplayEnabled, sdkReplayConfig, decideReplayConfig)
+      if (pushIdentityProviderEnabled) {
+        if (ownConfig.pushIdentityProvider == null) {
+          ownConfig.pushIdentityProvider = bridgingPushIdentityProvider
+        }
+      } else if (ownConfig.pushIdentityProvider === bridgingPushIdentityProvider) {
+        // The reloaded bundle no longer bridges push identity, so stop routing 401s to JS.
+        ownConfig.pushIdentityProvider = null
+      }
+    } else {
+      // Unlike iOS, which can't reach an app-owned instance's storage, identity still follows JS here.
+      Log.w(
+        POSTHOG_TAG,
+        "PostHog was set up natively before React Native, not by @posthog/react-native-plugin, so its settings and " +
+          "session handling are the native app's.",
+      )
+    }
+    if (nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture) {
+      Log.w(POSTHOG_TAG, "PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
+    }
+
+    reconcileAdoptedInstance(ownsInstance, config.cachePreferences, sessionId, distinctId, anonymousId, optOut, sessionReplayEnabled)
+    // App code may have set PostHog up after the launch Activity was created; native dedupes the tap by message id.
+    (config as? PostHogAndroidConfig)?.let { captureColdStartPushOpenIfNeeded(it) }
+  }
+
   @ReactMethod
   override fun startSession(
     sessionId: String,
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       val uuid = UUID.fromString(sessionId)
       PostHogSessionManager.setSessionId(uuid)
       PostHog.startSession()
@@ -255,7 +314,7 @@ class PosthogReactNativePluginModule(
   @ReactMethod
   override fun isEnabled(promise: Promise) {
     try {
-      promise.resolve(PostHog.isSessionReplayActive())
+      promise.resolve(PosthogReactNativePlugin.bridgesIdentity && PostHog.isSessionReplayActive())
     } catch (e: Throwable) {
       logError("isEnabled", e)
       promise.resolve(false)
@@ -265,6 +324,10 @@ class PosthogReactNativePluginModule(
   @ReactMethod
   override fun getSessionReplayDebugProperties(promise: Promise) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) {
+        promise.resolve(Arguments.createMap())
+        return
+      }
       // Read the config the SDK runs, not the one this module built: the SDK ignores a second setup().
       val integration =
         PostHog.getConfig<PostHogAndroidConfig>()
@@ -285,6 +348,7 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       val integration =
         PostHog.getConfig<PostHogAndroidConfig>()
           ?.integrations
@@ -301,6 +365,7 @@ class PosthogReactNativePluginModule(
   @ReactMethod
   override fun endSession(promise: Promise) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       PostHog.endSession()
     } catch (e: Throwable) {
       logError("endSession", e)
@@ -316,7 +381,9 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
-      setIdentify(PostHog.getConfig<PostHogConfig>()?.cachePreferences, distinctId, anonymousId)
+      if (PosthogReactNativePlugin.bridgesIdentity) {
+        setIdentify(PostHog.getConfig<PostHogConfig>()?.cachePreferences, distinctId, anonymousId)
+      }
     } catch (e: Throwable) {
       logError("identify", e)
     } finally {
@@ -333,6 +400,7 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       PostHog.reset()
       // Native reset() mints its own anonymous id; overwrite it with the JS one so the two
       // SDKs stay on the same identity. Must run after reset(), which needs the pre-reset
@@ -356,6 +424,8 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      // Withdrawing consent always reaches native, even an instance from another project.
+      if (!PosthogReactNativePlugin.bridgesIdentity && !optOut) return
       if (optOut) {
         PostHog.optOut()
       } else {
@@ -392,26 +462,12 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       PostHog.setAppLanguage(language)
     } catch (e: Throwable) {
       logError("setAppLanguage", e)
     } finally {
       promise.resolve(null)
-    }
-  }
-
-  private fun setIdentify(
-    cachePreferences: PostHogPreferences?,
-    distinctId: String,
-    anonymousId: String,
-  ) {
-    cachePreferences?.let { preferences ->
-      if (anonymousId.isNotEmpty()) {
-        preferences.setValue(ANONYMOUS_ID, anonymousId)
-      }
-      if (distinctId.isNotEmpty()) {
-        preferences.setValue(DISTINCT_ID, distinctId)
-      }
     }
   }
 
@@ -421,6 +477,7 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       PostHog.startSessionReplay(resumeCurrent)
     } catch (e: Throwable) {
       logError("startRecording", e)
@@ -432,6 +489,7 @@ class PosthogReactNativePluginModule(
   @ReactMethod
   override fun stopRecording(promise: Promise) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       PostHog.stopSessionReplay()
     } catch (e: Throwable) {
       logError("stopRecording", e)
@@ -447,6 +505,7 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) return
       // ReadableMap.toHashMap() is HashMap<String, Any?>; the native API takes Map<String, Any>?.
       @Suppress("UNCHECKED_CAST")
       val nativeProperties = properties?.toHashMap() as Map<String, Any>?
@@ -478,6 +537,10 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) {
+        promise.reject(FATAL_CAPTURE_ERROR_CODE, MISMATCH_MESSAGE)
+        return
+      }
       val parsedTimestamp = parseIso8601(timestamp)
       if (parsedTimestamp == null) {
         promise.reject(FATAL_CAPTURE_ERROR_CODE, "captureFatalException: invalid timestamp '$timestamp'")
@@ -523,7 +586,7 @@ class PosthogReactNativePluginModule(
     message: String?,
     promise: Promise,
   ) {
-    markJsFatalHandled(message ?: "")
+    if (PosthogReactNativePlugin.bridgesIdentity) markJsFatalHandled(message ?: "")
     promise.resolve(null)
   }
 
@@ -538,12 +601,6 @@ class PosthogReactNativePluginModule(
         null
       }
     }.getOrNull()
-
-  private fun getInt(
-    map: ReadableMap?,
-    key: String,
-    default: Int,
-  ): Int = runCatching { if (hasKey(map, key)) map?.getInt(key) ?: default else default }.getOrDefault(default)
 
   private fun logError(
     method: String,
@@ -562,6 +619,10 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) {
+        promise.reject(PUSH_ERROR_CODE, MISMATCH_MESSAGE)
+        return
+      }
       if (deviceToken.isNullOrBlank()) {
         // A blank token is dropped silently by the native SDK, so surface it here
         // instead of reporting false success.
@@ -591,6 +652,10 @@ class PosthogReactNativePluginModule(
   @ReactMethod
   override fun unregisterPushNotificationToken(promise: Promise) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) {
+        promise.reject(PUSH_ERROR_CODE, MISMATCH_MESSAGE)
+        return
+      }
       PostHog.unregisterPushNotificationToken()
       promise.resolve(null)
     } catch (e: Throwable) {
@@ -605,6 +670,10 @@ class PosthogReactNativePluginModule(
     promise: Promise,
   ) {
     try {
+      if (!PosthogReactNativePlugin.bridgesIdentity) {
+        promise.reject(PUSH_ERROR_CODE, MISMATCH_MESSAGE)
+        return
+      }
       // subtitle is iOS-only; posthog-android's capturePushNotificationOpened has no
       // subtitle parameter, so JS's value is dropped here.
       val title = if (hasKey(properties, "title")) properties.getString("title") else null
@@ -661,7 +730,8 @@ class PosthogReactNativePluginModule(
   ) {
     try {
       if (requestId != null) {
-        pushIdentityCompletions.remove(requestId)?.invoke(token)
+        // A token minted by another project's JS never reaches this one.
+        pushIdentityCompletions.remove(requestId)?.invoke(token.takeIf { PosthogReactNativePlugin.bridgesIdentity })
       }
     } catch (e: Throwable) {
       logError("providePushIdentityToken", e)
@@ -704,21 +774,31 @@ class PosthogReactNativePluginModule(
 
     private const val PUSH_ERROR_CODE = "PosthogReactNativePluginError"
     private const val FATAL_CAPTURE_ERROR_CODE = "PosthogReactNativePluginFatalCaptureError"
+    private const val MISMATCH_MESSAGE =
+      "PostHog is running natively for a different project token or host, so this call doesn't reach it."
     private const val PUSH_IDENTITY_EVENT = "PostHogPushIdentityRequest"
     private const val PUSH_IDENTITY_REPLY_TTL_MS = 15_000L
 
     // Modules die on every bridge reload, so the provider closure resolves the live
     // module through this static reference at call time, not a captured setup-time one.
     @Volatile
-    private var pushModule: PosthogReactNativePluginModule? = null
+    internal var pushModule: PosthogReactNativePluginModule? = null
 
-    private val pushIdentityCompletions = java.util.concurrent.ConcurrentHashMap<String, (String?) -> Unit>()
+    internal val pushIdentityCompletions = java.util.concurrent.ConcurrentHashMap<String, (String?) -> Unit>()
+
+    internal val bridgingPushIdentityProvider: (String, String, (String?) -> Unit) -> Unit = { distinctId, appId, completion ->
+      requestPushIdentityToken(distinctId, appId, completion)
+    }
 
     private fun requestPushIdentityToken(
       distinctId: String,
       appId: String,
       completion: (String?) -> Unit,
     ) {
+      if (!PosthogReactNativePlugin.bridgesIdentity) {
+        declinePushIdentity(completion, "JS runs another project's PostHog client")
+        return
+      }
       val module = pushModule
       val context = module?.reactApplicationContext
       if (module == null || context == null || !context.hasActiveReactInstance()) {
@@ -924,6 +1004,108 @@ private fun hasKey(
   key: String,
 ): Boolean = runCatching { map != null && map.hasKey(key) && !map.isNull(key) }.getOrDefault(false)
 
+/**
+ * Applies JS consent, identity and session replay to a shared instance that was already running,
+ * in the order posthog-android needs. Replay is touched only on the plugin's own instance.
+ */
+internal fun reconcileAdoptedInstance(
+  ownsInstance: Boolean,
+  cachePreferences: PostHogPreferences?,
+  sessionId: UUID,
+  distinctId: String,
+  anonymousId: String,
+  optOut: Boolean?,
+  sessionReplayEnabled: Boolean,
+) {
+  // Consent comes first: posthog-android ignores replay start and stop while opted out and
+  // applies the last replay intent on optIn(), and reset() re-registers push unless opted out.
+  if (optOut == true) {
+    // Clear the replay intent while still opted in (ignored when already opted out), so a later
+    // optIn() doesn't restart a recording JS has turned off.
+    if (ownsInstance && !sessionReplayEnabled) PostHog.stopSessionReplay()
+    PostHog.optOut()
+  }
+  val switchedUser = isAnotherUser(PostHog.distinctId(), PostHog.getAnonymousId(), distinctId, anonymousId)
+  if (switchedUser) {
+    // A logout or account switch while JS reloaded: reset() unregisters the previous user's
+    // push subscription, so it must run before the new ids are written.
+    PostHog.reset()
+  }
+  setIdentify(cachePreferences, distinctId, anonymousId)
+  if (switchedUser) {
+    // reset() loaded flags for its own anonymous id; load them for the user JS just set.
+    PostHog.reloadFeatureFlags()
+  }
+  if (optOut == false) {
+    PostHog.optIn()
+  }
+  // reset() and optIn() start a native session on an app-owned instance; JS owns the session id.
+  PostHogSessionManager.setSessionId(sessionId)
+  // Only the plugin's own recorder, whose masking settings were just applied, and only once
+  // opted in: JS arms replay even while opted out, so a later opt-in can start it.
+  if (ownsInstance && !PostHog.isOptOut()) {
+    if (sessionReplayEnabled) {
+      PostHog.startSessionReplay(resumeCurrent = true)
+    } else {
+      PostHog.stopSessionReplay()
+    }
+  }
+}
+
+internal fun setIdentify(
+  cachePreferences: PostHogPreferences?,
+  distinctId: String,
+  anonymousId: String,
+) {
+  cachePreferences?.let { preferences ->
+    if (anonymousId.isNotEmpty()) {
+      preferences.setValue(ANONYMOUS_ID, anonymousId)
+    }
+    if (distinctId.isNotEmpty()) {
+      preferences.setValue(DISTINCT_ID, distinctId)
+    }
+  }
+}
+
+/**
+ * Whether native holds an identified user other than the JS one, rather than an anonymous user or the
+ * same person moving from anonymous to identified.
+ */
+internal fun isAnotherUser(
+  nativeDistinctId: String,
+  nativeAnonymousId: String,
+  distinctId: String,
+  anonymousId: String,
+): Boolean =
+  nativeDistinctId.isNotEmpty() &&
+    nativeDistinctId != nativeAnonymousId &&
+    distinctId.isNotEmpty() &&
+    nativeDistinctId != distinctId &&
+    nativeDistinctId != anonymousId
+
+/**
+ * Whether the running shared instance is the project JS asks for. The host counts only on the
+ * plugin's own instance, where a different one means JS switched hosts: an app's own instance can
+ * reach the same project through a proxy or another regional host.
+ */
+internal fun isSameProjectAsRunning(
+  running: PostHogConfig?,
+  ownConfig: PostHogConfig?,
+  projectToken: String,
+  host: String,
+): Boolean {
+  if (running == null) return false
+  // PostHogConfig trims both and replaces a blank host with the default, so compare them that way.
+  if (running.projectToken != projectToken.trim()) return false
+  return ownConfig !== running || isSameHost(running.host, host.trim().ifEmpty { PostHogConfig.DEFAULT_HOST })
+}
+
+/** Whether two host URLs are the same, ignoring case and trailing slashes. */
+internal fun isSameHost(
+  running: String,
+  host: String,
+): Boolean = running.trimEnd('/').equals(host.trimEnd('/'), ignoreCase = true)
+
 internal fun getBoolean(
   map: ReadableMap?,
   key: String,
@@ -935,6 +1117,12 @@ private fun getString(
   key: String,
   default: String,
 ): String = runCatching { if (hasKey(map, key)) map?.getString(key) ?: default else default }.getOrDefault(default)
+
+private fun getInt(
+  map: ReadableMap?,
+  key: String,
+  default: Int,
+): Int = runCatching { if (hasKey(map, key)) map?.getInt(key) ?: default else default }.getOrDefault(default)
 
 private fun getDoubleOrNull(
   map: ReadableMap?,
@@ -950,6 +1138,25 @@ internal fun applySessionReplayMinimumDuration(
   setMinimumDuration: ((Long?) -> Unit)?,
 ) {
   setMinimumDuration?.invoke(minimumDurationMs?.toLong())
+}
+
+/** Whether the shared instance is set up: posthog-android answers an empty id until it is. */
+internal fun isSharedInstanceSetUp(): Boolean = PostHog.getAnonymousId().isNotEmpty()
+
+/** Settings the plugin applies to every config it builds. */
+internal fun PostHogAndroidConfig.applyReactNativeDefaults() {
+  // JS owns consent: posthog-js core keeps its own store, so `optOut` is the answer, not a
+  // default the SDK may override from its own persisted copy.
+  persistOptOut = false
+  // React Native apps usually translate in JS, so the resources' locale often isn't
+  // the language on screen. JS reports the language it displays through setAppLanguage.
+  detectAppLanguage = false
+  // Surveys render in JS. posthog-android otherwise turns native surveys on and shows
+  // them through posthog-android-surveys-compose when that module is on the classpath.
+  surveys = false
+  captureDeepLinks = false
+  captureApplicationLifecycleEvents = false
+  captureScreenViews = false
 }
 
 internal fun PostHogAndroidConfig.applyBeforeSend(fatalExceptionMarker: Boolean) {
@@ -977,6 +1184,35 @@ internal fun PostHogAndroidConfig.applyErrorTrackingConfig(
 ) {
   errorTrackingConfig.autoCapture = nativeAutocapture
   errorTrackingConfig.captureNativeCrashes = androidNdkCrashes
+}
+
+// Always apply the session replay configuration so that recording started later
+// (e.g. startRecording or a linked feature flag) uses the right masking;
+// [enabled] only controls whether recording starts at setup.
+internal fun PostHogAndroidConfig.applySessionReplayConfig(
+  enabled: Boolean,
+  sdkReplayConfig: ReadableMap?,
+  decideReplayConfig: ReadableMap?,
+) {
+  sessionReplay = enabled
+  sessionReplayConfig.captureTouches = getBoolean(sdkReplayConfig, "captureTouches", true)
+  sessionReplayConfig.captureLogcat =
+    getBoolean(sdkReplayConfig, "captureLog", PosthogReactNativePluginModule.DEFAULT_CAPTURE_LOG)
+  sessionReplayConfig.throttleDelayMs =
+    getInt(sdkReplayConfig, "throttleDelayMs", PosthogReactNativePluginModule.DEFAULT_THROTTLE_DELAY_MS).toLong()
+  sessionReplayConfig.maskAllImages =
+    getBoolean(sdkReplayConfig, "maskAllImages", PosthogReactNativePluginModule.DEFAULT_MASK_ALL_IMAGES)
+  sessionReplayConfig.maskAllTextInputs =
+    getBoolean(sdkReplayConfig, "maskAllTextInputs", PosthogReactNativePluginModule.DEFAULT_MASK_ALL_TEXT_INPUTS)
+  sessionReplayConfig.sampleRate = getDoubleOrNull(sdkReplayConfig, "sampleRate")
+  sessionReplayConfig.verifyScreenshotMaskAlignment =
+    getBoolean(sdkReplayConfig, "verifyScreenshotMaskAlignment", false)
+  applyScreenshotConfig(sdkReplayConfig, sessionReplayConfig)
+
+  val endpoint = getString(decideReplayConfig, "endpoint", "")
+  if (endpoint.isNotEmpty()) {
+    snapshotEndpoint = endpoint
+  }
 }
 
 internal fun applyScreenshotConfig(

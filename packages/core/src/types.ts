@@ -800,6 +800,12 @@ export type BasicSurveyQuestion = SurveyQuestionBase & {
 export type LinkSurveyQuestion = SurveyQuestionBase & {
   type: typeof SurveyQuestionType.Link
   link?: string | null
+  /**
+   * Hides the button, so the survey shows only its text and a close button. Honored only when this is
+   * the survey's one question and the survey shows a close button: a web popup or the React Native
+   * survey modal. Inline web surveys, and SDKs without support for it, keep the button.
+   */
+  hideButton?: boolean
 }
 
 export type RatingSurveyQuestion = SurveyQuestionBase & {
@@ -988,6 +994,14 @@ export type ActionStepType = {
   url?: string
   /** @default StringMatching.Contains */
   url_matching?: ActionStepStringMatching
+  /** Property filters for action step matching. */
+  properties?: {
+    key: string
+    value?: string | number | boolean | (string | number | boolean)[] | null
+    /** The action editor also saves `gte`, `lte`, `is_set` and `is_not_set`. */
+    operator?: PropertyOperator | 'gte' | 'lte' | 'is_set' | 'is_not_set'
+    type?: string
+  }[]
 }
 
 export type Logger = {

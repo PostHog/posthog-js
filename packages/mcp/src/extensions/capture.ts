@@ -68,6 +68,9 @@ export function captureEvent(
     // client surface to this event.
     clientUserAgent: eventInput.clientUserAgent,
     vendorClient: eventInput.vendorClient,
+    // The request's own declaration, so like the header-borne fields there is
+    // deliberately no sessionInfo fallback.
+    clientCapabilities: eventInput.clientCapabilities,
     identifyActorGivenId: sessionInfo.identifyActorGivenId,
     identifyActorData: sessionInfo.identifyActorData,
     groups: sessionInfo.identifyActorGroups,

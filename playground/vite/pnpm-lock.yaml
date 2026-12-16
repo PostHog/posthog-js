@@ -4,7 +4,7 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-pnpmfileChecksum: sha256-TeH3SGPNLBWMvKxAJZKqNRbrcS2zRx2kBBpCE30MFC0=
+pnpmfileChecksum: sha256-HIvSfwt3CJWw0/2eoShXCqfCPqYNlZWMaEPHjHqp4qs=
 
 importers:
 
@@ -17,8 +17,8 @@ importers:
         specifier: ~5.9.3
         version: 5.9.3
       vite:
-        specifier: ^7.2.4
-        version: 7.3.6
+        specifier: ^7.3.8
+        version: 7.3.8
       vite-plugin-sri:
         specifier: ^0.0.2
         version: 0.0.2
@@ -181,6 +181,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@jridgewell/sourcemap-codec@1.6.0':
+    resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
+
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     resolution: {integrity: sha512-oTXEIha4SsuXdTA4Iyskj0kpdx2yVXdhd75c2v3xGrHFfVMsbhTPZU/nMPL4sWKo4pBHm3aucLaqGlF696dTyQ==}
     engines: {node: ^22.20 || ^24.12 || >=25}
@@ -188,18 +191,59 @@ packages:
     os: [linux]
     libc: [glibc]
 
-  '@posthog/cli@0.11.1':
-    resolution: {integrity: sha512-v1Ry3Ej6pltN5F1VahtrzpFdhgBAT6vwBRcC2A5P2k/CQjPVB1dWzYFA9yD1hjwpAw+cmWhJlyZm4QccX/DQnw==}
-    engines: {node: '>=14.14', npm: '>=6'}
-    hasBin: true
+  '@posthog/hog-darwin-arm64@1.3.1':
+    resolution: {integrity: sha512-XE4jS7AvJme/X6QyoIZVyGnfXNlfr6Ef7T+4pT5lTlHvA7JZc9xcmvn4DiiXLGQ5Bnd9l7t0eCIxSHs3Li2bOA==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@posthog/hog-darwin-x64@1.3.1':
+    resolution: {integrity: sha512-RjxYnkbOFQe3PliJQxre0MFdx5AXc14oXBJ2gUiRjqpv4pR9+MeeOwUWKU6PcSVQjZDxsQSf8JViZM5lnWI5eQ==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@posthog/hog-linux-arm64-musl@1.3.1':
+    resolution: {integrity: sha512-W0psCq75GmABXiTrGDDrAKMdezta4CkgjSuHf2DV9wT/koyAAwomQuOdX1KKlRJK0lMX/D9tXHt3mz0FJVhZuQ==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@posthog/hog-linux-arm64@1.3.1':
+    resolution: {integrity: sha512-JNVZzFj2Q1kKuL2KY2DDCJrgiUKhgKxV6UND3gLmfJ/2iX47dw4yedrkuPCbnOjLMvlLgvKy5pFny2ASWaT49Q==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@posthog/hog-linux-x64-musl@1.3.1':
+    resolution: {integrity: sha512-5i+yLeFc2PIHT9FadibCywlXr/57W3ixyJuJAe5nnWTrV4k2aUKLz2UvVs4+ssolo4470pWjRlbzz80DXXnSug==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@posthog/hog-linux-x64@1.3.1':
+    resolution: {integrity: sha512-xEPEzBb7Z0280mENOwh//TRF+co0OFVLLqH37rb9KFmgiWgqcxbqnfLRu99avnvZtS+URuPLXg3Ix8w2KpaD4w==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@posthog/hog-windows-arm64@1.3.1':
+    resolution: {integrity: sha512-SvGfovOgZOtJgi1+eQ9LvqipIxjhpoLwHAiJcZN+ffx3YYn5s6GlsZczQFtNom0FS+/12Dg+VwTlRV/6549hJA==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@posthog/hog-windows-x64@1.3.1':
+    resolution: {integrity: sha512-+oIPoUNi0QfqVFikG13uZxHba/v5kWBcZCoH9y0Ct6z/G3CiwHEB/yLONJcJh/nnCTgLofO48gNwHwfX74n0hw==}
+    cpu: [x64]
+    os: [win32]
 
   '@posthog/plugin-utils@file:../../target/posthog-plugin-utils.tgz':
-    resolution: {integrity: sha512-w54tzHbA+FY+C1B1onmwtBdwOwfVFrh8kLecz39QFjsaPrqnnc8sRSlkafgmacwV7KxZWA/LbvVcKg4leiLV1w==, tarball: file:../../target/posthog-plugin-utils.tgz}
-    version: 1.1.2
+    resolution: {integrity: sha512-e9FAiE/uXcnoxYC+WX6egijcvG7mE+g1BbaFbrNKj0e+kc1RpCmVBMPnnY2X8ZTR6tls3h8KNTeTkQpgCwy7AA==, tarball: file:../../target/posthog-plugin-utils.tgz}
+    version: 2.2.1
+    engines: {node: '>=22.22.0'}
 
   '@posthog/rollup-plugin@file:../../target/posthog-rollup-plugin.tgz':
-    resolution: {integrity: sha512-TZg+hqI+HmMnEomxsrHT+++tPLwpaxVau10K6lzYpK0dvvM2HSrBbYgOEhQLzrDqjiDjep8jJ2mlkaT9DGtpPA==, tarball: file:../../target/posthog-rollup-plugin.tgz}
-    version: 1.4.7
+    resolution: {integrity: sha512-LqjNiNJBIxErXRQu0cYl7QRobHKeAJM4aA74zjf4w/aJrHWABwct8DHiRzIPrGbjS4Hsy66FfjqK4N/Elob3OA==, tarball: file:../../target/posthog-rollup-plugin.tgz}
+    version: 1.8.1
+    engines: {node: '>=22.22.0'}
     peerDependencies:
       rollup: '>= 4.0.0'
 
@@ -365,10 +409,6 @@ packages:
     resolution: {integrity: sha512-u/O3vwbptzhMs3L1fQE82ZSLHQQfto5gyZzwteVIEyeaY5Fc7R4dapF/BvRoSYFeqfBk4m0V1Vafq5Pjv25wvA==}
     engines: {node: '>= 6'}
 
-  detect-libc@2.1.2:
-    resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
-    engines: {node: '>=8'}
-
   dom-serializer@2.0.0:
     resolution: {integrity: sha512-wIkAryiqt/nV5EQKqQpo3SToSOV9J0DnbJqwK7Wv/Trc92zIAYZ4FlMu+JPFW1DfGFt81ZTCGgDEabffXeLyJg==}
 
@@ -416,6 +456,11 @@ packages:
     engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
     os: [darwin]
 
+  hog@1.3.1:
+    resolution: {integrity: sha512-MOrqlT6qPzvNd2nUFFz30XRTHuH1PXDdqfk5ZpjBhsTkVYHTAkMLVs5xf4GQYjW7jh3W95cYBOwgtRN/SIYm9g==}
+    engines: {node: '>=18'}
+    hasBin: true
+
   htmlparser2@10.1.0:
     resolution: {integrity: sha512-VTZkM9GWRAtEpveh7MSF6SjjrpNVNNVJfFup7xTY3UpFtm67foy9HDVXneLtFVt4pMz5kZtgNcvCniNFb1hlEQ==}
 
@@ -425,6 +470,9 @@ packages:
 
   isexe@2.0.0:
     resolution: {integrity: sha512-RHxMLp9lnKHGHRng9QFhRCMbYAcVpn69smSGcq3f36xjgVVWThj4qqLbTLlq7Ssj8B+fIQ1EuCEGI2lKsyQeIw==}
+
+  magic-string@0.30.21:
+    resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
 
   nanoid@3.3.18:
     resolution: {integrity: sha512-DTg4MJbGMWkfi6VZFdNt2/caMbQy4Ou+Op/hJQvGEWcnVfoA1QA+xzRKAzw9jD6+GVOOeYr/mIcuDSdug6F6+w==}
@@ -506,8 +554,8 @@ packages:
   vite-plugin-sri@0.0.2:
     resolution: {integrity: sha512-oTpYWvS9xmwee3kK39cr8p2KbQ+/HzOG0bxo0dzMogJ4lR11favOzrapwb2eASVt5rX3LEzG25bEqoSY4CUniA==}
 
-  vite@7.3.6:
-    resolution: {integrity: sha512-4XP60spRGjSZFf1qYH+dJIkK2znL3zQfl9KkOV9MkkRR/3Dls0dxaBsQPTloEc5BLXWPL9vsOxopxyKoMmDueg==}
+  vite@7.3.8:
+    resolution: {integrity: sha512-3tTi78MAKhVk9h+YZVXMQ8POmneJuE97QUPAWtJghHzhH7BAyiqQOC2KZh1DWOsu/USB2cRXhznPByaabvYXfw==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
     peerDependencies:
@@ -646,21 +694,45 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
+  '@jridgewell/sourcemap-codec@1.6.0': {}
+
   '@napi-rs/lzma-linux-x64-gnu@1.5.1':
     optional: true
 
-  '@posthog/cli@0.11.1':
-    dependencies:
-      detect-libc: 2.1.2
+  '@posthog/hog-darwin-arm64@1.3.1':
+    optional: true
+
+  '@posthog/hog-darwin-x64@1.3.1':
+    optional: true
+
+  '@posthog/hog-linux-arm64-musl@1.3.1':
+    optional: true
+
+  '@posthog/hog-linux-arm64@1.3.1':
+    optional: true
+
+  '@posthog/hog-linux-x64-musl@1.3.1':
+    optional: true
+
+  '@posthog/hog-linux-x64@1.3.1':
+    optional: true
+
+  '@posthog/hog-windows-arm64@1.3.1':
+    optional: true
+
+  '@posthog/hog-windows-x64@1.3.1':
+    optional: true
 
   '@posthog/plugin-utils@file:../../target/posthog-plugin-utils.tgz':
     dependencies:
       cross-spawn: 7.0.6
+      hog: 1.3.1
 
   '@posthog/rollup-plugin@file:../../target/posthog-rollup-plugin.tgz(rollup@4.62.4)':
     dependencies:
-      '@posthog/cli': 0.11.1
       '@posthog/plugin-utils': file:../../target/posthog-plugin-utils.tgz
+      hog: 1.3.1
+      magic-string: 0.30.21
       rollup: 4.62.4
 
   '@rollup/rollup-android-arm-eabi@4.62.4':
@@ -781,8 +853,6 @@ snapshots:
 
   css-what@6.2.2: {}
 
-  detect-libc@2.1.2: {}
-
   dom-serializer@2.0.0:
     dependencies:
       domelementtype: 2.3.0
@@ -848,6 +918,17 @@ snapshots:
   fsevents@2.3.3:
     optional: true
 
+  hog@1.3.1:
+    optionalDependencies:
+      '@posthog/hog-darwin-arm64': 1.3.1
+      '@posthog/hog-darwin-x64': 1.3.1
+      '@posthog/hog-linux-arm64': 1.3.1
+      '@posthog/hog-linux-arm64-musl': 1.3.1
+      '@posthog/hog-linux-x64': 1.3.1
+      '@posthog/hog-linux-x64-musl': 1.3.1
+      '@posthog/hog-windows-arm64': 1.3.1
+      '@posthog/hog-windows-x64': 1.3.1
+
   htmlparser2@10.1.0:
     dependencies:
       domelementtype: 2.3.0
@@ -860,6 +941,10 @@ snapshots:
       safer-buffer: 2.1.2
 
   isexe@2.0.0: {}
+
+  magic-string@0.30.21:
+    dependencies:
+      '@jridgewell/sourcemap-codec': 1.6.0
 
   nanoid@3.3.18: {}
 
@@ -956,7 +1041,7 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  vite@7.3.6:
+  vite@7.3.8:
     dependencies:
       esbuild: 0.28.2
       fdir: 6.5.0(picomatch@4.0.5)

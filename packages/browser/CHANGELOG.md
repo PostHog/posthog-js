@@ -1,5 +1,137 @@
 # posthog-js
 
+## 1.463.0
+
+### Minor Changes
+
+- [#6209](https://github.com/PostHog/posthog-js/pull/6209) [`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Load the `posthog.metrics` aggregator on demand from `metrics.js`, making `array.js`, `module.js` and `main.js` about 3 KB gzipped smaller; samples recorded before it loads are queued (up to 1000), and `array.no-external.js`, `posthog-js/no-external` and the full bundles keep it bundled, while `module.slim.no-external` and lazy builds with `disable_external_dependency_loading: true` no longer send `posthog.metrics` samples unless you `import 'posthog-js/dist/metrics'` (snippet users switch to `array.no-external.js` or `array.full.js`).
+  (2026-12-16)
+
+### Patch Changes
+
+- [#6210](https://github.com/PostHog/posthog-js/pull/6210) [`2e380e6`](https://github.com/PostHog/posthog-js/commit/2e380e69ea7a9c40bb0f7c2a54a4899be653243c) Thanks [@kccrcodes](https://github.com/kccrcodes)! - Send queued analytics events before replay batches on page unload, including when ingestion URLs are rewritten.
+  (2026-12-16)
+
+- [#6145](https://github.com/PostHog/posthog-js/pull/6145) [`a4368b2`](https://github.com/PostHog/posthog-js/commit/a4368b2cce62761765a4e60a333cca571daced6b) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Stop capturing web vitals when `set_config` disables `capture_performance`, and start them when it enables it.
+  (2026-12-16)
+
+- [#6143](https://github.com/PostHog/posthog-js/pull/6143) [`fc78e4d`](https://github.com/PostHog/posthog-js/commit/fc78e4da23e4d7f11ed11458520dc5b21a129776) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - fix: a listener that throws on an emitted event such as `eventCaptured` no longer stops `capture()`, so the event is still sent
+  (2026-12-16)
+
+- [#6213](https://github.com/PostHog/posthog-js/pull/6213) [`58c3e1e`](https://github.com/PostHog/posthog-js/commit/58c3e1e02c481739fcd27d6c0588ac2489917ab2) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Warn (with `debug` on) when an option such as `autocapture`, `capture_heatmaps`, `capture_exceptions` or `capture_webmcp` is set but its extension is missing from a slim bundle's `__extensionClasses`
+  (2026-12-16)
+- Updated dependencies [[`a4368b2`](https://github.com/PostHog/posthog-js/commit/a4368b2cce62761765a4e60a333cca571daced6b), [`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb), [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858), [`fc78e4d`](https://github.com/PostHog/posthog-js/commit/fc78e4da23e4d7f11ed11458520dc5b21a129776), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3)]:
+  - @posthog/browser-common@0.16.8
+  - @posthog/types@1.429.2
+  - @posthog/core@1.73.5
+
+## 1.462.0
+
+### Minor Changes
+
+- [#6207](https://github.com/PostHog/posthog-js/pull/6207) [`63a5768`](https://github.com/PostHog/posthog-js/commit/63a57686391e0092198ce9c05cb066b4c10323fa) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Load network request metrics (`metrics.network`) on demand from `network-metrics.js`, making `array.js`, `module.js` and `main.js` about 1 KB gzipped smaller; `array.no-external.js` and `posthog-js/no-external` keep it bundled, while `module.slim.no-external` and `disable_external_dependency_loading: true` no longer record network requests unless you `import 'posthog-js/dist/network-metrics'`.
+  (2026-12-15)
+
+- [#6038](https://github.com/PostHog/posthog-js/pull/6038) [`fa886f1`](https://github.com/PostHog/posthog-js/commit/fa886f1039b55b8ab734a225eaecdf2799528693) Thanks [@phillram](https://github.com/phillram)! - Survey link questions can now hide their button with `hideButton`, so an announcement shows only its text and the close button. The button is hidden only when the link question is the survey's only question and the survey shows a close button: a web popup or the React Native survey modal. Inline web surveys keep the button.
+  (2026-12-15)
+
+### Patch Changes
+
+- Updated dependencies [[`63a5768`](https://github.com/PostHog/posthog-js/commit/63a57686391e0092198ce9c05cb066b4c10323fa), [`fa886f1`](https://github.com/PostHog/posthog-js/commit/fa886f1039b55b8ab734a225eaecdf2799528693)]:
+  - @posthog/types@1.429.1
+  - @posthog/core@1.73.4
+  - @posthog/browser-common@0.16.7
+
+## 1.461.1
+
+### Patch Changes
+
+- [#6208](https://github.com/PostHog/posthog-js/pull/6208) [`2ae9416`](https://github.com/PostHog/posthog-js/commit/2ae9416eed4c36de0043c65456a7854fc5d3712a) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Read `document.cookie` less often during `init()` and `capture()` when using `localStorage+cookie` persistence
+  (2026-12-15)
+
+## 1.461.0
+
+### Minor Changes
+
+- [#6199](https://github.com/PostHog/posthog-js/pull/6199) [`76fa289`](https://github.com/PostHog/posthog-js/commit/76fa2896d0fcb277d88123e81004c80a232c087e) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Load WebMCP tool-call capture (`capture_webmcp`) on demand from `webmcp.js`, making `array.js`, `module.js` and `main.js` about 2.7 KB gzipped smaller; builds that never load extension scripts (`array.no-external.js`, `posthog-js/no-external`, `module.slim.no-external`, or `disable_external_dependency_loading: true`) no longer capture WebMCP calls or add `context`/`llm_model` to tools unless you use a build with extensions bundled (`array.full.no-external.js` or `posthog-js/full/no-external`) or `import 'posthog-js/dist/webmcp'`.
+  (2026-12-15)
+
+## 1.460.0
+
+### Minor Changes
+
+- [#6087](https://github.com/PostHog/posthog-js/pull/6087) [`38034f5`](https://github.com/PostHog/posthog-js/commit/38034f50eaecb7a4f420d27e53cd4e07d6231eb6) Thanks [@kccrcodes](https://github.com/kccrcodes)! - Call `on_request_error` with `statusCode: 0` when a request gets no HTTP response at all (for example when an ad blocker or a network failure stops it), once per failed attempt
+  (2026-12-14)
+
+### Patch Changes
+
+- [#6086](https://github.com/PostHog/posthog-js/pull/6086) [`df80204`](https://github.com/PostHog/posthog-js/commit/df80204b7e778589733a26315a2150ccd94b13b0) Thanks [@kccrcodes](https://github.com/kccrcodes)! - Warn in the console when `capture`, `identify`, `reset`, or `shutdown` run before `init()`, instead of only in debug mode, including during server-side rendering
+  (2026-12-14)
+- Updated dependencies [[`38034f5`](https://github.com/PostHog/posthog-js/commit/38034f50eaecb7a4f420d27e53cd4e07d6231eb6), [`df80204`](https://github.com/PostHog/posthog-js/commit/df80204b7e778589733a26315a2150ccd94b13b0)]:
+  - @posthog/types@1.429.0
+  - @posthog/browser-common@0.16.6
+
+## 1.459.2
+
+### Patch Changes
+
+- [#6096](https://github.com/PostHog/posthog-js/pull/6096) [`90c6f1d`](https://github.com/PostHog/posthog-js/commit/90c6f1d0a4e2514df918809c5cd5d8e0e51de995) Thanks [@clr182](https://github.com/clr182)! - Resolve relative CSS `url()` paths correctly when they climb above the site root (for example `../images/a.jpg` on `/sign-in`) or the page URL has a `/` in its query, so those images load in session replays.
+  (2026-12-14)
+- Updated dependencies [[`63b6b58`](https://github.com/PostHog/posthog-js/commit/63b6b5802853c6e16004ebb28ae440c1c0310c6b)]:
+  - @posthog/core@1.73.2
+
+## 1.459.1
+
+### Patch Changes
+
+- [#6172](https://github.com/PostHog/posthog-js/pull/6172) [`5e622a6`](https://github.com/PostHog/posthog-js/commit/5e622a600640807faf4232176c060e118e475eb0) Thanks [@ioannisj](https://github.com/ioannisj)! - Stop sending `$feature_flag_called` and `$experiment_exposure` when surveys and product tours check their linked, targeting and feature flags, and when session replay evaluates its linked flag or a trigger group flag. These internal reads no longer count users as exposed to an experiment on those flags. This reverts the replay flag read added in 1.458.0.
+  (2026-12-14)
+- Updated dependencies [[`5e622a6`](https://github.com/PostHog/posthog-js/commit/5e622a600640807faf4232176c060e118e475eb0)]:
+  - @posthog/browser-common@0.16.5
+
+## 1.459.0
+
+### Minor Changes
+
+- [#6174](https://github.com/PostHog/posthog-js/pull/6174) [`cd1ba14`](https://github.com/PostHog/posthog-js/commit/cd1ba147f5868dd1950c78c2955366d38d29d02d) Thanks [@marandaneto](https://github.com/marandaneto)! - Web experiments now load their HTML sanitizer on demand from a separate extension script, `web-experiments.js`, the same way session replay, surveys and other features load theirs. This makes `array.js`, `module.js` and `main.js` about 30 KB smaller. Like those features, builds that never load extension scripts (`array.no-external.js`, `posthog-js/no-external`, `module.slim.no-external`, or any build with `disable_external_dependency_loading: true`) no longer apply HTML changes from web experiments; CSS changes still apply. To keep them, use a build with extensions bundled (`array.full.no-external.js` or `posthog-js/full/no-external`), or add `import 'posthog-js/dist/web-experiments'` next to your `posthog-js` import.
+  (2026-12-14)
+
+## 1.458.10
+
+### Patch Changes
+
+- [#6169](https://github.com/PostHog/posthog-js/pull/6169) [`f781104`](https://github.com/PostHog/posthog-js/commit/f78110447226243a9bbb2f2ba2232d02a23de613) Thanks [@ioannisj](https://github.com/ioannisj)! - Fix scroll depth (`$prev_pageview_max_scroll*` and `$prev_pageview_max_content*`) taking the previous page's values in Next.js Pages Router apps and any router that calls `pushState` before rendering the new page. These metrics will drop after upgrading: the old values were inflated, so this is a correction, not a regression.
+  (2026-12-13)
+
+## 1.458.9
+
+### Patch Changes
+
+- [#6171](https://github.com/PostHog/posthog-js/pull/6171) [`f7abb30`](https://github.com/PostHog/posthog-js/commit/f7abb30436cad32cf5d1aad81131d7e033565719) Thanks [@ioannisj](https://github.com/ioannisj)! - Detect QQ Browser from its `QQBrowser/` and `MQQBrowser/` user agent markers: `$browser` now reports `QQ Browser` instead of `Chrome` (or `Mobile Safari` on iOS), so Chrome counts drop for that traffic.
+  (2026-12-11)
+- Updated dependencies [[`f7abb30`](https://github.com/PostHog/posthog-js/commit/f7abb30436cad32cf5d1aad81131d7e033565719)]:
+  - @posthog/core@1.73.1
+
+## 1.458.8
+
+### Patch Changes
+
+- [#6105](https://github.com/PostHog/posthog-js/pull/6105) [`f63ee6e`](https://github.com/PostHog/posthog-js/commit/f63ee6e1810cff8ee139cb8038eb6101b736f45e) Thanks [@ksvat](https://github.com/ksvat)! - Stop session replay on opt-out, send what it recorded before the opt-out and could already send, and start a new recording on opt-in
+  (2026-12-11)
+
+## 1.458.7
+
+### Patch Changes
+
+- [#6152](https://github.com/PostHog/posthog-js/pull/6152) [`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f) Thanks [@willwearing](https://github.com/willwearing)! - Forward the `expires_at` of signed identity claims to conversations, so the server can verify claims that it signs with an expiry.
+  (2026-12-10)
+
+- [#6152](https://github.com/PostHog/posthog-js/pull/6152) [`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f) Thanks [@willwearing](https://github.com/willwearing)! - Keep the signed identity and Conversations widget requests out of session recordings, including behind a reverse proxy path or a `rewriteRequestPath` hook. Clear the widget's ticket list when the identity changes, and drop Conversations responses that arrive for the previous identity.
+  (2026-12-10)
+- Updated dependencies [[`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f), [`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f)]:
+  - @posthog/browser-common@0.16.4
+  - @posthog/types@1.428.2
+
 ## 1.458.6
 
 ### Patch Changes

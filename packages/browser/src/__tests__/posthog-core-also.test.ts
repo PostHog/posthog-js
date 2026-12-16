@@ -1274,6 +1274,50 @@ describe('posthog core', () => {
     })
 
     describe('_handle_unload()', () => {
+        it.each([
+            ['default', undefined, '/e/', '/s/'],
+            [
+                'rewritten',
+                (url: URL) => new URL(url.pathname === '/e/' ? '/proxy/events' : '/proxy/replay', url),
+                '/proxy/events',
+                '/proxy/replay',
+            ],
+        ] as const)(
+            'attempts events before replay on unload with %s endpoints',
+            (_, rewriteRequestPath, eventPath, replayPath) => {
+                const posthog = posthogWith({
+                    capture_pageview: false,
+                    capture_pageleave: false,
+                    request_batching: true,
+                    rewriteRequestPath,
+                })
+                const replayURL = posthog.requestRouter.endpointFor('api', '/s/')
+                posthog.capture('$snapshot', { $session_id: 'session-a' }, { _batchKey: 'recordings', _url: replayURL })
+                posthog.capture('analytics-event')
+                expect(posthog._send_retriable_request).not.toHaveBeenCalled()
+
+                posthog._handle_unload()
+
+                expect(posthog._send_retriable_request).toHaveBeenCalledTimes(2)
+                expect(posthog._send_retriable_request).toHaveBeenNthCalledWith(
+                    1,
+                    expect.objectContaining({
+                        url: 'https://us.i.posthog.com' + eventPath,
+                        data: [expect.objectContaining({ event: 'analytics-event' })],
+                    }),
+                    'sendBeacon'
+                )
+                expect(posthog._send_retriable_request).toHaveBeenNthCalledWith(
+                    2,
+                    expect.objectContaining({
+                        url: 'https://us.i.posthog.com' + replayPath,
+                        data: [expect.objectContaining({ event: '$snapshot' })],
+                    }),
+                    'sendBeacon'
+                )
+            }
+        )
+
         it('captures $pageleave', () => {
             const posthog = posthogWith(
                 {
@@ -2207,6 +2251,32 @@ describe('posthog core', () => {
             expect(() => defaultPostHog().capture('$pageview')).not.toThrow()
 
             expect(mockLogger.uninitializedWarning).toHaveBeenCalledWith('posthog.capture')
+        })
+
+        it('identify(), reset() and shutdown() warn that the client is uninitialized', async () => {
+            const posthog = new PostHog()
+
+            posthog.identify('user')
+            posthog.reset()
+            await posthog.shutdown()
+
+            expect(mockLogger.uninitializedWarning).toHaveBeenCalledWith('posthog.identify')
+            expect(mockLogger.uninitializedWarning).toHaveBeenCalledWith('posthog.reset')
+            expect(mockLogger.uninitializedWarning).toHaveBeenCalledWith('posthog.shutdown')
+        })
+    })
+
+    describe('after init()', () => {
+        it('identify(), capture(), reset() and shutdown() do not warn about an uninitialized client', async () => {
+            const posthog = await createPosthogInstance(uuidv7(), { capture_pageview: false, persistence: 'memory' })
+            mockLogger.uninitializedWarning.mockClear()
+
+            posthog.identify('user')
+            posthog.capture('event')
+            posthog.reset()
+            await posthog.shutdown()
+
+            expect(mockLogger.uninitializedWarning).not.toHaveBeenCalled()
         })
     })
 

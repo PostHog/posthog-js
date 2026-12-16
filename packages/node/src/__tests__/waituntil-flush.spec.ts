@@ -116,6 +116,49 @@ describe('waitUntil debounced flush', () => {
       expect(mockedFetch).not.toHaveBeenCalled()
     })
 
+    // `aiTraceSampleRate` and `sendFeatureFlags` prepare an event across I/O callbacks, so
+    // registration cannot wait for the event to reach its queue.
+    it.each([
+      ['aiTraceSampleRate', { aiTraceSampleRate: 0.8 }, {}],
+      ['sendFeatureFlags', {}, { sendFeatureFlags: true }],
+    ])('calls waitUntil before an event prepared with %s reaches its queue', async (_name, options, capture) => {
+      await posthog.shutdown()
+      let answerFlags!: () => void
+      const flagsAnswered = new Promise<void>((resolve) => (answerFlags = resolve))
+      mockedFetch.mockImplementation(async (url: any) => {
+        if (String(url).includes('/flags')) {
+          await flagsAnswered
+          return new Response('{"flags": {}}', { status: 200 })
+        }
+        return v1Response()
+      })
+      posthog = new PostHog('TEST_API_KEY', {
+        host: 'http://example.com',
+        flushAt: 100,
+        flushInterval: 60000,
+        fetchRetryCount: 0,
+        waitUntil: mockWaitUntil,
+        waitUntilDebounceMs: DEBOUNCE_MS,
+        ...options,
+      })
+
+      posthog.captureAi({
+        distinctId: 'user-1',
+        event: '$ai_generation',
+        properties: { $ai_trace_id: 'foobar' },
+        ...capture,
+      })
+      try {
+        for (let i = 0; i < 500; i++) {
+          await Promise.resolve()
+        }
+
+        expect(mockWaitUntil).toHaveBeenCalledTimes(1)
+      } finally {
+        answerFlags()
+      }
+    })
+
     it('does not call waitUntil again on subsequent captures in same batch', async () => {
       posthog.capture({ distinctId: 'user-1', event: 'event_1' })
       posthog.capture({ distinctId: 'user-1', event: 'event_2' })
@@ -527,8 +570,8 @@ describe('waitUntil debounced flush', () => {
         }).not.toThrow()
         await vi.advanceTimersByTimeAsync(0)
 
-        expect(throwingWaitUntil).toHaveBeenCalledTimes(1)
-        expect(throwingWaitUntil).toHaveBeenCalledWith(expect.any(Promise))
+        // Each schedule retries a throwing waitUntil: once before prepare, once at enqueue.
+        expect(throwingWaitUntil.mock.calls).toEqual([[expect.any(Promise)], [expect.any(Promise)]])
         expect(captureError).not.toHaveBeenCalled()
 
         await expect(posthogThrowing.flush()).resolves.toBeUndefined()

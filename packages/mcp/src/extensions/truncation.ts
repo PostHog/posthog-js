@@ -384,7 +384,8 @@ function collectStringPaths(
   currentPath: string[],
   results: Array<{ path: string[]; length: number }>
 ): void {
-  if (currentPath.length === 1 && currentPath[0] === 'serverBuild') {
+  // Kept whole or dropped whole by `truncateToSize`, never shortened.
+  if (currentPath.length === 1 && (currentPath[0] === 'serverBuild' || currentPath[0] === 'clientCapabilities')) {
     return
   }
   if (typeof obj === 'string' && obj.length > 100) {
@@ -464,9 +465,18 @@ function truncateToSize(event: MutableEvent): MutableEvent {
   // result when it already computed one, instead of normalizing again.
   const smallest = atDepthOne ?? normalizeReducibleFields(event, 1)
   const truncated = truncateLargestFields(smallest, MAX_EVENT_BYTES)
-  return jsonByteSize(truncated) <= MAX_EVENT_BYTES
-    ? truncated
-    : truncateLargestFields(shortenRoundNames(smallest), MAX_EVENT_BYTES)
+  const fitted =
+    jsonByteSize(truncated) <= MAX_EVENT_BYTES
+      ? truncated
+      : truncateLargestFields(shortenRoundNames(smallest), MAX_EVENT_BYTES)
+  // An optional property that is dropped whole, never shortened: a cut token
+  // would name a capability the client never declared. Dropped only when that
+  // makes the event fit, since an absent property says the request declared none.
+  if (fitted.clientCapabilities !== undefined && jsonByteSize(fitted) > MAX_EVENT_BYTES) {
+    const without = truncateToSize({ ...event, clientCapabilities: undefined })
+    return jsonByteSize(without) <= MAX_EVENT_BYTES ? without : fitted
+  }
+  return fitted
 }
 
 function shortenRoundNames(event: MutableEvent): MutableEvent {

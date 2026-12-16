@@ -1,3 +1,4 @@
+import type { PostHog } from '@/posthog-core'
 import { test, expect, Upload } from '../utils/fetch-echo-server'
 import { start, waitForSessionRecordingToStart } from '../utils/setup'
 
@@ -31,6 +32,12 @@ for (const syncFetch of [false, true]) {
                 await page.addInitScript(
                     ({ wrapper, origin }) => {
                         const win = window as any
+                        // Firefox's random multipart boundary can end in nine digits and trigger
+                        // default SSN redaction. Keep the synthetic echo uploads intact for decoding.
+                        win.__ph_loaded = (ph: PostHog) => {
+                            ph.config.session_recording.maskCapturedNetworkRequestFn = (request) =>
+                                request.name.startsWith(`${origin}/`) ? request : undefined
+                        }
                         win.wrapperCalls = []
                         win.unhandledFetchErrors = []
                         // oxlint-disable-next-line posthog-js/no-add-event-listener

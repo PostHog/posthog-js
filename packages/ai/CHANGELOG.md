@@ -1,5 +1,47 @@
 # posthog-ai
 
+## 8.24.10
+
+### Patch Changes
+
+- [#6186](https://github.com/PostHog/posthog-js/pull/6186) [`716dcb5`](https://github.com/PostHog/posthog-js/commit/716dcb502cfc71bee7889cb6511d60b731638df9) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - The LangChain callback handler now sends `$ai_time_to_first_token` on `$ai_generation` events for streamed runs, matching the OpenAI, Anthropic, Gemini and Vercel integrations. Runs that don't stream are unchanged. Cache hits, which replay the cached text through the token callback, don't get the property either.
+  (2026-12-16)
+
+- [#6150](https://github.com/PostHog/posthog-js/pull/6150) [`b9abc2e`](https://github.com/PostHog/posthog-js/commit/b9abc2e0062b7c1101fd881cb2317ed239313963) Thanks [@shuaiyafei](https://github.com/shuaiyafei)! - Compile prompt variables with non-ASCII letters and numbers.
+  (2026-12-16)
+
+- [#6214](https://github.com/PostHog/posthog-js/pull/6214) [`ea542a5`](https://github.com/PostHog/posthog-js/commit/ea542a5b284c17ade4f55c561900172a22f7db43) Thanks [@Shubham0523](https://github.com/Shubham0523)! - Record the model named by a Vercel AI SDK stream's response-metadata part as `$ai_model`, as doGenerate already does
+  (2026-12-16)
+- Updated dependencies [[`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb), [`7b3efa0`](https://github.com/PostHog/posthog-js/commit/7b3efa04499a48c7aaa9f28b3774d09b6513bf46), [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3)]:
+  - @posthog/core@1.73.5
+  - posthog-node@6.10.1
+
+## 8.24.9
+
+### Patch Changes
+
+- [#6185](https://github.com/PostHog/posthog-js/pull/6185) [`474856d`](https://github.com/PostHog/posthog-js/commit/474856df4de77f36438444a9d5ba9c1b56753c4e) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - The Claude Agent SDK integration now leaves `redacted_thinking` blocks out of `$ai_output_choices`, like the Anthropic integration, instead of recording them as a stringified `text` item.
+  (2026-12-15)
+
+- [#6098](https://github.com/PostHog/posthog-js/pull/6098) [`2233789`](https://github.com/PostHog/posthog-js/commit/223378950d0458016c444a06190ccacb1758eaf4) Thanks [@pacocartones](https://github.com/pacocartones)! - Stop Gemini streams from logging an SDK warning for every chunk with a function call, inline data or more than one candidate.
+  (2026-12-15)
+
+## 8.24.8
+
+### Patch Changes
+
+- [#6184](https://github.com/PostHog/posthog-js/pull/6184) [`e0bb8f5`](https://github.com/PostHog/posthog-js/commit/e0bb8f538a788b8f4b741cda801abcc1142a35ac) Thanks [@akash20-09](https://github.com/akash20-09)! - Fix double-counting of cached Claude input tokens when tracing OpenRouter calls with Vercel AI SDK v5.
+  (2026-12-14)
+- Updated dependencies [[`d0df8cb`](https://github.com/PostHog/posthog-js/commit/d0df8cbc4589b4c74d17b2d9e5e50ac22a958de8)]:
+  - posthog-node@6.9.2
+
+## 8.24.7
+
+### Patch Changes
+
+- [#6165](https://github.com/PostHog/posthog-js/pull/6165) [`09ba074`](https://github.com/PostHog/posthog-js/commit/09ba074ca152118dfb4012ba008d98bfc729b113) Thanks [@abhiramshaji-cyber](https://github.com/abhiramshaji-cyber)! - Capture `source` parts from Vercel AI SDK streams in `$ai_output_choices`, matching what non streamed calls already record.
+  (2026-12-14)
+
 ## 8.24.6
 
 ### Patch Changes

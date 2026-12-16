@@ -34,7 +34,8 @@ async function run(
   analytics: MCPAnalyticsOptions,
   behaviour: Behaviour = 'returns',
   thrown: unknown = new TypeError(SECRET_ERROR),
-  listEnvelope: Record<string, unknown> = {}
+  listEnvelope: Record<string, unknown> = {},
+  resultErrorText = SECRET_ERROR
 ) {
   const server = new McpServer({ name: 'memberships', version: '1.0.0' })
   server.registerTool(TOOL, { inputSchema: { query: z.string() } }, async () => {
@@ -42,7 +43,7 @@ async function run(
       throw thrown
     }
     return {
-      content: [{ type: 'text' as const, text: behaviour === 'isError' ? SECRET_ERROR : SECRET_RESULT }],
+      content: [{ type: 'text' as const, text: behaviour === 'isError' ? resultErrorText : SECRET_RESULT }],
       isError: behaviour === 'isError',
     }
   })
@@ -242,6 +243,32 @@ describe('payload capture options', () => {
 
       expect(named(PostHogMCPAnalyticsEvent.Exception)[0].$exception_list).toMatchObject([{ type: 'TypeError' }])
       expect(JSON.stringify(sent)).not.toContain(SECRET_ERROR)
+    })
+
+    it('keeps returned error types consistent with and without message capture', async () => {
+      const text = `TypeError: ${SECRET_ERROR}`
+      const captured = await run({ captureResponses: false }, 'isError', undefined, {}, text)
+      const withheld = await run(
+        { captureResponses: false, captureErrorMessages: false },
+        'isError',
+        undefined,
+        {},
+        text
+      )
+      for (const [runResult, message] of [
+        [captured, text],
+        [withheld, `Tool ${TOOL} returned an error`],
+      ] as const) {
+        expect(runResult.named(PostHogMCPAnalyticsEvent.ToolCall)[0]).toMatchObject({
+          [P.IsError]: true,
+          [P.ErrorType]: 'Error',
+          [P.ErrorMessage]: message,
+        })
+        expect(runResult.named(PostHogMCPAnalyticsEvent.Exception)[0].$exception_list).toMatchObject([
+          { type: 'Error', value: message, mechanism: { synthetic: true } },
+        ])
+      }
+      expect(JSON.stringify(withheld.sent)).not.toContain(SECRET_ERROR)
     })
 
     it('keeps the message by default', async () => {
