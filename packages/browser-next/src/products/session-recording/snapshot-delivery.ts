@@ -120,7 +120,7 @@ const post = async (
             keepalive: !!reserved,
             signal: controller.signal,
         })
-        const result: [number, number | undefined] = [response.status, parseRetryAfter(response, Date.now)]
+        const result: [number, number | undefined] = [response.status, parseRetryAfter(response)]
         // posthog-js reads every response; an unread keepalive response keeps its bytes in Chromium's quota
         await cancelResponseBody(response)
         return result
@@ -276,13 +276,7 @@ export const createSnapshotDelivery = (host: SnapshotDeliveryHost): SnapshotDeli
                 }
             }
             if (failed) {
-                retryInterval = retryDelay(
-                    ++failures,
-                    RETRY_INTERVAL_MS,
-                    MAX_RETRY_INTERVAL_MS,
-                    Math.random,
-                    retryAfter
-                )
+                retryInterval = retryDelay(++failures, RETRY_INTERVAL_MS, MAX_RETRY_INTERVAL_MS, retryAfter)
             } else if (posted) {
                 failures = 0
                 retryInterval = RETRY_INTERVAL_MS

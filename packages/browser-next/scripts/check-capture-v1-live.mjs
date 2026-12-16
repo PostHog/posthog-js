@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:http'
 import { env, stdout } from 'node:process'
 
-import { sendCaptureV1Batch } from '../dist/products/analytics/delivery/capture-v1.mjs'
+import { sendCaptureV1Batches } from '../dist/products/analytics/delivery/capture-v1.mjs'
 
 const host = env.POSTHOG_TEST_HOST?.replace(/\/$/, '')
 const projectToken = env.POSTHOG_TEST_PROJECT_TOKEN
@@ -22,7 +22,7 @@ const send = async (apiHost, route, compressed) => {
         contentEncoding = new Headers(init?.headers).get('Content-Encoding')
         return fetch(input, init)
     }
-    const result = await sendCaptureV1Batch(
+    const result = await sendCaptureV1Batches(
         [{ api: apiHost, flags: apiHost }, projectToken, checkedFetch, undefined],
         [
             {
@@ -40,13 +40,7 @@ const send = async (apiHost, route, compressed) => {
             },
         ],
         '0.0.0-live',
-        {
-            maxAttempts: 1,
-            requestTimeoutMs: 10_000,
-            maxElapsedMs: 10_000,
-            compressionEnabled: compressed,
-            compressionThresholdBytes: 0,
-        }
+        { compressionEnabled: compressed }
     )
 
     if (compressed ? contentEncoding !== 'gzip' : contentEncoding !== null) {
