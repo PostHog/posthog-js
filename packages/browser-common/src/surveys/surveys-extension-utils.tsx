@@ -873,7 +873,6 @@ export function getSurveyContainerClass(survey: Pick<Survey, 'id'>, asSelector =
 
 /**
  * Get CSS position styles for a popover/modal based on SurveyPosition
- * Used by both surveys and product tours for consistent positioning
  */
 export function getPopoverPosition(
     type?: SurveyType,
