@@ -4,4 +4,4 @@
 'posthog-react-native': patch
 ---
 
-Show the open-ended choice of a single or multiple choice survey question as written, instead of always adding a colon after it ("Other" no longer shows as "Other:"). To keep a colon, include it in the choice text.
+Show a survey's open choice label as written, so existing open choices lose the colon that was always added ("Other:" now shows as "Other"); to keep it, add the colon to the choice text.
