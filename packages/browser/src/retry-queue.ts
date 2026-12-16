@@ -59,6 +59,8 @@ export class RetryQueue {
     private _offlineListener: (() => void) | undefined
 
     private _checkedReplayHandoff = false
+    private _pendingReplayHandoff?: Record<string, unknown>
+    private _handoffExpiry?: ReturnType<typeof setTimeout>
     private _replayGeneration = 0
 
     private get _replayHandoffKey(): string {
@@ -66,13 +68,14 @@ export class RetryQueue {
         return 'ph_replay_retry_' + JSON.stringify([token, persistence_name || token])
     }
 
-    private _canHandOffReplay(): boolean {
+    private _canHandOffReplay(allowDelayedStart = false): boolean {
         const { config, consent, persistence } = this._instance
         return (
-            config.persistence !== 'memory' &&
+            config.cookieless_mode !== COOKIELESS_ALWAYS &&
+            !config.disable_persistence &&
+            (allowDelayedStart || (config.persistence !== 'memory' && !config.disable_session_recording)) &&
             persistence?._disabled === false &&
             !consent.isOptedOut() &&
-            !config.disable_session_recording &&
             !config.before_send &&
             !config.session_recording?.selectMaskingFn
         )
@@ -137,7 +140,14 @@ export class RetryQueue {
         this.clearStoredReplayHandoff()
     }
 
+    private _discardPendingReplayHandoff(): void {
+        clearTimeout(this._handoffExpiry)
+        this._handoffExpiry = undefined
+        this._pendingReplayHandoff = undefined
+    }
+
     clearStoredReplayHandoff(): void {
+        this._discardPendingReplayHandoff()
         sessionStore._remove(this._replayHandoffKey)
     }
 
@@ -147,12 +157,10 @@ export class RetryQueue {
             this.clearStoredReplayHandoff()
             return
         }
-        const saved = sessionStore._parse(this._replayHandoffKey)
-        if (!saved) {
-            return
-        }
+        const saved = this._pendingReplayHandoff ?? sessionStore._parse(this._replayHandoffKey)
         this.clearStoredReplayHandoff()
         if (
+            !saved ||
             !options.batchGroup ||
             saved.batchGroup !== options.batchGroup ||
             saved.url !== options.url ||
@@ -201,19 +209,23 @@ export class RetryQueue {
     constructor(private _instance: PostHog) {
         this._queue = []
         this._areWeOnline = true
-        const { config, consent } = this._instance
-        if (
-            config.cookieless_mode === COOKIELESS_ALWAYS ||
-            consent.isOptedOut() ||
-            config.disable_persistence ||
-            config.before_send ||
-            config.session_recording?.selectMaskingFn
-        ) {
+        if (!this._canHandOffReplay(true)) {
             this.clearStoredReplayHandoff()
-        } else if (config.persistence !== 'memory') {
+        } else {
             const saved = sessionStore._parse(this._replayHandoffKey)
-            if (isNumber(saved?.savedAt) && !isReplayHandoffFresh(saved.savedAt, Date.now())) {
+            const now = Date.now()
+            const eligible = this._canHandOffReplay()
+            const fresh = isNumber(saved?.savedAt) && isReplayHandoffFresh(saved.savedAt, now)
+            if (!eligible || (saved && !fresh)) {
                 this.clearStoredReplayHandoff()
+            }
+            if (!eligible && fresh) {
+                // Manual recording or a persistence upgrade can still resume this batch on this page.
+                this._pendingReplayHandoff = saved
+                this._handoffExpiry = setTimeout(
+                    () => this._discardPendingReplayHandoff(),
+                    saved.savedAt + thirtyMinutes - now
+                )
             }
         }
         this.resume()
@@ -356,6 +368,7 @@ export class RetryQueue {
     }
 
     unload(): void {
+        this._discardPendingReplayHandoff()
         if (this._poller) {
             clearTimeout(this._poller)
             this._poller = undefined

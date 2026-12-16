@@ -302,29 +302,65 @@ describe('RetryQueue', () => {
             expect(mockTransport.mock.lastCall?.[0].transport).toBe('sendBeacon')
         })
 
-        it.each([{ disable_session_recording: true }, { persistence: 'memory' as const }])(
-            'keeps a pending handoff during delayed startup (%j)',
-            async (config) => {
-                const token = uuidv7()
-                const key = 'ph_replay_retry_' + JSON.stringify([token, token])
-                window.sessionStorage.setItem(key, 'pending')
-                const ph = await createPosthogInstance(token, { before_send: undefined, ...config })
-                try {
-                    ph.set_config({ capture_pageview: false })
-                    expect(window.sessionStorage.getItem(key)).toBe('pending')
-                    ph.set_config({ persistence: 'sessionStorage' })
-                    ph.startSessionRecording()
-                    expect(window.sessionStorage.getItem(key)).toBe('pending')
-                    ph.stopSessionRecording()
-                    expect(window.sessionStorage.getItem(key)).toBeNull()
-                } finally {
-                    await ph.shutdown()
+        it.each([
+            { config: { disable_session_recording: true }, action: 'start' },
+            { config: { persistence: 'memory' as const }, action: 'start' },
+            { config: { disable_session_recording: true }, action: 'stop' },
+            { config: { disable_session_recording: true }, action: 'cookieless' },
+            { config: { disable_session_recording: true }, action: 'expire' },
+        ])('clears stored replay on delayed startup ($config) then handles $action', async ({ config, action }) => {
+            const token = uuidv7()
+            const key = 'ph_replay_retry_' + JSON.stringify([token, token])
+            const properties = { token, distinct_id: 'user', $session_id: 'session', $window_id: 'tab' }
+            const request = { batchKey: 'recordings', batchGroup: 'session-tab', url: '/s/' }
+            const first = { event: '$snapshot', uuid: 'first', properties }
+            window.sessionStorage.setItem(
+                key,
+                JSON.stringify({
+                    ...request,
+                    data: [first],
+                    savedAt: Date.now(),
+                    retryAt: Date.now(),
+                    retriesPerformedSoFar: 1,
+                })
+            )
+            const ph = await createPosthogInstance(token, { before_send: undefined, ...config })
+            try {
+                expect(window.sessionStorage.getItem(key)).toBeNull()
+                ph.set_config({ capture_pageview: false })
+                expect(ph._retryQueue?.length).toBe(0)
+                if (action === 'stop') ph.stopSessionRecording()
+                if (action === 'cookieless') {
+                    ph.set_config({ cookieless_mode: 'always' })
+                    ph.set_config({ cookieless_mode: 'on_reject' })
                 }
+                if (action === 'expire') vi.advanceTimersByTime(31 * 60_000)
+                ph.set_config({ persistence: 'sessionStorage' })
+                ph.startSessionRecording()
+                mockTransport.mockClear()
+                ph._send_retriable_request({ ...request, data: [{ ...first, uuid: 'next' }] })
+                vi.advanceTimersByTime(6000)
+                const uploads = mockTransport.mock.calls.filter(([req]) => req.batchKey === 'recordings')
+                expect(uploads.map(([req]) => req.data[0].uuid)).toEqual(
+                    action === 'start' ? ['next', 'first'] : ['next']
+                )
+            } finally {
+                await ph.shutdown()
             }
-        )
+        })
+
+        it('keeps a handoff across an ordinary reload before the recorder sends', () => {
+            failAndLeave('reload')
+            retryQueue = new RetryQueue(mockPosthog as unknown as PostHog)
+            retryQueue.unload()
+            mockTransport.mockClear()
+            loadNextPage()
+            expect(mockTransport.mock.calls.map(([req]) => req.data[0].uuid)).toEqual(['next', 'first'])
+        })
 
         it.each([
             { persistence: 'memory' as const },
+            { cookieless_mode: 'always' as const },
             { before_send: () => null },
             { session_recording: { selectMaskingFn: () => 'masked' as const } },
         ])('clears stored replay on an explicit privacy config change', async (config) => {
@@ -347,6 +383,7 @@ describe('RetryQueue', () => {
             const read = vi.spyOn(Storage.prototype, 'getItem')
             const write = vi.spyOn(Storage.prototype, 'setItem')
             try {
+                // The test helper's default before_send would clear the key independently of cookieless mode.
                 const ph = await createPosthogInstance(token, { cookieless_mode: 'always', before_send: undefined })
                 try {
                     expect(read).not.toHaveBeenCalledWith(key)

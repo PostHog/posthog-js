@@ -5,7 +5,7 @@ export interface SurveyCapturedEvent {
     properties: Properties
 }
 
-/** Event observation and selector registration used by survey and tour triggers. */
+/** Event observation and selector registration used by survey triggers. */
 export interface SurveyActionHost {
     subscribeCapture?: ((listener: (event: string, payload?: SurveyCapturedEvent) => void) => () => void) | undefined
     setElementSelectors?: ((selectors: Set<string>, owner?: object) => void) | undefined

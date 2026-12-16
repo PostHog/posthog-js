@@ -196,7 +196,6 @@ export type PostHogExtensionKind =
     | 'surveys'
     | 'logs'
     | 'conversations'
-    | 'product-tours'
     | 'dead-clicks-autocapture'
     | 'remote-config'
     | 'web-experiments'
