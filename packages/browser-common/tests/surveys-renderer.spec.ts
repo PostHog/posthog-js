@@ -388,6 +388,37 @@ describe('usePopupVisibility close animation path', () => {
         expect(removeSurvey).toHaveBeenCalledTimes(1)
     })
 
+    test('frees the popover slot when the fade starts, and removes the popup when it ends', () => {
+        const container = attachedContainer()
+        const onSurveyClosing = vi.fn()
+        const { result } = renderHook(() =>
+            usePopupVisibility(
+                mockSurvey,
+                host,
+                0,
+                false,
+                removeSurvey,
+                true,
+                { current: container } as any,
+                undefined,
+                undefined,
+                onSurveyClosing
+            )
+        )
+
+        act(() => {
+            result.current.hidePopupWithAnimation()
+        })
+        expect(onSurveyClosing).toHaveBeenCalledWith(mockSurvey)
+        expect(removeSurvey).not.toHaveBeenCalled()
+
+        act(() => {
+            vi.advanceTimersByTime(1000)
+        })
+        expect(onSurveyClosing).toHaveBeenCalledTimes(1)
+        expect(removeSurvey).toHaveBeenCalledTimes(1)
+    })
+
     test('never calls document.startViewTransition (no full-page snapshot on heavy pages)', () => {
         const startViewTransition = vi.fn()
         Object.defineProperty(document, 'startViewTransition', {
@@ -790,6 +821,138 @@ describe('SurveyManager', () => {
             vi.advanceTimersByTime(60_000)
             expect(surveyManager.getTestAPI().surveyTimeouts.has(survey.id)).toBe(false)
             expect(surveyManager.getTestAPI().surveyInFocus).toBe(survey.id)
+        })
+    })
+
+    describe('an explicit popover display while another popover holds focus', () => {
+        const explicitPopover = { displayType: DisplaySurveyType.Popover, ignoreConditions: true, ignoreDelay: false }
+
+        const automaticSurvey = (delaySeconds: number): Survey => ({
+            ...mockSurveys[0],
+            id: 'automatic-survey',
+            appearance: { surveyPopupDelaySeconds: delaySeconds },
+        })
+        const explicitSurvey = (): Survey => ({ ...mockSurveys[0], id: 'explicit-survey', appearance: {} })
+
+        const isOnScreen = (survey: Survey): boolean =>
+            Boolean(
+                document.querySelector(getSurveyContainerClass(survey, true))?.shadowRoot?.querySelector('.ph-survey')
+            )
+
+        afterEach(() => {
+            vi.useRealTimers()
+            document.body.innerHTML = ''
+        })
+
+        it('takes over from an automatic popover that is still counting down its delay', () => {
+            vi.useFakeTimers()
+            const pending = automaticSurvey(10)
+            const explicit = explicitSurvey()
+            host.getSurveys = vi.fn((cb) => cb([pending]))
+
+            // the display loop reserves the automatic survey and starts its 10s delay
+            surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(pending.id)
+            expect(surveyManager.getTestAPI().surveyTimeouts.has(pending.id)).toBe(true)
+
+            act(() => {
+                surveyManager.handlePopoverSurvey(explicit, explicitPopover)
+            })
+
+            // the pending survey's timer is gone, so it cannot render next to the explicit one
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(explicit.id)
+            expect(surveyManager.getTestAPI().surveyTimeouts.has(pending.id)).toBe(false)
+
+            act(() => {
+                vi.advanceTimersByTime(10_000)
+            })
+
+            expect(isOnScreen(explicit)).toBe(true)
+            expect(isOnScreen(pending)).toBe(false)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(explicit.id)
+
+            // closing the explicit survey frees the slot; the superseded survey is still eligible,
+            // so the display loop reserves it again with a fresh delay
+            act(() => {
+                surveyManager.getTestAPI().removeSurveyFromFocus(explicit)
+            })
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(null)
+
+            surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(pending.id)
+            expect(surveyManager.getTestAPI().surveyTimeouts.has(pending.id)).toBe(true)
+        })
+
+        it('does not show the explicit popover while another popover is on screen', () => {
+            const shown = automaticSurvey(0)
+            const explicit = explicitSurvey()
+            host.getSurveys = vi.fn((cb) => cb([shown]))
+
+            act(() => {
+                surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+            })
+            expect(isOnScreen(shown)).toBe(true)
+
+            act(() => {
+                surveyManager.handlePopoverSurvey(explicit, explicitPopover)
+            })
+
+            expect(isOnScreen(explicit)).toBe(false)
+            expect(isOnScreen(shown)).toBe(true)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(shown.id)
+            expect(surveyManager.getTestAPI().surveyIsRendered).toBe(true)
+        })
+
+        it('shows the explicit popover straight after the visitor closes the one on screen', () => {
+            vi.useFakeTimers()
+            const closed = { ...explicitSurvey(), id: 'closed-survey' }
+            const next = explicitSurvey()
+
+            act(() => {
+                surveyManager.handlePopoverSurvey(closed, explicitPopover)
+            })
+            expect(isOnScreen(closed)).toBe(true)
+
+            // the visitor closes it; it fades out before it is removed
+            const closedShadow = document.querySelector(getSurveyContainerClass(closed, true))!.shadowRoot!
+            act(() => {
+                ;(closedShadow.querySelector('.form-cancel') as HTMLButtonElement).click()
+            })
+            expect((closedShadow.querySelector('.ph-survey') as HTMLElement).style.opacity).toBe('0')
+
+            // the app shows the next survey while the closed one is still fading out
+            act(() => {
+                surveyManager.handlePopoverSurvey(next, explicitPopover)
+            })
+            expect(isOnScreen(next)).toBe(true)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(next.id)
+
+            // the end of the fade removes only the closed survey, not the next one's display state
+            act(() => {
+                vi.advanceTimersByTime(1000)
+            })
+            expect(isOnScreen(closed)).toBe(false)
+            expect(isOnScreen(next)).toBe(true)
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(next.id)
+            expect(surveyManager.getTestAPI().surveyIsRendered).toBe(true)
+        })
+
+        it('still re-renders the survey that is already on screen when it is displayed again', () => {
+            const shown = automaticSurvey(0)
+            host.getSurveys = vi.fn((cb) => cb([shown]))
+
+            act(() => {
+                surveyManager.callSurveysAndEvaluateDisplayLogic(true)
+            })
+
+            act(() => {
+                surveyManager.handlePopoverSurvey(shown, { ...explicitPopover, position: SurveyPosition.TopLeft })
+            })
+
+            expect(surveyManager.getTestAPI().surveyInFocus).toBe(shown.id)
+            const { shadow } = retrieveSurveyShadow(shown, host)
+            const container = (shadow as unknown as HTMLElement).querySelector('.ph-survey') as HTMLElement
+            expect(container.style.left).toBe('0px')
         })
     })
 

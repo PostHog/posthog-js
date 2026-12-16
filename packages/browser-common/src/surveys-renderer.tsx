@@ -322,6 +322,13 @@ export class SurveyManager {
         if (!this._host.client?.canCapture) {
             return
         }
+        // Only one popover is on screen at a time. The display loop never gets here while a
+        // survey holds focus, so this only stops an explicit `displaySurvey()` call, and it runs
+        // before anything below overwrites the shown survey's display state.
+        if (this._surveyIsRendered && !isNull(this._surveyInFocus) && this._surveyInFocus !== surveyParam.id) {
+            logger.warn(`Survey ${this._surveyInFocus} is already displayed. Not displaying survey ${surveyParam.id}.`)
+            return
+        }
         const { survey: translatedSurvey, language: surveyLanguage } = this._translateSurveyForRendering(surveyParam)
         this._currentLanguage = surveyLanguage
         this._surveyPopupProps = null
@@ -342,6 +349,7 @@ export class SurveyManager {
             return
         }
 
+        this._supersedePendingSurvey(survey.id)
         this._addSurveyToFocus(survey)
 
         // Calculate position style for NextToTrigger positioning
@@ -365,6 +373,7 @@ export class SurveyManager {
             posthog: this._host,
             survey: survey,
             removeSurveyFromFocus: this._removeSurveyFromFocus,
+            onSurveyClosing: this._releaseClosingSurvey,
             properties: properties,
             style: positionStyle,
             isSurveyCompleted: isSurveyCompleted,
@@ -1119,6 +1128,25 @@ export class SurveyManager {
         this._surveyInFocus = survey.id
     }
 
+    /**
+     * Take the popover slot from a different survey that holds it only as a reservation (still
+     * waiting out its popup delay), so that survey cannot render beside this one when its timer
+     * fires. The superseded survey was never shown: it emits no event and is not marked seen, and
+     * if it is still eligible the display loop reserves it again once the slot is free.
+     *
+     * Only clears the timer and the focus. The caller has already written its own display state
+     * (language, options) over the pending survey's, so this must not reset it as `cancelSurvey` does.
+     */
+    private _supersedePendingSurvey(surveyId: string): void {
+        const pendingSurveyId = this._surveyInFocus
+        if (isNull(pendingSurveyId) || pendingSurveyId === surveyId || this._surveyIsRendered) {
+            return
+        }
+        logger.info(`Survey ${surveyId} supersedes pending survey ${pendingSurveyId}`)
+        this._clearSurveyTimeout(pendingSurveyId)
+        this._surveyInFocus = null
+    }
+
     private _removeSurveyFromDom(survey: Pick<Survey, 'id' | 'type' | 'appearance'>): void {
         try {
             const shadowContainer = document.querySelector(getSurveyContainerClass(survey, true))
@@ -1132,9 +1160,14 @@ export class SurveyManager {
         }
     }
 
-    private _removeSurveyFromFocus = (survey: SurveyWithTypeAndAppearance): void => {
+    /**
+     * Free the popover slot as soon as a popup starts fading out, so a survey shown during the
+     * fade isn't refused as if this one were still on screen. Its DOM stays until the fade ends,
+     * when `_removeSurveyFromFocus` removes it.
+     */
+    private _releaseClosingSurvey = (survey: SurveyWithTypeAndAppearance): void => {
         if (this._surveyInFocus !== survey.id) {
-            logger.error(`Survey ${survey.id} is not in focus. Cannot remove survey ${survey.id}.`)
+            return
         }
         this._clearSurveyTimeout(survey.id)
         this._surveyInFocus = null
@@ -1142,6 +1175,19 @@ export class SurveyManager {
         this._surveyIsRendered = false
         this._surveyPopupProps = null
         this._displayOptions = undefined
+    }
+
+    private _removeSurveyFromFocus = (survey: SurveyWithTypeAndAppearance): void => {
+        this._clearSurveyTimeout(survey.id)
+        // A popup that freed the slot when it started fading out can finish after another survey
+        // took the slot. Then only its own DOM goes; the display state belongs to the other survey.
+        if (isNull(this._surveyInFocus) || this._surveyInFocus === survey.id) {
+            this._surveyInFocus = null
+            this._currentLanguage = null
+            this._surveyIsRendered = false
+            this._surveyPopupProps = null
+            this._displayOptions = undefined
+        }
         this._removeSurveyFromDom(survey)
     }
 
@@ -1392,7 +1438,8 @@ export function usePopupVisibility(
     isPopup: boolean,
     surveyContainerRef?: RefObject<HTMLDivElement>,
     skipShownEvent?: boolean,
-    surveyLanguage?: string | null
+    surveyLanguage?: string | null,
+    onSurveyClosing?: (survey: SurveyWithTypeAndAppearance) => void
 ) {
     const [isPopupVisible, setIsPopupVisible] = useState(
         isPreviewMode || millisecondDelay === 0 || survey.type === SurveyType.ExternalSurvey
@@ -1431,6 +1478,12 @@ export function usePopupVisibility(
         // Committing to the fade now — raise the guard so a second close can't start
         // another animation; the settle timer below clears it.
         isClosingRef.current = true
+
+        // Give up the popover slot now, not when the fade ends, so a survey shown during the
+        // fade isn't turned away as if this one were still on screen.
+        if (isPopup) {
+            onSurveyClosing?.(survey)
+        }
 
         // Fade the popup out with a plain CSS opacity transition scoped to the
         // survey's own container, which lives in an isolated shadow root. We
@@ -1547,6 +1600,8 @@ interface SurveyPopupProps {
     style?: JSX.CSSProperties | undefined
     previewPageIndex?: number | undefined
     removeSurveyFromFocus?: ((survey: SurveyWithTypeAndAppearance) => void) | undefined
+    /** Called when a popup starts fading out; `removeSurveyFromFocus` runs once the fade ends */
+    onSurveyClosing?: ((survey: SurveyWithTypeAndAppearance) => void) | undefined
     isPopup?: boolean | undefined
     onPreviewSubmit?: ((res: string | string[] | number | null) => void) | undefined
     onPreviewBack?: (() => void) | undefined
@@ -1589,6 +1644,7 @@ export function SurveyPopup({
     style = {},
     previewPageIndex,
     removeSurveyFromFocus = () => {},
+    onSurveyClosing,
     isPopup = true,
     onPreviewSubmit = () => {},
     onPreviewBack = () => {},
@@ -1614,7 +1670,8 @@ export function SurveyPopup({
         isPopup,
         surveyContainerRef,
         skipShownEvent,
-        surveyLanguage
+        surveyLanguage,
+        onSurveyClosing
     )
 
     /**
