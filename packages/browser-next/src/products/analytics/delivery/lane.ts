@@ -132,17 +132,7 @@ export class Lane<E> {
     teardown(maxBytes: number): void {
         this._buffer._expireQueue(this._buffer._now())
         const attached = this._delivery
-        if (this._buffer._disposed || !attached || !this._canDeliver(attached)) {
-            return
-        }
-        let teardown: LaneDelivery<E>['teardown']
-        try {
-            teardown = attached.teardown
-        } catch (error) {
-            this._reportError(error)
-            return
-        }
-        if (!teardown) {
+        if (this._buffer._disposed || !attached?.teardown || !this._canDeliver(attached)) {
             return
         }
         const entries = [...(this._buffer._activeEntries ?? []), ...this._buffer._queue]
@@ -150,12 +140,12 @@ export class Lane<E> {
             return
         }
         try {
-            teardown(
+            attached.teardown(
                 entries.map((entry) => entry[1]),
                 Math.max(0, Math.floor(Number.isFinite(maxBytes) ? maxBytes : 0))
             )
         } catch (error) {
-            this._reportError(error)
+            this._onError(error)
         }
     }
 
@@ -169,22 +159,13 @@ export class Lane<E> {
     }
 
     private _cancelActive(): void {
-        try {
-            this._abort?.abort()
-        } catch {
-            // The generation check remains authoritative when abort throws.
-        }
+        this._abort?.abort()
     }
 
     private _clearTimer(): void {
-        const timer = this._timer
-        this._timer = undefined
-        if (timer !== undefined) {
-            try {
-                globalThis.clearTimeout(timer)
-            } catch {
-                // Token and generation checks keep stale timer callbacks harmless.
-            }
+        if (this._timer !== undefined) {
+            globalThis.clearTimeout(this._timer)
+            this._timer = undefined
         }
     }
 
@@ -230,22 +211,6 @@ export class Lane<E> {
             : undefined
     }
 
-    private _reportError(error: unknown): void {
-        try {
-            this._onError(error)
-        } catch {
-            // Reporting must not affect delivery lifecycle.
-        }
-    }
-
-    private _reportAvailable(): void {
-        try {
-            this._onAvailable()
-        } catch (error) {
-            this._reportError(error)
-        }
-    }
-
     private _resolveFlushWaiters(force: boolean): void {
         for (let index = this._flushWaiters.length - 1; index >= 0; index--) {
             const [target, epoch, resolve] = this._flushWaiters[index]!
@@ -266,43 +231,25 @@ export class Lane<E> {
         }
     }
 
-    private _readNumber(get: () => number | undefined, fallback: number, minimum: number): number {
-        try {
-            const value = get()
-            return Math.max(minimum, Math.floor(Number.isFinite(value) ? value! : fallback))
-        } catch (error) {
-            this._reportError(error)
-            return fallback
-        }
-    }
-
     private _readFlushAt(attached: LaneDelivery<E> | undefined): number {
-        return attached ? this._readNumber(() => attached.flushAt, 1, 1) : 1
+        const value = attached?.flushAt
+        return Math.max(1, Math.floor(Number.isFinite(value) ? value! : 1))
     }
 
     private _readFlushInterval(attached: LaneDelivery<E>): number {
-        return this._readNumber(() => attached.flushInterval, 0, 0)
+        const value = attached.flushInterval
+        return Math.max(0, Math.floor(Number.isFinite(value) ? value! : 0))
     }
 
     private _readBatchSize(attached: LaneDelivery<E>): number {
-        try {
-            const value = attached.batchSize
-            return value === undefined
-                ? this._buffer._queue.length
-                : Math.max(1, Math.floor(Number.isFinite(value) ? value : 1))
-        } catch (error) {
-            this._reportError(error)
-            return 1
-        }
+        const value = attached.batchSize
+        return value === undefined
+            ? this._buffer._queue.length
+            : Math.max(1, Math.floor(Number.isFinite(value) ? value : 1))
     }
 
     private _canDeliver(attached: LaneDelivery<E>): boolean {
-        try {
-            return attached.canDeliver?.() ?? true
-        } catch (error) {
-            this._reportError(error)
-            return false
-        }
+        return attached.canDeliver?.() ?? true
     }
 
     private _armTimer(attached: LaneDelivery<E>): void {
@@ -322,22 +269,18 @@ export class Lane<E> {
         const dueAt = head[5] || head[3] + interval
         const delay = Math.max(0, dueAt - this._buffer._now())
         const generation = this._buffer._generation
-        try {
-            this._timer = globalThis.setTimeout(() => {
-                this._timer = undefined
-                if (
-                    !this._buffer._disposed &&
-                    this._delivery === attached &&
-                    this._buffer._generation === generation &&
-                    this._canDeliver(attached)
-                ) {
-                    this._retryBlocked = false
-                    this._beginDrive(true)
-                }
-            }, delay)
-        } catch (error) {
-            this._reportError(error)
-        }
+        this._timer = globalThis.setTimeout(() => {
+            this._timer = undefined
+            if (
+                !this._buffer._disposed &&
+                this._delivery === attached &&
+                this._buffer._generation === generation &&
+                this._canDeliver(attached)
+            ) {
+                this._retryBlocked = false
+                this._beginDrive(true)
+            }
+        }, delay)
     }
 
     private _schedule(): void {
@@ -380,12 +323,7 @@ export class Lane<E> {
         }
         const epoch = ++this._driveEpoch
         const generation = this._buffer._generation
-        let controller: AbortController | undefined
-        try {
-            controller = new AbortController()
-        } catch {
-            // Generation checks still cancel staged work and future attempts.
-        }
+        const controller = typeof globalThis.AbortController === 'function' ? new AbortController() : undefined
         this._abort = controller
         this._activeEpoch = epoch
         const canContinue = (): boolean =>
@@ -427,41 +365,37 @@ export class Lane<E> {
                     }
                     this._buffer._activeEntries = entries
                     this._buffer._activeBytes = entries.reduce((total, entry) => total + entry[2], 0)
-                    let result: LaneDeliveryResult<E> | void
+                    let result: LaneDeliveryResult<E> | undefined
                     let deliveryFailed = false
                     try {
-                        result = await attached.deliver(
-                            entries.map((entry) => entry[1]),
-                            { signal: controller?.signal, canContinue }
-                        )
+                        result =
+                            (await attached.deliver(
+                                entries.map((entry) => entry[1]),
+                                { signal: controller?.signal, canContinue }
+                            )) || undefined
                     } catch (error) {
                         deliveryFailed = true
                         result = { retry: entries.map((entry) => entry[1]) }
-                        this._reportError(error)
+                        this._onError(error)
                     }
 
                     let retryEntries: QueueEntry<E>[] = []
-                    try {
-                        const retry = result ? result.retry : undefined
-                        if (Array.isArray(retry)) {
-                            const selected: QueueEntry<E>[] = []
-                            const length = Math.min(retry.length, entries.length)
-                            for (let index = 0; index < length; index++) {
-                                const retryEvent = retry[index]
-                                const entry = entries.find(
-                                    (candidate) => candidate[1] === retryEvent && !selected.includes(candidate)
-                                )
-                                if (entry) {
-                                    selected.push(entry)
-                                }
+                    const retry = result?.retry
+                    if (Array.isArray(retry)) {
+                        const selected: QueueEntry<E>[] = []
+                        const length = Math.min(retry.length, entries.length)
+                        for (let index = 0; index < length; index++) {
+                            const retryEvent = retry[index]
+                            const entry = entries.find(
+                                (candidate) => candidate[1] === retryEvent && !selected.includes(candidate)
+                            )
+                            if (entry) {
+                                selected.push(entry)
                             }
-                            retryEntries = entries.filter((entry) => selected.includes(entry))
-                        } else if (deliveryFailed) {
-                            retryEntries = entries
                         }
-                    } catch (error) {
+                        retryEntries = entries.filter((entry) => selected.includes(entry))
+                    } else if (deliveryFailed) {
                         retryEntries = entries
-                        this._reportError(error)
                     }
 
                     this._buffer._activeEntries = undefined
@@ -491,7 +425,7 @@ export class Lane<E> {
                     } else {
                         this._updateSettled()
                     }
-                    this._reportAvailable()
+                    this._onAvailable()
                     if (retryEntries.length > 0) {
                         break
                     }

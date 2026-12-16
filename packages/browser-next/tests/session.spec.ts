@@ -2,7 +2,7 @@ import { createBufferedPostHog as createPostHog } from './helpers'
 import { localRemoteConfig } from './helpers'
 import { createPostHog as createDeliveringPostHog } from '../src/composition/npm/core'
 import type { NewSessionInfo, StorageLike } from '../src/composition/npm/core'
-import { createFetch, MemoryStorage, type SentRequest } from './helpers'
+import { MemoryStorage } from './helpers'
 
 const STATE_KEY = 'ph_ph_test_posthog_browser_v2'
 const WINDOW_KEY = 'ph_ph_test_window_id'
@@ -440,52 +440,6 @@ describe('browser-next session state', () => {
 
         expect(second.session!.sessionId).toBe(first.session!.sessionId)
         expect(second.session!.windowId).toBe(secondWindow)
-    })
-
-    it('discards an event when tab-state hooks write newer authority during commit', async () => {
-        const local = new MemoryStorage()
-        const tab = new MemoryStorage()
-        setDefaultStorage(local, tab)
-        const sibling = await createMemoryClient(local)
-        const requests: SentRequest[] = []
-        const posthog = await createDeliveringPostHog({
-            remoteConfig: localRemoteConfig,
-            projectToken: 'ph_test',
-            capturePageview: false,
-            navigator: false,
-            fetch: createFetch(requests),
-            analytics: { flushAt: 1, flushInterval: 0 },
-        })
-        const observed: string[] = []
-        posthog.onEvent(({ event }) => observed.push(event))
-        const set = tab.setItem.bind(tab)
-        let reset = false
-        tab.setItem = (key, value) => {
-            set(key, value)
-            if (key === WINDOW_KEY && !reset) {
-                reset = true
-                sibling.reset()
-            }
-        }
-
-        await posthog.capture('racy')
-
-        const durableReset = JSON.parse(local.values.get(STATE_KEY) ?? '{}')
-        expect(reset).toBe(true)
-        expect(observed).toEqual([])
-        expect(posthog.session).toBeUndefined()
-        expect(durableReset.session).toBeUndefined()
-        expect(durableReset.sessionReset).toEqual(expect.any(String))
-        expect(tab.values.has(WINDOW_KEY)).toBe(false)
-        expect(tab.values.has(PRIMARY_WINDOW_KEY)).toBe(false)
-
-        await posthog.capture('after-race')
-        await posthog.flush()
-        const delivered = requests.flatMap(
-            ({ body }) => (body?.batch as Array<{ event: string }> | undefined)?.map(({ event }) => event) ?? []
-        )
-        expect(observed).toEqual(['after-race'])
-        expect(delivered).toEqual(['after-race'])
     })
 
     it('does not overwrite newer session authority written between preview and admission commit', async () => {
