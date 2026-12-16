@@ -106,6 +106,15 @@ const SIXTY_SECONDS = 60 * 1000
 // Bounds each async flag definition cache provider call, so a provider that never settles cannot stop polling.
 const CACHE_PROVIDER_CALL_TIMEOUT_MS = 10_000
 
+/** Text for a value a provider threw, which may not convert to a string. */
+function describeError(err: unknown): string {
+  try {
+    return String(err)
+  } catch {
+    return Object.prototype.toString.call(err)
+  }
+}
+
 /** An error the SDK raised about a cache provider call, so its message holds no provider data. */
 class CacheProviderCallError extends Error {}
 
@@ -1263,7 +1272,7 @@ class FeatureFlagsPoller {
    */
   private reportCacheProviderError(context: string, err?: unknown): void {
     const ownError = err === undefined || err instanceof CacheProviderCallError
-    const detail = err === undefined ? '' : `: ${err}`
+    const detail = err === undefined ? '' : `: ${describeError(err)}`
     console.warn(`[PostHog] [FEATURE FLAGS] ${context}${ownError ? detail : ' (details in the error event)'}`)
     this.onError?.(new Error(`${context}${detail}`))
   }

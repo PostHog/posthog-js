@@ -931,6 +931,26 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       )
     })
 
+    it('survives a provider shutdown that rejects with a value that cannot become a string', async () => {
+      mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(false)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue(testFlagData)
+      mockCacheProvider.shutdown.mockRejectedValue(Object.create(null))
+      posthog = new PostHog('TEST_API_KEY', {
+        host: 'http://example.com',
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        flagDefinitionCacheProvider: mockCacheProvider,
+        featureFlagsPollingInterval: null,
+        fetchRetryCount: 0,
+      })
+      posthog.on('error', onErrorMock)
+      await posthog.reloadFeatureFlags()
+
+      await expect(posthog.shutdown()).resolves.toBeUndefined()
+      expect(onErrorMock).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'Error during cache shutdown: [object Object]' })
+      )
+    })
+
     it('logs a failing shutdown without an error listener', async () => {
       const warn = vi.mocked(console.warn)
       mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(false)

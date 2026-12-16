@@ -4230,7 +4230,10 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     const resolve = this._consumeWaitUntilCycle()
 
     // Runs alongside the flushes below, so waiting for a flag load in progress can't use up the budget for events.
-    const pollerStopped = this.featureFlagsPoller?.stopPoller(Math.max(0, shutdownDeadlineMs - Date.now()))
+    // Settled straight away, so a failure is never an unhandled rejection while the flushes run.
+    const pollerStopped = this.featureFlagsPoller
+      ?.stopPoller(Math.max(0, shutdownDeadlineMs - Date.now()))
+      .catch((error) => this._events.emit('error', error))
     this.errorTracking.shutdown()
     if (this._metrics) {
       // Send whatever is aggregated in the current window, then clear the flush
