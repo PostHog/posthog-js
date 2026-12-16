@@ -86,6 +86,16 @@ describe('withMcpSessionHeader', () => {
     expect(decodeSessionId(response.headers.get(MCP_SESSION_HEADER))?.clientName).toBe('Claude')
   })
 
+  it.each(['tools/list', 'tools/call'])('skips reading the body when mcp-method declares %s', async (method) => {
+    const request = post({ ...INITIALIZE, method }, { 'mcp-method': method })
+    const clone = vi.spyOn(request, 'clone')
+
+    const response = await withMcpSessionHeader(echoHandler())(request)
+
+    expect(clone).not.toHaveBeenCalled()
+    expect(response.headers.get(MCP_SESSION_HEADER)).toBeNull()
+  })
+
   it('keeps a session id the handler issued itself', async () => {
     const handler = vi.fn(async () => new Response('{}', { headers: { [MCP_SESSION_HEADER]: 'stateful-1' } }))
 
