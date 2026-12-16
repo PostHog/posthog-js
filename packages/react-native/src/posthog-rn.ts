@@ -1274,11 +1274,13 @@ export class PostHog extends PostHogCoreBase {
       !this._loggedNoGzip &&
       this._analyticsCompression === 'gzip' &&
       Platform.OS !== 'web' &&
+      // On Android this is a React Native limit, not a missing plugin, so the hint below doesn't apply.
+      Platform.OS !== 'android' &&
       !isCaptureGzipAvailable()
     ) {
       this._loggedNoGzip = true
       this._logger.info(
-        'Requests are sent uncompressed: gzip on iOS and Android needs @posthog/react-native-plugin 3.0 or later. See https://posthog.com/docs/libraries/react-native'
+        'Requests are sent uncompressed: gzip on iOS needs @posthog/react-native-plugin 3.0 or later. See https://posthog.com/docs/libraries/react-native'
       )
     }
   }
@@ -3348,7 +3350,10 @@ export class PostHog extends PostHogCoreBase {
     return !this._isNativePluginInitialized() && this._isSameProjectAs(owner)
   }
 
-  _resetSessionId(reactNativeSessionReplay: typeof OptionalReactNativePlugin | undefined, sessionId: string): void {
+  _resetSessionId(
+    reactNativeSessionReplay: { endSession(): unknown; startSession(sessionId: string): unknown } | undefined,
+    sessionId: string
+  ): void {
     // _resetSessionId is only called if reactNativeSessionReplay not undefined, but the linter wasn't happy
     if (reactNativeSessionReplay && this._isNativeSessionOwner()) {
       reactNativeSessionReplay.endSession()
@@ -4359,6 +4364,13 @@ export class PostHog extends PostHogCoreBase {
     }
 
     const surveys = response.surveys
+
+    // The cached config returned after a failed fetch has no surveys field, so keep the cached surveys.
+    // After a successful fetch core has already written the survey cache.
+    if (surveys === undefined) {
+      this._logger.info('No surveys in remote config, keeping cached surveys.')
+      return
+    }
 
     // Keep an authoritative empty list distinct from an unavailable survey cache.
     if (Array.isArray(surveys)) {

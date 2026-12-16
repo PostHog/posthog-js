@@ -1,5 +1,62 @@
 # @posthog/mcp
 
+## 1.16.1
+
+### Patch Changes
+
+- [#6217](https://github.com/PostHog/posthog-js/pull/6217) [`b0267ee`](https://github.com/PostHog/posthog-js/commit/b0267eea8492e7016c2276b0a4959c27617e6264) Thanks [@lucasheriques](https://github.com/lucasheriques)! - `withMcpSessionHeader` now mints the session token for a 2025-era `initialize` that carries an `mcp-method: initialize` header, as `mcp-remote` and other newer client libraries send. Before, those clients showed up as "Other" with a new session on every request.
+  (2026-12-16)
+
+## 1.16.0
+
+### Minor Changes
+
+- [#6052](https://github.com/PostHog/posthog-js/pull/6052) [`5c8a0d2`](https://github.com/PostHog/posthog-js/commit/5c8a0d26e2f126bec401967c83dce21fb815adc0) Thanks [@rahulsjha](https://github.com/rahulsjha)! - feat: add `instrumentFetchHandler(handler, posthog)` to capture MCP analytics for a server served through a fetch handler, such as Effect's `HttpRouter.toWebHandler`, Hono or Cloudflare Workers
+  (2026-12-16)
+
+### Patch Changes
+
+- Updated dependencies [[`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb), [`7b3efa0`](https://github.com/PostHog/posthog-js/commit/7b3efa04499a48c7aaa9f28b3774d09b6513bf46), [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3)]:
+  - @posthog/core@1.73.5
+  - posthog-node@6.10.1
+
+## 1.15.1
+
+### Patch Changes
+
+- [#6173](https://github.com/PostHog/posthog-js/pull/6173) [`fa6f5fd`](https://github.com/PostHog/posthog-js/commit/fa6f5fd20ef3c9a344655435e113429a583e532f) Thanks [@abhiramshaji-cyber](https://github.com/abhiramshaji-cyber)! - `posthog.shutdown()` now waits for MCP captures still inside an async `beforeSend`, so `instrumentFastMCP` hosts no longer lose them. This needs posthog-node 5.8.1 or later for `shutdown()`, and 5.39.2 or later for hosts that only call `posthog.flush()`.
+  (2026-12-13)
+
+## 1.15.0
+
+### Minor Changes
+
+- [#6147](https://github.com/PostHog/posthog-js/pull/6147) [`f762d4f`](https://github.com/PostHog/posthog-js/commit/f762d4fb9b0435711b5e7517dd3eeee97cf25a4a) Thanks [@gesh](https://github.com/gesh)! - Record the capabilities a request declares in `_meta` (`io.modelcontextprotocol/clientCapabilities`, MCP revision 2026-07-28) as `$mcp_client_capabilities` on every MCP event of that request, and accept `requestMeta` on every `PostHogMCP` capture method.
+  (2026-12-11)
+
+## 1.14.3
+
+### Patch Changes
+
+- [#6135](https://github.com/PostHog/posthog-js/pull/6135) [`2995a15`](https://github.com/PostHog/posthog-js/commit/2995a15b610140787691f20d8ed1ffa5797d5af6) Thanks [@AyobamiH](https://github.com/AyobamiH)! - An `isError` tool result whose text starts with an error name, such as `TypeError: ...`, is now reported with type `Error` and its full text, the same as when error-message capture is off. Error-tracking groups for these failures may change after upgrading.
+  (2026-12-10)
+
+## 1.14.2
+
+### Patch Changes
+
+- [#6126](https://github.com/PostHog/posthog-js/pull/6126) [`bfb4c35`](https://github.com/PostHog/posthog-js/commit/bfb4c3575d4b837ffb4bd832c0063cc0948c21f5) Thanks [@marandaneto](https://github.com/marandaneto)! - `instrument()` now logs a warning when a high-level `McpServer` comes from an MCP SDK release with known security advisories (`@modelcontextprotocol/sdk` before 1.32.0 or `@modelcontextprotocol/server` before 2.3.0). Instrumentation still proceeds, and the supported peer versions are unchanged.
+  (2026-12-10)
+
+## 1.14.1
+
+### Patch Changes
+
+- [#6099](https://github.com/PostHog/posthog-js/pull/6099) [`9fb10dd`](https://github.com/PostHog/posthog-js/commit/9fb10dd82ff0e08963cd6991bf1bf4b5f57ace88) Thanks [@lucasheriques](https://github.com/lucasheriques)! - Stop masking lowercase names with a number in them, such as `orders_shipped_within_30_days` or `checkout_latency_seconds_p95`, as random keys in `$mcp_parameters`, `$mcp_response` and `$mcp_intent`. A lowercase value of up to 256 characters is now kept when each part is a word of up to 16 letters, one letter and a number (`p95`), a number (`30`), or a number of up to four digits with a short unit (`7d`). Lowercase passphrases and keys whose numbers are separate words, such as `vortex-17-jigsaw-quartz`, have the same shape and are now captured too. Uppercase values, passphrases with digits on their words, mixed-case keys and capitalized passphrases are masked as before.
+  (2026-12-07)
+- Updated dependencies [[`9acf4e3`](https://github.com/PostHog/posthog-js/commit/9acf4e365f27ef0cbf7f36ae53a6fac6fbd916c8)]:
+  - posthog-node@6.8.1
+
 ## 1.14.0
 
 ### Minor Changes

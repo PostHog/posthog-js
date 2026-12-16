@@ -1,6 +1,12 @@
 import type { Mock as VitestMock } from 'vitest'
 import { PostHogMetrics } from '../posthog-metrics'
 import { PostHog } from '../posthog-core'
+import { assignableWindow } from '../utils/globals'
+import '../entrypoints/metrics'
+import Config from '../config'
+import { MetricsClient } from '../extensions/metrics-client'
+import '../entrypoints/network-metrics'
+import { isPostHogXHR } from '../request'
 
 const mockLogger = vi.hoisted(() => ({
     info: vi.fn(),
@@ -256,6 +262,42 @@ describe('posthog-metrics', () => {
         expect(sentRequests()).toHaveLength(0)
     })
 
+    describe('metrics.js is a separate bundle', () => {
+        it("reports through the loading bundle's logger and SDK info", async () => {
+            const createClient = vi.spyOn(assignableWindow.__PosthogExtensions__.metrics!, 'createClient')
+            const libName = Config.LIB_NAME
+            Config.LIB_NAME = 'custom-wrapper-sdk'
+            try {
+                metrics.count('orders_created')
+                await metrics.flush()
+            } finally {
+                Config.LIB_NAME = libName
+            }
+
+            expect(createClient.mock.calls[0][1]!.logger).toBe(mockLogger)
+            createClient.mockRestore()
+            const attrs = sentRequests()[0].data.resourceMetrics[0].resource.attributes
+            expect(attrs).toContainEqual({ key: 'telemetry.sdk.name', value: { stringValue: 'custom-wrapper-sdk' } })
+        })
+
+        it('uses the logger and SDK info it is given', async () => {
+            const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() }
+            const client = new MetricsClient(mockPostHog, {
+                logger: logger as any,
+                sdkInfo: () => ({ name: 'custom-wrapper-sdk', version: '9.9.9' }),
+            })
+
+            client.count('negative_count', -1)
+            client.count('valid_count', 1)
+            await client.flush()
+
+            expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining("Dropping count 'negative_count'"))
+            const attrs = sentRequests()[0].data.resourceMetrics[0].resource.attributes
+            expect(attrs).toContainEqual({ key: 'telemetry.sdk.name', value: { stringValue: 'custom-wrapper-sdk' } })
+            expect(attrs).toContainEqual({ key: 'telemetry.sdk.version', value: { stringValue: '9.9.9' } })
+        })
+    })
+
     describe('network metrics', () => {
         const originalFetch = window.fetch
         const isFetchWrapped = (): boolean => !!(window.fetch as any).__posthog_wrapped__
@@ -321,6 +363,451 @@ describe('posthog-metrics', () => {
                 metrics.onConfigChange()
             }
             expect(isFetchWrapped()).toBe(wrapped)
+        })
+
+        describe('before network-metrics.js loads', () => {
+            let networkMetrics: typeof assignableWindow.__PosthogExtensions__.networkMetrics
+            let loadExternalDependency: VitestMock
+
+            beforeEach(() => {
+                networkMetrics = assignableWindow.__PosthogExtensions__.networkMetrics
+                delete assignableWindow.__PosthogExtensions__.networkMetrics
+                loadExternalDependency = vi.fn()
+                assignableWindow.__PosthogExtensions__.loadExternalDependency = loadExternalDependency
+                ;(mockPostHog.config as any).metrics = { network: true }
+            })
+
+            afterEach(() => {
+                assignableWindow.__PosthogExtensions__.networkMetrics = networkMetrics
+                delete assignableWindow.__PosthogExtensions__.loadExternalDependency
+            })
+
+            const finishLoading = (error?: string): void => {
+                if (!error) {
+                    assignableWindow.__PosthogExtensions__.networkMetrics = networkMetrics
+                }
+                loadExternalDependency.mock.calls[0][2](error)
+            }
+
+            it('wraps fetch once network-metrics.js arrives', () => {
+                metrics.initialize()
+
+                expect(loadExternalDependency).toHaveBeenCalledWith(
+                    mockPostHog,
+                    'network-metrics',
+                    expect.any(Function)
+                )
+                expect(isFetchWrapped()).toBe(false)
+
+                finishLoading()
+
+                expect(isFetchWrapped()).toBe(true)
+            })
+
+            it("passes network-metrics.js this core's check for the SDK's own requests", () => {
+                const start = vi.fn(() => vi.fn())
+                assignableWindow.__PosthogExtensions__.networkMetrics = { start }
+
+                metrics.initialize()
+
+                expect(start).toHaveBeenCalledWith(mockPostHog, isPostHogXHR)
+            })
+
+            it('keeps working when network-metrics.js throws on start', () => {
+                assignableWindow.__PosthogExtensions__.networkMetrics = {
+                    start: () => {
+                        throw new Error('boom')
+                    },
+                }
+
+                expect(() => metrics.initialize()).not.toThrow()
+                expect(isFetchWrapped()).toBe(false)
+            })
+
+            it.each([
+                ['metrics.network is turned off', () => ((mockPostHog.config as any).metrics = { network: false })],
+                ['the extension is disposed', () => metrics.dispose()],
+            ])('does not wrap fetch when %s before network-metrics.js arrives', (_, change) => {
+                metrics.initialize()
+                change()
+
+                finishLoading()
+
+                expect(isFetchWrapped()).toBe(false)
+            })
+
+            it('loads network-metrics.js once, and not again after it fails', () => {
+                metrics.initialize()
+                metrics.onConfigChange()
+                finishLoading('blocked')
+
+                metrics.onConfigChange()
+
+                expect(loadExternalDependency).toHaveBeenCalledTimes(1)
+                expect(isFetchWrapped()).toBe(false)
+            })
+
+            it.each([
+                ['external dependency loading is disabled', { disable_external_dependency_loading: true }],
+                ['the build has no extension loader', {}],
+            ])('does not wrap fetch when %s', (_, config) => {
+                if (!('disable_external_dependency_loading' in config)) {
+                    delete assignableWindow.__PosthogExtensions__.loadExternalDependency
+                }
+                Object.assign(mockPostHog.config, config)
+
+                metrics.initialize()
+
+                expect(loadExternalDependency).not.toHaveBeenCalled()
+                expect(isFetchWrapped()).toBe(false)
+            })
+
+            it('loads network-metrics.js once external dependency loading is re-enabled', () => {
+                Object.assign(mockPostHog.config, { disable_external_dependency_loading: true })
+                metrics.initialize()
+
+                Object.assign(mockPostHog.config, { disable_external_dependency_loading: false })
+                metrics.onConfigChange()
+
+                expect(loadExternalDependency).toHaveBeenCalledTimes(1)
+            })
+        })
+    })
+
+    describe('before metrics.js loads', () => {
+        let lazyMetrics: typeof assignableWindow.__PosthogExtensions__.metrics
+        let loadExternalDependency: VitestMock
+
+        beforeEach(() => {
+            lazyMetrics = assignableWindow.__PosthogExtensions__.metrics
+            delete assignableWindow.__PosthogExtensions__.metrics
+            loadExternalDependency = vi.fn()
+            assignableWindow.__PosthogExtensions__.loadExternalDependency = loadExternalDependency
+        })
+
+        afterEach(() => {
+            assignableWindow.__PosthogExtensions__.metrics = lazyMetrics
+            delete assignableWindow.__PosthogExtensions__.loadExternalDependency
+        })
+
+        const finishLoading = (error?: string): void => {
+            if (!error) {
+                assignableWindow.__PosthogExtensions__.metrics = lazyMetrics
+            }
+            loadExternalDependency.mock.calls[0][2](error)
+        }
+
+        const sentMetrics = (): any[] =>
+            sentRequests().flatMap((request) => request.data.resourceMetrics[0].scopeMetrics[0].metrics)
+
+        it('aggregates samples recorded before metrics.js arrives, as they were when recorded', async () => {
+            const attributes = { route: '/checkout' }
+            metrics.count('orders_created', 2, { attributes })
+            metrics.histogram('api_latency', 187, { unit: 'ms' })
+            attributes.route = '/changed'
+
+            expect(loadExternalDependency).toHaveBeenCalledTimes(1)
+            expect(loadExternalDependency).toHaveBeenCalledWith(mockPostHog, 'metrics', expect.any(Function))
+            finishLoading()
+            await metrics.flush()
+
+            const [count, histogram] = sentMetrics()
+            expect(count.sum.dataPoints[0].asDouble).toBe(2)
+            expect(count.sum.dataPoints[0].attributes).toEqual([{ key: 'route', value: { stringValue: '/checkout' } }])
+            expect(histogram.histogram.dataPoints[0].count).toBe(1)
+        })
+
+        it('flush() waits for metrics.js and then sends', async () => {
+            metrics.count('orders_created')
+            const flushed = metrics.flush()
+
+            finishLoading()
+            await flushed
+
+            expect(sentMetrics()[0].name).toBe('orders_created')
+        })
+
+        it('drops samples recorded while not capturing, even if capturing resumes before metrics.js arrives', async () => {
+            ;(mockPostHog.is_capturing as VitestMock).mockReturnValue(false)
+            metrics.count('opted_out')
+            ;(mockPostHog.is_capturing as VitestMock).mockReturnValue(true)
+            metrics.count('opted_in')
+
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics().map((metric) => metric.name)).toEqual(['opted_in'])
+        })
+
+        it('drops samples beforeSend rejected when recorded, even if the filter changes before metrics.js arrives', async () => {
+            mockPostHog.config.metrics = { beforeSend: (m) => (m.name === 'sensitive' ? null : m) }
+            metrics.count('sensitive')
+            metrics.count('allowed')
+            mockPostHog.config.metrics = {}
+
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics().map((metric) => metric.name)).toEqual(['allowed'])
+        })
+
+        it('keeps beforeSend redactions made when recorded, even if the filter changes before metrics.js arrives', async () => {
+            mockPostHog.config.metrics = {
+                beforeSend: (m) => ({ ...m, attributes: { route: m.attributes?.route ?? '' } }),
+            }
+            metrics.count('orders_created', 1, { attributes: { secret: 's3cr3t', route: '/checkout' } })
+            mockPostHog.config.metrics = {}
+
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics()[0].sum.dataPoints[0].attributes).toEqual([
+                { key: 'route', value: { stringValue: '/checkout' } },
+            ])
+        })
+
+        it('runs beforeSend once per sample queued before metrics.js arrives', async () => {
+            let calls = 0
+            mockPostHog.config.metrics = {
+                beforeSend: (m) => {
+                    calls++
+                    if (!m.attributes?.allow_export) {
+                        return null
+                    }
+                    const { allow_export: _, ...rest } = m.attributes
+                    return { ...m, name: `web.${m.name}`, value: m.value * 1000, attributes: rest }
+                },
+            }
+            metrics.count('orders_created', 2, { attributes: { allow_export: true, route: '/pay' } })
+            finishLoading()
+            await metrics.flush()
+
+            expect(calls).toBe(1)
+            expect(sentMetrics()).toHaveLength(1)
+            expect(sentMetrics()[0].name).toBe('web.orders_created')
+            expect(sentMetrics()[0].sum.dataPoints[0].asDouble).toBe(2000)
+        })
+
+        it('logs and drops a sample whose beforeSend throws before metrics.js arrives', async () => {
+            const error = new Error('boom')
+            mockPostHog.config.metrics = {
+                beforeSend: (m) => {
+                    if (m.name === 'broken') {
+                        throw error
+                    }
+                    return m
+                },
+            }
+            metrics.count('broken')
+            metrics.count('allowed')
+
+            expect(mockLogger.error).toHaveBeenCalledWith('Error in beforeSend function for metric:', error)
+
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics().map((metric) => metric.name)).toEqual(['allowed'])
+        })
+
+        it('ignores option keys that would overwrite the sample fields', async () => {
+            mockPostHog.config.metrics = { beforeSend: (m) => m }
+            metrics.count('orders_created', 2, { name: 'other', type: 'gauge', value: 9 } as any)
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics()[0].name).toBe('orders_created')
+            expect(sentMetrics()[0].sum.dataPoints[0].asDouble).toBe(2)
+        })
+
+        it('waits for init() before loading metrics.js, then sends what was queued', async () => {
+            mockPostHog.__loaded = false
+            metrics.count('before_init')
+            expect(loadExternalDependency).not.toHaveBeenCalled()
+
+            mockPostHog.__loaded = true
+            metrics.initialize()
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics()[0].name).toBe('before_init')
+        })
+
+        it('queues at most 1000 samples', async () => {
+            for (let i = 0; i < 1001; i++) {
+                metrics.count('ticks')
+            }
+
+            finishLoading()
+            await metrics.flush()
+
+            expect(sentMetrics()[0].sum.dataPoints[0].asDouble).toBe(1000)
+        })
+
+        it('keeps working when metrics.js throws on start', async () => {
+            assignableWindow.__PosthogExtensions__.metrics = {
+                createClient: () => {
+                    throw new Error('boom')
+                },
+            }
+
+            expect(() => metrics.count('orders_created')).not.toThrow()
+            expect(() => metrics.count('orders_created')).not.toThrow()
+            expect(loadExternalDependency).not.toHaveBeenCalled()
+            await expect(metrics.flush()).resolves.toBeUndefined()
+        })
+
+        it('settles flush() when replaying the queue throws', async () => {
+            metrics.count('orders_created')
+            const flushed = metrics.flush()
+            assignableWindow.__PosthogExtensions__.metrics = {
+                createClient: () =>
+                    Object.assign(lazyMetrics!.createClient!(mockPostHog), {
+                        recordFiltered: () => {
+                            throw new Error('boom')
+                        },
+                    }),
+            }
+
+            expect(() => loadExternalDependency.mock.calls[0][2]()).toThrow('boom')
+            await expect(flushed).resolves.toBeUndefined()
+        })
+
+        it('sends queued samples before newer ones when metrics.js registers without this load', async () => {
+            metrics.gauge('temp', 10)
+            metrics.count('orders_created', 1)
+            assignableWindow.__PosthogExtensions__.metrics = lazyMetrics
+            metrics.gauge('temp', 20)
+            metrics.count('orders_created', 2)
+            loadExternalDependency.mock.calls[0][2]()
+            await metrics.flush()
+
+            const [gauge, count] = sentMetrics()
+            expect(gauge.gauge.dataPoints[0].asDouble).toBe(20)
+            expect(count.sum.dataPoints[0].asDouble).toBe(3)
+        })
+
+        it('uses an already registered metrics.js at init() instead of loading it', async () => {
+            mockPostHog.__loaded = false
+            metrics.count('before_init')
+            assignableWindow.__PosthogExtensions__.metrics = lazyMetrics
+            mockPostHog.__loaded = true
+            mockPostHog.config.disable_external_dependency_loading = true
+            metrics.initialize()
+            await metrics.flush()
+
+            expect(loadExternalDependency).not.toHaveBeenCalled()
+            expect(mockLogger.warn).not.toHaveBeenCalled()
+            expect(sentMetrics()[0].name).toBe('before_init')
+        })
+
+        it.each([
+            ['opted out', { opt_out_capturing_by_default: true }],
+            ['rejected by beforeSend', { metrics: { beforeSend: () => null } }],
+        ])('does not load metrics.js at init() when every queued sample is %s', (_, config) => {
+            mockPostHog.__loaded = false
+            metrics.count('before_init')
+            mockPostHog.__loaded = true
+            Object.assign(mockPostHog.config, config)
+            if ('opt_out_capturing_by_default' in config) {
+                ;(mockPostHog.is_capturing as VitestMock).mockReturnValue(false)
+            }
+            metrics.initialize()
+
+            expect(loadExternalDependency).not.toHaveBeenCalled()
+        })
+
+        it('runs beforeSend at init() on samples recorded before it', async () => {
+            mockPostHog.__loaded = false
+            metrics.count('before_init')
+            mockPostHog.__loaded = true
+            const beforeSend = vi.fn((m) => ({ ...m, name: `web.${m.name}` }))
+            mockPostHog.config.metrics = { beforeSend }
+            metrics.initialize()
+            finishLoading()
+            await metrics.flush()
+
+            expect(beforeSend).toHaveBeenCalledTimes(1)
+            expect(sentMetrics()[0].name).toBe('web.before_init')
+        })
+
+        it('runs beforeSend once on samples recorded after init() but before a deferred initialize()', async () => {
+            const beforeSend = vi.fn((m) => ({ ...m, name: `web.${m.name}` }))
+            mockPostHog.config.metrics = { beforeSend }
+            metrics.count('orders_created')
+            metrics.initialize()
+            finishLoading()
+            await metrics.flush()
+
+            expect(beforeSend).toHaveBeenCalledTimes(1)
+            expect(sentMetrics()[0].name).toBe('web.orders_created')
+        })
+
+        it('runs beforeSend on samples recorded before init() when metrics.js registers before a deferred initialize()', async () => {
+            mockPostHog.__loaded = false
+            metrics.count('before_init', 1, { attributes: { secret: 's3cr3t', route: '/pay' } })
+            assignableWindow.__PosthogExtensions__.metrics = lazyMetrics
+            mockPostHog.__loaded = true
+            mockPostHog.config.metrics = {
+                beforeSend: (m) => ({ ...m, attributes: { route: m.attributes?.route ?? '' } }),
+            }
+            metrics.count('after_init', 1, { attributes: { route: '/ok' } })
+            await metrics.flush()
+
+            const attributes = sentMetrics().flatMap((metric) => metric.sum.dataPoints[0].attributes)
+            expect(attributes).toEqual([
+                { key: 'route', value: { stringValue: '/pay' } },
+                { key: 'route', value: { stringValue: '/ok' } },
+            ])
+        })
+
+        it.each([
+            ['reset', () => metrics.reset()],
+            ['dispose', () => metrics.dispose()],
+        ])('sends nothing queued before %s', async (_, clear) => {
+            metrics.count('orders_created')
+            clear()
+
+            finishLoading()
+            await metrics.flush()
+
+            expect(mockPostHog._send_request).not.toHaveBeenCalled()
+        })
+
+        it('drops queued samples and stops queueing when metrics.js fails to load', async () => {
+            metrics.count('orders_created')
+            finishLoading('blocked')
+            metrics.count('orders_created')
+            await metrics.flush()
+
+            expect(loadExternalDependency).toHaveBeenCalledTimes(1)
+            expect(mockPostHog._send_request).not.toHaveBeenCalled()
+        })
+
+        it('drops queued samples without rejecting when the loader throws', async () => {
+            loadExternalDependency.mockImplementation(() => {
+                throw new Error('blocked')
+            })
+
+            metrics.count('orders_created')
+            await expect(metrics.flush()).resolves.toBeUndefined()
+
+            expect(mockPostHog._send_request).not.toHaveBeenCalled()
+        })
+
+        it.each([
+            ['external dependency loading is disabled', { disable_external_dependency_loading: true }],
+            ['the build has no extension loader', {}],
+        ])('sends nothing when %s', async (_, config) => {
+            if (!('disable_external_dependency_loading' in config)) {
+                delete assignableWindow.__PosthogExtensions__.loadExternalDependency
+            }
+            Object.assign(mockPostHog.config, config)
+
+            metrics.count('orders_created')
+            await metrics.flush()
+
+            expect(loadExternalDependency).not.toHaveBeenCalled()
+            expect(mockPostHog._send_request).not.toHaveBeenCalled()
         })
     })
 })

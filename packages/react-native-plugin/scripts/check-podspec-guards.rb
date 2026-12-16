@@ -10,6 +10,14 @@ PLUGIN = 'posthog-react-native-plugin'
 def spm_dependency(*, **); end
 def install_modules_dependencies(*); end
 
+# The podspec reads the selected Xcode from `xcodebuild -version`. Fake that one call so
+# the cases don't depend on the Xcode installed on this machine.
+DEFAULT_XCODE = "Xcode 26.6\nBuild version 17F5\n".freeze
+$xcodebuild_output = DEFAULT_XCODE
+def `(command)
+  command.start_with?('xcodebuild -version') ? $xcodebuild_output : super
+end
+
 def evaluate(podfile)
   Pod::Config.instance.instance_variable_set(:@podfile, podfile)
   Pod::Specification.from_file(PODSPEC)
@@ -96,13 +104,50 @@ CASES = {
     platform :ios, '15.1'
     target('App') { pod PLUGIN, path: '..' }
     target('Extension') { pod PLUGIN, path: '..' }
-  }]
+  }],
+  # Each case below is [expected error, Podfile, `xcodebuild -version` output, env].
+  'Xcode 26.2 is rejected' => ['needs Xcode 26.3 or later', proc {
+    platform :ios, '15.1'
+    target('App') { pod PLUGIN, path: '..' }
+  }, "Xcode 26.2\nBuild version 17C52\n", {}],
+  'Xcode 26.3 installs' => [nil, proc {
+    platform :ios, '15.1'
+    target('App') { pod PLUGIN, path: '..' }
+  }, "Xcode 26.3\nBuild version 17C529\n", {}],
+  'Xcode 26.3 Beta installs' => [nil, proc {
+    platform :ios, '15.1'
+    target('App') { pod PLUGIN, path: '..' }
+  }, "Xcode 26.3 Beta\nBuild version 17C5\n", {}],
+  'unreadable xcodebuild output installs' => [nil, proc {
+    platform :ios, '15.1'
+    target('App') { pod PLUGIN, path: '..' }
+  }, "xcode-select: error: tool 'xcodebuild' requires Xcode\n", {}],
+  'Xcode 26.2 installs when no target uses the plugin' => [nil, proc {
+    platform :ios, '15.1'
+    target('App') { pod 'AFNetworking' }
+  }, "Xcode 26.2\nBuild version 17C52\n", {}],
+  'Xcode 26.2 is rejected for a macOS target' => ['needs Xcode 26.3 or later', proc {
+    platform :osx, '12.0'
+    target('MacApp') { pod PLUGIN, path: '..' }
+  }, "Xcode 26.2\nBuild version 17C52\n", {}],
+  'Xcode 26.2 is rejected for a target with no platform line' => ['needs Xcode 26.3 or later', proc {
+    target('App') { pod PLUGIN, path: '..' }
+  }, "Xcode 26.2\nBuild version 17C52\n", {}],
+  'Xcode 26.2 installs with POSTHOG_SKIP_XCODE_VERSION_CHECK=1' => [nil, proc {
+    platform :ios, '15.1'
+    target('App') { pod PLUGIN, path: '..' }
+  }, "Xcode 26.2\nBuild version 17C52\n", { 'POSTHOG_SKIP_XCODE_VERSION_CHECK' => '1' }]
 }.freeze
 
-failures = CASES.reject do |name, (expected, dsl)|
+failures = CASES.reject do |name, (expected, dsl, xcode, env)|
+  $xcodebuild_output = xcode || DEFAULT_XCODE
+  (env || {}).each { |key, value| ENV[key] = value }
   error = evaluate(Pod::Podfile.new(&dsl))
   passed = expected ? error&.include?(expected) : error.nil?
   puts "#{passed ? 'ok  ' : 'FAIL'} #{name}#{passed ? '' : ": got #{error.inspect}"}"
   passed
+ensure
+  (env || {}).each_key { |key| ENV.delete(key) }
+  $xcodebuild_output = DEFAULT_XCODE
 end
 exit(failures.empty? ? 0 : 1)

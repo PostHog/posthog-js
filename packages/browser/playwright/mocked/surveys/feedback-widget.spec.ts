@@ -278,7 +278,7 @@ test.describe('surveys - feedback widget', () => {
 
         await page.locator('.PostHogSurvey-123 textarea').first().type('Because I want to learn more about posthog')
         await page.locator('.PostHogSurvey-123 .form-submit').click()
-        await page.locator('.PostHogSurvey-123 .form-submit').click()
+        await page.locator('.PostHogSurvey-123 .form-skip').click()
 
         await pollUntilEventCaptured(page, 'survey shown')
         await pollUntilEventCaptured(page, 'survey sent')
@@ -427,6 +427,8 @@ test.describe('surveys - feedback widget', () => {
                             start_date: '2021-01-01T00:00:00Z',
                             questions: [openTextQuestion],
                             appearance: {
+                                // Its delayed autofocus must not steal input from the tab survey.
+                                disableAutofocus: true,
                                 position: 'next_to_trigger',
                                 widgetSelector: '.test-surveys',
                                 widgetType: 'selector',
@@ -449,9 +451,10 @@ test.describe('surveys - feedback widget', () => {
         await page.locator('.PostHogSurvey-123').locator('.ph-survey-widget-tab').click()
         await expect(page.locator('.PostHogSurvey-123').locator('.survey-form')).toBeVisible()
 
-        // fill in first survey
-        await page.locator('.PostHogSurvey-123').locator('.survey-form').locator('textarea').fill('first submission')
-        await page.locator('.PostHogSurvey-123').locator('.survey-form').locator('.form-submit').click()
+        const firstForm = page.locator('.PostHogSurvey-123').locator('.survey-form')
+        await firstForm.locator('textarea').fill('first submission')
+        await expect(firstForm.locator('textarea')).toHaveValue('first submission')
+        await firstForm.locator('.form-submit').click()
 
         await pollUntilEventCaptured(page, 'survey sent')
 

@@ -20,7 +20,7 @@ Read the checklist first, then the sections that apply to you.
 - [ ] You call `captureTraceFeedback()` or `captureTraceMetric()`, which now send through `captureAi()` to `/i/v1/ai/events` → [Prepare your proxy](#prepare-your-proxy) and [Send AI events with captureAi](#send-ai-events-with-captureai)
 - [ ] You set `Authorization`, `User-Agent`, `Content-Type`, `Content-Encoding`, or a `PostHog-` header the SDK sets in `requestHeaders`, and expect capture requests to carry it → [Prepare your proxy](#prepare-your-proxy)
 - [ ] You pass a personal API key (`phx_...`) as the project token → [Use a project token](#use-a-project-token)
-- [ ] You build for iOS or Android with React Native older than 0.75, or build for iOS with Xcode older than 26 or a deployment target below iOS 15 → [Check your toolchain](#check-your-toolchain)
+- [ ] You build for iOS or Android with React Native older than 0.75, or build for iOS with Xcode older than 26 (older than 26.3 with CocoaPods) or a deployment target below iOS 15 → [Check your toolchain](#check-your-toolchain)
 - [ ] You send distinct IDs or event names over 200 UTF-8 bytes, such as a JWT as the distinct ID → [Shorten long IDs](#shorten-long-ids)
 - [ ] You read `enabled` from `getFeatureFlagResult()` or `getAllFeatureFlags()` for a flag whose variant is an empty string, or filter on `$active_feature_flags` → [Rename empty variants](#rename-empty-variants)
 
@@ -106,7 +106,7 @@ In 4.x.x, the SDK sent the key to PostHog with its requests. Pass your project t
 
 ### Check your toolchain
 
-`@posthog/react-native-plugin` 3.0.0 or later needs React Native 0.75 or later, Xcode 26 or later, and iOS 15 or later. 5.x.x uses this plugin on iOS and Android (see [Upgrade the native plugin](#upgrade-the-native-plugin)).
+`@posthog/react-native-plugin` 3.0.0 or later needs React Native 0.75 or later, Xcode 26 or later (26.3 or later with CocoaPods), and iOS 15 or later. 5.x.x uses this plugin on iOS and Android (see [Upgrade the native plugin](#upgrade-the-native-plugin)).
 
 The plugin pulls posthog-ios through Swift Package Manager. See its [migration guide](https://github.com/PostHog/posthog-js/blob/main/packages/react-native-plugin/MIGRATION.md) for its own steps.
 

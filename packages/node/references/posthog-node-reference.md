@@ -3487,6 +3487,7 @@ Sync with plugin-server/src/types.ts
 | <a id="event"></a> `event?` | `string` | - |
 | <a id="href"></a> `href?` | `string` | - |
 | <a id="href_matching"></a> `href_matching?` | `ActionStepStringMatching` | **Default** `ActionStepStringMatching.Exact` |
+| <a id="properties"></a> `properties?` | `object`[] | Property filters for action step matching. |
 | <a id="selector"></a> `selector?` | `string` | - |
 | <a id="text"></a> `text?` | `string` | - |
 | <a id="text_matching"></a> `text_matching?` | `ActionStepStringMatching` | **Default** `StringMatching.Exact` |
@@ -5206,10 +5207,11 @@ recorded on the span and rethrown unchanged.
 
 #### Type Declaration
 
-| Name | Type |
-| ------ | ------ |
-| `link?` | `string` \| `null` |
-| `type` | *typeof* `SurveyQuestionType.Link` |
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `hideButton?` | `boolean` | Hides the button, so the survey shows only its text and a close button. Honored only when this is the survey's one question and the survey shows a close button: a web popup or the React Native survey modal. Inline web surveys, and SDKs without support for it, keep the button. |
+| `link?` | `string` \| `null` | - |
+| `type` | *typeof* `SurveyQuestionType.Link` | - |
 
 ### `LogAttributes`
 
@@ -5719,6 +5721,7 @@ differently for cellular cost vs tab-suspension behavior).
 | ------ | ------ | ------ |
 | `__preview_capture_bot_pageviews?` | `boolean` | **Deprecated** Use `__previewCaptureBotPageviews` instead. This property will be removed in the next major version. |
 | `__previewCaptureBotPageviews?` | `boolean` | PREVIEW - MAY CHANGE WITHOUT WARNING - DO NOT USE IN PRODUCTION Enables collection of bot traffic as $bot_pageview events instead of dropping them. When enabled, events with a $raw_user_agent property that matches the bot detection list will have their $pageview event renamed to $bot_pageview. To use this feature, pass the user agent in event properties: `client.capture({ distinctId: 'user_123', event: '$pageview', properties: { $raw_user_agent: req.headers['user-agent'] } })` |
+| `aiTraceSampleRate?` | `number` | Keeps this fraction (0 to 1) of AI traces and drops the rest, deciding per `$ai_trace_id` so every event in a trace is kept or dropped together. Applies to events whose name starts with `$ai_` and that carry a non-blank string `$ai_trace_id`, including one from `withContext()` or `register()`, on every capture method and the `@posthog/ai` integrations. Other events (including `$exception` events from `@posthog/ai`) and AI events without a string trace id are always sent. The `@posthog/ai` OpenTelemetry span processor and exporter are not sampled. Sampling runs before feature flag evaluation and `beforeSend`, so a dropped event makes no `/flags` request and the hook never sees it. `captureAi()` still returns the event's uuid, and `prepareEventMessage()` rejects with `null`. Kept events get `$ai_trace_sample_rate` set to this rate; a rate of 1 turns sampling off and adds no property. PostHog does not yet scale counts or costs by it. When unset, `POSTHOG_AI_TRACE_SAMPLE_RATE` is read. A value that is not a number from 0 to 1 logs one warning and turns sampling off. **Default** `undefined (no sampling)` |
 | `appHost?` | `string` | Your PostHog app host, such as `https://posthog.example.com`. `emails.send` sends there. Needed only when `host` is not PostHog Cloud, for example a reverse proxy, which must not receive the secret key. On PostHog Cloud, the client derives `https://us.posthog.com` or `https://eu.posthog.com` from `host`. When `host` is not PostHog Cloud and `appHost` is not set, every `posthog.emails` call fails with `missing_app_host` and sends nothing. A self-hosted PostHog needs a version from 2026-11-18 or later, and an older one answers email calls with a 404. With `enableLocalEvaluation` on, the client polls flag definitions from `host` with `secretKey`, and `getRemoteConfigPayload()` always sends `secretKey` to `host`. When `host` is a proxy that must not see the key, set `enableLocalEvaluation: false` and don't call `getRemoteConfigPayload()` on this client. |
 | `before_send?` | `BeforeSendFn` \| `BeforeSendFn`[] | **Deprecated** Use `beforeSend` instead. This property will be removed in the next major version. |
 | `beforeSend?` | `BeforeSendFn` \| `BeforeSendFn`[] | Allows modification or dropping of events before they're sent to PostHog. If an array is provided, the functions are run in order. If a function returns null, the event will be dropped. **Remarks** The hook gets a copy of the finished event: the event's own values, then the values filled from context, `register()` and `registerOptions()`, then the values the SDK adds (such as `$is_server`, `$geoip_disable`, feature flag properties and `options.process_person_profile`). It has the final say: it can change or remove any of them, and nothing is added after it. Set `$geoip_disable` in `properties` to change GeoIP; the `disableGeoip` and `groups` fields are already applied to the properties it sees. On `$identify`, `$create_alias`, `$merge_dangerously`, `$groupidentify`, `$set` and `$set_once` events it sees `options.process_person_profile` and no `$process_person_profile` property. Those events get their default from the event name the call used, so a hook that renames an event to one of them must set `options.process_person_profile` itself. |
@@ -5872,6 +5875,66 @@ The part of React Router's `handleError` arguments the handler reads, so `react-
 | ------ | ------ | ------ |
 | <a id="property-handleerror"></a> `handleError?` | (`error`, `args`) => `void` | Your own `handleError`, called for every error after the capture decision, captured or not. Exporting `handleError` replaces React Router's own logging; without this option the handler logs the way React Router does (`console.error`, skipping aborted requests). |
 | <a id="property-shouldcapture"></a> `shouldCapture?` | (`error`, `args`) => `boolean` | Return `false` to skip capturing an error the handler would otherwise capture. It receives the error to capture: for a `data(error, init)` a middleware threw, the `error` inside. |
+
+### `Request`
+
+> **Request** = `object`
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="headers-2"></a> `headers` | `Record`\<`string`, `string` \| `string`[] \| `undefined`\> |
+| <a id="method-1"></a> `method?` | `string` |
+| <a id="originalurl"></a> `originalUrl?` | `string` |
+| <a id="path"></a> `path?` | `string` |
+| <a id="socket"></a> `socket?` | `object` |
+| `socket.remoteAddress?` | `string` |
+| <a id="url-1"></a> `url?` | `string` |
+
+### `Response`
+
+> **Response** = `object`
+
+#### Properties
+
+| Property | Type |
+| ------ | ------ |
+| <a id="destroyed"></a> `destroyed` | `boolean` |
+| <a id="headerssent"></a> `headersSent` | `boolean` |
+| <a id="statuscode-1"></a> `statusCode` | `number` |
+
+#### Methods
+
+##### once()
+
+> **once**(`event`, `listener`): `unknown`
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `event` | `"finish"` \| `"close"` |
+| `listener` | () => `void` |
+
+###### Returns
+
+`unknown`
+
+##### removeListener()
+
+> **removeListener**(`event`, `listener`): `unknown`
+
+###### Parameters
+
+| Parameter | Type |
+| ------ | ------ |
+| `event` | `"finish"` \| `"close"` |
+| `listener` | () => `void` |
+
+###### Returns
+
+`unknown`
 
 ### `ResponseBasedBranching`
 
@@ -6318,6 +6381,7 @@ Options accepted by `startSpan` and `withSpan`.
 | <a id="ratingbuttonactivecolor"></a> `ratingButtonActiveColor?` | `string` |
 | <a id="ratingbuttoncolor"></a> `ratingButtonColor?` | `string` |
 | <a id="shufflequestions"></a> `shuffleQuestions?` | `boolean` |
+| <a id="skipbuttontext"></a> `skipButtonText?` | `string` |
 | <a id="submitbuttoncolor"></a> `submitButtonColor?` | `string` |
 | <a id="submitbuttontext"></a> `submitButtonText?` | `string` |
 | <a id="submitbuttontextcolor"></a> `submitButtonTextColor?` | `string` |
@@ -6403,6 +6467,7 @@ Options accepted by `startSpan` and `withSpan`.
 | <a id="property-introscreendescription"></a> `introScreenDescription?` | `string` |
 | <a id="property-introscreenheader"></a> `introScreenHeader?` | `string` |
 | <a id="property-name-7"></a> `name?` | `string` |
+| <a id="property-skipbuttontext"></a> `skipButtonText?` | `string` |
 | <a id="property-submitbuttontext"></a> `submitButtonText?` | `string` |
 | <a id="property-thankyoumessageclosebuttontext"></a> `thankYouMessageCloseButtonText?` | `string` |
 | <a id="property-thankyoumessagedescription"></a> `thankYouMessageDescription?` | `string` |

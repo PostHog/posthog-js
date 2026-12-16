@@ -101,6 +101,7 @@ const TRANSLATABLE_APPEARANCE_FIELDS = [
   'introScreenButtonText',
   'submitButtonText',
   'backButtonText',
+  'skipButtonText',
 ] as const
 
 type TranslatableAppearanceField = (typeof TRANSLATABLE_APPEARANCE_FIELDS)[number]

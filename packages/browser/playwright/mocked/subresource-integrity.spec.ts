@@ -39,7 +39,6 @@ const baseConfig = {
     disable_surveys: false,
     disable_surveys_automatic_display: true,
     disable_conversations: true,
-    disable_product_tours: true,
     capture_performance: false,
 }
 
@@ -372,4 +371,66 @@ test.describe('require_subresource_integrity', () => {
         expect(result).toBe('Existing script conflicts with prepared script policy')
         expect(state.errors).toEqual([])
     })
+})
+
+test.describe('require_subresource_integrity web experiments', () => {
+    for (const tampered of [false, true]) {
+        test(`web experiment html ${tampered ? 'is skipped when the sanitizer is tampered' : 'applies through the verified sanitizer'}`, async ({
+            page,
+        }) => {
+            const state = await setup(page, {
+                config: {
+                    disable_session_recording: true,
+                    disable_surveys: true,
+                    disable_web_experiments: false,
+                    bootstrap: { featureFlags: { 'sri-experiment': 'test' } },
+                },
+                tamper: tampered ? ['web-experiments.js'] : [],
+            })
+            const target = page.locator('#sri-experiment')
+            await page.evaluate(() => {
+                document.body.insertAdjacentHTML('beforeend', '<div id="sri-experiment">original</div>')
+                const posthog = (window as any).posthog
+                // Automated browsers are detected as bots, and web experiments never render for bots.
+                posthog.experiments._is_bot = () => false
+                posthog.persistence.register({
+                    $web_experiments: [
+                        {
+                            id: 1,
+                            name: 'SRI experiment',
+                            feature_flag_key: 'sri-experiment',
+                            variants: {
+                                test: {
+                                    transforms: [
+                                        {
+                                            selector: '#sri-experiment',
+                                            html: '<b onclick="alert(1)">Sale</b>',
+                                            css: 'color: red',
+                                        },
+                                    ],
+                                },
+                            },
+                        },
+                    ],
+                })
+                posthog.experiments.getWebExperimentsAndEvaluateDisplayLogic()
+            })
+
+            await expect.poll(() => state.staticRequests).toEqual([`/static/${version}/web-experiments.js`])
+            // The CSS is applied in the same pass as the HTML decision, so it signals that the load finished.
+            await expect(target).toHaveAttribute('style', 'color: red')
+            if (tampered) {
+                expect(await page.evaluate(() => window.sriTampered)).toEqual([])
+                expect(await target.innerHTML()).toBe('original')
+            } else {
+                expect(await target.innerHTML()).toBe('<b>Sale</b>')
+            }
+            expect(
+                await page.evaluate(
+                    () => document.querySelector<HTMLScriptElement>('script[src*="/web-experiments.js"]')?.integrity
+                )
+            ).toBe(integrityOf('web-experiments.js'))
+            expect(state.errors).toEqual([])
+        })
+    }
 })

@@ -1,16 +1,40 @@
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http'
-import type { Context } from '@opentelemetry/api'
+import { TraceFlags, type Context } from '@opentelemetry/api'
 import type { SpanProcessor, ReadableSpan, Span } from './types'
 import { BatchSpanProcessor } from '@opentelemetry/sdk-trace-base'
 
-import { redactSpan } from './redact'
-import { stripContent } from './privacy'
+import { prepareSpan } from './prepare'
+import { isFullAiCaptureEnabled, type FullAiCaptureGate } from '../captureAiEvent'
 import { isPrivacyModeEnabled, type PrivacyModeGate } from '../privacyMode'
 import { captureContext, withRequestContext, type CapturedContext, type PostHogContextSource } from './requestContext'
 import { isAISpan } from './spans'
 import { warnIfPostHogAiGatewayOtelAttributes } from '../gatewayWarning'
+import { MAX_SPANS_PER_REQUEST } from './constants'
+import { SerialSpanExporter } from './serialExporter'
+import { PendingExportBudget } from './exportBudget'
 
 const DEFAULT_OTEL_HOST = 'https://us.i.posthog.com'
+const DEFAULT_MAX_QUEUE_SIZE = 2048
+const DEFAULT_EXPORT_TIMEOUT_MILLIS = 30000
+
+function positiveIntFromEnv(name: string): number | undefined {
+  const value = Math.floor(Number(typeof process !== 'undefined' ? process.env?.[name] : undefined))
+  return value >= 1 ? value : undefined
+}
+
+// Honors OTEL_BSP_MAX_EXPORT_BATCH_SIZE, but never past what /i/v0/ai/otel accepts per request.
+function maxExportBatchSize(): number {
+  return Math.min(positiveIntFromEnv('OTEL_BSP_MAX_EXPORT_BATCH_SIZE') ?? MAX_SPANS_PER_REQUEST, MAX_SPANS_PER_REQUEST)
+}
+
+function exportTimeoutMillis(): number {
+  return positiveIntFromEnv('OTEL_BSP_EXPORT_TIMEOUT') ?? DEFAULT_EXPORT_TIMEOUT_MILLIS
+}
+
+// Same resolution as BatchSpanProcessor's default, made explicit so SerialSpanExporter can size its cap to it.
+function maxQueueSize(): number {
+  return positiveIntFromEnv('OTEL_BSP_MAX_QUEUE_SIZE') ?? DEFAULT_MAX_QUEUE_SIZE
+}
 
 function normalizeToken(value?: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
@@ -20,6 +44,8 @@ function normalizeHost(value?: unknown): string {
   const normalizedValue = typeof value === 'string' ? value.trim() : ''
   return normalizedValue || DEFAULT_OTEL_HOST
 }
+
+type ProcessorClient = PostHogContextSource & PrivacyModeGate & FullAiCaptureGate & { readonly apiKey?: string }
 
 export interface PostHogSpanProcessorOptions {
   /**
@@ -41,8 +67,10 @@ export interface PostHogSpanProcessorOptions {
    * The context is captured when a span starts, but its properties are read when the span ends,
    * so mutating a context object while a span is open shows up in the export.
    * Must be the same posthog-node instance you call `withContext` on.
+   * Its `enableFullAiCapture` option also applies here when the client is for this processor's project
+   * (same project token): exported spans then keep base64 media.
    */
-  client?: PostHogContextSource & PrivacyModeGate
+  client?: ProcessorClient
 
   /**
    * Drop prompts, outputs, tool arguments and results, and error messages from exported spans.
@@ -111,7 +139,10 @@ class NoopSpanProcessor implements SpanProcessor {
  */
 export class PostHogSpanProcessor implements SpanProcessor {
   private readonly inner: SpanProcessor
-  private readonly client?: PostHogContextSource & PrivacyModeGate
+  private readonly exporter?: SerialSpanExporter
+  private readonly client?: ProcessorClient
+  private readonly token: string = ''
+  private readonly budget?: PendingExportBudget
   private readonly privacyMode: boolean = false
   private readonly capturedContexts = new WeakMap<ReadableSpan, CapturedContext>()
 
@@ -122,6 +153,7 @@ export class PostHogSpanProcessor implements SpanProcessor {
       this.inner = new NoopSpanProcessor()
       return
     }
+    this.token = token
     this.client = options.client
     this.privacyMode = options.privacyMode === true
 
@@ -129,14 +161,56 @@ export class PostHogSpanProcessor implements SpanProcessor {
       this.inner = options._spanProcessor
     } else {
       const host = new URL(normalizeHost(options.host)).origin
-      const exporter = new OTLPTraceExporter({
-        url: `${host}/i/v0/ai/otel`,
-        headers: {
-          Authorization: `Bearer ${token}`,
+      const queueSize = maxQueueSize()
+      const batchSize = maxExportBatchSize()
+      this.exporter = new SerialSpanExporter(
+        new OTLPTraceExporter({
+          url: `${host}/i/v0/ai/otel`,
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        }),
+        queueSize + batchSize
+      )
+      // BatchSpanProcessor starts every batch's export timer when it hands the batch over, but
+      // SerialSpanExporter sends them one at a time, so the timer covers every batch that can be queued.
+      const queuedBatches = Math.ceil((queueSize + batchSize) / batchSize)
+      const exporter = this.exporter
+      const budget = new PendingExportBudget(queueSize)
+      this.budget = budget
+      this.inner = new BatchSpanProcessor(
+        {
+          export: (spans, resultCallback) => {
+            budget.handedOver(spans)
+            exporter.export(spans, (result) => {
+              budget.settled(spans)
+              resultCallback(result)
+            })
+          },
+          shutdown: () => exporter.shutdown(),
+          forceFlush: () => exporter.forceFlush(),
         },
-      })
-      this.inner = new BatchSpanProcessor(exporter)
+        {
+          maxQueueSize: queueSize,
+          maxExportBatchSize: batchSize,
+          exportTimeoutMillis: queuedBatches * exportTimeoutMillis(),
+        }
+      )
     }
+  }
+
+  // Media is the client's call only for its own project: a client for another project could otherwise
+  // turn on raw media for this processor's destination.
+  private fullAiCaptureEnabled(): boolean {
+    return isFullAiCaptureEnabled(this.client) && normalizeToken(this.client?.apiKey) === this.token
+  }
+
+  // BatchSpanProcessor queues only sampled spans, so only those are counted against the budget.
+  private admit(span: ReadableSpan): boolean {
+    if (!this.budget || (span.spanContext().traceFlags & TraceFlags.SAMPLED) === 0) {
+      return true
+    }
+    return this.budget.admit(span)
   }
 
   onStart(span: Span, parentContext: Context): void {
@@ -156,16 +230,33 @@ export class PostHogSpanProcessor implements SpanProcessor {
     if (isAISpan(span)) {
       warnIfPostHogAiGatewayOtelAttributes(span.attributes)
       const contextual = captured ? withRequestContext(span, captured) : span
-      const shareable = isPrivacyModeEnabled(this.client, this.privacyMode) ? stripContent(contextual) : contextual
-      this.inner.onEnd(redactSpan(shareable))
+      const prepared = prepareSpan(contextual, {
+        privacyMode: isPrivacyModeEnabled(this.client, this.privacyMode),
+        fullAiCapture: this.fullAiCaptureEnabled(),
+      })
+      if (prepared && this.admit(prepared)) {
+        this.inner.onEnd(prepared)
+      }
     }
   }
 
-  shutdown(): Promise<void> {
-    return this.inner.shutdown()
+  // BatchSpanProcessor skips exporter.shutdown() when its final flush rejects.
+  async shutdown(): Promise<void> {
+    try {
+      await this.inner.shutdown()
+    } finally {
+      await this.exporter?.shutdown()
+    }
   }
 
-  forceFlush(): Promise<void> {
-    return this.inner.forceFlush()
+  // BatchSpanProcessor.forceFlush only drains its queue; a full batch it already exported on its own
+  // may still be in flight or queued in the exporter, so wait for the exporter too, even when the
+  // flush rejects (a failed batch or its per-batch timeout) while later batches are still queued.
+  async forceFlush(): Promise<void> {
+    try {
+      await this.inner.forceFlush()
+    } finally {
+      await this.exporter?.forceFlush()
+    }
   }
 }

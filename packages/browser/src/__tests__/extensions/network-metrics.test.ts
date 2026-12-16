@@ -58,7 +58,7 @@ describe('network metrics', () => {
 
     const start = (network: NetworkMetricsConfig | boolean = true): void => {
         mockPostHog.config.metrics = { network }
-        stop = startNetworkMetrics(mockPostHog)
+        stop = startNetworkMetrics(mockPostHog, isPostHogXHR)
     }
 
     const recorded = (): any[] => histogram.mock.calls
@@ -338,7 +338,7 @@ describe('network metrics', () => {
             } as unknown as PostHog
 
             start()
-            const stopOther = startNetworkMetrics(other)
+            const stopOther = startNetworkMetrics(other, isPostHogXHR)
             try {
                 await window.fetch('https://api.example.com/customer')
 

@@ -187,7 +187,7 @@ test.describe('surveys - core display logic', () => {
 
         await page.locator('.PostHogSurvey-12345').locator('textarea').fill('Great job!')
         await page.locator('.PostHogSurvey-12345').locator('.form-submit').click()
-        await page.locator('.PostHogSurvey-12345').locator('.form-submit').click()
+        await page.locator('.PostHogSurvey-12345').locator('.form-skip').click()
 
         await expect(page.locator('.PostHogSurvey-12345').locator('.thank-you-message')).toBeVisible()
         await page.locator('.PostHogSurvey-12345').locator('.form-submit').click()

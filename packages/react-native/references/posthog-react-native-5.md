@@ -226,7 +226,7 @@ The optional `@posthog/react-native-plugin` package needs `posthog-ios`. Choose 
 
 | Path                       | Requirements                                                                                             | Setup                                                                                                                         |
 | -------------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| CocoaPods                  | React Native 0.75 or later and Xcode 26 or later                                                         | Run `pod install` in `ios`. The plugin podspec resolves `posthog-ios` 4.0 through Swift Package Manager. This is the default. |
+| CocoaPods                  | React Native 0.75 or later and Xcode 26.3 or later                                                       | Run `pod install` in `ios`. The plugin podspec resolves `posthog-ios` 4.0 through Swift Package Manager. This is the default. |
 | Full Swift Package Manager | `@posthog/react-native-plugin` 3.0 or later, Xcode 26 or later, and an iOS 15 or later deployment target | Run `npx react-native spm add --deintegrate --yes` in `ios`. Don't run `pod install`.                                         |
 
 The full path uses React Native's experimental integration without CocoaPods. Every native dependency in your app must support it. `--deintegrate` removes CocoaPods from the iOS project, so commit or back up the project first. PostHog verifies this path with an iOS-only React Native 0.87.1 app and React Native Community CLI 20.2.0. It is not verified with Expo.
@@ -2211,18 +2211,19 @@ Surveys that rely on these conditions don't appear.
 
 #### Parameters
 
-| Parameter | Type |
-| ------ | ------ |
-| `options` | \{ `appearance`: `SurveyAppearanceTheme`; `client?`: `PostHog`; `initialProgress?`: `SurveyProgress`; `onProgressChange?`: (`progress`, `completed`) => `boolean`; `onResponsesChange?`: (`responses`) => `void`; `onSubmit`: () => `void`; `styleOverrides?`: `StyleProp`\<`ViewStyle`\>; `survey`: `Survey`; `surveyLanguage?`: `string` \| `null`; \} |
-| `options.appearance` | `SurveyAppearanceTheme` |
-| `options.client?` | `PostHog` |
-| `options.initialProgress?` | `SurveyProgress` |
-| `options.onProgressChange?` | (`progress`, `completed`) => `boolean` |
-| `options.onResponsesChange?` | (`responses`) => `void` |
-| `options.onSubmit` | () => `void` |
-| `options.styleOverrides?` | `StyleProp`\<`ViewStyle`\> |
-| `options.survey` | `Survey` |
-| `options.surveyLanguage?` | `string` \| `null` |
+| Parameter | Type | Description |
+| ------ | ------ | ------ |
+| `options` | \{ `appearance`: `SurveyAppearanceTheme`; `client?`: `PostHog`; `hasCloseButton?`: `boolean`; `initialProgress?`: `SurveyProgress`; `onProgressChange?`: (`progress`, `completed`) => `boolean`; `onResponsesChange?`: (`responses`) => `void`; `onSubmit`: () => `void`; `styleOverrides?`: `StyleProp`\<`ViewStyle`\>; `survey`: `Survey`; `surveyLanguage?`: `string` \| `null`; \} | - |
+| `options.appearance` | `SurveyAppearanceTheme` | - |
+| `options.client?` | `PostHog` | - |
+| `options.hasCloseButton?` | `boolean` | Set when the surrounding UI renders a close button. A link question with `hideButton` hides its button only then, because closing is the respondent's only way out of it. |
+| `options.initialProgress?` | `SurveyProgress` | - |
+| `options.onProgressChange?` | (`progress`, `completed`) => `boolean` | - |
+| `options.onResponsesChange?` | (`responses`) => `void` | - |
+| `options.onSubmit` | () => `void` | - |
+| `options.styleOverrides?` | `StyleProp`\<`ViewStyle`\> | - |
+| `options.survey` | `Survey` | - |
+| `options.surveyLanguage?` | `string` \| `null` | - |
 
 #### Returns
 
@@ -2509,6 +2510,7 @@ Sync with plugin-server/src/types.ts
 | <a id="event"></a> `event?` | `string` | - |
 | <a id="href"></a> `href?` | `string` | - |
 | <a id="href_matching"></a> `href_matching?` | `ActionStepStringMatching` | **Default** `ActionStepStringMatching.Exact` |
+| <a id="properties"></a> `properties?` | `object`[] | Property filters for action step matching. |
 | <a id="selector"></a> `selector?` | `string` | - |
 | <a id="text"></a> `text?` | `string` | - |
 | <a id="text_matching"></a> `text_matching?` | `ActionStepStringMatching` | **Default** `StringMatching.Exact` |
@@ -2623,7 +2625,7 @@ This is the interface exposed to the `before_send` hook, matching the web SDK's 
 | <a id="set_once"></a> `$set_once?` | `PostHogEventProperties` | Properties to set on the person only once (does not override existing values) |
 | <a id="event-1"></a> `event` | `string` | The name of the event |
 | <a id="options"></a> `options?` | `object` | Settings that tell PostHog how to process the event, sent apart from its properties. |
-| <a id="properties"></a> `properties?` | `PostHogEventProperties` | Properties associated with the event (optional to allow compatibility with Node SDK's EventMessage) |
+| <a id="properties-1"></a> `properties?` | `PostHogEventProperties` | Properties associated with the event (optional to allow compatibility with Node SDK's EventMessage) |
 | <a id="timestamp"></a> `timestamp?` | `Date` | Timestamp for the event |
 | <a id="uuid"></a> `uuid?` | `string` | UUID for the event (optional to allow compatibility with Node SDK's EventMessage). Must be a valid UUID. |
 
@@ -2741,10 +2743,11 @@ Result of evaluating a feature flag, including both the flag value and its paylo
 
 #### Type Declaration
 
-| Name | Type |
-| ------ | ------ |
-| `link?` | `string` \| `null` |
-| `type` | *typeof* `SurveyQuestionType.Link` |
+| Name | Type | Description |
+| ------ | ------ | ------ |
+| `hideButton?` | `boolean` | Hides the button, so the survey shows only its text and a close button. Honored only when this is the survey's one question and the survey shows a close button: a web popup or the React Native survey modal. Inline web surveys, and SDKs without support for it, keep the button. |
+| `link?` | `string` \| `null` | - |
+| `type` | *typeof* `SurveyQuestionType.Link` | - |
 
 ### `LogAttributes`
 
@@ -3526,6 +3529,7 @@ React Native survey appearance, including native-only text scaling options.
 | <a id="property-ratingbuttonactivecolor"></a> `ratingButtonActiveColor?` | `string` | - | - | `SurveyAppearance.ratingButtonActiveColor` |
 | <a id="property-ratingbuttoncolor"></a> `ratingButtonColor?` | `string` | - | - | `SurveyAppearance.ratingButtonColor` |
 | <a id="property-shufflequestions"></a> `shuffleQuestions?` | `boolean` | - | - | `SurveyAppearance.shuffleQuestions` |
+| <a id="property-skipbuttontext"></a> `skipButtonText?` | `string` | - | - | `SurveyAppearance.skipButtonText` |
 | <a id="property-submitbuttoncolor"></a> `submitButtonColor?` | `string` | - | - | `SurveyAppearance.submitButtonColor` |
 | <a id="property-submitbuttontext"></a> `submitButtonText?` | `string` | - | - | `SurveyAppearance.submitButtonText` |
 | <a id="property-submitbuttontextcolor"></a> `submitButtonTextColor?` | `string` | - | - | `SurveyAppearance.submitButtonTextColor` |
@@ -3571,6 +3575,7 @@ React Native survey appearance, including native-only text scaling options.
 | <a id="ratingbuttonactivecolor"></a> `ratingButtonActiveColor?` | `string` |
 | <a id="ratingbuttoncolor"></a> `ratingButtonColor?` | `string` |
 | <a id="shufflequestions"></a> `shuffleQuestions?` | `boolean` |
+| <a id="skipbuttontext"></a> `skipButtonText?` | `string` |
 | <a id="submitbuttoncolor"></a> `submitButtonColor?` | `string` |
 | <a id="submitbuttontext"></a> `submitButtonText?` | `string` |
 | <a id="submitbuttontextcolor"></a> `submitButtonTextColor?` | `string` |
@@ -3720,6 +3725,7 @@ fixed-width button and has nowhere to grow.
 | <a id="property-introscreendescription"></a> `introScreenDescription?` | `string` |
 | <a id="property-introscreenheader"></a> `introScreenHeader?` | `string` |
 | <a id="property-name-4"></a> `name?` | `string` |
+| <a id="property-skipbuttontext"></a> `skipButtonText?` | `string` |
 | <a id="property-submitbuttontext"></a> `submitButtonText?` | `string` |
 | <a id="property-thankyoumessageclosebuttontext"></a> `thankYouMessageCloseButtonText?` | `string` |
 | <a id="property-thankyoumessagedescription"></a> `thankYouMessageDescription?` | `string` |
