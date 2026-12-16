@@ -268,6 +268,7 @@ export interface LazyLoadedMetricsInterface {
 export interface LazyLoadedDeadClicksAutocaptureInterface {
     start: (observerTarget: Node) => void
     stop: () => void
+    discardPending?: () => void
 }
 
 export interface LazyLoadedConversationsInterface {

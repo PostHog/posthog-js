@@ -4127,6 +4127,8 @@ export class PostHog implements PostHogInterface {
 
         if (!isConsentTransition) {
             this.consent.reset()
+            // Dead clicks queued before the reset belong to the old identity.
+            this.deadClicksAutocapture?.discardPending()
         }
 
         if (!isConsentTransition && wasCapturing && !this.is_capturing()) {
@@ -5091,6 +5093,7 @@ export class PostHog implements PostHogInterface {
         if (!this.is_capturing()) {
             this.logs?._onOptOut()
             this.heatmaps?.discardPending()
+            this.deadClicksAutocapture?.discardPending()
             this.exceptionObserver?.reset()
         }
 
@@ -5188,6 +5191,7 @@ export class PostHog implements PostHogInterface {
             this._syncCookielessIdentity()
         } else {
             this.heatmaps?.discardPending()
+            this.deadClicksAutocapture?.discardPending()
         }
 
         this.consent.optInOut(true)
@@ -5265,6 +5269,10 @@ export class PostHog implements PostHogInterface {
         this._sync_opt_out_with_persistence()
 
         if (this.config.cookieless_mode === COOKIELESS_ON_REJECT) {
+            // a repeated reject keeps the cookieless identity, so its pending clicks stay valid
+            if (this.get_distinct_id() !== COOKIELESS_SENTINEL_VALUE) {
+                this.deadClicksAutocapture?.discardPending()
+            }
             this._enterCookielessMode()
         } else {
             // opt_in_capturing() runs the same check, which starts a new recording
@@ -5418,6 +5426,7 @@ export class PostHog implements PostHogInterface {
      */
     clear_opt_in_out_capturing(): void {
         this.consent.reset()
+        this.deadClicksAutocapture?.discardPending()
         this._sync_opt_out_with_persistence()
         this._startReplayIfConsentAllows()
     }
