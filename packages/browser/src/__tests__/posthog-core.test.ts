@@ -1648,6 +1648,7 @@ describe('posthog core', () => {
             posthog.sessionRecording = {
                 started: true,
                 tryAddCustomEvent: addCustomEvent,
+                startIfEnabledOrStop: vi.fn(),
                 discardHeldDataOnStop: vi.fn(),
                 dispose: vi.fn(),
                 flushBeforeIdentityReset: vi.fn(),
