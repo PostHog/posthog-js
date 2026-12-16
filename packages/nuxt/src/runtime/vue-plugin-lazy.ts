@@ -22,14 +22,16 @@ export default defineNuxtPlugin({
     onNuxtReady(async () => {
       try {
         const posthog = (await import('posthog-js')).default
-        if (!posthog.__loaded) {
-          posthog.init(posthogCommon.publicKey, {
-            api_host: posthogCommon.host,
-            ...posthogClientConfig,
-          })
-          if (posthogCommon.debug) {
-            posthog.debug(true)
-          }
+        // Like the eager plugin, leave a client that something else initialized alone.
+        if (posthog.__loaded) {
+          return
+        }
+        posthog.init(posthogCommon.publicKey, {
+          api_host: posthogCommon.host,
+          ...posthogClientConfig,
+        })
+        if (posthogCommon.debug) {
+          posthog.debug(true)
         }
         client.value = posthog
       } catch (error) {

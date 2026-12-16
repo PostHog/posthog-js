@@ -136,6 +136,19 @@ async function testLazyPluginInitializesWhenNuxtIsReady() {
   assert.deepEqual(posthog.captureExceptionCalls, [[lateError, { info: 'setup function' }]])
 }
 
+async function testLazyPluginLeavesAnAlreadyInitializedClientAlone() {
+  const posthog = fakePostHog()
+  posthog.__loaded = true
+  const { nuxtApp, provide, ready } = loadLazyPlugin(posthog)
+
+  await ready()
+  nuxtApp.hooks['vue:error'][0](new Error('after ready'), {}, 'render function')
+
+  assert.equal(provide.posthog(), undefined)
+  assert.deepEqual(posthog.initCalls, [])
+  assert.deepEqual(posthog.captureExceptionCalls, [])
+}
+
 async function testLazyPluginLogsWhenPostHogFailsToLoad() {
   const loadError = new Error('Failed to fetch dynamically imported module')
   // Getter so the transpiled `await import()` (a Promise around require) rejects like a failed chunk load.
@@ -260,6 +273,7 @@ function testFeatureFlagComposableReadsEagerClientSynchronously() {
 }
 testEagerVueErrorHandlerCapturesInfoString()
 await testLazyPluginInitializesWhenNuxtIsReady()
+await testLazyPluginLeavesAnAlreadyInitializedClientAlone()
 await testLazyPluginLogsWhenPostHogFailsToLoad()
 await testLazyPluginLogsWhenInitThrows()
 await testFeatureFlagComposablePicksUpLateClient()
