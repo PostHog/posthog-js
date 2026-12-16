@@ -259,7 +259,13 @@ export interface IPostHog extends Client, Readonly<Partial<BrowserProducts>>, Di
     resetGroups(): void
     /** Enables person processing for the current identity without identifying it. */
     createPersonProfile(): void
-    /** Sets person properties for the current identity. */
+    /**
+     * Sets person properties for the current identity.
+     *
+     * With `personProfiles: 'identified_only'`, calling this for an anonymous user creates a person profile and
+     * keeps person processing on until `reset()`, so their later events are billed as identified events even if
+     * they never sign in. To avoid that, pass the properties to `identify` once you know who the user is.
+     */
     setPersonProperties(set?: Record<string, unknown>, setOnce?: Record<string, unknown>): void
     /** Removes person properties from the current identity. */
     unsetPersonProperties(names: string | readonly string[]): void

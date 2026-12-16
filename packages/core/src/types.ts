@@ -203,8 +203,15 @@ export type PostHogCoreOptions = {
    * Determines when to create Person Profiles for users.
    *
    * - 'always': Always create a person profile for every user (anonymous and identified).
-   * - 'identified_only': Only create a person profile when the user is identified via identify(), alias(), or group().
-   *   Events captured before identification will NOT have person profiles and will be anonymous events.
+   * - 'identified_only': Only create a person profile once identify(), alias(), group(), groupIdentify(),
+   *   setPersonProperties(), unsetPersonProperties() or createPersonProfile() is called.
+   *   Events captured before that are anonymous events without person profiles.
+   *   Any of these calls also enables person processing for an anonymous user. This is stored and stays on until
+   *   reset(), so the call and every later event from that user are processed and billed as identified events,
+   *   even if they never sign in. This is intentional, so person properties are never lost.
+   *   To keep anonymous users personless, pass person properties to identify() instead of calling
+   *   setPersonProperties() before it. To target feature flags without creating a profile, use
+   *   setPersonPropertiesForFlags().
    * - 'never': Never create person profiles. identify(), alias(), and group() will be no-ops.
    *
    * @default 'identified_only'
