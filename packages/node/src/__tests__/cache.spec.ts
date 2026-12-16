@@ -870,7 +870,7 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       [
         'shouldFetchFlagDefinitions',
         () => mockCacheProvider.shouldFetchFlagDefinitions.mockRejectedValue(new Error('redis down')),
-        'Error in shouldFetchFlagDefinitions: Error: redis down',
+        'Error in shouldFetchFlagDefinitions',
       ],
       [
         'getFlagDefinitions',
@@ -878,7 +878,7 @@ describe('FlagDefinitionCacheProvider Integration', () => {
           mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(false)
           mockCacheProvider.getFlagDefinitions.mockRejectedValue(new Error('redis down'))
         },
-        'Failed to load from cache: Error: redis down',
+        'Failed to load from cache',
       ],
       [
         'onFlagDefinitionsReceived',
@@ -886,7 +886,7 @@ describe('FlagDefinitionCacheProvider Integration', () => {
           mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(true)
           mockCacheProvider.onFlagDefinitionsReceived.mockRejectedValue(new Error('redis down'))
         },
-        'Failed to store in cache: Error: redis down',
+        'Failed to store in cache',
       ],
     ])('logs a failing %s without an error listener', async (_method, setUp, message) => {
       const warn = vi.mocked(console.warn)
@@ -901,9 +901,34 @@ describe('FlagDefinitionCacheProvider Integration', () => {
         fetchRetryCount: 0,
       })
 
+      posthog.on('error', onErrorMock)
+
       await posthog.reloadFeatureFlags()
 
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining(message))
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(`${message} (details in the error event)`))
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('redis down'))
+      expect(onErrorMock).toHaveBeenCalledWith(expect.objectContaining({ message: `${message}: Error: redis down` }))
+    })
+
+    it('logs the full message of an error the SDK raised itself', async () => {
+      const warn = vi.mocked(console.warn)
+      warn.mockClear()
+      mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(false)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue('not-an-object' as unknown as FlagDefinitionCacheData)
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+      posthog = new PostHog('TEST_API_KEY', {
+        host: 'http://example.com',
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        flagDefinitionCacheProvider: mockCacheProvider,
+        featureFlagsPollingInterval: null,
+        fetchRetryCount: 0,
+      })
+
+      await posthog.reloadFeatureFlags()
+
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('Failed to load from cache: Error: malformed flag definitions')
+      )
     })
 
     it('logs a failing shutdown without an error listener', async () => {
@@ -923,7 +948,10 @@ describe('FlagDefinitionCacheProvider Integration', () => {
 
       await posthog.shutdown()
 
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Error during cache shutdown: Error: redis down'))
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('Error during cache shutdown (details in the error event)')
+      )
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('redis down'))
     })
   })
 
@@ -1011,10 +1039,13 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       await reload
       warn.mockClear()
 
-      const shutdown = posthog.shutdown(1000)
-      await vi.advanceTimersByTimeAsync(1000)
-      await shutdown
+      let shutdownDone = false
+      const shutdown = posthog.shutdown(1000).then(() => (shutdownDone = true))
+      await vi.advanceTimersByTimeAsync(0)
 
+      // The abandoned call isn't waited for, so the shutdown budget is left for events.
+      expect(shutdownDone).toBe(true)
+      await shutdown
       expect(mockCacheProvider.shutdown).not.toHaveBeenCalled()
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('Skipped cache provider shutdown'))
 
