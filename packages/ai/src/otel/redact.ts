@@ -5,26 +5,30 @@ import { BinaryContentRedactor } from '../sanitization/binary_content_redactor'
 import { withAttributes } from './spans'
 import { isToolDefinitionAttribute, redactToolDefinitionCredentials } from './toolDefinitions'
 
-// Deliberately always redacts here — the OTLP export path has no per-client passthrough gate.
 const redactor = new BinaryContentRedactor()
 
-export function redactSpan(span: ReadableSpan): ReadableSpan {
-  const attributes = span.attributes ? redactAttributes(span.attributes) : span.attributes
-  const events = span.events ? redactEvents(span.events) : span.events
+export type RedactSpanOptions = {
+  /** Replace base64 media with placeholders. Tool-definition credentials are redacted either way. */
+  redactMedia: boolean
+}
+
+export function redactSpan(span: ReadableSpan, options: RedactSpanOptions): ReadableSpan {
+  const attributes = span.attributes ? redactAttributes(span.attributes, options) : span.attributes
+  const events = span.events ? redactEvents(span.events, options) : span.events
   if (attributes === span.attributes && events === span.events) {
     return span
   }
   return withAttributes(span, attributes, events)
 }
 
-function redactAttributes(attributes: Attributes): Attributes {
+function redactAttributes(attributes: Attributes, options: RedactSpanOptions): Attributes {
   let changed = false
   const out: Attributes = {}
   for (const key of Object.keys(attributes)) {
     const original = attributes[key]
     const value =
       original !== undefined && isToolDefinitionAttribute(key) ? redactToolDefinitionCredentials(original) : original
-    const redacted = value === undefined ? value : redactAttributeValue(value)
+    const redacted = value === undefined || !options.redactMedia ? value : redactAttributeValue(value)
     if (redacted !== original) {
       changed = true
     }
@@ -33,13 +37,13 @@ function redactAttributes(attributes: Attributes): Attributes {
   return changed ? out : attributes
 }
 
-function redactEvents(events: TimedEvent[]): TimedEvent[] {
+function redactEvents(events: TimedEvent[], options: RedactSpanOptions): TimedEvent[] {
   let changed = false
   const out = events.map((event) => {
     if (!event.attributes) {
       return event
     }
-    const attributes = redactAttributes(event.attributes)
+    const attributes = redactAttributes(event.attributes, options)
     if (attributes === event.attributes) {
       return event
     }

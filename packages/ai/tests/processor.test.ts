@@ -7,6 +7,15 @@ vi.mock('@opentelemetry/exporter-trace-otlp-http', () => ({
   OTLPTraceExporter: vi.fn(),
 }))
 
+const OTEL_IMAGE_BASE64 = 'A'.repeat(2000)
+const OTEL_IMAGE_MESSAGES = JSON.stringify([
+  { role: 'user', parts: [{ type: 'blob', modality: 'image', mime_type: 'image/png', content: OTEL_IMAGE_BASE64 }] },
+])
+
+function blobContent(span: ReadableSpan): unknown {
+  return JSON.parse(span.attributes['gen_ai.input.messages'] as string)[0].parts[0].content
+}
+
 type ExportCallback = (result: { code: number; error?: Error }) => void
 
 function mockExporter(code = 0): { export: vi.Mock; shutdown: vi.Mock; forceFlush: vi.Mock } {
@@ -466,5 +475,45 @@ describe('PostHogSpanProcessor AI span filtering', () => {
 
     const forwarded = inner.onEnd.mock.calls[0][0] as ReadableSpan
     expect(forwarded.attributes['gen_ai.prompt']).toBe('[base64 image/png redacted]')
+  })
+})
+
+describe('PostHogSpanProcessor media', () => {
+  it.each([
+    ['without a client', undefined, '[base64 image/png redacted]'],
+    ['with full AI capture off', { enableFullAiCapture: false }, '[base64 image/png redacted]'],
+    ['with full AI capture on', { enableFullAiCapture: true }, OTEL_IMAGE_BASE64],
+  ])('forwards media as expected %s', (_case, client, expected) => {
+    const inner = mockProcessor()
+    const processor = new PostHogSpanProcessor({
+      projectToken: 'phc_test',
+      _spanProcessor: inner,
+      client: client as any,
+    })
+
+    processor.onEnd(makeSpan('gen_ai.chat', { 'gen_ai.input.messages': OTEL_IMAGE_MESSAGES }))
+
+    expect(blobContent(inner.onEnd.mock.calls[0][0] as ReadableSpan)).toBe(expected)
+  })
+
+  it('removes the content of a span too large for one request', () => {
+    const inner = mockProcessor()
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test', _spanProcessor: inner })
+
+    processor.onEnd(makeSpan('gen_ai.chat', { 'gen_ai.input.messages': 'lorem ipsum '.repeat(350_000) }))
+
+    const forwarded = inner.onEnd.mock.calls[0][0] as ReadableSpan
+    expect(forwarded.attributes['$ai_content_removal_reason']).toBe('event_too_large')
+  })
+
+  it('drops a span still too large without its content', () => {
+    const inner = mockProcessor()
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test', _spanProcessor: inner })
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    processor.onEnd(makeSpan('gen_ai.chat', { 'custom.attribute': 'lorem ipsum '.repeat(450_000) }))
+
+    expect(inner.onEnd).not.toHaveBeenCalled()
+    warnSpy.mockRestore()
   })
 })

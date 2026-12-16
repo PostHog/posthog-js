@@ -3,8 +3,8 @@ import type { Context } from '@opentelemetry/api'
 import type { SpanProcessor, ReadableSpan, Span } from './types'
 import { BatchSpanProcessor } from '@opentelemetry/sdk-trace-base'
 
-import { redactSpan } from './redact'
-import { stripContent } from './privacy'
+import { prepareSpan } from './prepare'
+import { isFullAiCaptureEnabled, type FullAiCaptureGate } from '../captureAiEvent'
 import { isPrivacyModeEnabled, type PrivacyModeGate } from '../privacyMode'
 import { captureContext, withRequestContext, type CapturedContext, type PostHogContextSource } from './requestContext'
 import { isAISpan } from './spans'
@@ -64,8 +64,9 @@ export interface PostHogSpanProcessorOptions {
    * The context is captured when a span starts, but its properties are read when the span ends,
    * so mutating a context object while a span is open shows up in the export.
    * Must be the same posthog-node instance you call `withContext` on.
+   * Its `enableFullAiCapture` option also applies here: when on, exported spans keep base64 media.
    */
-  client?: PostHogContextSource & PrivacyModeGate
+  client?: PostHogContextSource & PrivacyModeGate & FullAiCaptureGate
 
   /**
    * Drop prompts, outputs, tool arguments and results, and error messages from exported spans.
@@ -135,7 +136,7 @@ class NoopSpanProcessor implements SpanProcessor {
 export class PostHogSpanProcessor implements SpanProcessor {
   private readonly inner: SpanProcessor
   private readonly exporter?: SerialSpanExporter
-  private readonly client?: PostHogContextSource & PrivacyModeGate
+  private readonly client?: PostHogContextSource & PrivacyModeGate & FullAiCaptureGate
   private readonly privacyMode: boolean = false
   private readonly capturedContexts = new WeakMap<ReadableSpan, CapturedContext>()
 
@@ -192,8 +193,13 @@ export class PostHogSpanProcessor implements SpanProcessor {
     if (isAISpan(span)) {
       warnIfPostHogAiGatewayOtelAttributes(span.attributes)
       const contextual = captured ? withRequestContext(span, captured) : span
-      const shareable = isPrivacyModeEnabled(this.client, this.privacyMode) ? stripContent(contextual) : contextual
-      this.inner.onEnd(redactSpan(shareable))
+      const prepared = prepareSpan(contextual, {
+        privacyMode: isPrivacyModeEnabled(this.client, this.privacyMode),
+        fullAiCapture: isFullAiCaptureEnabled(this.client),
+      })
+      if (prepared) {
+        this.inner.onEnd(prepared)
+      }
     }
   }
 
