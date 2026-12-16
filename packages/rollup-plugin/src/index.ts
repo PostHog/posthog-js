@@ -421,8 +421,11 @@ export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
                     console.log(
                         'No chunks found, skipping sourcemap processing for this stage. Your build may be multi-stage and this stage may not be relevant'
                     )
-                    // A stage with only CSS still has maps that would ship.
-                    return skipUpload()
+                    // PostHog never uploads CSS maps, so a stage with only CSS deletes them as a successful upload would.
+                    if (posthogOptions.sourcemaps.deleteAfterUpload && cssMapPaths.length > 0) {
+                        await deleteFiles(cssMapPaths, 'uploaded')
+                    }
+                    return
                 }
 
                 // Upload only — the chunk ids were injected in renderChunk, so

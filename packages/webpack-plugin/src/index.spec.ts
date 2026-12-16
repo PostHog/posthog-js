@@ -29,6 +29,7 @@ const config: ResolvedPluginConfig = {
         enabled: true,
         deleteAfterUpload: true,
         releaseMode: 'symbol-set',
+        failOnError: true,
     },
 }
 

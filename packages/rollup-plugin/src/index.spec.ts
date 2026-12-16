@@ -533,6 +533,7 @@ describe('posthogRollupPlugin', () => {
 
         afterEach(async () => {
             vi.restoreAllMocks()
+            vi.unstubAllEnvs()
             await fs.rm(dir, { recursive: true, force: true })
         })
 
@@ -545,8 +546,12 @@ describe('posthogRollupPlugin', () => {
         it('uploads without mutating and deletes maps itself when deleteAfterUpload is on', async () => {
             const plugin = testPlugin(options)
             const before = await fs.readFile(path.join(dir, 'index.js'), 'utf8')
+            await fs.writeFile(path.join(dir, 'index.css.map'), '{}')
 
-            await plugin.writeBundle.handler({ dir } as OutputOptions, bundle)
+            await plugin.writeBundle.handler({ dir } as OutputOptions, {
+                ...bundle,
+                'index.css.map': { type: 'asset' },
+            })
 
             expect(runSourcemapCli).toHaveBeenCalledWith(
                 expect.anything(),
@@ -554,21 +559,41 @@ describe('posthogRollupPlugin', () => {
             )
             expect(await fs.readFile(path.join(dir, 'index.js'), 'utf8')).toBe(before)
             await expect(fs.access(path.join(dir, 'index.js.map'))).rejects.toThrow()
+            await expect(fs.access(path.join(dir, 'index.css.map'))).rejects.toThrow()
         })
 
-        it('deletes the CSS maps of an output with no chunks to upload', async () => {
+        it('deletes only the CSS maps of an output with no chunks to upload', async () => {
             const plugin = testPlugin(options)
             vi.spyOn(console, 'log').mockImplementation(() => {})
-            vi.spyOn(console, 'warn').mockImplementation(() => {})
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
             await fs.writeFile(path.join(dir, 'style.css.map'), '{}')
+            await fs.writeFile(path.join(dir, 'prebuilt.js.map'), '{}')
 
             await plugin.writeBundle.handler({ dir } as OutputOptions, {
+                'prebuilt.js': { type: 'chunk', code: 'console.log("prebuilt");' },
                 'style.css': { type: 'asset' },
                 'style.css.map': { type: 'asset' },
             })
 
             expect(runSourcemapCli).not.toHaveBeenCalled()
+            expect(warn).not.toHaveBeenCalled()
             await expect(fs.access(path.join(dir, 'style.css.map'))).rejects.toThrow()
+            await expect(fs.access(path.join(dir, 'prebuilt.js.map'))).resolves.toBeUndefined()
+        })
+
+        it('only warns when an output with no chunks to upload cannot delete a CSS map', async () => {
+            const plugin = testPlugin(options)
+            vi.spyOn(console, 'log').mockImplementation(() => {})
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('EPERM: operation not permitted'))
+
+            const run = plugin.writeBundle.handler({ dir } as OutputOptions, {
+                'style.css': { type: 'asset' },
+                'style.css.map': { type: 'asset' },
+            })
+
+            await expect(run).resolves.toBeUndefined()
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed to delete source map'))
         })
 
         it('keeps maps when deleteAfterUpload is off', async () => {
@@ -636,6 +661,40 @@ describe('posthogRollupPlugin', () => {
             )
             // The cleanup failure stops the build, but the log still says why nothing was uploaded.
             expect(error).toHaveBeenCalledWith(expect.any(String), 'upload failed')
+        })
+
+        it('keeps a watch build running when maps that were not uploaded cannot be deleted', async () => {
+            const plugin = testPlugin(options)
+            vi.spyOn(console, 'error').mockImplementation(() => {})
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.mocked(runSourcemapCli).mockRejectedValueOnce(new Error('upload failed'))
+            vi.spyOn(fs, 'rm').mockRejectedValueOnce(new Error('EPERM: operation not permitted'))
+
+            const run = plugin.writeBundle.handler.call(watchContext, { dir } as OutputOptions, bundle)
+
+            await expect(run).resolves.toBeUndefined()
+            expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed to delete source map'))
+        })
+
+        it('deletes custom-named and CSS maps when the upload is skipped for missing credentials', async () => {
+            vi.stubEnv('HOG_PERSONAL_API_KEY', '')
+            const plugin = testPlugin({ projectId: '1' })
+            vi.spyOn(console, 'warn').mockImplementation(() => {})
+            vi.mocked(runSourcemapCli).mockRejectedValueOnce(
+                Object.assign(new Error('no credentials'), { exitCode: 3 })
+            )
+            await fs.mkdir(path.join(dir, 'maps'))
+            await fs.writeFile(path.join(dir, 'maps', 'index.js.map'), '{}')
+            await fs.writeFile(path.join(dir, 'index.css.map'), '{}')
+
+            const run = plugin.writeBundle.handler({ dir } as OutputOptions, {
+                'index.js': { type: 'chunk', code: injectedCode, sourcemapFileName: 'maps/index.js.map' },
+                'index.css.map': { type: 'asset' },
+            })
+
+            await expect(run).resolves.toBeUndefined()
+            await expect(fs.access(path.join(dir, 'maps', 'index.js.map'))).rejects.toThrow()
+            await expect(fs.access(path.join(dir, 'index.css.map'))).rejects.toThrow()
         })
 
         it('uploads nothing, deletes maps and fails the build when the release cannot be resolved', async () => {
