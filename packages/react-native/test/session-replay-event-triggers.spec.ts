@@ -111,6 +111,52 @@ describe('PostHog RN session replay event triggers', () => {
     replay.stopRecording.mockClear()
   }
 
+  describe('when the remote config request fails at startup', () => {
+    const failRemoteConfig = (): void => {
+      const fetch = (globalThis as any).window.fetch
+      ;(globalThis as any).window.fetch = vi.fn(async (url: string) =>
+        url.includes('/config?') || url.endsWith('/config')
+          ? { status: 503, json: () => Promise.resolve({}) }
+          : fetch(url)
+      )
+    }
+
+    it('loads feature flags and keeps the cached surveys', async () => {
+      await warmup()
+      const w = newPostHog()
+      await w.ready()
+      await wait(50)
+      w.setPersistedProperty(PostHogPersistedProperty.Surveys, [{ id: 'survey-1' }])
+      await wait(50)
+      await w.shutdown()
+      expect(JSON.stringify(cache)).toContain('survey-1')
+
+      currentFlags = { 'new-flag': true }
+      failRemoteConfig()
+      posthog = newPostHog()
+      await posthog.ready()
+
+      await waitForExpect(2000, () => expect(posthog.getFeatureFlag('new-flag')).toBe(true))
+      expect(posthog.getPersistedProperty(PostHogPersistedProperty.Surveys)).toEqual([{ id: 'survey-1' }])
+    })
+
+    it('keeps replay off when the flags response disables session recording', async () => {
+      currentSessionRecording = { eventTriggers: ['checkout'], endpoint: '/s/' }
+      await warmup()
+
+      currentFlags = { 'new-flag': true }
+      currentSessionRecording = false
+      failRemoteConfig()
+      posthog = newPostHog()
+      await posthog.ready()
+      await waitForExpect(2000, () => expect(posthog.getFeatureFlag('new-flag')).toBe(true))
+      await wait(50)
+
+      expect(replay.setup).not.toHaveBeenCalled()
+      expect(replay.startRecording).not.toHaveBeenCalled()
+    })
+  })
+
   it('does not start recording until a matching event is captured', async () => {
     currentSessionRecording = { eventTriggers: ['$pageview'], endpoint: '/s/' }
     await warmup()
