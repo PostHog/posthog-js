@@ -67,6 +67,10 @@ describe('buildHogEnv', () => {
         expect(() => buildHogEnv(testConfig(), { POSTHOG_CLI_DRY_RUN: '1' })).toThrow('Rename it to HOG_DRY_RUN')
     })
 
+    it.each(['0', 'false', 'OFF'])("runs a build that turns posthog-cli's dry run off with %s", (value) => {
+        expect(() => buildHogEnv(testConfig(), { POSTHOG_CLI_DRY_RUN: value })).not.toThrow()
+    })
+
     it("runs a build that sets hog's dry run next to posthog-cli's", () => {
         const env = buildHogEnv(testConfig(), { POSTHOG_CLI_DRY_RUN: '1', HOG_DRY_RUN: '1' })
 

@@ -53,6 +53,14 @@ function toHogHost(host: string): string {
     return Object.hasOwn(CLOUD_APP_HOSTS, hostname) ? CLOUD_APP_HOSTS[hostname] : host
 }
 
+// The values posthog-cli read as false (clap's BoolishValueParser), so a build that sets the old variable to off still uploads.
+const LEGACY_DRY_RUN_FALSE_VALUES = new Set(['0', 'false', 'f', 'no', 'n', 'off'])
+
+function legacyDryRunEnabled(value: string | undefined): boolean {
+    const normalized = value?.trim().toLowerCase()
+    return !!normalized && !LEGACY_DRY_RUN_FALSE_VALUES.has(normalized)
+}
+
 export interface HogEnvOptions {
     host: string
     projectId?: string
@@ -68,7 +76,7 @@ export interface HogEnvOptions {
 export function buildHogEnv(options: HogEnvOptions, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
     // hog ignores posthog-cli's dry run, so a build that still names only the old variable would upload
     // the source it meant to keep local. The other renamed variables only tune an upload.
-    if (env.POSTHOG_CLI_DRY_RUN && !env.HOG_DRY_RUN) {
+    if (legacyDryRunEnabled(env.POSTHOG_CLI_DRY_RUN) && !env.HOG_DRY_RUN) {
         throw new Error(
             `[PostHog] POSTHOG_CLI_DRY_RUN is set, but the PostHog plugins now run hog, which reads HOG_DRY_RUN. Rename it to HOG_DRY_RUN to keep this build from uploading, or unset it. Migration guide: ${MIGRATION_GUIDE}`
         )
