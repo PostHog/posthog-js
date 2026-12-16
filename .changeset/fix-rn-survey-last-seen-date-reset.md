@@ -2,4 +2,4 @@
 'posthog-react-native': patch
 ---
 
-fix: clear in-memory last seen survey date when `reset()` emits `surveysReset`
+fix: surveys with a wait period can show again after `reset()` without an app restart

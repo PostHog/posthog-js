@@ -346,6 +346,51 @@ describe('PostHogSurveyProvider — seenSurveyWaitPeriodInDays', () => {
   })
 })
 
+describe('PostHogSurveyProvider — flag-gated survey after reset', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('waits for the new flags instead of matching against the previous user flags', async () => {
+    const survey = {
+      ...popoverSurvey,
+      id: 's-gated',
+      targeting_flag_key: 'eligible',
+      conditions: { seenSurveyWaitPeriodInDays: 7 },
+    } as unknown as Survey
+    mockClient = makeClient([survey])
+    mockClient.setPersistedProperty(PostHogPersistedProperty.SurveyLastSeenDate, new Date().toISOString())
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { eligible: true } })
+    const { queryByTestId } = renderProvider(true)
+    await flush()
+    expect(queryByTestId('survey-modal')).toBeNull()
+
+    // reset() clears persisted state and flags, but no flags load has finished yet
+    mockClient.setPersistedProperty(PostHogPersistedProperty.SurveyLastSeenDate, null)
+    mockClient.getFeatureFlagDetails.mockReturnValue(undefined)
+    await act(async () => {
+      for (const [event, callback] of mockClient.on.mock.calls) {
+        if (event === 'surveysReset') callback()
+      }
+    })
+    await flush()
+    expect(queryByTestId('survey-modal')).toBeNull()
+    expect(sendSurveyShownEvent).not.toHaveBeenCalled()
+
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { eligible: true } })
+    await act(async () => {
+      for (const [callback] of mockClient.onFeatureFlags.mock.calls) {
+        callback({ flags: [], variants: {}, errorsLoading: false })
+      }
+    })
+    await waitFor(() => expect(queryByTestId('survey-modal')).not.toBeNull())
+  })
+})
+
 describe('PostHogSurveyProvider — popup delay', () => {
   const delayedSurvey = (id: string, delay?: number): Survey => ({
     ...popoverSurvey,
