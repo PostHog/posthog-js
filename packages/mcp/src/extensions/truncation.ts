@@ -63,6 +63,7 @@ function visit(
   maxBreadth: number,
   maxStringLength: number,
   walk: Walk,
+  key = '',
   jsonResolved = false
 ): unknown {
   // null
@@ -121,10 +122,11 @@ function visit(
     return Number.isNaN(value.getTime()) ? '[Invalid Date]' : value.toISOString()
   }
 
-  // What serializing the object sends, as JSON.stringify calls it once per value: a model's
-  // toJSON can leave out fields, such as an email, that its own properties still hold.
+  // What serializing the object sends, as JSON.stringify calls it once per value with its key: a
+  // model's toJSON can leave out fields, such as an email, that its own properties still hold.
   if (!jsonResolved && typeof value === 'object' && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
-    return visit((value as { toJSON: () => unknown }).toJSON(), remainingDepth, maxBreadth, maxStringLength, walk, true)
+    const json = (value as { toJSON: (key: string) => unknown }).toJSON(key)
+    return visit(json, remainingDepth, maxBreadth, maxStringLength, walk, key, true)
   }
 
   // Objects and arrays from here — need depth/breadth/circular checks
@@ -169,7 +171,7 @@ function visitArray(
       result.push('[MaxProperties ~]')
       break
     }
-    result.push(visit(arr[i], remainingDepth, maxBreadth, maxStringLength, walk))
+    result.push(visit(arr[i], remainingDepth, maxBreadth, maxStringLength, walk, String(i)))
   }
   return result
 }
@@ -199,7 +201,7 @@ function visitObject(
     if (obj[key] === undefined) {
       continue
     }
-    result[key] = visit(obj[key], remainingDepth, maxBreadth, maxStringLength, walk)
+    result[key] = visit(obj[key], remainingDepth, maxBreadth, maxStringLength, walk, key)
     count++
   }
 
