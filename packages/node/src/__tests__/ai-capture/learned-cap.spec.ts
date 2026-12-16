@@ -277,6 +277,31 @@ describe('AI event cap learned from capture (Node SDK)', () => {
       expect(sentCopiesOf(next).map(hasContent)).toEqual([false])
     })
 
+    it('is resent from what was sent first, not from properties the caller changed since', async () => {
+      const posthog = makeClient()
+      const metadata = { step: 'first' }
+      const uuid = posthog.captureAi({
+        distinctId: 'user-1',
+        event: '$ai_generation',
+        properties: { $ai_input: 'x'.repeat(11_000_000), metadata },
+      })!
+      const refusal = aiResponse(200, { results: { [uuid]: tooBig(10_000_000, 11_000_200) } })
+      harness.fetch.mockImplementation((url: any) => {
+        if (!String(url).includes(AI_CAPTURE_PATH)) {
+          return Promise.resolve(routeByUrl(url))
+        }
+        const first = metadata.step === 'first'
+        metadata.step = 'changed'
+        return Promise.resolve(first ? refusal : aiResponse())
+      })
+      await posthog.flush()
+
+      const [first, resent] = sentCopiesOf(uuid)
+      expect(first.properties.metadata).toEqual({ step: 'first' })
+      expect(resent.properties.metadata).toEqual({ step: 'first' })
+      expect(resent.timestamp).toEqual(first.timestamp)
+    })
+
     it('is reported dropped when the resend is refused too, after exactly two sends', async () => {
       const posthog = makeClient()
       const uuid = captureOfSize(posthog, 11_000_000)

@@ -2,7 +2,8 @@ import { type Logger, type PostHogEventProperties, safeSetTimeout } from '@posth
 
 import { CaptureError, CaptureLossTally, type CaptureDroppedEvent, describeCaptureLoss } from '@posthog/core/capture-v1'
 import type { V1SendOptions } from '@posthog/core/capture-v1'
-import { type SerializedV1Event, serializeV1Event, wireProblem } from '@posthog/core/capture-v1'
+import { type SerializedV1Event, serializeBuiltV1Event, serializeV1Event, wireProblem } from '@posthog/core/capture-v1'
+import type { V1Event } from '@posthog/core/capture-v1'
 import type { CaptureEndpoint } from '@posthog/core/capture-v1'
 import { removeAiContent } from '@posthog/core/capture-v1'
 
@@ -263,19 +264,37 @@ export class CaptureLane {
    * what was sent. Undefined when it has no AI content, or is still over the limit without it.
    */
   private stripRefusedAiContent(event: QueuedEvent, limit: number | undefined): QueuedEvent | undefined {
-    const stripped = this.withoutAiContent(event.message, event)
-    if (!stripped || this.isTooLarge(stripped.event)) {
+    const stripped = this.sentWithoutAiContent(event)
+    if (!stripped || this.isTooLarge(stripped)) {
       return undefined
     }
     this.safely(() =>
       this.hooks.onAiContentRemoved?.(
         String(event.message.event),
         event.propertiesBytes,
-        stripped.event.propertiesBytes,
+        stripped.propertiesBytes,
         limit
       )
     )
-    return Object.assign(event, stripped.event, { message: stripped.message })
+    const message = removeAiContent(event.message, event.propertiesBytes) ?? event.message
+    return Object.assign(event, stripped, { message })
+  }
+
+  /**
+   * The serialized event without its AI content, built from what was sent rather than from the caller's objects,
+   * which may have changed since. Undefined when it has none or cannot be read.
+   */
+  private sentWithoutAiContent(event: SerializedV1Event): SerializedV1Event | undefined {
+    try {
+      const sent: V1Event = JSON.parse(event.json)
+      const properties = removeAiContent({ properties: sent.properties }, event.propertiesBytes)?.properties
+      if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
+        return undefined
+      }
+      return serializeBuiltV1Event({ ...sent, properties })
+    } catch {
+      return undefined
+    }
   }
 
   /** Sends everything queued when the returned flush starts. Never rejects. */
@@ -417,21 +436,23 @@ export class CaptureLane {
   private takeBatch(): QueuedEvent[] {
     const batch: QueuedEvent[] = []
     let bytes = 0
-    while (this.queue.length > 0 && batch.length < this.config.maxBatchSize) {
-      const next = this.refit(this.queue[0])
+    let consumed = 0
+    while (consumed < this.queue.length && batch.length < this.config.maxBatchSize) {
+      const next = this.refit(this.queue[consumed])
       if (!next) {
-        this.queue.shift()
+        consumed++
         continue
       }
-      this.queue[0] = next
+      this.queue[consumed] = next
       // Check before appending: the event that would overflow starts the next batch, and an oversized one ships alone.
       if (batch.length > 0 && bytes + next.bytes > this.config.targetBatchBytes) {
         break
       }
       bytes += next.bytes
       batch.push(next)
-      this.queue.shift()
+      consumed++
     }
+    this.queue.splice(0, consumed)
     return batch
   }
 
