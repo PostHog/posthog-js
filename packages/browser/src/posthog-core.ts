@@ -5269,7 +5269,10 @@ export class PostHog implements PostHogInterface {
         this._sync_opt_out_with_persistence()
 
         if (this.config.cookieless_mode === COOKIELESS_ON_REJECT) {
-            this.deadClicksAutocapture?.discardPending()
+            // a repeated reject keeps the cookieless identity, so its pending clicks stay valid
+            if (this.get_distinct_id() !== COOKIELESS_SENTINEL_VALUE) {
+                this.deadClicksAutocapture?.discardPending()
+            }
             this._enterCookielessMode()
         } else {
             // opt_in_capturing() runs the same check, which starts a new recording

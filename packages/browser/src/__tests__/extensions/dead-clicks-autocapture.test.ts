@@ -239,6 +239,26 @@ describe('DeadClicksAutocapture', () => {
             }
         })
 
+        it('keeps a pending click when a cookieless visitor rejects again', async () => {
+            const beforeSend = vi.fn().mockImplementation((e) => e)
+            const instance = await createPosthogInstance(uuidv7(), {
+                capture_dead_clicks: true,
+                capture_pageview: false,
+                before_send: beforeSend,
+                ...onReject,
+            })
+            instance.opt_out_capturing()
+
+            const clickAt = Date.now()
+            click()
+            vi.advanceTimersByTime(100)
+            instance.opt_out_capturing()
+            vi.advanceTimersByTime(5000)
+
+            const deadClicks = beforeSend.mock.calls.filter(([e]) => e.event === '$dead_click')
+            expect(deadClicks.map(([e]) => e.properties.$dead_click_event_timestamp)).toEqual([clickAt])
+        })
+
         // the 600ms delay puts the second click 700ms after the first, so it also checks that the
         // candidate from before the change does not suppress it as a duplicate. Both delays keep the
         // second click's checks clear of the 2500-2750ms age window that _checkClicks drops
