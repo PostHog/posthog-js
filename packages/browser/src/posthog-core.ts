@@ -750,8 +750,6 @@ export class PostHog implements PostHogInterface {
         if (this.get_distinct_id() !== COOKIELESS_SENTINEL_VALUE) {
             return
         }
-        // Leaving cookieless mode changes identity, so clicks queued under the sentinel must not report.
-        this.deadClicksAutocapture?.discardPending()
 
         if (!this._is_persistence_disabled()) {
             // The tab that handled the shared consent change already persisted its replacement
@@ -4126,11 +4124,11 @@ export class PostHog implements PostHogInterface {
         const wasCapturing = this.is_capturing()
         const wasOptedOut = this.has_opted_out_capturing()
         this.exceptionObserver?.reset()
-        // Dead clicks queued before the reset belong to the old identity.
-        this.deadClicksAutocapture?.discardPending()
 
         if (!isConsentTransition) {
             this.consent.reset()
+            // Dead clicks queued before the reset belong to the old identity.
+            this.deadClicksAutocapture?.discardPending()
         }
 
         if (!isConsentTransition && wasCapturing && !this.is_capturing()) {
@@ -5271,6 +5269,7 @@ export class PostHog implements PostHogInterface {
         this._sync_opt_out_with_persistence()
 
         if (this.config.cookieless_mode === COOKIELESS_ON_REJECT) {
+            this.deadClicksAutocapture?.discardPending()
             this._enterCookielessMode()
         } else {
             // opt_in_capturing() runs the same check, which starts a new recording
@@ -5283,7 +5282,6 @@ export class PostHog implements PostHogInterface {
         // Identity changes must not let queued recorder work flush under the cookieless identity.
         sessionRecording?.dispose({ discardBufferedEvents: true })
         this.heatmaps?.discardPending()
-        this.deadClicksAutocapture?.discardPending()
 
         if (this.get_distinct_id() !== COOKIELESS_SENTINEL_VALUE) {
             this._reset(true, true)

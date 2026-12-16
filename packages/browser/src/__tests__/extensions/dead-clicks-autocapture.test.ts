@@ -5,7 +5,7 @@ import { createPosthogInstance } from '../helpers/posthog-instance'
 import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { DeadClicksAutocapture, isDeadClicksEnabledForAutocapture } from '../../extensions/dead-clicks-autocapture'
 import { DEAD_CLICKS_ENABLED_SERVER_SIDE } from '../../constants'
-import { RemoteConfig } from '../../types'
+import { PostHogConfig, RemoteConfig } from '../../types'
 import LazyLoadedDeadClicksAutocapture from '../../entrypoints/dead-clicks-autocapture'
 
 describe('DeadClicksAutocapture', () => {
@@ -142,12 +142,22 @@ describe('DeadClicksAutocapture', () => {
             vi.useRealTimers()
         })
 
-        const click = () => document.body.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+        // a button, so autocapture captures the click too and its capture() runs before the dead click reports
+        let button: HTMLButtonElement
+        beforeEach(() => {
+            button = document.createElement('button')
+            document.body.append(button)
+        })
+        afterEach(() => {
+            button.remove()
+        })
+        const click = () => button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))
+        const onReject = { cookieless_mode: 'on_reject' } as const
 
         it.each([
             [
                 'capturing turns off and another tab grants consent again',
-                undefined,
+                {},
                 () => {},
                 (ph: PostHog) => {
                     ph.opt_out_capturing()
@@ -156,7 +166,7 @@ describe('DeadClicksAutocapture', () => {
             ],
             [
                 'a cookieless visitor accepts and another tab rejects again',
-                'on_reject' as const,
+                onReject,
                 (ph: PostHog) => ph.opt_out_capturing(),
                 (ph: PostHog) => {
                     ph.opt_in_capturing()
@@ -165,7 +175,7 @@ describe('DeadClicksAutocapture', () => {
             ],
             [
                 'a visitor who accepted rejects and another tab grants again',
-                'on_reject' as const,
+                onReject,
                 (ph: PostHog) => ph.opt_in_capturing(),
                 (ph: PostHog) => {
                     ph.opt_out_capturing()
@@ -174,19 +184,19 @@ describe('DeadClicksAutocapture', () => {
             ],
             [
                 'another tab grants consent to a cookieless visitor',
-                'on_reject' as const,
+                onReject,
                 (ph: PostHog) => ph.opt_out_capturing(),
                 (ph: PostHog) => ph.consent.optInOut(true),
             ],
             [
                 'another tab rejects consent for a visitor who accepted',
-                'on_reject' as const,
+                onReject,
                 (ph: PostHog) => ph.opt_in_capturing(),
                 (ph: PostHog) => ph.consent.optInOut(false),
             ],
             [
                 'another tab grants consent to a cookieless visitor who then accepts here too',
-                'on_reject' as const,
+                onReject,
                 (ph: PostHog) => ph.opt_out_capturing(),
                 (ph: PostHog) => {
                     ph.consent.optInOut(true)
@@ -194,8 +204,26 @@ describe('DeadClicksAutocapture', () => {
                 },
             ],
             [
+                'the visitor resets and another tab grants consent again',
+                { opt_out_capturing_by_default: true },
+                (ph: PostHog) => ph.opt_in_capturing(),
+                (ph: PostHog) => {
+                    ph.reset()
+                    ph.consent.optInOut(true)
+                },
+            ],
+            [
+                'consent is cleared and another tab grants consent again',
+                { ...onReject, opt_out_capturing_by_default: true },
+                (ph: PostHog) => ph.opt_in_capturing(),
+                (ph: PostHog) => {
+                    ph.clear_opt_in_out_capturing()
+                    ph.consent.optInOut(true)
+                },
+            ],
+            [
                 'another tab opts out across a check and grants consent again',
-                undefined,
+                {},
                 () => {},
                 (ph: PostHog) => {
                     ph.consent.optInOut(false)
@@ -203,9 +231,11 @@ describe('DeadClicksAutocapture', () => {
                     ph.consent.optInOut(true)
                 },
             ],
-        ])('reports only the click made after %s', async (_, cookielessMode, setup, transition) => {
+        ])('reports only the click made after %s', async (_, config, setup, transition) => {
+            // reset() warns that consent was cleared
+            vi.spyOn(console, 'warn').mockImplementation(() => {})
             for (const secondClickDelayMs of [1000, 600]) {
-                await expectOnlySecondClickReported(cookielessMode, setup, transition, secondClickDelayMs)
+                await expectOnlySecondClickReported(config, setup, transition, secondClickDelayMs)
             }
         })
 
@@ -213,7 +243,7 @@ describe('DeadClicksAutocapture', () => {
         // candidate from before the change does not suppress it as a duplicate. Both delays keep the
         // second click's checks clear of the 2500-2750ms age window that _checkClicks drops
         const expectOnlySecondClickReported = async (
-            cookielessMode: 'on_reject' | undefined,
+            config: Partial<PostHogConfig>,
             setup: (ph: PostHog) => void,
             transition: (ph: PostHog) => void,
             secondClickDelayMs: number
@@ -222,8 +252,8 @@ describe('DeadClicksAutocapture', () => {
             const instance = await createPosthogInstance(uuidv7(), {
                 capture_dead_clicks: true,
                 capture_pageview: false,
-                cookieless_mode: cookielessMode,
                 before_send: beforeSend,
+                ...config,
             })
             setup(instance)
 
