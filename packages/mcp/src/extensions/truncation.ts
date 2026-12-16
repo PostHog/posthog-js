@@ -201,6 +201,10 @@ function visitObject(
     if (obj[key] === undefined) {
       continue
     }
+    // Assigning it would set the copy's prototype instead of a property.
+    if (key === '__proto__') {
+      continue
+    }
     result[key] = visit(obj[key], remainingDepth, maxBreadth, maxStringLength, walk, key)
     count++
   }

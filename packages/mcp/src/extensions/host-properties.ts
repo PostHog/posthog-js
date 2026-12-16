@@ -37,9 +37,14 @@ export function captureHostProperties(callbackName: string, returned: unknown, l
     }
     const hostOwned: JsonRecord = {}
     for (const key of Object.keys(value)) {
-      // A toJSON left on the resolved value would run again in `normalize`, after this filter.
-      if (key !== 'toJSON' && !isSdkOwnedKey(key)) {
-        hostOwned[key] = (value as JsonRecord)[key]
+      // Assigning `__proto__` would set the copy's prototype, whose toJSON `normalize` would run
+      // after this filter, and so would a toJSON hook left on the resolved value.
+      if (key === '__proto__' || isSdkOwnedKey(key)) {
+        continue
+      }
+      const property = (value as JsonRecord)[key]
+      if (key !== 'toJSON' || typeof property !== 'function') {
+        hostOwned[key] = property
       }
     }
     // The string limit comes last, so the credential passes see each value whole.
