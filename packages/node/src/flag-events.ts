@@ -68,6 +68,7 @@ const EXPOSURE_PROPERTIES_FROM_FLAG_CALLED = [
   '$feature_flag_version',
   '$feature_flag_request_id',
   '$feature_flag_evaluated_at',
+  '$feature_flag_definitions_loaded_at',
 ]
 
 // The rule ID's wire format: a hyphenated UUID, as the contract's event schemas require.
@@ -191,8 +192,8 @@ export type ConfigVersion2FlagEvents = {
  *
  * Returns `undefined` when `record` has no config version 2 attribution (see
  * {@link ruleAttribution}), including when it is absent because the value came from local
- * evaluation, an override or no flag at all. The caller then sends its `$feature_flag_called` as
- * before.
+ * evaluation of a version 1 flag, an override or no flag at all. The caller then sends its
+ * `$feature_flag_called` as before.
  *
  * `$feature_flag_called` gets the record's attribution in place of the human-readable
  * `$feature_flag_reason`. Its dedupe key is the flag key, the response, the groups, the config

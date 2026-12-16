@@ -337,7 +337,7 @@ describe('PostHog Core', () => {
       expect(captureListener).not.toHaveBeenCalled()
       expect(posthog.getPersistedProperty(PostHogPersistedProperty.Queue)).toBeUndefined()
       expect(mocks.fetch).not.toHaveBeenCalled()
-      expect(errorSpy).toHaveBeenCalledWith("Error in before_send function for event 'custom-event':", error)
+      expect(errorSpy).toHaveBeenCalledWith("Error in before_send function for event 'custom-event' (Error)")
       errorSpy.mockRestore()
     })
 

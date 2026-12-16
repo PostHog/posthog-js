@@ -151,6 +151,31 @@ export function escapeImportStatement(rule: CSSImportRule): string {
   return statement.join(' ') + ';';
 }
 
+// An `@import`'s layer, supports() and media conditions apply to the rules it
+// imports, so they wrap the inlined text. `@import` (an unreadable nested
+// sheet) and `@namespace` are invalid inside a block and would be dropped on
+// replay with the rules they bring, so text holding either stays unwrapped, as
+// does a layer name that may need escaping (see `CSS_LAYER_NAME`).
+// `mediaText` is the only condition a page can change after load.
+function inlineImport(
+  rule: CSSImportRule,
+  css: string | null,
+  mediaText = rule.media.mediaText,
+): string | null {
+  const { layerName, supportsText } = rule;
+  if (
+    !css ||
+    /@(import|namespace)/.test(css) ||
+    (layerName && !CSS_LAYER_NAME.test(layerName))
+  ) {
+    return css;
+  }
+  if (layerName != null) css = `@layer ${layerName}{${css}}`;
+  if (supportsText) css = `@supports (${supportsText}){${css}}`;
+  if (mediaText) css = `@media ${mediaText}{${css}}`;
+  return css;
+}
+
 // `stringifyStylesheet` recurses into `@import`ed sheets, so only the outermost
 // call owns the wall-clock measurement - otherwise nested sheets get counted twice.
 let stringifyStylesheetDepth = 0;
@@ -191,7 +216,7 @@ export function stringifyRule(rule: CSSRule, sheetHref: string | null): string {
       importStringified =
         // for same-origin stylesheets,
         // we can access the imported stylesheet rules directly
-        stringifyStylesheet(rule.styleSheet) ||
+        inlineImport(rule, stringifyStylesheet(rule.styleSheet)) ||
         // work around browser issues with the raw string `@import url(...)` statement
         escapeImportStatement(rule);
     } catch (error) {
@@ -434,6 +459,7 @@ type CapturedImport = {
   sheet: CSSStyleSheet;
   rules: CSSRule[];
   sheetHref: string | null;
+  mediaText: string;
 } | null;
 
 export function createStylesheetTextCursor(
@@ -489,7 +515,12 @@ export function createStylesheetTextCursor(
           sheetHref = imported.ownerNode.baseURI;
         }
         const snapshot = Array.from(importedRules);
-        capturedImports.set(rule, { sheet: imported, rules: snapshot, sheetHref });
+        capturedImports.set(rule, {
+          sheet: imported,
+          rules: snapshot,
+          sheetHref,
+          mediaText: rule.media.mediaText,
+        });
         walk.push({ sheet: imported, rules: snapshot, index: 0 });
       } catch (e) {
         // unreadable (e.g. cross-origin): traversal keeps the statement fallback
@@ -610,7 +641,10 @@ export function createStylesheetTextCursor(
     try {
       let importStringified: string | null;
       try {
-        importStringified = nested || escapeImportStatement(rule);
+        const captured = capturedImports.get(rule);
+        importStringified =
+          (captured && inlineImport(rule, nested, captured.mediaText)) ||
+          escapeImportStatement(rule);
       } catch (e) {
         importStringified = rule.cssText;
       }
@@ -800,10 +834,12 @@ export class Mirror implements IMirror<Node> {
         this.removeNodeFromMap(shadowRootEl as unknown as Node);
       }
 
-      if (n.nodeName === 'IFRAME' && (n as HTMLIFrameElement).contentDocument) {
-        this.removeNodeFromMap(
-          (n as HTMLIFrameElement).contentDocument as unknown as Node,
-        );
+      const iframeDoc =
+        n.nodeName === 'IFRAME'
+          ? dom.iframeDocument(n as HTMLIFrameElement)
+          : null;
+      if (iframeDoc) {
+        this.removeNodeFromMap(iframeDoc as unknown as Node);
       }
     }
   }
@@ -1091,6 +1127,8 @@ const URL_IN_CSS_REF = /url\((?:(')([^']*)'|(")(.*?)"|([^)]*))\)/gm;
 const URL_PROTOCOL_MATCH = /^(?:[a-z+]+:)?\/\//i;
 const URL_WWW_MATCH = /^www\..*/i;
 const DATA_URI = /^(data:)([^,]*),(.*)/i;
+const BLOB_URI = /^blob:/i;
+const SAME_DOCUMENT_FRAGMENT = /^#/;
 export function absolutifyURLs(cssText: string | null, href: string): string {
   // codeql[js/polynomial-redos] Bounded CSS text; worst case is recorder slowdown, no exploit.
   return (cssText || '').replace(
@@ -1103,7 +1141,7 @@ export function absolutifyURLs(cssText: string | null, href: string): string {
       path2: string,
       path3: string,
     ) => {
-      const filePath = path1 || path2 || path3;
+      const filePath = (path1 || path2 || path3 || '').trim();
       const maybeQuote = quote1 || quote2 || '';
       if (!filePath) {
         return origin;
@@ -1111,7 +1149,11 @@ export function absolutifyURLs(cssText: string | null, href: string): string {
       if (URL_PROTOCOL_MATCH.test(filePath) || URL_WWW_MATCH.test(filePath)) {
         return `url(${maybeQuote}${filePath}${maybeQuote})`;
       }
-      if (DATA_URI.test(filePath)) {
+      if (
+        DATA_URI.test(filePath) ||
+        BLOB_URI.test(filePath) ||
+        SAME_DOCUMENT_FRAGMENT.test(filePath)
+      ) {
         return `url(${maybeQuote}${filePath}${maybeQuote})`;
       }
       if (filePath[0] === '/') {
@@ -1121,14 +1163,26 @@ export function absolutifyURLs(cssText: string | null, href: string): string {
       }
       const filePathNoHash = filePath.split('#')[0];
       const maybeHash = filePath.substring(filePathNoHash.length);
-      const stack = href.split('#')[0].split('/');
+      // The base's query and fragment are not part of its path, and either can
+      // contain `/`.
+      const stack = href.split('#')[0].split('?')[0].split('/');
       const parts = filePathNoHash.split('/');
-      stack.pop();
+      // For `scheme://host/...` the first three entries of the stack are the
+      // origin (`https:`, ``, `host`). A browser stops `..` at the site root, so
+      // never pop into them: doing so drops the host and records
+      // `https://images/a.jpg` for `../images/a.jpg`.
+      const originLength = URL_PROTOCOL_MATCH.test(href) ? 3 : 0;
+      const popPathSegment = () => {
+        if (stack.length > originLength) {
+          stack.pop();
+        }
+      };
+      popPathSegment();
       for (const part of parts) {
         if (part === '.') {
           continue;
         } else if (part === '..') {
-          stack.pop();
+          popPathSegment();
         } else {
           stack.push(part);
         }

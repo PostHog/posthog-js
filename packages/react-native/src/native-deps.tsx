@@ -163,32 +163,190 @@ const returnPropertyIfNotUnknown = (value: string | null): string | null => {
   return null
 }
 
-const buildLegacyStorage = (filesystem: any): PostHogCustomStorage => {
-  return {
-    async getItem(key: string) {
+type ExpoDirectory = 'document' | 'cache'
+
+/** Storage in one of Expo's app directories, which can also delete a file and list the directory's file names. */
+export type ExpoFileStorage = PostHogCustomStorage & {
+  removeItem: (key: string) => Promise<void>
+  keys: () => Promise<string[]>
+}
+
+/** Where a store is written in full before it replaces the store, so a write cut off mid-way leaves the store intact. */
+const TEMP_SUFFIX = '.tmp'
+
+/** The file operations a store replaced whole needs, by file name within its directory. */
+interface WholeFileOps {
+  read(name: string): Promise<string | null>
+  write(name: string, value: string): Promise<void>
+  remove(name: string): Promise<void>
+  move(from: string, to: string): Promise<void>
+}
+
+/** Runs operations on one store file one at a time, so two never share its temporary file; one starts at once when none is pending. */
+type StoreQueue = <T>(name: string, op: () => Promise<T>) => Promise<T>
+
+/** Pending operations by store file, shared by every storage, so two clients writing one file take turns too. */
+const pendingStoreOps = new Map<string, Promise<void>>()
+
+/** The queue for the store files in one directory, keyed by where the file is rather than by the storage using it. */
+const storeQueueFor =
+  (directory: ExpoDirectory, subdirectory?: string): StoreQueue =>
+  (name, op) => {
+    const file = `${directory}/${subdirectory ?? ''}/${name}`
+    const previous = pendingStoreOps.get(file)
+    const result = previous ? previous.then(op) : op()
+    const settled = result.then(
+      () => {},
+      () => {}
+    )
+    pendingStoreOps.set(file, settled)
+    void settled.then(() => {
+      if (pendingStoreOps.get(file) === settled) {
+        pendingStoreOps.delete(file)
+      }
+    })
+    return result
+  }
+
+const isCompleteJson = (content: string | null): content is string => {
+  if (content === null) {
+    return false
+  }
+  try {
+    JSON.parse(content)
+    return true
+  } catch {
+    return false
+  }
+}
+
+// In the queue, so a read never lands between a write deleting the store and moving the new one in, and no write can
+// overwrite a temporary file that is the only complete copy before it is put back in place.
+const readWhole = (ops: WholeFileOps, queue: StoreQueue, name: string): Promise<string | null> =>
+  queue(name, async () => {
+    const [current, temp] = await Promise.all([ops.read(name), ops.read(name + TEMP_SUFFIX)])
+    // A temporary file is left only when a write was interrupted.
+    if (temp === null) {
+      return current
+    }
+    // Killed while writing the temporary file, the store is complete and the temporary file is stale.
+    if (isCompleteJson(current)) {
+      await ops.remove(name + TEMP_SUFFIX).catch(() => {})
+      return current
+    }
+    // Killed while it replaced the store, the store is missing or, where a move copies, cut off, and the temporary
+    // file is complete: it is moved back into place.
+    if (!isCompleteJson(temp)) {
+      return current ?? temp
+    }
+    await ops
+      .remove(name)
+      .then(() => ops.move(name + TEMP_SUFFIX, name))
+      .catch(() => {})
+    return temp
+  })
+
+/** The file's content, or null when it is missing; a file that is there but can't be read makes it throw. */
+const readOrMissing = async (read: () => Promise<string>, exists: () => boolean | Promise<boolean>) => {
+  try {
+    return await read()
+  } catch (e) {
+    if (
+      await Promise.resolve()
+        .then(exists)
+        .catch(() => false)
+    ) {
+      throw e
+    }
+    return null
+  }
+}
+
+const writeWhole = (ops: WholeFileOps, queue: StoreQueue, name: string, value: string): Promise<void> =>
+  queue(name, async () => {
+    await ops.write(name + TEMP_SUFFIX, value)
+    // Deleted first: older expo-file-system versions have no option to move over an existing file.
+    await ops.remove(name)
+    await ops.move(name + TEMP_SUFFIX, name)
+  })
+
+const buildLegacyStorage = (
+  filesystem: any,
+  directory: ExpoDirectory,
+  subdirectory?: string,
+  replaceWhole = false
+): ExpoFileStorage | undefined => {
+  const baseUri = directory === 'document' ? filesystem.documentDirectory : filesystem.cacheDirectory
+  if ((directory === 'cache' || subdirectory) && !baseUri) {
+    return undefined
+  }
+  const directoryUri = subdirectory ? `${baseUri}${subdirectory}/` : baseUri
+  const at = (name: string): string => (directoryUri || '') + name
+  const ops: WholeFileOps = {
+    async read(name) {
       try {
-        const uri = (filesystem.documentDirectory || '') + key
-        const stringContent = await filesystem.readAsStringAsync(uri)
-        return stringContent
+        return await filesystem.readAsStringAsync(at(name))
       } catch (e) {
         return null
       }
     },
+    write: (name, value) => filesystem.writeAsStringAsync(at(name), value),
+    remove: (name) => filesystem.deleteAsync(at(name), { idempotent: true }),
+    move: (from, to) => filesystem.moveAsync({ from: at(from), to: at(to) }),
+  }
+  const queue = storeQueueFor(directory, subdirectory)
+  return {
+    async getItem(key: string) {
+      if (replaceWhole) {
+        return readWhole(ops, queue, key)
+      }
+      return readOrMissing(
+        () => filesystem.readAsStringAsync(at(key)),
+        async () => (await filesystem.getInfoAsync(at(key))).exists === true
+      )
+    },
 
     async setItem(key: string, value: string) {
-      const uri = (filesystem.documentDirectory || '') + key
-      await filesystem.writeAsStringAsync(uri, value)
+      const uri = at(key)
+      if (replaceWhole) {
+        return writeWhole(ops, queue, key, value)
+      }
+      try {
+        await filesystem.writeAsStringAsync(uri, value)
+      } catch (e) {
+        if (!subdirectory) {
+          throw e
+        }
+        // The subdirectory is missing: not yet created, or cleared since. A failed create fails this write.
+        await filesystem.makeDirectoryAsync(directoryUri, { intermediates: true })
+        await filesystem.writeAsStringAsync(uri, value)
+      }
+    },
+
+    async removeItem(key: string) {
+      await filesystem.deleteAsync((directoryUri || '') + key, { idempotent: true })
+    },
+
+    async keys() {
+      if (subdirectory && !(await filesystem.getInfoAsync(directoryUri)).exists) {
+        return []
+      }
+      return await filesystem.readDirectoryAsync(directoryUri || '')
     },
   }
 }
 
-export const buildOptimisticAsyncStorage = (): PostHogCustomStorage | undefined => {
-  // On web platform during SSR (no window), skip file storage
-  // The caller will fall back to memory storage
-  if (isWeb() && typeof (GLOBAL_OBJ as any)?.window === 'undefined') {
-    return undefined
-  }
-
+/**
+ * Storage in one of Expo's app directories, or in `subdirectory` of it, which a write creates when it is
+ * missing. With `replaceWhole`, each write goes to a temporary file that then replaces the stored one, because
+ * neither Expo API writes atomically: an app killed mid-write keeps its last complete value. Undefined where
+ * expo-file-system isn't available.
+ */
+const buildExpoFileStorage = (
+  directory: ExpoDirectory,
+  subdirectory?: string,
+  replaceWhole = false
+): ExpoFileStorage | undefined => {
   // expo-file-system is not supported on web and macos, so we need to use the react-native-async-storage package instead
   // see https://github.com/PostHog/posthog-js-lite/blob/5fb7bee96f739b243dfea5589e2027f16629e8cd/posthog-react-native/src/optional/OptionalExpoFileSystem.ts#L7-L11
   const supportedPlatform = !isWeb() && !isMacOS()
@@ -205,23 +363,79 @@ export const buildOptimisticAsyncStorage = (): PostHogCustomStorage | undefined 
     if (OptionalExpoFileSystem) {
       const filesystem = OptionalExpoFileSystem as any
 
-      if (filesystem.Paths && filesystem.File) {
-        return {
-          async getItem(key: string) {
+      if (filesystem.Paths && filesystem.File && (!subdirectory || filesystem.Directory)) {
+        let directoryPath: any
+        try {
+          directoryPath = filesystem.Paths[directory]
+          if (directoryPath && subdirectory) {
+            directoryPath = new filesystem.Directory(directoryPath, subdirectory)
+          }
+        } catch {
+          return undefined
+        }
+        if (!directoryPath) {
+          return undefined
+        }
+        const ops: WholeFileOps = {
+          async read(name) {
             try {
               // File constructor accepts Directory instances and joins path segments
               // See https://docs.expo.dev/versions/latest/sdk/filesystem/
-              const file = new filesystem.File(filesystem.Paths.document, key)
-              const stringContent = await file.text()
-              return stringContent
+              return await new filesystem.File(directoryPath, name).text()
             } catch (e) {
               return null
             }
           },
+          write: async (name, value) => {
+            await new filesystem.File(directoryPath, name).write(value)
+          },
+          remove: async (name) => {
+            const file = new filesystem.File(directoryPath, name)
+            if (file.exists) {
+              file.delete()
+            }
+          },
+          move: async (from, to) => {
+            await new filesystem.File(directoryPath, from).move(new filesystem.File(directoryPath, to))
+          },
+        }
+        const queue = storeQueueFor(directory, subdirectory)
+        return {
+          async getItem(key: string) {
+            if (replaceWhole) {
+              return readWhole(ops, queue, key)
+            }
+            const file = new filesystem.File(directoryPath, key)
+            return readOrMissing(
+              () => file.text(),
+              () => file.exists === true
+            )
+          },
 
           async setItem(key: string, value: string) {
-            const file = new filesystem.File(filesystem.Paths.document, key)
-            await file.write(value)
+            // Checked on each write, so a subdirectory cleared while the app runs is created again.
+            // A failed create fails this write.
+            if (subdirectory && !directoryPath.exists) {
+              directoryPath.create({ intermediates: true, idempotent: true })
+            }
+            if (replaceWhole) {
+              return writeWhole(ops, queue, key, value)
+            }
+            await ops.write(key, value)
+          },
+
+          async removeItem(key: string) {
+            const file = new filesystem.File(directoryPath, key)
+            if (file.exists) {
+              file.delete()
+            }
+          },
+
+          async keys() {
+            if (subdirectory && !directoryPath.exists) {
+              return []
+            }
+            return (directoryPath.list() as { name: string }[]).map((entry) => entry.name)
           },
         }
       }
@@ -234,9 +448,35 @@ export const buildOptimisticAsyncStorage = (): PostHogCustomStorage | undefined 
     const legacyModule = (OptionalExpoFileSystemLegacy || OptionalExpoFileSystem) as any
     try {
       if (legacyModule && typeof legacyModule.readAsStringAsync === 'function') {
-        return buildLegacyStorage(legacyModule)
+        return buildLegacyStorage(legacyModule, directory, subdirectory, replaceWhole)
       }
     } catch (e) {}
+  }
+  return undefined
+}
+
+/** A project token that names exactly one folder: no separators, dots or other characters a path could resolve. */
+const FOLDER_SAFE_TOKEN = /^[A-Za-z0-9_-]+$/
+
+/**
+ * Storage for a project's `captureAi()` queue: its own folder, `posthog-ai/<projectToken>`, in Expo's cache
+ * directory, which neither iCloud nor Android Auto Backup copies, so megabytes of unsent AI events never count
+ * against the app's backup. The OS may clear it when the device is low on space. Undefined where
+ * expo-file-system isn't available, or when the token is not a single folder name, so the folder stays in the cache.
+ */
+export const buildAiEventStorage = (projectToken: string): ExpoFileStorage | undefined =>
+  FOLDER_SAFE_TOKEN.test(projectToken) ? buildExpoFileStorage('cache', `posthog-ai/${projectToken}`) : undefined
+
+export const buildOptimisticAsyncStorage = (): PostHogCustomStorage | undefined => {
+  // On web platform during SSR (no window), skip file storage
+  // The caller will fall back to memory storage
+  if (isWeb() && typeof (GLOBAL_OBJ as any)?.window === 'undefined') {
+    return undefined
+  }
+
+  const fileStorage = buildExpoFileStorage('document', undefined, true)
+  if (fileStorage) {
+    return fileStorage
   }
 
   if (OptionalAsyncStorage) {

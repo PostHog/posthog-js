@@ -1,16 +1,13 @@
 import type { OptionalPluginLoaders } from '../src/optional/OptionalPlugin'
 
 let resolveOptionalPlugin: typeof import('../src/optional/OptionalPlugin').resolveOptionalPlugin
-let warnSpy: vi.SpyInstance
 
 beforeEach(async () => {
   vi.resetModules()
-  warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
   ;({ resolveOptionalPlugin } = await import('../src/optional/OptionalPlugin'))
 })
 
-const PRIMARY = { __plugin: 'primary' }
-const LEGACY = { __plugin: 'legacy' }
+const PRIMARY = { __plugin: 'primary', setAppLanguage: () => {}, gzip: () => {} }
 
 type LoadedOptionalPlugin = {
   plugin: unknown
@@ -31,13 +28,12 @@ const loadOptionalPlugin = (
   {
     primaryInstalled = true,
     primaryMetadataAvailable = true,
-    legacyInstalled = true,
-  }: { primaryInstalled?: boolean; primaryMetadataAvailable?: boolean; legacyInstalled?: boolean } = {}
+    primaryVersion = '3.0.0',
+  }: { primaryInstalled?: boolean; primaryMetadataAvailable?: boolean; primaryVersion?: string } = {}
 ): LoadedOptionalPlugin => {
   const loaders: OptionalPluginLoaders = {
     loadPrimary: optionalLoader(primaryInstalled, PRIMARY) as OptionalPluginLoaders['loadPrimary'],
-    loadPrimaryVersion: optionalLoader(primaryMetadataAvailable, '2.4.1'),
-    loadLegacy: optionalLoader(legacyInstalled, LEGACY) as OptionalPluginLoaders['loadLegacy'],
+    loadPrimaryVersion: optionalLoader(primaryMetadataAvailable, primaryVersion),
   }
   return resolveOptionalPlugin(os, loaders)
 }
@@ -47,63 +43,65 @@ describe('OptionalPlugin loader', () => {
     expect(loadOptionalPlugin('macos').plugin).toBe(PRIMARY)
   })
 
-  it('does not fall back to the legacy (session-replay-only) plugin on macOS', () => {
-    expect(loadOptionalPlugin('macos', { primaryInstalled: false }).plugin).toBeUndefined()
-  })
-
   it('loads the primary plugin on iOS', () => {
     expect(loadOptionalPlugin('ios').plugin).toBe(PRIMARY)
   })
 
   it('loads the primary plugin version from its exported package metadata', () => {
-    expect(loadOptionalPlugin('ios').version).toBe('2.4.1')
+    expect(loadOptionalPlugin('ios').version).toBe('3.0.0')
   })
 
-  it('keeps primary plugin versions that predate the package metadata export usable', () => {
+  it.each(['2.13.3', '1.6.0'])('ignores plugin %s and warns to upgrade', (primaryVersion) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const loaded = loadOptionalPlugin('ios', { primaryVersion })
+
+    expect(loaded).toEqual({ plugin: undefined, version: undefined, rejected: true })
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0][0]).toContain(`@posthog/react-native-plugin ${primaryVersion}`)
+    expect(warn.mock.calls[0][0]).toContain('3.0.0 or later')
+    warn.mockRestore()
+  })
+
+  it.each(['3.0.0', '3.0.0-beta.1', '3.2.1', '4.0.0'])('loads plugin %s', (primaryVersion) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    expect(loadOptionalPlugin('ios', { primaryVersion }).plugin).toBe(PRIMARY)
+    expect(warn).not.toHaveBeenCalled()
+    warn.mockRestore()
+  })
+
+  it('keeps a plugin whose version cannot be read when it has the 3.0 methods', () => {
     const loaded = loadOptionalPlugin('ios', { primaryMetadataAvailable: false })
 
     expect(loaded.plugin).toBe(PRIMARY)
     expect(loaded.version).toBeUndefined()
   })
 
-  it('falls back to the legacy plugin on iOS when the primary is not installed', () => {
-    expect(loadOptionalPlugin('ios', { primaryInstalled: false }).plugin).toBe(LEGACY)
+  it('ignores a plugin whose version cannot be read and that lacks the 3.0 methods', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const loaders: OptionalPluginLoaders = {
+      loadPrimary: () => ({ __plugin: 'old' }) as unknown as ReturnType<OptionalPluginLoaders['loadPrimary']>,
+      loadPrimaryVersion: () => {
+        throw new Error('not exported')
+      },
+    }
+
+    expect(resolveOptionalPlugin('ios', loaders)).toEqual({ plugin: undefined, version: undefined, rejected: true })
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn.mock.calls[0][0]).toContain('older than 3.0')
+    warn.mockRestore()
   })
 
-  it('loads no plugin on iOS when neither the primary nor the legacy plugin is installed', () => {
-    expect(loadOptionalPlugin('ios', { primaryInstalled: false, legacyInstalled: false }).plugin).toBeUndefined()
+  it.each(['ios', 'android', 'macos'])('loads no plugin on %s when the plugin is not installed', (os) => {
+    expect(loadOptionalPlugin(os, { primaryInstalled: false }).plugin).toBeUndefined()
   })
 
   it('loads the primary plugin on Android', () => {
     expect(loadOptionalPlugin('android').plugin).toBe(PRIMARY)
   })
 
-  it('falls back to the legacy plugin on Android when the primary is not installed', () => {
-    expect(loadOptionalPlugin('android', { primaryInstalled: false }).plugin).toBe(LEGACY)
-  })
-
   it('loads no native plugin on web', () => {
     expect(loadOptionalPlugin('web').plugin).toBeUndefined()
-  })
-
-  it('warns once that the legacy plugin is deprecated when it is loaded', () => {
-    loadOptionalPlugin('ios', { primaryInstalled: false })
-    loadOptionalPlugin('android', { primaryInstalled: false })
-
-    expect(warnSpy).toHaveBeenCalledTimes(1)
-    expect(warnSpy.mock.calls[0][0]).toContain('posthog-react-native-session-replay is deprecated')
-    expect(warnSpy.mock.calls[0][0]).toContain('@posthog/react-native-plugin')
-  })
-
-  it.each([
-    ['ios', {}],
-    ['android', {}],
-    ['ios', { primaryInstalled: false, legacyInstalled: false }],
-    ['macos', { primaryInstalled: false }],
-    ['web', { primaryInstalled: false }],
-  ])('does not warn about the legacy plugin on %s with %o', (os, options) => {
-    loadOptionalPlugin(os, options)
-
-    expect(warnSpy).not.toHaveBeenCalled()
   })
 })

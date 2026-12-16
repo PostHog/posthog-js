@@ -298,7 +298,28 @@ export function getWindowScroll(win: Window): { left: number; top: number } {
   };
 }
 
+// iOS WebKit shrinks innerWidth/innerHeight to the visual viewport while pinch-zoomed,
+// which would replay the page in a tiny layout viewport. innerWidth includes the
+// scrollbar, so it is only narrower than the layout viewport while zoomed in.
+// visualViewport.scale is not enough: pages with initial-scale < 1 can zoom in at scale <= 1.
+function getZoomedLayoutViewportSize(): { width: number; height: number } | null {
+  // In quirks mode, body reports the layout viewport and documentElement reports the document size.
+  const layoutEl =
+    document.compatMode === 'CSS1Compat'
+      ? document.documentElement
+      : document.body;
+  if (!layoutEl || !window.innerWidth || window.innerWidth >= layoutEl.clientWidth) {
+    return null;
+  }
+  return {
+    width: layoutEl.clientWidth,
+    height: Math.max(window.innerHeight, layoutEl.clientHeight),
+  };
+}
+
 export function getWindowHeight(): number {
+  const zoomed = getZoomedLayoutViewportSize();
+  if (zoomed) return zoomed.height;
   return (
     window.innerHeight ||
     (document.documentElement && document.documentElement.clientHeight) ||
@@ -307,6 +328,8 @@ export function getWindowHeight(): number {
 }
 
 export function getWindowWidth(): number {
+  const zoomed = getZoomedLayoutViewportSize();
+  if (zoomed) return zoomed.width;
   return (
     window.innerWidth ||
     (document.documentElement && document.documentElement.clientWidth) ||
@@ -365,8 +388,12 @@ export function isBlocked(
     // e
   }
   if (blockSelector) {
-    if (el.matches(blockSelector)) return true;
-    if (checkAncestors && el.closest(blockSelector) !== null) return true;
+    try {
+      if (el.matches(blockSelector)) return true;
+      if (checkAncestors && el.closest(blockSelector) !== null) return true;
+    } catch (e) {
+      // an invalid selector blocks nothing, matching _isBlockedElement
+    }
   }
   return false;
 }

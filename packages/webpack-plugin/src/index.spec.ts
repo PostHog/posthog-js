@@ -24,7 +24,7 @@ const config: ResolvedPluginConfig = {
     projectId: '1',
     host: 'https://us.i.posthog.com',
     logLevel: 'info',
-    cliBinaryPath: 'posthog-cli',
+    cliBinaryPath: 'hog',
     sourcemaps: {
         enabled: true,
         deleteAfterUpload: true,
@@ -35,12 +35,17 @@ const config: ResolvedPluginConfig = {
 type TestAsset = { name: string }
 type TestChunk = { files: Set<string> }
 
-function createCompilation(outputDirectory: string, chunks: TestChunk[], assets: TestAsset[]): webpack.Compilation {
+function createCompilation(
+    outputDirectory: string,
+    chunks: TestChunk[],
+    assets: TestAsset[],
+    related?: { sourceMap: string }
+): webpack.Compilation {
     return {
         outputOptions: { path: outputDirectory },
         chunks: new Set(chunks),
         getAssets: () => assets,
-        getAsset: () => ({ info: { posthogChunkId: 'test-id' } }),
+        getAsset: () => ({ info: { posthogChunkId: 'test-id', related } }),
     } as unknown as webpack.Compilation
 }
 
@@ -60,7 +65,7 @@ function createCompiler(version: string | undefined): {
     const sourceMapDevToolPlugin = vi.fn().mockImplementation(() => ({ apply: vi.fn() }))
     const compiler = {
         webpack: { SourceMapDevToolPlugin: sourceMapDevToolPlugin, version },
-        hooks: { done: { tapAsync: vi.fn() }, compilation: { tap: vi.fn() } },
+        hooks: { afterEmit: { tapPromise: vi.fn() }, done: { tapAsync: vi.fn() }, compilation: { tap: vi.fn() } },
     } as unknown as webpack.Compiler
     return { compiler, sourceMapDevToolPlugin }
 }
@@ -184,6 +189,20 @@ describe('PosthogWebpackPlugin', () => {
         expect(await exists(path.join(outputDirectory, 'untouched.js.map'))).toBe(true)
     })
 
+    it('selects the directory of maps that output.sourceMapFilename puts elsewhere', async () => {
+        // hog reads a map only inside the selected paths.
+        const compilation = createCompilation(outputDirectory, [{ files: new Set(['app.js']) }], [], {
+            sourceMap: 'maps/app.js.map',
+        })
+
+        await new PosthogWebpackPlugin(config, true).processSourceMaps(compilation, config)
+
+        expect(runSourcemapCliMock).toHaveBeenCalledWith(config, {
+            filePaths: [path.join(outputDirectory, 'app.js'), path.join(outputDirectory, 'maps')],
+            command: 'upload',
+        })
+    })
+
     it.each([true, false])(
         'deletes JavaScript and CSS maps after a failed upload only with deleteAfterUpload (deleteAfterUpload=%s)',
         async (deleteAfterUpload) => {
@@ -203,6 +222,21 @@ describe('PosthogWebpackPlugin', () => {
             expect(await exists(path.join(outputDirectory, 'app.css.map'))).toBe(!deleteAfterUpload)
         }
     )
+
+    it('deletes a map that output.sourceMapFilename put elsewhere after a failed upload', async () => {
+        await fs.mkdir(path.join(outputDirectory, 'maps'))
+        await fs.writeFile(path.join(outputDirectory, 'maps/app.js.map'), '{}')
+        runSourcemapCliMock.mockRejectedValueOnce(new Error('upload failed'))
+        const compilation = createCompilation(outputDirectory, [{ files: new Set(['app.js']) }], [], {
+            sourceMap: 'maps/app.js.map',
+        })
+
+        await expect(new PosthogWebpackPlugin(config, true).processSourceMaps(compilation, config)).rejects.toThrow(
+            'upload failed'
+        )
+
+        expect(await exists(path.join(outputDirectory, 'maps/app.js.map'))).toBe(false)
+    })
 
     it('logs JavaScript map deletion failures without failing the successful upload', async () => {
         await fs.writeFile(path.join(outputDirectory, 'app.js.map'), '{}')
@@ -255,5 +289,47 @@ describe('PosthogWebpackPlugin', () => {
             failedCssSourceMap,
             'permission denied'
         )
+    })
+
+    it('uploads before other afterEmit taps and deletes the maps only when done', async () => {
+        const sourceMap = path.join(outputDirectory, 'static/chunks/app.js.map')
+        await fs.mkdir(path.dirname(sourceMap), { recursive: true })
+        await fs.writeFile(sourceMap, '{}')
+        const { compiler } = createCompiler(undefined)
+        new PosthogWebpackPlugin(config, true).apply(compiler)
+        const [[afterEmitOptions, afterEmit]] = vi.mocked(compiler.hooks.afterEmit.tapPromise).mock.calls
+        const [[, done]] = vi.mocked(compiler.hooks.done.tapAsync).mock.calls
+        const compilation = createCompilation(outputDirectory, [{ files: new Set(['static/chunks/app.js']) }], [])
+
+        // A negative stage runs ahead of default-stage taps such as Sentry's map deletion.
+        expect((afterEmitOptions as { stage: number }).stage).toBeLessThan(0)
+        await afterEmit(compilation)
+        expect(runSourcemapCliMock).toHaveBeenCalledWith(config, {
+            filePaths: [path.join(outputDirectory, 'static/chunks/app.js')],
+            command: 'upload',
+        })
+        expect(await exists(sourceMap)).toBe(true)
+
+        await new Promise((resolve) => done({ compilation } as webpack.Stats, resolve))
+        expect(runSourcemapCliMock).toHaveBeenCalledTimes(1)
+        expect(await exists(sourceMap)).toBe(false)
+    })
+
+    it('deletes the maps of files a later afterEmit tap renames', async () => {
+        const renamedMap = path.join(outputDirectory, 'static/chunks/app.rev.js.map')
+        await fs.mkdir(path.dirname(renamedMap), { recursive: true })
+        const { compiler } = createCompiler(undefined)
+        new PosthogWebpackPlugin(config, true).apply(compiler)
+        const [[, afterEmit]] = vi.mocked(compiler.hooks.afterEmit.tapPromise).mock.calls
+        const [[, done]] = vi.mocked(compiler.hooks.done.tapAsync).mock.calls
+        const chunk = { files: new Set(['static/chunks/app.js']) }
+        const compilation = createCompilation(outputDirectory, [chunk], [])
+
+        await afterEmit(compilation)
+        chunk.files = new Set(['static/chunks/app.rev.js'])
+        await fs.writeFile(renamedMap, '{}')
+
+        await new Promise((resolve) => done({ compilation } as webpack.Stats, resolve))
+        expect(await exists(renamedMap)).toBe(false)
     })
 })

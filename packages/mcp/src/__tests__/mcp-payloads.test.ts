@@ -1,10 +1,16 @@
+import { redactJsonMembers } from '../extensions/json-members'
+import { redactKnownSecrets } from '../extensions/known-secrets'
 import {
   buildCapturedMcpParameters,
+  sanitizeParameters,
   redactPii,
   sanitizeCapturedValue,
   sanitizeFreeText,
   sanitizeFreeTextValue,
 } from '../extensions/mcp-payloads'
+import { redactRandomSecrets } from '../extensions/random-secrets'
+
+const NAMES = 'checkout_latency_seconds_p95.orders_shipped_within_30_days.http_server_duration_p99.'
 
 describe('buildCapturedMcpParameters', () => {
   it('captures useful tool-call inputs without transport internals or duplicated intent', () => {
@@ -44,6 +50,145 @@ describe('buildCapturedMcpParameters', () => {
         },
       },
     })
+  })
+
+  it('keeps the id, JSON-RPC version, and _meta of a tool call, and reads its name as a name', () => {
+    const request = {
+      id: 7,
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: {
+        name: 'Get_Organization_Memberships_2',
+        arguments: { a: 1 },
+        _meta: { traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' },
+      },
+    }
+    const captured = buildCapturedMcpParameters(request)
+
+    expect(captured).toEqual({ request })
+    expect(sanitizeParameters(captured)).toEqual(captured)
+  })
+
+  it.each([
+    ['a vendor key', 'use sk-proj-Ab1Cd2Ef3Gh4Ij5Kl6Mn7 now', 'use [redacted] now'],
+    ['a random key', 'key aB3dE5gH7jK9mN1pQ3sT5vW7xY9z', 'key [redacted]'],
+    ['a random key before a comma', 'Use aB3dE5gH7jK9mN1pQ3sT5vW7xY9z, then go', 'Use [redacted], then go'],
+    ['a random key in a code span', 'Use `aB3dE5gH7jK9mN1pQ3sT5vW7xY9z`', 'Use `[redacted]`'],
+    ['a UUID before a comma', '019A4F2E-1C3D-7B8A-9E0F-1A2B3C4D5E6F, then go', undefined],
+    ['a file name in JSON text', '{"file": "MyCompany-Report_2026.pdf"}', undefined],
+    ['a JSON member', '{"password": "hunter2", "a": 1}', '{"password": "[redacted]", "a": 1}'],
+    ['a JSON member with an escaped quote', '{"token":"hunter\\"2"}', '{"token":"[redacted]"}'],
+    ['a JSON array', '{"secret": ["hunter2", "x]y"], "a": 1}', '{"secret": "[redacted]", "a": 1}'],
+    ['a JSON number', '{"api_key": 12.5}', '{"api_key": "[redacted]"}'],
+    ['a JSON member cut off', '{"password": "hunter2', '{"password": "[redacted]"'],
+    ['a JSON member with an escaped key', '{"p\\u0061ssword": "hunter2"}', '{"p\\u0061ssword": "[redacted]"}'],
+    ['a JSON object', '{"cookie": {"session": "hunter2}"}, "a": 1}', '{"cookie": "[redacted]", "a": 1}'],
+    ['a JSON array of objects', '{"token": [{"v": "hunter2"}, ["x"]], "a": 1}', '{"token": "[redacted]", "a": 1}'],
+    ['a JSON object cut off', '{"password": {"v": "hunter2', '{"password": "[redacted]"'],
+    ['a long JSON array', `{"secret": [${'"hunter2",'.repeat(600)}1], "a": 1}`, '{"secret": "[redacted]", "a": 1}'],
+    [
+      'a JWT inside a word',
+      'session_eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcdefghij end',
+      'session_[redacted] end',
+    ],
+    ['a JWT after a short word', 'a.eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcdefghij end', 'a.[redacted] end'],
+    ['a trace id', '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01', undefined],
+    ['a UUID', '019A4F2E-1C3D-7B8A-9E0F-1A2B3C4D5E6F', undefined],
+    ['a date', '2026-07-28T10:15:34.123Z', undefined],
+    ['a date with spread digits', '2026-05-17T13:48:39.054Z', undefined],
+    ['a date in prose', 'Created at 2026-05-17T13:48:39.054Z ok', undefined],
+    ['a UUID ending a sentence', 'Order 019A4F2E-1C3D-7B8A-9E0F-1A2B3C4D5E6F. Then go', undefined],
+    ['a random key in quotes', 'Use "aB3dE5gH7jK9mN1pQ3sT5vW7xY9z" to continue', 'Use "[redacted]" to continue'],
+    ['a random key in quotes ending a sentence', 'Use "aB3dE5gH7jK9mN1pQ3sT5vW7xY9z".', 'Use "[redacted]".'],
+    ['a file name in a longer JSON text', '{"a": 1, "file": "MyCompany-Report_2026.pdf", "b": 2}', undefined],
+    ['a random key ending a sentence', 'Use aB3dE5gH7jK9mN1pQ3sT5vW7xY9z. Then go', 'Use [redacted]. Then go'],
+    ['a path', '/Users/ada/src/Project2/index.ts', undefined],
+    ['an ordinary JSON member', '{"user": "ada"}', undefined],
+    ['a snake_case name with a number', 'orders_shipped_within_30_days', undefined],
+    ['a snake_case name with a percentile', 'checkout_latency_seconds_p95', undefined],
+    ['a dotted metric name', 'http.server.duration_p99', undefined],
+    ['a dated model id', 'claude-sonnet-4-20250514', undefined],
+    ['names joined up to 256 characters', NAMES.repeat(3), undefined],
+    ['names joined past 256 characters', NAMES.repeat(4), '[redacted].'],
+    ['a random key split by underscores', 'k3x9_q7m2_z8w4_p1v6_r5t0', '[redacted]'],
+    ['a random key with digits between letters', 'a1b2c3d4e5_f6g7h8i9j0k1', '[redacted]'],
+    ['a mixed-case key split by dashes', 'Xkmp-qrvt-wzab-cdef-7', '[redacted]'],
+    ['a generated passphrase', 'Trout.Cobalt.Ample.Pivot9', '[redacted]'],
+    ['a generated passphrase without a digit', 'Trout-Cobalt-Ample-Pivot', '[redacted]'],
+    ['a passphrase with digits on its words', 'vortex17-jigsaw4-quartz8-nymph29', '[redacted]'],
+    ['a version followed by random letters', 'v2_zqkmtvfjbdnrxwspghycuelaoski', '[redacted]'],
+    ['a key of groups starting with a digit', '7kqzv-3mxpt-9brnw-2zflq', '[redacted]'],
+    ['an uppercase key split by dashes', 'ABCDE-12345-FGHIJ-67890', '[redacted]'],
+    ['a recovery code of numbers with letters', '948307qx-260581vm-793214bz-609528wk', '[redacted]'],
+  ])('masks %s as it should, in arguments and a response', (_name, text, masked = text) => {
+    expect(buildCapturedMcpParameters({ method: 'tools/call', params: { name: 't', arguments: { text } } })).toEqual({
+      request: { method: 'tools/call', params: { name: 't', arguments: { text: masked } } },
+    })
+    expect(sanitizeCapturedValue({ structuredContent: { text } })).toEqual({ structuredContent: { text: masked } })
+  })
+
+  it('masks the keys of arguments, at any depth', () => {
+    const token = 'phc_AbCdEfGhIjKlMnOpQrStUvWx'
+    const args = { [token]: 1, nested: [{ 'https://u:hunter2@x.test/': 2 }], ['k'.repeat(300)]: 3 }
+
+    expect(buildCapturedMcpParameters({ method: 'tools/call', params: { name: 't', arguments: args } })).toEqual({
+      request: {
+        method: 'tools/call',
+        params: {
+          name: 't',
+          arguments: {
+            '[redacted]': 1,
+            nested: [{ 'https://%5Bredacted%5D@x.test/': 2 }],
+            [`${'k'.repeat(253)}...`]: 3,
+          },
+        },
+      },
+    })
+  })
+
+  it.each([
+    ['{"password":"'],
+    ['{"token":['],
+    ['-----BEGIN A PRIVATE KEY-----'],
+    ['"token" '],
+    ['eyJ'],
+    ['eyJaaaaaaaaaa.'],
+    ['"token"'],
+    ['"token":{'],
+    ['"token":"\\n'],
+    ['sk-'],
+    ['sk_live_'],
+    ['github_pat_'],
+    ['aB3-'],
+    ['"\\"'],
+  ])('reads 12 MB of %s quickly', (part) => {
+    const long = part + part.repeat(12_000_000 / part.length)
+    const oneWord = part + 'x'.repeat(12_000_000)
+    // The redactors directly: the URL pass of `sanitizeCapturedValue` takes longer than all of them.
+    const start = performance.now()
+    for (const redact of [redactJsonMembers, redactKnownSecrets, redactRandomSecrets]) {
+      redact(long)
+      redact(oneWord)
+    }
+    expect(performance.now() - start).toBeLessThan(5000)
+  })
+
+  it("leaves out a retry's answers and the server's requestState", () => {
+    const call = { name: 'send_invoice', arguments: { invoice_id: 42 } }
+    const inputResponses = { confirm: { action: 'accept', content: { name: 'Ada' } } }
+
+    expect(
+      buildCapturedMcpParameters({
+        method: 'tools/call',
+        params: { ...call, inputResponses, requestState: 'opaque-state' },
+      })
+    ).toEqual({ request: { method: 'tools/call', params: call } })
+    expect(
+      buildCapturedMcpParameters({
+        method: 'resources/read',
+        params: { uri: 'file:///x', requestState: 'opaque-state' },
+      })
+    ).toEqual({ request: { method: 'resources/read', params: { uri: 'file:///x' } } })
   })
 
   it('redacts PostHog tokens from captured string values', () => {

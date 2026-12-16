@@ -1,5 +1,568 @@
 # posthog-js
 
+## 1.464.1
+
+### Patch Changes
+
+- [#6239](https://github.com/PostHog/posthog-js/pull/6239) [`83375cd`](https://github.com/PostHog/posthog-js/commit/83375cd8bf469c464ca66fc87b7d231a4745a702) Thanks [@adboio](https://github.com/adboio)! - Remove leftover product tours handling from survey event matching. `SurveyEventProperties.PRODUCT_TOUR_ID` and `RemoteConfig.productTours` are now deprecated.
+  (2026-12-16)
+- Updated dependencies [[`83375cd`](https://github.com/PostHog/posthog-js/commit/83375cd8bf469c464ca66fc87b7d231a4745a702)]:
+  - @posthog/browser-common@0.16.9
+
+## 1.464.0
+
+### Minor Changes
+
+- [#5981](https://github.com/PostHog/posthog-js/pull/5981) [`8a04a7b`](https://github.com/PostHog/posthog-js/commit/8a04a7bd41807b9bdeecdcd72f91db85ff9a8bbc) Thanks [@adboio](https://github.com/adboio)! - Remove product tours. `posthog.productTours`, its types, the `disable_product_tours` option and the `posthog-js/dist/product-tours`, `posthog-js/dist/product-tours-preview` and `posthog-js/dist/element-inference` imports remain as deprecated no-ops so existing code keeps working.
+  (2026-12-16)
+
+### Patch Changes
+
+- Updated dependencies [[`8a04a7b`](https://github.com/PostHog/posthog-js/commit/8a04a7bd41807b9bdeecdcd72f91db85ff9a8bbc)]:
+  - @posthog/types@1.429.3
+
+## 1.463.0
+
+### Minor Changes
+
+- [#6209](https://github.com/PostHog/posthog-js/pull/6209) [`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Load the `posthog.metrics` aggregator on demand from `metrics.js`, making `array.js`, `module.js` and `main.js` about 3 KB gzipped smaller; samples recorded before it loads are queued (up to 1000), and `array.no-external.js`, `posthog-js/no-external` and the full bundles keep it bundled, while `module.slim.no-external` and lazy builds with `disable_external_dependency_loading: true` no longer send `posthog.metrics` samples unless you `import 'posthog-js/dist/metrics'` (snippet users switch to `array.no-external.js` or `array.full.js`).
+  (2026-12-16)
+
+### Patch Changes
+
+- [#6210](https://github.com/PostHog/posthog-js/pull/6210) [`2e380e6`](https://github.com/PostHog/posthog-js/commit/2e380e69ea7a9c40bb0f7c2a54a4899be653243c) Thanks [@kccrcodes](https://github.com/kccrcodes)! - Send queued analytics events before replay batches on page unload, including when ingestion URLs are rewritten.
+  (2026-12-16)
+
+- [#6145](https://github.com/PostHog/posthog-js/pull/6145) [`a4368b2`](https://github.com/PostHog/posthog-js/commit/a4368b2cce62761765a4e60a333cca571daced6b) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Stop capturing web vitals when `set_config` disables `capture_performance`, and start them when it enables it.
+  (2026-12-16)
+
+- [#6143](https://github.com/PostHog/posthog-js/pull/6143) [`fc78e4d`](https://github.com/PostHog/posthog-js/commit/fc78e4da23e4d7f11ed11458520dc5b21a129776) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - fix: a listener that throws on an emitted event such as `eventCaptured` no longer stops `capture()`, so the event is still sent
+  (2026-12-16)
+
+- [#6213](https://github.com/PostHog/posthog-js/pull/6213) [`58c3e1e`](https://github.com/PostHog/posthog-js/commit/58c3e1e02c481739fcd27d6c0588ac2489917ab2) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Warn (with `debug` on) when an option such as `autocapture`, `capture_heatmaps`, `capture_exceptions` or `capture_webmcp` is set but its extension is missing from a slim bundle's `__extensionClasses`
+  (2026-12-16)
+- Updated dependencies [[`a4368b2`](https://github.com/PostHog/posthog-js/commit/a4368b2cce62761765a4e60a333cca571daced6b), [`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb), [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858), [`fc78e4d`](https://github.com/PostHog/posthog-js/commit/fc78e4da23e4d7f11ed11458520dc5b21a129776), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3)]:
+  - @posthog/browser-common@0.16.8
+  - @posthog/types@1.429.2
+  - @posthog/core@1.73.5
+
+## 1.462.0
+
+### Minor Changes
+
+- [#6207](https://github.com/PostHog/posthog-js/pull/6207) [`63a5768`](https://github.com/PostHog/posthog-js/commit/63a57686391e0092198ce9c05cb066b4c10323fa) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Load network request metrics (`metrics.network`) on demand from `network-metrics.js`, making `array.js`, `module.js` and `main.js` about 1 KB gzipped smaller; `array.no-external.js` and `posthog-js/no-external` keep it bundled, while `module.slim.no-external` and `disable_external_dependency_loading: true` no longer record network requests unless you `import 'posthog-js/dist/network-metrics'`.
+  (2026-12-15)
+
+- [#6038](https://github.com/PostHog/posthog-js/pull/6038) [`fa886f1`](https://github.com/PostHog/posthog-js/commit/fa886f1039b55b8ab734a225eaecdf2799528693) Thanks [@phillram](https://github.com/phillram)! - Survey link questions can now hide their button with `hideButton`, so an announcement shows only its text and the close button. The button is hidden only when the link question is the survey's only question and the survey shows a close button: a web popup or the React Native survey modal. Inline web surveys keep the button.
+  (2026-12-15)
+
+### Patch Changes
+
+- Updated dependencies [[`63a5768`](https://github.com/PostHog/posthog-js/commit/63a57686391e0092198ce9c05cb066b4c10323fa), [`fa886f1`](https://github.com/PostHog/posthog-js/commit/fa886f1039b55b8ab734a225eaecdf2799528693)]:
+  - @posthog/types@1.429.1
+  - @posthog/core@1.73.4
+  - @posthog/browser-common@0.16.7
+
+## 1.461.1
+
+### Patch Changes
+
+- [#6208](https://github.com/PostHog/posthog-js/pull/6208) [`2ae9416`](https://github.com/PostHog/posthog-js/commit/2ae9416eed4c36de0043c65456a7854fc5d3712a) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Read `document.cookie` less often during `init()` and `capture()` when using `localStorage+cookie` persistence
+  (2026-12-15)
+
+## 1.461.0
+
+### Minor Changes
+
+- [#6199](https://github.com/PostHog/posthog-js/pull/6199) [`76fa289`](https://github.com/PostHog/posthog-js/commit/76fa2896d0fcb277d88123e81004c80a232c087e) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Load WebMCP tool-call capture (`capture_webmcp`) on demand from `webmcp.js`, making `array.js`, `module.js` and `main.js` about 2.7 KB gzipped smaller; builds that never load extension scripts (`array.no-external.js`, `posthog-js/no-external`, `module.slim.no-external`, or `disable_external_dependency_loading: true`) no longer capture WebMCP calls or add `context`/`llm_model` to tools unless you use a build with extensions bundled (`array.full.no-external.js` or `posthog-js/full/no-external`) or `import 'posthog-js/dist/webmcp'`.
+  (2026-12-15)
+
+## 1.460.0
+
+### Minor Changes
+
+- [#6087](https://github.com/PostHog/posthog-js/pull/6087) [`38034f5`](https://github.com/PostHog/posthog-js/commit/38034f50eaecb7a4f420d27e53cd4e07d6231eb6) Thanks [@kccrcodes](https://github.com/kccrcodes)! - Call `on_request_error` with `statusCode: 0` when a request gets no HTTP response at all (for example when an ad blocker or a network failure stops it), once per failed attempt
+  (2026-12-14)
+
+### Patch Changes
+
+- [#6086](https://github.com/PostHog/posthog-js/pull/6086) [`df80204`](https://github.com/PostHog/posthog-js/commit/df80204b7e778589733a26315a2150ccd94b13b0) Thanks [@kccrcodes](https://github.com/kccrcodes)! - Warn in the console when `capture`, `identify`, `reset`, or `shutdown` run before `init()`, instead of only in debug mode, including during server-side rendering
+  (2026-12-14)
+- Updated dependencies [[`38034f5`](https://github.com/PostHog/posthog-js/commit/38034f50eaecb7a4f420d27e53cd4e07d6231eb6), [`df80204`](https://github.com/PostHog/posthog-js/commit/df80204b7e778589733a26315a2150ccd94b13b0)]:
+  - @posthog/types@1.429.0
+  - @posthog/browser-common@0.16.6
+
+## 1.459.2
+
+### Patch Changes
+
+- [#6096](https://github.com/PostHog/posthog-js/pull/6096) [`90c6f1d`](https://github.com/PostHog/posthog-js/commit/90c6f1d0a4e2514df918809c5cd5d8e0e51de995) Thanks [@clr182](https://github.com/clr182)! - Resolve relative CSS `url()` paths correctly when they climb above the site root (for example `../images/a.jpg` on `/sign-in`) or the page URL has a `/` in its query, so those images load in session replays.
+  (2026-12-14)
+- Updated dependencies [[`63b6b58`](https://github.com/PostHog/posthog-js/commit/63b6b5802853c6e16004ebb28ae440c1c0310c6b)]:
+  - @posthog/core@1.73.2
+
+## 1.459.1
+
+### Patch Changes
+
+- [#6172](https://github.com/PostHog/posthog-js/pull/6172) [`5e622a6`](https://github.com/PostHog/posthog-js/commit/5e622a600640807faf4232176c060e118e475eb0) Thanks [@ioannisj](https://github.com/ioannisj)! - Stop sending `$feature_flag_called` and `$experiment_exposure` when surveys and product tours check their linked, targeting and feature flags, and when session replay evaluates its linked flag or a trigger group flag. These internal reads no longer count users as exposed to an experiment on those flags. This reverts the replay flag read added in 1.458.0.
+  (2026-12-14)
+- Updated dependencies [[`5e622a6`](https://github.com/PostHog/posthog-js/commit/5e622a600640807faf4232176c060e118e475eb0)]:
+  - @posthog/browser-common@0.16.5
+
+## 1.459.0
+
+### Minor Changes
+
+- [#6174](https://github.com/PostHog/posthog-js/pull/6174) [`cd1ba14`](https://github.com/PostHog/posthog-js/commit/cd1ba147f5868dd1950c78c2955366d38d29d02d) Thanks [@marandaneto](https://github.com/marandaneto)! - Web experiments now load their HTML sanitizer on demand from a separate extension script, `web-experiments.js`, the same way session replay, surveys and other features load theirs. This makes `array.js`, `module.js` and `main.js` about 30 KB smaller. Like those features, builds that never load extension scripts (`array.no-external.js`, `posthog-js/no-external`, `module.slim.no-external`, or any build with `disable_external_dependency_loading: true`) no longer apply HTML changes from web experiments; CSS changes still apply. To keep them, use a build with extensions bundled (`array.full.no-external.js` or `posthog-js/full/no-external`), or add `import 'posthog-js/dist/web-experiments'` next to your `posthog-js` import.
+  (2026-12-14)
+
+## 1.458.10
+
+### Patch Changes
+
+- [#6169](https://github.com/PostHog/posthog-js/pull/6169) [`f781104`](https://github.com/PostHog/posthog-js/commit/f78110447226243a9bbb2f2ba2232d02a23de613) Thanks [@ioannisj](https://github.com/ioannisj)! - Fix scroll depth (`$prev_pageview_max_scroll*` and `$prev_pageview_max_content*`) taking the previous page's values in Next.js Pages Router apps and any router that calls `pushState` before rendering the new page. These metrics will drop after upgrading: the old values were inflated, so this is a correction, not a regression.
+  (2026-12-13)
+
+## 1.458.9
+
+### Patch Changes
+
+- [#6171](https://github.com/PostHog/posthog-js/pull/6171) [`f7abb30`](https://github.com/PostHog/posthog-js/commit/f7abb30436cad32cf5d1aad81131d7e033565719) Thanks [@ioannisj](https://github.com/ioannisj)! - Detect QQ Browser from its `QQBrowser/` and `MQQBrowser/` user agent markers: `$browser` now reports `QQ Browser` instead of `Chrome` (or `Mobile Safari` on iOS), so Chrome counts drop for that traffic.
+  (2026-12-11)
+- Updated dependencies [[`f7abb30`](https://github.com/PostHog/posthog-js/commit/f7abb30436cad32cf5d1aad81131d7e033565719)]:
+  - @posthog/core@1.73.1
+
+## 1.458.8
+
+### Patch Changes
+
+- [#6105](https://github.com/PostHog/posthog-js/pull/6105) [`f63ee6e`](https://github.com/PostHog/posthog-js/commit/f63ee6e1810cff8ee139cb8038eb6101b736f45e) Thanks [@ksvat](https://github.com/ksvat)! - Stop session replay on opt-out, send what it recorded before the opt-out and could already send, and start a new recording on opt-in
+  (2026-12-11)
+
+## 1.458.7
+
+### Patch Changes
+
+- [#6152](https://github.com/PostHog/posthog-js/pull/6152) [`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f) Thanks [@willwearing](https://github.com/willwearing)! - Forward the `expires_at` of signed identity claims to conversations, so the server can verify claims that it signs with an expiry.
+  (2026-12-10)
+
+- [#6152](https://github.com/PostHog/posthog-js/pull/6152) [`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f) Thanks [@willwearing](https://github.com/willwearing)! - Keep the signed identity and Conversations widget requests out of session recordings, including behind a reverse proxy path or a `rewriteRequestPath` hook. Clear the widget's ticket list when the identity changes, and drop Conversations responses that arrive for the previous identity.
+  (2026-12-10)
+- Updated dependencies [[`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f), [`79225af`](https://github.com/PostHog/posthog-js/commit/79225af498bfd3d2fb9c2a4176906c978a60ec6f)]:
+  - @posthog/browser-common@0.16.4
+  - @posthog/types@1.428.2
+
+## 1.458.6
+
+### Patch Changes
+
+- [#6102](https://github.com/PostHog/posthog-js/pull/6102) [`66a4ed5`](https://github.com/PostHog/posthog-js/commit/66a4ed50f3c652eccf536d303658907f6dbdc894) Thanks [@ioannisj](https://github.com/ioannisj)! - Fix stale cross-origin iframe content in session replay after a full snapshot; the page and the iframe both need this SDK version. In standalone @posthog/rrweb, events relayed from cross-origin iframes no longer count toward checkoutEveryNth.
+  (2026-12-10)
+- Updated dependencies [[`66a4ed5`](https://github.com/PostHog/posthog-js/commit/66a4ed50f3c652eccf536d303658907f6dbdc894)]:
+  - @posthog/browser-common@0.16.3
+
+## 1.458.5
+
+### Patch Changes
+
+- [#6109](https://github.com/PostHog/posthog-js/pull/6109) [`8bcb037`](https://github.com/PostHog/posthog-js/commit/8bcb037ca22538355bc34224951efa411aa5ac1b) Thanks [@gantoine](https://github.com/gantoine)! - Skipping an optional survey question now records no answer (`null`) for every question type, instead of `""` for open text and `[]` for multiple choice. Blank text and empty lists no longer count as answers, so a survey dismissed or abandoned after only skipping is no longer reported as partially completed. With partial responses enabled, no in-progress `survey sent` event is sent until a question has an answer.
+  (2026-12-10)
+- Updated dependencies [[`8bcb037`](https://github.com/PostHog/posthog-js/commit/8bcb037ca22538355bc34224951efa411aa5ac1b)]:
+  - @posthog/core@1.72.2
+  - @posthog/browser-common@0.16.2
+
+## 1.458.4
+
+### Patch Changes
+
+- [#6104](https://github.com/PostHog/posthog-js/pull/6104) [`5f95ec2`](https://github.com/PostHog/posthog-js/commit/5f95ec231f52f00587f9f75c6eb08e532ef24b0a) Thanks [@ksvat](https://github.com/ksvat)! - Keep session replay from one PostHog instance out of another instance's recording when two record the same page
+  (2026-12-10)
+
+## 1.458.3
+
+### Patch Changes
+
+- [#6103](https://github.com/PostHog/posthog-js/pull/6103) [`f09ccda`](https://github.com/PostHog/posthog-js/commit/f09ccda607723eb89076d5655a01b8a019f92809) Thanks [@ksvat](https://github.com/ksvat)! - Decode only the canvas argument types the recorder produces during replay, and apply only canvas context methods and properties.
+  (2026-12-09)
+
+- [#6107](https://github.com/PostHog/posthog-js/pull/6107) [`3e4ce0f`](https://github.com/PostHog/posthog-js/commit/3e4ce0f6dfde6bc8dfef8406ae20dff50433d750) Thanks [@ksvat](https://github.com/ksvat)! - Apply only the canvas API's own methods and setters during canvas replay, and report recorded WebGL references to objects that replay never created.
+  (2026-12-09)
+
+- [`f06586f`](https://github.com/PostHog/posthog-js/commit/f06586f7ee396e00e70a78f69096ec5bd1641372) Thanks [@ksvat](https://github.com/ksvat)! - Load a recorded canvas image during replay only when every argument of its command is supported.
+  (2026-12-09)
+
+- [#6129](https://github.com/PostHog/posthog-js/pull/6129) [`8d21903`](https://github.com/PostHog/posthog-js/commit/8d21903fc375d1e8216d90c5bf19e719a52ae146) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Fix session replay dropping the `layer()`, `supports()` and media conditions of a same-origin `@import`, which made layered or print-only stylesheets apply differently in the replay than on the page. An imported sheet that itself imports a cross-origin sheet, or declares `@namespace`, is still recorded without its conditions, so the nested sheet keeps loading in the replay.
+  (2026-12-09)
+
+## 1.458.2
+
+### Patch Changes
+
+- [#6124](https://github.com/PostHog/posthog-js/pull/6124) [`318b6b9`](https://github.com/PostHog/posthog-js/commit/318b6b985b56c309da4ae24c1f99f44451115157) Thanks [@marandaneto](https://github.com/marandaneto)! - Reduce main-thread blocking when gzipping large request bodies in Firefox
+  (2026-12-09)
+
+- [#6118](https://github.com/PostHog/posthog-js/pull/6118) [`26b5a33`](https://github.com/PostHog/posthog-js/commit/26b5a3325292c2142a4e1728d04e5effb867b17f) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Fix surveys sending two completed `survey sent` events when a visitor quickly taps two auto-submitting choices or double-clicks Submit.
+  (2026-12-09)
+- Updated dependencies [[`318b6b9`](https://github.com/PostHog/posthog-js/commit/318b6b985b56c309da4ae24c1f99f44451115157), [`26b5a33`](https://github.com/PostHog/posthog-js/commit/26b5a3325292c2142a4e1728d04e5effb867b17f)]:
+  - @posthog/core@1.72.1
+  - @posthog/browser-common@0.16.1
+
+## 1.458.1
+
+### Patch Changes
+
+- [#6117](https://github.com/PostHog/posthog-js/pull/6117) [`3f547bc`](https://github.com/PostHog/posthog-js/commit/3f547bca482d125829c187e9d4e55a82f11823b8) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Fix a Firefox page freeze of about 10 seconds when session replay records canvases (`recordCanvas`) and the page hands a canvas to a Web Worker after recording has started; in Firefox those canvases are no longer recorded
+  (2026-12-09)
+
+## 1.458.0
+
+### Minor Changes
+
+- [#6028](https://github.com/PostHog/posthog-js/pull/6028) [`92fc4f9`](https://github.com/PostHog/posthog-js/commit/92fc4f98f6b7ee0149c39791918d91a603eca545) Thanks [@ioannisj](https://github.com/ioannisj)! - Send `$feature_flag_called` when session replay evaluates its linked flag or a trigger group flag, so the flag's Usage tab counts replay reads. This can count users as exposed to an experiment on that flag. Versions before 1.417.0 that load the unversioned recorder from the PostHog CDN also send these events without upgrading.
+  (2026-12-08)
+
+- [#5995](https://github.com/PostHog/posthog-js/pull/5995) [`38eeb14`](https://github.com/PostHog/posthog-js/commit/38eeb14fb09b294a06fe0677e200435bc624051e) Thanks [@gantoine](https://github.com/gantoine)! - Add a Skip action to optional survey questions and keep Submit disabled until the question is answered. The Skip label is configurable and translatable through the new `skipButtonText` appearance field. Tests that click Submit on an unanswered optional question need to click Skip (`.form-skip` on web) instead.
+  (2026-12-08)
+
+### Patch Changes
+
+- [#6094](https://github.com/PostHog/posthog-js/pull/6094) [`2b289ad`](https://github.com/PostHog/posthog-js/commit/2b289ad362ba8a7f6979cc6a758064a08a341e5e) Thanks [@ioannisj](https://github.com/ioannisj)! - Stop autocapture from capturing card numbers grouped by spaces in element text, attribute values and copied text. Autocapture now leaves out element text and attribute values longer than 100,000 characters.
+  (2026-12-08)
+- Updated dependencies [[`92fc4f9`](https://github.com/PostHog/posthog-js/commit/92fc4f98f6b7ee0149c39791918d91a603eca545), [`2b289ad`](https://github.com/PostHog/posthog-js/commit/2b289ad362ba8a7f6979cc6a758064a08a341e5e), [`38eeb14`](https://github.com/PostHog/posthog-js/commit/38eeb14fb09b294a06fe0677e200435bc624051e)]:
+  - @posthog/browser-common@0.16.0
+  - @posthog/core@1.72.0
+
+## 1.457.14
+
+### Patch Changes
+
+- [#6031](https://github.com/PostHog/posthog-js/pull/6031) [`0fef219`](https://github.com/PostHog/posthog-js/commit/0fef219ffb984a765a09bbc283a33ac8ef5bc7ba) Thanks [@gantoine](https://github.com/gantoine)! - Skipping an optional single-choice question no longer follows the open choice's branch. The last question now always ends the survey when it is skipped, its answer has no branch, or it uses next-question branching, instead of moving past the last question.
+  (2026-12-07)
+- Updated dependencies [[`0fef219`](https://github.com/PostHog/posthog-js/commit/0fef219ffb984a765a09bbc283a33ac8ef5bc7ba)]:
+  - @posthog/browser-common@0.15.8
+
+## 1.457.13
+
+### Patch Changes
+
+- [#6091](https://github.com/PostHog/posthog-js/pull/6091) [`af373ff`](https://github.com/PostHog/posthog-js/commit/af373ff252807a7017271b8da9f3a46530b42e48) Thanks [@ioannisj](https://github.com/ioannisj)! - Autocapture no longer captures the text, link URL, or most attributes of elements inside a `contenteditable` element, including parts of it marked `contenteditable="false"`. `contenteditable=""` and `contenteditable="plaintext-only"` count as editable. `data-ph-capture-attribute-*` values are still captured. Content slotted into an editor inside a closed shadow root can't be detected, so set `ph-no-capture` on the host element to exclude it.
+  (2026-12-07)
+- Updated dependencies [[`af373ff`](https://github.com/PostHog/posthog-js/commit/af373ff252807a7017271b8da9f3a46530b42e48)]:
+  - @posthog/browser-common@0.15.7
+
+## 1.457.12
+
+### Patch Changes
+
+- [#6070](https://github.com/PostHog/posthog-js/pull/6070) [`50475c9`](https://github.com/PostHog/posthog-js/commit/50475c91bd3722a67a568717426662e8b92ebae4) Thanks [@pauldambra](https://github.com/pauldambra)! - Update DOMPurify to 3.5.0.
+  (2026-12-07)
+- Updated dependencies [[`50475c9`](https://github.com/PostHog/posthog-js/commit/50475c91bd3722a67a568717426662e8b92ebae4)]:
+  - @posthog/browser-common@0.15.6
+
+## 1.457.11
+
+### Patch Changes
+
+- [#6055](https://github.com/PostHog/posthog-js/pull/6055) [`a733c00`](https://github.com/PostHog/posthog-js/commit/a733c008b4ad3580788d0d26d7fd21e82442ed87) Thanks [@AkashBR](https://github.com/AkashBR)! - Capture `console.error` calls with a non-Error value when posthog-js is served from the PostHog CDN. The console wrapper builds their stack itself, so it ends in SDK frames, and the filter for exceptions thrown by the SDK dropped them. Other exceptions whose stack ends in the SDK are still dropped.
+  (2026-12-05)
+
+## 1.457.10
+
+### Patch Changes
+
+- [#6049](https://github.com/PostHog/posthog-js/pull/6049) [`41c7a37`](https://github.com/PostHog/posthog-js/commit/41c7a37c0c592c35ca30a79622ba96370215538e) Thanks [@marandaneto](https://github.com/marandaneto)! - Keep a session recording that is waiting for user interaction when the app stops and restarts recording in the same session
+  (2026-12-04)
+- Updated dependencies [[`3b6bd14`](https://github.com/PostHog/posthog-js/commit/3b6bd1492ffc7dc92f94ce34a5df9a68ed4ccf1e)]:
+  - @posthog/core@1.71.3
+
+## 1.457.9
+
+### Patch Changes
+
+- [#6062](https://github.com/PostHog/posthog-js/pull/6062) [`7f7c334`](https://github.com/PostHog/posthog-js/commit/7f7c3345f007a7d02117aecfd53b4af2262c6df4) Thanks [@mohamedsalem401](https://github.com/mohamedsalem401)! - Drop exceptions that match the suppression rules saved on an earlier page load when they are captured before remote config loads.
+  (2026-12-04)
+
+## 1.457.8
+
+### Patch Changes
+
+- [#6046](https://github.com/PostHog/posthog-js/pull/6046) [`24f4dd4`](https://github.com/PostHog/posthog-js/commit/24f4dd413829c1ea01a37d552569a9a5af59cf1c) Thanks [@marandaneto](https://github.com/marandaneto)! - Replace an invalid or placeholder persisted `distinct_id` (such as `null`, `false`, `'undefined'` or `'null'`) with a new anonymous ID on init, without carrying over the previous identity's state.
+  (2026-12-04)
+- Updated dependencies [[`24f4dd4`](https://github.com/PostHog/posthog-js/commit/24f4dd413829c1ea01a37d552569a9a5af59cf1c)]:
+  - @posthog/core@1.71.2
+
+## 1.457.7
+
+### Patch Changes
+
+- [#6050](https://github.com/PostHog/posthog-js/pull/6050) [`c59b460`](https://github.com/PostHog/posthog-js/commit/c59b460fc161a8233cd0ae38d285b1dafcf6feee) Thanks [@marandaneto](https://github.com/marandaneto)! - Fix `getRemoteConfigPayload` returning undefined for `/flags?v=2` responses, and decode JSON payloads like `getFeatureFlagPayload`.
+  (2026-12-04)
+- Updated dependencies [[`c59b460`](https://github.com/PostHog/posthog-js/commit/c59b460fc161a8233cd0ae38d285b1dafcf6feee)]:
+  - @posthog/browser-common@0.15.5
+
+## 1.457.6
+
+### Patch Changes
+
+- [#6054](https://github.com/PostHog/posthog-js/pull/6054) [`f36bb04`](https://github.com/PostHog/posthog-js/commit/f36bb04882626563bcc35ba30c7f85933dbb6c37) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Mask configured personal-data URL query parameters even when their keys are percent-encoded or `+`-encoded.
+  (2026-12-04)
+- Updated dependencies [[`acdf36a`](https://github.com/PostHog/posthog-js/commit/acdf36ab3e384d188c56905fd05260377a1d88dc), [`f36bb04`](https://github.com/PostHog/posthog-js/commit/f36bb04882626563bcc35ba30c7f85933dbb6c37)]:
+  - @posthog/core@1.71.1
+  - @posthog/browser-common@0.15.4
+
+## 1.457.5
+
+### Patch Changes
+
+- [#6044](https://github.com/PostHog/posthog-js/pull/6044) [`e89454a`](https://github.com/PostHog/posthog-js/commit/e89454a0683da5d573ff3c9e1139d58c4589fb9c) Thanks [@TueHaulund](https://github.com/TueHaulund)! - Record DOM nested up to 100 levels deep in session replay when event compression is on, instead of cutting it at 50. An event sent uncompressed is still cut at 50 levels so capture can parse it.
+
+  Mask text inside the shadow DOM of an element marked for text masking, including when that element has no other children or is added after recording starts. Mask the document of a same-origin iframe marked for text masking. (2026-12-03)
+
+- Updated dependencies [[`e89454a`](https://github.com/PostHog/posthog-js/commit/e89454a0683da5d573ff3c9e1139d58c4589fb9c)]:
+  - @posthog/browser-common@0.15.3
+
+## 1.457.4
+
+### Patch Changes
+
+- [#6045](https://github.com/PostHog/posthog-js/pull/6045) [`776662a`](https://github.com/PostHog/posthog-js/commit/776662aabffa5d84711dbbdd385a30278220bcf0) Thanks [@ablaszkiewicz](https://github.com/ablaszkiewicz)! - Stop webpack's source-map-loader and Vite from warning about missing posthog-js sources
+  (2026-12-03)
+
+## 1.457.3
+
+### Patch Changes
+
+- [#6043](https://github.com/PostHog/posthog-js/pull/6043) [`8d6f361`](https://github.com/PostHog/posthog-js/commit/8d6f361c18436e2f7e5a2302db6927fcfc644561) Thanks [@clr182](https://github.com/clr182)! - Record deeply nested content in a same-origin iframe after a full snapshot. The recorder's 50-level DOM depth limit now counts from the iframe's own document, not from the top of the parent page.
+  (2026-12-03)
+
+## 1.457.2
+
+### Patch Changes
+
+- [#6025](https://github.com/PostHog/posthog-js/pull/6025) [`30c7309`](https://github.com/PostHog/posthog-js/commit/30c730999224c904413eabbf4647b32e465bee84) Thanks [@posthog](https://github.com/apps/posthog)! - Session replay restarts its recorder when rrweb stops recording before the first full snapshot, so the recording does not play back black.
+  (2026-12-03)
+
+## 1.457.1
+
+### Patch Changes
+
+- [#6029](https://github.com/PostHog/posthog-js/pull/6029) [`3642eea`](https://github.com/PostHog/posthog-js/commit/3642eeaca4c5604689f5e900fd56afe836457664) Thanks [@clr182](https://github.com/clr182)! - Show the click indicator for every click in a replay, not only the first one.
+  (2026-12-03)
+
+## 1.457.0
+
+### Minor Changes
+
+- [#5907](https://github.com/PostHog/posthog-js/pull/5907) [`65cfeb1`](https://github.com/PostHog/posthog-js/commit/65cfeb15cab682e4a0e25880d83cfb6b5ec4ff65) Thanks [@gewenyu99](https://github.com/gewenyu99)! - Bundle an official coding-agent skill under `skills/posthog-js/` alongside source-generated topic-split SDK reference files.
+  (2026-12-03)
+
+- [#6007](https://github.com/PostHog/posthog-js/pull/6007) [`af4f754`](https://github.com/PostHog/posthog-js/commit/af4f7546ff9d9aa6e980f4228b3ad8d21745c614) Thanks [@jordanm-posthog](https://github.com/jordanm-posthog)! - Heatmaps now respect the project's heatmap capture URL allowlist. When the allowlist is enforced, heatmap data is only sent for URLs that match it.
+  (2026-12-03)
+
+### Patch Changes
+
+- [#5880](https://github.com/PostHog/posthog-js/pull/5880) [`e0c82c8`](https://github.com/PostHog/posthog-js/commit/e0c82c8a0ef36f6cf1baf92742ef8e2f7f2df882) Thanks [@posthog](https://github.com/apps/posthog)! - Feature flags no longer reload on every event while a Meta `$fbc` or `$fbp` ID waits for delivery.
+  (2026-12-03)
+- Updated dependencies [[`42786b8`](https://github.com/PostHog/posthog-js/commit/42786b8b62ea4d5a44029ecd9d55fcef1f265252), [`af4f754`](https://github.com/PostHog/posthog-js/commit/af4f7546ff9d9aa6e980f4228b3ad8d21745c614)]:
+  - @posthog/core@1.70.0
+  - @posthog/browser-common@0.15.2
+  - @posthog/types@1.428.1
+
+## 1.456.7
+
+### Patch Changes
+
+- [#5998](https://github.com/PostHog/posthog-js/pull/5998) [`6bf8ee4`](https://github.com/PostHog/posthog-js/commit/6bf8ee4c19fa9af586f414144ee0fd0bf8b60bdc) Thanks [@clr182](https://github.com/clr182)! - Show a same-origin iframe's current content in replay after a full snapshot when `recordCrossOriginIframes` is on, instead of an earlier copy that lost later content and styles.
+  (2026-12-02)
+
+- [#6020](https://github.com/PostHog/posthog-js/pull/6020) [`c715d1c`](https://github.com/PostHog/posthog-js/commit/c715d1c8b76e32724d54fc978b89d146e3b3d2fa) Thanks [@pauldambra](https://github.com/pauldambra)! - Fix the replay scroll position after seeking backward.
+  (2026-12-02)
+
+## 1.456.6
+
+### Patch Changes
+
+- [#5991](https://github.com/PostHog/posthog-js/pull/5991) [`38426a3`](https://github.com/PostHog/posthog-js/commit/38426a37bd194c39209958eb06bfca261003f2e2) Thanks [@ioannisj](https://github.com/ioannisj)! - Stop a stale feature flag cache from reloading flags in a loop when `onFeatureFlags` callbacks read flags and the flags response leaves the cache stale
+  (2026-12-02)
+- Updated dependencies [[`38426a3`](https://github.com/PostHog/posthog-js/commit/38426a37bd194c39209958eb06bfca261003f2e2)]:
+  - @posthog/browser-common@0.15.1
+
+## 1.456.5
+
+### Patch Changes
+
+- [#5704](https://github.com/PostHog/posthog-js/pull/5704) [`69ff0d0`](https://github.com/PostHog/posthog-js/commit/69ff0d0d639aac30a0cc941650f73244e88134af) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Capture startup errors and unhandled rejections, buffering them until remote exception capture is enabled.
+  (2026-12-01)
+- Updated dependencies [[`69ff0d0`](https://github.com/PostHog/posthog-js/commit/69ff0d0d639aac30a0cc941650f73244e88134af)]:
+  - @posthog/core@1.69.9
+
+## 1.456.4
+
+### Patch Changes
+
+- [#5792](https://github.com/PostHog/posthog-js/pull/5792) [`f6e6c98`](https://github.com/PostHog/posthog-js/commit/f6e6c98dcf1b1c21ef8bda4e7cd0da286461967b) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Share exception capture and autocapture internals with `@posthog/browser-common`.
+  (2026-12-01)
+
+- [#5794](https://github.com/PostHog/posthog-js/pull/5794) [`397d03c`](https://github.com/PostHog/posthog-js/commit/397d03c820c00beb478c2f764415fc623517d985) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Share session replay triggers, sampling, network capture and event compression internals with `@posthog/browser-common`.
+  (2026-12-01)
+
+- [#5793](https://github.com/PostHog/posthog-js/pull/5793) [`68ee603`](https://github.com/PostHog/posthog-js/commit/68ee603374f194b18dd5e124ec1540152eb55e5f) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Render surveys, product tours and conversations without a stylesheet when `prepare_external_dependency_stylesheet` throws, reload the toolbar once per Turbolinks page replacement, and stop conversations polling after `reset()`.
+  (2026-12-01)
+
+- [#5790](https://github.com/PostHog/posthog-js/pull/5790) [`0dc4520`](https://github.com/PostHog/posthog-js/commit/0dc4520b0cb9ae05c081c41d6e51f6ab7caaf9a2) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Stop web vitals from starting after fresh remote config disables them, and stop capture and discard buffered metrics on `shutdown()`.
+  (2026-12-01)
+
+- [#5914](https://github.com/PostHog/posthog-js/pull/5914) [`82658c3`](https://github.com/PostHog/posthog-js/commit/82658c3d5f82e6cb80f2a979f57d9cd8e1e34b59) Thanks [@ioannisj](https://github.com/ioannisj)! - Stop property, survey, action, and web experiment regex filters with nested repetition, such as `(a+)+`, from stalling event capture. Filters using these patterns no longer match, under both `regex` and `not_regex`, and log a warning.
+  (2026-12-01)
+- Updated dependencies [[`f6e6c98`](https://github.com/PostHog/posthog-js/commit/f6e6c98dcf1b1c21ef8bda4e7cd0da286461967b), [`397d03c`](https://github.com/PostHog/posthog-js/commit/397d03c820c00beb478c2f764415fc623517d985), [`68ee603`](https://github.com/PostHog/posthog-js/commit/68ee603374f194b18dd5e124ec1540152eb55e5f), [`f78fc84`](https://github.com/PostHog/posthog-js/commit/f78fc84e6bf1e9690e301605c7bd9c3afb63b489), [`0dc4520`](https://github.com/PostHog/posthog-js/commit/0dc4520b0cb9ae05c081c41d6e51f6ab7caaf9a2), [`82658c3`](https://github.com/PostHog/posthog-js/commit/82658c3d5f82e6cb80f2a979f57d9cd8e1e34b59)]:
+  - @posthog/browser-common@0.15.0
+  - @posthog/core@1.69.7
+
+## 1.456.3
+
+### Patch Changes
+
+- [#5743](https://github.com/PostHog/posthog-js/pull/5743) [`07416ba`](https://github.com/PostHog/posthog-js/commit/07416ba60a29d4bb516352aa31609e329924e655) Thanks [@pauldambra](https://github.com/pauldambra)! - Keep fragment-only and `blob:` URLs in CSS unchanged in session recordings, so SVG filters, masks and gradients referenced by `url(#id)` replay correctly.
+  (2026-12-01)
+
+## 1.456.2
+
+### Patch Changes
+
+- [#5958](https://github.com/PostHog/posthog-js/pull/5958) [`2f66914`](https://github.com/PostHog/posthog-js/commit/2f6691416520c45855c1fc00783b65870b8eabbb) Thanks [@marandaneto](https://github.com/marandaneto)! - fix(replay): record the layout viewport size while iOS visitors pinch-zoom
+  (2026-11-30)
+
+- [#5956](https://github.com/PostHog/posthog-js/pull/5956) [`b7f1661`](https://github.com/PostHog/posthog-js/commit/b7f1661f57f8f5cdf609ba4f03fda1d8b706a7d9) Thanks [@marandaneto](https://github.com/marandaneto)! - Stop Safari logging cross-origin frame access errors when recording pages with cross-origin iframes
+  (2026-11-30)
+- Updated dependencies [[`a030387`](https://github.com/PostHog/posthog-js/commit/a030387a755f7a1d21abc6faf3064c10ca6315c5)]:
+  - @posthog/core@1.69.4
+
+## 1.456.1
+
+### Patch Changes
+
+- [#5917](https://github.com/PostHog/posthog-js/pull/5917) [`436c544`](https://github.com/PostHog/posthog-js/commit/436c5441f83ae9ee6b3dc85b3204fb65fad5f4c5) Thanks [@ioannisj](https://github.com/ioannisj)! - Fix `tracing_headers` not following consent changes in `cookieless_mode: "on_reject"`: the session ID header was missing after opting in and still sent after opting out. `fetch` requests to `tracing_headers` hosts also no longer keep PostHog ID headers the SDK has no current value for, including ones set by the app or by another PostHog instance on the page
+  (2026-11-30)
+
+- [#5953](https://github.com/PostHog/posthog-js/pull/5953) [`8050232`](https://github.com/PostHog/posthog-js/commit/8050232560784d3cc68de82451ab82a3603b21a4) Thanks [@marandaneto](https://github.com/marandaneto)! - fix(sentry): only add the PostHog recording URL to Sentry events once the session's recording has been sent, so sessions dropped for being below the minimum duration (or still buffering for triggers) no longer get a dead replay link
+  (2026-11-30)
+
+## 1.456.0
+
+### Minor Changes
+
+- [#5888](https://github.com/PostHog/posthog-js/pull/5888) [`27859a5`](https://github.com/PostHog/posthog-js/commit/27859a56c775ae19eed800044149d8af8aacb50c) Thanks [@posthog](https://github.com/apps/posthog)! - Add `error_tracking.release` to identify exception releases at startup by name and version or PostHog release ID.
+  (2026-11-30)
+
+### Patch Changes
+
+- [#5937](https://github.com/PostHog/posthog-js/pull/5937) [`0996f03`](https://github.com/PostHog/posthog-js/commit/0996f0381626ca8847181ff4c7d1d649dd84d4ef) Thanks [@posthog](https://github.com/apps/posthog)! - `register_for_session` writes its tracked key list to session storage only when a new key is registered, so session replay no longer writes to storage on every recorded event.
+  (2026-11-30)
+- Updated dependencies [[`27859a5`](https://github.com/PostHog/posthog-js/commit/27859a56c775ae19eed800044149d8af8aacb50c), [`d65dde7`](https://github.com/PostHog/posthog-js/commit/d65dde750ee315a1b36dcd954b8f82f4824e53c0)]:
+  - @posthog/types@1.428.0
+  - @posthog/core@1.69.3
+
+## 1.455.4
+
+### Patch Changes
+
+- [#5876](https://github.com/PostHog/posthog-js/pull/5876) [`52d422b`](https://github.com/PostHog/posthog-js/commit/52d422bdb3400d54edd85b3ea709a7a444ae4c93) Thanks [@marandaneto](https://github.com/marandaneto)! - Session replay no longer records when `blockSelector` or `maskTextSelector` is not a valid selector in the visitor's browser, and logs an error naming it. Before, an invalid `blockSelector` recorded the content it was meant to block in the first snapshot and then broke recording, and an invalid `maskTextSelector` recorded text unmasked.
+  (2026-11-26)
+
+- [#5876](https://github.com/PostHog/posthog-js/pull/5876) [`52d422b`](https://github.com/PostHog/posthog-js/commit/52d422bdb3400d54edd85b3ea709a7a444ae4c93) Thanks [@marandaneto](https://github.com/marandaneto)! - Session replay stops recording an iframe's content once the iframe is blocked with the block class or block selector.
+  (2026-11-26)
+
+## 1.455.3
+
+### Patch Changes
+
+- [#5901](https://github.com/PostHog/posthog-js/pull/5901) [`2673945`](https://github.com/PostHog/posthog-js/commit/267394593ee2b1c3f294b7951e8402a712d5ebea) Thanks [@marandaneto](https://github.com/marandaneto)! - Autocapture works again in Internet Explorer 11. The label-click check added to rage-click detection called `Element.closest`, which IE11 doesn't have, so the click after a label click failed to be captured.
+  (2026-11-26)
+
+## 1.455.2
+
+### Patch Changes
+
+- [#5772](https://github.com/PostHog/posthog-js/pull/5772) [`e6b10dc`](https://github.com/PostHog/posthog-js/commit/e6b10dc87febb5f5c95a1b580eef859beb3c7f62) Thanks [@Vivek1898](https://github.com/Vivek1898)! - Stop counting the browser's forwarded click from a `<label>` as a second click, so clicking a label no longer triggers a false rage click
+  (2026-11-25)
+- Updated dependencies [[`e6b10dc`](https://github.com/PostHog/posthog-js/commit/e6b10dc87febb5f5c95a1b580eef859beb3c7f62)]:
+  - @posthog/browser-common@0.14.2
+
+## 1.455.1
+
+### Patch Changes
+
+- [#5839](https://github.com/PostHog/posthog-js/pull/5839) [`c95186e`](https://github.com/PostHog/posthog-js/commit/c95186e7ca6415bfa70ddc3b371bebb49295af9e) Thanks [@srednoff888-art](https://github.com/srednoff888-art)! - Stopping exception autocapture no longer removes `window.onerror`, `window.onunhandledrejection`, or `console.error` handlers installed on top of PostHog's.
+  (2026-11-25)
+
+## 1.455.0
+
+### Minor Changes
+
+- [#5729](https://github.com/PostHog/posthog-js/pull/5729) [`6cd9664`](https://github.com/PostHog/posthog-js/commit/6cd96645135e79dbe122223963e96e62561650e3) Thanks [@andehen](https://github.com/andehen)! - Send `$experiment_exposure` for config version 2 experiment splits, and send the reason code and rule attribution on `$feature_flag_called` for config version 2 flags in place of `$feature_flag_reason`.
+  (2026-11-25)
+
+- [#5729](https://github.com/PostHog/posthog-js/pull/5729) [`6cd9664`](https://github.com/PostHog/posthog-js/commit/6cd96645135e79dbe122223963e96e62561650e3) Thanks [@andehen](https://github.com/andehen)! - Request `/flags/?v=4` instead of `/flags/?v=2` and read its typed flag records. For a well-formed response, flag getters, payloads, `onFeatureFlags` callbacks and `$feature_flag_called` events return and send the same values as before, and older posthog-js versions can still read the stored flags. A PostHog server that does not serve `v=4` answers as it does for `v=2`, and that response is read as before.
+
+  A `v=4` flag record with a field of the wrong JSON type, such as a string `metadata.version`, reads as a disabled flag without a payload. Other flags in the same response are not affected. Tests that mock `/flags` may need to match the new URL. (2026-11-25)
+
+### Patch Changes
+
+- Updated dependencies [[`6cd9664`](https://github.com/PostHog/posthog-js/commit/6cd96645135e79dbe122223963e96e62561650e3), [`6cd9664`](https://github.com/PostHog/posthog-js/commit/6cd96645135e79dbe122223963e96e62561650e3)]:
+  - @posthog/browser-common@0.14.1
+
+## 1.454.8
+
+### Patch Changes
+
+- [#5874](https://github.com/PostHog/posthog-js/pull/5874) [`053d7a6`](https://github.com/PostHog/posthog-js/commit/053d7a66b95c4f3bfae579760be7df723f683890) Thanks [@TueHaulund](https://github.com/TueHaulund)! - Session replay restarts its recorder when it stops taking full snapshots, and no longer starts a second recorder when it restarts during its own start.
+  (2026-11-25)
+
+- [#5862](https://github.com/PostHog/posthog-js/pull/5862) [`0023700`](https://github.com/PostHog/posthog-js/commit/0023700ed4efa941793ac8ac86fc52d7a13a9050) Thanks [@AyobamiH](https://github.com/AyobamiH)! - Avoid crashes when XHR tracing encounters a missing or faulty `send` accessor.
+  (2026-11-25)
+
+## 1.454.7
+
+### Patch Changes
+
+- [#5864](https://github.com/PostHog/posthog-js/pull/5864) [`b3ce2a8`](https://github.com/PostHog/posthog-js/commit/b3ce2a8abc3b980cdcbfe82daec6daae6cf38597) Thanks [@joaohenriquesfr](https://github.com/joaohenriquesfr)! - Add the private `__preview_replay_early_fetch_response` option, which stops Session Replay from holding back streamed fetch responses while it records their body. In WebKit, a request aborted while its body is being read then rejects with a `TypeError` instead of an `AbortError`.
+  (2026-11-25)
+- Updated dependencies [[`b3ce2a8`](https://github.com/PostHog/posthog-js/commit/b3ce2a8abc3b980cdcbfe82daec6daae6cf38597)]:
+  - @posthog/types@1.427.2
+
+## 1.454.6
+
+### Patch Changes
+
+- [#5849](https://github.com/PostHog/posthog-js/pull/5849) [`b9be6b0`](https://github.com/PostHog/posthog-js/commit/b9be6b04fb7c22e8c514a8bc4d4b07070ccb147d) Thanks [@yoarajota](https://github.com/yoarajota)! - Request URLs keep query values that contain `=`, query keys without a value, and the URL fragment when the SDK adds `compression`, `retry_count` or timestamp params. A `rewriteRequestPath` URL ending in `?sig=abc==` was sent as `?sig=abc`, and `?debug` was sent as `?debug=undefined`.
+  (2026-11-25)
+
+## 1.454.5
+
+### Patch Changes
+
+- [#5789](https://github.com/PostHog/posthog-js/pull/5789) [`6715a04`](https://github.com/PostHog/posthog-js/commit/6715a04401ec840ac78cc1998a1dfcce4bf0d906) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Stop feature flag reloads requested from reloading listeners from recursing.
+  (2026-11-25)
+
+- [#5787](https://github.com/PostHog/posthog-js/pull/5787) [`c17ad19`](https://github.com/PostHog/posthog-js/commit/c17ad19fa3977385ac5c277769ab14e1dc8719e1) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Honor `delivery: 'immediate'` from shared browser extensions as `send_instantly`.
+  (2026-11-25)
+- Updated dependencies [[`6715a04`](https://github.com/PostHog/posthog-js/commit/6715a04401ec840ac78cc1998a1dfcce4bf0d906), [`c17ad19`](https://github.com/PostHog/posthog-js/commit/c17ad19fa3977385ac5c277769ab14e1dc8719e1)]:
+  - @posthog/browser-common@0.14.0
+
+## 1.454.4
+
+### Patch Changes
+
+- [#5742](https://github.com/PostHog/posthog-js/pull/5742) [`fa50a00`](https://github.com/PostHog/posthog-js/commit/fa50a00aae4f28caa12c9dd8de2afb7f58b40c29) Thanks [@pauldambra](https://github.com/pauldambra)! - Stop session replay recording the contents of an iframe that is blocked with the block class or block selector.
+  (2026-11-24)
+
+- [#5858](https://github.com/PostHog/posthog-js/pull/5858) [`9d28601`](https://github.com/PostHog/posthog-js/commit/9d286015038da56a284b610b607af6fd2b5268e6) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Preserve campaign and referrer properties when `cookieWinsOnConflict` adopts a shared cross-subdomain cookie
+  (2026-11-24)
+
+- [#5805](https://github.com/PostHog/posthog-js/pull/5805) [`e4d5c4f`](https://github.com/PostHog/posthog-js/commit/e4d5c4f1ca64710b5bd41705bfe872aba11f2508) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Tracing headers no longer break an app's request when the distinct ID cannot be sent as a header value: the request goes out without the PostHog tracing headers, and a `fetch(Request)` keeps its body.
+  (2026-11-24)
+
 ## 1.454.3
 
 ### Patch Changes

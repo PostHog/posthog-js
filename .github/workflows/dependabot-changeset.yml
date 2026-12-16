@@ -32,16 +32,17 @@ jobs:
       - name: Get app token
         if: steps.credentials.outputs.available == 'true'
         id: app-token
-        uses: getsentry/action-github-app-token@5c1e90706fe007857338ac1bfbd7a4177db2f789 # v4.0.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app_id: ${{ secrets.GH_APP_POSTHOG_JS_TESTS_APP_ID }}
-          private_key: ${{ secrets.GH_APP_POSTHOG_JS_TESTS_PRIVATE_KEY }}
+          client-id: ${{ secrets.GH_APP_POSTHOG_JS_TESTS_APP_ID }}
+          private-key: ${{ secrets.GH_APP_POSTHOG_JS_TESTS_PRIVATE_KEY }}
+          permission-contents: write
       - name: Checkout
         if: steps.credentials.outputs.available == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: false
       # The action writes the changeset and then commits it with plain `git`, which
       # the signed-commits ruleset on this repo rejects. continue-on-error keeps the
       # job alive through that rejected push; the changeset file it wrote is still in
@@ -54,8 +55,9 @@ jobs:
         continue-on-error: true
         uses: the-guild-org/changesets-dependencies-action@f11b16181c79e07d62b112c2f32c9db534a9df09 # v1.2.2
         env:
-          # this commits to the branch so we can't use the default GITHUB_TOKEN, otherwise Actions won't trigger
-          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          # The action writes this token to ~/.netrc. It only needs read access because
+          # its push is always rejected; the app token is reserved for ghcommit below.
+          GITHUB_TOKEN: ${{ github.token }}
 
       # The action leaves a local commit behind that it could not push. ghcommit sends
       # `git rev-parse HEAD` as the mutation's expectedHeadOid, so HEAD has to be

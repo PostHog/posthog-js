@@ -1,5 +1,6 @@
 import { delay, waitForPromises, createTestClient, PostHogCoreTestClient, PostHogCoreTestClientMocks } from '@/testing'
 import { PostHogPersistedProperty } from '@/types'
+import type { SendBatchOutcome } from '@/posthog-core-stateless'
 
 describe('PostHog Core', () => {
   let posthog: PostHogCoreTestClient
@@ -14,6 +15,43 @@ describe('PostHog Core', () => {
         fetchRetryDelay: 100,
         preloadFeatureFlags: false,
       })
+    })
+
+    it.each([
+      ['a null entry', null],
+      ['an entry with a null message', { message: null }],
+      ['an entry whose message is a string', { message: 'bad' }],
+      ['an entry without a message', {}],
+    ])('drops %s from the stored queue and still sends the other events', async (_, malformed) => {
+      vi.useRealTimers()
+      mocks.fetch.mockResolvedValue(new Response(null, { status: 200 }))
+      posthog.capture('before')
+      const queue = mocks.storage.getItem(PostHogPersistedProperty.Queue) as unknown[]
+      posthog.setPersistedProperty(PostHogPersistedProperty.Queue, [malformed, ...queue] as any)
+      posthog.capture('after')
+
+      await expect(posthog.flush()).resolves.not.toThrow()
+
+      const sent = mocks.fetch.mock.calls.flatMap(([, init]) => JSON.parse(init.body).batch.map((e: any) => e.event))
+      expect(sent).toEqual(['before', 'after'])
+      expect(mocks.storage.getItem(PostHogPersistedProperty.Queue)).toEqual([])
+    })
+
+    it('clears a stored queue of only malformed entries without emitting flush or stalling shutdown', async () => {
+      vi.useRealTimers()
+      const onFlush = vi.fn()
+      posthog.on('flush', onFlush)
+      const flushStorage = vi.spyOn(posthog as any, 'flushStorage')
+      const warn = vi.spyOn((posthog as any)._logger, 'warn')
+      posthog.setPersistedProperty(PostHogPersistedProperty.Queue, [null] as any)
+
+      await posthog.shutdown()
+
+      expect(mocks.fetch).not.toHaveBeenCalled()
+      expect(mocks.storage.getItem(PostHogPersistedProperty.Queue)).toEqual([])
+      expect(flushStorage).toHaveBeenCalled()
+      expect(onFlush).not.toHaveBeenCalled()
+      expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('did not send any queued events'))
     })
 
     it("doesn't fail when queue is empty", async () => {
@@ -60,6 +98,30 @@ describe('PostHog Core', () => {
       mocks.fetch.mockResolvedValue(new Response(null, { status: 200 }))
       await durable.flush()
       expect(durable.getPersistedProperty(PostHogPersistedProperty.Queue)).toEqual([])
+    })
+
+    it('leaves the stored queue alone when a deferred batch keeps every event', async () => {
+      class DeferringClient extends PostHogCoreTestClient {
+        protected async sendBatch(batch: unknown[]): Promise<SendBatchOutcome> {
+          return { keepIndices: batch.map((_, index) => index) }
+        }
+      }
+      const options = { flushInterval: 0, flushAt: 10, disableCompression: true }
+      ;[posthog, mocks] = createTestClient('TEST_API_KEY', options)
+      const client = new DeferringClient(mocks, 'TEST_API_KEY', options)
+      client.capture('kept-1')
+      client.capture('kept-2')
+      const queueWrites = (): number =>
+        mocks.storage.setItem.mock.calls.filter(([key]) => key === PostHogPersistedProperty.Queue).length
+      const writesBefore = queueWrites()
+
+      await client.flush()
+
+      expect(queueWrites()).toBe(writesBefore)
+      expect(client.getPersistedProperty(PostHogPersistedProperty.Queue)).toMatchObject([
+        { message: { event: 'kept-1' } },
+        { message: { event: 'kept-2' } },
+      ])
     })
 
     it('preserves response consumption for HTTP 302 feature flag reads', async () => {

@@ -320,6 +320,26 @@ describe('failed client flag records', () => {
     }
   )
 
+  it.each(['request error', 'quota limited'])(
+    'lists overrides set after a first load that fails with a %s',
+    async (failure) => {
+      const [posthog, mocks] = createTestClient('token', { fetchRetryCount: 0, featureFlagsRequestMaxRetries: 0 })
+      if (failure === 'quota limited') {
+        mocks.fetch.mockResolvedValue({ status: 200, json: async () => ({ quotaLimited: ['feature_flags'] }) })
+      } else {
+        mocks.fetch.mockResolvedValue({ status: 503, json: async () => ({}) })
+      }
+      await posthog.reloadFeatureFlagsAsync()
+      expect(posthog.getAllFeatureFlags()).toEqual([])
+      await posthog.overrideFeatureFlag({ example: true })
+      expect(posthog.isFeatureEnabled('example', { sendEvent: false })).toBe(true)
+      expect(posthog.getAllFeatureFlags()).toEqual([
+        { key: 'example', enabled: true, variant: undefined, payload: null },
+      ])
+      await posthog.shutdown()
+    }
+  )
+
   it('allows explicit overrides without reusing a failed remote payload', async () => {
     const [posthog, mocks] = createTestClient('token')
     mocks.fetch.mockResolvedValue({ status: 200, json: async () => ({ flags: { failed } }) })

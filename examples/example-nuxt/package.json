@@ -5,7 +5,7 @@
         "node": ">=22.22"
     },
     "type": "module",
-    "packageManager": "pnpm@10.33.0",
+    "packageManager": "pnpm@10.34.9",
     "scripts": {
         "prepare": "nuxt prepare",
         "build": "nuxt build",
@@ -14,7 +14,7 @@
         "preview": "nuxt preview"
     },
     "dependencies": {
-        "nuxt": "^3.19.3",
+        "nuxt": "^4.6.4",
         "vue": "^3.5.22",
         "vue-router": "^4.5.1",
         "@posthog/nuxt": "*"

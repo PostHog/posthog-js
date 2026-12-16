@@ -183,6 +183,151 @@ describe('PostHog React Native', () => {
       expect(mockPostHog.autocapture).toHaveBeenCalledTimes(0)
     })
 
+    it('should drop card numbers and SSNs from captured text, props and capture attributes', () => {
+      const mockPostHog = { autocapture: vi.fn() } as any
+      const targetInst = {
+        elementType: { name: 'Text' },
+        memoizedProps: { children: '4111 1111 1111 1111' },
+        return: {
+          elementType: { name: 'CardRow' },
+          memoizedProps: { children: 4111111111111111, testID: '5500-0000-0000-0004' },
+          return: {
+            elementType: { name: 'TouchableOpacity' },
+            memoizedProps: {
+              accessibilityLabel: '078-05-1120',
+              'data-ph-capture-attribute-card': '4111111111111111',
+              'data-ph-capture-attribute-plan': 'pro',
+            },
+            return: null,
+          },
+        },
+      }
+
+      autocaptureFromTouchEvent({ _targetInst: targetInst, nativeEvent }, mockPostHog)
+
+      expect(mockPostHog.autocapture).toHaveBeenCalledTimes(1)
+      const [, elements, properties] = mockPostHog.autocapture.mock.calls[0]
+      expect(elements).toEqual([{ tag_name: 'Text' }, { tag_name: 'CardRow' }, { tag_name: 'TouchableOpacity' }])
+      expect(properties).toEqual({ plan: 'pro', $touch_x: 1, $touch_y: 2 })
+    })
+
+    it('should remove a card number inside longer text and drop props that contain one', () => {
+      const mockPostHog = { autocapture: vi.fn() } as any
+      const targetInst = {
+        elementType: { name: 'Text' },
+        memoizedProps: { children: 'Pay with 4111 1111 1111 1111 now' },
+        return: {
+          elementType: { name: 'Pressable' },
+          memoizedProps: {
+            accessibilityLabel: 'Card 4111-1111-1111-1111',
+            // a UUID whose digit groups would also read as a Visa number
+            testID: '41111111-1111-1111-1111-111111111111',
+            'data-ph-capture-attribute-note': 'card 5500 0000 0000 0004',
+          },
+          return: null,
+        },
+      }
+
+      autocaptureFromTouchEvent({ _targetInst: targetInst, nativeEvent }, mockPostHog)
+
+      const [, elements, properties] = mockPostHog.autocapture.mock.calls[0]
+      expect(elements).toEqual([
+        { tag_name: 'Text', $el_text: 'Pay with now' },
+        { tag_name: 'Pressable', attr__testID: '41111111-1111-1111-1111-111111111111' },
+      ])
+      expect(properties).toEqual({ $touch_x: 1, $touch_y: 2 })
+    })
+
+    it('should keep text and props that only contain some digits', () => {
+      const mockPostHog = { autocapture: vi.fn() } as any
+      const targetInst = {
+        elementType: { name: 'Text' },
+        memoizedProps: { children: 'Card ending 1111', testID: 'order-12345' },
+        return: {
+          elementType: { name: 'Pressable' },
+          memoizedProps: { accessibilityLabel: 'Pay $4,111.11', 'data-ph-capture-attribute-amount': '4111.11' },
+          return: null,
+        },
+      }
+
+      autocaptureFromTouchEvent({ _targetInst: targetInst, nativeEvent }, mockPostHog)
+
+      const [, elements, properties] = mockPostHog.autocapture.mock.calls[0]
+      expect(elements).toEqual([
+        { tag_name: 'Text', $el_text: 'Card ending 1111', attr__testID: 'order-12345' },
+        { tag_name: 'Pressable', attr__accessibilityLabel: 'Pay $4,111.11' },
+      ])
+      expect(properties).toEqual({ amount: '4111.11', $touch_x: 1, $touch_y: 2 })
+    })
+
+    it.each([
+      ['an SSN word in text', 'My SSN 078-05-1120', 'My SSN'],
+      ['a card number split over lines', 'Card\n4111\n1111\n1111\n1111', 'Card'],
+      ['a card number on its own line inside text', 'Visa\n4111 1111 1111 1111\nexp 12/30', 'Visa\n\nexp 12/30'],
+      ['digit groups that fail Luhn', 'ref 4111 1111 1111 1112', 'ref 4111 1111 1111 1112'],
+      // 4 4842182 707795 85 and 4842182 707795 are both Visa numbers that pass Luhn
+      ['overlapping card numbers', 'x 4 4842182 707795 85 y', 'x y'],
+      ['text with nothing to remove, spacing kept', '  Hello   world ', '  Hello   world '],
+      ['empty text', '', ''],
+    ])('should clean captured text: %s', (_, children, expected) => {
+      const mockPostHog = { autocapture: vi.fn() } as any
+      const targetInst = { elementType: { name: 'Text' }, memoizedProps: { children }, return: null }
+
+      autocaptureFromTouchEvent({ _targetInst: targetInst, nativeEvent }, mockPostHog)
+
+      const [, elements] = mockPostHog.autocapture.mock.calls[0]
+      expect(elements).toEqual([{ tag_name: 'Text', $el_text: expected }])
+    })
+
+    it('should drop a whole value shaped like a card number even if it fails Luhn, as the browser does', () => {
+      const mockPostHog = { autocapture: vi.fn() } as any
+      const targetInst = {
+        elementType: { name: 'Text' },
+        memoizedProps: { testID: '4111-1111-1111-1112', 'data-ph-capture-attribute-ref': '4111111111111112' },
+        return: null,
+      }
+
+      autocaptureFromTouchEvent({ _targetInst: targetInst, nativeEvent }, mockPostHog)
+
+      const [, elements, properties] = mockPostHog.autocapture.mock.calls[0]
+      expect(elements).toEqual([{ tag_name: 'Text' }])
+      expect(properties).toEqual({ $touch_x: 1, $touch_y: 2 })
+    })
+
+    it('should drop values too long to check', () => {
+      const mockPostHog = { autocapture: vi.fn() } as any
+      const long = 'a'.repeat(100001)
+      const targetInst = {
+        elementType: { name: 'Text' },
+        memoizedProps: { children: long, testID: long, 'data-ph-capture-attribute-note': long },
+        return: null,
+      }
+
+      autocaptureFromTouchEvent({ _targetInst: targetInst, nativeEvent }, mockPostHog)
+
+      const [, elements, properties] = mockPostHog.autocapture.mock.calls[0]
+      expect(elements).toEqual([{ tag_name: 'Text' }])
+      expect(properties).toEqual({ $touch_x: 1, $touch_y: 2 })
+    })
+
+    it('should keep the ph-label prop, which names the element', () => {
+      const mockPostHog = { autocapture: vi.fn() } as any
+      const targetInst = {
+        elementType: { name: 'Text' },
+        memoizedProps: { children: 'Buy' },
+        return: {
+          elementType: { name: 'Pressable' },
+          memoizedProps: { 'ph-label': '123456789' },
+          return: null,
+        },
+      }
+
+      autocaptureFromTouchEvent({ _targetInst: targetInst, nativeEvent }, mockPostHog)
+
+      const [, elements] = mockPostHog.autocapture.mock.calls[0]
+      expect(elements.map((el: any) => el.tag_name)).toEqual(['123456789', '123456789'])
+    })
+
     it('should ignore a no-capture ancestor beyond maxElementsCaptured', () => {
       const mockPostHog = { autocapture: vi.fn() } as any
       let targetInst: any = {

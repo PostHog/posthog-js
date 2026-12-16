@@ -201,6 +201,62 @@ describe('request utils', () => {
             )
             expect(maskQueryParams(undefined, ['token'], '<redacted>')).toBeUndefined()
         })
+
+        it('masks percent-encoded and plus-encoded query keys while preserving raw key spelling', () => {
+            expect(
+                maskQueryParams(
+                    'https://example.com/callback?access%5Ftoken=secret&%61ccess_token=secret2&user+email=a@b.com&keep=ok#frag',
+                    ['access_token', 'user email'],
+                    '<redacted>'
+                )
+            ).toBe(
+                'https://example.com/callback?access%5Ftoken=<redacted>&%61ccess_token=<redacted>&user+email=<redacted>&keep=ok#frag'
+            )
+        })
+
+        it('masks percent-encoded keys after a nested question mark and ignores malformed percent sequences', () => {
+            expect(
+                maskQueryParams(
+                    'https://example.com/?next=/cb?access%5Ftoken=secret&other%=%',
+                    ['access_token'],
+                    '<redacted>'
+                )
+            ).toBe('https://example.com/?next=/cb?access%5Ftoken=<redacted>&other%=%')
+        })
+
+        it('decodes + as space before percent-decoding so %2B stays a literal +', () => {
+            expect(
+                maskQueryParams(
+                    'https://example.com/?user%20email=a@b.com&user+email=c@d.com&user%2Bemail=e@f.com',
+                    ['user email'],
+                    '<redacted>'
+                )
+            ).toBe('https://example.com/?user%20email=<redacted>&user+email=<redacted>&user%2Bemail=e@f.com')
+
+            expect(
+                maskQueryParams(
+                    'https://example.com/?user%2Bemail=e@f.com&user%20email=a@b.com',
+                    ['user+email'],
+                    '<redacted>'
+                )
+            ).toBe('https://example.com/?user%2Bemail=<redacted>&user%20email=a@b.com')
+        })
+
+        it('leaves hash-before-query URLs unchanged without throwing', () => {
+            expect(
+                maskQueryParams('https://example.com/#route?access%5Ftoken=secret', ['access_token'], '<redacted>')
+            ).toBe('https://example.com/#route?access%5Ftoken=secret')
+        })
+
+        it('masks keys mixing valid and malformed percent escapes to match URLSearchParams', () => {
+            expect(
+                maskQueryParams(
+                    'https://example.com/callback?%61ccess%token=secret&%C3%A9%token=secret2&other%=%',
+                    ['access%token', 'é%token'],
+                    '<redacted>'
+                )
+            ).toBe('https://example.com/callback?%61ccess%token=<redacted>&%C3%A9%token=<redacted>&other%=%')
+        })
     })
 
     describe('_getHashParam', () => {

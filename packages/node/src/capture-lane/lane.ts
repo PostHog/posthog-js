@@ -1,9 +1,10 @@
 import { type Logger, type PostHogEventProperties, safeSetTimeout } from '@posthog/core'
 
-import { CaptureError, CaptureLossTally, type CaptureDroppedEvent, describeCaptureLoss } from '../capture-v1/errors'
-import type { V1SendOptions } from '../capture-v1/sender'
-import { type SerializedV1Event, serializeV1Event, wireProblem } from '../capture-v1/serialize'
-import type { CaptureEndpoint } from '../capture-v1/types'
+import { CaptureError, CaptureLossTally, type CaptureDroppedEvent, describeCaptureLoss } from '@posthog/core/capture-v1'
+import type { V1SendOptions } from '@posthog/core/capture-v1'
+import { type SerializedV1Event, serializeV1Event, wireProblem } from '@posthog/core/capture-v1'
+import type { CaptureEndpoint } from '@posthog/core/capture-v1'
+import { removeAiContent } from './ai-content-removal'
 
 /** Upper bound on the uuids one local-drop report lists; the message still carries the full count. */
 const MAX_REPORTED_LOCAL_DROPS = 100
@@ -28,6 +29,8 @@ export interface CaptureLaneConfig {
   maxEventBytes: number
   /** Whether `maxEventBytes` applies to the whole serialized event or to its `properties` only. */
   maxEventBytesOf: 'event' | 'properties'
+  /** Whether an over-size event is retried without its heavy AI properties before it is dropped. */
+  removeAiContentWhenTooLarge: boolean
 }
 
 export interface CaptureLaneHooks {
@@ -41,8 +44,12 @@ export interface CaptureLaneHooks {
   onError: (error: unknown) => void
   /** The messages one flush cycle sent. */
   onFlush: (messages: PostHogEventProperties[]) => void
+  /** An over-size event the lane sends without its AI content. Not a loss, so it is not reported as a drop. */
+  onAiContentRemoved?: (event: string, bytesBeforeRemoval: number, bytesAfterRemoval: number, limit: number) => void
   /** Each flush the lane starts on its own, from its timer or `flushAt`. */
   onBackgroundFlush?: (flush: Promise<void>) => void
+  /** A lane without a flush timer holds queued events (`true`) or has none left (`false`). */
+  onHoldingWithoutTimer?: (holding: boolean) => void
   logger: Logger
   now?: () => number
 }
@@ -71,7 +78,9 @@ const LOCAL_DROP_DETAILS: Record<LocalDropReason, string> = {
 }
 
 /** An event ready to send, or the uuid and reason of one dropped before sending. */
-type CheckedEvent = { event: SerializedV1Event } | { uuid: string; drop: LocalDropReason }
+type CheckedEvent =
+  | { event: SerializedV1Event; message?: PostHogEventProperties }
+  | { uuid: string; drop: LocalDropReason }
 
 /**
  * One capture endpoint's in-memory queue, flush timer, `flushAt` trigger, batching and
@@ -95,8 +104,9 @@ export class CaptureLane {
   private abortController = new AbortController()
   private abortTimer?: ReturnType<typeof safeSetTimeout>
   private localDrops = emptyTally()
-  // Events that reached a final outcome, so a drain can tell whether a cycle moved anything.
-  private settledCount = 0
+  // Events the server accepted, so a drain stops once a pass delivers nothing.
+  private acceptedCount = 0
+  private holdingWithoutTimer = false
 
   constructor(config: CaptureLaneConfig, hooks: CaptureLaneHooks) {
     this.config = config
@@ -106,6 +116,11 @@ export class CaptureLane {
 
   get length(): number {
     return this.queue.length
+  }
+
+  /** Events the server has accepted, so a host can tell whether sending made progress. */
+  get accepted(): number {
+    return this.acceptedCount
   }
 
   enqueue(message: PostHogEventProperties): void {
@@ -119,13 +134,14 @@ export class CaptureLane {
     if (this.queue.length >= this.config.maxQueueSize) {
       this.recordLocalDrop(this.queue.shift()!.uuid, 'queueFull')
     }
-    this.queue.push({ ...checked.event, message })
+    this.queue.push({ ...checked.event, message: checked.message ?? message })
 
     if (this.queue.length >= this.config.flushAt) {
       this.flushInBackground()
     } else {
       this.armFlushTimer()
     }
+    this.reportHolding()
   }
 
   /** Sends one event now, without queueing. Delivery failures are reported, not thrown. */
@@ -172,7 +188,37 @@ export class CaptureLane {
     } catch {
       return { uuid: String(message.uuid), drop: 'unserializable' }
     }
-    return this.isTooLarge(event) ? { uuid: event.uuid, drop: 'tooLarge' } : { event }
+    if (!this.isTooLarge(event)) {
+      return { event }
+    }
+    return this.stripAiContent(message, event) ?? { uuid: event.uuid, drop: 'tooLarge' }
+  }
+
+  private stripAiContent(message: PostHogEventProperties, event: SerializedV1Event): CheckedEvent | undefined {
+    if (!this.config.removeAiContentWhenTooLarge) {
+      return undefined
+    }
+    try {
+      const stripped = removeAiContent(message, event.propertiesBytes)
+      if (!stripped) {
+        return undefined
+      }
+      const strippedEvent = serializeV1Event(stripped)
+      if (this.isTooLarge(strippedEvent)) {
+        return undefined
+      }
+      this.safely(() =>
+        this.hooks.onAiContentRemoved?.(
+          String(message.event),
+          event.propertiesBytes,
+          strippedEvent.propertiesBytes,
+          this.config.maxEventBytes
+        )
+      )
+      return { event: strippedEvent, message: stripped }
+    } catch {
+      return undefined
+    }
   }
 
   /** Sends everything queued when the returned flush starts. Never rejects. */
@@ -192,16 +238,25 @@ export class CaptureLane {
   }
 
   /**
-   * Flushes until the queue is empty, a cycle settles nothing (every send was requeued),
-   * or `deadlineMs` passes. At the deadline, in-flight and later sends are aborted.
+   * Flushes until the queue is empty, a cycle gets no event accepted (a failure stops progress), or `deadlineMs`
+   * passes. At the deadline, in-flight and later sends are aborted.
    */
   async drain(deadlineMs: number): Promise<void> {
     this.abortAt(deadlineMs)
-    let settledBefore: number
+    let acceptedBefore: number
     do {
-      settledBefore = this.settledCount
+      acceptedBefore = this.acceptedCount
       await this.flush()
-    } while (this.queue.length > 0 && this.settledCount !== settledBefore && !this.abortController.signal.aborted)
+    } while (this.queue.length > 0 && this.acceptedCount !== acceptedBefore && !this.abortController.signal.aborted)
+  }
+
+  /** Ends a drain without discarding anything: what is still queued waits for the next flush. */
+  endDrain(): void {
+    clearTimeout(this.abortTimer)
+    this.abortTimer = undefined
+    if (this.abortController.signal.aborted) {
+      this.abortController = new AbortController()
+    }
   }
 
   /**
@@ -216,6 +271,7 @@ export class CaptureLane {
     if (this.abortController.signal.aborted) {
       this.abortController = new AbortController()
     }
+    this.reportHolding()
   }
 
   private startFlush(): Promise<void> {
@@ -247,17 +303,23 @@ export class CaptureLane {
     try {
       while (taken < budget && this.queue.length > 0) {
         const batch = this.takeBatch()
+        if (batch.length === 0) {
+          // A batch size that takes nothing (not a positive number) would otherwise spin here forever.
+          break
+        }
         taken += batch.length
         let unsent: QueuedEvent[]
         try {
-          unsent = await this.hooks.sender.send(batch, { signal: this.abortController.signal, keepUnsent: true })
+          unsent = await this.hooks.sender.send(batch, {
+            signal: this.abortController.signal,
+            keepUnsent: true,
+            onAccepted: (count) => (this.acceptedCount += count),
+          })
         } catch (error) {
           // An unexpected sender failure is final for the batch, like any other non-network failure.
-          this.settledCount += batch.length
           this.safely(() => this.hooks.onError(error))
           continue
         }
-        this.settledCount += batch.length - unsent.length
         const requeued = new Set(unsent)
         for (const event of batch) {
           if (!requeued.has(event)) {
@@ -280,6 +342,15 @@ export class CaptureLane {
       if (this.queue.length > 0) {
         this.armFlushTimer()
       }
+      this.reportHolding()
+    }
+  }
+
+  private reportHolding(): void {
+    const holding = !this.config.flushIntervalMs && this.queue.length > 0
+    if (holding !== this.holdingWithoutTimer) {
+      this.holdingWithoutTimer = holding
+      this.safely(() => this.hooks.onHoldingWithoutTimer?.(holding))
     }
   }
 

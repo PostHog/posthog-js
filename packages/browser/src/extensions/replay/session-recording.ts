@@ -28,7 +28,7 @@ import {
     SessionRecordingOptions,
     SessionStartReason,
 } from '../../types'
-import { type eventWithTime } from './types/rrweb-types'
+import type { eventWithTime } from '@posthog/browser-common/replay/rrweb-types'
 
 import { isNullish, isNumber, isString, isUndefined, isValidSampleRate } from '@posthog/core'
 import { createLogger } from '@posthog/browser-common/utils/logger'
@@ -38,14 +38,13 @@ import { assignableWindow, LazyLoadedSessionRecordingInterface, PostHogExtension
 import {
     AWAITING_CONFIG,
     DISABLED,
+    getReplayPendingBufferKey,
     LAZY_LOADING,
     MISSING_CONFIG,
-    SessionRecordingStatus,
-    TriggerType,
-} from './external/triggerMatching'
+} from '@posthog/browser-common/replay/replay-constants'
+import type { SessionRecordingStatus, TriggerType } from '@posthog/browser-common/replay/trigger-matching'
 import type { Extension } from '../types'
 import { sessionStore } from '../../storage'
-import { getReplayPendingBufferKey } from './external/sessionrecording-utils'
 import { getExtensionLoader } from '../../utils/extension-loader'
 
 const LOGGER_PREFIX = '[SessionRecording]'
@@ -582,5 +581,27 @@ export class SessionRecording implements Extension {
 
     flushBeforeIdentityReset(): void {
         this._lazyLoadedSessionRecording?.flushBeforeIdentityReset?.()
+    }
+
+    /**
+     * Stops recording and hands what the recorder can already send to capture, synchronously, so that it
+     * is captured before a consent change takes effect. Data held until an interaction is kept for a
+     * later recording in the same session to adopt.
+     */
+    stopBeforeOptOut(): void {
+        const recorder = this._lazyLoadedSessionRecording
+        if (!recorder) {
+            return
+        }
+        recorder.flushBeforeIdentityReset?.()
+        if (recorder.isStarted) {
+            recorder.stop()
+        }
+        // rrweb's teardown can emit deferred stylesheet rules into a compression queue the stop defers
+        recorder.flushBeforeIdentityReset?.()
+    }
+
+    discardHeldDataOnStop(): void {
+        this._lazyLoadedSessionRecording?.discardHeldDataOnStop?.()
     }
 }

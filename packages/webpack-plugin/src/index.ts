@@ -8,10 +8,14 @@ import {
     createChunkIdSnippet,
     createChunkIdComment,
     determineChunkIdFromSource,
+    hogMissingCredentials,
+    MISSING_CREDENTIALS_WARNING,
 } from '@posthog/plugin-utils'
 import webpack from 'webpack'
 import path from 'path'
 import fs from 'fs/promises'
+
+class SourceMapCleanupError extends Error {}
 
 export * from './config'
 
@@ -22,6 +26,22 @@ export * from './config'
 const DEBUG_IDS_MIN_MAJOR = 5
 const DEBUG_IDS_MIN_MINOR = 104
 const JS_CHUNK_REGEX = /\.[mc]?js$/
+
+// The maps webpack records for a chunk, which output.sourceMapFilename can put away from `<chunk>.map`.
+function relatedSourceMaps(asset: Readonly<webpack.Asset> | undefined): string[] {
+    const related = asset?.info.related?.sourceMap
+    return Array.isArray(related) ? related : related ? [related] : []
+}
+
+// webpack replaces emitted sources with SizeOnlySource before `done`.
+// Asset info survives emission and content-hash renames.
+function chunkIdFiles(compilation: webpack.Compilation): string[] {
+    return Array.from(compilation.chunks).flatMap((chunk) =>
+        Array.from(chunk.files).filter(
+            (file) => JS_CHUNK_REGEX.test(file) && compilation.getAsset(file)?.info.posthogChunkId
+        )
+    )
+}
 
 // Keep hashbangs and directives ahead of the snippet, including ASI line breaks inside comments.
 function findSnippetInsertionPoint(code: string): number {
@@ -61,6 +81,9 @@ function webpackSupportsDebugIds(version: string | undefined): boolean {
 }
 
 type ReleaseIdInjection = { mode: 'chunk' } | { mode: 'runtime'; releaseId: string | undefined }
+
+// What `done` cleans up after an upload; undefined when there was nothing to upload.
+type SourceMapUpload = { filePaths: string[] } | { error: unknown } | undefined
 
 // Use the active compiler's RuntimeModule class, including Next's bundled webpack. Runtime
 // modules participate in chunk hashing and execute before application modules/external SDKs.
@@ -224,6 +247,7 @@ export class PosthogWebpackPlugin {
             })
         }
 
+        const uploads = new WeakMap<webpack.Compilation, SourceMapUpload>()
         const onDone = async (stats: webpack.Stats, callback: any): Promise<void> => {
             callback = callback || (() => {})
             // A failed `done` hook stops webpack from rebuilding, so watch builds log the error instead.
@@ -232,12 +256,24 @@ export class PosthogWebpackPlugin {
                 if (failedCompilations.has(stats.compilation)) {
                     await this.deleteSourceMapsWithoutUpload(stats.compilation, this.resolvedConfig)
                     if (failOnError) throw failedCompilations.get(stats.compilation)
+                } else if (uploads.has(stats.compilation)) {
+                    await this.finishSourceMaps(stats.compilation, this.resolvedConfig, uploads.get(stats.compilation))
                 } else {
+                    // Nothing was emitted, so afterEmit did not run.
                     await this.processSourceMaps(stats.compilation, this.resolvedConfig)
                 }
             } catch (error) {
+                // A build can't log in, so missing credentials never fail it. A failed cleanup throws
+                // SourceMapCleanupError instead, which is handled below.
+                if (hogMissingCredentials(error, this.resolvedConfig)) {
+                    this.logger.warn(MISSING_CREDENTIALS_WARNING)
+                    return callback()
+                }
                 const errorMessage = error instanceof Error ? error.message : error
                 this.logger.error('Error running PostHog webpack plugin:', errorMessage)
+                // Maps that were neither uploaded nor deleted would ship, so this fails even with
+                // failOnError: false. Watch builds are local and must keep rebuilding.
+                if (error instanceof SourceMapCleanupError && !compiler.watchMode) return callback(error)
                 if (failOnError) {
                     return callback(
                         new Error(
@@ -250,6 +286,15 @@ export class PosthogWebpackPlugin {
         }
 
         if (compiler.hooks) {
+            // Upload once the files are on disk, ahead of other plugins' afterEmit taps that delete maps
+            // (Sentry's deleteSourcemapsAfterUpload). Deleting waits for `done`, after their uploads.
+            compiler.hooks.afterEmit.tapPromise({ name: 'PosthogWebpackPlugin', stage: -100 }, async (compilation) => {
+                if (failedCompilations.has(compilation)) return
+                uploads.set(
+                    compilation,
+                    await this.uploadSourceMaps(compilation, this.resolvedConfig).catch((error) => ({ error }))
+                )
+            })
             compiler.hooks.done.tapAsync('PosthogWebpackPlugin', onDone)
         } else {
             throw new Error('PosthogWebpackPlugin is not compatible with webpack version < 5')
@@ -257,6 +302,15 @@ export class PosthogWebpackPlugin {
     }
 
     async processSourceMaps(compilation: webpack.Compilation, config: ResolvedPluginConfig): Promise<void> {
+        const upload = await this.uploadSourceMaps(compilation, config).catch((error) => ({ error }))
+        await this.finishSourceMaps(compilation, config, upload)
+    }
+
+    // Deletes nothing, so plugins that run after the upload still find the maps.
+    private async uploadSourceMaps(
+        compilation: webpack.Compilation,
+        config: ResolvedPluginConfig
+    ): Promise<SourceMapUpload> {
         if (!config.sourcemaps.enabled) return
 
         const outputDirectory = compilation.outputOptions.path
@@ -268,28 +322,54 @@ export class PosthogWebpackPlugin {
         }
 
         const filePaths: string[] = []
-        chunkArray.forEach((chunk) =>
-            chunk.files.forEach((file) => {
-                if (!JS_CHUNK_REGEX.test(file)) return
-                const asset = compilation.getAsset(file)
-                // webpack replaces emitted sources with SizeOnlySource before `done`.
-                // Asset info survives emission and content-hash renames.
-                if (!asset?.info.posthogChunkId) return
-                filePaths.push(path.resolve(outputDirectory, file))
-            })
-        )
+        const mapDirectories = new Set<string>()
+        for (const file of chunkIdFiles(compilation)) {
+            const filePath = path.resolve(outputDirectory, file)
+            filePaths.push(filePath)
 
-        if (filePaths.length > 0) {
-            // Files are final: `process` and `--delete-after` rewrite JS and invalidate SRI.
-            try {
-                await runSourcemapCli(config, { filePaths, command: 'upload' })
-            } catch (error) {
-                await this.deleteSourceMapsWithoutUpload(compilation, config)
-                throw error
+            // hog follows a map's sourceMappingURL only into the selected paths, so a map that
+            // output.sourceMapFilename puts in another directory adds that directory.
+            for (const mapFile of relatedSourceMaps(compilation.getAsset(file))) {
+                const mapDirectory = path.dirname(path.resolve(outputDirectory, mapFile))
+                if (mapDirectory !== path.dirname(filePath)) mapDirectories.add(mapDirectory)
             }
         }
 
+        if (filePaths.length > 0) {
+            // Files are final: `process` and `--delete-after` rewrite JS and invalidate SRI.
+            await runSourcemapCli(config, { filePaths: [...filePaths, ...mapDirectories], command: 'upload' })
+        }
+        return { filePaths }
+    }
+
+    private async finishSourceMaps(
+        compilation: webpack.Compilation,
+        config: ResolvedPluginConfig,
+        upload: SourceMapUpload
+    ): Promise<void> {
+        if (!upload) return
+        if ('error' in upload) {
+            try {
+                await this.deleteSourceMapsWithoutUpload(compilation, config)
+            } catch (cleanupError) {
+                this.logger.error(
+                    'PostHog sourcemap upload failed:',
+                    upload.error instanceof Error ? upload.error.message : upload.error
+                )
+                throw cleanupError
+            }
+            throw upload.error
+        }
+
         if (config.sourcemaps.deleteAfterUpload) {
+            const outputDirectory = compilation.outputOptions.path
+            // An afterEmit tap after the upload can rename the files, so the final names are deleted too.
+            const filePaths = [
+                ...new Set([
+                    ...upload.filePaths,
+                    ...chunkIdFiles(compilation).map((file) => path.resolve(outputDirectory, file)),
+                ]),
+            ]
             await this.deleteCssSourceMaps(compilation, outputDirectory)
             const results = await Promise.allSettled(filePaths.map((file) => fs.rm(`${file}.map`, { force: true })))
             results.forEach((result, index) => {
@@ -313,22 +393,28 @@ export class PosthogWebpackPlugin {
 
         const outputDirectory = compilation.outputOptions.path
         const sourceMaps = [
-            ...Array.from(compilation.chunks).flatMap((chunk) =>
-                Array.from(chunk.files)
-                    .filter((file) => JS_CHUNK_REGEX.test(file))
-                    .map((file) => `${file}.map`)
+            ...new Set(
+                [
+                    ...Array.from(compilation.chunks).flatMap((chunk) =>
+                        Array.from(chunk.files)
+                            .filter((file) => JS_CHUNK_REGEX.test(file))
+                            .flatMap((file) => [`${file}.map`, ...relatedSourceMaps(compilation.getAsset(file))])
+                    ),
+                    ...compilation
+                        .getAssets()
+                        .filter((asset) => asset.name.endsWith('.css.map'))
+                        .map((asset) => asset.name),
+                ].map((file) => path.resolve(outputDirectory, file))
             ),
-            ...compilation
-                .getAssets()
-                .filter((asset) => asset.name.endsWith('.css.map'))
-                .map((asset) => asset.name),
-        ].map((file) => path.resolve(outputDirectory, file))
+        ]
         if (sourceMaps.length === 0) return
 
         this.logger.warn('PostHog sourcemaps were not uploaded; deleting them because deleteAfterUpload is enabled.')
         const results = await Promise.allSettled(sourceMaps.map((file) => fs.rm(file, { force: true })))
+        const undeleted: string[] = []
         results.forEach((result, index) => {
             if (result.status === 'rejected') {
+                undeleted.push(sourceMaps[index])
                 this.logger.error(
                     'PostHog sourcemaps were not uploaded, and failed to delete source map:',
                     sourceMaps[index],
@@ -336,6 +422,11 @@ export class PosthogWebpackPlugin {
                 )
             }
         })
+        if (undeleted.length > 0) {
+            throw new SourceMapCleanupError(
+                `PostHog sourcemaps were not uploaded and could not be deleted, so the build was stopped to avoid publishing them: ${undeleted.join(', ')}`
+            )
+        }
     }
 
     private async deleteCssSourceMaps(compilation: webpack.Compilation, outputDirectory: string): Promise<void> {

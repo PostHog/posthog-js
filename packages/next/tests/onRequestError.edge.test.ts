@@ -22,7 +22,8 @@ describe('Next.js onRequestError edge runtime', () => {
         vi.clearAllMocks()
         process.env = { ...originalEnv }
         process.env.NEXT_RUNTIME = 'edge'
-        process.env.NEXT_PUBLIC_POSTHOG_KEY = 'phc_edge_test'
+        process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = 'phc_edge_test'
+        delete process.env.NEXT_PUBLIC_POSTHOG_KEY
         delete process.env.NEXT_PUBLIC_POSTHOG_HOST
     })
 
@@ -30,8 +31,8 @@ describe('Next.js onRequestError edge runtime', () => {
         process.env = originalEnv
     })
 
-    function postHogCookie(apiKey: string, value: Record<string, unknown>): string {
-        return `ph_${apiKey}_posthog=${encodeURIComponent(JSON.stringify(value))}`
+    function postHogCookie(projectToken: string, value: Record<string, unknown>): string {
+        return `ph_${projectToken}_posthog=${encodeURIComponent(JSON.stringify(value))}`
     }
 
     // A middleware fetch event that keeps what the wrapper hands to waitUntil, as a serverless platform does.
@@ -89,10 +90,9 @@ describe('Next.js onRequestError edge runtime', () => {
             'phc_edge_test',
             expect.objectContaining({ host: 'https://eu.i.posthog.com' })
         )
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            error,
-            'edge_user',
-            expect.objectContaining({
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, {
+            distinctId: 'edge_user',
+            properties: expect.objectContaining({
                 $http_method: 'GET',
                 $pathname: '/edge-route#fragment',
                 $session_id: 'edge_session',
@@ -102,13 +102,13 @@ describe('Next.js onRequestError edge runtime', () => {
                 nextjs_route_path: '/edge-route',
                 nextjs_route_type: 'route',
                 nextjs_render_source: 'server-rendering',
-            })
-        )
+            }),
+        })
     })
 
     it('supports custom options via createOnRequestError', async () => {
         const handler = createOnRequestError({
-            apiKey: 'phc_edge_custom',
+            projectToken: 'phc_edge_custom',
             host: 'https://custom.posthog.com',
             serverOptions: { flushAt: 1 },
             beforeCapture: () => ({ custom_property: 'edge-custom-value' }),
@@ -120,11 +120,10 @@ describe('Next.js onRequestError edge runtime', () => {
             'phc_edge_custom',
             expect.objectContaining({ flushAt: 1, host: 'https://custom.posthog.com' })
         )
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            expect.any(Error),
-            undefined,
-            expect.objectContaining({ custom_property: 'edge-custom-value' })
-        )
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(expect.any(Error), {
+            distinctId: undefined,
+            properties: expect.objectContaining({ custom_property: 'edge-custom-value' }),
+        })
     })
 
     it('reads identity from tracing headers in the edge runtime', async () => {
@@ -134,11 +133,10 @@ describe('Next.js onRequestError edge runtime', () => {
             {}
         )
 
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            expect.any(Error),
-            'edge_header_user',
-            expect.objectContaining({ $session_id: 'edge_header_session' })
-        )
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(expect.any(Error), {
+            distinctId: 'edge_header_user',
+            properties: expect.objectContaining({ $session_id: 'edge_header_session' }),
+        })
     })
 
     it('captures edge middleware errors once with withPostHogProxy and rethrows them', async () => {
@@ -157,10 +155,9 @@ describe('Next.js onRequestError edge runtime', () => {
         await Promise.all(event.kept)
 
         expect(mockCaptureExceptionImmediate).toHaveBeenCalledTimes(1)
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            error,
-            undefined,
-            expect.objectContaining({
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, {
+            distinctId: undefined,
+            properties: expect.objectContaining({
                 $current_url: 'https://edge.example.com/account',
                 $request_path: '/account',
                 nextjs_router_kind: 'Pages Router',
@@ -168,8 +165,8 @@ describe('Next.js onRequestError edge runtime', () => {
                 nextjs_route_type: 'middleware',
                 $exception_source: 'nextjs.middleware',
                 $exception_list: [expect.objectContaining({ mechanism: { type: 'middleware', handled: false } })],
-            })
-        )
+            }),
+        })
     })
 
     it('leaves an edge middleware error to onRequestError when the wrapper skips it', async () => {
@@ -189,10 +186,9 @@ describe('Next.js onRequestError edge runtime', () => {
         expect(event.kept).toHaveLength(0)
 
         expect(mockCaptureExceptionImmediate).toHaveBeenCalledTimes(1)
-        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(
-            error,
-            undefined,
-            expect.objectContaining({ nextjs_route_type: 'middleware' })
-        )
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, {
+            distinctId: undefined,
+            properties: expect.objectContaining({ nextjs_route_type: 'middleware' }),
+        })
     })
 })

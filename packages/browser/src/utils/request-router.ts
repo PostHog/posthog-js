@@ -19,7 +19,10 @@ export type RequestRouterTarget = 'api' | 'ui' | 'assets' | 'flags'
 
 const ingestionDomain = 'i.posthog.com'
 const staticAssetPath = /^\/static\//
-const ingestionPaths = ['/s/', '/e/', '/i/']
+// Session replay must not record requests to these paths. Ingestion requests would cause a capture loop, and
+// Conversations widget requests carry the signed identity. Keep this list in sync with POSTHOG_PATHS_TO_IGNORE
+// in the replay network config of @posthog/browser-common.
+const replayIgnoredPaths = ['/s/', '/e/', '/i/', '/api/conversations/v1/widget/']
 
 export class RequestRouter {
     instance: PostHog
@@ -116,7 +119,7 @@ export class RequestRouter {
         if (
             rewriteRequestPath &&
             target === 'api' &&
-            ingestionPaths.some((ingestionPath) => path.indexOf(ingestionPath) === 0)
+            replayIgnoredPaths.some((ignoredPath) => path.indexOf(ignoredPath) === 0)
         ) {
             const urlKey = this._urlKey(rewrittenUrl)
             if (urlKey) {

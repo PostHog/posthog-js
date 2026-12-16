@@ -1,5 +1,169 @@
 # @posthog/mcp
 
+## 1.16.0
+
+### Minor Changes
+
+- [#6052](https://github.com/PostHog/posthog-js/pull/6052) [`5c8a0d2`](https://github.com/PostHog/posthog-js/commit/5c8a0d26e2f126bec401967c83dce21fb815adc0) Thanks [@rahulsjha](https://github.com/rahulsjha)! - feat: add `instrumentFetchHandler(handler, posthog)` to capture MCP analytics for a server served through a fetch handler, such as Effect's `HttpRouter.toWebHandler`, Hono or Cloudflare Workers
+  (2026-12-16)
+
+### Patch Changes
+
+- Updated dependencies [[`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb), [`7b3efa0`](https://github.com/PostHog/posthog-js/commit/7b3efa04499a48c7aaa9f28b3774d09b6513bf46), [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3)]:
+  - @posthog/core@1.73.5
+  - posthog-node@6.10.1
+
+## 1.15.1
+
+### Patch Changes
+
+- [#6173](https://github.com/PostHog/posthog-js/pull/6173) [`fa6f5fd`](https://github.com/PostHog/posthog-js/commit/fa6f5fd20ef3c9a344655435e113429a583e532f) Thanks [@abhiramshaji-cyber](https://github.com/abhiramshaji-cyber)! - `posthog.shutdown()` now waits for MCP captures still inside an async `beforeSend`, so `instrumentFastMCP` hosts no longer lose them. This needs posthog-node 5.8.1 or later for `shutdown()`, and 5.39.2 or later for hosts that only call `posthog.flush()`.
+  (2026-12-13)
+
+## 1.15.0
+
+### Minor Changes
+
+- [#6147](https://github.com/PostHog/posthog-js/pull/6147) [`f762d4f`](https://github.com/PostHog/posthog-js/commit/f762d4fb9b0435711b5e7517dd3eeee97cf25a4a) Thanks [@gesh](https://github.com/gesh)! - Record the capabilities a request declares in `_meta` (`io.modelcontextprotocol/clientCapabilities`, MCP revision 2026-07-28) as `$mcp_client_capabilities` on every MCP event of that request, and accept `requestMeta` on every `PostHogMCP` capture method.
+  (2026-12-11)
+
+## 1.14.3
+
+### Patch Changes
+
+- [#6135](https://github.com/PostHog/posthog-js/pull/6135) [`2995a15`](https://github.com/PostHog/posthog-js/commit/2995a15b610140787691f20d8ed1ffa5797d5af6) Thanks [@AyobamiH](https://github.com/AyobamiH)! - An `isError` tool result whose text starts with an error name, such as `TypeError: ...`, is now reported with type `Error` and its full text, the same as when error-message capture is off. Error-tracking groups for these failures may change after upgrading.
+  (2026-12-10)
+
+## 1.14.2
+
+### Patch Changes
+
+- [#6126](https://github.com/PostHog/posthog-js/pull/6126) [`bfb4c35`](https://github.com/PostHog/posthog-js/commit/bfb4c3575d4b837ffb4bd832c0063cc0948c21f5) Thanks [@marandaneto](https://github.com/marandaneto)! - `instrument()` now logs a warning when a high-level `McpServer` comes from an MCP SDK release with known security advisories (`@modelcontextprotocol/sdk` before 1.32.0 or `@modelcontextprotocol/server` before 2.3.0). Instrumentation still proceeds, and the supported peer versions are unchanged.
+  (2026-12-10)
+
+## 1.14.1
+
+### Patch Changes
+
+- [#6099](https://github.com/PostHog/posthog-js/pull/6099) [`9fb10dd`](https://github.com/PostHog/posthog-js/commit/9fb10dd82ff0e08963cd6991bf1bf4b5f57ace88) Thanks [@lucasheriques](https://github.com/lucasheriques)! - Stop masking lowercase names with a number in them, such as `orders_shipped_within_30_days` or `checkout_latency_seconds_p95`, as random keys in `$mcp_parameters`, `$mcp_response` and `$mcp_intent`. A lowercase value of up to 256 characters is now kept when each part is a word of up to 16 letters, one letter and a number (`p95`), a number (`30`), or a number of up to four digits with a short unit (`7d`). Lowercase passphrases and keys whose numbers are separate words, such as `vortex-17-jigsaw-quartz`, have the same shape and are now captured too. Uppercase values, passphrases with digits on their words, mixed-case keys and capitalized passphrases are masked as before.
+  (2026-12-07)
+- Updated dependencies [[`9acf4e3`](https://github.com/PostHog/posthog-js/commit/9acf4e365f27ef0cbf7f36ae53a6fac6fbd916c8)]:
+  - posthog-node@6.8.1
+
+## 1.14.0
+
+### Minor Changes
+
+- [#6075](https://github.com/PostHog/posthog-js/pull/6075) [`e65eeb5`](https://github.com/PostHog/posthog-js/commit/e65eeb57eb1f86e5311563ea543760a95b6459a8) Thanks [@lucasheriques](https://github.com/lucasheriques)! - Add `captureParameters`, `captureResponses` and `captureErrorMessages` options to turn off payload capture without building the payloads.
+  (2026-12-07)
+
+## 1.13.0
+
+### Minor Changes
+
+- [#5886](https://github.com/PostHog/posthog-js/pull/5886) [`3b6bd14`](https://github.com/PostHog/posthog-js/commit/3b6bd1492ffc7dc92f94ce34a5df9a68ed4ccf1e) Thanks [@gesh](https://github.com/gesh)! - Record a tool that asks the user for input as `$mcp_input_required`, with the question and the user's choice, instead of a second `$mcp_tool_call`
+  (2026-12-04)
+
+- [#5886](https://github.com/PostHog/posthog-js/pull/5886) [`3b6bd14`](https://github.com/PostHog/posthog-js/commit/3b6bd1492ffc7dc92f94ce34a5df9a68ed4ccf1e) Thanks [@gesh](https://github.com/gesh)! - Mask vendor keys, random keys, secrets in JSON text and secrets in object keys. A value that looks random, such as `Q3-Report_Final2026.pdf`, can be hidden too, and `beforeSend` cannot bring it back.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3b6bd14`](https://github.com/PostHog/posthog-js/commit/3b6bd1492ffc7dc92f94ce34a5df9a68ed4ccf1e)]:
+  - @posthog/core@1.71.3
+
+## 1.12.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e)]:
+  - posthog-node@6.5.0
+
+## 1.11.0
+
+### Minor Changes
+
+- [#6024](https://github.com/PostHog/posthog-js/pull/6024) [`cbfa2fb`](https://github.com/PostHog/posthog-js/commit/cbfa2fbe4a05e30de64bf882c35eb0d18c0ec440) Thanks [@marandaneto](https://github.com/marandaneto)! - feat: mirror `conversation_id` into `structuredContent` on per-request high-level `McpServer` instances, and declare `_mcp_instructions` on MCP SDK v2 output schemas. While you roll this out, a client that listed tools against a server on the previous version may reject results that now carry `_mcp_instructions` until it lists tools again.
+  (2026-12-03)
+
+## 1.10.0
+
+### Minor Changes
+
+- [#5843](https://github.com/PostHog/posthog-js/pull/5843) [`2bbb91b`](https://github.com/PostHog/posthog-js/commit/2bbb91bd3006d07348aad43ba235ce9cfc0857dc) Thanks [@srednoff888-art](https://github.com/srednoff888-art)! - Add a `resultProperties` option: a callback that receives a context object with the tool name, result, and original request and returns custom properties (reserved `$mcp_*` keys are ignored) to merge into that `$mcp_tool_call` event before `beforeSend`, so hosts can record facts such as a status code or item count without keeping `$mcp_response`
+  (2026-11-30)
+
+## 1.9.0
+
+### Minor Changes
+
+- [#5942](https://github.com/PostHog/posthog-js/pull/5942) [`a94641d`](https://github.com/PostHog/posthog-js/commit/a94641d9d4df9bff6a274a7a67106c1f28ec7df1) Thanks [@lucasheriques](https://github.com/lucasheriques)! - Tool calls from Claude, Cursor, and other `openai-mcp/` clients now take their session from the client's own conversation id in `params._meta`, so their calls stay grouped with conversation correlation turned off:
+  - `com.anthropic/session` from Claude (`User-Agent` `Claude-User` or `claude-code/…`, or client name `Anthropic/ClaudeAI` or `claude-code`).
+  - `gen_ai.conversation.id` from Cursor (`User-Agent` `Cursor/…`, or client name `Cursor` or `cursor-vscode`).
+  - `openai/session` from any `openai-mcp/` `User-Agent`, not only ChatGPT's. A request with that `User-Agent` and client name `codex-mcp-client` now reads `openai/session` instead of `sessionId`.
+
+  A call that carries one of these ids now gets no `conversation_id` block in its result, records `$mcp_session_source` as `client_metadata` with no `$mcp_conversation_id`, and leaves the id out of `$mcp_parameters`. Conversations in flight at upgrade start a new session. These clients still get a conversation handle on calls that carry no id. (2026-11-30)
+
+- [#5895](https://github.com/PostHog/posthog-js/pull/5895) [`6f0a733`](https://github.com/PostHog/posthog-js/commit/6f0a733514454bf78db72a17af611e2df90251ac) Thanks [@lucasheriques](https://github.com/lucasheriques)! - `PostHogMCP`'s step path (`prepareToolCall`, `prepareToolResult`) now resolves sessions the way `instrument()` does, per the sdk-specs MCP analytics spec. Notable behavior change: a raw transport id passed to `prepareToolCall` now yields a hashed `$session_id`, so a session in flight at upgrade splits once, and calls stop matching `captureInitialize` and `captureToolsList` events that still send the raw id until you spread in `resolveSession`.
+  - `prepareToolCall`'s `sessionId` is a transport session: a PostHog session token gives the session inside it, and any other id is hashed into a `ses_` id. Before, it was sent as given, so the same `Mcp-Session-Id` produced different `$session_id` values on the two paths.
+  - New `connectionKey` option for one-client connections (stdio): the SDK keeps a session per key and rotates it on the first call 30 minutes or more after the previous one ended. Call `prepareToolResult` for failed calls too, since a call holds the session open until then.
+  - New `resolveSession({ sessionId, connectionKey })` gives `captureInitialize`, `captureToolsList` and other out-of-call captures the tool calls' session. Those methods still send a `sessionId` as given, so if you passed the raw transport id to them, spread `resolveSession` in instead to keep one session per connection.
+  - A minted conversation handle that never reaches the agent no longer sets the session.
+  - `prepareToolCall` and `prepareToolResult` return `sessionSource`, and capture methods accept it as `$mcp_session_source`. A capture without a `sessionId` records `generated`. (2026-11-30)
+
+### Patch Changes
+
+- [#5894](https://github.com/PostHog/posthog-js/pull/5894) [`e43bf37`](https://github.com/PostHog/posthog-js/commit/e43bf3752ede21aa80761e946ab68584d76f98ea) Thanks [@lucasheriques](https://github.com/lucasheriques)! - Session identity now follows the sdk-specs MCP analytics spec more closely:
+  - A session from your `sessionId` option records `$mcp_session_source` as `host` (was `transport`).
+  - On a one-client connection (stdio), the generated session rotates on the first tool call that arrives 30 minutes or more after the previous tool call ended. Listings and other requests no longer keep it alive or rotate it, and the most recent call, while it runs, holds it open. An earlier call that never settles does not.
+  - While a call's session rests on a conversation handle minted for it, its custom events wait and go out with the call's final session and identity. Past 1,000 held events, the rest are now sent at once with the session the call has without its handle, instead of being dropped. (2026-11-30)
+
+- Updated dependencies [[`d65dde7`](https://github.com/PostHog/posthog-js/commit/d65dde750ee315a1b36dcd954b8f82f4824e53c0)]:
+  - @posthog/core@1.69.3
+  - posthog-node@6.2.1
+
+## 1.8.2
+
+### Patch Changes
+
+- [#5889](https://github.com/PostHog/posthog-js/pull/5889) [`c8f17c6`](https://github.com/PostHog/posthog-js/commit/c8f17c663aef32f1e7b15dd6e19a8f4c830631ee) Thanks [@lucasheriques](https://github.com/lucasheriques)! - `PostHogMCP.flush()` and `shutdown()` now wait for MCP captures still in the pipeline before flushing, within the shutdown deadline, instead of relying on the pipeline finishing first.
+  (2026-11-26)
+
+## 1.8.1
+
+### Patch Changes
+
+- [#5738](https://github.com/PostHog/posthog-js/pull/5738) [`12e1c48`](https://github.com/PostHog/posthog-js/commit/12e1c48966b3786d38090bce57e2d65a388ec6b5) Thanks [@lucasheriques](https://github.com/lucasheriques)! - A conversation handle the agent never received (the tool threw, or its result had no `content` to carry it) no longer sets `$session_id`: the call keeps the session it would have had without one, as the sdk-specs MCP analytics spec requires.
+  (2026-11-25)
+
+## 1.8.0
+
+### Minor Changes
+
+- [#5842](https://github.com/PostHog/posthog-js/pull/5842) [`8ec7e4a`](https://github.com/PostHog/posthog-js/commit/8ec7e4ad33b1e6abe31bfb406e1fd46a5397f014) Thanks [@srednoff888-art](https://github.com/srednoff888-art)! - Add `analytics.flush()`, which waits until every event the server has captured so far, auto-captured ones included, is handed to `posthog-node`, then flushes the `posthog-node` queue. Await it before a per-request runtime (serverless or edge functions) freezes or exits, instead of waiting a macrotask before `posthog.shutdown()`
+  (2026-11-25)
+
+### Patch Changes
+
+- Updated dependencies [[`02cd844`](https://github.com/PostHog/posthog-js/commit/02cd8447ca7c23f8536eacab2ad33150f139ad5b), [`771b556`](https://github.com/PostHog/posthog-js/commit/771b556c8e6c2fdf84c151db44bbf67b7184e6ec), [`06692d2`](https://github.com/PostHog/posthog-js/commit/06692d28a5c09687b04e5b5b6ad8bdd46f10dae2)]:
+  - posthog-node@6.1.0
+
+## 1.7.1
+
+### Patch Changes
+
+- [#5740](https://github.com/PostHog/posthog-js/pull/5740) [`11b76dc`](https://github.com/PostHog/posthog-js/commit/11b76dc7447eebeb16017d823c62dad8bfff6d9a) Thanks [@lucasheriques](https://github.com/lucasheriques)! - A stateless HTTP request that carries no session (no client conversation id, conversation handle, transport session or session token) now gets a fresh `$session_id` of its own, as the sdk-specs MCP analytics spec requires. Before, a shared HTTP instance with conversation anchoring off grouped every client's requests under the instance's id.
+
+  A custom event from `analytics.capture()` now carries the session and identity of the request it was captured in (a tool call, a tool listing or a resource request), even when requests overlap. This uses `AsyncLocalStorage`. On a runtime without it, such as Cloudflare Workers without the `nodejs_compat` or `nodejs_als` flag, custom events are sent with a session of their own and no identity, and the SDK logs one warning. Before, they could take another caller's. (2026-11-25)
+
+- [#5741](https://github.com/PostHog/posthog-js/pull/5741) [`8110b53`](https://github.com/PostHog/posthog-js/commit/8110b53d365e22f9b4bd1114421bffb7ee59076d) Thanks [@lucasheriques](https://github.com/lucasheriques)! - An HTTP request that carries no session no longer takes `$mcp_client_name`, `$mcp_client_version` or `$mcp_protocol_version` from an `initialize` handshake or another request's session token on the same instance. On a shared HTTP instance, those name whichever client came before, so such a request is now unidentified unless it identifies itself, as the sdk-specs MCP analytics spec requires.
+  (2026-11-25)
+
 ## 1.7.0
 
 ### Minor Changes

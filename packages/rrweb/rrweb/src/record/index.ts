@@ -37,7 +37,7 @@ import {
   isSerializedStylesheet,
   nowTimestamp,
 } from '../utils';
-import type { recordOptions } from '../types';
+import type { observerParam, recordOptions } from '../types';
 import {
   EventType,
   type eventWithoutTime,
@@ -53,7 +53,10 @@ import {
   type adoptedStyleSheetParam,
 } from '@posthog/rrweb-types';
 import type { CrossOriginIframeMessageEventContent } from '../types';
-import { IframeManager } from './iframe-manager';
+import {
+  FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE,
+  IframeManager,
+} from './iframe-manager';
 import {
   StyleRuleSourceSession,
   registerStyleRuleSourceSession,
@@ -75,6 +78,7 @@ let wrappedEmit!: (
   e: eventWithoutTime,
   isCheckout?: boolean,
   nonInteractive?: boolean,
+  relayed?: boolean,
 ) => void;
 
 let takeFullSnapshot!: (isCheckout?: boolean) => void;
@@ -117,6 +121,9 @@ const nonUserInitiatedSources = new Set<IncrementalSource>([
 // on it would emit nothing while starving the sheets queued behind it), and
 // everything abandoned or still queued at the cap is counted.
 const DEFERRED_STYLESHEET_SYNC_FLUSH_MAX_SLICES = 50;
+
+// A parent can ask for a fresh snapshot on every checkout; a child answers at most once per interval so a flood of requests cannot freeze the host page.
+const FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS = 1000;
 
 /** Controls one full snapshot's queue of budget-deferred stylesheets. */
 type DeferredStylesheetInlining = {
@@ -347,6 +354,7 @@ function record<T = eventWithTime>(
     maskAllInputs,
     maskInputOptions: _maskInputOptions,
     slimDOMOptions: _slimDOMOptions,
+    maxDepth,
     maskInputFn,
     selectMaskingFn,
     maskTextFn,
@@ -361,7 +369,7 @@ function record<T = eventWithTime>(
     mousemoveWait,
     recordDOM = true,
     recordCanvas = false,
-    recordCrossOriginIframes = false,
+    recordCrossOriginIframes: recordCrossOriginIframesOption = false,
     recordAfter = options.recordAfter === 'DOMContentLoaded'
       ? options.recordAfter
       : 'load',
@@ -384,9 +392,17 @@ function record<T = eventWithTime>(
     ..._dataURLOptions,
   };
 
-  const inEmittingFrame = recordCrossOriginIframes
+  // A cross-origin child cannot see whether the parent blocks it, so the
+  // parent has to judge each relayed event. A block selector's past matches
+  // cannot be tracked reliably (`:focus-within`, a match that starts and ends
+  // within one mutation batch), so the parent fails closed and relays nothing.
+  // This applies to every frame that receives relays, including a middle
+  // frame; a frame's own events are still forwarded to its parent.
+  const inEmittingFrame = recordCrossOriginIframesOption
     ? window.parent === window
     : true;
+  const recordCrossOriginIframes =
+    recordCrossOriginIframesOption && !blockSelector;
 
   let passEmitsToParent = false;
   if (!inEmittingFrame) {
@@ -403,6 +419,27 @@ function record<T = eventWithTime>(
   // runtime checks for user options
   if (inEmittingFrame && !emit) {
     throw new Error('emit function is required');
+  }
+  // The browser rejects a whole selector list if any part is invalid or
+  // unsupported, which would silently record everything it should block or mask.
+  const privacySelectors = { blockSelector, maskTextSelector };
+  for (const [name, selector] of Object.entries(privacySelectors)) {
+    if (!selector) continue;
+    try {
+      document.createDocumentFragment().querySelector(selector);
+    } catch (error) {
+      console.error(
+        `rrweb: not recording because ${name} "${selector}" is not a valid selector in this browser`,
+        error,
+      );
+      unregisterErrorHandler();
+      return undefined;
+    }
+  }
+  if (recordCrossOriginIframes !== recordCrossOriginIframesOption) {
+    console.warn(
+      'rrweb: cross-origin iframes are not recorded because a blockSelector is set',
+    );
   }
   if (!inEmittingFrame && !passEmitsToParent) {
     return () => {
@@ -480,6 +517,7 @@ function record<T = eventWithTime>(
     r: eventWithoutTime,
     isCheckout?: boolean,
     nonInteractive?: boolean,
+    relayed?: boolean,
   ) => {
     const e = r as eventWithTime;
     e.timestamp = nowTimestamp();
@@ -493,13 +531,14 @@ function record<T = eventWithTime>(
     ) {
       // we've got a user initiated event so first we need to apply
       // all DOM changes that have been buffering during paused state
-      mutationBuffers.forEach((buf) => buf.unfreeze());
+      [...mutationBuffers].forEach((buf) => buf.unfreeze());
     }
 
     if (inEmittingFrame) {
       if (nonInteractive) emit?.(eventProcessor(e), isCheckout, true);
       else emit?.(eventProcessor(e), isCheckout);
-    } else if (passEmitsToParent) {
+    } else if (passEmitsToParent && e.type !== EventType.Meta) {
+      // Meta is not relayed: the parent drops it, and its href is the child's unmasked URL.
       const message: CrossOriginIframeMessageEventContent<T> = {
         type: 'rrweb',
         event: eventProcessor(e),
@@ -522,7 +561,9 @@ function record<T = eventWithTime>(
         return;
       }
 
-      incrementalSnapshotCount++;
+      // Relayed child events don't count toward checkoutEveryNth: a count checkout
+      // asks the child for a fresh snapshot, whose events would trigger the next checkout.
+      if (!relayed) incrementalSnapshotCount++;
       const exceedCount =
         checkoutEveryNth && incrementalSnapshotCount >= checkoutEveryNth;
       const exceedTime =
@@ -639,7 +680,13 @@ function record<T = eventWithTime>(
     stylesheetManager: stylesheetManager,
     recordCrossOriginIframes,
     wrappedEmit,
+    blockClass,
+    blockSelector,
   });
+  stylesheetManager.setBlockedDocumentCheck(
+    (doc) => iframeManager.isBlockedDocument(doc),
+    (id) => mirror.getNode(id),
+  );
 
   /**
    * Exposes mirror to the plugins
@@ -692,6 +739,7 @@ function record<T = eventWithTime>(
       inlineImages,
       sampling,
       slimDOMOptions,
+      maxDepth,
       iframeManager,
       stylesheetManager,
       canvasManager,
@@ -739,7 +787,7 @@ function record<T = eventWithTime>(
 
       shadowDomManager.init();
 
-      mutationBuffers.forEach((buf) => buf.lock()); // don't allow any mirror modifications during snapshotting
+      [...mutationBuffers].forEach((buf) => buf.lock()); // don't allow any mirror modifications during snapshotting
       let node: ReturnType<typeof snapshot> = null;
       let deferredStylesheetLinks: HTMLLinkElement[] = [];
       try {
@@ -758,6 +806,7 @@ function record<T = eventWithTime>(
           maskAllElementAttributes,
           maskAttributeFn,
           slimDOM: slimDOMOptions,
+          maxDepth,
           dataURLOptions,
           recordCanvas,
           canvasMaskingConfigured,
@@ -821,7 +870,7 @@ function record<T = eventWithTime>(
       // same for the FullSnapshot emit: the stop already drained the buffers
       // and reset the mirror this tail would otherwise unlock and emit against
       if (stopped) return;
-      mutationBuffers.forEach((buf) => buf.unlock()); // generate & emit any mutations that happened during snapshotting, as can now apply against the newly built mirror
+      [...mutationBuffers].forEach((buf) => buf.unlock()); // generate & emit any mutations that happened during snapshotting, as can now apply against the newly built mirror
       canvasManager.onFullSnapshot();
 
       if (deferredStylesheetLinks.length) {
@@ -842,6 +891,7 @@ function record<T = eventWithTime>(
 
       if (recordCrossOriginIframes) {
         iframeManager.reattachIframes();
+        iframeManager.requestCrossOriginFullSnapshots();
       }
 
       // Some old browsers don't support adoptedStyleSheets.
@@ -887,6 +937,63 @@ function record<T = eventWithTime>(
       handlers.push(on(suspensionEvent, noteVisibilityChange, document));
     }
 
+    if (passEmitsToParent) {
+      // Any ancestor, not just the parent: a top frame asks nested
+      // cross-origin frames directly.
+      const isAncestorWindow = (source: MessageEventSource | null) => {
+        let w: Window = window;
+        while (w !== w.parent) {
+          w = w.parent;
+          if (w === source) return true;
+        }
+        return false;
+      };
+      let pendingSnapshotRequest: ReturnType<typeof setTimeout> | undefined;
+      let lastAnsweredAt = -Infinity;
+      let answerFloorMs = FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS;
+      const onFullSnapshotRequest = (event: MessageEvent) => {
+        if (
+          (event.data as { type?: unknown } | null)?.type !==
+            FULL_SNAPSHOT_REQUEST_MESSAGE_TYPE ||
+          pendingSnapshotRequest !== undefined ||
+          !isAncestorWindow(event.source)
+        )
+          return;
+        // Clamped so a wall clock that steps back cannot postpone the answer past the floor.
+        const delay = Math.min(
+          answerFloorMs,
+          Math.max(0, lastAnsweredAt + answerFloorMs - Date.now()),
+        );
+        pendingSnapshotRequest = setTimeout(
+          callbackWrapper(() => {
+            pendingSnapshotRequest = undefined;
+            const startedAt = performance.now();
+            // Not a checkout: this snapshot arrives after the top frame's own
+            // checkout and must stay in its segment.
+            try {
+              if (recording) callSafely(() => takeFullSnapshot(false));
+            } finally {
+              lastAnsweredAt = Date.now();
+              // 10x the snapshot's duration keeps the frame idle about 90% of the time under a request flood.
+              answerFloorMs = Math.max(
+                FULL_SNAPSHOT_REQUEST_MIN_INTERVAL_MS,
+                10 * (performance.now() - startedAt),
+              );
+            }
+          }),
+          delay,
+        );
+      };
+      handlers.push(
+        on(
+          'message',
+          onFullSnapshotRequest as EventListener,
+          window as IWindow,
+        ),
+        () => clearTimeout(pendingSnapshotRequest),
+      );
+    }
+
     // Disposes per-iframe observer cleanups and unlinks them from `handlers`.
     runAndDetachIframeCleanup = (iframeId: number) => {
       const cleanups = iframeObserverCleanups.get(iframeId);
@@ -908,7 +1015,8 @@ function record<T = eventWithTime>(
           continue;
         }
         try {
-          if (!iframe.contentDocument || !iframe.contentDocument.defaultView) {
+          const iframeDoc = dom.iframeDocument(iframe);
+          if (!iframeDoc || !iframeDoc.defaultView) {
             runAndDetachIframeCleanup?.(iframeId);
           }
         } catch {
@@ -918,148 +1026,174 @@ function record<T = eventWithTime>(
     };
 
     const observeEvents = (doc: Document) => {
-      return callbackWrapper(initObservers)(
-        {
-          mutationCb: wrappedMutationEmit,
-          mousemoveCb: (positions, source) =>
-            wrappedEmit({
+      const params: observerParam = {
+        mutationCb: wrappedMutationEmit,
+        mousemoveCb: (positions, source) =>
+          wrappedEmit({
+            type: EventType.IncrementalSnapshot,
+            data: {
+              source,
+              positions,
+            },
+          }),
+        mouseInteractionCb: (d) =>
+          wrappedEmit({
+            type: EventType.IncrementalSnapshot,
+            data: {
+              source: IncrementalSource.MouseInteraction,
+              ...d,
+            },
+          }),
+        scrollCb: wrappedScrollEmit,
+        viewportResizeCb: (d) =>
+          wrappedEmit({
+            type: EventType.IncrementalSnapshot,
+            data: {
+              source: IncrementalSource.ViewportResize,
+              ...d,
+            },
+          }),
+        inputCb: (v, fromMutation) => {
+          // A hooked value setter belongs to the realm that created the
+          // element, which can differ from the document it is in now. An
+          // untracked target has no node to replay onto, so it is dropped too.
+          const target = mirror.getNode(v.id);
+          if (
+            !target?.ownerDocument ||
+            iframeManager.isBlockedDocument(target.ownerDocument)
+          )
+            return;
+          wrappedEmit(
+            {
               type: EventType.IncrementalSnapshot,
               data: {
-                source,
-                positions,
+                source: IncrementalSource.Input,
+                ...v,
               },
-            }),
-          mouseInteractionCb: (d) =>
-            wrappedEmit({
-              type: EventType.IncrementalSnapshot,
-              data: {
-                source: IncrementalSource.MouseInteraction,
-                ...d,
-              },
-            }),
-          scrollCb: wrappedScrollEmit,
-          viewportResizeCb: (d) =>
-            wrappedEmit({
-              type: EventType.IncrementalSnapshot,
-              data: {
-                source: IncrementalSource.ViewportResize,
-                ...d,
-              },
-            }),
-          inputCb: (v, fromMutation) =>
-            wrappedEmit(
-              {
-                type: EventType.IncrementalSnapshot,
-                data: {
-                  source: IncrementalSource.Input,
-                  ...v,
-                },
-              },
-              undefined,
-              fromMutation,
-            ),
-          mediaInteractionCb: (p) =>
-            wrappedEmit({
-              type: EventType.IncrementalSnapshot,
-              data: {
-                source: IncrementalSource.MediaInteraction,
-                ...p,
-              },
-            }),
-          styleSheetRuleCb: (r) =>
-            wrappedEmit({
-              type: EventType.IncrementalSnapshot,
-              data: {
-                source: IncrementalSource.StyleSheetRule,
-                ...r,
-              },
-            }),
-          styleDeclarationCb: (r) =>
-            wrappedEmit({
-              type: EventType.IncrementalSnapshot,
-              data: {
-                source: IncrementalSource.StyleDeclaration,
-                ...r,
-              },
-            }),
-          canvasMutationCb: wrappedCanvasMutationEmit,
-          fontCb: (p) =>
-            wrappedEmit({
-              type: EventType.IncrementalSnapshot,
-              data: {
-                source: IncrementalSource.Font,
-                ...p,
-              },
-            }),
-          selectionCb: (p) => {
-            wrappedEmit({
-              type: EventType.IncrementalSnapshot,
-              data: {
-                source: IncrementalSource.Selection,
-                ...p,
-              },
-            });
-          },
-          customElementCb: (c) => {
-            wrappedEmit({
-              type: EventType.IncrementalSnapshot,
-              data: {
-                source: IncrementalSource.CustomElement,
-                ...c,
-              },
-            });
-          },
-          blockClass,
-          ignoreClass,
-          ignoreSelector,
-          maskTextClass,
-          maskTextSelector,
-          maskInputOptions,
-          inlineStylesheet,
-          sampling,
-          recordDOM,
-          recordCanvas,
-          canvasMaskingConfigured,
-          inlineImages,
-          userTriggeredOnInput,
-          collectFonts,
-          doc,
-          maskInputFn,
-          selectMaskingFn,
-          maskTextFn,
-          maskAllElementAttributes,
-          maskAttributeFn,
-          keepIframeSrcFn,
-          blockSelector,
-          slimDOMOptions,
-          dataURLOptions,
-          mirror,
-          iframeManager,
-          stylesheetManager,
-          shadowDomManager,
-          processedNodeManager,
-          canvasManager,
-          ignoreCSSAttributes,
-          attributeFilter,
-          plugins:
-            plugins
-              ?.filter((p) => p.observer)
-              ?.map((p) => ({
-                name: p.name,
-                observer: p.observer!,
-                options: p.options,
-                callback: (payload: object) =>
-                  wrappedEmit({
-                    type: EventType.Plugin,
-                    data: {
-                      plugin: p.name,
-                      payload,
-                    },
-                  }),
-              })) || [],
+            },
+            undefined,
+            fromMutation,
+          );
         },
-        hooks,
-      );
+        mediaInteractionCb: (p) =>
+          wrappedEmit({
+            type: EventType.IncrementalSnapshot,
+            data: {
+              source: IncrementalSource.MediaInteraction,
+              ...p,
+            },
+          }),
+        styleSheetRuleCb: (r) =>
+          wrappedEmit({
+            type: EventType.IncrementalSnapshot,
+            data: {
+              source: IncrementalSource.StyleSheetRule,
+              ...r,
+            },
+          }),
+        styleDeclarationCb: (r) =>
+          wrappedEmit({
+            type: EventType.IncrementalSnapshot,
+            data: {
+              source: IncrementalSource.StyleDeclaration,
+              ...r,
+            },
+          }),
+        canvasMutationCb: wrappedCanvasMutationEmit,
+        fontCb: (p) =>
+          wrappedEmit({
+            type: EventType.IncrementalSnapshot,
+            data: {
+              source: IncrementalSource.Font,
+              ...p,
+            },
+          }),
+        selectionCb: (p) => {
+          wrappedEmit({
+            type: EventType.IncrementalSnapshot,
+            data: {
+              source: IncrementalSource.Selection,
+              ...p,
+            },
+          });
+        },
+        customElementCb: (c) => {
+          wrappedEmit({
+            type: EventType.IncrementalSnapshot,
+            data: {
+              source: IncrementalSource.CustomElement,
+              ...c,
+            },
+          });
+        },
+        blockClass,
+        ignoreClass,
+        ignoreSelector,
+        maskTextClass,
+        maskTextSelector,
+        maskInputOptions,
+        inlineStylesheet,
+        sampling,
+        recordDOM,
+        recordCanvas,
+        canvasMaskingConfigured,
+        inlineImages,
+        userTriggeredOnInput,
+        collectFonts,
+        doc,
+        maskInputFn,
+        selectMaskingFn,
+        maskTextFn,
+        maskAllElementAttributes,
+        maskAttributeFn,
+        keepIframeSrcFn,
+        blockSelector,
+        slimDOMOptions,
+        maxDepth,
+        dataURLOptions,
+        mirror,
+        iframeManager,
+        stylesheetManager,
+        shadowDomManager,
+        processedNodeManager,
+        canvasManager,
+        ignoreCSSAttributes,
+        attributeFilter,
+        plugins:
+          plugins
+            ?.filter((p) => p.observer)
+            ?.map((p) => ({
+              name: p.name,
+              observer: p.observer!,
+              options: p.options,
+              callback: (payload: object) =>
+                wrappedEmit({
+                  type: EventType.Plugin,
+                  data: {
+                    plugin: p.name,
+                    payload,
+                  },
+                }),
+            })) || [],
+      };
+      if (doc !== document) {
+        for (const key of Object.keys(params) as (keyof observerParam)[]) {
+          const cb = params[key];
+          if (key.endsWith('Cb') && typeof cb === 'function') {
+            (params as Record<string, unknown>)[key] = (...args: unknown[]) => {
+              if (!iframeManager.isBlockedDocument(doc))
+                (cb as (...a: unknown[]) => void)(...args);
+            };
+          }
+        }
+        params.plugins = params.plugins.map((plugin) => ({
+          ...plugin,
+          callback: (...args: unknown[]) => {
+            if (!iframeManager.isBlockedDocument(doc)) plugin.callback(...args);
+          },
+        }));
+      }
+      return callbackWrapper(initObservers)(params, hooks);
     };
 
     const observe = (doc: Document) => {
@@ -1084,7 +1218,7 @@ function record<T = eventWithTime>(
     const loadListener = (iframeEl: HTMLIFrameElement) => {
       sourceSession?.prune();
       try {
-        const doc = iframeEl.contentDocument;
+        const doc = dom.iframeDocument(iframeEl);
         const iframeId = mirror.getId(iframeEl);
         if (!doc) return;
         // Replace observers installed before the iframe had a cleanup id.
@@ -1144,6 +1278,17 @@ function record<T = eventWithTime>(
       }
     };
     iframeManager.addLoadListener(loadListener);
+
+    iframeManager.addBlockedListener((iframeEl) => {
+      const pendingCleanup = pendingIframeCleanups.get(iframeEl);
+      if (pendingCleanup) {
+        pendingIframeCleanups.delete(iframeEl);
+        callSafely(pendingCleanup);
+        const idx = handlers.indexOf(pendingCleanup);
+        if (idx !== -1) handlers.splice(idx, 1);
+      }
+      runAndDetachIframeCleanup?.(mirror.getId(iframeEl));
+    });
 
     iframeManager.addPageHideListener((iframeEl) => {
       const iframeId = mirror.getId(iframeEl);
@@ -1314,7 +1459,7 @@ record.addCustomEvent = (<T>(tag: string, payload: T) => {
 }) satisfies typeof record.addCustomEvent;
 
 record.freezePage = (() => {
-  mutationBuffers.forEach((buf) => buf.freeze());
+  [...mutationBuffers].forEach((buf) => buf.freeze());
 }) satisfies typeof record.freezePage;
 
 record.takeFullSnapshot = ((isCheckout?: boolean) => {

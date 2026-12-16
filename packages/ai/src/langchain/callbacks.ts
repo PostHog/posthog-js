@@ -2,6 +2,7 @@ import { EventMessage, PostHog } from 'posthog-node'
 import { withPrivacyMode, getModelParams, toContentString, isPrivacyModeEnabled } from '../utils'
 import { redactMcpToolCredentials } from '../mcpCredentials'
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base'
+import type { HandleLLMNewTokenCallbackFields, NewTokenIndices } from '@langchain/core/callbacks/base'
 import { version } from '../../package.json'
 import type { Serialized } from '@langchain/core/load/serializable'
 import type { ChainValues } from '@langchain/core/utils/types'
@@ -17,6 +18,11 @@ import { isObject } from '../typeGuards'
 import { responsesStopReason } from '../openai/utils'
 import { captureAiEvent, eventOptionFields, userDistinctId } from '../captureAiEvent'
 import type { JsonType } from '@posthog/core'
+
+// LangChain `ls_provider` values whose usage_metadata input_tokens include cache reads and writes.
+const CACHE_INCLUSIVE_PROVIDERS = new Set(['openai', 'azure', 'openrouter'])
+
+const INPUT_OR_CACHE_TOKEN_KEYS = ['$ai_input_tokens', '$ai_cache_read_input_tokens', '$ai_cache_creation_input_tokens']
 
 // Mirror LangGraph's isGraphBubbleUp guard without adding LangGraph as a dependency. Every
 // LangGraph control-flow exception (GraphInterrupt, NodeInterrupt, ParentCommand, GraphDrained,
@@ -48,6 +54,8 @@ interface GenerationMetadata extends SpanMetadata {
   baseUrl?: string
   /** The tools used in the generation */
   tools?: Record<string, any>
+  /** Timestamp (in ms) when the first streamed output token arrived */
+  firstTokenTime?: number
 }
 
 /** A run may either be a Span or a Generation */
@@ -173,13 +181,38 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
     this._setLLMMetadata(serialized, runId, prompts, metadata, extraParams, runName)
   }
 
+  public handleLLMNewToken(
+    token: string,
+    _idx: NewTokenIndices,
+    runId: string,
+    _parentRunId?: string,
+    _tags?: string[],
+    fields?: HandleLLMNewTokenCallbackFields
+  ): void {
+    const run = this.runs[runId] as GenerationMetadata | undefined
+    if (!run || !('modelParams' in run) || run.firstTokenTime !== undefined) {
+      return
+    }
+    if (this._isOutputChunk(token, fields)) {
+      run.firstTokenTime = Date.now()
+    }
+  }
+
   public handleLLMEnd(
     output: LLMResult,
     runId: string,
     parentRunId?: string,
     tags?: string[],
-    _extraParams?: Record<string, unknown>
+    extraParams?: Record<string, unknown>
   ): void {
+    // A cache hit replays the cached text through handleLLMNewToken right before this call, so the
+    // run never streamed: drop the time to first token instead of reporting the cache lookup time.
+    if (extraParams?.cached) {
+      const run = this.runs[runId] as GenerationMetadata | undefined
+      if (run && 'modelParams' in run) {
+        run.firstTokenTime = undefined
+      }
+    }
     this._logAndPopGeneration('on_llm_end', runId, parentRunId, { output, tags }, output)
   }
 
@@ -379,6 +412,20 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
     this.runs[runId] = generation
   }
 
+  // Streams can open with an empty role-only chunk, so only count chunks that carry output:
+  // text, tool call deltas, or content blocks such as reasoning.
+  private _isOutputChunk(token: string, fields?: HandleLLMNewTokenCallbackFields): boolean {
+    if (token) {
+      return true
+    }
+    const message = (fields?.chunk as { message?: { tool_call_chunks?: unknown; content?: unknown } } | undefined)
+      ?.message
+    return (
+      (Array.isArray(message?.tool_call_chunks) && message.tool_call_chunks.length > 0) ||
+      (Array.isArray(message?.content) && message.content.length > 0)
+    )
+  }
+
   private _popRunMetadata(runId: string): RunMetadata | undefined {
     const endTime = Date.now()
     const run = this.runs[runId]
@@ -540,6 +587,9 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
       $ai_framework: 'langchain',
       ...eventPropertiesServedTier,
     }
+    if (run.firstTokenTime !== undefined) {
+      eventProperties['$ai_time_to_first_token'] = (run.firstTokenTime - run.startTime) / 1000
+    }
     if (parentRunId) {
       eventProperties['$ai_parent_id'] = parentRunId
     }
@@ -571,6 +621,13 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
       ) {
         eventProperties['$ai_cache_creation_5m_input_tokens'] = additionalTokenData.cacheWrite5mInputTokens
         eventProperties['$ai_cache_creation_1h_input_tokens'] = additionalTokenData.cacheWrite1hInputTokens
+      }
+      // The inferred flag describes the SDK-derived counts, so drop it when caller properties replace them.
+      const callerReportsTokens = INPUT_OR_CACHE_TOKEN_KEYS.some((key) =>
+        Object.prototype.hasOwnProperty.call(this.properties, key)
+      )
+      if (additionalTokenData.cacheReportingExclusive !== undefined && !callerReportsTokens) {
+        eventProperties['$ai_cache_reporting_exclusive'] = additionalTokenData.cacheReportingExclusive
       }
       if (additionalTokenData.reasoningTokens) {
         eventProperties['$ai_reasoning_tokens'] = additionalTokenData.reasoningTokens
@@ -839,6 +896,8 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
       ['completionTokens', 'output'],
       ['input_tokens', 'input'],
       ['output_tokens', 'output'],
+      ['prompt_tokens', 'input'],
+      ['completion_tokens', 'output'],
       ['prompt_token_count', 'input'],
       ['candidates_token_count', 'output'],
       ['inputTokenCount', 'input'],
@@ -916,6 +975,9 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
       additionalTokenData.reasoningTokens = usage.output_token_details.reasoning
     } else if (usage.reasoningTokens != null) {
       additionalTokenData.reasoningTokens = usage.reasoningTokens
+    } else if (rawUsage?.output_tokens_details?.thinking_tokens != null) {
+      // Anthropic: @langchain/anthropic leaves thinking tokens out of usage_metadata.
+      additionalTokenData.reasoningTokens = rawUsage.output_tokens_details.thinking_tokens
     }
 
     // Extract web search counts from various provider formats
@@ -965,7 +1027,6 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
     // Our cost calculation expects them to be separate for Anthropic, so we subtract cache tokens.
     // Both cache_read and cache_write tokens should be subtracted since Anthropic's raw API
     // reports input_tokens as tokens NOT read from or used to create a cache.
-    // For other providers (OpenAI, etc.), input_tokens already excludes cache tokens as expected.
     // Match logic consistent with plugin-server: exact match on provider OR substring match on model
     let isAnthropic = false
     if (provider && provider.toLowerCase() === 'anthropic') {
@@ -974,12 +1035,29 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
       isAnthropic = true
     }
 
-    if (isAnthropic && inputIncludesCacheTokens && parsedUsage.input) {
-      const cacheTokens =
-        (additionalTokenData.cacheReadInputTokens || 0) + (additionalTokenData.cacheWriteInputTokens || 0)
-      if (cacheTokens > 0) {
-        parsedUsage.input = Math.max(parsedUsage.input - cacheTokens, 0)
-      }
+    const cacheTokens =
+      (additionalTokenData.cacheReadInputTokens || 0) + (additionalTokenData.cacheWriteInputTokens || 0)
+    if (isAnthropic && inputIncludesCacheTokens && parsedUsage.input && cacheTokens > 0) {
+      parsedUsage.input = Math.max(parsedUsage.input - cacheTokens, 0)
+    }
+
+    // OpenAI-shaped providers report prompt tokens inclusive of cache tokens, whatever model they serve.
+    // Ingestion assumes `claude*` models are cache-exclusive, so Claude behind an OpenAI-compatible proxy
+    // would get its cache reads billed twice unless we declare the convention explicitly.
+    if (
+      !isAnthropic &&
+      // Decide from the usage shape where possible, since wrappers like tokenUsage can carry raw provider usage.
+      // OpenAI's `prompt_tokens` includes cached tokens; Anthropic's top-level cache fields mean input excludes them.
+      (usage.prompt_tokens != null ||
+        (inputIncludesCacheTokens &&
+          usage.cache_read_input_tokens == null &&
+          usage.cache_creation_input_tokens == null)) &&
+      cacheTokens > 0 &&
+      parsedUsage.input >= cacheTokens &&
+      provider &&
+      CACHE_INCLUSIVE_PROVIDERS.has(provider.toLowerCase())
+    ) {
+      additionalTokenData.cacheReportingExclusive = false
     }
 
     return [parsedUsage.input, parsedUsage.output, additionalTokenData]
@@ -994,10 +1072,12 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
     let normalizedGenerationUsage: any
     let rawGenerationUsage: any
     let fallbackGenerationUsage: any
+    let generationCount = 0
 
     for (const generation of response.generations ?? []) {
       for (const genChunk of generation) {
         const generationInfo = genChunk.generationInfo ?? {}
+        generationCount++
         const message = 'message' in genChunk ? genChunk.message : undefined
         const messageUsage =
           message && typeof message === 'object' && 'usage_metadata' in message ? message.usage_metadata : undefined
@@ -1052,7 +1132,17 @@ export class LangChainCallbackHandler extends BaseCallbackHandler {
         if (!isNonEmptyUsage(llmUsage)) {
           continue
         }
-        return this._parseUsageModel(llmUsage, provider, model, key !== 'usage', llmUsage)
+        // LangChain's aggregated tokenUsage drops the cache breakdown that usage_metadata keeps.
+        const usageWithCacheDetails =
+          key !== 'usage' &&
+          generationCount === 1 &&
+          llmUsage.input_token_details == null &&
+          normalizedGenerationUsage?.input_token_details != null &&
+          (llmUsage.promptTokens ?? llmUsage.prompt_tokens ?? llmUsage.input_tokens) ===
+            normalizedGenerationUsage.input_tokens
+            ? { ...llmUsage, input_token_details: normalizedGenerationUsage.input_token_details }
+            : llmUsage
+        return this._parseUsageModel(usageWithCacheDetails, provider, model, key !== 'usage', llmUsage)
       }
     }
 

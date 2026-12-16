@@ -46,6 +46,7 @@ import {
   IncrementalSource,
   MouseInteractions,
   ReplayerEvents,
+  CanvasContext,
 } from '@posthog/rrweb-types';
 import type {
   attributes,
@@ -93,7 +94,7 @@ import {
 import getInjectStyleRules from './styles/inject-style';
 import './styles/style.css';
 import canvasMutation from './canvas';
-import { deserializeArg } from './canvas/deserialize-args';
+import { deserializeArgLists } from './canvas/deserialize-args';
 import { MediaManager } from './media';
 import { applyDialogToTopLevel, removeDialogFromTopLevel } from './dialog';
 
@@ -197,12 +198,42 @@ const defaultMouseTailConfig = {
   strokeStyle: 'red',
 } as const;
 
+/**
+ * Makes the browser apply pending style changes now, so a class removed before
+ * this call and added back after it restarts its CSS animation or transition.
+ * This must stay a method call: the posthog-js bundle is minified with terser's
+ * `pure_getters`, which deletes a bare property read such as `el.offsetWidth`.
+ */
+function forceReflow(el: HTMLElement): void {
+  el.getBoundingClientRect();
+}
+
 function indicatesTouchDevice(e: eventWithTime) {
   return (
     e.type == EventType.IncrementalSnapshot &&
     (e.data.source == IncrementalSource.TouchMove ||
       (e.data.source == IncrementalSource.MouseInteraction &&
         e.data.type == MouseInteractions.TouchStart))
+  );
+}
+
+/**
+ * Whether two serialized trees are the same node for node, as when the
+ * recorder serializes an unchanged document twice.
+ */
+function isSameSerializedTree(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  return keys.every(
+    (key) =>
+      key in b &&
+      isSameSerializedTree(
+        (a as Record<string, unknown>)[key],
+        (b as Record<string, unknown>)[key],
+      ),
   );
 }
 
@@ -264,6 +295,25 @@ export class Replayer {
   private firstFullSnapshot: eventWithTime | true | null = null;
 
   private newDocumentQueue: addedNodeMutation[] = [];
+
+  // The last document attached to each iframe, by the iframe element's id.
+  private attachedIframeDocuments: Map<number, addedNodeMutation> = new Map();
+
+  // The attach that last built each iframe's document, by the iframe element's
+  // id, kept only until another event can change a document.
+  private lastIframeAttaches: Map<
+    number,
+    {
+      mutation: addedNodeMutation;
+      iframeEl: HTMLIFrameElement | RRIFrameElement;
+    }
+  > = new Map();
+
+  // The ids of the documents that are being attached right now.
+  private attachingDocumentIds: Set<number> = new Set();
+
+  // The documents queued again because the document around them is replaced.
+  private keptIframeDocuments: Set<addedNodeMutation> = new Set();
 
   private mousePos: mouseMovePos | null = null;
   private touchActive: boolean | null = null;
@@ -480,6 +530,9 @@ export class Replayer {
     const playBackHandler = () => {
       this.firstFullSnapshot = null;
       this.mirror.reset();
+      this.attachedIframeDocuments.clear();
+      this.keptIframeDocuments.clear();
+      this.lastIframeAttaches.clear();
       this.styleMirror.reset();
       this.cssomStyles.clear();
       this.pendingAdoptedStyleSheets.clear();
@@ -774,6 +827,9 @@ export class Replayer {
 
     // Reset caches and mirrors
     this.mirror.reset();
+    this.attachedIframeDocuments.clear();
+    this.keptIframeDocuments.clear();
+    this.lastIframeAttaches.clear();
     this.styleMirror.reset();
     this.cssomStyles.clear();
     this.pendingAdoptedStyleSheets.clear();
@@ -1210,6 +1266,9 @@ export class Replayer {
     }
 
     this.mirror.reset();
+    this.attachedIframeDocuments.clear();
+    this.keptIframeDocuments.clear();
+    this.lastIframeAttaches.clear();
     rebuild(event.data.node, {
       doc: this.iframe.contentDocument,
       afterAppend,
@@ -1219,10 +1278,12 @@ export class Replayer {
     afterAppend(this.iframe.contentDocument, event.data.node.id);
 
     for (const { mutationInQueue, builtNode } of collectedIframes) {
-      this.attachDocumentToIframe(mutationInQueue, builtNode);
+      // out of the queue first, so an iframe built by this attach cannot take
+      // the same document again
       this.newDocumentQueue = this.newDocumentQueue.filter(
         (m) => m !== mutationInQueue,
       );
+      this.attachDocumentToIframe(mutationInQueue, builtNode);
     }
     const { documentElement, head } = this.iframe.contentDocument;
     this.insertStyleRules(documentElement, head);
@@ -1283,9 +1344,90 @@ export class Replayer {
     mutation: addedNodeMutation,
     iframeEl: HTMLIFrameElement | RRIFrameElement,
   ) {
+    // Recorded content is untrusted. A document that holds the iframe it is
+    // queued for, directly or through the documents inside it, would be
+    // attached into itself without end.
+    if (this.attachingDocumentIds.has(mutation.node.id)) {
+      this.warn(
+        'Skipping an iframe document that is attached inside itself',
+        mutation,
+      );
+      return;
+    }
+    this.attachingDocumentIds.add(mutation.node.id);
+    try {
+      this.buildDocumentInIframe(mutation, iframeEl);
+    } finally {
+      this.attachingDocumentIds.delete(mutation.node.id);
+    }
+  }
+
+  private buildDocumentInIframe(
+    mutation: addedNodeMutation,
+    iframeEl: HTMLIFrameElement | RRIFrameElement,
+  ) {
     const mirror: RRDOMMirror | Mirror = this.usingVirtualDom
       ? this.virtualDom.mirror
       : this.mirror;
+    type TNode = typeof mirror extends Mirror ? Node : RRNode;
+    type TMirror = typeof mirror extends Mirror ? Mirror : RRDOMMirror;
+
+    // The recorder can send the same copy of a document more than once. The
+    // document is already built from it and nothing has changed it since, so
+    // building it again would only repeat the work.
+    const last = this.lastIframeAttaches.get(mutation.parentId);
+    if (
+      last &&
+      last.iframeEl === iframeEl &&
+      (mirror as TMirror).has(mutation.node.id) &&
+      isSameSerializedTree(last.mutation.node, mutation.node)
+    ) {
+      return;
+    }
+
+    // The recorder can attach a document that was attached before, for example
+    // again after a full snapshot. The new content replaces the old, so the old
+    // nodes leave the mirror first. Otherwise the build takes each one as
+    // already built and the iframe keeps the old content.
+    const previousDocument = (mirror as TMirror).getNode(mutation.node.id);
+    let keptDocuments: addedNodeMutation[] = [];
+    if (previousDocument) {
+      // Replacing the document empties the iframes inside it. The recorder does
+      // not send every one of their documents again, so they wait in the queue
+      // for the iframe elements that the new content builds. A document that is
+      // itself being put back has its inner documents in the queue already.
+      if (!this.keptIframeDocuments.has(mutation)) {
+        keptDocuments = this.documentsAttachedInside(mutation, mirror);
+        keptDocuments.forEach((kept) => this.keptIframeDocuments.add(kept));
+        this.newDocumentQueue.push(...keptDocuments);
+      }
+      (mirror as TMirror).removeNodeFromMap(
+        previousDocument as unknown as TNode,
+      );
+    }
+    this.attachedIframeDocuments.set(mutation.parentId, mutation);
+    try {
+      this.buildAttachedDocument(mutation, iframeEl, mirror);
+    } finally {
+      // A kept document whose iframe the new content no longer has must not
+      // attach to an iframe that takes the same id later.
+      if (keptDocuments.length) {
+        const kept = new Set(keptDocuments);
+        this.newDocumentQueue = this.newDocumentQueue.filter(
+          (m) => !kept.has(m),
+        );
+        keptDocuments.forEach((m) => this.keptIframeDocuments.delete(m));
+      }
+    }
+    // set last, after the documents of the iframes inside have been attached
+    this.lastIframeAttaches.set(mutation.parentId, { mutation, iframeEl });
+  }
+
+  private buildAttachedDocument(
+    mutation: addedNodeMutation,
+    iframeEl: HTMLIFrameElement | RRIFrameElement,
+    mirror: RRDOMMirror | Mirror,
+  ) {
     type TNode = typeof mirror extends Mirror ? Node : RRNode;
     type TMirror = typeof mirror extends Mirror ? Mirror : RRDOMMirror;
 
@@ -1294,7 +1436,11 @@ export class Replayer {
     const afterAppend = (builtNode: Node, id: number) => {
       if (builtNode.nodeName === 'DIALOG')
         collectedDialogs.add(builtNode as HTMLDialogElement);
-      this.collectIframeAndAttachDocument(collectedIframes, builtNode);
+      this.collectIframeAndAttachDocument(
+        collectedIframes,
+        builtNode,
+        mirror as Mirror,
+      );
       const sn = (mirror as TMirror).getMeta(builtNode as unknown as TNode);
       if (
         sn?.type === NodeType.Element &&
@@ -1329,22 +1475,61 @@ export class Replayer {
     afterAppend(iframeEl.contentDocument! as Document, mutation.node.id);
 
     for (const { mutationInQueue, builtNode } of collectedIframes) {
-      this.attachDocumentToIframe(mutationInQueue, builtNode);
+      // out of the queue first, so an iframe built by this attach cannot take
+      // the same document again
       this.newDocumentQueue = this.newDocumentQueue.filter(
         (m) => m !== mutationInQueue,
       );
+      this.attachDocumentToIframe(mutationInQueue, builtNode);
     }
 
     collectedDialogs.forEach((d) => applyDialogToTopLevel(d));
   }
 
+  /**
+   * The documents attached to the iframes inside the document that `attached`
+   * replaces, at any depth, with each one after the document that holds its
+   * iframe.
+   */
+  private documentsAttachedInside(
+    attached: addedNodeMutation,
+    mirror: RRDOMMirror | Mirror,
+  ): addedNodeMutation[] {
+    // the attached documents, by the id of the document that holds their iframe
+    const byHoldingDocument = new Map<number, addedNodeMutation[]>();
+    this.attachedIframeDocuments.forEach((nested, iframeId) => {
+      if (iframeId === attached.parentId) return;
+      const iframe = (mirror as Mirror).getNode(iframeId);
+      const rootId = iframe && (mirror as Mirror).getMeta(iframe)?.rootId;
+      if (rootId === undefined || rootId === null) return;
+      const held = byHoldingDocument.get(rootId);
+      if (held) held.push(nested);
+      else byHoldingDocument.set(rootId, [nested]);
+    });
+
+    const inside: addedNodeMutation[] = [];
+    const seen = new Set([attached.node.id]);
+    const pending = [attached.node.id];
+    for (let i = 0; i < pending.length; i++) {
+      for (const nested of byHoldingDocument.get(pending[i]) ?? []) {
+        if (seen.has(nested.node.id)) continue;
+        seen.add(nested.node.id);
+        pending.push(nested.node.id);
+        inside.push(nested);
+      }
+    }
+    return inside;
+  }
+
   private collectIframeAndAttachDocument(
     collected: AppendedIframe[],
     builtNode: Node,
+    // the virtual DOM's mirror while a document is built into the virtual DOM
+    mirror: Mirror = this.mirror,
   ) {
-    if (isSerializedIframe(builtNode, this.mirror)) {
+    if (isSerializedIframe(builtNode, mirror)) {
       const mutationInQueue = this.newDocumentQueue.find(
-        (m) => m.parentId === this.mirror.getId(builtNode),
+        (m) => m.parentId === mirror.getId(builtNode),
       );
       if (mutationInQueue) {
         collected.push({
@@ -1426,9 +1611,13 @@ export class Replayer {
         );
         const commands =
           'commands' in event.data ? event.data.commands : [event.data];
-        commands.forEach((c) => {
-          this.preloadImages(c, event);
-        });
+        // A malformed event must not stop the sweep before later events.
+        // Playback reports it when it applies the event.
+        if (Array.isArray(commands)) {
+          commands.forEach((c) => {
+            this.preloadImages(c, event);
+          });
+        }
       }
     }
     return Promise.all(promises);
@@ -1436,7 +1625,8 @@ export class Replayer {
 
   private preloadImages(data: canvasMutationCommand, event: eventWithTime) {
     if (
-      data.property === 'drawImage' &&
+      data?.property === 'drawImage' &&
+      Array.isArray(data.args) &&
       typeof data.args[0] === 'string' &&
       !this.imageMap.has(event)
     ) {
@@ -1450,28 +1640,44 @@ export class Replayer {
     data: canvasMutationData,
     event: eventWithTime,
   ) {
-    if (!this.canvasEventMap.has(event)) {
-      const status = {
-        isUnchanged: true,
-      };
-      if ('commands' in data) {
-        const commands = await Promise.all(
-          data.commands.map(async (c) => {
-            const args = await Promise.all(
-              c.args.map(deserializeArg(this.imageMap, null, status)),
+    if (this.canvasEventMap.has(event)) return;
+    const status = {
+      isUnchanged: true,
+    };
+    // An event with an unsupported argument stays out of canvasEventMap.
+    // Playback decodes it again and reports the failure through
+    // warnCanvasMutationFailed, so the preload does not reject unhandled.
+    try {
+      const commands = 'commands' in data ? data.commands : [data];
+      // Playback gives a setter its recorded value, so it is not decoded
+      // here. Decoding can load an image, which a setter must not do.
+      const isDecoded = commands.map((c) => !c.setter);
+      const recorded = commands.map((c, index) =>
+        isDecoded[index] ? c.args : [],
+      );
+      const decode = (argLists: unknown[][]) =>
+        deserializeArgLists(this.imageMap, null, argLists, status);
+      // Playback rejects the commands of a 2D event together, and each
+      // command of a WebGL event alone. Image loads follow the same groups.
+      const argLists =
+        data.type !== CanvasContext.WebGL && data.type !== CanvasContext.WebGL2
+          ? await decode(recorded)
+          : (await Promise.all(recorded.map((args) => decode([args])))).map(
+              ([args]) => args,
             );
-            return { ...c, args };
-          }),
-        );
-        if (status.isUnchanged === false)
-          this.canvasEventMap.set(event, { ...data, commands });
+      if (status.isUnchanged) return;
+      if ('commands' in data) {
+        this.canvasEventMap.set(event, {
+          ...data,
+          commands: data.commands.map((c, index) =>
+            isDecoded[index] ? { ...c, args: argLists[index] } : c,
+          ),
+        });
       } else {
-        const args = await Promise.all(
-          data.args.map(deserializeArg(this.imageMap, null, status)),
-        );
-        if (status.isUnchanged === false)
-          this.canvasEventMap.set(event, { ...data, args });
+        this.canvasEventMap.set(event, { ...data, args: argLists[0] });
       }
+    } catch {
+      return;
     }
   }
 
@@ -1486,6 +1692,13 @@ export class Replayer {
     if (!this.iframe.contentDocument) {
       return;
     }
+    // An attach compares itself with the one before it, and the recorder sends
+    // a document's adopted stylesheets after each attach. Any other event can
+    // change the document, so the next attach has to build it again.
+    const keepsLastIframeAttaches =
+      d.source === IncrementalSource.AdoptedStyleSheet ||
+      (d.source === IncrementalSource.Mutation && d.isAttachIframe === true);
+    if (!keepsLastIframeAttaches) this.lastIframeAttaches.clear();
     switch (d.source) {
       case IncrementalSource.Mutation: {
         try {
@@ -1603,14 +1816,14 @@ export class Replayer {
                  * instead any effects of the click should already be covered by mutations
                  */
                 /*
-                 * removal and addition of .active class (along with void line to trigger repaint)
-                 * triggers the 'click' css animation in styles/style.css
+                 * removing .active, forcing a reflow and adding .active again restarts
+                 * the 'click' css animation in styles/style.css for every click
                  */
                 this.mouse.classList.remove('active');
-                void this.mouse.offsetWidth;
+                forceReflow(this.mouse);
                 this.mouse.classList.add('active');
               } else if (d.type === MouseInteractions.TouchStart) {
-                void this.mouse.offsetWidth; // needed for the position update of moveAndHover to apply without the .touch-active transition
+                forceReflow(this.mouse); // needed for the position update of moveAndHover to apply without the .touch-active transition
                 this.mouse.classList.add('touch-active');
               } else if (d.type === MouseInteractions.TouchEnd) {
                 this.mouse.classList.remove('touch-active');
@@ -2172,12 +2385,12 @@ export class Replayer {
           (m) => m.parentId === targetId,
         );
         if (mutationInQueue) {
+          this.newDocumentQueue = this.newDocumentQueue.filter(
+            (m) => m !== mutationInQueue,
+          );
           this.attachDocumentToIframe(
             mutationInQueue,
             target as HTMLIFrameElement,
-          );
-          this.newDocumentQueue = this.newDocumentQueue.filter(
-            (m) => m !== mutationInQueue,
           );
         }
       }

@@ -3,7 +3,7 @@ import { readHostClientInfo, resolveClientIdentity } from './client-identity'
 import { readHeaderValue } from './headers'
 import { deterministicPrefixedId } from './ids'
 import { getRequestHeaders } from './request-headers'
-import { decodeSessionId, readMcpSessionHeader } from './session-token'
+import { decodeSessionId, isHandshakeBound, readMcpSessionHeader } from './session-token'
 import { CLIENT_USER_AGENT_HEADER } from './transport-identity'
 
 /**
@@ -54,6 +54,10 @@ function readUuid(value: unknown): string | undefined {
   return UUID.test(lowered) && lowered !== NIL_UUID ? lowered : undefined
 }
 
+function userAgentIs(client: RequestClientSignals, userAgent: string): boolean {
+  return client.userAgent?.toLowerCase() === userAgent.toLowerCase()
+}
+
 function userAgentStartsWith(client: RequestClientSignals, prefixes: string[]): boolean {
   const userAgent = client.userAgent?.toLowerCase()
   return userAgent !== undefined && prefixes.some((prefix) => userAgent.startsWith(prefix.toLowerCase()))
@@ -75,6 +79,12 @@ export const CLIENT_CONVERSATION_ROWS: readonly ClientConversationRow[] = [
     handleFree: true,
   },
   {
+    key: 'openai/session',
+    readValue: readPrintableAscii,
+    recognizes: (client) => userAgentStartsWith(client, ['openai-mcp/']),
+    handleFree: false,
+  },
+  {
     key: 'sessionId',
     readValue: readUuid,
     recognizes: (client) =>
@@ -89,6 +99,22 @@ export const CLIENT_CONVERSATION_ROWS: readonly ClientConversationRow[] = [
         client,
         VSCODE_PRODUCT_NAMES.map((name) => `${name}/`)
       ) || clientNameIs(client, VSCODE_PRODUCT_NAMES),
+    handleFree: false,
+  },
+  {
+    key: 'com.anthropic/session',
+    readValue: readPrintableAscii,
+    recognizes: (client) =>
+      userAgentIs(client, 'Claude-User') ||
+      userAgentStartsWith(client, ['claude-code/']) ||
+      clientNameIs(client, ['Anthropic/ClaudeAI', 'claude-code']),
+    handleFree: false,
+  },
+  {
+    key: 'gen_ai.conversation.id',
+    readValue: readPrintableAscii,
+    recognizes: (client) =>
+      userAgentStartsWith(client, ['Cursor/']) || clientNameIs(client, ['Cursor', 'cursor-vscode']),
     handleFree: false,
   },
 ]
@@ -124,11 +150,7 @@ export function readRequestClientSignals(
   // handshake may be another client's, and its transport may still hold the
   // token we minted for that client, so a token binds only the request that
   // presents it.
-  const transportSession = extra?.sessionId
-  const handshakeBound =
-    headers === undefined ||
-    (transportSession !== undefined &&
-      (decodeSessionId(transportSession) === null || readMcpSessionHeader(headers) === transportSession))
+  const handshakeBound = isHandshakeBound(extra)
   return readClientSignals(
     headers,
     readHostClientInfo(server, request, extra)?.name ?? resolveClientIdentity({ request, extra })?.clientName,

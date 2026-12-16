@@ -493,6 +493,7 @@ export class Prompts {
    * Compile a prompt template with variable substitution
    *
    * Variables in the format `{{variableName}}` will be replaced with values from the variables object.
+   * Variable names can contain Unicode letters and numbers, underscores, hyphens, and dots.
    * Unmatched variables are left unchanged.
    *
    * @param prompt - The prompt template string
@@ -500,8 +501,8 @@ export class Prompts {
    * @returns The compiled prompt string
    */
   compile(prompt: string, variables: PromptVariables): string {
-    return prompt.replace(/\{\{([\w.-]+)\}\}/g, (match, variableName) => {
-      if (variableName in variables) {
+    return prompt.replace(/\{\{([\p{L}\p{N}_.-]+)\}\}/gu, (match, variableName) => {
+      if (Object.prototype.hasOwnProperty.call(variables, variableName)) {
         return String(variables[variableName])
       }
 
@@ -588,7 +589,7 @@ export class Prompts {
         if (response.status === 403) {
           throw new Error(
             `[PostHog Prompts] Access denied for ${reference}. ` +
-              'Check that your personalApiKey has the correct permissions and the LLM prompts feature is enabled.'
+              'Check that the key in personalApiKey has the llm_prompt:read scope and the LLM prompts feature is enabled.'
           )
         }
         throw new PromptFetchError(
@@ -645,7 +646,7 @@ export class Prompts {
       if (response.status === 403) {
         throw new Error(
           `[PostHog Prompts] Access denied for prompt ${promptReference}. ` +
-            'Check that your personalApiKey has the correct permissions and the LLM prompts feature is enabled.'
+            'Check that the key in personalApiKey has the llm_prompt:read scope and the LLM prompts feature is enabled.'
         )
       }
 

@@ -2,13 +2,17 @@ import { isNull, isUndefined } from '@posthog/core'
 import { COOKIELESS_SENTINEL_VALUE } from '../constants'
 import patchFns from '../entrypoints/tracing-headers'
 import { TracingHeaders } from '../extensions/tracing-headers'
+import type { PostHog } from '../posthog-core'
+import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
+import { createPosthogInstance } from './helpers/posthog-instance'
 
 class TestRequest {
     body?: BodyInit | null
     bodyUsed = false
     headers: Headers
     method: string
-    url: string
+    // Like a native Request, construction reads the internal destination, not an overridden `url` property.
+    private readonly _destination: string
 
     constructor(input: string | URL | TestRequest, init?: RequestInit) {
         const inputRequest = input instanceof TestRequest ? input : undefined
@@ -16,7 +20,7 @@ class TestRequest {
             throw new TypeError('Cannot construct a Request with a Request object that has already been used.')
         }
 
-        this.url = inputRequest ? inputRequest.url : input.toString()
+        this._destination = inputRequest ? inputRequest._destination : input.toString()
         this.headers = new Headers(init?.headers ?? inputRequest?.headers)
         this.method = init?.method ?? inputRequest?.method ?? 'GET'
         this.body = init?.body ?? inputRequest?.body ?? null
@@ -24,6 +28,10 @@ class TestRequest {
         if (inputRequest && isUndefined(init?.body) && !isNull(inputRequest.body) && !isUndefined(inputRequest.body)) {
             inputRequest.bodyUsed = true
         }
+    }
+
+    get url(): string {
+        return this._destination
     }
 
     clone(): TestRequest {
@@ -59,6 +67,14 @@ describe('tracing headers', () => {
             value: fetchImpl,
             writable: true,
         })
+    }
+
+    const mockFetch = () => {
+        const originalFetch = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>(() =>
+            Promise.resolve(new Response())
+        )
+        setWindowFetch(originalFetch)
+        return originalFetch
     }
 
     beforeAll(() => {
@@ -338,6 +354,274 @@ describe('tracing headers', () => {
             expect(() => window.fetch('https://example.com/path')).toThrow(error)
             expect(originalFetch).toHaveBeenCalledTimes(1)
         })
+
+        it('matches a Request by its destination, not an overridden url property', async () => {
+            const originalFetch = mockFetch()
+            restoreFetchPatch = patchFns._patchFetch(['example.com'], 'distinct-id', sessionManager as any)
+
+            const request = new Request('https://other.example/path')
+            Object.defineProperty(request, 'url', { value: 'https://example.com/path' })
+            await window.fetch(request)
+
+            const downstreamRequest = originalFetch.mock.calls[0][0] as Request
+            expect(downstreamRequest.url).toBe('https://other.example/path')
+            expect(downstreamRequest.headers.has('X-POSTHOG-SESSION-ID')).toBe(false)
+            expect(downstreamRequest.headers.has('X-POSTHOG-DISTINCT-ID')).toBe(false)
+        })
+
+        it('sends a Request with its body and no PostHog headers when the distinct ID is not a valid header value', async () => {
+            const originalFetch = mockFetch()
+            restoreFetchPatch = patchFns._patchFetch(['example.com'], '用户-1', sessionManager as any)
+
+            const request = new Request('https://example.com/path', { body: 'request-body', method: 'POST' })
+            await window.fetch(request)
+
+            expect(originalFetch).toHaveBeenCalledTimes(1)
+            const downstreamRequest = originalFetch.mock.calls[0][0] as Request
+            expect(downstreamRequest.headers.has('X-POSTHOG-SESSION-ID')).toBe(false)
+            expect(downstreamRequest.headers.has('X-POSTHOG-WINDOW-ID')).toBe(false)
+            expect(downstreamRequest.headers.has('X-POSTHOG-DISTINCT-ID')).toBe(false)
+            await expect(downstreamRequest.text()).resolves.toBe('request-body')
+        })
+
+        it('keeps the caller headers and traceparent but adds no PostHog headers when the distinct ID is not a valid header value', async () => {
+            const originalFetch = mockFetch()
+            restoreFetchPatch = patchFns._patchFetch(['example.com'], '用户-1', sessionManager as any, ['example.com'])
+
+            await window.fetch('https://example.com/path', {
+                body: 'request-body',
+                headers: { 'x-original': 'original-header-value' },
+                method: 'POST',
+            })
+
+            expect(originalFetch).toHaveBeenCalledTimes(1)
+            const [input, downstreamInit] = originalFetch.mock.calls[0]
+            expect(input).toBe('https://example.com/path')
+            expect(downstreamInit?.body).toBe('request-body')
+            const headers = new Headers(downstreamInit?.headers)
+            expect(headers.get('x-original')).toBe('original-header-value')
+            expect(headers.has('traceparent')).toBe(true)
+            expect(headers.has('X-POSTHOG-SESSION-ID')).toBe(false)
+            expect(headers.has('X-POSTHOG-WINDOW-ID')).toBe(false)
+            expect(headers.has('X-POSTHOG-DISTINCT-ID')).toBe(false)
+        })
+
+        it('sends a Request with its unread body when preparing tracing headers fails', async () => {
+            const originalFetch = mockFetch()
+            restoreFetchPatch = patchFns._patchFetch(
+                ['example.com'],
+                () => {
+                    throw new Error('distinct ID unavailable')
+                },
+                sessionManager as any
+            )
+
+            const request = new Request('https://example.com/path', { body: 'request-body', method: 'POST' })
+            await window.fetch(request)
+
+            expect(originalFetch).toHaveBeenCalledTimes(1)
+            const downstreamRequest = originalFetch.mock.calls[0][0] as Request
+            await expect(downstreamRequest.text()).resolves.toBe('request-body')
+        })
+
+        describe('stale PostHog headers on a matched host', () => {
+            const STALE = {
+                'X-POSTHOG-SESSION-ID': 'stale-session',
+                'X-POSTHOG-WINDOW-ID': 'stale-window',
+                'X-POSTHOG-DISTINCT-ID': 'stale-distinct',
+            }
+            const POSTHOG_HEADER_NAMES = Object.keys(STALE)
+            const expectNoPostHogHeaders = (headers: Headers) =>
+                POSTHOG_HEADER_NAMES.forEach((name) => expect(headers.has(name)).toBe(false))
+            const expectStale = (headers: Headers) =>
+                Object.entries(STALE).forEach(([name, value]) => expect(headers.get(name)).toBe(value))
+            const patchWithoutIdentity = () =>
+                patchFns._patchFetch(['example.com'], COOKIELESS_SENTINEL_VALUE, undefined, undefined, () => undefined)
+
+            it('removes stale headers from a Request when there is no session manager and no usable distinct ID', async () => {
+                const originalFetch = mockFetch()
+                restoreFetchPatch = patchWithoutIdentity()
+
+                const request = new Request('https://example.com/path', {
+                    body: 'request-body',
+                    headers: { ...STALE, 'x-app': 'app-value' },
+                    method: 'POST',
+                })
+                await window.fetch(request)
+
+                const downstreamRequest = originalFetch.mock.calls[0][0] as Request
+                expectNoPostHogHeaders(downstreamRequest.headers)
+                expect(downstreamRequest.headers.get('x-app')).toBe('app-value')
+                await expect(downstreamRequest.text()).resolves.toBe('request-body')
+                expectStale(request.headers)
+            })
+
+            it('removes stale headers from a plain object init', async () => {
+                const originalFetch = mockFetch()
+                restoreFetchPatch = patchWithoutIdentity()
+
+                const init = { body: 'request-body', headers: { ...STALE, 'x-app': 'app-value' }, method: 'POST' }
+                await window.fetch('https://example.com/path', init)
+
+                const [, downstreamInit] = originalFetch.mock.calls[0]
+                const headers = new Headers(downstreamInit?.headers)
+                expectNoPostHogHeaders(headers)
+                expect(headers.get('x-app')).toBe('app-value')
+                expect(downstreamInit?.body).toBe('request-body')
+                expect(downstreamInit?.method).toBe('POST')
+                expect(init.headers['X-POSTHOG-SESSION-ID']).toBe('stale-session')
+                expect(init.headers['X-POSTHOG-WINDOW-ID']).toBe('stale-window')
+                expect(init.headers['X-POSTHOG-DISTINCT-ID']).toBe('stale-distinct')
+            })
+
+            it('removes stale headers from a Headers init without mutating it', async () => {
+                const originalFetch = mockFetch()
+                restoreFetchPatch = patchWithoutIdentity()
+
+                const callerHeaders = new Headers({ ...STALE, 'x-app': 'app-value' })
+                await window.fetch('https://example.com/path', { headers: callerHeaders })
+
+                const headers = new Headers(originalFetch.mock.calls[0][1]?.headers)
+                expectNoPostHogHeaders(headers)
+                expect(headers.get('x-app')).toBe('app-value')
+                expectStale(callerHeaders)
+            })
+
+            it('leaves a request to an unmatched host completely untouched', async () => {
+                const originalFetch = mockFetch()
+                restoreFetchPatch = patchWithoutIdentity()
+
+                const init = { headers: { ...STALE } }
+                await window.fetch('https://other.example/path', init)
+                expect(originalFetch.mock.calls[0][1]).toBe(init)
+
+                const request = new Request('https://other.example/path', { headers: { ...STALE } })
+                await window.fetch(request)
+                expectStale((originalFetch.mock.calls[1][0] as Request).headers)
+            })
+
+            it('replaces stale headers with the current values when there is a session manager', async () => {
+                const originalFetch = mockFetch()
+                restoreFetchPatch = patchFns._patchFetch(['example.com'], 'distinct-id', sessionManager as any)
+
+                await window.fetch('https://example.com/path', { headers: { ...STALE } })
+                const urlHeaders = new Headers(originalFetch.mock.calls[0][1]?.headers)
+                expect(urlHeaders.get('X-POSTHOG-SESSION-ID')).toBe('session-id')
+                expect(urlHeaders.get('X-POSTHOG-WINDOW-ID')).toBe('window-id')
+                expect(urlHeaders.get('X-POSTHOG-DISTINCT-ID')).toBe('distinct-id')
+
+                await window.fetch(new Request('https://example.com/path', { headers: { ...STALE } }))
+                const requestHeaders = (originalFetch.mock.calls[1][0] as Request).headers
+                expect(requestHeaders.get('X-POSTHOG-SESSION-ID')).toBe('session-id')
+                expect(requestHeaders.get('X-POSTHOG-WINDOW-ID')).toBe('window-id')
+                expect(requestHeaders.get('X-POSTHOG-DISTINCT-ID')).toBe('distinct-id')
+            })
+
+            it('removes only the stale distinct ID when a session manager exists but the distinct ID is the cookieless sentinel', async () => {
+                const originalFetch = mockFetch()
+                restoreFetchPatch = patchFns._patchFetch(
+                    ['example.com'],
+                    COOKIELESS_SENTINEL_VALUE,
+                    sessionManager as any
+                )
+
+                await window.fetch('https://example.com/path', { headers: { ...STALE } })
+
+                const headers = new Headers(originalFetch.mock.calls[0][1]?.headers)
+                expect(headers.has('X-POSTHOG-DISTINCT-ID')).toBe(false)
+                expect(headers.get('X-POSTHOG-SESSION-ID')).toBe('session-id')
+                expect(headers.get('X-POSTHOG-WINDOW-ID')).toBe('window-id')
+            })
+
+            it('sends no stale headers when the distinct ID is not a valid header value', async () => {
+                const originalFetch = mockFetch()
+                restoreFetchPatch = patchFns._patchFetch(['example.com'], '用户-1', sessionManager as any)
+
+                await window.fetch('https://example.com/path', { headers: { ...STALE } })
+                expectNoPostHogHeaders(new Headers(originalFetch.mock.calls[0][1]?.headers))
+
+                await window.fetch(new Request('https://example.com/path', { headers: { ...STALE } }))
+                expectNoPostHogHeaders((originalFetch.mock.calls[1][0] as Request).headers)
+            })
+
+            it.each([
+                ['string', () => 'request-body'],
+                ['FormData', () => new FormData()],
+                ['Blob', () => new Blob(['request-body'])],
+                ['ArrayBuffer', () => new ArrayBuffer(8)],
+                ['URLSearchParams', () => new URLSearchParams({ a: '1' })],
+                ['ReadableStream', () => new ReadableStream()],
+            ])('keeps a %s body when removing stale headers rebuilds the init', async (_name, createBody) => {
+                const originalFetch = mockFetch()
+                restoreFetchPatch = patchWithoutIdentity()
+
+                const body = createBody() as BodyInit
+                const signal = new AbortController().signal
+                const init = { body, duplex: 'half', headers: { ...STALE }, method: 'POST', signal } as RequestInit
+                await window.fetch('https://example.com/path', init)
+
+                const [input, downstreamInit] = originalFetch.mock.calls[0]
+                expect(input).toBe('https://example.com/path')
+                expect(downstreamInit?.body).toBe(body)
+                expect(downstreamInit?.method).toBe('POST')
+                expect(downstreamInit?.signal).toBe(signal)
+                expect((downstreamInit as { duplex?: string }).duplex).toBe('half')
+                expectNoPostHogHeaders(new Headers(downstreamInit?.headers))
+            })
+
+            it('passes the original arguments through when there are no PostHog headers and no SDK values', async () => {
+                const originalFetch = mockFetch()
+                restoreFetchPatch = patchWithoutIdentity()
+
+                const init = { headers: { 'x-app': 'app-value' }, method: 'POST' }
+                await window.fetch('https://example.com/path', init)
+                await window.fetch('https://example.com/path')
+
+                expect(originalFetch.mock.calls[0][1]).toBe(init)
+                expect(originalFetch.mock.calls[1]).toEqual(['https://example.com/path'])
+            })
+
+            describe('two instances sharing a tracing host', () => {
+                const patchIdentified = () =>
+                    patchFns._patchFetch(
+                        ['example.com'],
+                        'user-1',
+                        sessionManager as any,
+                        undefined,
+                        () => sessionManager as any
+                    )
+                const patchBoth = (first: () => () => void, second: () => () => void) => {
+                    const restoreFirst = first()
+                    const restoreSecond = second()
+                    restoreFetchPatch = () => {
+                        restoreSecond()
+                        restoreFirst()
+                    }
+                }
+
+                // The patch installed last runs first, so the cookieless patch sees the other instance's IDs as stale.
+                it('sends no PostHog IDs when the cookieless instance was patched first', async () => {
+                    const originalFetch = mockFetch()
+                    patchBoth(patchWithoutIdentity, patchIdentified)
+
+                    await window.fetch('https://example.com/path', { body: 'request-body', method: 'POST' })
+
+                    expectNoPostHogHeaders(new Headers(originalFetch.mock.calls[0][1]?.headers))
+                })
+
+                it('sends the identified instance IDs when the cookieless instance was patched last', async () => {
+                    const originalFetch = mockFetch()
+                    patchBoth(patchIdentified, patchWithoutIdentity)
+
+                    await window.fetch('https://example.com/path', { body: 'request-body', method: 'POST' })
+
+                    const headers = new Headers(originalFetch.mock.calls[0][1]?.headers)
+                    expect(headers.get('X-POSTHOG-DISTINCT-ID')).toBe('user-1')
+                    expect(headers.get('X-POSTHOG-SESSION-ID')).toBe('session-id')
+                    expect(headers.get('X-POSTHOG-WINDOW-ID')).toBe('window-id')
+                })
+            })
+        })
     })
 
     describe('xhr', () => {
@@ -392,18 +676,39 @@ describe('tracing headers', () => {
                 ).toBe(false)
             })
         })
+
+        it('opens the request without PostHog headers when the distinct ID is not a valid header value', () => {
+            const openSpy = vi.spyOn(XMLHttpRequest.prototype, 'open')
+            const setRequestHeaderSpy = vi
+                .spyOn(XMLHttpRequest.prototype, 'setRequestHeader')
+                .mockImplementation(() => {})
+            restoreXHRPatch = patchFns._patchXHR(['example.com'], '用户-1', sessionManager as any)
+
+            const xhr = new XMLHttpRequest()
+            expect(() => xhr.open('GET', 'https://example.com/path')).not.toThrow()
+
+            expect(openSpy).toHaveBeenCalledTimes(1)
+            expect(setRequestHeaderSpy).not.toHaveBeenCalled()
+        })
+
+        it('opens the request when preparing tracing headers fails', () => {
+            const openSpy = vi.spyOn(XMLHttpRequest.prototype, 'open')
+            restoreXHRPatch = patchFns._patchXHR(
+                ['example.com'],
+                () => {
+                    throw new Error('distinct ID unavailable')
+                },
+                sessionManager as any
+            )
+
+            const xhr = new XMLHttpRequest()
+            expect(() => xhr.open('GET', 'https://example.com/path')).not.toThrow()
+            expect(openSpy).toHaveBeenCalledTimes(1)
+        })
     })
 
     describe('traceparent', () => {
         const TRACEPARENT_PATTERN = /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/
-
-        const mockFetch = () => {
-            const originalFetch = vi.fn<Parameters<typeof fetch>, ReturnType<typeof fetch>>(() =>
-                Promise.resolve(new Response())
-            )
-            setWindowFetch(originalFetch)
-            return originalFetch
-        }
 
         const downstreamHeaders = (originalFetch: ReturnType<typeof mockFetch>, call = 0): Headers => {
             const [input, init] = originalFetch.mock.calls[call]
@@ -685,6 +990,35 @@ describe('tracing headers', () => {
                 expect(XMLHttpRequest.prototype.setRequestHeader).toBe(originalSetRequestHeader)
             })
 
+            it.each([
+                { name: 'missing', getSend: () => undefined },
+                {
+                    name: 'throwing',
+                    getSend: () => {
+                        throw new TypeError('send getter blocked')
+                    },
+                },
+            ])('does not throw when the XHR send accessor is $name', ({ getSend }) => {
+                class RestrictedXHR extends XMLHttpRequest {}
+                Object.defineProperty(RestrictedXHR.prototype, 'send', {
+                    configurable: false,
+                    get: getSend,
+                })
+                vi.stubGlobal('XMLHttpRequest', RestrictedXHR)
+
+                try {
+                    expect(() => {
+                        restoreXHRPatch = patchFns._patchXHR(['example.com'], 'distinct-id', sessionManager as any, [
+                            'api.example.com',
+                        ])
+                    }).not.toThrow()
+                } finally {
+                    restoreXHRPatch?.()
+                    restoreXHRPatch = undefined
+                    vi.unstubAllGlobals()
+                }
+            })
+
             it('does not patch send when no traceparent targets are passed (older core)', () => {
                 const originalSend = XMLHttpRequest.prototype.send
                 restoreXHRPatch = patchFns._patchXHR(['example.com'], 'distinct-id', sessionManager as any)
@@ -751,6 +1085,200 @@ describe('tracing headers', () => {
             expect((tracingHeaders as any)._syncHostnamesForPatch()).toBeUndefined()
             config.tracing_headers = ['example.com']
             expect((tracingHeaders as any)._syncHostnamesForPatch()).toBe(hostnames)
+        })
+    })
+    describe('session manager provider', () => {
+        const staleSessionManager = {
+            checkAndGetSessionAndWindowId: vi.fn(() => ({ sessionId: 'stale-session', windowId: 'stale-window' })),
+        }
+
+        it('reads the session manager per fetch, ahead of the snapshot argument', async () => {
+            const originalFetch = mockFetch()
+            let current: typeof sessionManager | undefined = sessionManager
+            restoreFetchPatch = patchFns._patchFetch(
+                ['example.com'],
+                'distinct-id',
+                staleSessionManager as any,
+                undefined,
+                () => current as any
+            )
+
+            await window.fetch('https://example.com/path')
+            const headers = new Headers(originalFetch.mock.calls[0][1]?.headers)
+            expect(headers.get('X-POSTHOG-SESSION-ID')).toBe('session-id')
+            expect(headers.get('X-POSTHOG-WINDOW-ID')).toBe('window-id')
+
+            current = undefined
+            await window.fetch('https://example.com/path')
+            const headersWithoutManager = new Headers(originalFetch.mock.calls[1][1]?.headers)
+            expect(headersWithoutManager.get('X-POSTHOG-DISTINCT-ID')).toBe('distinct-id')
+            expect(headersWithoutManager.get('X-POSTHOG-SESSION-ID')).toBeNull()
+            expect(headersWithoutManager.get('X-POSTHOG-WINDOW-ID')).toBeNull()
+            expect(staleSessionManager.checkAndGetSessionAndWindowId).not.toHaveBeenCalled()
+        })
+
+        it('reads the session manager per XHR, ahead of the snapshot argument', () => {
+            const setRequestHeaderSpy = vi
+                .spyOn(XMLHttpRequest.prototype, 'setRequestHeader')
+                .mockImplementation(() => {})
+            let current: typeof sessionManager | undefined = undefined
+            restoreXHRPatch = patchFns._patchXHR(
+                ['example.com'],
+                'distinct-id',
+                staleSessionManager as any,
+                undefined,
+                () => current as any
+            )
+
+            new XMLHttpRequest().open('GET', 'https://example.com/path')
+            expect(setRequestHeaderSpy.mock.calls).toEqual([['X-POSTHOG-DISTINCT-ID', 'distinct-id']])
+
+            current = sessionManager
+            new XMLHttpRequest().open('GET', 'https://example.com/path')
+            expect(setRequestHeaderSpy).toHaveBeenCalledWith('X-POSTHOG-SESSION-ID', 'session-id')
+            expect(setRequestHeaderSpy).toHaveBeenCalledWith('X-POSTHOG-WINDOW-ID', 'window-id')
+        })
+
+        // A tracing-headers bundle that predates the provider calls methods on its third argument,
+        // so that position must stay a manager (or undefined), never a function.
+        it('keeps the manager snapshot in its original position and appends the provider', () => {
+            const patchXHR = vi.fn((..._args: unknown[]) => () => {})
+            const patchFetch = vi.fn((..._args: unknown[]) => () => {})
+            const extensions = ((window as any).__PosthogExtensions__ = (window as any).__PosthogExtensions__ || {})
+            const originalPatchFns = extensions.tracingHeadersPatchFns
+            extensions.tracingHeadersPatchFns = { _patchXHR: patchXHR, _patchFetch: patchFetch }
+            try {
+                const instance: Record<string, unknown> = {
+                    config: { tracing_headers: ['example.com'] },
+                    get_distinct_id: () => 'id',
+                    sessionManager,
+                }
+                new TracingHeaders(instance as any).startIfEnabledOrStop()
+
+                ;[patchXHR, patchFetch].forEach((patchFn) => {
+                    const [, , snapshot, , provider] = patchFn.mock.calls[0] as any[]
+                    expect(snapshot).toBe(sessionManager)
+                    expect(provider()).toBe(sessionManager)
+                    instance.sessionManager = undefined
+                    expect(provider()).toBeUndefined()
+                    instance.sessionManager = sessionManager
+                })
+            } finally {
+                extensions.tracingHeadersPatchFns = originalPatchFns
+            }
+        })
+    })
+
+    describe('session manager replaced at runtime (cookieless on_reject)', () => {
+        const host = 'api.example.com'
+        const url = `https://${host}/path`
+        let posthog: PostHog | undefined
+
+        const setup = async (config: Partial<PostHog['config']> = {}): Promise<PostHog> => {
+            posthog = await createPosthogInstance(uuidv7(), {
+                cookieless_mode: 'on_reject',
+                tracing_headers: [host],
+                ...config,
+            })
+            return posthog
+        }
+
+        const fetchHeaders = async (originalFetch: ReturnType<typeof mockFetch>): Promise<Headers> => {
+            originalFetch.mockClear()
+            await window.fetch(url)
+            const call = originalFetch.mock.calls.find(([input]) => input === url)
+            return new Headers(call?.[1]?.headers)
+        }
+
+        const xhrHeaders = (): Record<string, string> => {
+            const setRequestHeaderSpy = vi
+                .spyOn(XMLHttpRequest.prototype, 'setRequestHeader')
+                .mockImplementation(() => {})
+            new XMLHttpRequest().open('GET', url)
+            const headers: Record<string, string> = {}
+            setRequestHeaderSpy.mock.calls.forEach(([name, value]) => (headers[name] = value))
+            setRequestHeaderSpy.mockRestore()
+            return headers
+        }
+
+        const liveIds = (instance: PostHog) => instance.sessionManager!.checkAndGetSessionAndWindowId(true)
+
+        afterEach(() => {
+            posthog?.set_config({ tracing_headers: [] })
+            posthog = undefined
+        })
+
+        it('sends the current session after opting in from pending consent', async () => {
+            const originalFetch = mockFetch()
+            const instance = await setup()
+
+            instance.opt_in_capturing()
+
+            const headers = await fetchHeaders(originalFetch)
+            expect(headers.get('X-POSTHOG-SESSION-ID')).toBe(liveIds(instance).sessionId)
+            expect(headers.get('X-POSTHOG-WINDOW-ID')).toBe(liveIds(instance).windowId)
+        })
+
+        it('sends the session created by opting in after starting rejected', async () => {
+            const originalFetch = mockFetch()
+            const instance = await setup({ opt_out_capturing_by_default: true })
+
+            const rejectedHeaders = await fetchHeaders(originalFetch)
+            expect(rejectedHeaders.get('X-POSTHOG-SESSION-ID')).toBeNull()
+            expect(rejectedHeaders.get('X-POSTHOG-WINDOW-ID')).toBeNull()
+
+            instance.opt_in_capturing()
+
+            const { sessionId, windowId } = liveIds(instance)
+            const headers = await fetchHeaders(originalFetch)
+            expect(headers.get('X-POSTHOG-DISTINCT-ID')).toBe(instance.get_distinct_id())
+            expect(headers.get('X-POSTHOG-SESSION-ID')).toBe(sessionId)
+            expect(headers.get('X-POSTHOG-WINDOW-ID')).toBe(windowId)
+            expect(xhrHeaders()).toMatchObject({
+                'X-POSTHOG-SESSION-ID': sessionId,
+                'X-POSTHOG-WINDOW-ID': windowId,
+            })
+        })
+
+        it('stops sending session headers after opting out, and resumes on the next opt in', async () => {
+            const originalFetch = mockFetch()
+            const instance = await setup()
+            instance.opt_in_capturing()
+            expect((await fetchHeaders(originalFetch)).get('X-POSTHOG-SESSION-ID')).toBe(liveIds(instance).sessionId)
+
+            instance.opt_out_capturing()
+
+            expect(instance.sessionManager).toBeUndefined()
+            const optedOutHeaders = await fetchHeaders(originalFetch)
+            expect(optedOutHeaders.get('X-POSTHOG-SESSION-ID')).toBeNull()
+            expect(optedOutHeaders.get('X-POSTHOG-WINDOW-ID')).toBeNull()
+            const optedOutXhrHeaders = xhrHeaders()
+            expect(optedOutXhrHeaders['X-POSTHOG-SESSION-ID']).toBeUndefined()
+            expect(optedOutXhrHeaders['X-POSTHOG-WINDOW-ID']).toBeUndefined()
+
+            instance.opt_in_capturing()
+
+            const { sessionId, windowId } = liveIds(instance)
+            const headers = await fetchHeaders(originalFetch)
+            expect(headers.get('X-POSTHOG-SESSION-ID')).toBe(sessionId)
+            expect(headers.get('X-POSTHOG-WINDOW-ID')).toBe(windowId)
+        })
+
+        it('sends no PostHog IDs once consent is rejected outside this instance', async () => {
+            const originalFetch = mockFetch()
+            const instance = await setup()
+            instance.opt_in_capturing()
+            expect((await fetchHeaders(originalFetch)).get('X-POSTHOG-SESSION-ID')).toBe(liveIds(instance).sessionId)
+
+            // What another tab's opt out does: it writes the shared consent, and this instance has not reconciled yet.
+            instance.consent.optInOut(false)
+            expect(instance.sessionManager).toBeDefined()
+
+            const headers = await fetchHeaders(originalFetch)
+            expect(headers.get('X-POSTHOG-DISTINCT-ID')).toBeNull()
+            expect(headers.get('X-POSTHOG-SESSION-ID')).toBeNull()
+            expect(headers.get('X-POSTHOG-WINDOW-ID')).toBeNull()
+            expect(xhrHeaders()).toEqual({})
         })
     })
 })

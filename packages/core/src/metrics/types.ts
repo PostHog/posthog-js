@@ -22,7 +22,13 @@ import type { BeforeSendMetricFn, MetricAttributeValue, OtlpMetricsPayload, Span
 /** Same tagged outcome shape as `SendLogsBatchOutcome` — one policy for both signals. */
 export type SendMetricsBatchOutcome =
   | { kind: 'ok' }
-  | { kind: 'retry-later'; error: unknown; retryAfterMs?: number }
+  | {
+      kind: 'retry-later'
+      error: unknown
+      retryAfterMs?: number
+      /** The send was cancelled locally, as at a process-exit deadline, so the endpoint did not refuse it. */
+      cancelled?: true
+    }
   | {
       kind: 'too-large'
       /**

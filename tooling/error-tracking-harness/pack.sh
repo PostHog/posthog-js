@@ -12,26 +12,26 @@ mkdir -p "$subject"
 packages=(
     @posthog/rollup-plugin @posthog/webpack-plugin @posthog/nextjs-config @posthog/nuxt
     @posthog/plugin-utils posthog-node posthog-js @posthog/browser-common @posthog/core @posthog/types
-    @posthog/cli
+    hog
 )
 filters=()
 for package in "${packages[@]}"; do
-    [[ "$package" == @posthog/cli ]] || filters+=("--filter=$package")
+    [[ "$package" == hog ]] || filters+=("--filter=$package")
 done
 
 export PACKAGE_DEST="$PWD/target"
 rm -rf "$PACKAGE_DEST"
 pnpm turbo run package "${filters[@]}"
-# The npm CLI shim is a plugin dependency, not the selected harness CLI binary.
-# Its catalog version is fixed; packaging it must not execute its postinstall.
+# The hog npm package is a plugin dependency, not the selected harness CLI binary.
+# Pack the lowest version its catalog range allows, without running install scripts.
 cli_version=$(node <<'NODE'
 const { readFileSync } = require('node:fs')
-const match = readFileSync('pnpm-workspace.yaml', 'utf8').match(/^\s*['"]@posthog\/cli['"]:\s*~(\d+\.\d+\.\d+)\s*$/m)
-if (!match) throw new Error('Expected a tilde-pinned @posthog/cli catalog version')
+const match = readFileSync('pnpm-workspace.yaml', 'utf8').match(/^\s*['"]?hog['"]?:\s*\^(\d+\.\d+\.\d+)\s*$/m)
+if (!match) throw new Error('Expected a caret-pinned hog catalog version')
 process.stdout.write(match[1])
 NODE
 )
-npm --prefix "$subject" pack "@posthog/cli@$cli_version" --pack-destination "$PACKAGE_DEST" --ignore-scripts --silent
+npm --prefix "$subject" pack "hog@$cli_version" --pack-destination "$PACKAGE_DEST" --ignore-scripts --silent
 
 # Stage only the expected tarballs; the Docker build context contains no source or secrets.
 node - "$PACKAGE_DEST" "$subject" "${packages[@]}" <<'NODE'

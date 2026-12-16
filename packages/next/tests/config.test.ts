@@ -1,5 +1,14 @@
 import { DEFAULT_API_HOST } from '../src/shared/constants'
-import { normalizeConfigValue, resolveApiKey, resolveHostOrDefault } from '../src/shared/config'
+import {
+    NEXTJS_CLIENT_DEFAULTS,
+    getProjectTokenOption,
+    isSecretClientProjectToken,
+    isUsableClientProjectToken,
+    normalizeConfigValue,
+    resolveHostOrDefault,
+    resolveProjectToken,
+    resolveUiHost,
+} from '../src/shared/config'
 
 describe('shared config', () => {
     const originalEnv = process.env
@@ -7,6 +16,7 @@ describe('shared config', () => {
     beforeEach(() => {
         vi.clearAllMocks()
         process.env = { ...originalEnv }
+        delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
         delete process.env.NEXT_PUBLIC_POSTHOG_KEY
         delete process.env.NEXT_PUBLIC_POSTHOG_HOST
     })
@@ -24,24 +34,133 @@ describe('shared config', () => {
         expect(normalizeConfigValue({ value: 'phc_test123' })).toBeUndefined()
     })
 
-    it('warns and returns undefined when apiKey is not a string and no env fallback exists', () => {
+    it('warns and returns undefined when projectToken is not a string and no env fallback exists', () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
 
-        expect(resolveApiKey({ value: 'phc_test123' })).toBeUndefined()
+        expect(resolveProjectToken({ value: 'phc_test123' })).toBeUndefined()
 
-        expect(warnSpy).toHaveBeenCalledWith('[PostHog Next.js] apiKey is required — PostHog will not be initialized')
+        expect(warnSpy).toHaveBeenCalledWith(
+            '[PostHog Next.js] projectToken is required — set NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN or pass projectToken. PostHog will not be initialized'
+        )
         warnSpy.mockRestore()
     })
 
-    it('falls back to env apiKey when explicit apiKey is not a string', () => {
-        process.env.NEXT_PUBLIC_POSTHOG_KEY = '  phc_from_env\n'
+    it('falls back to env projectToken when explicit projectToken is not a string', () => {
+        process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = '  phc_from_env\n'
 
-        expect(resolveApiKey({ value: 'phc_test123' })).toBe('phc_from_env')
+        expect(resolveProjectToken({ value: 'phc_test123' })).toBe('phc_from_env')
+    })
+
+    it.each([
+        ['NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN only', { NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN: 'phc_token' }, 'phc_token'],
+        ['legacy NEXT_PUBLIC_POSTHOG_KEY only', { NEXT_PUBLIC_POSTHOG_KEY: 'phc_legacy' }, 'phc_legacy'],
+        [
+            'NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN over NEXT_PUBLIC_POSTHOG_KEY',
+            { NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN: 'phc_token', NEXT_PUBLIC_POSTHOG_KEY: 'phc_legacy' },
+            'phc_token',
+        ],
+        [
+            'legacy NEXT_PUBLIC_POSTHOG_KEY when NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN is blank',
+            { NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN: '  ', NEXT_PUBLIC_POSTHOG_KEY: 'phc_legacy' },
+            'phc_legacy',
+        ],
+    ])('resolves the project token from %s', (_case, env, expected) => {
+        Object.assign(process.env, env)
+
+        expect(resolveProjectToken(undefined)).toBe(expected)
+    })
+
+    it('prefers an explicit project token over env vars', () => {
+        process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = 'phc_token'
+        process.env.NEXT_PUBLIC_POSTHOG_KEY = 'phc_legacy'
+
+        expect(resolveProjectToken('phc_explicit')).toBe('phc_explicit')
+    })
+
+    it.each([
+        ['projectToken', { projectToken: 'phc_token' }, 'phc_token'],
+        ['deprecated apiKey', { apiKey: 'phc_legacy' }, 'phc_legacy'],
+        ['projectToken over apiKey', { projectToken: 'phc_token', apiKey: 'phc_legacy' }, 'phc_token'],
+        ['apiKey when projectToken is blank', { projectToken: '', apiKey: 'phc_legacy' }, 'phc_legacy'],
+        ['neither', {}, undefined],
+    ])('reads the project token option from %s', (_case, options, expected) => {
+        expect(getProjectTokenOption(options)).toBe(expected)
     })
 
     it('uses the default host when explicit and env hosts are not strings', () => {
         process.env.NEXT_PUBLIC_POSTHOG_HOST = ''
 
         expect(resolveHostOrDefault({ value: 'https://custom.posthog.com' })).toBe(DEFAULT_API_HOST)
+    })
+
+    it('disables automatic capture_pageview in NEXTJS_CLIENT_DEFAULTS so PostHogPageView owns pageviews', () => {
+        expect(NEXTJS_CLIENT_DEFAULTS.capture_pageview).toBe(false)
+        expect(NEXTJS_CLIENT_DEFAULTS.disable_capture_url_hashes).toBe(true)
+    })
+
+    it.each([
+        ['EU ingest host', '/ingest', undefined, 'https://eu.i.posthog.com', 'https://eu.posthog.com'],
+        ['US ingest host', '/ingest', undefined, 'https://us.i.posthog.com', 'https://us.posthog.com'],
+        [
+            'self-hosted host',
+            '/ingest',
+            undefined,
+            'https://analytics.example.com/sub',
+            'https://analytics.example.com',
+        ],
+        [
+            'explicit ui_host override',
+            '/ingest',
+            'https://custom-ui.example.com',
+            'https://eu.i.posthog.com',
+            'https://custom-ui.example.com',
+        ],
+        ['non-relative api_host', 'https://eu.i.posthog.com', undefined, 'https://eu.i.posthog.com', undefined],
+        ['protocol-relative api_host', '//proxy.example.com', undefined, 'https://eu.i.posthog.com', undefined],
+        ['explicit null ui_host', '/ingest', null, 'https://eu.i.posthog.com', undefined],
+        ['relative env host', '/ingest', undefined, '/ingest', undefined],
+        ['non-http env host', '/ingest', undefined, 'ftp://example.com', undefined],
+        ['invalid env host URL', '/ingest', undefined, 'not-a-url', undefined],
+        ['prototype property hostname', '/ingest', undefined, 'https://constructor', 'https://constructor'],
+    ])('resolves ui_host for %s', (_label, apiHost, explicitUiHost, envHost, expected) => {
+        process.env.NEXT_PUBLIC_POSTHOG_HOST = envHost
+
+        expect(resolveUiHost(apiHost, explicitUiHost)).toBe(expected)
+    })
+
+    it.each([
+        ['phx_ personal API key', 'phx_', 'phx_super_secret_personal_key'],
+        ['phs_ project secret API key', 'phs_', 'phs_super_secret_project_key'],
+        ['pha_ OAuth access token', 'pha_', 'pha_super_secret_oauth_access'],
+        ['phr_ OAuth refresh token', 'phr_', 'phr_super_secret_oauth_refresh'],
+        ['phh_ secret key', 'phh_', 'phh_super_secret_hook_key'],
+        ['phe_ secret key', 'phe_', 'phe_super_secret_internal_key'],
+    ])('rejects %s without logging the raw secret', (_label, prefix, secret) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+
+        try {
+            expect(isSecretClientProjectToken(secret)).toBe(true)
+            expect(isUsableClientProjectToken(secret)).toBe(false)
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+            expect(String(warnSpy.mock.calls[0][0])).toContain(prefix)
+            expect(String(warnSpy.mock.calls[0][0])).not.toContain(secret)
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('warns without echoing non-phc_ tokens while keeping them usable', () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation()
+        const customToken = 'custom_secret_token_value'
+
+        try {
+            expect(isSecretClientProjectToken('phc_valid_project_token')).toBe(false)
+            expect(isSecretClientProjectToken(customToken)).toBe(false)
+            expect(isUsableClientProjectToken(customToken)).toBe(true)
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+            expect(warnSpy.mock.calls[0][0]).not.toContain(customToken)
+        } finally {
+            warnSpy.mockRestore()
+        }
     })
 })

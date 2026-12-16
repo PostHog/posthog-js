@@ -796,6 +796,7 @@ interface InProgressSurveyState {
     // $survey_questions[].question in sent/dismissed events reflects the language the user saw,
     // not the language active at event-fire time after a mid-session switch.
     questionSnapshots?: Record<string, string> | undefined
+    hasSentAnswer?: boolean | undefined
 }
 
 const getInProgressSurveyStateKey = (survey: Pick<Survey, 'id' | 'current_iteration'>): string => {
@@ -872,7 +873,6 @@ export function getSurveyContainerClass(survey: Pick<Survey, 'id'>, asSelector =
 
 /**
  * Get CSS position styles for a popover/modal based on SurveyPosition
- * Used by both surveys and product tours for consistent positioning
  */
 export function getPopoverPosition(
     type?: SurveyType,

@@ -1,13 +1,30 @@
 package com.posthogreactnativeplugin
 
-import com.facebook.react.ReactPackage
+import com.facebook.react.BaseReactPackage
 import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
-import com.facebook.react.uimanager.ViewManager
+import com.facebook.react.module.model.ReactModuleInfo
+import com.facebook.react.module.model.ReactModuleInfoProvider
 
-class PosthogReactNativePluginPackage : ReactPackage {
-  override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> =
-    listOf(PosthogReactNativePluginModule(reactContext))
+class PosthogReactNativePluginPackage : BaseReactPackage() {
+  override fun getModule(
+    name: String,
+    reactContext: ReactApplicationContext,
+  ): NativeModule? =
+    if (name == PosthogReactNativePluginModule.NAME) PosthogReactNativePluginModule(reactContext) else null
 
-  override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> = emptyList()
+  override fun getReactModuleInfoProvider(): ReactModuleInfoProvider =
+    ReactModuleInfoProvider {
+      mapOf(
+        PosthogReactNativePluginModule.NAME to
+          ReactModuleInfo(
+            PosthogReactNativePluginModule.NAME,
+            PosthogReactNativePluginModule::class.java.name,
+            false,
+            false,
+            false,
+            ReactModuleInfo.classIsTurboModule(PosthogReactNativePluginModule::class.java),
+          ),
+      )
+    }
 }

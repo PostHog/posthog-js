@@ -166,6 +166,68 @@ describe('SurveyPopup', () => {
         expect(mockOnCloseConfirmationMessage).toHaveBeenCalledTimes(1)
     })
 
+    const announcement = {
+        type: SurveyQuestionType.Link,
+        question: 'New dashboards are here',
+        id: 'q1',
+        link: null,
+        buttonText: 'Got it',
+    } as const
+
+    test.each([
+        { label: 'keeps the close button when a link question hides its button', hideButton: true, shown: true },
+        { label: 'hides the close button when a link question shows its button', hideButton: false, shown: false },
+    ])('with hideCancelButton, $label', ({ hideButton, shown }) => {
+        render(
+            <SurveyPopup
+                survey={{
+                    ...mockSurvey,
+                    questions: [{ ...announcement, hideButton }],
+                    appearance: { ...mockSurvey.appearance, hideCancelButton: true },
+                }}
+                removeSurveyFromFocus={mockRemoveSurveyFromFocus}
+                isPopup={true}
+                posthog={host as any}
+            />
+        )
+
+        expect(screen.getByText('New dashboards are here')).toBeVisible()
+        expect(!!screen.queryByRole('button', { name: /close survey/i })).toBe(shown)
+    })
+
+    test.each([
+        {
+            label: 'hides the button in a popup',
+            question: { ...announcement, hideButton: true },
+            isPopup: true,
+            buttonShown: false,
+        },
+        {
+            label: 'keeps the button inline, where there is no close button',
+            question: { ...announcement, hideButton: true },
+            isPopup: false,
+            buttonShown: true,
+        },
+        {
+            label: 'keeps the button for a skipSubmitButton left from a rating question',
+            question: { ...announcement, skipSubmitButton: true },
+            isPopup: true,
+            buttonShown: true,
+        },
+    ])('a lone link question $label', ({ question, isPopup, buttonShown }) => {
+        render(
+            <SurveyPopup
+                survey={{ ...mockSurvey, questions: [question] }}
+                removeSurveyFromFocus={mockRemoveSurveyFromFocus}
+                isPopup={isPopup}
+                posthog={host as any}
+            />
+        )
+
+        expect(screen.getByText('New dashboards are here')).toBeVisible()
+        expect(!!screen.queryByRole('button', { name: 'Got it' })).toBe(buttonShown)
+    })
+
     // --- Tests for Partial Responses --- (Keep as is, except final submission test)
     test('initializes with new submissionId and empty responses when no state in localStorage', () => {
         mockedGetInProgressSurveyState.mockReturnValue(null)

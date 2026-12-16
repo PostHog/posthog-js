@@ -1,4 +1,4 @@
-import { test, WindowWithPostHog } from '../utils/posthog-playwright-test-base'
+import { expect, test, WindowWithPostHog } from '../utils/posthog-playwright-test-base'
 import { start, StartOptions, waitForRemoteConfig } from '../utils/setup'
 import { assertThatRecordingStarted, pollUntilEventCaptured } from '../utils/event-capture-utils'
 import { BrowserContext, Page } from '@playwright/test'
@@ -27,7 +27,16 @@ const startOptions: StartOptions = {
     url: './playground/cypress/index.html',
 }
 
+const expectNoFlagCalledEvents = async (page: Page) => {
+    const flagCalled = (await page.capturedEvents()).filter((event) => event.event === '$feature_flag_called')
+    expect(flagCalled).toEqual([])
+}
+
 test.describe('Session recording - linked flags', () => {
+    test.afterEach(async ({ page }) => {
+        await expectNoFlagCalledEvents(page)
+    })
+
     const startWithFlags = async (
         page: Page,
         context: BrowserContext,
@@ -48,6 +57,7 @@ test.describe('Session recording - linked flags', () => {
         )
         await waitForRemoteConfig(page)
         await page.expectCapturedEventsToBe(expectedStartingEvents)
+        await expectNoFlagCalledEvents(page)
         await page.resetCapturedEvents()
     }
 
@@ -268,6 +278,7 @@ test.describe('Session recording - linked flags', () => {
         })
 
         await page.expectCapturedEventsToBe(['$opt_in', '$pageview'])
+        await expectNoFlagCalledEvents(page)
 
         await page.resetCapturedEvents()
 

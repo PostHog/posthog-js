@@ -1,5 +1,180 @@
 # posthog-ai
 
+## 8.25.0
+
+### Minor Changes
+
+- [#6235](https://github.com/PostHog/posthog-js/pull/6235) [`b7b64e2`](https://github.com/PostHog/posthog-js/commit/b7b64e20f1ef2f8d485d1e67b13b4e61f33e8425) Thanks [@carlos-marchal-ph](https://github.com/carlos-marchal-ph)! - OpenTelemetry: `enableFullAiCapture` now keeps base64 media in exported spans, read from the `client` by `PostHogSpanProcessor` when that client is for the same project and from a new `enableFullAiCapture` option on `PostHogTraceExporter`. Media is still replaced by placeholders by default. Spans too large for one request are now sent without their content, with `$ai_content_removal_reason`, instead of failing the whole request; a span still too large without its content is dropped with a warning. `PostHogSpanProcessor` also stops admitting spans, with one warning, while 100,000,000 bytes of spans wait to be exported.
+  (2026-12-16)
+
+## 8.24.10
+
+### Patch Changes
+
+- [#6186](https://github.com/PostHog/posthog-js/pull/6186) [`716dcb5`](https://github.com/PostHog/posthog-js/commit/716dcb502cfc71bee7889cb6511d60b731638df9) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - The LangChain callback handler now sends `$ai_time_to_first_token` on `$ai_generation` events for streamed runs, matching the OpenAI, Anthropic, Gemini and Vercel integrations. Runs that don't stream are unchanged. Cache hits, which replay the cached text through the token callback, don't get the property either.
+  (2026-12-16)
+
+- [#6150](https://github.com/PostHog/posthog-js/pull/6150) [`b9abc2e`](https://github.com/PostHog/posthog-js/commit/b9abc2e0062b7c1101fd881cb2317ed239313963) Thanks [@shuaiyafei](https://github.com/shuaiyafei)! - Compile prompt variables with non-ASCII letters and numbers.
+  (2026-12-16)
+
+- [#6214](https://github.com/PostHog/posthog-js/pull/6214) [`ea542a5`](https://github.com/PostHog/posthog-js/commit/ea542a5b284c17ade4f55c561900172a22f7db43) Thanks [@Shubham0523](https://github.com/Shubham0523)! - Record the model named by a Vercel AI SDK stream's response-metadata part as `$ai_model`, as doGenerate already does
+  (2026-12-16)
+- Updated dependencies [[`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb), [`7b3efa0`](https://github.com/PostHog/posthog-js/commit/7b3efa04499a48c7aaa9f28b3774d09b6513bf46), [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3)]:
+  - @posthog/core@1.73.5
+  - posthog-node@6.10.1
+
+## 8.24.9
+
+### Patch Changes
+
+- [#6185](https://github.com/PostHog/posthog-js/pull/6185) [`474856d`](https://github.com/PostHog/posthog-js/commit/474856df4de77f36438444a9d5ba9c1b56753c4e) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - The Claude Agent SDK integration now leaves `redacted_thinking` blocks out of `$ai_output_choices`, like the Anthropic integration, instead of recording them as a stringified `text` item.
+  (2026-12-15)
+
+- [#6098](https://github.com/PostHog/posthog-js/pull/6098) [`2233789`](https://github.com/PostHog/posthog-js/commit/223378950d0458016c444a06190ccacb1758eaf4) Thanks [@pacocartones](https://github.com/pacocartones)! - Stop Gemini streams from logging an SDK warning for every chunk with a function call, inline data or more than one candidate.
+  (2026-12-15)
+
+## 8.24.8
+
+### Patch Changes
+
+- [#6184](https://github.com/PostHog/posthog-js/pull/6184) [`e0bb8f5`](https://github.com/PostHog/posthog-js/commit/e0bb8f538a788b8f4b741cda801abcc1142a35ac) Thanks [@akash20-09](https://github.com/akash20-09)! - Fix double-counting of cached Claude input tokens when tracing OpenRouter calls with Vercel AI SDK v5.
+  (2026-12-14)
+- Updated dependencies [[`d0df8cb`](https://github.com/PostHog/posthog-js/commit/d0df8cbc4589b4c74d17b2d9e5e50ac22a958de8)]:
+  - posthog-node@6.9.2
+
+## 8.24.7
+
+### Patch Changes
+
+- [#6165](https://github.com/PostHog/posthog-js/pull/6165) [`09ba074`](https://github.com/PostHog/posthog-js/commit/09ba074ca152118dfb4012ba008d98bfc729b113) Thanks [@abhiramshaji-cyber](https://github.com/abhiramshaji-cyber)! - Capture `source` parts from Vercel AI SDK streams in `$ai_output_choices`, matching what non streamed calls already record.
+  (2026-12-14)
+
+## 8.24.6
+
+### Patch Changes
+
+- [#6106](https://github.com/PostHog/posthog-js/pull/6106) [`dfa8b89`](https://github.com/PostHog/posthog-js/commit/dfa8b8912e0b969834845f187743b9ef0524a461) Thanks [@ioannisj](https://github.com/ioannisj)! - Keep OpenTelemetry exports to PostHog at 100 AI spans per request, so large flushes are no longer rejected.
+  (2026-12-10)
+
+## 8.24.5
+
+### Patch Changes
+
+- [#6139](https://github.com/PostHog/posthog-js/pull/6139) [`a2a6d0e`](https://github.com/PostHog/posthog-js/commit/a2a6d0ef9f584687959478f9ffb57ed1c0cd0600) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - Fix Gemini Interactions dropping thought summaries: `thought` steps are now captured as `reasoning` in `$ai_output_choices`, and streamed `thought_summary` deltas start `$ai_time_to_first_token`.
+  (2026-12-10)
+
+## 8.24.4
+
+### Patch Changes
+
+- [#6136](https://github.com/PostHog/posthog-js/pull/6136) [`80fdfa5`](https://github.com/PostHog/posthog-js/commit/80fdfa5e524cd7d4c667afe6ec2978738407c544) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - Fix Gemini `generateContentStream` time to first token ignoring streamed thought parts, so `$ai_time_to_first_token` no longer includes the whole thinking phase when `includeThoughts` is on.
+  (2026-12-09)
+
+## 8.24.3
+
+### Patch Changes
+
+- [#6080](https://github.com/PostHog/posthog-js/pull/6080) [`357ae51`](https://github.com/PostHog/posthog-js/commit/357ae51fc469b3b199118e3983b26d1a64a64eb8) Thanks [@marandaneto](https://github.com/marandaneto)! - Type-check apps that use `@posthog/ai` without installing every provider SDK. The root types no longer import `@ai-sdk/provider`, `openai`, or `@anthropic-ai/sdk`, and provider subpaths no longer import other providers' SDKs.
+  (2026-12-09)
+- Updated dependencies [[`d864878`](https://github.com/PostHog/posthog-js/commit/d8648783c559b32a87deba8f2a04b1642104d147)]:
+  - posthog-node@6.8.4
+
+## 8.24.2
+
+### Patch Changes
+
+- [#6090](https://github.com/PostHog/posthog-js/pull/6090) [`7522b74`](https://github.com/PostHog/posthog-js/commit/7522b7417488df07525e584c179147ef73e0645f) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Capture Anthropic thinking tokens as `$ai_reasoning_tokens` in the LangChain callback handler.
+  (2026-12-08)
+
+## 8.24.1
+
+### Patch Changes
+
+- [#5954](https://github.com/PostHog/posthog-js/pull/5954) [`2c9b118`](https://github.com/PostHog/posthog-js/commit/2c9b1186e804160fa24f49de1d10cca4b5245392) Thanks [@dependabot](https://github.com/apps/dependabot)! - Support @google/genai 2.32 Gemini Interactions: close the HTTP connection when a stream is cancelled and sum token usage across automatic continuation hops. On 2.32+, retries of one continuation hop share that hop's `httpOptions.timeout`.
+  (2026-12-04)
+
+## 8.24.0
+
+### Minor Changes
+
+- [#6042](https://github.com/PostHog/posthog-js/pull/6042) [`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e) Thanks [@marandaneto](https://github.com/marandaneto)! - Require Node.js 22.22.0 or later. Node.js 20 is end-of-life and its OpenSSL 3.0 can't negotiate post-quantum (ML-KEM) TLS key exchange.
+  (2026-12-04)
+
+### Patch Changes
+
+- Updated dependencies [[`3f26c41`](https://github.com/PostHog/posthog-js/commit/3f26c4161ccf504221eb6461bde47453f6a47e6e)]:
+  - posthog-node@6.5.0
+
+## 8.23.2
+
+### Patch Changes
+
+- [#5902](https://github.com/PostHog/posthog-js/pull/5902) [`5d67bd1`](https://github.com/PostHog/posthog-js/commit/5d67bd155db70c74b5a17ce9c9ca76612451cbd3) Thanks [@ayannabansal](https://github.com/ayannabansal)! - Prompts.compile() no longer replaces placeholders such as {{constructor}} or {{toString}} with inherited object properties when no matching variable is provided
+  (2026-11-30)
+- Updated dependencies [[`a030387`](https://github.com/PostHog/posthog-js/commit/a030387a755f7a1d21abc6faf3064c10ca6315c5)]:
+  - @posthog/core@1.69.4
+
+## 8.23.1
+
+### Patch Changes
+
+- [#5899](https://github.com/PostHog/posthog-js/pull/5899) [`470b06c`](https://github.com/PostHog/posthog-js/commit/470b06c7224398c526a3bf8d917f9152e5e73bbb) Thanks [@jurajmajerik](https://github.com/jurajmajerik)! - The prompt fetch error for a 403 now names the `llm_prompt:read` scope, and the `personalApiKey` option documents that a project secret API key (`phs_`) works as well as a personal API key.
+  (2026-11-30)
+
+## 8.23.0
+
+### Minor Changes
+
+- [#5906](https://github.com/PostHog/posthog-js/pull/5906) [`d64cdee`](https://github.com/PostHog/posthog-js/commit/d64cdeeca207e1e13c2d78fc54448fc9ebd75eb7) Thanks [@Radu-Raicea](https://github.com/Radu-Raicea)! - Select experiment scorer versions and manage experiment formulas and suite defaults for offline evaluations.
+  (2026-11-27)
+
+## 8.22.5
+
+### Patch Changes
+
+- [#5890](https://github.com/PostHog/posthog-js/pull/5890) [`50b5b2e`](https://github.com/PostHog/posthog-js/commit/50b5b2e290d282b0fa66817018fa37c7785b75d3) Thanks [@bernatixer](https://github.com/bernatixer)! - Genkit telemetry now masks any key ending in a credential word, such as `refresh_token`, `SecretAccessKey`, `oauth_token_secret` or `cookies`, in tool output and model messages, including tool output returned as JSON text. String values in Gemini tool definitions are scanned the same way on every integration, so a URL with `?api_key=` is masked there too.
+  (2026-11-26)
+
+## 8.22.4
+
+### Patch Changes
+
+- [#5900](https://github.com/PostHog/posthog-js/pull/5900) [`b96c919`](https://github.com/PostHog/posthog-js/commit/b96c91946a997efc32f6043e354356274db4f89e) Thanks [@marandaneto](https://github.com/marandaneto)! - Stop the LangChain callback handler from double-billing cached tokens for Claude models served through OpenAI-compatible providers.
+  (2026-11-26)
+
+- [#5900](https://github.com/PostHog/posthog-js/pull/5900) [`b96c919`](https://github.com/PostHog/posthog-js/commit/b96c91946a997efc32f6043e354356274db4f89e) Thanks [@marandaneto](https://github.com/marandaneto)! - Report input and output tokens for LangChain providers that return snake_case token usage, such as ChatOpenRouter, instead of 0.
+  (2026-11-26)
+- Updated dependencies [[`53a87b0`](https://github.com/PostHog/posthog-js/commit/53a87b09a3ccce9090e7b366d349fdab5706c729)]:
+  - posthog-node@6.2.0
+
+## 8.22.3
+
+### Patch Changes
+
+- [#5898](https://github.com/PostHog/posthog-js/pull/5898) [`af86965`](https://github.com/PostHog/posthog-js/commit/af869657541cf91925cafba923bf5e75dda4515f) Thanks [@susheelg1197](https://github.com/susheelg1197)! - Gemini `generateContentStream` now captures image and other inline data output parts in `$ai_output_choices`, formatted and redacted like `generateContent`, and an inline data chunk sets `$ai_time_to_first_token`.
+  (2026-11-26)
+- Updated dependencies [[`11a927d`](https://github.com/PostHog/posthog-js/commit/11a927daeef9260566d58d05fe80a5a2bb889524)]:
+  - posthog-node@6.1.1
+
+## 8.22.2
+
+### Patch Changes
+
+- [#5868](https://github.com/PostHog/posthog-js/pull/5868) [`9079e1e`](https://github.com/PostHog/posthog-js/commit/9079e1e5e025be7874a95bf1dbbfcb478821989e) Thanks [@efekamak](https://github.com/efekamak)! - Redact `headers` and `authorization` credentials on Google Gemini Interactions `type: 'mcp_server'` tool definitions in `$ai_tools` and OpenTelemetry tool definition attributes.
+  (2026-11-25)
+
+- [#5879](https://github.com/PostHog/posthog-js/pull/5879) [`dc2afc0`](https://github.com/PostHog/posthog-js/commit/dc2afc0b42b2973cb9bda5f85b947962bbea5f81) Thanks [@bernatixer](https://github.com/bernatixer)! - `$ai_tools` masks the credentials in Gemini tool definitions with `[REDACTED]`, with or without privacy mode: every `apiKey`, `apiAuth`, `authConfig`, and `headers` inside a built-in tool's config, such as `retrieval`, `googleMaps`, `exaAiSearch`, `parallelAiSearch`, and `mcpServers`. Function declarations are not masked. The tools you pass in are not modified.
+  (2026-11-25)
+- Updated dependencies [[`02cd844`](https://github.com/PostHog/posthog-js/commit/02cd8447ca7c23f8536eacab2ad33150f139ad5b), [`771b556`](https://github.com/PostHog/posthog-js/commit/771b556c8e6c2fdf84c151db44bbf67b7184e6ec), [`06692d2`](https://github.com/PostHog/posthog-js/commit/06692d28a5c09687b04e5b5b6ad8bdd46f10dae2)]:
+  - posthog-node@6.1.0
+
+## 8.22.1
+
+### Patch Changes
+
+- [#5860](https://github.com/PostHog/posthog-js/pull/5860) [`4288b33`](https://github.com/PostHog/posthog-js/commit/4288b33c33107a949657f6c6d316f34a4fe94734) Thanks [@utsxvrai](https://github.com/utsxvrai)! - Keep the choices of an `n > 1` streamed OpenAI chat completion apart in `$ai_output_choices`, one message per choice as non-streamed calls already do, and take `$ai_stop_reason` from the first choice.
+  (2026-11-25)
+
 ## 8.22.0
 
 ### Minor Changes

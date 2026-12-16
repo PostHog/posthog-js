@@ -6,9 +6,10 @@ import * as crypto from 'crypto'
  * `_posthogReleaseId` on the global so the SDK emits the release on every
  * exception (first write wins, so the first loaded chunk decides).
  *
- * Byte-for-byte contract with posthog-cli (`CODE_SNIPPET_TEMPLATE` and
- * `CODE_SNIPPET_WITH_RELEASE_TEMPLATE` in cli/src/sourcemaps/constant.rs): the
- * CLI recognizes and removes previously injected snippets by exact substring
+ * Byte-for-byte contract with hog (`CODE_SNIPPET_TEMPLATE` and
+ * `CODE_SNIPPET_WITH_RELEASE_TEMPLATE` in hog/worker/src/constant.rs in
+ * PostHog/posthog, which mirrors posthog-cli's cli/src/sourcemaps/constant.rs):
+ * the CLI recognizes and removes previously injected snippets by exact substring
  * match, so any change here must ship in the CLI constants too. Ids are
  * JSON-encoded for the same reason the CLI encodes them: an id carrying a quote
  * would otherwise break out of the string literal. Covered by a parity test in
@@ -23,8 +24,8 @@ export function createChunkIdSnippet(chunkId: string, releaseId?: string): strin
 }
 
 /**
- * Returns the comment posthog-cli discovers chunk ids from at upload time
- * (`CHUNKID_COMMENT_PREFIX` in cli/src/sourcemaps/constant.rs), including the
+ * Returns the comment hog discovers chunk ids from at upload time
+ * (`CHUNKID_COMMENT_PREFIX` in hog/worker/src/constant.rs), including the
  * leading newline the CLI's exact-match removal expects.
  */
 export function createChunkIdComment(chunkId: string): string {
@@ -39,7 +40,7 @@ export function createChunkId(): string {
 }
 
 // Fixed namespace for content-addressed chunk ids, matching `CHUNK_ID_NAMESPACE` in
-// cli/src/sourcemaps/constant.rs. Both sides must derive ids from the same namespace, or a
+// hog/worker/src/constant.rs. Both sides must derive ids from the same namespace, or a
 // dist processed by one tool and re-processed by the other would upload the same code twice.
 const CHUNK_ID_NAMESPACE = '0e9b3c7a-5d1f-42a8-b6c4-e2d0f8a17593'
 
@@ -49,7 +50,7 @@ const CHUNK_ID_NAMESPACE = '0e9b3c7a-5d1f-42a8-b6c4-e2d0f8a17593'
  * mode, where the release travels inside the chunk instead of being bound to the symbol set, so
  * a per-build random id would create a fresh symbol set on every build.
  *
- * The id is content-addressed over what `renderChunk` sees. posthog-cli derives its own ids from
+ * The id is content-addressed over what `renderChunk` sees. hog derives its own ids from
  * the file on disk, which by then also carries the trailing `sourceMappingURL` comment, so the
  * same chunk gets a different (but equally stable) id depending on which tool injected it.
  */

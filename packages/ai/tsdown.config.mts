@@ -9,7 +9,7 @@ const commonConfig: UserConfig = {
   clean: false,
   sourcemap: true,
   dts: true,
-  target: 'node20',
+  target: 'node22',
   checks: {
     pluginTimings: false,
   },

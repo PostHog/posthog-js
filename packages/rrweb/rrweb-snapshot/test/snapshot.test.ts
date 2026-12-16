@@ -14,6 +14,7 @@ import snapshot, {
   resetStylesheetLoadTracking,
   serializeNodeWithId,
   onceLinkStylesheetUpToDate,
+  needMaskingText,
 } from '../src/snapshot';
 import { elementNode, serializedNodeWithId, NodeType } from '../src/types';
 import { Mirror, absolutifyURLs } from '../src/utils';
@@ -89,6 +90,60 @@ describe('absolute url to stylesheet', () => {
     expect(absolutifyURLs('url("../a.jpg")', href)).toEqual(
       `url("http://localhost/a.jpg")`,
     );
+  });
+
+  it.each([
+    ['https://example.com/sign-in', '../images/a.jpg'],
+    ['https://example.com/sign-in', '../../images/a.jpg'],
+    ['https://example.com/', '../images/a.jpg'],
+    ['https://example.com', '../images/a.jpg'],
+    ['https://example.com', 'images/a.jpg'],
+    ['https://example.com/app/sign-in', '../../../images/a.jpg'],
+  ])(
+    'keeps the host when the path climbs above the site root (%s, %s)',
+    (base, path) => {
+      expect(absolutifyURLs(`url("${path}")`, base)).toBe(
+        `url("https://example.com/images/a.jpg")`,
+      );
+    },
+  );
+
+  it.each([
+    ['about:blank', 'a.jpg', 'a.jpg'],
+    ['about:blank', '../a.jpg', 'a.jpg'],
+    ['css/style.css', '../../a.jpg', 'a.jpg'],
+  ])(
+    'resolves against a base without a host as before (%s, %s)',
+    (base, path, expected) => {
+      expect(absolutifyURLs(`url(${path})`, base)).toBe(`url(${expected})`);
+    },
+  );
+
+  it.each([
+    ['https://example.com/app/sign-in?layout=/wide/light', 'a.jpg'],
+    ['https://example.com/app/sign-in?layout=/wide/light', './a.jpg'],
+    ['https://example.com/app/x/sign-in?layout=/wide/light', '../a.jpg'],
+    ['https://example.com/app/sign-in?layout=/wide#/tab/one', 'a.jpg'],
+  ])('ignores slashes in the base query (%s, %s)', (base, path) => {
+    expect(absolutifyURLs(`url(${path})`, base)).toBe(
+      `url(https://example.com/app/a.jpg)`,
+    );
+  });
+
+  it('keeps the host of an inline style URL that climbs above the site root', () => {
+    const dom = new JSDOM('', { url: 'https://example.com/sign-in' });
+    try {
+      expect(
+        transformAttribute(
+          dom.window.document,
+          'div',
+          'style',
+          'background-image: url("../images/login/a.jpg")',
+        ),
+      ).toBe('background-image: url("https://example.com/images/login/a.jpg")');
+    } finally {
+      dom.window.close();
+    }
   });
 
   it.each(['', "'", '"'])(
@@ -199,6 +254,42 @@ describe('absolute url to stylesheet', () => {
   });
   it('can handle empty path', () => {
     expect(absolutifyURLs(`url('')`, href)).toEqual(`url('')`);
+  });
+
+  it.each(
+    [
+      { kind: 'a fragment-only reference', url: '#filter' },
+      {
+        kind: 'a blob url',
+        url: 'blob:http://localhost/0d2e6c0c-5b1f-4a39-9d3f-2b5a1b8b7c11',
+      },
+      {
+        kind: 'an uppercase blob url',
+        url: 'BLOB:http://localhost/0d2e6c0c-5b1f-4a39-9d3f-2b5a1b8b7c11',
+      },
+    ].flatMap((urlCase) =>
+      ['', "'", '"'].flatMap((quote) =>
+        ['', ' '].map((padding) => ({ ...urlCase, quote, padding })),
+      ),
+    ),
+  )(
+    'does not resolve $kind against the stylesheet (quote: "$quote", padding: "$padding")',
+    ({ url, quote, padding }) => {
+      const cssText = `fill: url(${quote}${padding}${url}${padding}${quote});`;
+      expect(absolutifyURLs(cssText, href)).toEqual(
+        `fill: url(${quote}${url}${quote});`,
+      );
+    },
+  );
+
+  it.each([
+    { kind: 'a relative path', url: './a.jpg' },
+    { kind: 'an absolute path', url: '/css/a.jpg' },
+    { kind: 'an external url', url: 'http://localhost/css/a.jpg' },
+  ])('ignores whitespace around $kind', ({ url }) => {
+    expect(absolutifyURLs(`url( ${url} )`, href)).toEqual(
+      'url(http://localhost/css/a.jpg)',
+    );
   });
 });
 
@@ -1032,6 +1123,24 @@ describe('canvas rr_dataURL with a configured canvas mask provider', () => {
     expect(prototypeToDataURL).toHaveBeenCalled();
   });
 
+  it('never reads a canvas tagged as rendered by a worker', () => {
+    // the recorder tags these in Firefox, where reading one can hang the page
+    const prototypeToDataURL = vi.spyOn(
+      HTMLCanvasElement.prototype,
+      'toDataURL',
+    );
+    const canvas = document.createElement('canvas');
+    (canvas as { __context?: string }).__context = 'offscreen';
+    canvas.toDataURL = vi.fn(() => 'data:image/webp;base64,pixels');
+
+    const sn = serializeCanvas(canvas, () => false);
+
+    expect(sn.tagName).toBe('canvas');
+    expect(sn.attributes.rr_dataURL).toBeUndefined();
+    expect(canvas.toDataURL).not.toHaveBeenCalled();
+    expect(prototypeToDataURL).not.toHaveBeenCalled();
+  });
+
   it('serializes a tainted 2d canvas without its pixels instead of throwing', () => {
     // a cross-origin draw taints the canvas, and the browser then refuses both
     // the blank check and the read
@@ -1100,6 +1209,64 @@ describe('canvas rr_dataURL with a configured canvas mask provider', () => {
     expect(sn.attributes.rr_dataURL).toBeUndefined();
     expect(toDataURL).not.toHaveBeenCalled();
     expect(prototypeToDataURL).not.toHaveBeenCalled();
+  });
+});
+
+describe('text masking in shadow DOM', () => {
+  it('masks shadow text under a masked host that has no light-DOM children', () => {
+    const host = document.createElement('div');
+    host.className = 'maskmask';
+    host.attachShadow({ mode: 'open' }).innerHTML = '<span>secret</span>';
+    document.body.appendChild(host);
+
+    const serialized = JSON.stringify(serializeNode(host));
+    document.body.removeChild(host);
+
+    expect(serialized).not.toContain('secret');
+    expect(serialized).toContain('******');
+  });
+});
+
+describe('text masking in a same-origin iframe', () => {
+  const maskedFrame = () => {
+    const iframe = document.createElement('iframe');
+    iframe.className = 'maskmask';
+    document.body.appendChild(iframe);
+    iframe.contentDocument!.body.innerHTML = '<p>secret</p>';
+    return iframe;
+  };
+
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('masks the document of a masked iframe in a full snapshot', async () => {
+    const iframe = maskedFrame();
+    const loaded: serializedNodeWithId[] = [];
+    serializeNodeWithId(iframe, {
+      doc: document,
+      mirror: new Mirror(),
+      blockClass: 'blockblock',
+      blockSelector: null,
+      maskTextClass: 'maskmask',
+      maskTextSelector: null,
+      skipChild: false,
+      inlineStylesheet: true,
+      slimDOMOptions: {},
+      onIframeLoad: (_iframe, node) => loaded.push(node),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(loaded).toHaveLength(1);
+    expect(JSON.stringify(loaded)).not.toContain('secret');
+    expect(JSON.stringify(loaded)).toContain('******');
+  });
+
+  it('masks text added later inside a masked iframe', () => {
+    const iframe = maskedFrame();
+    const text = iframe.contentDocument!.querySelector('p')!.firstChild!;
+
+    expect(needMaskingText(text, 'maskmask', null, true)).toBe(true);
   });
 });
 

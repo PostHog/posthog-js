@@ -6,7 +6,7 @@ const mock = vi.hoisted(() => ({
 }))
 
 vi.mock('react-native', () => ({
-  NativeModules: { PosthogReactNativePlugin: mock.nativeModule },
+  TurboModuleRegistry: { get: () => mock.nativeModule },
   NativeEventEmitter: class {},
   Platform: { OS: 'ios', select: (obj: any) => obj.ios ?? obj.default },
 }))

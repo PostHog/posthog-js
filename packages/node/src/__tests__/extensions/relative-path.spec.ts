@@ -29,6 +29,11 @@ describe('relative path modifier', () => {
       expected: 'data:text/javascript,console.log(1)',
     },
     { label: 'skips frames without filename', filename: undefined, expected: undefined },
+    {
+      label: 'leaves paths inside a compiled Bun executable unchanged',
+      filename: '/$bunfs/root/app',
+      expected: '/$bunfs/root/app',
+    },
     { label: 'leaves already-relative paths unchanged', filename: 'src/index.js', expected: 'src/index.js' },
     {
       label: 'handles paths outside the base path',

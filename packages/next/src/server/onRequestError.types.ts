@@ -1,4 +1,6 @@
 import type { PostHogOptions } from 'posthog-node'
+import type { ProjectTokenOptions } from '../shared/config.js'
+import type { ConsentConfig } from '../shared/cookie.js'
 
 export type NextRequestError = Error & { digest?: string }
 
@@ -30,9 +32,7 @@ export interface OnRequestErrorBeforeCaptureContext {
     properties: Record<string, unknown>
 }
 
-export interface OnRequestErrorOptions {
-    /** PostHog project API key. Defaults to NEXT_PUBLIC_POSTHOG_KEY. */
-    apiKey?: string
+export interface OnRequestErrorOptions extends ProjectTokenOptions {
     /** PostHog host. Defaults to NEXT_PUBLIC_POSTHOG_HOST, then https://us.i.posthog.com. */
     host?: string
     /** Additional posthog-node options for the server-side client. */
@@ -43,11 +43,7 @@ export interface OnRequestErrorOptions {
      * Consent options used when checking the PostHog opt-out cookie before capturing.
      * These mirror the browser SDK consent cookie options.
      */
-    consent?: {
-        consent_persistence_name?: string | null
-        opt_out_capturing_cookie_prefix?: string | null
-        opt_out_capturing_by_default?: boolean
-    }
+    consent?: ConsentConfig
     /**
      * Optionally add or override properties before capture. Return false to skip capture.
      */

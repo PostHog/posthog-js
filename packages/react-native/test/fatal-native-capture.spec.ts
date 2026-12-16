@@ -1,5 +1,5 @@
 import { Linking, AppState } from 'react-native'
-import { PostHog } from '../src'
+import { PostHog, PostHogPersistedProperty } from '../src'
 import { OptionalReactNativePlugin } from '../src/optional/OptionalPlugin'
 
 Linking.getInitialURL = vi.fn(() => Promise.resolve(null))
@@ -8,7 +8,6 @@ AppState.addEventListener = vi.fn()
 vi.mock('../src/optional/OptionalPlugin', () => ({
   OptionalReactNativePluginVersion: undefined,
   OptionalReactNativePlugin: {
-    start: vi.fn(() => Promise.resolve()),
     setup: vi.fn(() => Promise.resolve()),
     startSession: vi.fn(() => Promise.resolve()),
     endSession: vi.fn(() => Promise.resolve()),
@@ -20,6 +19,8 @@ vi.mock('../src/optional/OptionalPlugin', () => ({
     setOptOut: vi.fn(() => Promise.resolve()),
     captureFatalException: vi.fn(() => Promise.resolve()),
     markFatalExceptionHandled: vi.fn(() => Promise.resolve()),
+    reset: vi.fn(async () => {}),
+    getSessionReplayDebugProperties: vi.fn(async () => ({})),
   },
 }))
 
@@ -187,6 +188,11 @@ describe('fatal JavaScript exceptions captured through the native SDK', () => {
 
     mockPlugin.captureFatalException = undefined as any
     posthog = await readyClient({ enableSessionReplay: true })
+    // Native replay starts once a replay config is known, and the start is confirmed with native.
+    ;(OptionalReactNativePlugin as any).isEnabled.mockResolvedValue(true)
+    posthog.setPersistedProperty(PostHogPersistedProperty.SessionReplay, { endpoint: '/s/' })
+    await (posthog as any)._evaluateAndStartSessionReplay()
+    ;(OptionalReactNativePlugin as any).isEnabled.mockResolvedValue(false)
     const enqueued = observeEnqueuedExceptions(posthog)
 
     handler(new Error('js-fallback-keeps-keys'), true)
@@ -286,6 +292,81 @@ describe('fatal JavaScript exceptions captured through the native SDK', () => {
     const [distinctId, , properties] = mockPlugin.captureFatalException.mock.calls[0]
     expect(distinctId).toBe('user-42')
     expect(properties.redacted).toBe(true)
+  })
+
+  it('tells native the person is processed when the JS event leaves person processing on', async () => {
+    posthog = await readyClient({ personProfiles: 'identified_only' })
+    posthog.identify('user-42')
+    await (posthog as any)._eventsStorage.waitForPersist()
+
+    handler(new Error('identified'), true)
+    await vi.advanceTimersByTimeAsync(100)
+
+    expect(mockPlugin.captureFatalException.mock.calls[0][2].$process_person_profile).toBe(true)
+  })
+
+  it('tells native the JS identified state', async () => {
+    posthog = await readyClient()
+    posthog.identify('user-42')
+    await (posthog as any)._eventsStorage.waitForPersist()
+
+    handler(new Error('identified'), true)
+    await vi.advanceTimersByTimeAsync(100)
+
+    expect(mockPlugin.captureFatalException.mock.calls[0][2].$is_identified).toBe(true)
+  })
+
+  it('hands native a null $is_identified when the caller or a registered value is null', async () => {
+    posthog = await readyClient()
+    posthog.identify('user-42')
+    posthog.register({ $is_identified: null })
+    await (posthog as any)._eventsStorage.waitForPersist()
+
+    handler(new Error('identified'), true)
+    await vi.advanceTimersByTimeAsync(100)
+
+    const properties = mockPlugin.captureFatalException.mock.calls[0][2]
+    expect(properties).toHaveProperty('$is_identified', null)
+  })
+
+  it('keeps a personless JS exception personless on the native handoff', async () => {
+    posthog = await readyClient({ personProfiles: 'identified_only' })
+
+    handler(new Error('anonymous'), true)
+    await vi.advanceTimersByTimeAsync(100)
+
+    expect(mockPlugin.captureFatalException.mock.calls[0][2].$process_person_profile).toBe(false)
+  })
+
+  it('keeps the personless option over a before_send $process_person_profile on the native handoff', async () => {
+    posthog = await readyClient({
+      personProfiles: 'identified_only',
+      before_send: (event: any) =>
+        event?.event === '$exception'
+          ? { ...event, properties: { ...event.properties, $process_person_profile: true } }
+          : event,
+    })
+
+    handler(new Error('anonymous'), true)
+    await vi.advanceTimersByTimeAsync(100)
+
+    expect(mockPlugin.captureFatalException.mock.calls[0][2].$process_person_profile).toBe(false)
+  })
+
+  it('carries the options before_send set as their legacy properties', async () => {
+    posthog = await readyClient({
+      before_send: (event: any) =>
+        event && { ...event, options: { ...event.options, process_person_profile: false, cookieless_mode: true } },
+    })
+    posthog.identify('user-42')
+    await (posthog as any)._eventsStorage.waitForPersist()
+
+    handler(new Error('no consent'), true)
+    await vi.advanceTimersByTimeAsync(100)
+
+    const [, , properties] = mockPlugin.captureFatalException.mock.calls[0]
+    expect(properties.$process_person_profile).toBe(false)
+    expect(properties.$cookieless_mode).toBe(true)
   })
 
   it('does not capture an exception before_send rejected', async () => {

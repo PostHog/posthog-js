@@ -1,5 +1,5 @@
 import { PromptFetchError, Prompts } from '../src/prompts'
-import type { PromptApiResponse } from '../src/types'
+import type { PromptApiResponse, PromptVariables } from '../src/types'
 
 // Mock fetch globally
 const mockFetch = vi.fn()
@@ -990,6 +990,16 @@ describe('Prompts', () => {
   })
 
   describe('compile()', () => {
+    it.each<[string, PromptVariables, string]>([
+      ['你好，{{公司}}！{{unknown}}', { 公司: 'PostHog' }, '你好，PostHog！{{unknown}}'],
+      ['{{顧客.名前}}: {{注文-番号２}}', { '顧客.名前': '田中', '注文-番号２': 42 }, '田中: 42'],
+      ['{{prénom}} ordered {{café}}', { prénom: 'Éloïse', café: 'espresso' }, 'Éloïse ordered espresso'],
+    ])('should compile Unicode variable names in %s', (template, variables, expected) => {
+      const prompts = new Prompts({ personalApiKey: 'phx_test_key', projectApiKey: 'phc_test_key' })
+
+      expect(prompts.compile(template, variables)).toBe(expected)
+    })
+
     it('should replace a single variable', () => {
       const posthog = createMockPostHog()
       const prompts = new Prompts({ posthog })
@@ -1010,6 +1020,25 @@ describe('Prompts', () => {
       })
 
       expect(result).toBe('Hello, John! Welcome to Acme Corp. Your tier is premium.')
+    })
+
+    it('should leave variables named like inherited object properties unchanged', () => {
+      const posthog = createMockPostHog()
+      const prompts = new Prompts({ posthog })
+
+      const template = '{{constructor}} {{toString}} {{valueOf}} {{__proto__}} {{hasOwnProperty}}'
+
+      expect(prompts.compile(template, {})).toBe(template)
+      expect(prompts.compile(template, { name: 'World' })).toBe(template)
+    })
+
+    it('should replace a provided variable named like an inherited object property', () => {
+      const posthog = createMockPostHog()
+      const prompts = new Prompts({ posthog })
+
+      const result = prompts.compile('{{constructor}} and {{toString}}', { constructor: 'mine' })
+
+      expect(result).toBe('mine and {{toString}}')
     })
 
     it('should handle numbers', () => {

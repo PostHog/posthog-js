@@ -14,12 +14,15 @@ const lazyLoadedJSFiles = [
     'conversations',
     'logs',
     'surveys',
-    'product-tours',
     'exception-autocapture',
     'tracing-headers',
     'web-vitals',
     'web-vitals-with-attribution',
     'dead-clicks-autocapture',
+    'web-experiments',
+    'webmcp',
+    'metrics',
+    'network-metrics',
 ]
 
 export type WindowWithPostHog = typeof globalThis & {

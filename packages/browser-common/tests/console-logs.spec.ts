@@ -52,3 +52,22 @@ describe('shared console logs runtime', () => {
         expect(methods.debug).toBe(original)
     })
 })
+
+describe('console logs and PostHog internal warnings', () => {
+    it('does not capture the rejected-regex warning as a customer log', async () => {
+        const realWarn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const sink = { captureConsoleLog: vi.fn(), captureBufferedConsoleLog: vi.fn() }
+        const dispose = initializeLogs({ console, hostname: 'example.test', getCapturingLogs: () => sink })
+        try {
+            vi.resetModules()
+            const { isMatchingRegex } = await import('@posthog/core/surveys')
+            expect(isMatchingRegex('x', '^(logswarn\\w+)+$')).toBe(false)
+
+            expect(sink.captureConsoleLog).not.toHaveBeenCalled()
+            expect(realWarn).toHaveBeenCalledWith('[PostHog]', expect.stringContaining('^(logswarn\\w+)+$'))
+        } finally {
+            dispose()
+            realWarn.mockRestore()
+        }
+    })
+})

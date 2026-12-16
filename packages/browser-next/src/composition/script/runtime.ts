@@ -1,9 +1,9 @@
 import { createPostHog } from '../npm/index'
-import { analytics } from '../../products/analytics/analytics'
 import { createLogger } from '../../platform/logger'
 import type { PostHogOptions } from '../../core/types'
 
 const installation = Symbol.for('posthog.browser.snippet')
+
 type SnippetWindow = Window & { posthog?: unknown; [installation]?: boolean }
 
 /** Query options are deliberately limited to primitives; omitted options retain factory defaults. */
@@ -26,7 +26,18 @@ export function parseSnippetOptions(scriptUrl: string): PostHogOptions {
         if (value !== 'true' && value !== 'false') throw new Error('Invalid boolean option')
         options[key] = value === 'true'
     }
-    for (const key of ['storage', 'flags', 'logs', 'surveys', 'autocapture'] as const) {
+    for (const key of [
+        'storage',
+        'flags',
+        'logs',
+        'surveys',
+        'autocapture',
+        'webVitals',
+        'errorTracking',
+        'toolbar',
+        'conversations',
+        'sessionRecording',
+    ] as const) {
         if (!query.has(key)) continue
         if (query.get(key) !== 'false') throw new Error('Invalid disable option')
         options[key] = false
@@ -40,7 +51,7 @@ export async function startSnippet(scriptUrl: string, target: SnippetWindow): Pr
     try {
         const options = parseSnippetOptions(scriptUrl)
         target[installation] = reserved = true
-        const client = await createPostHog({ ...options, extensions: [analytics()] })
+        const client = await createPostHog(options)
         // Another installer may claim the global while optional modules initialize.
         if ('posthog' in target) {
             await client.dispose()
@@ -50,7 +61,7 @@ export async function startSnippet(scriptUrl: string, target: SnippetWindow): Pr
         target.dispatchEvent(new CustomEvent('posthog:ready', { detail: client }))
     } catch {
         // Never expose the script URL, token, or customer-controlled error text.
-        createLogger('PostHog script', true).error('initialization failed')
+        createLogger('PostHog script', { enabled: true }).error('initialization failed')
     } finally {
         if (reserved) delete target[installation]
     }

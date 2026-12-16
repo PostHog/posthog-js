@@ -1,14 +1,29 @@
 // Test for Expo SDK 55 where both the new File/Paths API and a working legacy subpath exist.
 // The new API should always be preferred over the legacy subpath.
 
-const { mockFileWrite, mockFileText, mockDocument, mockLegacyReadAsStringAsync, mockLegacyWriteAsStringAsync } =
-  vi.hoisted(() => ({
-    mockFileWrite: vi.fn(),
-    mockFileText: vi.fn().mockResolvedValue('stored-value'),
-    mockDocument: { uri: 'file:///mock-doc-dir/' },
-    mockLegacyReadAsStringAsync: vi.fn(),
-    mockLegacyWriteAsStringAsync: vi.fn(),
-  }))
+const {
+  mockFileWrite,
+  mockFileText,
+  mockFileDelete,
+  mockDocument,
+  mockCache,
+  mockAiDirectory,
+  mockLegacyReadAsStringAsync,
+  mockLegacyWriteAsStringAsync,
+} = vi.hoisted(() => ({
+  mockFileWrite: vi.fn(),
+  mockFileText: vi.fn().mockResolvedValue('stored-value'),
+  mockFileDelete: vi.fn(),
+  mockDocument: { uri: 'file:///mock-doc-dir/' },
+  mockCache: { uri: 'file:///mock-cache-dir/' },
+  mockAiDirectory: {
+    exists: true,
+    create: vi.fn(),
+    list: () => [{ name: 'a' }, { name: 'b' }],
+  },
+  mockLegacyReadAsStringAsync: vi.fn(),
+  mockLegacyWriteAsStringAsync: vi.fn(),
+}))
 
 // Mock expo-file-system main module (SDK 55): has new File/Paths API + deprecated legacy stubs
 vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
@@ -24,10 +39,15 @@ vi.mock('../src/optional/OptionalExpoFileSystem', () => ({
     // New API
     Paths: {
       document: mockDocument,
+      cache: mockCache,
     },
-    File: vi.fn().mockImplementation((_dir: any, _key: string) => ({
+    Directory: vi.fn().mockImplementation(() => mockAiDirectory),
+    File: vi.fn().mockImplementation((_dir: any, key: string) => ({
       text: mockFileText,
       write: mockFileWrite,
+      delete: mockFileDelete,
+      move: vi.fn(),
+      exists: key !== 'missing-key',
     })),
   },
 }))
@@ -49,7 +69,7 @@ vi.mock('react-native', () => ({
   Platform: { OS: 'ios' },
 }))
 
-import { buildOptimisticAsyncStorage } from '../src/native-deps'
+import { buildAiEventStorage, buildOptimisticAsyncStorage } from '../src/native-deps'
 import { OptionalExpoFileSystem } from '../src/optional/OptionalExpoFileSystem'
 
 describe('Expo SDK 55 - prefers new File API over working legacy subpath', () => {
@@ -60,18 +80,80 @@ describe('Expo SDK 55 - prefers new File API over working legacy subpath', () =>
     mockFileText.mockResolvedValue('stored-value')
   })
 
-  it('should use new File/Paths API even when legacy subpath is available', () => {
+  it('should use new File/Paths API even when legacy subpath is available', async () => {
     const storage = buildOptimisticAsyncStorage()
     expect(storage).toBeDefined()
 
     // Verify it uses new API
-    storage!.setItem('test-key', 'test-value')
+    await storage!.setItem('test-key', 'test-value')
     expect((OptionalExpoFileSystem as any).File).toHaveBeenCalledWith(mockDocument, 'test-key')
     expect(mockFileWrite).toHaveBeenCalledWith('test-value')
+    expect((OptionalExpoFileSystem as any).File).toHaveBeenCalledWith(mockDocument, 'test-key.tmp')
 
     // Legacy methods should NOT be called
     expect(mockLegacyReadAsStringAsync).not.toHaveBeenCalled()
     expect(mockLegacyWriteAsStringAsync).not.toHaveBeenCalled()
+  })
+
+  it("stores AI events in the project's folder in the cache directory, which is not backed up", async () => {
+    await buildAiEventStorage('tok')!.setItem('ai-key', 'ai-value')
+
+    expect((OptionalExpoFileSystem as any).Directory).toHaveBeenCalledWith(mockCache, 'posthog-ai/tok')
+    expect((OptionalExpoFileSystem as any).File).toHaveBeenCalledWith(mockAiDirectory, 'ai-key')
+    expect(mockAiDirectory.create).not.toHaveBeenCalled()
+    expect(mockLegacyWriteAsStringAsync).not.toHaveBeenCalled()
+  })
+
+  it('creates the AI folder before a write when it is missing, and lists it as empty until then', async () => {
+    const storage = buildAiEventStorage('tok')!
+    mockAiDirectory.exists = false
+    try {
+      expect(await storage.keys()).toEqual([])
+      await storage.setItem('ai-key', 'ai-value')
+      expect(mockAiDirectory.create).toHaveBeenCalledWith({ intermediates: true, idempotent: true })
+      expect(mockFileWrite).toHaveBeenCalledWith('ai-value')
+    } finally {
+      mockAiDirectory.exists = true
+    }
+  })
+
+  it('fails the write when the AI folder cannot be created', async () => {
+    const storage = buildAiEventStorage('tok')!
+    mockAiDirectory.exists = false
+    mockAiDirectory.create.mockImplementationOnce(() => {
+      throw new Error('no space')
+    })
+    try {
+      await expect(storage.setItem('ai-key', 'ai-value')).rejects.toThrow('no space')
+      expect(mockFileWrite).not.toHaveBeenCalled()
+    } finally {
+      mockAiDirectory.exists = true
+    }
+  })
+
+  it('deletes AI event files that exist and lists the AI folder', async () => {
+    const storage = buildAiEventStorage('tok')!
+    await storage.removeItem('ai-key')
+    await storage.removeItem('missing-key')
+
+    expect(mockFileDelete).toHaveBeenCalledTimes(1)
+    expect((OptionalExpoFileSystem as any).File).toHaveBeenCalledWith(mockAiDirectory, 'ai-key')
+    expect(await storage.keys()).toEqual(['a', 'b'])
+  })
+
+  it('has no AI event storage, and does not throw, when reading the cache directory throws', () => {
+    const paths = (OptionalExpoFileSystem as any).Paths
+    Object.defineProperty(paths, 'cache', {
+      configurable: true,
+      get: () => {
+        throw new Error('native module missing')
+      },
+    })
+    try {
+      expect(buildAiEventStorage('tok')).toBeUndefined()
+    } finally {
+      Object.defineProperty(paths, 'cache', { configurable: true, writable: true, value: mockCache })
+    }
   })
 
   it('should read using new File API, not legacy', async () => {

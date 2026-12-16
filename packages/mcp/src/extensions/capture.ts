@@ -68,6 +68,9 @@ export function captureEvent(
     // client surface to this event.
     clientUserAgent: eventInput.clientUserAgent,
     vendorClient: eventInput.vendorClient,
+    // The request's own declaration, so like the header-borne fields there is
+    // deliberately no sessionInfo fallback.
+    clientCapabilities: eventInput.clientCapabilities,
     identifyActorGivenId: sessionInfo.identifyActorGivenId,
     identifyActorData: sessionInfo.identifyActorData,
     groups: sessionInfo.identifyActorGroups,
@@ -79,6 +82,9 @@ export function captureEvent(
     toolCategory: eventInput.toolCategory,
     toolDescription: eventInput.toolDescription,
     listedToolNames: eventInput.listedToolNames,
+    inputRequestMethods: eventInput.inputRequestMethods,
+    inputRequests: eventInput.inputRequests,
+    inputResponses: eventInput.inputResponses,
     parameters: eventInput.parameters,
     response: eventInput.response,
     userIntent: eventInput.userIntent,
@@ -97,6 +103,7 @@ export function captureEvent(
     error: eventInput.error,
     errorType: eventInput.errorType,
     errorStatus: eventInput.errorStatus,
+    withholdErrorText: eventInput.withholdErrorText,
     conversationId: eventInput.conversationId,
     properties: eventInput.properties,
     eventOptions: eventInput.eventOptions,

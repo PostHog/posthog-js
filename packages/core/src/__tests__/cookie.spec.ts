@@ -183,6 +183,28 @@ describe('isOptedOut', () => {
     const cookies = makeCookies({ __ph_opt_in_out_phc_test: '1' })
     expect(isOptedOut(cookies, 'phc_test', { opt_out_capturing_by_default: true })).toBe(false)
   })
+
+  it.each(['', 'pending', 'unknown'])(
+    'treats empty or unrecognized cookie value %j as pending and defers to opt_out_capturing_by_default',
+    (cookieValue) => {
+      const cookies = makeCookies({ __ph_opt_in_out_phc_test: cookieValue })
+      expect(isOptedOut(cookies, 'phc_test')).toBe(false)
+      expect(isOptedOut(cookies, 'phc_test', { opt_out_capturing_by_default: false })).toBe(false)
+      expect(isOptedOut(cookies, 'phc_test', { opt_out_capturing_by_default: true })).toBe(true)
+    }
+  )
+
+  it.each([
+    ['1', false],
+    ['true', false],
+    ['yes', false],
+    ['0', true],
+    ['false', true],
+    ['no', true],
+  ])('honors explicit cookie value %s when opt_out_capturing_by_default is true', (cookieValue, expected) => {
+    const cookies = makeCookies({ __ph_opt_in_out_phc_test: cookieValue })
+    expect(isOptedOut(cookies, 'phc_test', { opt_out_capturing_by_default: true })).toBe(expected)
+  })
 })
 
 describe('serializePostHogCookie', () => {
