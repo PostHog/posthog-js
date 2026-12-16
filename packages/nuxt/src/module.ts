@@ -3,7 +3,14 @@ import type { Nitro, NitroConfig } from 'nitropack/types'
 import type { PostHogConfig } from 'posthog-js'
 import type { PostHogOptions } from 'posthog-node'
 import type {} from 'nuxt/app'
-import { buildHogEnv, hogStdio, resolveCliBinaryPath, spawnLocal } from '@posthog/plugin-utils'
+import {
+  buildHogEnv,
+  hogMissingCredentials,
+  hogStdio,
+  MISSING_CREDENTIALS_WARNING,
+  resolveCliBinaryPath,
+  spawnLocal,
+} from '@posthog/plugin-utils'
 import { sep } from 'node:path'
 import { existsSync } from 'node:fs'
 import { readdir, rm } from 'node:fs/promises'
@@ -43,6 +50,9 @@ interface SourcemapsConfig {
   /**
    * Fail the build when PostHog cannot process or upload the sourcemaps, for example because the
    * personal API key is invalid. Defaults to `true`; set it to `false` to log the error and continue the build.
+   * A build that gives hog no credentials (no personal API key, no `hog auth login`, no CI trust policy that
+   * covers the run) skips the upload and continues either way. That includes a CI run whose trust policy
+   * stopped matching, which hog can't tell from a run the policy leaves out, such as a pull request.
    */
   failOnError?: boolean
 }
@@ -171,16 +181,20 @@ export default defineNuxtModule<ModuleOptions>({
     let isBuildProcess = false
     let publicSourcemapsUploaded = false
     let publicSourcemapsError: unknown
-    let sourcemapsError: unknown
+    let serverSourcemapsError: unknown
+    // Maps that were neither uploaded nor deleted, which would ship with the build.
+    let undeletedSourcemapsError: unknown
+
+    const hogEnvOptions = {
+      host: normalizedHost,
+      projectId: sourcemapsConfig.projectId,
+      personalApiKey: normalizePersonalApiKey(sourcemapsConfig.personalApiKey),
+      logLevel: sourcemapsConfig.logLevel,
+    }
 
     const hogRunner = () => {
       const cliBinaryPath = resolveCliBinaryPath(options.cliBinaryPath || undefined)
-      const cliEnv = buildHogEnv({
-        host: normalizedHost,
-        projectId: sourcemapsConfig.projectId,
-        personalApiKey: normalizePersonalApiKey(sourcemapsConfig.personalApiKey),
-        logLevel: sourcemapsConfig.logLevel,
-      })
+      const cliEnv = buildHogEnv(hogEnvOptions)
       return async (args: string[]) => {
         await spawnLocal(cliBinaryPath, args, {
           env: cliEnv,
@@ -191,6 +205,14 @@ export default defineNuxtModule<ModuleOptions>({
     }
 
     const cliRunner = hogRunner()
+    // hog prints why it stopped, so a skip for missing credentials only adds that the build continues.
+    const logSourcemapsError = (context: string, error: unknown) => {
+      if (hogMissingCredentials(error, hogEnvOptions)) {
+        console.warn(`[PostHog] ${MISSING_CREDENTIALS_WARNING}`)
+      } else {
+        console.error(context, error)
+      }
+    }
 
     nuxt.hook('nitro:build:public-assets', async () => {
       isBuildProcess = true
@@ -214,10 +236,13 @@ export default defineNuxtModule<ModuleOptions>({
         publicSourcemapsUploaded = true
       } catch (error) {
         publicSourcemapsError = error
-        console.error('Failed to process public sourcemaps:', error)
+        logSourcemapsError('Failed to process public sourcemaps:', error)
         // Nitro lists the maps in its public-asset manifest after this hook, so they cannot be
         // deleted later without breaking the server (#4275). Delete them now so they don't ship.
-        if (deleteAfterUpload) await deleteSourcemaps(publicDir)
+        if (deleteAfterUpload) {
+          const undeleted = await deleteSourcemaps(publicDir)
+          undeletedSourcemapsError ??= undeleted
+        }
       }
     })
 
@@ -226,7 +251,6 @@ export default defineNuxtModule<ModuleOptions>({
       if (!isBuildProcess || !serverDir || !publicDir) return
       // Each directory is handled on its own: a failing server command must not skip the
       // public upload retry, which runs when the early upload failed and the maps were kept.
-      let serverSourcemapsError: unknown
       try {
         // Nitro reports a serverDir for every build but only writes one when it builds a
         // server bundle. `ssr: false` still builds one, so read the directory on disk
@@ -238,35 +262,47 @@ export default defineNuxtModule<ModuleOptions>({
         }
       } catch (error) {
         serverSourcemapsError = error
-        console.error(`Failed to process or upload server sourcemaps (${serverDir}):`, error)
+        logSourcemapsError(`Failed to process or upload server sourcemaps (${serverDir}):`, error)
+        // hog deletes maps only after it uploads them.
+        if (deleteAfterUpload) {
+          const undeleted = await deleteSourcemaps(serverDir)
+          undeletedSourcemapsError ??= undeleted
+        }
       }
       if (!publicSourcemapsUploaded && !deleteAfterUpload) {
         try {
           await cliRunner(getUploadArgs(publicDir, sourcemapsConfig))
           publicSourcemapsError = undefined
         } catch (error) {
-          console.error(`Failed to upload public sourcemaps (${publicDir}):`, error)
+          publicSourcemapsError = error
+          logSourcemapsError(`Failed to upload public sourcemaps (${publicDir}):`, error)
         }
       }
-      sourcemapsError = serverSourcemapsError ?? publicSourcemapsError
     })
 
-    if (sourcemapsConfig.failOnError ?? true) {
-      // A throwing close hook skips the close hooks after it, such as the one that disposes Nitro's
-      // storage, so the build fails once every close hook has run.
-      nuxt.hooks.afterEach((event: { name: string }) => {
-        if (event.name !== 'close' || !sourcemapsError) return
-        const error = sourcemapsError
-        sourcemapsError = undefined
-        const message = error instanceof Error ? error.message : String(error)
-        throw new Error(
-          `PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): ${message}`,
-          {
-            cause: error,
-          }
-        )
-      })
-    }
+    const failOnError = sourcemapsConfig.failOnError ?? true
+    // A throwing close hook skips the close hooks after it, such as the one that disposes Nitro's
+    // storage, so the build fails once every close hook has run.
+    nuxt.hooks.afterEach((event: { name: string }) => {
+      if (event.name !== 'close') return
+      const undeleted = undeletedSourcemapsError
+      // A build can't log in, so missing credentials never fail it. Each directory's failure counts
+      // on its own, so one that only lacked credentials can't hide another that failed.
+      const failure = [serverSourcemapsError, publicSourcemapsError].find(
+        (error) => error !== undefined && !hogMissingCredentials(error, hogEnvOptions)
+      )
+      undeletedSourcemapsError = serverSourcemapsError = publicSourcemapsError = undefined
+      // Maps that were neither uploaded nor deleted would ship, so this fails even with failOnError: false.
+      if (undeleted) throw undeleted
+      if (!failOnError || failure === undefined) return
+      const message = failure instanceof Error ? failure.message : String(failure)
+      throw new Error(
+        `PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): ${message}`,
+        {
+          cause: failure,
+        }
+      )
+    })
   },
 })
 
@@ -302,21 +338,33 @@ async function hasSourcemaps(directory: string) {
   }
 }
 
+// Deletes the maps hog didn't upload. Returns an error naming what it couldn't delete, because
+// those maps would ship with the build.
 async function deleteSourcemaps(directory: string) {
   try {
     const sourcemaps = await findSourcemaps(directory)
     const results = await Promise.allSettled(sourcemaps.map((file) => rm(`${directory}${sep}${file}`, { force: true })))
-    results.forEach((result, index) => {
-      if (result.status === 'rejected') {
-        console.error(`Failed to delete sourcemap (${sourcemaps[index]}):`, result.reason)
-      }
+    const undeleted = results.flatMap((result, index) => {
+      if (result.status === 'fulfilled') return []
+      console.error(`Failed to delete sourcemap (${sourcemaps[index]}):`, result.reason)
+      return [`${directory}${sep}${sourcemaps[index]}`]
     })
     console.warn(
-      `Deleted ${results.filter((result) => result.status === 'fulfilled').length} public sourcemaps because the sourcemap upload failed and deleteAfterUpload is enabled.`
+      `Deleted ${results.length - undeleted.length} sourcemaps in ${directory} because they were not uploaded and deleteAfterUpload is enabled.`
     )
+    if (undeleted.length > 0) {
+      return new Error(
+        `PostHog sourcemaps were not uploaded and could not be deleted, so the build was stopped to avoid publishing them: ${undeleted.join(', ')}`
+      )
+    }
   } catch (error) {
     console.error(`Failed to delete sourcemaps (${directory}):`, error)
+    return new Error(
+      `PostHog sourcemaps were not uploaded, and ${directory} could not be read to delete them, so the build was stopped to avoid publishing them.`,
+      { cause: error }
+    )
   }
+  return undefined
 }
 
 /** A JavaScript config can still pass options removed in 2.0.0, which would otherwise be ignored. */

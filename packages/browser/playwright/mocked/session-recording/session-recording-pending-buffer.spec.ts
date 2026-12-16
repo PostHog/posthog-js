@@ -1,4 +1,5 @@
 import { expect, test, WindowWithPostHog } from '../utils/posthog-playwright-test-base'
+import { pollUntilEventCaptured } from '../utils/event-capture-utils'
 import { waitForSessionRecordingToStart } from '../utils/setup'
 import { Page } from '@playwright/test'
 
@@ -35,7 +36,9 @@ for (const nextToken of ['project-a', 'project-b']) {
         page,
         context,
     }) => {
-        await page.clock.install()
+        // Only the recorded activity timestamps need to be controlled. Keep the flush timer real.
+        const minimumDuration = remoteConfig.sessionRecording.minimumDurationMilliseconds
+        await page.clock.setFixedTime(Date.now())
         await context.route('**/replay-pending-buffer/*', (route) => {
             const label = new URL(route.request().url()).pathname.endsWith('/a') ? 'PAGE_A' : 'PAGE_B'
             return route.fulfill({
@@ -62,7 +65,7 @@ for (const nextToken of ['project-a', 'project-b']) {
             ph.persistence!.register({ $session_recording_remote_config: legacyConfig })
             return { ...ids, now: Date.now() }
         })
-        expect(previous.now - previous.sessionStartTimestamp).toBeLessThan(2000)
+        expect(previous.now - previous.sessionStartTimestamp).toBeLessThan(minimumDuration)
         expect((await page.capturedEvents()).filter((event) => event.event === '$snapshot')).toEqual([])
 
         let releaseConfig!: () => void
@@ -89,9 +92,10 @@ for (const nextToken of ['project-a', 'project-b']) {
         )
         expect(current.sessionId).toBe(previous.sessionId)
         expect(current.windowId).toBe(previous.windowId)
-        await page.clock.runFor(2500)
+        // Replay checks the last snapshot's timestamp, not the time the buffer is flushed.
+        await page.clock.setFixedTime(previous.sessionStartTimestamp + minimumDuration + 1)
         await page.locator('button').click()
-        await page.clock.runFor(3000)
+        await pollUntilEventCaptured(page, '$snapshot')
 
         const snapshots = (await page.capturedEvents()).filter((event) => event.event === '$snapshot')
         expect(snapshots.length).toBeGreaterThan(0)

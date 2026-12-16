@@ -12,7 +12,8 @@ export const EXTENSION_FILES = [
     'intercom-integration.js',
     'lazy-recorder.js',
     'logs.js',
-    'product-tours.js',
+    'metrics.js',
+    'network-metrics.js',
     'recorder.js',
     'surveys.js',
     'tracing-headers.js',
@@ -20,6 +21,8 @@ export const EXTENSION_FILES = [
     'web-vitals-with-attribution-soft-navs.js',
     'web-vitals-with-attribution.js',
     'web-vitals.js',
+    'web-experiments.js',
+    'webmcp.js',
 ]
 
 // Same length as a real `sha384-` value, so replacing it keeps every source-map column valid.

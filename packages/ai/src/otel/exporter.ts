@@ -1,15 +1,13 @@
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http'
 import type { ReadableSpan } from './types'
 
-import { redactSpan } from './redact'
-import { stripContent } from './privacy'
+import { prepareSpan } from './prepare'
+import { EXPORT_FAILED, EXPORT_SUCCESS, exportSequentially, type ExportResultCallback } from './export'
+import { packSpans } from './size'
 import { isAISpan } from './spans'
 import { warnIfPostHogAiGatewayOtelAttributes } from '../gatewayWarning'
 
 const DEFAULT_OTEL_HOST = 'https://us.i.posthog.com'
-// OpenTelemetry's ExportResultCode.SUCCESS is 0. Keep this local so loading the
-// published subpath does not require the exporter package's transitive dependencies.
-const EXPORT_SUCCESS = 0
 
 function normalizeToken(value?: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
@@ -43,6 +41,8 @@ export type PostHogTraceExporterOptions = {
   host?: string
   /** Drop prompts, outputs, tool arguments and results, and error messages from exported spans. Defaults to false. */
   privacyMode?: boolean
+  /** Keep base64 media in exported spans instead of replacing it with placeholders. Defaults to false. */
+  enableFullAiCapture?: boolean
 }
 
 /**
@@ -79,6 +79,9 @@ export type PostHogTraceExporterOptions = {
 export class PostHogTraceExporter extends OTLPTraceExporter {
   private readonly disabled: boolean
   private readonly privacyMode: boolean
+  private readonly fullAiCapture: boolean
+  private readonly pendingExports = new Set<Promise<void>>()
+  private shutdownPromise?: Promise<void>
 
   constructor(options: PostHogTraceExporterOptions) {
     const token = normalizeToken(options.projectToken)
@@ -95,12 +98,17 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
 
     this.disabled = disabled
     this.privacyMode = options.privacyMode === true
+    this.fullAiCapture = options.enableFullAiCapture === true
     if (this.disabled) {
       console.warn('[PostHogTraceExporter] projectToken is missing or blank; the exporter will be disabled.')
     }
   }
 
-  override export(spans: ReadableSpan[], resultCallback: (result: { code: number; error?: Error }) => void): void {
+  override export(spans: ReadableSpan[], resultCallback: ExportResultCallback): void {
+    if (this.shutdownPromise) {
+      resultCallback({ code: EXPORT_FAILED, error: new Error('PostHog trace exporter is shut down') })
+      return
+    }
     if (this.disabled) {
       // Intentionally report success: missing or blank tokens disable exporting as a compatibility no-op.
       // Reporting failure would make OpenTelemetry treat every span as an export error.
@@ -116,7 +124,37 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
     for (const span of aiSpans) {
       warnIfPostHogAiGatewayOtelAttributes(span.attributes)
     }
-    const shareable = this.privacyMode ? aiSpans.map(stripContent) : aiSpans
-    super.export(shareable.map(redactSpan), resultCallback)
+    const prepared = aiSpans.flatMap(
+      (span) => prepareSpan(span, { privacyMode: this.privacyMode, fullAiCapture: this.fullAiCapture }) ?? []
+    )
+    this.exportInChunks(prepared, resultCallback)
+  }
+
+  // The base exporter only awaits requests already in flight, so shutdown and forceFlush
+  // first wait for chunks that are not sent yet.
+  override shutdown(): Promise<void> {
+    this.shutdownPromise ??= Promise.all(this.pendingExports).then(() => super.shutdown())
+    return this.shutdownPromise
+  }
+
+  override async forceFlush(): Promise<void> {
+    await Promise.all(this.pendingExports)
+    await super.forceFlush()
+  }
+
+  // Sends requests that fit capture's limits one after another; the callback runs once.
+  private exportInChunks(spans: ReadableSpan[], resultCallback: ExportResultCallback): void {
+    let markDone!: () => void
+    const pending = new Promise<void>((resolve) => (markDone = resolve))
+    this.pendingExports.add(pending)
+    exportSequentially(
+      packSpans(spans),
+      (chunk, done) => super.export(chunk, done),
+      (result) => {
+        this.pendingExports.delete(pending)
+        markDone()
+        resultCallback(result)
+      }
+    )
   }
 }

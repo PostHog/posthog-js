@@ -231,8 +231,8 @@ describe('the config version 2 evaluator', () => {
       [`${VALUE_CORPUS} parse_error`]: 11,
       [`${EXPERIMENT_CORPUS} success`]: 59,
       [`${EXPERIMENT_CORPUS} parse_error`]: 13,
-      [`${LOCAL_CORPUS} success`]: 7,
-      [`${LOCAL_CORPUS} error`]: 1,
+      [`${LOCAL_CORPUS} success`]: 11,
+      [`${LOCAL_CORPUS} error`]: 4,
     })
     expect(
       count(
@@ -242,8 +242,8 @@ describe('the config version 2 evaluator', () => {
         })
       )
     ).toEqual({
-      conclusive: 222,
-      'inconclusive missing_context': 7,
+      conclusive: 226,
+      'inconclusive missing_context': 10,
       'inconclusive unsupported_definition': 41,
       [NOT_APPLICABLE]: 3,
     })
@@ -269,7 +269,7 @@ describe('the config version 2 evaluator', () => {
       [`${EXPERIMENT_CORPUS} white_box`]: 10,
       [`${EXPERIMENT_CORPUS} parser`]: 13,
       [`${LOCAL_CORPUS} flag_disabled`]: 6,
-      [`${LOCAL_CORPUS} context`]: 2,
+      [`${LOCAL_CORPUS} context`]: 9,
     })
   })
 

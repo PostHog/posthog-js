@@ -91,6 +91,7 @@ describe('require_subresource_integrity callers', () => {
     })
 
     it('disables each lazily loaded feature without throwing or retrying', () => {
+        Object.defineProperty(document, 'modelContext', { configurable: true, value: { registerTool: vi.fn() } })
         const { posthog, onCapture } = init(
             {
                 advanced_disable_flags: true,
@@ -100,19 +101,21 @@ describe('require_subresource_integrity callers', () => {
                 capture_performance: { web_vitals: true },
                 tracing_headers: ['example.com'],
                 logs: { captureConsoleLogs: true },
-                disable_product_tours: false,
                 disable_conversations: false,
                 integrations: { intercom: true, crispChat: true },
+                disable_web_experiments: false,
+                capture_webmcp: true,
+                metrics: { network: true },
             },
             {
                 sessionRecording: { endpoint: '/s/' },
                 surveys: true,
-                productTours: true,
                 conversations: { enabled: true, token: 'conversations-token' } as any,
                 capturePerformance: { web_vitals: true },
                 logs: { captureConsoleLogs: true } as any,
             }
         )
+        posthog.metrics.count('lazy')
 
         const kinds = loadedKinds()
         for (const kind of [
@@ -122,10 +125,13 @@ describe('require_subresource_integrity callers', () => {
             'web-vitals-with-attribution',
             'logs',
             'conversations',
-            'product-tours',
             'tracing-headers',
             'intercom-integration',
             'crisp-chat-integration',
+            'web-experiments',
+            'webmcp',
+            'metrics',
+            'network-metrics',
         ]) {
             expect(kinds).toContain(kind)
         }
@@ -139,6 +145,7 @@ describe('require_subresource_integrity callers', () => {
         )
         vi.advanceTimersByTime(60_000)
         expect(loadedKinds()).toHaveLength(kinds.length)
+        Reflect.deleteProperty(document, 'modelContext')
     })
 
     it('keeps its own loader when another core replaces the shared global', () => {

@@ -5,7 +5,7 @@ import {
     SDK_DEBUG_REPLAY_TRIGGER_GROUPS_COUNT,
 } from '@posthog/browser-common/replay/replay-constants'
 import type { ReplayTriggerHost } from '@posthog/browser-common/replay/trigger-matching'
-import { FeatureFlagsExtension, type FeatureFlags } from '../flags/flags-token'
+import { FeatureFlagsExtension } from '../flags/flags-token'
 import type { FeatureFlagResult } from '../flags/flags-options'
 import type { IPostHog } from '../../core/types'
 
@@ -24,7 +24,7 @@ export interface ReplayDebugHost extends ReplayTriggerHost {
 /**
  * Adapts the client to the shared trigger matching: persisted replay decisions live in the client's
  * key-value store, required debug properties are registered for the session, optional ones are kept for
- * the recorder to report, and the linked flag reads the feature flags product when it is installed.
+ * the recorder to report, and the linked flag observes the feature flags product when it is installed.
  */
 export const createReplayTriggerHost = (client: IPostHog): ReplayDebugHost => {
     // status reads report trigger states on every replay event, so persist only the changes
@@ -41,7 +41,6 @@ export const createReplayTriggerHost = (client: IPostHog): ReplayDebugHost => {
         const required = changed.filter(([key]) => !OPTIONAL_DEBUG_PROPERTIES.includes(key))
         if (required.length) client.registerForSession(Object.fromEntries(required))
     }
-    let featureFlagsProduct: FeatureFlags | undefined
     const variantsOf = (results: FeatureFlagResult[]): Record<string, string | boolean> => {
         const variants: Record<string, string | boolean> = {}
         for (const result of results) {
@@ -56,11 +55,10 @@ export const createReplayTriggerHost = (client: IPostHog): ReplayDebugHost => {
             .resolveExtension(FeatureFlagsExtension)
             .then((flags) => {
                 if (!active || !flags) return
-                featureFlagsProduct = flags
-                subscription = flags.onFeatureFlags((results, errorsLoading) => {
+                subscription = flags.onFeatureFlags((results) => {
                     if (!active) return
                     const variants = variantsOf(results)
-                    callback(Object.keys(variants), variants, { errorsLoading })
+                    callback(Object.keys(variants), variants)
                 })
                 // the immediate callback can stop replay before the subscription is assigned
                 if (!active) subscription.dispose()
@@ -80,11 +78,6 @@ export const createReplayTriggerHost = (client: IPostHog): ReplayDebugHost => {
             unregister: (key) => client.kv.remove(key),
         },
         onFeatureFlags,
-        is_capturing: () => client.canCapture,
-        featureFlags: {
-            getFlagVariants: () => variantsOf(featureFlagsProduct?.getAllFeatureFlags() ?? []),
-            getFeatureFlag: (key) => featureFlagsProduct?.getFeatureFlag(key),
-        },
         optionalDebugProperties: () =>
             registered.sessionId === client.session?.sessionId
                 ? Object.fromEntries(

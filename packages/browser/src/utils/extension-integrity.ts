@@ -8,7 +8,8 @@ export const EXTENSION_INTEGRITY: Record<string, string> = {
     'intercom-integration.js': 'sha384-~intercom-integration.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'lazy-recorder.js': 'sha384-~lazy-recorder.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'logs.js': 'sha384-~logs.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
-    'product-tours.js': 'sha384-~product-tours.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+    'metrics.js': 'sha384-~metrics.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+    'network-metrics.js': 'sha384-~network-metrics.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'recorder.js': 'sha384-~recorder.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'surveys.js': 'sha384-~surveys.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'tracing-headers.js': 'sha384-~tracing-headers.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
@@ -17,4 +18,6 @@ export const EXTENSION_INTEGRITY: Record<string, string> = {
         'sha384-~web-vitals-with-attribution-soft-navs.js~~~~~~~~~~~~~~~~~~~~~~~',
     'web-vitals-with-attribution.js': 'sha384-~web-vitals-with-attribution.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
     'web-vitals.js': 'sha384-~web-vitals.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+    'web-experiments.js': 'sha384-~web-experiments.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
+    'webmcp.js': 'sha384-~webmcp.js~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~',
 }

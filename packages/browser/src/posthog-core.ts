@@ -51,7 +51,6 @@ import {
     SurveyEventProperties,
     type SurveyRenderReason,
 } from '@posthog/browser-common'
-import { ProductTourEventName, ProductTourEventProperties } from './posthog-product-tours-types'
 import { RateLimiter } from './rate-limiter'
 import { RemoteConfigLoader } from './remote-config'
 import { sendRequest, enableRequestSending } from './request-dispatch'
@@ -401,6 +400,11 @@ export const defaultConfig = (defaults?: ConfigDefaults): PostHogConfig => ({
     feature_flag_request_max_retries: 1,
     surveys_request_timeout_ms: SURVEYS_REQUEST_TIMEOUT_MS,
     on_request_error: (res) => {
+        if (res.statusCode === 0) {
+            // No HTTP response. The transport and the retry queue already log these (as warnings,
+            // since they are expected and retried), so there is nothing to add here.
+            return
+        }
         const error = 'Bad HTTP status: ' + res.statusCode + ' ' + res.text
         logger.error(error)
     },
@@ -501,6 +505,11 @@ class DeprecatedWebPerformanceObserver {
  */
 export class PostHog implements PostHogInterface {
     static __defaultExtensionClasses: PostHogConfig['__extensionClasses'] = {}
+    // Set by the slim entrypoint only, so bundles with default extensions leave the warning table out.
+    static __warnIfExtensionsMissing?: (
+        userConfig: Partial<PostHogConfig>,
+        ext: NonNullable<PostHogConfig['__extensionClasses']>
+    ) => void
 
     __loaded: boolean
     config: PostHogConfig
@@ -534,6 +543,7 @@ export class PostHog implements PostHogInterface {
     exceptionObserver?: ExceptionObserver
     deadClicksAutocapture?: DeadClicksAutocapture
     historyAutocapture?: HistoryAutocapture
+    /** @deprecated Product tours has been removed. Every method is a no-op. */
     productTours?: PostHogProductTours
     webMCP?: WebMCP
 
@@ -579,6 +589,7 @@ export class PostHog implements PostHogInterface {
     private _hasStableInitialDistinctId = false
     private _hasWarnedAboutVolatileIdentity = false
     private _hasWarnedAboutMissingHistoryAutocapture = false
+    private _hasWarnedAboutMissingExtensions = false
     private _isConsentTransition = false
 
     private _removeExtension<T extends Extension>(extension: T | undefined): void {
@@ -644,6 +655,16 @@ export class PostHog implements PostHogInterface {
                 "__extensionClasses: { historyAutocapture: AnalyticsExtensions.historyAutocapture } from 'posthog-js/dist/extension-bundles', " +
                 'or set capture_pageview: true to capture page loads only.'
         )
+    }
+
+    // The same silent failure as above, for options the app itself set at init. Remote config can turn
+    // features on too, but a site that never asked for them loses nothing without their extension.
+    private _warnIfConfiguredExtensionsMissing(ext: PostHogConfig['__extensionClasses'] = {}): void {
+        if (this._hasWarnedAboutMissingExtensions || !this._originalUserConfig) {
+            return
+        }
+        this._hasWarnedAboutMissingExtensions = true
+        PostHog.__warnIfExtensionsMissing?.(this._originalUserConfig, ext)
     }
 
     private _warnIfVolatileIdentityWithoutStableId(): void {
@@ -1339,6 +1360,7 @@ export class PostHog implements PostHogInterface {
             this._extensions.push((this.historyAutocapture = new ext.historyAutocapture(this)))
         }
         this._warnIfHistoryAutocaptureMissing()
+        this._warnIfConfiguredExtensionsMissing(ext)
         if (ext.tracingHeaders) {
             this._extensions.push((this.tracingHeaders = new ext.tracingHeaders(this)))
         }
@@ -2197,16 +2219,6 @@ export class PostHog implements PostHogInterface {
             data.$set = {
                 ...data.$set,
                 [SurveyEventProperties.SURVEY_LAST_SEEN_DATE]: new Date().toISOString(),
-            }
-        }
-
-        if (event_name === ProductTourEventName.SHOWN) {
-            const tourType = properties?.[ProductTourEventProperties.TOUR_TYPE]
-            if (tourType) {
-                data.$set = {
-                    ...data.$set,
-                    [`${ProductTourEventProperties.TOUR_LAST_SEEN_DATE}/${tourType}`]: new Date().toISOString(),
-                }
             }
         }
 
@@ -4110,6 +4122,7 @@ export class PostHog implements PostHogInterface {
         // opted out by default that flips capturing back off, and nothing else surfaces it: events
         // are dropped with no error. Warn instead of failing silently.
         const wasCapturing = this.is_capturing()
+        const wasOptedOut = this.has_opted_out_capturing()
         this.exceptionObserver?.reset()
 
         if (!isConsentTransition) {
@@ -4214,6 +4227,10 @@ export class PostHog implements PostHogInterface {
         // cookieless opt-in transition), loadIfEnabled() waits and opt_in_capturing() loads it.
         if (this._lastRemoteConfig) {
             this.conversations?.onRemoteConfig(this._lastRemoteConfig)
+        }
+
+        if (!isConsentTransition && wasOptedOut) {
+            this._startReplayIfConsentAllows()
         }
 
         // Reload feature flags for the reset user, just like identify()
@@ -4583,6 +4600,7 @@ export class PostHog implements PostHogInterface {
             this.tracingHeaders?.startIfEnabledOrStop()
             this.autocapture?.startIfEnabled()
             this.heatmaps?.startIfEnabled()
+            this.webVitalsAutocapture?.startIfEnabledOrStop()
             if ('capture_pageview' in config || 'disable_capture_url_hashes' in config) {
                 this.historyAutocapture?.startIfEnabledOrStop()
             }
@@ -5073,7 +5091,6 @@ export class PostHog implements PostHogInterface {
         if (!this.is_capturing()) {
             this.logs?._onOptOut()
             this.heatmaps?.discardPending()
-            this.sessionRecording?.discardHeldDataOnStop()
             this.exceptionObserver?.reset()
         }
 
@@ -5216,6 +5233,8 @@ export class PostHog implements PostHogInterface {
      * @remarks
      * Disables event tracking and data persistence (cookies/localStorage) for this PostHog instance.
      * If `opt_out_persistence_by_default` is true, SDK persistence will also be disabled.
+     * Session recording stops. Recording data from before the opt-out is sent if it could already be sent.
+     * Data that was still held back, by a trigger, a linked flag or the minimum duration, is dropped.
      *
      * @example
      * ```js
@@ -5231,12 +5250,25 @@ export class PostHog implements PostHogInterface {
             return
         }
 
+        if (this.config.cookieless_mode !== COOKIELESS_ON_REJECT && !this.has_opted_out_capturing()) {
+            // while consent still allows it, so what replay recorded before the opt-out is captured like any
+            // other event from before it, and nothing recorded after it can be
+            try {
+                this.sessionRecording?.stopBeforeOptOut()
+            } catch (e) {
+                // the opt-out itself must always take effect
+                logger.error('could not hand over session recording data before opting out', e)
+            }
+        }
         this.exceptionObserver?.reset()
         this.consent.optInOut(false)
         this._sync_opt_out_with_persistence()
 
         if (this.config.cookieless_mode === COOKIELESS_ON_REJECT) {
             this._enterCookielessMode()
+        } else {
+            // opt_in_capturing() runs the same check, which starts a new recording
+            this.sessionRecording?.startIfEnabledOrStop()
         }
     }
 
@@ -5387,6 +5419,15 @@ export class PostHog implements PostHogInterface {
     clear_opt_in_out_capturing(): void {
         this.consent.reset()
         this._sync_opt_out_with_persistence()
+        this._startReplayIfConsentAllows()
+    }
+
+    // An opt-out stops replay, so clearing the stored consent has to start it again when that allows
+    // capturing. When it does not, a running recorder stays: it holds what it recorded with consent.
+    private _startReplayIfConsentAllows(): void {
+        if (!this.has_opted_out_capturing()) {
+            this.sessionRecording?.startIfEnabledOrStop()
+        }
     }
 
     _is_bot(): boolean | undefined {

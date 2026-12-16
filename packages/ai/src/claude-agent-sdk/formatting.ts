@@ -37,7 +37,8 @@ export function formatAssistantBlocks(blocks: unknown, client: PostHog): ClaudeA
 
   const content: ClaudeAgentContentItem[] = []
   for (const block of formatContent(blocks, client) as Array<Record<string, any>>) {
-    if (block == null) {
+    // Redacted thinking is encrypted and carries no readable content, so it is skipped.
+    if (block == null || block.type === 'redacted_thinking') {
       continue
     }
     if (typeof block.thinking === 'string') {
