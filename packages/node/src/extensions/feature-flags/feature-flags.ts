@@ -76,6 +76,8 @@ function definitionsFingerprint(flagData: FlagDefinitionCacheInput): string {
 }
 
 const SIXTY_SECONDS = 60 * 1000
+// Bounds each async flag definition cache provider call, so a provider that never settles cannot stop polling.
+const CACHE_PROVIDER_CALL_TIMEOUT_MS = 10_000
 
 // A definition with no runtime, or one from a server that does not know the field, reports the
 // default PostHog applies rather than a third "unknown" state callers would have to handle.
@@ -1220,6 +1222,16 @@ class FeatureFlagsPoller {
     }
   }
 
+  /** Awaits a cache provider result, rejecting if an async result does not settle in time. */
+  private async awaitCacheProvider<T>(method: string, result: Promise<T> | T): Promise<T> {
+    if (typeof (result as PromiseLike<T> | undefined)?.then !== 'function') {
+      return result as T
+    }
+    return (await raceWithTimeout(Promise.resolve(result), CACHE_PROVIDER_CALL_TIMEOUT_MS, () => {
+      throw new Error(`${method} timed out after ${CACHE_PROVIDER_CALL_TIMEOUT_MS}ms`)
+    })) as T
+  }
+
   /**
    * Attempts to load flags from cache and update internal state.
    * Returns true if flags were successfully loaded from cache, false otherwise.
@@ -1230,7 +1242,7 @@ class FeatureFlagsPoller {
     }
 
     try {
-      const cached = await this.cacheProvider.getFlagDefinitions()
+      const cached = await this.awaitCacheProvider('getFlagDefinitions', this.cacheProvider.getFlagDefinitions())
       if (cached) {
         // The ETag validates the definitions this client fetched. A 304 for it would keep other
         // definitions read from the cache, such as the legacy feed an older release wrote, until
@@ -1351,11 +1363,14 @@ class FeatureFlagsPoller {
       let shouldFetch = true
       if (this.cacheProvider) {
         try {
-          shouldFetch = await this.cacheProvider.shouldFetchFlagDefinitions()
+          shouldFetch = await this.awaitCacheProvider(
+            'shouldFetchFlagDefinitions',
+            this.cacheProvider.shouldFetchFlagDefinitions()
+          )
         } catch (err) {
           this.onError?.(new Error(`Error in shouldFetchFlagDefinitions: ${err}`))
-          // Important: if `shouldFetchFlagDefinitions` throws, we
-          // default to fetching.
+          // Important: if `shouldFetchFlagDefinitions` throws or times out,
+          // we default to fetching.
         }
       }
 
@@ -1500,7 +1515,10 @@ class FeatureFlagsPoller {
             // E.g., if we weren't supposed to fetch but we missed the
             // cache, we may not have a lock, so we skip this step
             try {
-              await this.cacheProvider.onFlagDefinitionsReceived(flagData)
+              await this.awaitCacheProvider(
+                'onFlagDefinitionsReceived',
+                this.cacheProvider.onFlagDefinitionsReceived(flagData)
+              )
             } catch (err) {
               this.onError?.(new Error(`Failed to store in cache: ${err}`))
               // Continue anyway, the data at least made it to memory

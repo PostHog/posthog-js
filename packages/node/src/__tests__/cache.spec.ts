@@ -731,6 +731,125 @@ describe('FlagDefinitionCacheProvider Integration', () => {
     })
   })
 
+  describe('Provider call timeouts', () => {
+    const PROVIDER_CALL_TIMEOUT_MS = 10_000
+    const hang = <T>(): Promise<T> => new Promise<T>(() => {})
+
+    const createClient = (options: PostHogOptions = {}): void => {
+      posthog = new PostHog('TEST_API_KEY', {
+        host: 'http://example.com',
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        flagDefinitionCacheProvider: mockCacheProvider,
+        featureFlagsPollingInterval: null,
+        fetchRetryCount: 0,
+        ...options,
+      })
+      posthog.on('error', onErrorMock)
+    }
+
+    it('fetches from the API when shouldFetchFlagDefinitions never settles', async () => {
+      mockCacheProvider.shouldFetchFlagDefinitions.mockImplementation(() => hang())
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+      createClient()
+
+      const reload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
+      await expect(reload).resolves.toBeUndefined()
+
+      expect(onErrorMock).toHaveBeenCalledWith(
+        new Error(
+          `Error in shouldFetchFlagDefinitions: Error: shouldFetchFlagDefinitions timed out after ${PROVIDER_CALL_TIMEOUT_MS}ms`
+        )
+      )
+      expect(mockedFetch).toHaveBeenCalledWith(...anyLocalEvalCall)
+      expect(mockCacheProvider.onFlagDefinitionsReceived).toHaveBeenCalledWith(publishedFlagData)
+      expect(posthog.isLocalEvaluationReady()).toBe(true)
+    })
+
+    it('keeps loaded definitions when getFlagDefinitions never settles', async () => {
+      mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(false)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue({
+        ...testFlagData,
+        flags: [{ ...testFlagData.flags[0], filters: { groups: [{}] } }],
+      })
+      createClient()
+      await posthog.reloadFeatureFlags()
+      expect(posthog.isLocalEvaluationReady()).toBe(true)
+
+      mockCacheProvider.getFlagDefinitions.mockImplementation(() => hang())
+      const reload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
+      await expect(reload).resolves.toBeUndefined()
+
+      expect(onErrorMock).toHaveBeenCalledWith(
+        new Error(`Failed to load from cache: Error: getFlagDefinitions timed out after ${PROVIDER_CALL_TIMEOUT_MS}ms`)
+      )
+      expect(posthog.isLocalEvaluationReady()).toBe(true)
+      expect(
+        await posthog.getFeatureFlag('test-flag', 'user', { onlyEvaluateLocally: true, sendFeatureFlagEvents: false })
+      ).toBe(true)
+      expect(mockedFetch).not.toHaveBeenCalled()
+    })
+
+    it('keeps fetched definitions in memory when onFlagDefinitionsReceived never settles', async () => {
+      mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(true)
+      mockCacheProvider.onFlagDefinitionsReceived.mockImplementation(() => hang())
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+      createClient()
+
+      const reload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
+      await expect(reload).resolves.toBeUndefined()
+
+      expect(onErrorMock).toHaveBeenCalledWith(
+        new Error(
+          `Failed to store in cache: Error: onFlagDefinitionsReceived timed out after ${PROVIDER_CALL_TIMEOUT_MS}ms`
+        )
+      )
+      expect(posthog.isLocalEvaluationReady()).toBe(true)
+    })
+
+    it('keeps polling after a provider call never settles', async () => {
+      mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(false)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue(testFlagData)
+      createClient({ featureFlagsPollingInterval: 1000 })
+      expect(await posthog.waitForLocalEvaluationReady()).toBe(true)
+
+      mockCacheProvider.shouldFetchFlagDefinitions.mockImplementationOnce(() => hang())
+      mockCacheProvider.shouldFetchFlagDefinitions.mockClear()
+      mockCacheProvider.getFlagDefinitions.mockClear()
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(mockCacheProvider.shouldFetchFlagDefinitions).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
+      expect(mockedFetch).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(mockCacheProvider.shouldFetchFlagDefinitions).toHaveBeenCalledTimes(2)
+      expect(mockCacheProvider.getFlagDefinitions).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not hang the first evaluation when getFlagDefinitions never settles', async () => {
+      mockCacheProvider.getFlagDefinitions.mockImplementation(() => hang())
+      createClient({ personalApiKey: undefined })
+
+      let flagValue: unknown = 'pending'
+      const evaluation = posthog
+        .getFeatureFlag('test-flag', 'user', { onlyEvaluateLocally: true, sendFeatureFlagEvents: false })
+        .then((value) => (flagValue = value))
+      await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
+      await evaluation
+
+      expect(flagValue).toBeUndefined()
+      expect(onErrorMock).toHaveBeenCalledWith(
+        new Error(`Failed to load from cache: Error: getFlagDefinitions timed out after ${PROVIDER_CALL_TIMEOUT_MS}ms`)
+      )
+      expect(mockedFetch).not.toHaveBeenCalled()
+    })
+  })
+
   describe('Async/Sync Compatibility', () => {
     it('works with sync getFlagDefinitions', async () => {
       mockCacheProvider.getFlagDefinitions.mockReturnValue(testFlagData)

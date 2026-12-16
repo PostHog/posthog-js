@@ -60,7 +60,10 @@ export type FlagDefinitionCacheInput =
  * Instances with a credential coordinate fetching and publish fresh definitions.
  *
  * All methods may throw errors - the poller will catch and log them gracefully,
- * ensuring cache provider errors never break flag evaluation.
+ * ensuring cache provider errors never break flag evaluation. Async results of
+ * getFlagDefinitions, shouldFetchFlagDefinitions and onFlagDefinitionsReceived must settle
+ * within 10 seconds. The poller treats a later result as a thrown error and does not cancel
+ * the call.
  *
  * @typeParam CacheData - The shape returned by cache reads. Use FlagDefinitionCacheInput
  * to accept snake_case entries as well as legacy camelCase entries.
@@ -98,10 +101,11 @@ export interface FlagDefinitionCacheProvider<CacheData extends FlagDefinitionCac
   /**
    * Retrieve cached flag definitions.
    *
-   * Called when the poller is refreshing in-memory flag definitions. If this returns undefined
-   * (or throws an error), the poller will fetch fresh data from the PostHog API if no flag
-   * definitions are in memory and a secretKey or personalApiKey is configured. Otherwise,
-   * existing in-memory definitions are retained until the next refresh.
+   * Called when the poller is refreshing in-memory flag definitions. If this returns undefined,
+   * throws an error, or returns an async result that does not settle within 10 seconds, the
+   * poller will fetch fresh data from the PostHog API if no flag definitions are in memory and a
+   * secretKey or personalApiKey is configured. Otherwise, existing in-memory definitions are
+   * retained until the next refresh.
    *
    * @returns cached definitions if available, undefined if cache is empty
    * @throws if an error occurs while accessing the cache (error will be logged)
@@ -120,6 +124,9 @@ export interface FlagDefinitionCacheProvider<CacheData extends FlagDefinitionCac
    * others use cached data. Implementations can use Redis locks, database locks,
    * or other coordination mechanisms.
    *
+   * If this throws, or an async result does not settle within 10 seconds, the error is logged
+   * and this instance fetches from PostHog.
+   *
    * @returns true if this instance should fetch, false to skip and read cache
    * @throws if coordination backend is unavailable (error will be logged, fetch continues)
    */
@@ -131,8 +138,9 @@ export interface FlagDefinitionCacheProvider<CacheData extends FlagDefinitionCac
    * Store the definitions in your cache backend here. This is called only
    * after a successful API response with valid flag data.
    *
-   * If this method throws, the error is logged but flag definitions are still
-   * stored in memory, ensuring local evaluation can still be performed.
+   * If this method throws, or an async result does not settle within 10 seconds, the error is
+   * logged but flag definitions are still stored in memory, ensuring local evaluation can still
+   * be performed.
    *
    * @param data - The complete flag definition data from PostHog
    * @throws if storage backend is unavailable (error will be logged)
