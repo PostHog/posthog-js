@@ -14,7 +14,6 @@ const lazyLoadedJSFiles = [
     'conversations',
     'logs',
     'surveys',
-    'product-tours',
     'exception-autocapture',
     'tracing-headers',
     'web-vitals',
@@ -22,6 +21,7 @@ const lazyLoadedJSFiles = [
     'dead-clicks-autocapture',
     'web-experiments',
     'webmcp',
+    'metrics',
     'network-metrics',
 ]
 

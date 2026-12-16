@@ -3,12 +3,16 @@ import type { Client } from '@posthog/browser-common'
 import type { WebVitalsCallbackFlavor, WebVitalsCallbacks } from '@posthog/browser-common/web-vitals'
 import type { DeferredStylesheetStats, MutationCost, SnapshotCost } from '@posthog/rrweb-record'
 import type { ErrorTracking } from '@posthog/core'
+import type { PosthogJsLogger } from '@posthog/browser-common/utils/logger'
 
 import type { PostHog } from '../posthog-core'
 import type { BufferedConsoleEntry } from '../logs-types'
 import type { SessionIdManager } from '../sessionid'
 import type {
+    CaptureMetricOptions,
     DeadClicksAutoCaptureConfig,
+    HistogramOptions,
+    MetricSample,
     ExternalIntegrationKind,
     Properties,
     RemoteConfig,
@@ -192,11 +196,11 @@ export type PostHogExtensionKind =
     | 'surveys'
     | 'logs'
     | 'conversations'
-    | 'product-tours'
     | 'dead-clicks-autocapture'
     | 'remote-config'
     | 'web-experiments'
     | 'webmcp'
+    | 'metrics'
     | 'network-metrics'
     | ExternalExtensionKind
 
@@ -238,6 +242,27 @@ export interface LazyLoadedSessionRecordingInterface {
     setDocumentWasEverVisible?: (documentWasEverVisible: boolean) => void
     flushBeforeIdentityReset?: () => void
     discardHeldDataOnStop?: () => void
+}
+
+/**
+ * The `posthog.metrics` aggregator in `metrics.js`. Cores load whichever metrics.js the CDN
+ * serves, so never rename or remove members; only add optional ones.
+ */
+// metrics.js is a separate bundle with its own copy of Config, so the loading bundle passes in
+// what its debug() and _overrideSDKInfo() change.
+export interface MetricsClientOptions {
+    logger?: PosthogJsLogger
+    sdkInfo?: () => { name: string; version: string }
+}
+
+export interface LazyLoadedMetricsInterface {
+    count: (name: string, value: number, options?: CaptureMetricOptions) => void
+    gauge: (name: string, value: number, options?: CaptureMetricOptions) => void
+    histogram: (name: string, value: number, options?: HistogramOptions) => void
+    // Aggregates a sample that already went through metrics.beforeSend. Optional so an older metrics.js still loads.
+    recordFiltered?: (sample: MetricSample) => void
+    flush: (transport?: 'XHR' | 'fetch' | 'sendBeacon') => Promise<void>
+    reset: () => void
 }
 
 export interface LazyLoadedDeadClicksAutocaptureInterface {
@@ -350,6 +375,9 @@ interface PostHogExtensions {
     }
     webMCP?: {
         captureToolCall?: (call: WebMCPToolCall) => void
+    }
+    metrics?: {
+        createClient?: (instance: PostHog, options?: MetricsClientOptions) => LazyLoadedMetricsInterface
     }
     // Cores load whichever network-metrics.js the CDN serves, so keep this signature compatible.
     networkMetrics?: {

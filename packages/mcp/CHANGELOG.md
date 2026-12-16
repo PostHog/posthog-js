@@ -1,5 +1,18 @@
 # @posthog/mcp
 
+## 1.16.0
+
+### Minor Changes
+
+- [#6052](https://github.com/PostHog/posthog-js/pull/6052) [`5c8a0d2`](https://github.com/PostHog/posthog-js/commit/5c8a0d26e2f126bec401967c83dce21fb815adc0) Thanks [@rahulsjha](https://github.com/rahulsjha)! - feat: add `instrumentFetchHandler(handler, posthog)` to capture MCP analytics for a server served through a fetch handler, such as Effect's `HttpRouter.toWebHandler`, Hono or Cloudflare Workers
+  (2026-12-16)
+
+### Patch Changes
+
+- Updated dependencies [[`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb), [`7b3efa0`](https://github.com/PostHog/posthog-js/commit/7b3efa04499a48c7aaa9f28b3774d09b6513bf46), [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3)]:
+  - @posthog/core@1.73.5
+  - posthog-node@6.10.1
+
 ## 1.15.1
 
 ### Patch Changes

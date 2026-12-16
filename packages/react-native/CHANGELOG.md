@@ -1,5 +1,36 @@
 # posthog-react-native
 
+## 5.4.1
+
+### Patch Changes
+
+- [#6156](https://github.com/PostHog/posthog-js/pull/6156) [`26d0900`](https://github.com/PostHog/posthog-js/commit/26d0900c0970bbcc6bf4af03d02c510c8145b827) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Load feature flags and keep cached surveys when the startup remote config request fails.
+  (2026-12-16)
+- Updated dependencies [[`26d0900`](https://github.com/PostHog/posthog-js/commit/26d0900c0970bbcc6bf4af03d02c510c8145b827)]:
+  - @posthog/core@1.73.6
+
+## 5.4.0
+
+### Minor Changes
+
+- [#6215](https://github.com/PostHog/posthog-js/pull/6215) [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Support action-triggered surveys in React Native for captured events and their properties.
+  (2026-12-16)
+
+### Patch Changes
+
+- [#6146](https://github.com/PostHog/posthog-js/pull/6146) [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Drop a group type's cached flag properties when `group()` replaces its key, so flags are not evaluated for the new group with the old group's properties.
+  (2026-12-16)
+
+- [#6195](https://github.com/PostHog/posthog-js/pull/6195) [`4d8acd7`](https://github.com/PostHog/posthog-js/commit/4d8acd746537021e9bfc72739dbd49dfb4c04e07) Thanks [@Ultranmus](https://github.com/Ultranmus)! - Send capture requests uncompressed on Android, where React Native drops the gzip `Content-Encoding` header and the server rejected the batches
+  (2026-12-16)
+
+- [#6215](https://github.com/PostHog/posthog-js/pull/6215) [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Trigger event and action surveys on `$identify` and `$autocapture`.
+  (2026-12-16)
+- Updated dependencies [[`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb), [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858), [`a9b2a6a`](https://github.com/PostHog/posthog-js/commit/a9b2a6a07c642dc01203b28811740c71613d5745), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3)]:
+  - @posthog/types@1.429.2
+  - @posthog/core@1.73.5
+  - @posthog/react-native-plugin@3.0.2
+
 ## 5.3.0
 
 ### Minor Changes

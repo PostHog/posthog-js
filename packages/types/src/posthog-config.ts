@@ -1804,7 +1804,7 @@ export interface PostHogConfig {
     disable_surveys_automatic_display: boolean
 
     /**
-     * Determines whether PostHog should disable all product tours functionality.
+     * @deprecated Product tours has been removed. This option has no effect.
      *
      * @default false
      */
@@ -1826,6 +1826,11 @@ export interface PostHogConfig {
 
     /**
      * Metrics-specific configuration options for the posthog.metrics API.
+     * The aggregator loads lazily from `metrics.js` on the first `posthog.metrics` call; up to 1000
+     * samples recorded before it arrives are queued, and samples recorded while not capturing are dropped.
+     * `array.no-external.js`, `posthog-js/no-external` and the full bundles include it. `module.slim.no-external`, or a
+     * lazy build with `disable_external_dependency_loading: true`, needs `import 'posthog-js/dist/metrics'` (snippet
+     * users switch to `array.no-external.js` or `array.full.js`).
      *
      * @default undefined
      */
@@ -2478,7 +2483,7 @@ export interface PostHogConfig {
 
     /**
      * Overrides the URL used for client-side URL targeting: session replay URL triggers, the
-     * session replay URL blocklist, survey URL display conditions, product tour URL conditions,
+     * session replay URL blocklist, survey URL display conditions,
      * web experiment URL conditions, and autocapture URL allow/ignore lists.
      *
      * These features match against `window.location.href` directly, which does not reflect
@@ -2735,12 +2740,9 @@ export interface PostHogConfig {
     internal_or_test_user_hostname?: string | RegExp | null
 
     /**
-     * Display language override for Product Tours.
+     * Display language override for surveys.
      *
      * Must be a valid BCP 47 language code.
-     *
-     * In the future this will be used for Surveys and other products that
-     * deliver in-app experiences to end-users.
      */
     override_display_language?: string | null
 

@@ -21,5 +21,11 @@ export {
 export { canSurveyActivateRepeatedly, doesSurveyActivateByEvent, isSurveyIterationBased } from './activation'
 export { getSurveyIterationKey, isSurveyKeyForSurvey, type SurveyWithIteration } from './keys'
 export { shouldHideLinkQuestionButton } from './link-question'
-export { isMatchingRegex, isValidRegex, matchPropertyFilters, propertyComparisons } from './property-matching'
+export {
+  isMatchingRegex,
+  isValidRegex,
+  matchActionStepProperties,
+  matchPropertyFilters,
+  propertyComparisons,
+} from './property-matching'
 export { getDisplayOrderChoices, shuffle } from './shuffling'

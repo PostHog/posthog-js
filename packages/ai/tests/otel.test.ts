@@ -11,6 +11,14 @@ vi.mock('@opentelemetry/exporter-trace-otlp-http', () => {
 })
 
 const DEFAULT_TOKEN = 'phc_test'
+const OTEL_IMAGE_BASE64 = 'A'.repeat(2000)
+const OTEL_IMAGE_MESSAGES = JSON.stringify([
+  { role: 'user', parts: [{ type: 'blob', modality: 'image', mime_type: 'image/png', content: OTEL_IMAGE_BASE64 }] },
+])
+
+function blobContent(span: ReadableSpan): unknown {
+  return JSON.parse(span.attributes['gen_ai.input.messages'] as string)[0].parts[0].content
+}
 
 function makeSpan(name: string, attributes: Record<string, unknown> = {}): ReadableSpan {
   return { name, attributes } as unknown as ReadableSpan
@@ -480,5 +488,99 @@ describe('PostHogTraceExporter request size limit', () => {
     expect(chunkSizes()).toEqual([100, 50])
     const sent = getSuperExport().mock.calls.flatMap((call) => call[0])
     expect(sent.some((span: ReadableSpan) => 'gen_ai.prompt' in span.attributes)).toBe(false)
+  })
+})
+
+describe('PostHogTraceExporter media and size', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getSuperExport().mockImplementation((_spans, callback) => callback({ code: 0 }))
+  })
+
+  afterEach(() => {
+    getSuperExport().mockReset()
+  })
+
+  function exportedSpans(): ReadableSpan[] {
+    return getSuperExport().mock.calls.flatMap((call) => call[0])
+  }
+
+  it.each([
+    ['unset', undefined, '[base64 image/png redacted]'],
+    ['off', false, '[base64 image/png redacted]'],
+    ['on', true, OTEL_IMAGE_BASE64],
+  ])('exports media as expected with enableFullAiCapture %s', (_case, enableFullAiCapture, expected) => {
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN, enableFullAiCapture })
+
+    exporter.export([makeSpan('gen_ai.chat', { 'gen_ai.input.messages': OTEL_IMAGE_MESSAGES })], vi.fn())
+
+    expect(blobContent(exportedSpans()[0])).toBe(expected)
+  })
+
+  it('replaces media outside the privacy list when privacy mode and full AI capture are both on', () => {
+    const exporter = new PostHogTraceExporter({
+      projectToken: DEFAULT_TOKEN,
+      privacyMode: true,
+      enableFullAiCapture: true,
+    })
+
+    exporter.export([makeSpan('gen_ai.chat', { 'custom.avatar': 'data:image/png;base64,iVBORw0KGgo' })], vi.fn())
+
+    expect(exportedSpans()[0].attributes['custom.avatar']).toBe('[base64 image/png redacted]')
+  })
+
+  it('strips everything in privacy mode without marking the span as too large', () => {
+    const exporter = new PostHogTraceExporter({
+      projectToken: DEFAULT_TOKEN,
+      privacyMode: true,
+      enableFullAiCapture: true,
+    })
+
+    exporter.export([makeSpan('gen_ai.chat', { 'gen_ai.input.messages': 'A'.repeat(4_000_000) })], vi.fn())
+
+    const exported = exportedSpans()[0]
+    expect(exported.attributes['gen_ai.input.messages']).toBeUndefined()
+    expect(exported.attributes['$ai_content_removal_reason']).toBeUndefined()
+  })
+
+  it('removes the content of a span too large for one request', () => {
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN, enableFullAiCapture: true })
+
+    exporter.export([makeSpan('gen_ai.chat', { 'gen_ai.input.messages': 'A'.repeat(4_000_000) })], vi.fn())
+
+    expect(exportedSpans()[0].attributes['$ai_content_removal_reason']).toBe('event_too_large')
+  })
+
+  it('packs requests by bytes', () => {
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN, enableFullAiCapture: true })
+    const callback = vi.fn()
+
+    exporter.export(
+      [1, 2, 3].map((i) => makeSpan(`gen_ai.chat.${i}`, { 'gen_ai.input.messages': 'A'.repeat(1_500_000) })),
+      callback
+    )
+
+    expect(getSuperExport().mock.calls.map((call) => call[0].length)).toEqual([2, 1])
+    expect(callback).toHaveBeenCalledTimes(1)
+    expect(callback).toHaveBeenCalledWith({ code: 0 })
+  })
+
+  it('drops a span still too large without its content and sends the others', () => {
+    const exporter = new PostHogTraceExporter({ projectToken: DEFAULT_TOKEN })
+    const callback = vi.fn()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    exporter.export(
+      [
+        makeSpan('gen_ai.before', { 'gen_ai.input.messages': 'hi' }),
+        makeSpan('gen_ai.oversized', { 'custom.attribute': 'lorem ipsum '.repeat(450_000) }),
+        makeSpan('gen_ai.after', { 'gen_ai.input.messages': 'hi' }),
+      ],
+      callback
+    )
+
+    expect(exportedSpans().map((span) => span.name)).toEqual(['gen_ai.before', 'gen_ai.after'])
+    expect(callback).toHaveBeenCalledWith({ code: 0 })
+    warnSpy.mockRestore()
   })
 })
