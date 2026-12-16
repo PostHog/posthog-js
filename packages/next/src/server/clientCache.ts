@@ -90,6 +90,14 @@ function computePrivacyFlags(options?: CacheablePostHogOptions): string {
     return flags
 }
 
+function stripTrailingSlashes(value: string): string {
+    let end = value.length
+    while (end > 0 && value.charCodeAt(end - 1) === 47) {
+        end--
+    }
+    return end === value.length ? value : value.slice(0, end)
+}
+
 function normalizeCacheHost(host?: string): string {
     const trimmed = isString(host) ? host.trim() : ''
     if (!trimmed) {
@@ -99,13 +107,13 @@ function normalizeCacheHost(host?: string): string {
         // oxlint-disable-next-line compat/compat
         const parsed = new URL(trimmed)
         if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-            const normalizedPath = parsed.pathname.replace(/\/+$/, '')
+            const normalizedPath = stripTrailingSlashes(parsed.pathname)
             return `${parsed.origin}${normalizedPath}${parsed.search}${parsed.hash}`
         }
     } catch {
         // Fall back to trimming trailing slashes for non-URL host strings.
     }
-    return trimmed.replace(/\/+$/, '')
+    return stripTrailingSlashes(trimmed)
 }
 
 function toPrivacyProfile(options?: CacheablePostHogOptions): PrivacyProfile {
