@@ -65,6 +65,32 @@ describe('fitSpan', () => {
     expect(spanBytes(makeSpan(attributes))).toBeGreaterThanOrEqual(1_000 * (40 + 2 * 20))
   })
 
+  it('counts the OTLP encoding of each span event', () => {
+    const span = { ...makeSpan(), events: Array.from({ length: 128 }, () => ({ name: 'log', time: [0, 0] })) }
+
+    expect(spanBytes(span as unknown as ReadableSpan)).toBeGreaterThanOrEqual(128 * 100)
+  })
+
+  it('counts the resource the span is sent with', () => {
+    const span = {
+      ...spanWithMessages('A'.repeat(3_700_000)),
+      resource: { attributes: { 'service.instance.metadata': 'B'.repeat(400_000) } },
+    } as unknown as ReadableSpan
+
+    expect(fitSpan(span)?.attributes['$ai_content_removal_reason']).toBe('event_too_large')
+  })
+
+  it('removes tool definitions along with the content', () => {
+    const tools = JSON.stringify([{ type: 'function', name: 'lookup', description: 'A'.repeat(4_500_000) }])
+    const span = makeSpan({ ...metadata, 'gen_ai.tool.definitions': tools })
+
+    const out = fitSpan(span)
+
+    expect(out?.attributes['gen_ai.tool.definitions']).toBeUndefined()
+    expect(out?.attributes['gen_ai.request.model']).toBe('claude-sonnet-4-6')
+    expect(out?.attributes['$ai_content_removal_reason']).toBe('event_too_large')
+  })
+
   it('counts multi-byte text in UTF-8 bytes', () => {
     const out = fitSpan(spanWithMessages('表'.repeat(1_400_000)))
 
@@ -91,6 +117,15 @@ describe('packSpans', () => {
     const spans = [1, 2, 3].map((i) => spanWithMessages('A'.repeat(1_500_000), `s${i}`))
 
     expect(sizes(packSpans(spans))).toEqual([2, 1])
+  })
+
+  it('counts a resource once per request', () => {
+    const resource = { attributes: { 'service.instance.metadata': 'B'.repeat(1_000_000) } }
+    const spans = [1, 2].map(
+      (i) => ({ ...spanWithMessages('A'.repeat(1_600_000), `s${i}`), resource }) as unknown as ReadableSpan
+    )
+
+    expect(sizes(packSpans(spans))).toEqual([1, 1])
   })
 
   it('sends a span over the budget alone and keeps the order', () => {
