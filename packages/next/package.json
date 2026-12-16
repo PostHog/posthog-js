@@ -55,6 +55,15 @@
             "browser": "./dist/otel.unsupported.js",
             "node": "./dist/otel.js",
             "default": "./dist/otel.unsupported.js"
+        },
+        "./pages/otel": {
+            "types": "./dist/pages-otel.d.ts",
+            "edge-light": "./dist/otel.unsupported.js",
+            "edge": "./dist/otel.unsupported.js",
+            "worker": "./dist/otel.unsupported.js",
+            "browser": "./dist/otel.unsupported.js",
+            "node": "./dist/pages-otel.js",
+            "default": "./dist/otel.unsupported.js"
         }
     },
     "main": "./dist/index.client.js",

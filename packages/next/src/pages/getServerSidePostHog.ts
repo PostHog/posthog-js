@@ -1,39 +1,40 @@
 import type { PostHogOptions, IPostHog } from 'posthog-node'
-import { getOrCreateNodeClient } from '../server/clientCache.node.js'
 import { cookieStoreFromHeader, readPostHogCookie, isOptedOut, type ConsentConfig } from '../shared/cookie.js'
-import { resolveHostOrDefault, resolveProjectToken } from '../shared/config.js'
 import { readTracingHeaders, buildContextData } from '../shared/tracing-headers.js'
 import {
     resolveServerDistinctId,
     type PagesPostHogContext,
     type PagesPostHogDistinctIdResolver,
 } from '../shared/identity.js'
-import { createOptedOutPostHogProxy, withRequestContext } from '../server/getPostHog.js'
+import {
+    createOptedOutPostHogProxy,
+    getConfiguredPostHogClient,
+    withRequestContext,
+    type ResolvedPostHogRequest,
+} from '../server/requestClient.js'
 
-export async function getServerSidePostHog(
+export async function resolvePagesPostHogRequest(
     ctx: PagesPostHogContext,
     projectToken?: string,
     options?: Partial<PostHogOptions>,
     getDistinctId?: PagesPostHogDistinctIdResolver,
     consent?: ConsentConfig
-): Promise<IPostHog> {
-    const resolvedProjectToken = resolveProjectToken(projectToken)
-    const host = resolveHostOrDefault(options?.host)
-    const resolvedOptions = { ...options, host }
-    const client = await getOrCreateNodeClient(resolvedProjectToken ?? '', resolvedOptions)
+): Promise<ResolvedPostHogRequest> {
+    const { client, resolvedProjectToken } = await getConfiguredPostHogClient(projectToken, options)
 
     if (!resolvedProjectToken) {
-        return client
+        return { client }
     }
 
-    const cookieStore = cookieStoreFromHeader(ctx.req.headers.cookie || '')
+    const headers = ctx.req.headers ?? {}
+    const cookieStore = cookieStoreFromHeader(headers.cookie || '')
 
     if (isOptedOut(cookieStore, resolvedProjectToken, consent)) {
-        return createOptedOutPostHogProxy(client)
+        return { client, optedOut: true }
     }
 
     const state = readPostHogCookie(cookieStore, resolvedProjectToken)
-    const tracing = readTracingHeaders(ctx.req.headers)
+    const tracing = readTracingHeaders(headers)
     const contextData = buildContextData(tracing, state)
 
     if (getDistinctId) {
@@ -43,5 +44,25 @@ export async function getServerSidePostHog(
         }
     }
 
-    return withRequestContext(client, contextData)
+    return { client, contextData }
+}
+
+export async function getServerSidePostHog(
+    ctx: PagesPostHogContext,
+    projectToken?: string,
+    options?: Partial<PostHogOptions>,
+    getDistinctId?: PagesPostHogDistinctIdResolver,
+    consent?: ConsentConfig
+): Promise<IPostHog> {
+    const { client, contextData, optedOut } = await resolvePagesPostHogRequest(
+        ctx,
+        projectToken,
+        options,
+        getDistinctId,
+        consent
+    )
+    if (optedOut) {
+        return createOptedOutPostHogProxy(client)
+    }
+    return contextData ? withRequestContext(client, contextData) : client
 }
