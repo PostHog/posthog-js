@@ -517,6 +517,18 @@ describe('PostHogTraceExporter media and size', () => {
     expect(blobContent(exportedSpans()[0])).toBe(expected)
   })
 
+  it('replaces media outside the privacy list when privacy mode and full AI capture are both on', () => {
+    const exporter = new PostHogTraceExporter({
+      projectToken: DEFAULT_TOKEN,
+      privacyMode: true,
+      enableFullAiCapture: true,
+    })
+
+    exporter.export([makeSpan('gen_ai.chat', { 'custom.avatar': 'data:image/png;base64,iVBORw0KGgo' })], vi.fn())
+
+    expect(exportedSpans()[0].attributes['custom.avatar']).toBe('[base64 image/png redacted]')
+  })
+
   it('strips everything in privacy mode without marking the span as too large', () => {
     const exporter = new PostHogTraceExporter({
       projectToken: DEFAULT_TOKEN,

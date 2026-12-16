@@ -12,5 +12,5 @@ export type PrepareSpanOptions = {
 /** Applies privacy mode, redaction and the per-request size limit to an AI span before export; undefined drops it. */
 export function prepareSpan(span: ReadableSpan, options: PrepareSpanOptions): ReadableSpan | undefined {
   const shareable = options.privacyMode ? stripContent(span) : span
-  return fitSpan(redactSpan(shareable, { redactMedia: !options.fullAiCapture }))
+  return fitSpan(redactSpan(shareable, { redactMedia: options.privacyMode || !options.fullAiCapture }))
 }
