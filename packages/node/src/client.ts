@@ -4229,7 +4229,8 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     // Cancel any pending debounced flush — shutdown will flush directly.
     const resolve = this._consumeWaitUntilCycle()
 
-    await this.featureFlagsPoller?.stopPoller(Math.max(0, shutdownDeadlineMs - Date.now()))
+    // Runs alongside the flushes below, so waiting for a flag load in progress can't use up the budget for events.
+    const pollerStopped = this.featureFlagsPoller?.stopPoller(Math.max(0, shutdownDeadlineMs - Date.now()))
     this.errorTracking.shutdown()
     if (this._metrics) {
       // Send whatever is aggregated in the current window, then clear the flush
@@ -4269,6 +4270,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
       }
       await emailsSettled
       await logsDrained
+      await pollerStopped
       this._distinctIdHasSentFlagCalls.clear()
       this._experimentExposuresReported.clear()
       resolve?.()

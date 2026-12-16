@@ -1,7 +1,7 @@
 import { FlagDefinitionCacheProvider, FlagDefinitionCacheData } from '../extensions/feature-flags/cache'
 import { PostHogFeatureFlag, PostHogOptions } from '../types'
 import { PostHog } from '../entrypoints/index.node'
-import { anyLocalEvalCall, apiImplementation } from './utils'
+import { anyLocalEvalCall, apiImplementation, captureRequests } from './utils'
 
 vi.spyOn(console, 'debug').mockImplementation()
 vi.spyOn(console, 'warn').mockImplementation()
@@ -1004,6 +1004,27 @@ describe('FlagDefinitionCacheProvider Integration', () => {
 
       expect(mockCacheProvider.shouldFetchFlagDefinitions).toHaveBeenCalledTimes(2)
       expect(mockCacheProvider.onFlagDefinitionsReceived).toHaveBeenCalledTimes(2)
+    })
+
+    it('flushes queued events while a flag load is still in progress at shutdown', async () => {
+      const decision = deferred<boolean>()
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValueOnce(decision.promise)
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+      createClient({ flushAt: 100 })
+      const reload = posthog.reloadFeatureFlags()
+      posthog.capture({ distinctId: 'user-1', event: 'queued event' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(captureRequests(mockedFetch)).toHaveLength(0)
+
+      const shutdown = posthog.shutdown(1000)
+      await vi.advanceTimersByTimeAsync(100)
+
+      expect(captureRequests(mockedFetch)).toHaveLength(1)
+
+      decision.resolve(false)
+      await vi.advanceTimersByTimeAsync(1000)
+      await shutdown
+      await reload
     })
 
     it('waits for a load in progress before shutting the provider down', async () => {
