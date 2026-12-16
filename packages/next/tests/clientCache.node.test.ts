@@ -563,5 +563,66 @@ describe('clientCache.node cache sharing', () => {
                 warnSpy.mockRestore()
             }
         })
+
+        it('normalizes equivalent host spellings while keeping distinct path prefixes separate', async () => {
+            const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
+            const redactor = vi.fn((event) => event)
+
+            const startup = await getOrCreateNodeClient('phc_host_norm', {
+                host: 'https://HOST-NORM.TEST.COM:443/',
+                beforeSend: redactor,
+                defaultOptIn: false,
+            })
+            const bareNoSlash = await getOrCreateNodeClient('phc_host_norm', {
+                host: 'https://host-norm.test.com',
+            })
+            expect(bareNoSlash).toBe(startup)
+            expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
+
+            // Trailing slash on a path prefix matches the same path without a trailing slash,
+            // while a different path prefix stays isolated.
+            const proxyAWithSlash = await getOrCreateNodeClient('phc_host_norm_path', {
+                host: 'https://proxy.test.com/ingest/',
+                privacyMode: true,
+            })
+            const proxyANoSlash = await getOrCreateNodeClient('phc_host_norm_path', {
+                host: 'https://proxy.test.com/ingest',
+            })
+            const proxyB = await getOrCreateNodeClient('phc_host_norm_path', {
+                host: 'https://proxy.test.com/other',
+            })
+
+            expect(proxyANoSlash).toBe(proxyAWithSlash)
+            expect(proxyB).not.toBe(proxyAWithSlash)
+            expect(mockPostHogConstructor).toHaveBeenCalledTimes(3)
+        })
+
+        it('carries baseline enableLocalEvaluation: false and custom fetch into derived privacy clients', async () => {
+            const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
+            const customFetch = vi.fn()
+
+            const startup = await getOrCreateNodeClient('phc_egress_policy', {
+                host: 'https://egress.test.com',
+                enableLocalEvaluation: false,
+                fetch: customFetch,
+            })
+            const derived = await getOrCreateNodeClient('phc_egress_policy', {
+                host: 'https://egress.test.com',
+                secretKey: 'phx_secret',
+                privacyMode: true,
+            })
+
+            expect(derived).not.toBe(startup)
+            expect(mockPostHogConstructor).toHaveBeenCalledTimes(2)
+            expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
+                'phc_egress_policy',
+                expect.objectContaining({
+                    secretKey: 'phx_secret',
+                    privacyMode: true,
+                    enableLocalEvaluation: false,
+                    fetch: customFetch,
+                })
+            )
+        })
     })
 })
