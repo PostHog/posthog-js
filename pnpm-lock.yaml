@@ -336,9 +336,6 @@ importers:
       preact:
         specifier: ^10.29.3
         version: 10.29.3
-      query-selector-shadow-dom:
-        specifier: ^1.0.1
-        version: 1.0.1
       react:
         specifier: '>=16.8.0'
         version: 19.2.7
@@ -421,9 +418,6 @@ importers:
       '@types/node':
         specifier: ^22.5.0
         version: 22.5.0
-      '@types/query-selector-shadow-dom':
-        specifier: ^1.0.4
-        version: 1.0.4
       '@types/sinon':
         specifier: ^17.0.1
         version: 17.0.1
@@ -9006,9 +9000,6 @@ packages:
 
   '@types/qs@6.14.0':
     resolution: {integrity: sha512-eOunJqu0K1923aExK6y8p6fsihYEn/BYuQ4g0CxAAgFc4b/ZLN4CrsRZ55srTdqoiLzU2B2evC+apEIxprEzkQ==}
-
-  '@types/query-selector-shadow-dom@1.0.4':
-    resolution: {integrity: sha512-8jfGPD0wCMCdyBvrvOrWVn8bHL1UEjkPVJKsqNZpEXp+a7mIIvvGpJMd6n6dlNl7IkG2ryxIVqFI516RPE0uhQ==}
 
   '@types/range-parser@1.2.7':
     resolution: {integrity: sha512-hKormJbkJqzQGhziax5PItDUTMAM9uE2XXQmM37dyd4hVM+5aVl7oVxMVUiVQn2oCQFN/LKCZdvSM0pFRqbSmQ==}
@@ -28921,8 +28912,6 @@ snapshots:
 
   '@types/qs@6.14.0': {}
 
-  '@types/query-selector-shadow-dom@1.0.4': {}
-
   '@types/range-parser@1.2.7': {}
 
   '@types/react-dom@19.2.7(@types/react@17.0.93)':
@@ -38758,8 +38747,10 @@ snapshots:
       which: 2.0.2
       yargs: 17.7.2
     transitivePeerDependencies:
+      - bufferutil
       - supports-color
       - typescript
+      - utf-8-validate
 
   react-native-codegen@0.69.2(@babel/preset-env@7.28.5(@babel/core@7.28.5)):
     dependencies:

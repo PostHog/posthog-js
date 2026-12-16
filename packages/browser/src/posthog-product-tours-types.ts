@@ -1,6 +1,7 @@
 import { PropertyMatchType } from './types'
 import { SurveyActionType, SurveyEventWithFilters } from '@posthog/browser-common'
 import { SurveyPosition } from '@posthog/core'
+import type { InferredSelector } from './extensions/product-tours-legacy'
 
 /** @deprecated Product tours has been removed. */
 export interface JSONContent {
@@ -9,14 +10,6 @@ export interface JSONContent {
     content?: JSONContent[]
     marks?: { type: string; attrs?: Record<string, any> }[]
     text?: string
-}
-
-/** @deprecated Product tours has been removed. */
-export interface InferredSelector {
-    autoData: string
-    text: string | null
-    excludeText?: boolean
-    precision?: number
 }
 
 /** @deprecated Product tours has been removed. */

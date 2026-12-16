@@ -621,7 +621,7 @@ Mask input options for session recording
 | <a id="property-search-1"></a> `search?` | `boolean` |
 | <a id="property-select"></a> `select?` | `boolean` |
 | <a id="property-tel"></a> `tel?` | `boolean` |
-| <a id="property-text-5"></a> `text?` | `boolean` |
+| <a id="property-text-4"></a> `text?` | `boolean` |
 | <a id="property-textarea"></a> `textarea?` | `boolean` |
 | <a id="property-time"></a> `time?` | `boolean` |
 | <a id="property-url-1"></a> `url?` | `boolean` |
@@ -675,7 +675,7 @@ Common types shared across PostHog SDKs
 | <a id="property-error"></a> `error?` | `unknown` |
 | <a id="property-json"></a> `json?` | `any` |
 | <a id="property-statuscode"></a> `statusCode` | `number` |
-| <a id="property-text-8"></a> `text?` | `string` |
+| <a id="property-text-7"></a> `text?` | `string` |
 
 ### `SegmentEnrichmentFilterFn`
 

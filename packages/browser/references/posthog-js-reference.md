@@ -3023,7 +3023,7 @@ Mask input options for session recording
 | <a id="property-search-1"></a> `search?` | `boolean` |
 | <a id="property-select"></a> `select?` | `boolean` |
 | <a id="property-tel"></a> `tel?` | `boolean` |
-| <a id="property-text-5"></a> `text?` | `boolean` |
+| <a id="property-text-4"></a> `text?` | `boolean` |
 | <a id="property-textarea"></a> `textarea?` | `boolean` |
 | <a id="property-time"></a> `time?` | `boolean` |
 | <a id="property-url-1"></a> `url?` | `boolean` |
@@ -3077,7 +3077,7 @@ Common types shared across PostHog SDKs
 | <a id="property-error"></a> `error?` | `unknown` |
 | <a id="property-json"></a> `json?` | `any` |
 | <a id="property-statuscode"></a> `statusCode` | `number` |
-| <a id="property-text-8"></a> `text?` | `string` |
+| <a id="property-text-7"></a> `text?` | `string` |
 
 ### `SegmentEnrichmentFilterFn`
 
@@ -3583,19 +3583,6 @@ type FlagVariant = object;
 | <a id="flag"></a> `flag` | `string` |
 | <a id="variant-2"></a> `variant` | `string` |
 
-### `InferredSelector`
-
-Product tours has been removed.
-
-#### Properties
-
-| Property | Type |
-| ------ | ------ |
-| <a id="property-autodata"></a> ~~`autoData`~~ | `string` |
-| <a id="property-excludetext"></a> ~~`excludeText?`~~ | `boolean` |
-| <a id="property-precision"></a> ~~`precision?`~~ | `number` |
-| <a id="property-text-3"></a> ~~`text`~~ | `string` \| `null` |
-
 ### `IsFeatureEnabledOptions`
 
 ```ts
@@ -4097,7 +4084,7 @@ type SurveyCallback = (surveys: Survey[], context?: object) => void;
 | <a id="property-nth_of_type"></a> `nth_of_type?` | `number` |
 | <a id="property-order"></a> `order?` | `number` |
 | <a id="property-tag_name-1"></a> `tag_name?` | `string` |
-| <a id="property-text-9"></a> `text?` | `string` |
+| <a id="property-text-8"></a> `text?` | `string` |
 
 ### `SurveyEventName`
 
