@@ -523,6 +523,16 @@ describe.each(['eventProperties', 'resultProperties'] as const)('%s host propert
     }
   })
 
+  it('keeps ids that look random, and still redacts what the other credential passes catch', async () => {
+    const ids = { user_id: 'user_2NNEqL2nrIRdJ194ndJqAHwEfxC', owner: 'auth0|64f8a1b2c3d4e5f6a7b8c9d0' }
+    const { toolCall, exception } = await captureWith({ ...ids, link: 'https://internal.test/doc?token=abc123' })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties).toMatchObject(ids)
+      expect(payload.properties.link).not.toContain('abc123')
+    }
+  })
+
   it('relays personal data as returned', async () => {
     const { toolCall } = await captureWith({ customer: 'ada@example.com' })
 

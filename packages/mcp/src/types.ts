@@ -276,8 +276,8 @@ export interface MCPAnalyticsOptions {
    * properties. Keys the SDK owns are ignored: any starting with `$mcp_` or `$exception_`, and
    * `$session_id`, `$set`, `$groups`, `$process_person_profile`, `$debug_images`, `$cymbal_errors`;
    * set `$set` and `$groups` through `identify`, person processing through `eventOptions`, and
-   * change the rest in `beforeSend`. Values get the
-   * credential redaction and size limits `$mcp_response` gets. A return that is not a key-value
+   * change the rest in `beforeSend`. Values get the size limits and the credential redaction
+   * `$mcp_response` gets, except its random-key check, so ids are kept. A return that is not a key-value
    * object, or a throw, is logged and adds nothing.
    */
   eventProperties?: (
@@ -296,7 +296,7 @@ export interface MCPAnalyticsOptions {
    * Returned properties are merged before `beforeSend`, whether or not `$mcp_response` is
    * captured. Keys the SDK owns are ignored, as for `eventProperties`. Other keys win over
    * `eventProperties` on collision and also appear on the `$exception` sibling for an `isError`
-   * result. Values get the credential redaction and size limits `$mcp_response` gets. A throw, a
+   * result. Values are redacted and limited as for `eventProperties`. A throw, a
    * return that is not a key-value object, or a promise from an `async` callback, is logged and
    * adds nothing. A rejection is handled.
    */

@@ -330,7 +330,7 @@ Both go through `captureHostProperties` (`src/extensions/host-properties.ts`), w
 
 - Keys the SDK owns are dropped unread: any starting with `$mcp_` or `$exception_`, and `$session_id`, `$set`, `$groups`, `$process_person_profile`, `$debug_images`, `$cymbal_errors`. A host sets `$set` and `$groups` through `identify`, person processing through `eventOptions`, and changes the rest in `beforeSend`, which runs after them.
 - A return that is not a key-value object (an array, a string) is a logged failure and adds nothing.
-- Values get the entry and nesting limits, then the credential passes `$mcp_response` gets, not the personal-data pass. They count toward the event size bound.
+- Values get the entry and nesting limits, then the credential passes `$mcp_response` gets without the random-key check (`redactRandomSecrets`), and not the personal-data pass. The host chose these values, and that check reads ids such as a Clerk `user_…` as keys; the spec lists it as a SHOULD. They count toward the event size bound.
 
 Their JSDoc in `src/types.ts` has the caller-facing details.
 
