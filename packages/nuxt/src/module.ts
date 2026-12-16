@@ -196,8 +196,10 @@ export default defineNuxtModule<ModuleOptions>({
 
     const hogRunner = () => {
       const cliBinaryPath = resolveCliBinaryPath(options.cliBinaryPath || undefined)
-      const cliEnv = buildHogEnv(hogEnvOptions)
+      // Built on the first run, inside the hooks, so an error from it follows failOnError as an upload error does.
+      let cliEnv: NodeJS.ProcessEnv | undefined
       return async (args: string[]) => {
+        cliEnv ??= buildHogEnv(hogEnvOptions)
         await spawnLocal(cliBinaryPath, args, {
           env: cliEnv,
           cwd: process.cwd(),
