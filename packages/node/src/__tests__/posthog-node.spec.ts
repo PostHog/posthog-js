@@ -1636,27 +1636,52 @@ describe('PostHog Node.js', () => {
       )
     })
 
-    it('should use minimum featureFlagsPollingInterval of 100ms if set less to less than 100', async () => {
+    it.each([98, 4999, -1])(
+      'raises featureFlagsPollingInterval %s to the 5000ms minimum with a warning',
+      async (featureFlagsPollingInterval) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        posthog = new PostHog('TEST_API_KEY', {
+          host: 'http://example.com',
+          fetchRetryCount: 0,
+          personalApiKey: 'TEST_PERSONAL_API_KEY',
+          featureFlagsPollingInterval,
+          disableCompression: true,
+        })
+
+        expect(posthog.options.featureFlagsPollingInterval).toEqual(5000)
+        const intervalWarnings = warnSpy.mock.calls.filter(([line]) =>
+          String(line).includes('featureFlagsPollingInterval')
+        )
+        expect(intervalWarnings).toEqual([
+          [
+            `[PostHog] featureFlagsPollingInterval ${featureFlagsPollingInterval}ms is below the minimum, so it was raised to 5000ms. Set it to 0 or null to disable automatic polling.`,
+          ],
+        ])
+        warnSpy.mockRestore()
+      }
+    )
+
+    it.each([
+      [undefined, 30000],
+      [NaN, 30000],
+      [Infinity, 30000],
+      [-Infinity, 30000],
+      [5000, 5000],
+      [0, null],
+      [null, null],
+    ])('resolves featureFlagsPollingInterval %s to %s without a warning', async (input, expected) => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
       posthog = new PostHog('TEST_API_KEY', {
         host: 'http://example.com',
         fetchRetryCount: 0,
         personalApiKey: 'TEST_PERSONAL_API_KEY',
-        featureFlagsPollingInterval: 98,
+        featureFlagsPollingInterval: input,
         disableCompression: true,
       })
 
-      expect(posthog.options.featureFlagsPollingInterval).toEqual(100)
-    })
-
-    it('should use default featureFlagsPollingInterval of 30000ms if none provided', async () => {
-      posthog = new PostHog('TEST_API_KEY', {
-        host: 'http://example.com',
-        fetchRetryCount: 0,
-        personalApiKey: 'TEST_PERSONAL_API_KEY',
-        disableCompression: true,
-      })
-
-      expect(posthog.options.featureFlagsPollingInterval).toEqual(30000)
+      expect(posthog.options.featureFlagsPollingInterval).toEqual(expected)
+      expect(warnSpy.mock.calls.filter(([line]) => String(line).includes('featureFlagsPollingInterval'))).toEqual([])
+      warnSpy.mockRestore()
     })
 
     it('should trim whitespace-sensitive api keys and host during initialization', async () => {

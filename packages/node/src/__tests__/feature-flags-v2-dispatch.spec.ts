@@ -1479,11 +1479,11 @@ const readLocally = (client: PostHog, key: string): Promise<unknown> =>
 
 describe('the definitions request', () => {
   it('asks for the version 2 feed on the first load, on every poll and on a reload', async () => {
-    const { client, requests } = conditionalClient(definitionsBody([BOOLEAN]), { featureFlagsPollingInterval: 1000 })
+    const { client, requests } = conditionalClient(definitionsBody([BOOLEAN]), { featureFlagsPollingInterval: 5000 })
 
     // Waits for the load the constructor started.
     await client.reloadFeatureFlags()
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(5000)
     expect(requests).toHaveLength(2)
     // The 304 kept the config version 2 definition of the first load.
     expect(await readLocally(client, 'reading-mode')).toBe(true)
