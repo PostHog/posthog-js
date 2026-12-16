@@ -733,7 +733,15 @@ describe('FlagDefinitionCacheProvider Integration', () => {
 
   describe('Provider call timeouts', () => {
     const PROVIDER_CALL_TIMEOUT_MS = 10_000
-    const hang = <T>(): Promise<T> => new Promise<T>(() => {})
+    // Released after each test, so shutdown does not wait out its budget for an abandoned call.
+    let releaseHungCalls: (() => void)[] = []
+    const hang = <T>(): Promise<T> => new Promise<T>((resolve) => releaseHungCalls.push(() => resolve(undefined as T)))
+
+    afterEach(async () => {
+      releaseHungCalls.forEach((release) => release())
+      releaseHungCalls = []
+      await vi.advanceTimersByTimeAsync(0)
+    })
 
     const createClient = (options: PostHogOptions = {}): void => {
       posthog = new PostHog('TEST_API_KEY', {
@@ -762,7 +770,13 @@ describe('FlagDefinitionCacheProvider Integration', () => {
         )
       )
       expect(mockedFetch).toHaveBeenCalledWith(...anyLocalEvalCall)
-      expect(mockCacheProvider.onFlagDefinitionsReceived).toHaveBeenCalledWith(publishedFlagData)
+      // The abandoned decision call is still pending, so the store is skipped rather than overlapping it.
+      expect(mockCacheProvider.onFlagDefinitionsReceived).not.toHaveBeenCalled()
+      expect(onErrorMock).toHaveBeenCalledWith(
+        new Error(
+          'Failed to store in cache: Error: onFlagDefinitionsReceived skipped: an earlier cache provider call has not settled'
+        )
+      )
       expect(posthog.isLocalEvaluationReady()).toBe(true)
     })
 
@@ -826,6 +840,7 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
       expect(mockedFetch).toHaveBeenCalledTimes(1)
 
+      releaseHungCalls.forEach((release) => release())
       await vi.advanceTimersByTimeAsync(1000)
       expect(mockCacheProvider.shouldFetchFlagDefinitions).toHaveBeenCalledTimes(2)
       expect(mockCacheProvider.getFlagDefinitions).toHaveBeenCalledTimes(1)
@@ -847,6 +862,212 @@ describe('FlagDefinitionCacheProvider Integration', () => {
         new Error(`Failed to load from cache: Error: getFlagDefinitions timed out after ${PROVIDER_CALL_TIMEOUT_MS}ms`)
       )
       expect(mockedFetch).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Provider failure visibility', () => {
+    it.each([
+      [
+        'shouldFetchFlagDefinitions',
+        () => mockCacheProvider.shouldFetchFlagDefinitions.mockRejectedValue(new Error('redis down')),
+        'Error in shouldFetchFlagDefinitions: Error: redis down',
+      ],
+      [
+        'getFlagDefinitions',
+        () => {
+          mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(false)
+          mockCacheProvider.getFlagDefinitions.mockRejectedValue(new Error('redis down'))
+        },
+        'Failed to load from cache: Error: redis down',
+      ],
+      [
+        'onFlagDefinitionsReceived',
+        () => {
+          mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(true)
+          mockCacheProvider.onFlagDefinitionsReceived.mockRejectedValue(new Error('redis down'))
+        },
+        'Failed to store in cache: Error: redis down',
+      ],
+    ])('logs a failing %s without an error listener', async (_method, setUp, message) => {
+      const warn = vi.mocked(console.warn)
+      warn.mockClear()
+      setUp()
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+      posthog = new PostHog('TEST_API_KEY', {
+        host: 'http://example.com',
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        flagDefinitionCacheProvider: mockCacheProvider,
+        featureFlagsPollingInterval: null,
+        fetchRetryCount: 0,
+      })
+
+      await posthog.reloadFeatureFlags()
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining(message))
+    })
+
+    it('logs a failing shutdown without an error listener', async () => {
+      const warn = vi.mocked(console.warn)
+      mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(false)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue(testFlagData)
+      mockCacheProvider.shutdown.mockRejectedValue(new Error('redis down'))
+      posthog = new PostHog('TEST_API_KEY', {
+        host: 'http://example.com',
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        flagDefinitionCacheProvider: mockCacheProvider,
+        featureFlagsPollingInterval: null,
+        fetchRetryCount: 0,
+      })
+      await posthog.reloadFeatureFlags()
+      warn.mockClear()
+
+      await posthog.shutdown()
+
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Error during cache shutdown: Error: redis down'))
+    })
+  })
+
+  describe('Abandoned provider calls', () => {
+    const PROVIDER_CALL_TIMEOUT_MS = 10_000
+    const deferred = <T>(): { promise: Promise<T>; resolve: (value: T) => void } => {
+      let resolve!: (value: T) => void
+      const promise = new Promise<T>((r) => (resolve = r))
+      return { promise, resolve }
+    }
+
+    const createClient = (options: PostHogOptions = {}): void => {
+      posthog = new PostHog('TEST_API_KEY', {
+        host: 'http://example.com',
+        personalApiKey: 'TEST_PERSONAL_API_KEY',
+        flagDefinitionCacheProvider: mockCacheProvider,
+        featureFlagsPollingInterval: null,
+        fetchRetryCount: 0,
+        ...options,
+      })
+      posthog.on('error', onErrorMock)
+    }
+
+    it('fails later provider calls until a timed-out call settles', async () => {
+      const stuckStore = deferred<void>()
+      mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(true)
+      mockCacheProvider.onFlagDefinitionsReceived.mockReturnValueOnce(stuckStore.promise)
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+      createClient()
+
+      const firstReload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
+      await firstReload
+      onErrorMock.mockClear()
+
+      await posthog.reloadFeatureFlags()
+
+      expect(mockCacheProvider.shouldFetchFlagDefinitions).toHaveBeenCalledTimes(1)
+      expect(mockCacheProvider.onFlagDefinitionsReceived).toHaveBeenCalledTimes(1)
+      expect(onErrorMock).toHaveBeenCalledWith(
+        new Error(
+          'Error in shouldFetchFlagDefinitions: Error: shouldFetchFlagDefinitions skipped: an earlier cache provider call has not settled'
+        )
+      )
+      expect(mockedFetch).toHaveBeenCalledTimes(2)
+
+      stuckStore.resolve()
+      await vi.advanceTimersByTimeAsync(0)
+      await posthog.reloadFeatureFlags()
+
+      expect(mockCacheProvider.shouldFetchFlagDefinitions).toHaveBeenCalledTimes(2)
+      expect(mockCacheProvider.onFlagDefinitionsReceived).toHaveBeenCalledTimes(2)
+    })
+
+    it('waits for a load in progress before shutting the provider down', async () => {
+      const decision = deferred<boolean>()
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValueOnce(decision.promise)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue(testFlagData)
+      createClient()
+      const reload = posthog.reloadFeatureFlags()
+
+      const shutdown = posthog.shutdown()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(mockCacheProvider.shutdown).not.toHaveBeenCalled()
+
+      decision.resolve(false)
+      await shutdown
+      await reload
+
+      expect(mockCacheProvider.getFlagDefinitions).toHaveBeenCalledTimes(1)
+      expect(mockCacheProvider.shutdown).toHaveBeenCalledTimes(1)
+      expect(mockCacheProvider.getFlagDefinitions.mock.invocationCallOrder[0]).toBeLessThan(
+        mockCacheProvider.shutdown.mock.invocationCallOrder[0]
+      )
+    })
+
+    it('skips provider shutdown while an abandoned call is pending, and calls the provider no more', async () => {
+      const warn = vi.mocked(console.warn)
+      const stuckDecision = deferred<boolean>()
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValueOnce(stuckDecision.promise)
+      mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
+      createClient()
+      const reload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
+      await reload
+      warn.mockClear()
+
+      const shutdown = posthog.shutdown(1000)
+      await vi.advanceTimersByTimeAsync(1000)
+      await shutdown
+
+      expect(mockCacheProvider.shutdown).not.toHaveBeenCalled()
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Skipped cache provider shutdown'))
+
+      stuckDecision.resolve(false)
+      await vi.advanceTimersByTimeAsync(0)
+      mockCacheProvider.shouldFetchFlagDefinitions.mockClear()
+      await posthog.reloadFeatureFlags()
+      expect(mockCacheProvider.shouldFetchFlagDefinitions).not.toHaveBeenCalled()
+      expect(mockCacheProvider.shutdown).not.toHaveBeenCalled()
+    })
+
+    it('does not call the provider after its shutdown when a load outlives the shutdown budget', async () => {
+      const response = deferred<void>()
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValue(true)
+      mockedFetch.mockImplementation(async (...args) => {
+        await response.promise
+        return apiImplementation({ localFlags: testFlagDataApiResponse })(...args)
+      })
+      createClient()
+      const reload = posthog.reloadFeatureFlags()
+      await vi.advanceTimersByTimeAsync(0)
+
+      const shutdown = posthog.shutdown(1000)
+      await vi.advanceTimersByTimeAsync(1000)
+      await shutdown
+      expect(mockCacheProvider.shutdown).toHaveBeenCalledTimes(1)
+
+      response.resolve()
+      await reload
+      expect(mockCacheProvider.onFlagDefinitionsReceived).not.toHaveBeenCalled()
+    })
+
+    it('awaits a thenable returned by shutdown within the shutdown budget', async () => {
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValue(false)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue(testFlagData)
+      let finishShutdown!: () => void
+      const thenable = {
+        then: (onFulfilled: () => void) => {
+          finishShutdown = onFulfilled
+        },
+      }
+      mockCacheProvider.shutdown.mockReturnValue(thenable as unknown as Promise<void>)
+      createClient()
+      await posthog.reloadFeatureFlags()
+
+      let shutDown = false
+      const shutdown = posthog.shutdown(1000).then(() => (shutDown = true))
+      await vi.advanceTimersByTimeAsync(100)
+      expect(shutDown).toBe(false)
+
+      finishShutdown()
+      await shutdown
+      expect(onErrorMock).not.toHaveBeenCalled()
     })
   })
 

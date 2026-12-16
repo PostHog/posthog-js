@@ -59,11 +59,14 @@ export type FlagDefinitionCacheInput =
  * reads cached definitions without calling shouldFetchFlagDefinitions or publishing data.
  * Instances with a credential coordinate fetching and publish fresh definitions.
  *
- * All methods may throw errors - the poller will catch and log them gracefully,
- * ensuring cache provider errors never break flag evaluation. Async results of
- * getFlagDefinitions, shouldFetchFlagDefinitions and onFlagDefinitionsReceived must settle
- * within 10 seconds. The poller treats a later result as a thrown error and does not cancel
- * the call.
+ * All methods may throw errors - the poller will catch them, log them with `console.warn` and
+ * emit them as `'error'` events, ensuring cache provider errors never break flag evaluation.
+ * Async results of getFlagDefinitions, shouldFetchFlagDefinitions and onFlagDefinitionsReceived
+ * must settle within 10 seconds. The poller treats a later result as a thrown error and does not
+ * cancel the call.
+ *
+ * The provider is called one call at a time. Until a call settles, including one the poller
+ * stopped waiting for, later calls are not made and count as failed calls.
  *
  * @typeParam CacheData - The shape returned by cache reads. Use FlagDefinitionCacheInput
  * to accept snake_case entries as well as legacy camelCase entries.
@@ -152,9 +155,11 @@ export interface FlagDefinitionCacheProvider<CacheData extends FlagDefinitionCac
    *
    * Release any held locks, close connections, or clean up resources here.
    *
-   * Both sync and async cleanup are supported. Async cleanup has a timeout
-   * (default 30s, configurable via client shutdown options) to prevent the
-   * process shutdown from hanging indefinitely.
+   * Both sync and async cleanup are supported. Shutdown first waits for a flag definition load in
+   * progress, then calls this; both share the client shutdown timeout (default 30s), to prevent
+   * the process shutdown from hanging indefinitely. If an earlier provider call has still not
+   * settled by then, this is not called, so it never overlaps another call. No other method is
+   * called after this one.
    *
    * @returns Promise that resolves when cleanup is complete, or void for sync cleanup
    */

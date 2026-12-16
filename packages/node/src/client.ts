@@ -4229,7 +4229,7 @@ export abstract class PostHogBackendClient extends PostHogCoreStateless implemen
     // Cancel any pending debounced flush — shutdown will flush directly.
     const resolve = this._consumeWaitUntilCycle()
 
-    await this.featureFlagsPoller?.stopPoller(shutdownTimeoutMs)
+    await this.featureFlagsPoller?.stopPoller(Math.max(0, shutdownDeadlineMs - Date.now()))
     this.errorTracking.shutdown()
     if (this._metrics) {
       // Send whatever is aggregated in the current window, then clear the flush
