@@ -1636,7 +1636,7 @@ describe('PostHog Node.js', () => {
       )
     })
 
-    it.each([98, 4999, -1])(
+    it.each([98, 4999, -1, -Infinity])(
       'raises featureFlagsPollingInterval %s to the 5000ms minimum with a warning',
       async (featureFlagsPollingInterval) => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -1665,7 +1665,6 @@ describe('PostHog Node.js', () => {
       [undefined, 30000],
       [NaN, 30000],
       [Infinity, 30000],
-      [-Infinity, 30000],
       [5000, 5000],
       [0, null],
       [null, null],
