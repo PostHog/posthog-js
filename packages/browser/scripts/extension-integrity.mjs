@@ -14,7 +14,6 @@ export const EXTENSION_FILES = [
     'logs.js',
     'metrics.js',
     'network-metrics.js',
-    'product-tours.js',
     'recorder.js',
     'surveys.js',
     'tracing-headers.js',
