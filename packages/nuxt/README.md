@@ -23,12 +23,23 @@ In lazy mode:
 - `usePostHog()` and `$posthog()` return `undefined` until `posthog-js` loads, so
   calls made before then, such as `usePostHog()?.capture(...)`, are skipped.
   Call `usePostHog()` when you need the client rather than keeping the result
-  from component setup.
+  from component setup. To run something as soon as the client is available,
+  such as `identify`, watch for it:
+
+  ```ts
+  const nuxtApp = useNuxtApp()
+  watch(
+    () => nuxtApp.$posthog?.(),
+    (posthog) => posthog?.identify(userId),
+    { immediate: true }
+  )
+  ```
+
 - `useFeatureFlagEnabled`, `useFeatureFlagVariantKey`, and
   `useFeatureFlagPayload` return `undefined` until `posthog-js` loads, then
   update once flags arrive. Called outside a component or other Vue effect
-  scope, such as in route middleware, they return the value at that moment and
-  do not update.
+  scope, such as in route middleware or a Nuxt plugin, they return the value at
+  that moment and do not update.
 - Autocapture, exception autocapture, and session recording start when
   `posthog-js` loads, so clicks, errors, and DOM changes before then aren't
   captured. The first `$pageview` is captured when `posthog-js` loads.
