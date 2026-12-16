@@ -328,7 +328,7 @@ The `eventProperties` callback returns key/value pairs that are **spread flat at
 
 Both go through `captureHostProperties` (`src/extensions/host-properties.ts`), which follows the spec's "Host properties" requirement:
 
-- Keys the SDK owns are dropped unread: any starting with `$mcp_` or `$exception_`, and `$session_id`, `$set`, `$groups`, `$process_person_profile`, `$debug_images`, `$cymbal_errors`. A host changes those in `beforeSend`, which runs after them.
+- Keys the SDK owns are dropped unread: any starting with `$mcp_` or `$exception_`, and `$session_id`, `$set`, `$groups`, `$process_person_profile`, `$debug_images`, `$cymbal_errors`. A host sets `$set` and `$groups` through `identify`, person processing through `eventOptions`, and changes the rest in `beforeSend`, which runs after them.
 - A return that is not a key-value object (an array, a string) is a logged failure and adds nothing.
 - Values get the entry and nesting limits, then the credential passes `$mcp_response` gets, not the personal-data pass. They count toward the event size bound.
 
