@@ -1,4 +1,4 @@
-import { getCurrentScope, onScopeDispose, ref, watch, type Ref } from 'vue'
+import { getCurrentInstance, getCurrentScope, onScopeDispose, onUnmounted, ref, watch, type Ref } from 'vue'
 import { useNuxtApp } from '#app'
 import type { PostHog } from 'posthog-js'
 
@@ -9,9 +9,11 @@ export function useFeatureFlagRef<T>(read: (posthog: PostHog) => T): Ref<T | und
   const value = ref<T>() as Ref<T | undefined>
 
   // Outside a component or caller-owned scope nothing would unsubscribe, so return the current value only. Route
-  // middleware runs in the app-wide scope, which lives until the app is torn down, so it counts as no scope.
+  // middleware runs in the app-wide scope, which lives until the app is torn down, so it counts as no scope. Nuxt
+  // 3.8–3.11 also runs `defineNuxtComponent` setup in that scope, so a component instance still subscribes.
+  const instance = getCurrentInstance()
   const scope = getCurrentScope()
-  if (!scope || scope === nuxtApp._scope) {
+  if (!instance && (!scope || scope === nuxtApp._scope)) {
     const posthog = getClient()
     value.value = posthog ? read(posthog) : undefined
     return value
@@ -33,10 +35,15 @@ export function useFeatureFlagRef<T>(read: (posthog: PostHog) => T): Ref<T | und
     { immediate: true }
   )
 
-  onScopeDispose(() => {
+  const cleanup = () => {
     stop()
     unsubscribe?.()
-  })
+  }
+  if (instance) {
+    onUnmounted(cleanup)
+  } else {
+    onScopeDispose(cleanup)
+  }
 
   return value
 }

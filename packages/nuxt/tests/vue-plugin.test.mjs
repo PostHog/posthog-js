@@ -257,6 +257,48 @@ function testFeatureFlagComposableOutsideScopeDoesNotSubscribe() {
   appScope.stop()
 }
 
+function mountInScope(appScope, setup) {
+  const node = () => ({ children: [], parent: null })
+  const { createApp } = vue.createRenderer({
+    createElement: node,
+    createText: node,
+    createComment: node,
+    insert: (child, parent) => {
+      child.parent = parent
+      parent.children.push(child)
+    },
+    remove: (child) => child.parent?.children.splice(child.parent.children.indexOf(child), 1),
+    parentNode: (child) => child.parent,
+    nextSibling: () => null,
+    setText: () => {},
+    setElementText: () => {},
+    patchProp: () => {},
+  })
+  // Nuxt 3.8–3.11 runs `defineNuxtComponent` setup inside the app-wide scope.
+  const app = createApp({ setup: () => appScope.run(setup) && (() => null) })
+  app.mount(node())
+  return app
+}
+
+function testFeatureFlagComposableInComponentSetupInAppScopeSubscribes() {
+  const posthog = fakePostHog()
+  posthog.flags = { beta: false }
+  const appScope = vue.effectScope()
+  const { useFeatureFlagEnabled } = loadRuntime('composables/useFeatureFlagEnabled.ts', {
+    '#app': { useNuxtApp: () => ({ $posthog: () => posthog, _scope: appScope }) },
+    vue,
+  })
+
+  let enabled
+  const app = mountInScope(appScope, () => (enabled = useFeatureFlagEnabled('beta')))
+  posthog.loadFlags({ beta: true })
+  assert.equal(enabled.value, true)
+
+  app.unmount()
+  assert.equal(posthog.listeners.size, 0)
+  appScope.stop()
+}
+
 function testFeatureFlagComposableReadsEagerClientSynchronously() {
   const posthog = fakePostHog()
   posthog.flags = { beta: true }
@@ -279,4 +321,5 @@ await testLazyPluginLogsWhenInitThrows()
 await testFeatureFlagComposablePicksUpLateClient()
 await testFeatureFlagVariantAndPayloadPickUpLateClient()
 testFeatureFlagComposableOutsideScopeDoesNotSubscribe()
+testFeatureFlagComposableInComponentSetupInAppScopeSubscribes()
 testFeatureFlagComposableReadsEagerClientSynchronously()
