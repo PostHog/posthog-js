@@ -325,7 +325,7 @@ import { CallToolResultSchema, ListToolsResultSchema } from '@modelcontextprotoc
 import { instrument } from '../index'
 import { MCPAnalyticsEventType } from '../extensions/event-types'
 import type { HighLevelMCPServerLike, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 import { resetTodos, setupTestServerAndClient } from './test-utils/client-server-factory'
 
 describe('conversation_id tool parameter', () => {
@@ -394,7 +394,7 @@ describe('conversation_id tool parameter', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.resourceName === 'add_todo')
       expect(toolCall?.conversationId).toBe(agentConversationId)
       await capture.stop()
@@ -435,7 +435,7 @@ describe('conversation_id tool parameter', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.resourceName === 'add_todo')
       expect(toolCall).toBeDefined()
       expect(typeof toolCall?.conversationId).toBe('string')
@@ -460,7 +460,7 @@ describe('conversation_id tool parameter', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.resourceName === 'add_todo')
       expect(toolCall?.conversationId).toBe(AGENT_ECHOED)
       await capture.stop()
@@ -511,7 +511,7 @@ describe('conversation_id tool parameter', () => {
         {} as never
       )) as { content?: unknown }
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.eventType === MCPAnalyticsEventType.mcpToolsCall)
       // The event must exist, or this asserts nothing.
       expect(toolCall).toBeDefined()
@@ -536,7 +536,7 @@ describe('conversation_id tool parameter', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.resourceName === 'complete_todo')
       expect(toolCall).toBeDefined()
       expect(toolCall?.conversationId).toBeDefined()
@@ -562,7 +562,7 @@ describe('conversation_id tool parameter', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.resourceName === 'complete_todo')
       expect(toolCall?.conversationId).toBe(AGENT_ECHOED_ON_ERROR)
       await capture.stop()
@@ -624,7 +624,7 @@ describe('conversation_id edge cases', () => {
       CallToolResultSchema
     )
 
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
     const events = capture.getEvents()
     const toolCall = events.find((e) => e.resourceName === 'add_todo')
     const missing = events.find((e) => e.eventType === MCPAnalyticsEventType.mcpMissingCapability)
@@ -665,7 +665,7 @@ describe('conversation_id edge cases', () => {
       )
     }
 
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
     const gaps = capture.getEvents().filter((e) => e.eventType === MCPAnalyticsEventType.mcpMissingCapability)
     expect(gaps.map((g) => g.conversationId)).toEqual([one, two])
     await capture.stop()
@@ -717,7 +717,7 @@ describe('conversation_id edge cases', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const missing = capture.getEvents().find((e) => e.eventType === MCPAnalyticsEventType.mcpMissingCapability)
       expect(missing).toBeDefined()
       expect(missing?.conversationId).toBeUndefined()
@@ -738,7 +738,7 @@ describe('conversation_id edge cases', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const toolCall = capture.getEvents().find((e) => e.resourceName === 'add_todo')
       expect(toolCall?.conversationId).toBeUndefined()
       await capture.stop()

@@ -9,6 +9,7 @@ import { McpEventSink } from '../extensions/sink'
 import { MCPAnalyticsEventType } from '../extensions/event-types'
 import type { BeforeSendFn, McpEvent } from '../types'
 import { setupTestServerAndClient } from './test-utils/client-server-factory'
+import { nextTurn } from './test-utils'
 
 /**
  * `analytics.flush()` lets a per-request runtime wait for auto-captured events, which reach
@@ -81,10 +82,7 @@ describe('McpEventSink.flush', () => {
     void sink.capture(toolCall(), { enableExceptionAutocapture: false, beforeSend: second.beforeSend })
 
     first.release()
-    const outcome = await Promise.race([
-      firstFlush.then(() => 'flushed'),
-      new Promise<string>((resolve) => setTimeout(() => resolve('timed out'), 50)),
-    ])
+    const outcome = await Promise.race([firstFlush.then(() => 'flushed'), nextTurn().then(() => 'still waiting')])
 
     expect(outcome).toBe('flushed')
     expect(log).toEqual(['capture $mcp_tool_call', 'flush'])
@@ -215,7 +213,7 @@ describe('analytics.flush()', () => {
     const { posthog, log } = recordingClient()
     const server = new McpServer({ name: 'test', version: '1.0.0' })
     server.registerTool('slow', {}, async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await nextTurn()
       return { content: [{ type: 'text', text: 'done' }] }
     })
     const analytics = instrument(server, posthog)

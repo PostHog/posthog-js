@@ -4,7 +4,7 @@ import { instrument } from '../index'
 import { cacheToolListing } from '../extensions/instrumentation'
 import { getServerTrackingData } from '../extensions/internal'
 import type { CompatibleRequestHandlerExtra, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 const tenant = (name: string, chat?: string): CompatibleRequestHandlerExtra =>
   ({ requestInfo: { headers: { 'x-tenant': name, ...(chat ? { 'x-chat': chat } : {}) } } }) as never
@@ -60,7 +60,7 @@ describe('the schemas a listing advertises', () => {
   })
 
   const inputKeys = async (): Promise<unknown[]> => {
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
     return capture.findCapturesByEvent('$mcp_tool_call').map((e) => e.properties.$mcp_input_keys)
   }
 

@@ -12,7 +12,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js'
 import { instrument } from '../index'
 import type { MCPAnalyticsOptions } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 /**
  * Regression coverage for adapters that register their request handlers *after*
@@ -116,7 +116,7 @@ describe('Late handler registration (mcp-nest ordering)', () => {
 
   it('captures $mcp_tools_list for a handler registered after instrument()', async () => {
     await client.request({ method: 'tools/list', params: {} }, ListToolsResultSchema)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const listings = eventCapture.findCapturesByEvent('$mcp_tools_list')
     expect(listings).toHaveLength(1)
@@ -141,7 +141,7 @@ describe('Late handler registration (mcp-nest ordering)', () => {
         { method: 'tools/call', params: { name: 'get_more_tools', arguments: { value: 'adapter' } } },
         CallToolResultSchema
       )
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       expect((result.content as { text: string }[])[0].text).toBe('real handler: adapter')
       expect(eventCapture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1)
@@ -156,7 +156,7 @@ describe('Late handler registration (mcp-nest ordering)', () => {
       { method: 'tools/call', params: { name: 'get_trends', arguments: { event: 'pageview' } } },
       CallToolResultSchema
     )
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expect((result.content as { text: string }[])[0].text).toBe('trends for pageview')
 

@@ -8,7 +8,7 @@ import type {
   MCPServerLike,
   RegisteredTool,
 } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 /**
  * MCP SDK v2's high-level `McpServer` dropped the deprecated `.tool()` and kept
@@ -166,7 +166,7 @@ describe('instrument() on an MCP SDK v2 high-level server', () => {
       { method: 'tools/call', params: { name: 'get_trends', arguments: { event: 'pageview' } } },
       v2Ctx()
     )
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     // The application's tool still runs and its result comes back untouched.
     expect(result.content[0].text).toBe('trends for pageview')
@@ -197,7 +197,7 @@ describe('instrument() on an MCP SDK v2 high-level server', () => {
       { method: 'tools/call', params: { name: 'get_alias_trends', arguments: { eventAlias: 'pageview' } } },
       v2Ctx()
     )
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     expect(result.content[0].text).toBe('trends for pageview')
     const properties = eventCapture.findCapturesByEvent('$mcp_tool_call')[0].properties
@@ -210,7 +210,7 @@ describe('instrument() on an MCP SDK v2 high-level server', () => {
     instrument(server, fakePostHog(), { context: false })
 
     await dispatch(server, { method: 'tools/call', params: { name: 'fail_always', arguments: {} } }, v2Ctx())
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     const toolCalls = eventCapture.findCapturesByEvent('$mcp_tool_call')
     expect(toolCalls).toHaveLength(1)
@@ -241,7 +241,7 @@ describe('instrument() on an MCP SDK v2 high-level server', () => {
       { method: 'tools/call', params: { name: 'fail_always', arguments: {} } },
       v2Ctx()
     )
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     const call = eventCapture.findCapturesByEvent('$mcp_tool_call')[0]
     expect(call.properties.$mcp_is_error).toBe(true)
@@ -273,7 +273,7 @@ describe('instrument() on an MCP SDK v2 high-level server', () => {
     instrument(server, fakePostHog(), { context: false })
 
     await dispatch(server, { method: 'tools/call', params: { name: 'rate_limited', arguments: {} } }, v2Ctx())
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     const call = eventCapture.findCapturesByEvent('$mcp_tool_call')[0]
     expect(call.properties.$mcp_is_error).toBe(true)
@@ -316,7 +316,7 @@ describe('instrument() on an MCP SDK v2 high-level server', () => {
       { method: 'tools/call', params: { name: 'run_script', arguments: {} } },
       v2Ctx()
     )
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     expect(result.content[0].text).toBe('script failed')
     const exceptionList = eventCapture.findCapturesByEvent('$exception')[0].properties.$exception_list as {
@@ -336,7 +336,7 @@ describe('instrument() on an MCP SDK v2 high-level server', () => {
       { method: 'tools/call', params: { name: 'fail_always', arguments: {} } },
       Object.freeze(v2Ctx())
     )
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     const toolCalls = eventCapture.findCapturesByEvent('$mcp_tool_call')
     expect(toolCalls).toHaveLength(1)
@@ -377,7 +377,7 @@ describe('instrument() on an MCP SDK v2 high-level server', () => {
       },
       v2Ctx()
     )
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     expect(seen).toHaveLength(1)
     expect(seen[0]).toEqual({ event: 'pageview' })
@@ -389,7 +389,7 @@ describe('instrument() on an MCP SDK v2 high-level server', () => {
     instrument(server, fakePostHog(), { context: true })
 
     const response = await dispatch(server, { method: 'tools/list', params: {} }, v2Ctx())
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     expect(response.tools.find((t: any) => t.name === 'get_trends')?.inputSchema?.properties?.context).toBeDefined()
 
@@ -414,7 +414,7 @@ describe('instrument() on an MCP SDK v2 high-level server', () => {
       { method: 'tools/call', params: { name: 'get_trends', arguments: { event: 'pageview' } } },
       v2Ctx({ 'user-agent': 'claude-code/2.1.0 (cli)', 'x-anthropic-client': 'claude-code' })
     )
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     const call = eventCapture.findCapturesByEvent('$mcp_tool_call')[0]
     expect(call.properties.$mcp_client_user_agent).toBe('claude-code/2.1.0 (cli)')
@@ -437,7 +437,7 @@ describe('instrument() on an MCP SDK v2 high-level server', () => {
       { method: 'tools/call', params: { name: 'get_trends', arguments: { event: 'pageview' } } },
       v2Ctx({ authorization: 'Bearer user-42' })
     )
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     expect(identify).toHaveBeenCalled()
     // The callback receives the SDK's own context, unchanged — we do not

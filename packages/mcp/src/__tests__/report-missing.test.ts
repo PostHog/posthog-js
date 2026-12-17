@@ -7,7 +7,7 @@ import { MCPAnalyticsEventType } from '../extensions/event-types'
 import { getServerTrackingData } from '../extensions/internal'
 import { getMoreToolsResult } from '../index'
 import { deriveSessionIdFromConversation } from '../extensions/session'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 import { resetTodos, setupTestServerAndClient } from './test-utils/client-server-factory'
 
 const GET_MORE_TOOLS = 'get_more_tools'
@@ -200,7 +200,7 @@ describe('reportMissing (get_more_tools virtual tool)', () => {
       const conversationId = JSON.parse(promptBack?.text ?? '{}').conversation_id
       expect(conversationId).toEqual(expect.any(String))
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const event = capture
         .getEvents()
         .find((e) => e.eventType === MCPAnalyticsEventType.mcpMissingCapability && e.resourceName === GET_MORE_TOOLS)
@@ -235,7 +235,7 @@ describe('reportMissing (get_more_tools virtual tool)', () => {
         await client.request({ method: 'tools/call', params }, CallToolResultSchema)
       }
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const captured = capture
         .getEvents()
         .filter(
@@ -264,7 +264,7 @@ describe('reportMissing (get_more_tools virtual tool)', () => {
         CallToolResultSchema
       )
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       const data = getServerTrackingData(server.server)
       expect(data?.identifiedSessions.get(data.sessionId)).toEqual({
@@ -296,7 +296,7 @@ describe('reportMissing (get_more_tools virtual tool)', () => {
       expect(tools.find((t: any) => t.name === CUSTOM)).toBeDefined()
       expect(tools.find((t: any) => t.name === GET_MORE_TOOLS)).toBeUndefined()
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const event = capture
         .getEvents()
         .find((e) => e.eventType === MCPAnalyticsEventType.mcpMissingCapability && e.resourceName === CUSTOM)
