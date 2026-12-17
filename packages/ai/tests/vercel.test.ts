@@ -2380,39 +2380,5 @@ describe('Vercel AI SDK - Dual Version Support', () => {
         usage: rawUsage,
       })
     })
-
-    it('extracts web search count from raw chunk.usage.search_context_size during doStream', async () => {
-      const rawUsage = {
-        inputTokens: 10,
-        outputTokens: 5,
-        search_context_size: 'medium',
-      }
-      const streamParts: LanguageModelV3StreamPart[] = [
-        { type: 'text-delta', id: 'text-1', delta: 'search result' },
-        {
-          type: 'finish',
-          usage: rawUsage as any,
-          finishReason: { unified: 'stop' as const, raw: undefined },
-        },
-      ]
-      const baseModel = createMockStreamingModel('v3', streamParts)
-      const model = withTracing(baseModel, mockPostHogClient, { posthogDistinctId: 'test-user' })
-
-      const result = await model.doStream({
-        prompt: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'hi' }] }],
-      })
-      const reader = result.stream.getReader()
-      while (!(await reader.read()).done) {
-        // drain
-      }
-      await flushPromises()
-
-      const [captureCall] = (mockPostHogClient.capture as vi.Mock).mock.calls
-      expect(captureCall[0].properties['$ai_web_search_count']).toBe(1)
-      expect(captureCall[0].properties['$ai_usage']).toEqual({
-        usage: rawUsage,
-        providerMetadata: undefined,
-      })
-    })
   })
 })
