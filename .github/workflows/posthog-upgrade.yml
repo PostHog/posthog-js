@@ -84,9 +84,11 @@ jobs:
                   PACKAGE_VERSION: ${{ github.event.inputs.package_version }}
               run: |
                   # npm can list a version before its tarball is downloadable, so check both.
+                  # The exact match also rejects ranges, tags and malformed input before later steps use it.
                   for attempt in $(seq 1 60); do
+                      published_version=$(pnpm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version 2>/dev/null || true)
                       tarball_url=$(pnpm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" dist.tarball 2>/dev/null || true)
-                      if [ -n "$tarball_url" ] && curl -fsI --max-time 30 -o /dev/null "$tarball_url"; then
+                      if [ "$published_version" = "$PACKAGE_VERSION" ] && [ -n "$tarball_url" ] && curl -fsI --max-time 30 -o /dev/null "$tarball_url"; then
                           echo "$PACKAGE_NAME@$PACKAGE_VERSION is available on npm."
                           exit 0
                       fi
