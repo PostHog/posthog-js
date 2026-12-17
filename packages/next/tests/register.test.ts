@@ -1,14 +1,16 @@
 // @vitest-environment node
 vi.mock('server-only', () => ({}))
 
-const { mockGetOrCreateNodeClient, mockRegisterNodeClientOptions } = vi.hoisted(() => ({
+const { mockGetOrCreateNodeClient, mockRegisterNodeClientOptions, mockReportNodeCacheErrorOnce } = vi.hoisted(() => ({
     mockGetOrCreateNodeClient: vi.fn(),
     mockRegisterNodeClientOptions: vi.fn(),
+    mockReportNodeCacheErrorOnce: vi.fn(),
 }))
 
 vi.mock('../src/server/clientCache.node', () => ({
     getOrCreateNodeClient: (...args: unknown[]) => mockGetOrCreateNodeClient(...args),
     registerNodeClientOptions: (...args: unknown[]) => mockRegisterNodeClientOptions(...args),
+    reportNodeCacheErrorOnce: (...args: unknown[]) => mockReportNodeCacheErrorOnce(...args),
 }))
 
 import { registerPostHog } from '../src/server/register'
@@ -252,19 +254,16 @@ describe('Next.js registerPostHog', () => {
         }
     })
 
-    it('logs console.error if a cached client was already initialized without enableExceptionAutocapture', async () => {
-        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    it('logs deduplicated console.error if a cached client was already initialized without enableExceptionAutocapture', async () => {
         mockGetOrCreateNodeClient.mockResolvedValueOnce({ options: { enableExceptionAutocapture: false } })
 
-        try {
-            await registerPostHog()
+        await registerPostHog()
 
-            expect(errorSpy).toHaveBeenCalledWith(
-                expect.stringContaining('already initialized without enableExceptionAutocapture')
-            )
-        } finally {
-            errorSpy.mockRestore()
-        }
+        expect(mockReportNodeCacheErrorOnce).toHaveBeenCalledWith(
+            'phc_test123',
+            'registerPostHog:missing-exception-autocapture',
+            expect.stringContaining('already initialized without enableExceptionAutocapture')
+        )
     })
 
     it('is a silent no-op when global process is undefined', async () => {

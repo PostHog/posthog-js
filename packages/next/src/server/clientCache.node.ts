@@ -2,8 +2,11 @@ import { PostHog } from 'posthog-node'
 import type { PostHogOptions } from 'posthog-node'
 import {
     clearCachedPostHogClients,
+    getEffectiveCachedClientOptions,
     getOrCreatePostHogClient,
+    getRegisteredCachedHost,
     registerPostHogClientOptions,
+    reportCachedClientErrorOnce,
     resolveCachedProjectToken,
 } from './clientCache.js'
 import type { ClientCacheOptions } from './clientCache.js'
@@ -26,6 +29,18 @@ export function registerNodeClientOptions(projectToken: string, options?: Partia
 
 export function resolveNodeProjectToken(explicitProjectToken?: unknown): string | undefined {
     return resolveCachedProjectToken(cache, explicitProjectToken)
+}
+
+export function getEffectiveNodeClientOptions(projectToken: string): Partial<PostHogOptions> | undefined {
+    return getEffectiveCachedClientOptions(cache, projectToken) as Partial<PostHogOptions> | undefined
+}
+
+export function getRegisteredNodeHost(projectToken: string): string | undefined {
+    return getRegisteredCachedHost(cache, projectToken)
+}
+
+export function reportNodeCacheErrorOnce(projectToken: string, signature: string, message: string): void {
+    reportCachedClientErrorOnce(cache, projectToken, signature, message)
 }
 
 export async function getOrCreateNodeClient(

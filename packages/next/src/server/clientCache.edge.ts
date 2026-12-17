@@ -2,6 +2,7 @@ import { PostHog } from 'posthog-node'
 import type { PostHogOptions } from 'posthog-node'
 import {
     clearCachedPostHogClients,
+    getEffectiveCachedClientOptions,
     getOrCreatePostHogClient,
     registerPostHogClientOptions,
     resolveCachedProjectToken,
@@ -23,6 +24,10 @@ export function registerEdgeClientOptions(projectToken: string, options?: Partia
 
 export function resolveEdgeProjectToken(explicitProjectToken?: unknown): string | undefined {
     return resolveCachedProjectToken(cache, explicitProjectToken)
+}
+
+export function getEffectiveEdgeClientOptions(projectToken: string): Partial<PostHogOptions> | undefined {
+    return getEffectiveCachedClientOptions(cache, projectToken) as Partial<PostHogOptions> | undefined
 }
 
 export async function getOrCreateEdgeClient(

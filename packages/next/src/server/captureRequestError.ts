@@ -40,6 +40,8 @@ type GetOrCreateClient = (
 
 type ResolveProjectToken = (explicitProjectToken?: unknown) => string | undefined
 
+type GetEffectiveClientOptions = (projectToken: string) => ServerOptions | undefined
+
 type HeaderValue = string | string[] | null | undefined
 
 type HeadersLike = NextRequestErrorRequest['headers']
@@ -72,14 +74,24 @@ export async function captureNextRequestError(
     options: OnRequestErrorOptions,
     getOrCreateClient: GetOrCreateClient,
     resolveToken: ResolveProjectToken = resolveProjectToken,
-    callerLabel = 'onRequestError'
+    callerLabel = 'onRequestError',
+    getEffectiveOptions?: GetEffectiveClientOptions
 ): Promise<void> {
     // Only for middleware and proxy errors: a route handler that throws the same error object was not captured by
     // the wrapper.
     if (isPreviouslyCapturedError(error) || (isProxyContext(context) && isProxyCapturedError(error))) {
         return
     }
-    await sendNextRequestError(error, request, context, options, getOrCreateClient, resolveToken, callerLabel)
+    await sendNextRequestError(
+        error,
+        request,
+        context,
+        options,
+        getOrCreateClient,
+        resolveToken,
+        callerLabel,
+        getEffectiveOptions
+    )
 }
 
 /** Captures a request error whether or not it was captured before. */
@@ -90,7 +102,8 @@ export async function sendNextRequestError(
     options: OnRequestErrorOptions,
     getOrCreateClient: GetOrCreateClient,
     resolveToken: ResolveProjectToken = resolveProjectToken,
-    callerLabel = 'onRequestError'
+    callerLabel = 'onRequestError',
+    getEffectiveOptions?: GetEffectiveClientOptions
 ): Promise<void> {
     if (options.disabled) {
         return
@@ -109,8 +122,9 @@ export async function sendNextRequestError(
 
     const identity = resolveRequestIdentity(request.headers, readPostHogCookie(cookieStore, projectToken))
     const distinctId = identity.distinctId
+    const effectiveServerOptions = getEffectiveOptions?.(projectToken) ?? options.serverOptions
     const shouldStripUrlHash =
-        (options.serverOptions?.disableCaptureUrlHashes ?? options.serverOptions?.disable_capture_url_hashes) === true
+        (effectiveServerOptions?.disableCaptureUrlHashes ?? effectiveServerOptions?.disable_capture_url_hashes) === true
     let properties = buildExceptionProperties(error, request, context, identity.properties, shouldStripUrlHash)
 
     let beforeCaptureResult: Awaited<ReturnType<NonNullable<OnRequestErrorOptions['beforeCapture']>>> | undefined

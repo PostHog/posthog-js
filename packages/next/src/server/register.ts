@@ -1,6 +1,6 @@
 import type { PostHog } from 'posthog-node'
 import { getProjectTokenOption, normalizeConfigValue, resolveProjectToken } from '../shared/config.js'
-import { getOrCreateNodeClient, registerNodeClientOptions } from './clientCache.node.js'
+import { getOrCreateNodeClient, registerNodeClientOptions, reportNodeCacheErrorOnce } from './clientCache.node.js'
 import { isNodeRuntime } from './runtime.js'
 import type { RegisterOptions } from './register.types.js'
 
@@ -50,10 +50,11 @@ export async function registerPostHog(options: RegisterOptions = {}): Promise<vo
         return
     }
 
+    let projectToken: string | undefined
     let enableExceptionAutocapture: boolean
     let client: PostHog
     try {
-        const projectToken = resolveProjectToken(getProjectTokenOption(options))
+        projectToken = resolveProjectToken(getProjectTokenOption(options))
         if (!projectToken) {
             return
         }
@@ -81,8 +82,9 @@ export async function registerPostHog(options: RegisterOptions = {}): Promise<vo
     }
 
     if (enableExceptionAutocapture && client?.options && client.options.enableExceptionAutocapture !== true) {
-        // oxlint-disable-next-line no-console
-        console.error(
+        reportNodeCacheErrorOnce(
+            projectToken,
+            'registerPostHog:missing-exception-autocapture',
             '[PostHog Next.js] PostHog client was already initialized without enableExceptionAutocapture; process-level exception autocapture is not active. Call registerPostHog({ serverOptions }) in instrumentation.ts before creating server clients.'
         )
     }

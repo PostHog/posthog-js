@@ -245,6 +245,8 @@ describe('clientCache sharing, registration, and conflict diagnostics', () => {
                 host: 'https://equal.test/',
                 flushAt: 5,
                 beforeSend,
+                secretKey: 'phs_same_key',
+                disableCaptureUrlHashes: true,
                 evaluationEnvironments: ['prod', 'staging'],
                 traces: { enabled: true },
             })
@@ -252,6 +254,9 @@ describe('clientCache sharing, registration, and conflict diagnostics', () => {
                 host: 'https://equal.test',
                 flushAt: 5,
                 before_send: beforeSend,
+                personalApiKey: 'phs_same_key',
+                disable_capture_url_hashes: true,
+                enableExceptionAutocapture: false,
                 evaluationEnvironments: ['prod', 'staging'],
                 traces: { enabled: true },
             })

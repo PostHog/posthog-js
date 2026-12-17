@@ -238,6 +238,32 @@ describe('Next.js onRequestError edge runtime', () => {
         }
     })
 
+    it('honors disableCaptureUrlHashes configured via Edge registerPostHog in bare onRequestError', async () => {
+        delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
+        delete process.env.NEXT_PUBLIC_POSTHOG_KEY
+
+        await registerPostHog({
+            projectToken: 'phc_edge_hash_strip',
+            host: 'https://eu.i.posthog.com',
+            serverOptions: { disableCaptureUrlHashes: true },
+        })
+
+        await onRequestError(
+            new Error('edge auth callback failed'),
+            { method: 'GET', path: '/edge-callback?code=1#secret-fragment', headers: { host: 'app.example.com' } },
+            { routeType: 'route' }
+        )
+
+        expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(expect.any(Error), {
+            distinctId: undefined,
+            properties: expect.objectContaining({
+                $pathname: '/edge-callback',
+                $request_path: '/edge-callback',
+                $current_url: 'https://app.example.com/edge-callback',
+            }),
+        })
+    })
+
     it('registerPostHog on Edge is a silent no-op when disabled', async () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
