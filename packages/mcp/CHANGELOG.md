@@ -1,5 +1,12 @@
 # @posthog/mcp
 
+## 1.16.1
+
+### Patch Changes
+
+- [#6217](https://github.com/PostHog/posthog-js/pull/6217) [`b0267ee`](https://github.com/PostHog/posthog-js/commit/b0267eea8492e7016c2276b0a4959c27617e6264) Thanks [@lucasheriques](https://github.com/lucasheriques)! - `withMcpSessionHeader` now mints the session token for a 2025-era `initialize` that carries an `mcp-method: initialize` header, as `mcp-remote` and other newer client libraries send. Before, those clients showed up as "Other" with a new session on every request.
+  (2026-12-16)
+
 ## 1.16.0
 
 ### Minor Changes

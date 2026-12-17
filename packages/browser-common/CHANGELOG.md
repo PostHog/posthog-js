@@ -1,5 +1,28 @@
 # @posthog/browser-common
 
+## 0.16.11
+
+### Patch Changes
+
+- [#6231](https://github.com/PostHog/posthog-js/pull/6231) [`bd02d41`](https://github.com/PostHog/posthog-js/commit/bd02d41415350a33d140caa938cab246995c4bba) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Read `$initial_ph_keyword` from the stored initial referrer instead of the current page referrer.
+  (2026-12-17)
+
+## 0.16.10
+
+### Patch Changes
+
+- [#5848](https://github.com/PostHog/posthog-js/pull/5848) [`b38619c`](https://github.com/PostHog/posthog-js/commit/b38619c66e8721ccac3a1851eb4feaf088552543) Thanks [@heavykenny](https://github.com/heavykenny)! - Recover a failed session replay upload when a supported browser reloads the same tab.
+  (2026-12-17)
+- Updated dependencies [[`1bbc80e`](https://github.com/PostHog/posthog-js/commit/1bbc80ea3101edfc99490a164acd7a7a37a3561d)]:
+  - @posthog/types@1.430.0
+
+## 0.16.9
+
+### Patch Changes
+
+- [#6239](https://github.com/PostHog/posthog-js/pull/6239) [`83375cd`](https://github.com/PostHog/posthog-js/commit/83375cd8bf469c464ca66fc87b7d231a4745a702) Thanks [@adboio](https://github.com/adboio)! - Remove leftover product tours handling from survey event matching. `SurveyEventProperties.PRODUCT_TOUR_ID` and `RemoteConfig.productTours` are now deprecated.
+  (2026-12-16)
+
 ## 0.16.8
 
 ### Patch Changes

@@ -1,19 +1,13 @@
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http'
 import type { ReadableSpan } from './types'
 
-import { redactSpan } from './redact'
-import { stripContent } from './privacy'
+import { prepareSpan } from './prepare'
+import { EXPORT_FAILED, EXPORT_SUCCESS, exportSequentially, type ExportResultCallback } from './export'
+import { packSpans } from './size'
 import { isAISpan } from './spans'
 import { warnIfPostHogAiGatewayOtelAttributes } from '../gatewayWarning'
-import { MAX_SPANS_PER_REQUEST } from './constants'
 
 const DEFAULT_OTEL_HOST = 'https://us.i.posthog.com'
-// OpenTelemetry's ExportResultCode.SUCCESS is 0. Keep this local so loading the
-// published subpath does not require the exporter package's transitive dependencies.
-const EXPORT_SUCCESS = 0
-const EXPORT_FAILED = 1
-
-type ExportResultCallback = (result: { code: number; error?: Error }) => void
 
 function normalizeToken(value?: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
@@ -47,6 +41,8 @@ export type PostHogTraceExporterOptions = {
   host?: string
   /** Drop prompts, outputs, tool arguments and results, and error messages from exported spans. Defaults to false. */
   privacyMode?: boolean
+  /** Keep base64 media in exported spans instead of replacing it with placeholders. Defaults to false. */
+  enableFullAiCapture?: boolean
 }
 
 /**
@@ -83,6 +79,7 @@ export type PostHogTraceExporterOptions = {
 export class PostHogTraceExporter extends OTLPTraceExporter {
   private readonly disabled: boolean
   private readonly privacyMode: boolean
+  private readonly fullAiCapture: boolean
   private readonly pendingExports = new Set<Promise<void>>()
   private shutdownPromise?: Promise<void>
 
@@ -101,6 +98,7 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
 
     this.disabled = disabled
     this.privacyMode = options.privacyMode === true
+    this.fullAiCapture = options.enableFullAiCapture === true
     if (this.disabled) {
       console.warn('[PostHogTraceExporter] projectToken is missing or blank; the exporter will be disabled.')
     }
@@ -126,8 +124,10 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
     for (const span of aiSpans) {
       warnIfPostHogAiGatewayOtelAttributes(span.attributes)
     }
-    const shareable = this.privacyMode ? aiSpans.map(stripContent) : aiSpans
-    this.exportInChunks(shareable.map(redactSpan), resultCallback)
+    const prepared = aiSpans.flatMap(
+      (span) => prepareSpan(span, { privacyMode: this.privacyMode, fullAiCapture: this.fullAiCapture }) ?? []
+    )
+    this.exportInChunks(prepared, resultCallback)
   }
 
   // The base exporter only awaits requests already in flight, so shutdown and forceFlush
@@ -142,43 +142,19 @@ export class PostHogTraceExporter extends OTLPTraceExporter {
     await super.forceFlush()
   }
 
-  // Sends chunks one after another and stops at the first failure, so the callback runs once.
+  // Sends requests that fit capture's limits one after another; the callback runs once.
   private exportInChunks(spans: ReadableSpan[], resultCallback: ExportResultCallback): void {
     let markDone!: () => void
     const pending = new Promise<void>((resolve) => (markDone = resolve))
     this.pendingExports.add(pending)
-    const finish: ExportResultCallback = (result) => {
-      this.pendingExports.delete(pending)
-      markDone()
-      resultCallback(result)
-    }
-
-    const sendChunk = (start: number): void => {
-      const end = start + MAX_SPANS_PER_REQUEST
-      const chunk = spans.slice(start, end)
-      if (end >= spans.length) {
-        super.export(chunk, finish)
-        return
+    exportSequentially(
+      packSpans(spans),
+      (chunk, done) => super.export(chunk, done),
+      (result) => {
+        this.pendingExports.delete(pending)
+        markDone()
+        resultCallback(result)
       }
-      super.export(chunk, (result) => {
-        if (result.code !== EXPORT_SUCCESS) {
-          finish(result)
-          return
-        }
-        try {
-          sendChunk(end)
-        } catch (error) {
-          finish({ code: EXPORT_FAILED, error: error as Error })
-        }
-      })
-    }
-
-    try {
-      sendChunk(0)
-    } catch (error) {
-      this.pendingExports.delete(pending)
-      markDone()
-      throw error
-    }
+    )
   }
 }

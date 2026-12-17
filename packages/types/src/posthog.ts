@@ -537,6 +537,24 @@ export interface PostHog {
     sessionRecordingStarted(): boolean
 
     /**
+     * Tell PostHog the user is active when they interact without using the page, for example by voice.
+     * On a visible page it keeps the session from timing out and wakes an idle session recording.
+     * Calls on a page that is not visible, and calls less than a second apart, are ignored.
+     * Activity ends about 5 seconds after the last call, so call it repeatedly while someone speaks.
+     *
+     * @example
+     * ```js
+     * speechToText.on('partial_transcript', () => posthog.markUserActivity('user_speech'))
+     * voiceAgent.on('audio_chunk', () => posthog.markUserActivity('agent_speech'))
+     * ```
+     *
+     * @param reason - Optional label shown on the recording timeline: up to 64 letters, digits, `_`, `.` or `-`.
+     * Any other value is dropped. Replay masking does not apply to it, and the format check cannot tell a label from
+     * a name or a number, so pass a fixed label such as `voice_turn`, never what the user said or who they are.
+     */
+    markUserActivity(reason?: string): void
+
+    /**
      * The session recording instance. May be undefined if session recording is not initialized.
      */
     sessionRecording?: {

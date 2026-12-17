@@ -1,5 +1,12 @@
 # posthog-react-native
 
+## 5.4.2
+
+### Patch Changes
+
+- [#6144](https://github.com/PostHog/posthog-js/pull/6144) [`64924c4`](https://github.com/PostHog/posthog-js/commit/64924c475fa9ef144aeb339bc063481f887a1a2c) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - fix: surveys with a wait period can show again after `reset()` without an app restart
+  (2026-12-16)
+
 ## 5.4.1
 
 ### Patch Changes
