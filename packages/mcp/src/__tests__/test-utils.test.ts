@@ -1,15 +1,51 @@
 import { MCPAnalyticsEventType } from '../extensions/event-types'
 import { McpEventSink } from '../extensions/sink'
-import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
+import type { McpEvent } from '../types'
+import { EventCapture, fakePostHog, nextTurn, waitForCaptures } from './test-utils'
+
+const toolCall = (): McpEvent => ({
+  eventType: MCPAnalyticsEventType.mcpToolsCall,
+  sessionId: 'session-1',
+  timestamp: new Date(),
+})
 
 describe('waitForCaptures', () => {
+  it('resolves only once a capture still in the pipeline reaches the sink', async () => {
+    const capture = new EventCapture()
+    await capture.start()
+    try {
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      void new McpEventSink(fakePostHog()).capture(toolCall(), {
+        enableExceptionAutocapture: false,
+        beforeSend: async (event) => {
+          await gate
+          return event
+        },
+      })
+      let settled = false
+      const waiting = waitForCaptures().then(() => {
+        settled = true
+      })
+
+      await nextTurn()
+      expect(settled).toBe(false)
+
+      release()
+      await waiting
+      expect(capture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1)
+    } finally {
+      await capture.stop()
+    }
+  })
+
   it('no longer waits on a hung capture once its EventCapture stops', async () => {
     const earlier = new EventCapture()
     await earlier.start()
-    void new McpEventSink(fakePostHog()).capture(
-      { eventType: MCPAnalyticsEventType.mcpToolsCall, sessionId: 'session-1', timestamp: new Date() },
-      { enableExceptionAutocapture: false, beforeSend: () => new Promise(() => {}) }
-    )
+    void new McpEventSink(fakePostHog()).capture(toolCall(), {
+      enableExceptionAutocapture: false,
+      beforeSend: () => new Promise(() => {}),
+    })
     await earlier.stop()
 
     const later = new EventCapture()

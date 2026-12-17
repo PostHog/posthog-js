@@ -82,9 +82,9 @@ describe('McpEventSink.flush', () => {
     void sink.capture(toolCall(), { enableExceptionAutocapture: false, beforeSend: second.beforeSend })
 
     first.release()
-    const outcome = await Promise.race([firstFlush.then(() => 'flushed'), nextTurn().then(() => 'still waiting')])
+    // The second capture stays gated, so a flush it held open would never resolve.
+    await firstFlush
 
-    expect(outcome).toBe('flushed')
     expect(log).toEqual(['capture $mcp_tool_call', 'flush'])
 
     second.release()
