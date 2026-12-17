@@ -1543,65 +1543,23 @@ describe('posthog core', () => {
     })
 
     describe('_handle_visibility_change()', () => {
-        it('flushes request queue when tab becomes hidden', () => {
-            const posthog = posthogWith(
-                {
-                    request_batching: true,
-                },
-                {
-                    capture: jest.fn(),
-                    _requestQueue: { enqueue: jest.fn(), unload: jest.fn() } as unknown as RequestQueue,
-                    _retryQueue: { unload: jest.fn() } as any,
-                }
-            )
+        const visibilityState = vi.spyOn(document, 'visibilityState', 'get')
+        afterAll(() => visibilityState.mockRestore())
 
-            Object.defineProperty(document, 'visibilityState', {
-                configurable: true,
-                get: () => 'hidden',
-            })
+        it.each([
+            ['hidden', 1],
+            ['visible', 0],
+        ] as const)('%s: flushes the queue %i times, without a $pageleave or unload', (state, flushes) => {
+            const _requestQueue = { enqueue: vi.fn(), unload: vi.fn(), flush: vi.fn() } as unknown as RequestQueue
+            const posthog = posthogWith({ capture_pageleave: true, request_batching: true }, { capture: vi.fn() })
+            posthog._requestQueue = _requestQueue
 
+            visibilityState.mockReturnValue(state)
             posthog._handle_visibility_change()
 
-            expect(posthog._requestQueue?.unload).toHaveBeenCalledTimes(1)
-        })
-
-        it('does NOT capture $pageleave when tab becomes hidden', () => {
-            const posthog = posthogWith(
-                {
-                    capture_pageview: true,
-                    capture_pageleave: 'if_capture_pageview',
-                    request_batching: true,
-                },
-                { capture: jest.fn() }
-            )
-
-            Object.defineProperty(document, 'visibilityState', {
-                configurable: true,
-                get: () => 'hidden',
-            })
-
-            posthog._handle_visibility_change()
-
+            expect(_requestQueue.flush).toHaveBeenCalledTimes(flushes)
+            expect(_requestQueue.unload).not.toHaveBeenCalled()
             expect(posthog.capture).not.toHaveBeenCalled()
-        })
-
-        it('does nothing when tab becomes visible', () => {
-            const posthog = posthogWith(
-                { request_batching: true },
-                {
-                    capture: jest.fn(),
-                    _requestQueue: { enqueue: jest.fn(), unload: jest.fn() } as unknown as RequestQueue,
-                }
-            )
-
-            Object.defineProperty(document, 'visibilityState', {
-                configurable: true,
-                get: () => 'visible',
-            })
-
-            posthog._handle_visibility_change()
-
-            expect(posthog._requestQueue?.unload).not.toHaveBeenCalled()
         })
     })
 
