@@ -207,12 +207,12 @@ export class PostHogSpanProcessor implements SpanProcessor {
   }
 
   // BatchSpanProcessor queues only sampled spans, so only those are counted against the budget.
-  // The prepared copy keeps the ended span alive through its prototype, so the ended span's size is charged.
-  private admit(prepared: ReadableSpan, ended: ReadableSpan): boolean {
+  // The prepared copy keeps the span with its request context alive through its prototype, so that size is charged.
+  private admit(prepared: ReadableSpan, retained: ReadableSpan): boolean {
     if (!this.budget || (prepared.spanContext().traceFlags & TraceFlags.SAMPLED) === 0) {
       return true
     }
-    return this.budget.admit(prepared, spanBytes(ended))
+    return this.budget.admit(prepared, spanBytes(retained))
   }
 
   onStart(span: Span, parentContext: Context): void {
@@ -236,7 +236,7 @@ export class PostHogSpanProcessor implements SpanProcessor {
         privacyMode: isPrivacyModeEnabled(this.client, this.privacyMode),
         fullAiCapture: this.fullAiCaptureEnabled(),
       })
-      if (prepared && this.admit(prepared, span)) {
+      if (prepared && this.admit(prepared, contextual)) {
         this.inner.onEnd(prepared)
       }
     }

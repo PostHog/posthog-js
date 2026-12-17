@@ -561,6 +561,23 @@ describe('PostHogSpanProcessor pending export bytes', () => {
     }
   )
 
+  it('counts the properties added from the request context', async () => {
+    const exporter = mockExporter()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const client = { getContext: () => ({ properties: { transcript: 'lorem ipsum '.repeat(250_000) } }) }
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test', client: client as any })
+
+    for (let i = 0; i < 40; i++) {
+      const span = makeSpan(`gen_ai.chat.${i}`)
+      processor.onStart(span as any, {} as any)
+      processor.onEnd(span)
+    }
+    await processor.forceFlush()
+
+    expect(exporter.export.mock.calls.flatMap((call) => call[0]).length).toBeLessThan(40)
+    warnSpy.mockRestore()
+  })
+
   it('does not count unsampled spans, which are never exported', async () => {
     const exporter = mockExporter()
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
