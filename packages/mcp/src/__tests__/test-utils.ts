@@ -28,6 +28,9 @@ const CAPTURE_SAFETY_MS = 25_000
 /** Captures a started `EventCapture` intercepted that have not reached it yet. */
 const inFlight = new Set<Promise<void>>()
 
+/** The `EventCapture` whose wrapper is on the prototype. `start()` stops it first, so a test that ends without `stop()` can't leak into the next. */
+let activeCapture: EventCapture | undefined
+
 /**
  * Yields one event-loop turn: every timer already due and every pending I/O callback runs
  * first. Use it for a step that must be asynchronous, such as a slow `beforeSend`, where how
@@ -137,7 +140,9 @@ export class EventCapture {
     if (this.original) {
       return
     }
+    await activeCapture?.stop()
     this.original = McpEventSink.prototype.capture
+    activeCapture = this
     const capture = this
     McpEventSink.prototype.capture = function (
       this: McpEventSink,
@@ -170,6 +175,9 @@ export class EventCapture {
     if (this.original) {
       McpEventSink.prototype.capture = this.original
       this.original = undefined
+    }
+    if (activeCapture === this) {
+      activeCapture = undefined
     }
     for (const pipeline of this.pipelines) {
       inFlight.delete(pipeline)
