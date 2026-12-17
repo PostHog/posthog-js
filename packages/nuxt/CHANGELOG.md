@@ -1,5 +1,12 @@
 # @posthog/nuxt
 
+## 3.1.0
+
+### Minor Changes
+
+- [#6073](https://github.com/PostHog/posthog-js/pull/6073) [`7348378`](https://github.com/PostHog/posthog-js/commit/73483786f3ddd8d4ba3c509746b1b7735d270ac6) Thanks [@marandaneto](https://github.com/marandaneto)! - Add `clientLoading: 'lazy'` to load posthog-js in a separate chunk after hydration instead of in the entry chunk. Until it loads, `usePostHog()` returns `undefined`, and autocapture, session recording and Vue error capture haven't started. Feature flag composables now also update when called in a Pinia store or another effect scope outside a component.
+  (2026-12-17)
+
 ## 3.0.0
 
 ### Major Changes
