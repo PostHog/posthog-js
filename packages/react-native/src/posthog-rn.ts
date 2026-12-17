@@ -4282,6 +4282,11 @@ export class PostHog extends PostHogCoreBase {
    *
    * {@label Identification}
    *
+   * @remarks
+   * Like {@link setPersonProperties}, under `personProfiles: 'identified_only'` this creates a person profile
+   * for an anonymous user and keeps person processing on for their later events until `reset()`.
+   * If `personProfiles` is set to `never`, this call is ignored.
+   *
    * @public
    *
    * @param propertyNames - The name (or names) of the person properties to remove.

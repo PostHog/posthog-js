@@ -5,8 +5,8 @@ export interface AnalyticsOptions {
     /**
      * Controls person processing. Defaults to `identified_only`.
      *
-     * With `identified_only`, `setPersonProperties`, `unsetPersonProperties`, `createPersonProfile`, `alias` and
-     * group registration enable person processing for an anonymous user until `reset()`, so their later events are
+     * With `identified_only`, `setPersonProperties`, `unsetPersonProperties`, `createPersonProfile`,
+     * `setInternalOrTestUser`, `alias`, `groupIdentify` and group registration enable person processing for an anonymous user until `reset()`, so their later events are
      * billed as identified events even if they never sign in. This is intentional, so person properties are never
      * lost. Pass properties to `identify` instead to keep anonymous users personless.
      */

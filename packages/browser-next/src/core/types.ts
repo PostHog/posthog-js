@@ -267,7 +267,12 @@ export interface IPostHog extends Client, Readonly<Partial<BrowserProducts>>, Di
      * they never sign in. To avoid that, pass the properties to `identify` once you know who the user is.
      */
     setPersonProperties(set?: Record<string, unknown>, setOnce?: Record<string, unknown>): void
-    /** Removes person properties from the current identity. */
+    /**
+     * Removes person properties from the current identity.
+     *
+     * Like `setPersonProperties`, with `personProfiles: 'identified_only'` this creates a person profile for an
+     * anonymous user and keeps person processing on until `reset()`.
+     */
     unsetPersonProperties(names: string | readonly string[]): void
     /** Marks the current person as an internal or test user. */
     setInternalOrTestUser(): void

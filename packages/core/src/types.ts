@@ -212,7 +212,10 @@ export type PostHogCoreOptions = {
    *   To keep anonymous users personless, pass person properties to identify() instead of calling
    *   setPersonProperties() before it. To target feature flags without creating a profile, use
    *   setPersonPropertiesForFlags().
-   * - 'never': Never create person profiles. identify(), alias(), and group() will be no-ops.
+   * - 'never': Never create person profiles. The methods listed for 'identified_only' will be no-ops.
+   *
+   * `posthog-node` inherits this option but does not implement it (no-op). Control person processing per event there
+   * with `options: { process_person_profile: false }` on the call, in `withContext()`, or via `registerOptions()`.
    *
    * @default 'identified_only'
    *

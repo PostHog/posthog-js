@@ -274,6 +274,12 @@ Takes in an object, the key of which is the group type.
 | `properties` | \{ \[`type`: `string`\]: `Properties`; \} | `undefined` | The properties to override, the key of which is the group type. |
 | `reloadFeatureFlags?` | `boolean` | `true` | Whether to reload feature flags. |
 
+#### Remarks
+
+Unlike setPersonPropertiesForFlags, under `person_profiles: 'identified_only'` this creates a person
+profile for an anonymous user and keeps person processing on for their later events until `reset()`.
+If `person_profiles` is set to `never`, this call is ignored.
+
 #### Examples
 
 ```js

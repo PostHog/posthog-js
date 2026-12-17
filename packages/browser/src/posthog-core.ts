@@ -4010,6 +4010,11 @@ export class PostHog implements PostHogInterface {
      *
      * {@label Feature flags}
      *
+     * @remarks
+     * Unlike {@link setPersonPropertiesForFlags}, under `person_profiles: 'identified_only'` this creates a person
+     * profile for an anonymous user and keeps person processing on for their later events until `reset()`.
+     * If `person_profiles` is set to `never`, this call is ignored.
+     *
      * @public
      *
      * @example
