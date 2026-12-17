@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.466.2
+
+### Patch Changes
+
+- [#6202](https://github.com/PostHog/posthog-js/pull/6202) [`3016155`](https://github.com/PostHog/posthog-js/commit/3016155f0f5f6207b8ad26098c65c2437359ad5d) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Reduce browser SDK bundle size by ~1 KB by deduplicating Meta Conversions API identifier (`$fbc`/`$fbp`) handling.
+  (2026-12-17)
+
 ## 1.466.1
 
 ### Patch Changes
