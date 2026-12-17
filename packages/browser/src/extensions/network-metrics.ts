@@ -1,16 +1,18 @@
 import { isFunction, isString } from '@posthog/core'
 import { addEventListener } from '@posthog/browser-common/utils/general-utils'
 import { convertToURL } from '@posthog/browser-common/utils/request-utils'
-import { window } from '@posthog/browser-common/utils/globals'
+import { document, window } from '@posthog/browser-common/utils/globals'
 import { createLogger } from '@posthog/browser-common/utils/logger'
 import type { PostHog } from '../posthog-core'
-import { now } from '../utils/now'
+import { now, pageWasHidden } from '../utils/now'
+import { type ResourceTimingWatch, watchPhases } from '../utils/resource-timing'
 import type { MetricAttributes, NetworkMetricsConfig, NetworkMetricsRequest } from '../types'
 import { patch } from './replay/rrweb-plugins/patch'
 
 const logger = /* @__PURE__ */ createLogger('[NetworkMetrics]')
 
 const DEFAULT_METRIC_NAME = 'http.client.request.duration'
+const PHASE_METRIC_NAME = 'posthog.http.client.phase.duration'
 
 // All-digit segments, or hex/uuid-like segments of 8+ characters that contain a digit.
 const isIdLikeSegment = (segment: string): boolean =>
@@ -56,9 +58,30 @@ const networkConfig = (instance: PostHog): NetworkMetricsConfig | undefined => {
     return network === true ? {} : network || undefined
 }
 
-type Observed = { method: string; url: string }
+/** A finished request, from the wrappers or from the SDK's own transport. `start` and `end` are `now()` readings. */
+export type RequestTiming = NetworkMetricsRequest & {
+    start: number
+    end: number
+    /** 0 or undefined when no response arrived. */
+    status?: number
+    failure?: unknown
+    /** The fetch resolved, so a missing status is an opaque response rather than a failure. */
+    fulfilled?: boolean
+    /** The page was hidden, or the device slept, while the request was in flight. */
+    hidden?: boolean
+    /** The request's Resource Timing watch, when `phases` asked for it. */
+    watch?: ResourceTimingWatch
+}
+
+// A request in flight. `startWall` is `Date.now()` at `start`, to tell when the device slept.
+type Observed = NetworkMetricsRequest & Pick<RequestTiming, 'start' | 'watch'> & { startWall: number }
+
+type Finish = (observed: Observed, status: number | undefined, failure?: unknown, fulfilled?: boolean) => void
 
 type IsPostHogXHR = (xhr: XMLHttpRequest) => boolean
+
+// The SDK's transport hands each of its own requests to `record` once network-metrics.js runs.
+type OnPostHogRequest = (record: (request: RequestTiming) => void) => void
 
 // A server-sent event stream stays open for as long as the page listens, so its
 // duration measures the subscription, not a request. Recording it would pin the
@@ -74,7 +97,7 @@ const safeContentType = (read: () => string | null | undefined): string | null |
     }
 }
 
-const observe = (method: unknown, url: unknown): Observed => {
+const observe = (method: unknown, url: unknown): NetworkMetricsRequest => {
     const observedUrl = String(url)
     return {
         method: String(method).toUpperCase(),
@@ -82,99 +105,157 @@ const observe = (method: unknown, url: unknown): Observed => {
     }
 }
 
+// Called just before the request goes out, so a Resource Timing watch starts before the request does.
+const begin = (request: NetworkMetricsRequest, config: NetworkMetricsConfig): Observed => ({
+    ...request,
+    start: now(),
+    startWall: Date.now(),
+    watch: watchPhases(config, request),
+})
+
 // The config while the wrapper should observe requests, `undefined` once it is stopped or turned off.
 type Enabled = () => NetworkMetricsConfig | undefined
 
-const record = (
+// Resource Timing gives every request its start and response end. Same-origin requests, and cross-origin
+// ones allowed by `Timing-Allow-Origin`, also get the connection steps; skipped when they took no time,
+// such as on a reused connection.
+const recordPhases = (
     instance: PostHog,
-    observed: Observed,
-    status: number | undefined,
-    start: number,
-    enabled: Enabled,
-    failure?: unknown,
-    fulfilled = false
+    entry: PerformanceResourceTiming,
+    request: RequestTiming,
+    attributes: MetricAttributes
 ): void => {
+    // A responseEnd before startTime, such as 0, would make network time negative.
+    if (entry.responseEnd < entry.startTime) {
+        return
+    }
+    const phase = (name: string, from: number, to: number, always?: boolean): void => {
+        if (always || (from > 0 && to > from)) {
+            instance.metrics?.histogram(PHASE_METRIC_NAME, to - from, {
+                unit: 'ms',
+                attributes: { ...attributes, 'posthog.phase': name },
+            })
+        }
+    }
+    phase('queue', request.start, entry.startTime, true)
+    phase('network', entry.startTime, entry.responseEnd, true)
+    phase('dns', entry.domainLookupStart, entry.domainLookupEnd)
+    phase('connect', entry.connectStart, entry.connectEnd)
+    phase('tls', entry.secureConnectionStart, entry.connectEnd)
+    phase('ttfb', entry.requestStart, entry.responseStart)
+}
+
+const record = (instance: PostHog, config: NetworkMetricsConfig | undefined, request: RequestTiming): void => {
+    let onEntry: ((entry: PerformanceResourceTiming) => void) | undefined
     try {
-        const config = enabled()
         if (!config) {
             return
         }
         // A status of 0 means no response arrived (fetch's opaque no-cors responses report it too),
-        // which the callback contract calls `undefined`. Normalised once here for both transports.
-        const normalisedStatus = status || undefined
-        const durationMs = now() - start
-        const url = convertToURL(observed.url)
+        // which the callback contract calls `undefined`. Normalised once here for every transport.
+        const status = request.status || undefined
+        const durationMs = request.end - request.start
+        const url = convertToURL(request.url)
         if (url && url.protocol !== 'http:' && url.protocol !== 'https:') {
             return
         }
-        const request: NetworkMetricsRequest = { url: url?.href || observed.url, method: observed.method }
+        const described: NetworkMetricsRequest = { url: url?.href || request.url, method: request.method }
         const name = isFunction(config.name)
-            ? config.name(request)
+            ? config.name(described)
             : isString(config.name)
               ? config.name
               : DEFAULT_METRIC_NAME
         if (!name) {
             return
         }
-        const error = fulfilled && !normalisedStatus ? undefined : errorType(normalisedStatus, failure)
+        const error = request.fulfilled && !status ? undefined : errorType(status, request.failure)
         const attributes: MetricAttributes = {
-            ...methodAttributes(request.method),
+            ...methodAttributes(described.method),
             ...(url ? urlAttributes(url) : {}),
-            ...(normalisedStatus ? { 'http.response.status_code': normalisedStatus } : {}),
+            ...(status ? { 'http.response.status_code': status } : {}),
             ...(error ? { 'error.type': error } : {}),
-            ...config.attributes?.(request, { status: normalisedStatus, durationMs }),
+            ...(request.hidden ? { 'posthog.page.hidden': true } : {}),
+            ...config.attributes?.(described, { status, durationMs }),
         }
         instance.metrics?.histogram(name, durationMs, { unit: 'ms', attributes })
+        // Without a response there is no response end to split at.
+        if (status) {
+            onEntry = (entry) => recordPhases(instance, entry, request, attributes)
+        }
     } catch (e) {
         logger.error('Failed to record network metric', e)
+    }
+    if (request.watch) {
+        if (onEntry) {
+            request.watch.take(request.end, onEntry)
+        } else {
+            request.watch.stop()
+        }
     }
 }
 
 const noop = (): void => {}
 
-const patchFetch = (instance: PostHog, enabled: Enabled): (() => void) => {
+const patchFetch = (enabled: Enabled, finish: Finish): (() => void) => {
     if (!isFunction(window?.fetch)) {
         return noop
     }
     return patch(window as any, 'fetch', (originalFetch: any) => {
         return function (this: unknown, ...args: unknown[]) {
-            const start = now()
+            const config = enabled()
+            let observed: Observed | undefined
+            if (config) {
+                try {
+                    const [input, init] = args
+                    observed = begin(
+                        observe(
+                            (init as RequestInit | undefined)?.method ?? (input as Request)?.method ?? 'GET',
+                            (input as Request)?.url ?? input
+                        ),
+                        config
+                    )
+                } catch (e) {
+                    logger.error('Failed to observe fetch', e)
+                }
+            }
             const result = originalFetch.apply(this, args)
-            if (!enabled()) {
+            if (!observed) {
                 return result
             }
+            const inFlight = observed
             try {
-                const [input, init] = args
-                const observed = observe(
-                    (init as RequestInit | undefined)?.method ?? (input as Request)?.method ?? 'GET',
-                    (input as Request)?.url ?? input
-                )
                 return result.then(
                     (response: Response) => {
-                        if (!isEventStream(safeContentType(() => response?.headers?.get('content-type')))) {
-                            record(instance, observed, response?.status, start, enabled, undefined, true)
+                        if (isEventStream(safeContentType(() => response?.headers?.get('content-type')))) {
+                            inFlight.watch?.stop()
+                        } else {
+                            finish(inFlight, response?.status, undefined, true)
                         }
                         return response
                     },
                     (error: unknown) => {
-                        record(instance, observed, undefined, start, enabled, error)
+                        finish(inFlight, undefined, error)
                         throw error
                     }
                 )
             } catch (e) {
                 logger.error('Failed to observe fetch', e)
+                inFlight.watch?.stop()
                 return result
             }
         }
     })
 }
 
-const patchXHR = (instance: PostHog, enabled: Enabled, isPostHogXHR: IsPostHogXHR): (() => void) => {
+// Named like the errors a fetch rejects with, so both transports report the same `error.type`.
+const XHR_FAILURES: Record<string, string> = { abort: 'AbortError', timeout: 'TimeoutError' }
+
+const patchXHR = (enabled: Enabled, finish: Finish, isPostHogXHR: IsPostHogXHR): (() => void) => {
     const prototype = window?.XMLHttpRequest?.prototype
     if (!prototype) {
         return noop
     }
-    const requests = new WeakMap<XMLHttpRequest, Observed>()
+    const requests = new WeakMap<XMLHttpRequest, NetworkMetricsRequest>()
 
     const restoreOpen = patch(prototype, 'open', (originalOpen: any) => {
         return function (this: XMLHttpRequest, ...args: unknown[]) {
@@ -190,31 +271,50 @@ const patchXHR = (instance: PostHog, enabled: Enabled, isPostHogXHR: IsPostHogXH
     })
     const restoreSend = patch(prototype, 'send', (originalSend: any) => {
         return function (this: XMLHttpRequest, ...args: unknown[]) {
-            let onLoadEnd: (() => void) | undefined
-            let onReadyStateChange: (() => void) | undefined
+            let stopObserving: (() => void) | undefined
             try {
-                const observed = requests.get(this)
-                if (observed && enabled()) {
-                    const start = now()
+                const request = requests.get(this)
+                const config = request && enabled()
+                if (config) {
+                    const observed = begin(request, config)
                     const readIsEventStream = (): boolean =>
                         isEventStream(safeContentType(() => this.getResponseHeader('content-type')))
                     // An aborted, timed-out or failed XHR has its response headers cleared
                     // before loadend, so classify the stream when the headers arrive.
                     let eventStream = false
-                    onReadyStateChange = () => {
-                        if (this.readyState === 2) {
-                            eventStream = readIsEventStream()
+                    let failure: { name: string } | undefined
+                    const onFailure = (event: Event): void => {
+                        failure = { name: XHR_FAILURES[event.type] }
+                    }
+                    const listeners: Record<string, (event: Event) => void> = {
+                        readystatechange: () => {
+                            if (this.readyState === 2) {
+                                eventStream = readIsEventStream()
+                            }
+                        },
+                        abort: onFailure,
+                        timeout: onFailure,
+                        loadend: () => {
+                            removeListeners()
+                            if (eventStream || readIsEventStream()) {
+                                observed.watch?.stop()
+                            } else {
+                                finish(observed, this.status, failure)
+                            }
+                        },
+                    }
+                    const removeListeners = (): void => {
+                        for (const type in listeners) {
+                            this.removeEventListener(type, listeners[type])
                         }
                     }
-                    onLoadEnd = () => {
-                        this.removeEventListener('loadend', onLoadEnd!)
-                        this.removeEventListener('readystatechange', onReadyStateChange!)
-                        if (!eventStream && !readIsEventStream()) {
-                            record(instance, observed, this.status, start, enabled)
-                        }
+                    stopObserving = () => {
+                        removeListeners()
+                        observed.watch?.stop()
                     }
-                    addEventListener(this as unknown as Element, 'readystatechange', onReadyStateChange)
-                    addEventListener(this as unknown as Element, 'loadend', onLoadEnd)
+                    for (const type in listeners) {
+                        addEventListener(this as unknown as Element, type, listeners[type])
+                    }
                 }
             } catch (e) {
                 logger.error('Failed to observe XHR send', e)
@@ -222,12 +322,7 @@ const patchXHR = (instance: PostHog, enabled: Enabled, isPostHogXHR: IsPostHogXH
             try {
                 return originalSend.apply(this, args)
             } catch (e) {
-                if (onLoadEnd) {
-                    this.removeEventListener('loadend', onLoadEnd)
-                }
-                if (onReadyStateChange) {
-                    this.removeEventListener('readystatechange', onReadyStateChange)
-                }
+                stopObserving?.()
                 throw e
             }
         }
@@ -241,8 +336,8 @@ const patchXHR = (instance: PostHog, enabled: Enabled, isPostHogXHR: IsPostHogXH
 
 /**
  * Records a duration histogram for every HTTP or HTTPS `fetch` and
- * `XMLHttpRequest` the page makes, except the SDK's own and server-sent event
- * streams (`text/event-stream` responses). Observation only: the
+ * `XMLHttpRequest` the page makes, except server-sent event streams
+ * (`text/event-stream` responses). Observation only: the
  * wrappers never change the request arguments or its settlement. Fetch returns
  * a derived promise so rejected requests remain observable to the caller and to
  * the browser's unhandled-rejection handling.
@@ -252,20 +347,46 @@ const patchXHR = (instance: PostHog, enabled: Enabled, isPostHogXHR: IsPostHogXH
  * XHR response body. Aligning them would mean reading the fetch response body,
  * which an observer must not do.
  *
+ * The SDK's own requests never reach the wrappers: its fetch is the one captured
+ * at load, and `isPostHogXHR` marks its XHRs. Its transport times them instead and
+ * hands them over through `onPostHogRequest`, including those that finished before
+ * this code loaded, so each is recorded once. Both come from the core that sends
+ * the SDK's requests, because this code loads as its own script and cannot see
+ * that core's state. Older cores pass no `onPostHogRequest`.
+ *
  * While `metrics.network` is off the wrappers pass every request straight
  * through. The returned function removes them; if another wrapper was layered
  * on top and ours cannot be spliced out, it stays in place as a pass-through.
- *
- * `isPostHogXHR` comes from the core that sends the SDK's own requests, because
- * this code loads as its own script and cannot see that core's request registry.
  */
-export const startNetworkMetrics = (instance: PostHog, isPostHogXHR: IsPostHogXHR): (() => void) => {
+export const startNetworkMetrics = (
+    instance: PostHog,
+    isPostHogXHR: IsPostHogXHR,
+    onPostHogRequest?: OnPostHogRequest
+): (() => void) => {
     let active = true
+    let visibilityChangedAt = -Infinity
+    const onVisibilityChange = (): void => {
+        visibilityChangedAt = now()
+    }
     const enabled: Enabled = () => (active ? networkConfig(instance) : undefined)
-    const restoreFetch = patchFetch(instance, enabled)
-    const restoreXHR = patchXHR(instance, enabled, isPostHogXHR)
+    const finish: Finish = (observed, status, failure, fulfilled) => {
+        const end = now()
+        record(instance, enabled(), {
+            ...observed,
+            end,
+            status,
+            failure,
+            fulfilled,
+            hidden: pageWasHidden(visibilityChangedAt, observed.start, observed.startWall, end),
+        })
+    }
+    addEventListener(document, 'visibilitychange', onVisibilityChange)
+    const restoreFetch = patchFetch(enabled, finish)
+    const restoreXHR = patchXHR(enabled, finish, isPostHogXHR)
+    onPostHogRequest?.((request) => record(instance, enabled(), request))
     return () => {
         active = false
+        document?.removeEventListener('visibilitychange', onVisibilityChange)
         restoreFetch()
         restoreXHR()
     }

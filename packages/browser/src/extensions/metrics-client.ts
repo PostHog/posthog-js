@@ -5,6 +5,7 @@ import { PostHogMetrics as CorePostHogMetrics, isUndefined, resolveMetricsConfig
 import type { SendMetricsBatchOutcome } from '@posthog/core'
 import { createLogger } from '@posthog/browser-common/utils/logger'
 import { document } from '@posthog/browser-common/utils/globals'
+import { getTimezone } from '@posthog/browser-common/utils/timezone'
 import type { LazyLoadedMetricsInterface, MetricsClientOptions } from '../utils/globals'
 
 const METRICS_ENDPOINT = '/i/v1/metrics'
@@ -54,6 +55,16 @@ export class MetricsClient implements LazyLoadedMetricsInterface {
             const resolved = resolveMetricsConfig(metricsConfig)
             if (isUndefined(metricsConfig?.flushIntervalMs)) {
                 resolved.flushIntervalMs = BROWSER_DEFAULT_FLUSH_INTERVAL_MS
+            }
+            // A tab has one timezone, so this adds series but no points: each tab still writes one point
+            // per series it touched. A `client.timezone` in `resourceAttributes` replaces it.
+            const timezone = metricsConfig?.timezone === false ? undefined : getTimezone()
+            if (timezone) {
+                try {
+                    resolved.resourceAttributes = { 'client.timezone': timezone, ...resolved.resourceAttributes }
+                } catch {
+                    // A throwing accessor in `resourceAttributes`: leave it to core, which reads it key by key.
+                }
             }
             core = this._core = new CorePostHogMetrics(this._createHost(), resolved, this._logger)
         }

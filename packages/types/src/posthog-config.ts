@@ -1289,6 +1289,10 @@ export interface NetworkMetricsConfig {
      * The metric name. A string is used for every request. A function is
      * called once per request; return a falsy value to skip that request.
      *
+     * @example
+     * // Time only PostHog's own requests (here with the default US Cloud `api_host`)
+     * name: ({ url }) => (url.startsWith('https://us.i.posthog.com/') ? 'http.client.request.duration' : null)
+     *
      * @default 'http.client.request.duration'
      */
     name?: string | ((request: NetworkMetricsRequest) => string | null | undefined)
@@ -1308,10 +1312,37 @@ export interface NetworkMetricsConfig {
      *
      * `http.response.status_code` is only set when a response arrived.
      * `error.type` is the status code for a 4xx or 5xx response, the error
-     * name (e.g. `TypeError`) for a rejected fetch, or `_OTHER` when no
-     * response arrived and there is no error.
+     * name (e.g. `TypeError`) for a rejected fetch, `TimeoutError` for a
+     * request that timed out (the SDK's own timeouts, `AbortSignal.timeout()`
+     * and XHR timeouts), `AbortError` for one the page aborted, or `_OTHER`
+     * when no response arrived and there is no error.
+     *
+     * `posthog.page.hidden` is `true` when the page was hidden, or the device
+     * slept, at some point while the request was in flight. A frozen or sleeping
+     * tab can stretch a request to minutes or hours, so filter on it to keep those
+     * out of latency percentiles.
      */
     attributes?: (request: NetworkMetricsRequest, response: NetworkMetricsResponse) => MetricAttributes | undefined
+    /**
+     * EXPERIMENTAL: Also break each request that got a response down into phases from its Resource
+     * Timing entry, recorded as the histogram `posthog.http.client.phase.duration`, in milliseconds, with
+     * the request's attributes and a `posthog.phase` attribute. `true` does this for every request; a
+     * function is called once per request and decides for that request.
+     *
+     * Every such request gets `queue` (from the call to the browser starting the request) and `network`
+     * (from there to the last byte of the response, which for a `fetch` can come after its duration
+     * sample ends at the response headers). Same-origin requests, and cross-origin ones whose server
+     * sends `Timing-Allow-Origin`, also get `dns`, `connect`, `tls` and `ttfb` (from sending the request
+     * to the first byte of the response); those steps are left out when they took no time, such as on a
+     * reused connection.
+     *
+     * A request records phases only when the browser reports its Resource Timing entry within 5 seconds
+     * of the request ending, and no other request to the same URL started at the same time.
+     *
+     * @default undefined
+     * @experimental
+     */
+    phases?: boolean | ((request: NetworkMetricsRequest) => boolean)
 }
 
 /**
@@ -1380,44 +1411,37 @@ export interface MetricsConfig {
 export interface BrowserMetricsConfig extends MetricsConfig {
     /**
      * Record the duration of every HTTP or HTTPS `fetch` and `XMLHttpRequest` as
-     * a histogram. `true` uses the defaults. Requests to PostHog itself, URLs
-     * with other protocols, and server-sent event streams (`text/event-stream`
-     * responses) are not recorded. Long-polling requests look like ordinary
-     * requests; skip them with a `name` function that returns `null`. Each transport is measured to the
+     * a histogram. `true` uses the defaults. URLs with other protocols and
+     * server-sent event streams (`text/event-stream` responses) are not recorded.
+     * Long-polling requests look like ordinary requests; skip them with a `name`
+     * function that returns `null`. Each transport is measured to the
      * boundary its API exposes: a `fetch` to its response headers, an
      * `XMLHttpRequest` to the end of its response body.
+     *
+     * The SDK's own requests (`/flags`, remote config, events, recordings) are
+     * recorded too, from when its fetch or XHR sends the request to the end of
+     * the response body, with the same attributes, e.g. `url.template` `/flags/`.
+     * Sends that use `sendBeacon`, and the SDK's metrics and logs exports, are not.
+     * A `name` function can pick them out by URL, to record only them or to skip them.
+     *
      * The recording code loads lazily from `network-metrics.js`; `array.no-external.js` and `posthog-js/no-external`
      * bundle it. `module.slim.no-external`, or any build with `disable_external_dependency_loading: true`, needs
-     * `import 'posthog-js/dist/network-metrics'`. Requests made before `network-metrics.js` loads are not recorded.
+     * `import 'posthog-js/dist/network-metrics'`. The page's requests made before `network-metrics.js` loads are
+     * not recorded; the SDK's own wait for it, up to 1000 of them.
      *
      * @default undefined
      */
     network?: boolean | NetworkMetricsConfig
     /**
-     * EXPERIMENTAL: Record the round trip of every `/flags` HTTP attempt as the
-     * histogram `posthog.flags.request.duration`, in milliseconds. Each retry is a
-     * separate sample. The timer starts when the SDK hands the request to the
-     * transport, so the duration includes compressing the request body. Samples
-     * carry the server host, the response status or error type, and the browser's
-     * IANA timezone as `client.timezone`. Requests that the SDK drops before they
-     * reach the network are not recorded.
+     * Adds the browser's IANA timezone, such as `Europe/Berlin`, to every metric as the
+     * `client.timezone` resource attribute: `network` and your own `posthog.metrics`
+     * calls. A tab has one timezone, so this adds series but no data points. A
+     * `client.timezone` key in `resourceAttributes` replaces the value. Set `false` to
+     * leave it out. Nothing is added when the browser cannot report its timezone.
      *
-     * An attempt that gets a response also splits that duration into three histograms
-     * with the same attributes: `posthog.flags.request.pre_send_duration` (until the
-     * request starts), `posthog.flags.request.network_duration` (until the last byte
-     * of the response arrives, from the request's Resource Timing entry) and
-     * `posthog.flags.request.main_thread_duration` (until the SDK's callback runs).
-     * The attempt records them only when the browser reports a Resource Timing entry
-     * within 5 seconds of the callback that no other `/flags` request from this copy
-     * of the SDK to the same URL can own.
-     *
-     * This option, the metric names, and their attributes may change or be removed
-     * in any release.
-     *
-     * @default undefined
-     * @experimental
+     * @default true
      */
-    flags?: boolean
+    timezone?: boolean
 }
 
 /**

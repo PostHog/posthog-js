@@ -248,6 +248,65 @@ describe('posthog-metrics', () => {
         expect(resourceAttrs).toContainEqual({ key: 'service.name', value: { stringValue: 'renamed-service' } })
     })
 
+    describe('client.timezone resource attribute', () => {
+        const timezoneAttributes = async (): Promise<unknown[]> => {
+            metrics.count('orders_created')
+            await metrics.flush()
+            return sentRequests()[0]
+                .data.resourceMetrics[0].resource.attributes.filter(
+                    ({ key }: { key: string }) => key === 'client.timezone'
+                )
+                .map(({ value }: { value: unknown }) => value)
+        }
+
+        beforeEach(() => {
+            vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+                timeZone: 'Europe/Berlin',
+            } as Intl.ResolvedDateTimeFormatOptions)
+        })
+
+        afterEach(() => {
+            vi.restoreAllMocks()
+        })
+
+        it("adds the browser's timezone to every metric", async () => {
+            expect(await timezoneAttributes()).toEqual([{ stringValue: 'Europe/Berlin' }])
+        })
+
+        it('lets resourceAttributes replace it', async () => {
+            ;(mockPostHog.config as any).metrics = { resourceAttributes: { 'client.timezone': 'UTC' } }
+
+            expect(await timezoneAttributes()).toEqual([{ stringValue: 'UTC' }])
+        })
+
+        it('leaves it out when timezone is false', async () => {
+            ;(mockPostHog.config as any).metrics = { timezone: false }
+
+            expect(await timezoneAttributes()).toEqual([])
+        })
+
+        it.each([
+            [
+                'Intl throws',
+                () =>
+                    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(() => {
+                        throw new Error('no Intl')
+                    }),
+            ],
+            [
+                'Intl reports no timezone',
+                () =>
+                    vi
+                        .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+                        .mockReturnValue({} as Intl.ResolvedDateTimeFormatOptions),
+            ],
+        ])('leaves it out when %s', async (_name, breakIntl) => {
+            breakIntl()
+
+            expect(await timezoneAttributes()).toEqual([])
+        })
+    })
+
     it.each([
         ['count', (m: PostHogMetrics) => m.count('orders_created')],
         ['gauge', (m: PostHogMetrics) => m.gauge('queue_depth', 3)],
@@ -353,6 +412,37 @@ describe('posthog-metrics', () => {
         })
 
         it.each([
+            ['the SDK sends a telemetry export', 'https://us.i.posthog.com/i/v1/metrics?token=test-token', true],
+            ['the SDK sends a logs export', 'https://us.i.posthog.com/i/v1/logs?token=test-token', true],
+            ['metrics.network is off', 'https://us.i.posthog.com/flags/?v=2', false],
+        ])('does not time a request when %s', (_, url, network) => {
+            ;(mockPostHog.config as any).metrics = { network }
+            metrics.initialize()
+
+            expect(metrics._timeRequest('POST', url)).toBeUndefined()
+        })
+
+        it("labels the SDK's request when the page was hidden while it was in flight", () => {
+            const histogram = vi.fn()
+            ;(mockPostHog as any).metrics = { histogram }
+            ;(mockPostHog.config as any).metrics = { network: true }
+            metrics.initialize()
+            let clock = 100
+            const nowSpy = vi.spyOn(performance, 'now').mockImplementation(() => (clock += 10))
+            onTestFinished(() => nowSpy.mockRestore())
+
+            const done = metrics._timeRequest('POST', 'https://us.i.posthog.com/flags/?v=2')
+            document.dispatchEvent(new Event('visibilitychange'))
+            done?.({ statusCode: 200 })
+            metrics._timeRequest('POST', 'https://us.i.posthog.com/flags/?v=2')?.({ statusCode: 200 })
+
+            expect(histogram.mock.calls.map((call) => call[2].attributes['posthog.page.hidden'])).toEqual([
+                true,
+                undefined,
+            ])
+        })
+
+        it.each([
             [[true, false], false],
             [[true, false, true], true],
             [[false, true], true],
@@ -410,7 +500,45 @@ describe('posthog-metrics', () => {
 
                 metrics.initialize()
 
-                expect(start).toHaveBeenCalledWith(mockPostHog, isPostHogXHR)
+                expect(start).toHaveBeenCalledWith(mockPostHog, isPostHogXHR, expect.any(Function))
+            })
+
+            it("records the SDK's own requests that finish before network-metrics.js arrives, such as the first /flags", () => {
+                const histogram = vi.fn()
+                ;(mockPostHog as any).metrics = { histogram }
+                metrics.initialize()
+
+                metrics._timeRequest('POST', 'https://us.i.posthog.com/flags/?v=2')?.({ statusCode: 200 })
+                expect(histogram).not.toHaveBeenCalled()
+
+                finishLoading()
+
+                expect(histogram).toHaveBeenCalledTimes(1)
+                expect(histogram).toHaveBeenCalledWith('http.client.request.duration', expect.any(Number), {
+                    unit: 'ms',
+                    attributes: {
+                        'http.request.method': 'POST',
+                        'server.address': 'us.i.posthog.com',
+                        'server.port': 443,
+                        'url.scheme': 'https',
+                        'url.template': '/flags/',
+                        'http.response.status_code': 200,
+                    },
+                })
+            })
+
+            it("drops the SDK's queued requests when network-metrics.js fails to load", () => {
+                const histogram = vi.fn()
+                ;(mockPostHog as any).metrics = { histogram }
+                metrics.initialize()
+                metrics._timeRequest('POST', 'https://us.i.posthog.com/flags/?v=2')?.({ statusCode: 200 })
+
+                finishLoading('blocked')
+                assignableWindow.__PosthogExtensions__.networkMetrics = networkMetrics
+                metrics.onConfigChange()
+
+                expect(isFetchWrapped()).toBe(true)
+                expect(histogram).not.toHaveBeenCalled()
             })
 
             it('keeps working when network-metrics.js throws on start', () => {

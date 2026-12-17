@@ -70,8 +70,8 @@ const MAX_CONSECUTIVE_FLAGS_STATUS_ZERO_FAILURES = 3
 // MAX_CONSECUTIVE_FLAGS_STATUS_ZERO_FAILURES exists. Retrying those would just add a
 // second doomed request for the users who are already worst served.
 //
-// The exception is a timeout, which the browser can tell apart by its AbortError and
-// which is genuinely transient, so that one case is retried alongside 502/504.
+// The exception is a timeout, which the browser can tell apart by its TimeoutError (AbortError
+// from older transports) and which is genuinely transient, so that one case is retried alongside 502/504.
 const RETRYABLE_FLAGS_HTTP_STATUSES = [502, 504]
 // Shorter than core's 3s `fetchRetryDelay`: `/flags` gates what the page renders, so the
 // budget here is a user waiting on UI rather than a server batching a flush. With the
@@ -79,7 +79,9 @@ const RETRYABLE_FLAGS_HTTP_STATUSES = [502, 504]
 const FLAGS_RETRY_DELAY_MS = 500
 
 const isFlagsTimeout = (response: ApiResponse): boolean =>
-    response.statusCode === 0 && response.error instanceof Error && response.error.name === 'AbortError'
+    response.statusCode === 0 &&
+    response.error instanceof Error &&
+    (response.error.name === 'TimeoutError' || response.error.name === 'AbortError')
 
 const isRetryableFlagsResponse = (response: ApiResponse): boolean =>
     RETRYABLE_FLAGS_HTTP_STATUSES.includes(response.statusCode) || isFlagsTimeout(response)

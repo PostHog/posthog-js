@@ -237,7 +237,7 @@ describe('request', () => {
                 }
             })
 
-            it('reports a timeout once as status 0 with an AbortError', () => {
+            it('reports a timeout once as status 0 with a TimeoutError', () => {
                 const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {})
                 try {
                     request(createRequest({ timeout: 1234 }))
@@ -249,7 +249,7 @@ describe('request', () => {
                     expect(mockCallback).toHaveBeenCalledTimes(1)
                     const [response] = mockCallback.mock.calls[0]
                     expect(response).toEqual({ statusCode: 0, error: expect.any(Error) })
-                    expect(response.error.name).toBe('AbortError')
+                    expect(response.error.name).toBe('TimeoutError')
                     expect(response.error.message).toBe('PostHog request timed out after 1234ms')
                     expect(warn).toHaveBeenCalledWith(response.error)
                 } finally {
@@ -706,14 +706,14 @@ describe('request', () => {
             expect(capturedSignal?.aborted).toBe(true)
 
             const reason = capturedSignal?.reason ?? capturedAbortReason
-            // keeps name AbortError so existing timeout handling (e.g. feature flag timeout detection) keeps working
-            expect(reason.name).toBe('AbortError')
+            // named like an AbortSignal.timeout() rejection, so it is never mistaken for the host app aborting
+            expect(reason.name).toBe('TimeoutError')
             // ...but with a descriptive message so it is never a reason-less "signal is aborted without reason"
             expect(reason.message).toBe('PostHog request timed out after 8000ms')
             expect(callback).toHaveBeenCalledTimes(1)
             const response = callback.mock.calls[0][0]
             expect(response.statusCode).toBe(0)
-            expect(response.error.name).toBe('AbortError')
+            expect(response.error.name).toBe('TimeoutError')
             expect(response.error.message).toBe('PostHog request timed out after 8000ms')
 
             // Our own timeout is expected (the queue retries), so it is logged at warn, not error -
@@ -726,7 +726,7 @@ describe('request', () => {
             abortSpy.mockRestore()
         })
 
-        it('logs our own timeout at warn even when the browser does not propagate the abort reason', async () => {
+        it('reports our own timeout as a TimeoutError even when the browser does not propagate the abort reason', async () => {
             // Some browsers reject the fetch with a generic native `AbortError` DOMException instead
             // of the reason we passed to `controller.abort(...)`, so detection must not rely on the
             // reason reaching the rejection - only on `timedOut` + `name === 'AbortError'`.
@@ -748,9 +748,13 @@ describe('request', () => {
             vi.advanceTimersByTime(8000)
             await flushPromises()
 
-            expect(warnSpy).toHaveBeenCalledWith(nativeAbortError)
+            const timeoutError = expect.objectContaining({
+                name: 'TimeoutError',
+                message: 'PostHog request timed out after 8000ms',
+            })
+            expect(warnSpy).toHaveBeenCalledWith(timeoutError)
             expect(errorSpy).not.toHaveBeenCalled()
-            expect(callback).toHaveBeenCalledWith({ statusCode: 0, error: nativeAbortError })
+            expect(callback).toHaveBeenCalledWith({ statusCode: 0, error: timeoutError })
 
             warnSpy.mockRestore()
             errorSpy.mockRestore()
