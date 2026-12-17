@@ -25,7 +25,7 @@ const realSetImmediate = globalThis.setImmediate
 /** Only a hung capture reaches it, and it fires before the test timeout in vitest.config.ts so the failure names the cause. */
 const CAPTURE_SAFETY_MS = 25_000
 
-/** Captures an `EventCapture` intercepted that have not reached it yet. */
+/** Captures a started `EventCapture` intercepted that have not reached it yet. */
 const inFlight = new Set<Promise<void>>()
 
 /**
@@ -131,6 +131,7 @@ export class EventCapture {
   private capturedEvents: McpEvent[] = []
   private capturedPayloads: PostHogCaptureEvent[] = []
   private original?: (event: McpEvent, options: McpCaptureOptions) => Promise<void>
+  private readonly pipelines = new Set<Promise<void>>()
 
   async start(): Promise<void> {
     if (this.original) {
@@ -145,8 +146,10 @@ export class EventCapture {
     ): Promise<void> {
       const pipeline = capture.record(event, options)
       inFlight.add(pipeline)
+      capture.pipelines.add(pipeline)
       const settle = (): void => {
         inFlight.delete(pipeline)
+        capture.pipelines.delete(pipeline)
       }
       pipeline.then(settle, settle)
       return pipeline
@@ -162,11 +165,16 @@ export class EventCapture {
     this.capturedPayloads.push(...result.captures)
   }
 
+  /** Also stops waitForCaptures() from waiting on this capture's pipelines, so one that hung fails only its own test. */
   async stop(): Promise<void> {
     if (this.original) {
       McpEventSink.prototype.capture = this.original
       this.original = undefined
     }
+    for (const pipeline of this.pipelines) {
+      inFlight.delete(pipeline)
+    }
+    this.pipelines.clear()
   }
 
   /** Post-pipeline SDK events, one per `capture()` call. */
