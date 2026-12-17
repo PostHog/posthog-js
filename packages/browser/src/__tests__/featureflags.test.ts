@@ -236,7 +236,7 @@ describe('featureflags', () => {
         // 502/504 and timeouts get one more attempt by default. A plain status-0 does
         // not: in the browser that is usually a blocker or CORS, which the status-0
         // circuit breaker already handles.
-        const timeoutError = () => Object.assign(new Error('timeout'), { name: 'AbortError' })
+        const timeoutError = () => Object.assign(new Error('timeout'), { name: 'TimeoutError' })
 
         const respondWith = (...responses: (number | { statusCode: number; error: Error })[]) => {
             let call = 0

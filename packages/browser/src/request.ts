@@ -257,13 +257,16 @@ const preEncodeAsync = async (options: RequestWithEncodedBody): Promise<RequestW
 
 /**
  * Builds the error that the fetch and XHR transports report when our own request timeout elapses.
- * It keeps `name === 'AbortError'` (so callers that detect timeouts by error name keep working)
- * but carries a descriptive message, so it is never a reason-less
- * `signal is aborted without reason` exception.
+ * Named `TimeoutError`, like the rejection of a fetch aborted by `AbortSignal.timeout()`, so it is
+ * never mistaken for the host app aborting a request (`AbortError`), and with a descriptive message,
+ * so it is never a reason-less `signal is aborted without reason` exception.
  */
 const timeoutAbortReason = (timeout?: number): Error => {
-    return createNamedError('AbortError', `PostHog request timed out${timeout ? ` after ${timeout}ms` : ''}`)
+    return createNamedError('TimeoutError', `PostHog request timed out${timeout ? ` after ${timeout}ms` : ''}`)
 }
+
+const isAbortOrTimeout = (error: unknown): boolean =>
+    /^(Abort|Timeout)Error$/.test((error as Error | undefined)?.name || '')
 
 // A failed fetch at the network layer (ad blocker, dropped connection, CORS, page teardown)
 // rejects with a generic `TypeError` whose message varies by browser - Chrome
@@ -380,8 +383,7 @@ const _fetch = (options: TransportRequestOptions & { _keepaliveDisabled?: boolea
                 // reason-less `DOMException: AbortError: signal is aborted without reason`, which is
                 // indistinguishable from a host app's own aborted fetches wherever it surfaces (the
                 // `{ statusCode: 0, error }` callback, logs, stack traces). An explicit reason makes
-                // our own request timeouts identifiable. We keep `name === 'AbortError'` so existing
-                // timeout handling (e.g. feature flag timeout detection) keeps working.
+                // our own request timeouts identifiable as a `TimeoutError`.
                 try {
                     controller.abort(timeoutAbortReason(options.timeout))
                 } catch (error) {
@@ -419,9 +421,9 @@ const _fetch = (options: TransportRequestOptions & { _keepaliveDisabled?: boolea
         // `DOMException: AbortError: The operation was aborted.` instead - so a reference (or
         // message) comparison misses those and misclassifies our own timeout as a real error.
         // The flag is set synchronously the instant our timeout fires, and we additionally
-        // require `name === 'AbortError'` so a genuine network error that happens to settle
+        // require an abort or timeout error so a genuine network error that happens to settle
         // just after the timeout is never mislabelled.
-        if ((timedOut && (error as Error)?.name === 'AbortError') || isExpectedNetworkError(error)) {
+        if ((timedOut && isAbortOrTimeout(error)) || isExpectedNetworkError(error)) {
             // Expected, benign failures the request queue already retries - our own request
             // timeout (an intentional abort), or a network-level `TypeError` (ad blocker,
             // dropped connection, CORS, page teardown). Neither is a genuine failure, so log
@@ -507,7 +509,10 @@ const _fetch = (options: TransportRequestOptions & { _keepaliveDisabled?: boolea
             })
             .catch((error) => {
                 cleanup()
-                handleError(error)
+                // A browser that rejects with a generic `AbortError` instead of our reason still reports a `TimeoutError`.
+                handleError(
+                    timedOut && (error as Error)?.name === 'AbortError' ? timeoutAbortReason(options.timeout) : error
+                )
             })
             .finally(cleanup)
     } catch (error) {
