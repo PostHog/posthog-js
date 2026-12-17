@@ -332,7 +332,7 @@ describe('flush on natural exit', () => {
       const { exitFlushMs, ...summary } = JSON.parse(result.stdout)
       expect(exitFlushMs).toBeGreaterThanOrEqual(4000)
       // Deadline is 5s (cancelling sends at 4.5s); allow CI scheduling jitter while staying well below the 10s requestTimeout.
-      expect(exitFlushMs).toBeLessThan(8000)
+      expect(exitFlushMs).toBeLessThan(6000)
       expect(summary).toEqual({ beforeExits: 2, listeners: 2 })
     },
     20_000
