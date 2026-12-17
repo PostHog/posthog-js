@@ -5,7 +5,7 @@ import { renameEntries, TRUNCATION_SUFFIX } from './truncation'
 const MAX_NAME_LENGTH = 256
 const MAX_MESSAGE_LENGTH = 2048
 /** How far past the limit a pass reads, so a match that crosses the limit is seen whole. */
-const SCAN_MARGIN = 1024
+export const SCAN_MARGIN = 1024
 
 const REDACTED_VALUE = '[redacted]'
 const BINARY_VALUE = '[binary data redacted - not supported by PostHog MCP analytics]'
@@ -83,7 +83,7 @@ function sanitizeMessage(message: unknown): unknown {
  * one split by the cut at the margin lies past the shorter scan, so what the two
  * have in common holds neither.
  */
-function sanitizeBounded(value: string, limit: number, sanitize: (text: string) => string): string {
+export function sanitizeBounded(value: string, limit: number, sanitize: (text: string) => string): string {
   if (isBinary(value)) {
     return BINARY_VALUE
   }
