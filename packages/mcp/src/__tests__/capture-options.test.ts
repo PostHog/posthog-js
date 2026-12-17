@@ -176,7 +176,9 @@ describe('payload capture options', () => {
       {
         name: 'throws an object wrapping an Error whose message reads like a stack frame',
         behaviour: 'throws',
-        thrown: { error: new RangeError(`lookup failed\n    at ${SECRET_ERROR} (/srv/${SECRET_ERROR}.js:1:1)`) },
+        thrown: {
+          error: new RangeError(`lookup failed\n    at ${SECRET_ERROR} (/srv/${SECRET_ERROR}.js:1:1)`),
+        },
         types: ['RangeError'],
       },
       {
@@ -212,7 +214,11 @@ describe('payload capture options', () => {
         const placeholder = `Tool ${TOOL} returned an error`
         const [call] = named(PostHogMCPAnalyticsEvent.ToolCall)
         const [exception] = named(PostHogMCPAnalyticsEvent.Exception)
-        expect(call).toMatchObject({ [P.IsError]: true, [P.ErrorMessage]: placeholder, [P.ErrorType]: types[0] })
+        expect(call).toMatchObject({
+          [P.IsError]: true,
+          [P.ErrorMessage]: placeholder,
+          [P.ErrorType]: types[0],
+        })
         expect(exception.$exception_list).toMatchObject(types.map((type) => ({ type, value: placeholder })))
         expect(exception.$exception_list).toHaveLength(types.length)
         for (const entry of exception.$exception_list.filter(({ type }: { type: string }) =>

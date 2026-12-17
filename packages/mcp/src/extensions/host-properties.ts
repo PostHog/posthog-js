@@ -1,7 +1,7 @@
 import type { JsonRecord } from '../types'
 import type { LoggerFn } from './logger'
 import { sanitizeHostValue } from './mcp-payloads'
-import { limitEntries, MAX_BREADTH, normalize, resolveToJSON } from './truncation'
+import { limitEntries, MAX_PROPERTIES_MARKER, normalize, resolveToJSON } from './truncation'
 
 const SDK_OWNED_PREFIXES = ['$mcp_', '$exception_']
 const SDK_OWNED_KEYS = new Set([
@@ -47,10 +47,6 @@ export function captureHostProperties(callbackName: string, returned: unknown, l
         ignored.push(key)
         continue
       }
-      // `limitEntries` would mark the cut with a `...` property, which is not the host's.
-      if (Object.keys(hostOwned).length >= MAX_BREADTH) {
-        break
-      }
       const property = (value as JsonRecord)[key]
       if (key !== 'toJSON' || typeof property !== 'function') {
         hostOwned[key] = property
@@ -60,7 +56,12 @@ export function captureHostProperties(callbackName: string, returned: unknown, l
       logger(`${callbackName} keys the SDK owns are ignored: ${ignored.join(', ')}`)
     }
     // The string limit comes last, so the credential passes see each value whole.
-    return normalize(sanitizeHostValue(limitEntries(hostOwned))) as JsonRecord
+    const limited = limitEntries(hostOwned) as JsonRecord
+    // The marker for entries cut at the limit is not one of the host's properties.
+    if (limited['...'] === MAX_PROPERTIES_MARKER) {
+      delete limited['...']
+    }
+    return normalize(sanitizeHostValue(limited)) as JsonRecord
   } catch (e) {
     logger(`${callbackName} callback error: ${e}`)
     return null

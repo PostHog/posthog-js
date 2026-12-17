@@ -90,6 +90,37 @@ describe('normalize - __proto__ keys', () => {
   })
 })
 
+describe('truncateEvent - properties over the size bound', () => {
+  const shortValues = Object.fromEntries(
+    Array.from({ length: 100 }, (_, i) => [`key_${i}`, Array(100).fill('x'.repeat(99))])
+  )
+  const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
+
+  it('drops the largest entries and keeps the small ones', () => {
+    const event = { properties: { ...shortValues, $mcp_input_keys: ['city'], plan: 'pro' } } as unknown as Event
+
+    const { properties } = truncateEvent(event) as { properties: Record<string, unknown> }
+
+    expect(bytes({ properties })).toBeLessThanOrEqual(MAX_EVENT_BYTES)
+    expect(properties).toMatchObject({ $mcp_input_keys: ['city'], plan: 'pro' })
+    expect(Object.keys(properties).length).toBeLessThan(102)
+  })
+
+  it('drops client capabilities rather than host properties when that alone makes the event fit', () => {
+    const clientCapabilities = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`c${i}`, 'x'.repeat(128)]))
+    const event = {
+      clientCapabilities,
+      serverBuild: 'b'.repeat(100_000),
+      properties: { plan: 'pro' },
+    } as unknown as Event
+
+    const result = truncateEvent(event) as { clientCapabilities?: unknown; properties: unknown }
+
+    expect(result.clientCapabilities).toBeUndefined()
+    expect(result.properties).toEqual({ plan: 'pro' })
+  })
+})
+
 describe('normalize - toJSON', () => {
   const cyclic = {
     calls: 0,

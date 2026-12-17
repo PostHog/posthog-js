@@ -41,7 +41,11 @@ const TOOLS = [
     },
   },
   { name: 'fail', description: 'Calls an API that is down', inputSchema: { type: 'object', properties: {} } },
-  { name: 'progress', description: 'Reports progress, then answers', inputSchema: { type: 'object', properties: {} } },
+  {
+    name: 'progress',
+    description: 'Reports progress, then answers',
+    inputSchema: { type: 'object', properties: {} },
+  },
   { name: 'roots', description: 'Asks the client for its roots', inputSchema: { type: 'object', properties: {} } },
 ]
 
@@ -152,7 +156,11 @@ function client(fetch: (request: Request) => Promise<Response>) {
           if (message.method === 'roots/list') {
             // The server asks mid-call, reusing the id of the client's own request.
             await (
-              await post({ jsonrpc: '2.0', id: message.id, result: { roots: [{ uri: 'file:///work' }] } } as JsonRpc)
+              await post({
+                jsonrpc: '2.0',
+                id: message.id,
+                result: { roots: [{ uri: 'file:///work' }] },
+              } as JsonRpc)
             ).text()
           }
         }
@@ -370,7 +378,12 @@ describe('instrumentFetchHandler', () => {
       expect(seen[3]).toEqual({
         auth,
         env: { name: 'env' },
-        body: { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'add', arguments: { a: 1, b: 2 } } },
+        body: {
+          jsonrpc: '2.0',
+          id: 3,
+          method: 'tools/call',
+          params: { name: 'add', arguments: { a: 1, b: 2 } },
+        },
       })
     })
 
@@ -431,7 +444,10 @@ describe('instrumentFetchHandler', () => {
       await waitForCaptures()
       expect(capture.findCapturesByEvent('$mcp_tool_call')).toEqual([
         expect.objectContaining({
-          properties: expect.objectContaining({ $mcp_is_error: true, $mcp_error_message: 'connection reset' }),
+          properties: expect.objectContaining({
+            $mcp_is_error: true,
+            $mcp_error_message: 'connection reset',
+          }),
         }),
       ])
     })
@@ -469,7 +485,11 @@ describe('instrumentFetchHandler', () => {
           controller.enqueue(new TextEncoder().encode('chunk-1'))
         },
       })
-      const request = new Request('http://localhost/upload', { method: 'POST', body, duplex: 'half' } as RequestInit)
+      const request = new Request('http://localhost/upload', {
+        method: 'POST',
+        body,
+        duplex: 'half',
+      } as RequestInit)
 
       void fetch(request)
       await waitForCaptures()

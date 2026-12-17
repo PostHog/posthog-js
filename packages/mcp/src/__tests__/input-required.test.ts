@@ -44,7 +44,10 @@ const askForConfirmation: Ask = (answers) =>
   answers?.confirm
     ? undefined
     : inputRequired({
-        inputRequests: { confirm: form('Send the invoice to ada@example.com?'), a_roots: inputRequired.listRoots() },
+        inputRequests: {
+          confirm: form('Send the invoice to ada@example.com?'),
+          a_roots: inputRequired.listRoots(),
+        },
         requestState: 'opaque-state',
       })
 
@@ -172,7 +175,10 @@ describe('input_required rounds', () => {
         level: 'McpServer',
         build: () => highLevelServer(askForConfirmation, { analytics: { captureResponses: false } }),
       },
-      { level: 'Server', build: () => lowLevelServer(askForConfirmation, { analytics: { captureResponses: false } }) },
+      {
+        level: 'Server',
+        build: () => lowLevelServer(askForConfirmation, { analytics: { captureResponses: false } }),
+      },
     ])('$level keeps only the method of each request and the mode of an elicitation', async ({ build }) => {
       await modernCall(build)
 
@@ -240,7 +246,11 @@ describe('input_required rounds', () => {
       const args = { invoice_id: 42, context: 'the user asked for it', conversation_id: '' }
       const build = () => highLevelServer(askForConfirmation)
       await modernCall(build, { arguments: args })
-      await modernCall(build, { arguments: args, inputResponses: { confirm: ACCEPTED }, requestState: 'opaque-state' })
+      await modernCall(build, {
+        arguments: args,
+        inputResponses: { confirm: ACCEPTED },
+        requestState: 'opaque-state',
+      })
 
       const [asked] = rounds()
       expect(asked[P.Parameters]).toMatchObject({
@@ -290,7 +300,10 @@ describe('input_required rounds', () => {
         })
       await modernCall(build, { inputResponses: { confirm: { action: 'decline' } } })
 
-      expect(calls()[0]).toMatchObject({ [P.IsError]: true, [P.InputResponses]: { confirm: { action: 'decline' } } })
+      expect(calls()[0]).toMatchObject({
+        [P.IsError]: true,
+        [P.InputResponses]: { confirm: { action: 'decline' } },
+      })
     })
 
     it.each([
@@ -369,7 +382,11 @@ describe('input_required rounds', () => {
     })
 
     it.each([
-      { ending: 'has its legacy shim off', server: { inputRequired: { legacyShim: false } }, ask: askForConfirmation },
+      {
+        ending: 'has its legacy shim off',
+        server: { inputRequired: { legacyShim: false } },
+        ask: askForConfirmation,
+      },
       {
         ending: 'reaches its round cap',
         server: { inputRequired: { maxRounds: 1 } },

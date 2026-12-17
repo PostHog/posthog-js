@@ -30,7 +30,13 @@ describe('MCP analytics defaults', () => {
           name: 'echo',
           inputSchema: { type: 'object', properties },
           ...(structured
-            ? { outputSchema: { type: 'object', properties: { ok: { type: 'boolean' } }, additionalProperties: false } }
+            ? {
+                outputSchema: {
+                  type: 'object',
+                  properties: { ok: { type: 'boolean' } },
+                  additionalProperties: false,
+                },
+              }
             : {}),
         },
       ],

@@ -18,7 +18,11 @@ describe('session token codec', () => {
     })
 
     it('round-trips session id + client name/version', () => {
-      const payload: SessionTokenPayload = { sessionId: 'ses_0199aabb', clientName: 'Claude', clientVersion: '1.2.3' }
+      const payload: SessionTokenPayload = {
+        sessionId: 'ses_0199aabb',
+        clientName: 'Claude',
+        clientVersion: '1.2.3',
+      }
       expect(decodeSessionId(encodeSessionId(payload))).toEqual(payload)
     })
 
@@ -45,7 +49,11 @@ describe('session token codec', () => {
     })
 
     it('clamps oversized client fields at encode time', () => {
-      const token = encodeSessionId({ sessionId: 'ses_x', clientName: 'a'.repeat(500), clientVersion: 'b'.repeat(500) })
+      const token = encodeSessionId({
+        sessionId: 'ses_x',
+        clientName: 'a'.repeat(500),
+        clientVersion: 'b'.repeat(500),
+      })
       const decoded = decodeSessionId(token)
       expect(decoded?.clientName).toHaveLength(200)
       expect(decoded?.clientVersion).toHaveLength(200)
@@ -62,7 +70,11 @@ describe('session token codec', () => {
     })
 
     it('encodes and decodes identically without Buffer (edge runtimes)', () => {
-      const payload: SessionTokenPayload = { sessionId: 'ses_0199aabb', clientName: 'Клиент 😀', clientVersion: '1.0' }
+      const payload: SessionTokenPayload = {
+        sessionId: 'ses_0199aabb',
+        clientName: 'Клиент 😀',
+        clientVersion: '1.0',
+      }
       const withBuffer = encodeSessionId(payload)
 
       const g = globalThis as { Buffer?: typeof Buffer }
@@ -150,7 +162,9 @@ describe('session token codec', () => {
 
     it('writes through _webStandardTransport when sessionId is getter-only (Node wrapper shape)', () => {
       const inner: { sessionId?: string } = {}
-      const wrapper: { _webStandardTransport: typeof inner; sessionId?: string } = { _webStandardTransport: inner }
+      const wrapper: { _webStandardTransport: typeof inner; sessionId?: string } = {
+        _webStandardTransport: inner,
+      }
       Object.defineProperty(wrapper, 'sessionId', {
         get: () => inner.sessionId,
         configurable: true,

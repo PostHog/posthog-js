@@ -261,7 +261,10 @@ describe('conversation_id as the session anchor', () => {
       // whole 2026-07-28 mechanism, so a server that never opts in must see the
       // SDK behave exactly as it did before — including one that happens to send
       // a handle-shaped argument of its own.
-      instrument(server, fakePostHog(), { enableConversationId: false, identify: async () => ({ distinctId: 'u1' }) })
+      instrument(server, fakePostHog(), {
+        enableConversationId: false,
+        identify: async () => ({ distinctId: 'u1' }),
+      })
       const data = getServerTrackingData(server.server as MCPServerLike)!
 
       const { tools } = (await client.request({ method: 'tools/list' }, ListToolsResultSchema)) as {
