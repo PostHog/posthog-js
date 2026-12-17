@@ -600,12 +600,13 @@ describe('URL credential redaction', () => {
     // would recurse once per `#`. Depth is capped at two, so the third level is
     // dropped whole.
     ['a fragment nested once per `#`', `${'resource:x#'.repeat(5_900)}intro`, 'resource:x#resource:x#[redacted]'],
-    // Fields opened once, then thousands of addresses: deciding value position by
-    // scanning backwards made every one of them walk to the same `?`.
+    // Fields opened once, then many addresses: deciding value position by
+    // scanning backwards made every one of them walk to the same `?`. There are
+    // enough of them that this quadratic scan passes the bound.
     [
       'addresses run together after a query opens',
-      `https://a.test/?${'https://b.test/x,'.repeat(3_800)}`,
-      `https://a.test/?${'https://b.test/x,'.repeat(3_800)}`,
+      `https://a.test/?${'https://b.test/x,'.repeat(60_000)}`,
+      `https://a.test/?${'https://b.test/x,'.repeat(60_000)}`,
     ],
     // Addresses run together: one pass over every piece, not one frame each.
     [

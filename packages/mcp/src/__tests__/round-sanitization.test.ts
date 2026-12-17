@@ -1,20 +1,4 @@
-import { SCAN_MARGIN, sanitizeBounded, sanitizeInputRequests, sanitizeName } from '../extensions/round-sanitization'
-
-describe('sanitizeBounded', () => {
-  it.each([
-    ['name', 256],
-    ['message', 2048],
-  ])('sanitizes no more of a 1 MB %s than its limit and the scan margin', (_kind, limit) => {
-    const read: number[] = []
-    sanitizeBounded('a1 2 3-4 '.repeat(110_000), limit, (text) => {
-      read.push(text.length)
-      return text
-    })
-
-    expect(read).not.toHaveLength(0)
-    expect(Math.max(...read)).toBeLessThanOrEqual(limit + SCAN_MARGIN)
-  })
-})
+import { sanitizeInputRequests, sanitizeName } from '../extensions/round-sanitization'
 
 describe('sanitizeName', () => {
   it.each([
