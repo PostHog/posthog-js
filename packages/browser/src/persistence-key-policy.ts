@@ -221,6 +221,7 @@ const RUNTIME_PERSISTENCE_KEY_POLICY: Record<string, PersistenceKeyPolicyEntry> 
         }
     )
 
+// Plain event-visible keys only; anything else belongs in RUNTIME_PERSISTENCE_KEY_POLICY.
 export const PERSISTENCE_KEY_POLICY: Record<string, PersistenceKeyPolicyEntry> =
     /* @__PURE__ */ buildPersistenceKeyPolicy(
         [
