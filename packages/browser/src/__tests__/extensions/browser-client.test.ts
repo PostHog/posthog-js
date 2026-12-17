@@ -955,6 +955,187 @@ describe('BrowserClientAdapter', () => {
                 expect(FakePerformanceObserver.latest.disconnected).toBe(true)
             })
 
+            describe('connection phases', () => {
+                const QUEUE = 'posthog.flags.request.queue_duration'
+                const DNS = 'posthog.flags.request.dns_duration'
+                const CONNECT = 'posthog.flags.request.connect_duration'
+                const TLS = 'posthog.flags.request.tls_duration'
+                const RESPONSE_WAIT = 'posthog.flags.request.response_wait_duration'
+                const DOWNLOAD = 'posthog.flags.request.download_duration'
+                const PHASES = [QUEUE, DNS, CONNECT, TLS, RESPONSE_WAIT, DOWNLOAD]
+                const STATUS_ATTRIBUTES = { ...BASE_ATTRIBUTES, 'http.response.status_code': 200 }
+
+                // A new HTTPS connection spends 2ms queued, 20ms on DNS, 60ms connecting with 30ms of TLS,
+                // 90ms waiting for the response and 16ms downloading. These add up to 188ms of network time.
+                const NEW_CONNECTION = {
+                    fetchStart: 113,
+                    domainLookupStart: 114,
+                    domainLookupEnd: 134,
+                    connectStart: 134,
+                    secureConnectionStart: 164,
+                    connectEnd: 194,
+                    requestStart: 194,
+                    responseStart: 284,
+                    nextHopProtocol: 'h2',
+                }
+
+                const REUSED_CONNECTION = {
+                    fetchStart: 113,
+                    domainLookupStart: 113,
+                    domainLookupEnd: 113,
+                    connectStart: 113,
+                    secureConnectionStart: 113,
+                    connectEnd: 113,
+                    requestStart: 120,
+                    responseStart: 284,
+                    nextHopProtocol: 'h3',
+                }
+
+                const phasesOf = async (
+                    timing: Partial<PerformanceResourceTiming>,
+                    responseEnd = 300
+                ): Promise<[string, number][]> => {
+                    const client = createTimedClient({ statusCode: 200 }, [
+                        resourceEntry(FLAGS_URL, 112, responseEnd, timing),
+                    ])
+                    await client.sendRequest('/flags/', { target: 'flags', method: 'POST' })
+                    return histogram.mock.calls
+                        .filter(([metric]) => PHASES.includes(metric))
+                        .map(([metric, duration]) => [metric, duration])
+                }
+
+                it('records each phase of a new connection with the connection attributes', async () => {
+                    expect(await phasesOf(NEW_CONNECTION)).toEqual([
+                        [QUEUE, 2],
+                        [DNS, 20],
+                        [CONNECT, 60],
+                        [TLS, 30],
+                        [RESPONSE_WAIT, 90],
+                        [DOWNLOAD, 16],
+                    ])
+                    const attributes = {
+                        ...STATUS_ATTRIBUTES,
+                        'posthog.connection.reused': false,
+                        'posthog.connection.protocol': 'h2',
+                    }
+                    for (const phase of PHASES) {
+                        expect(recorded(phase)[0][2]).toEqual({ unit: 'ms', bounds: SPLIT_BOUNDS, attributes })
+                    }
+                })
+
+                it('leaves the existing split attributes unchanged', async () => {
+                    await phasesOf(NEW_CONNECTION)
+
+                    for (const metric of [METRIC, PRE_SEND, NETWORK, MAIN_THREAD]) {
+                        expect(recorded(metric)[0][2].attributes).toEqual(STATUS_ATTRIBUTES)
+                    }
+                })
+
+                it('marks a reused connection and records zero connection setup time', async () => {
+                    expect(await phasesOf(REUSED_CONNECTION)).toEqual([
+                        [QUEUE, 8],
+                        [DNS, 0],
+                        [CONNECT, 0],
+                        [TLS, 0],
+                        [RESPONSE_WAIT, 164],
+                        [DOWNLOAD, 16],
+                    ])
+                    expect(recorded(CONNECT)[0][2].attributes).toMatchObject({
+                        'posthog.connection.reused': true,
+                        'posthog.connection.protocol': 'h3',
+                    })
+                })
+
+                it.each([
+                    ['a new connection', {}, false],
+                    ['every connection time equal to the fetch start', REUSED_CONNECTION, true],
+                    [
+                        'a connect that starts and ends in one clock tick after DNS',
+                        { secureConnectionStart: 134, connectEnd: 134 },
+                        false,
+                    ],
+                    [
+                        'a connect that starts and ends in one clock tick after the fetch start',
+                        {
+                            domainLookupStart: 120,
+                            domainLookupEnd: 120,
+                            connectStart: 120,
+                            secureConnectionStart: 120,
+                            connectEnd: 120,
+                        },
+                        false,
+                    ],
+                    [
+                        'every connection time equal to a fetch start that follows a redirect',
+                        {
+                            fetchStart: 150,
+                            domainLookupStart: 150,
+                            domainLookupEnd: 150,
+                            connectStart: 150,
+                            secureConnectionStart: 150,
+                            connectEnd: 150,
+                        },
+                        true,
+                    ],
+                ] as [string, Partial<PerformanceResourceTiming>, boolean][])(
+                    'sets reused for %s',
+                    async (_name, timing, reused) => {
+                        await phasesOf({ ...NEW_CONNECTION, ...timing })
+
+                        expect(recorded(CONNECT)[0][2].attributes['posthog.connection.reused']).toBe(reused)
+                    }
+                )
+
+                it.each([
+                    ['is 0', 0],
+                    ['is missing', undefined],
+                ])('records no TLS time when the TLS start %s', async (_name, secureConnectionStart) => {
+                    const phases = await phasesOf({ ...NEW_CONNECTION, secureConnectionStart })
+
+                    expect(phases.map(([metric]) => metric)).toEqual([QUEUE, DNS, CONNECT, RESPONSE_WAIT, DOWNLOAD])
+                })
+
+                it.each([
+                    ['the first byte arrives before the request starts', { responseStart: 190 }],
+                    ['DNS and connect take longer than the time before the request', { requestStart: 150 }],
+                    ['TLS starts before the connection', { secureConnectionStart: 120 }],
+                    ['DNS ends before it starts', { domainLookupEnd: 113 }],
+                    ['the connection ends before it starts', { connectEnd: 130, secureConnectionStart: 0 }],
+                    ['TLS starts after the connection ends', { secureConnectionStart: 200 }],
+                    ['the callback comes before the first byte', { responseStart: 341 }, 345],
+                    [
+                        'the entry is cross-origin without Timing-Allow-Origin',
+                        {
+                            domainLookupStart: 0,
+                            domainLookupEnd: 0,
+                            connectStart: 0,
+                            secureConnectionStart: 0,
+                            connectEnd: 0,
+                            requestStart: 0,
+                            responseStart: 0,
+                            nextHopProtocol: '',
+                        },
+                    ],
+                    ['a service worker handled the request', { workerStart: 113 }],
+                    ['DNS starts before the fetch starts', { fetchStart: 170 }],
+                    ['the fetch starts before the entry', { fetchStart: 111 }],
+                    ['the fetch start is 0', { fetchStart: 0 }],
+                    ['the fetch start is missing', { fetchStart: undefined }],
+                ] as [string, Partial<PerformanceResourceTiming>, number?][])(
+                    'records no phases when %s',
+                    async (_name, timing, responseEnd) => {
+                        expect(await phasesOf({ ...NEW_CONNECTION, ...timing }, responseEnd)).toEqual([])
+                        expect(recorded(NETWORK)).toHaveLength(1)
+                    }
+                )
+
+                it('ends download time at the callback when the entry ends after it', async () => {
+                    const phases = await phasesOf(NEW_CONNECTION, 341)
+
+                    expect(phases).toContainEqual([DOWNLOAD, 56])
+                })
+            })
+
             it('does not watch resource timing when the flags metric is off', async () => {
                 const client = createClient({ flags: false }, [{ statusCode: 200 }])
 
