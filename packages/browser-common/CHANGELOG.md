@@ -1,5 +1,12 @@
 # @posthog/browser-common
 
+## 0.16.11
+
+### Patch Changes
+
+- [#6231](https://github.com/PostHog/posthog-js/pull/6231) [`bd02d41`](https://github.com/PostHog/posthog-js/commit/bd02d41415350a33d140caa938cab246995c4bba) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Read `$initial_ph_keyword` from the stored initial referrer instead of the current page referrer.
+  (2026-12-17)
+
 ## 0.16.10
 
 ### Patch Changes
