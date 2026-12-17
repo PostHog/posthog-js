@@ -956,17 +956,17 @@ describe('BrowserClientAdapter', () => {
             })
 
             describe('connection phases', () => {
-                const BLOCKED = 'posthog.flags.request.blocked_duration'
+                const QUEUE = 'posthog.flags.request.queue_duration'
                 const DNS = 'posthog.flags.request.dns_duration'
                 const CONNECT = 'posthog.flags.request.connect_duration'
                 const TLS = 'posthog.flags.request.tls_duration'
-                const FIRST_BYTE = 'posthog.flags.request.first_byte_duration'
+                const RESPONSE_WAIT = 'posthog.flags.request.response_wait_duration'
                 const DOWNLOAD = 'posthog.flags.request.download_duration'
-                const PHASES = [BLOCKED, DNS, CONNECT, TLS, FIRST_BYTE, DOWNLOAD]
+                const PHASES = [QUEUE, DNS, CONNECT, TLS, RESPONSE_WAIT, DOWNLOAD]
                 const STATUS_ATTRIBUTES = { ...BASE_ATTRIBUTES, 'http.response.status_code': 200 }
 
-                // A new HTTPS connection spends 2ms blocked, 20ms on DNS, 60ms connecting with 30ms of TLS,
-                // 90ms waiting for the first byte and 16ms downloading. These add up to 188ms of network time.
+                // A new HTTPS connection spends 2ms queued, 20ms on DNS, 60ms connecting with 30ms of TLS,
+                // 90ms waiting for the response and 16ms downloading. These add up to 188ms of network time.
                 const NEW_CONNECTION = {
                     fetchStart: 113,
                     domainLookupStart: 114,
@@ -1006,11 +1006,11 @@ describe('BrowserClientAdapter', () => {
 
                 it('records each phase of a new connection with the connection attributes', async () => {
                     expect(await phasesOf(NEW_CONNECTION)).toEqual([
-                        [BLOCKED, 2],
+                        [QUEUE, 2],
                         [DNS, 20],
                         [CONNECT, 60],
                         [TLS, 30],
-                        [FIRST_BYTE, 90],
+                        [RESPONSE_WAIT, 90],
                         [DOWNLOAD, 16],
                     ])
                     const attributes = {
@@ -1033,11 +1033,11 @@ describe('BrowserClientAdapter', () => {
 
                 it('marks a reused connection and records zero connection setup time', async () => {
                     expect(await phasesOf(REUSED_CONNECTION)).toEqual([
-                        [BLOCKED, 8],
+                        [QUEUE, 8],
                         [DNS, 0],
                         [CONNECT, 0],
                         [TLS, 0],
-                        [FIRST_BYTE, 164],
+                        [RESPONSE_WAIT, 164],
                         [DOWNLOAD, 16],
                     ])
                     expect(recorded(CONNECT)[0][2].attributes).toMatchObject({
@@ -1092,7 +1092,7 @@ describe('BrowserClientAdapter', () => {
                 ])('records no TLS time when the TLS start %s', async (_name, secureConnectionStart) => {
                     const phases = await phasesOf({ ...NEW_CONNECTION, secureConnectionStart })
 
-                    expect(phases.map(([metric]) => metric)).toEqual([BLOCKED, DNS, CONNECT, FIRST_BYTE, DOWNLOAD])
+                    expect(phases.map(([metric]) => metric)).toEqual([QUEUE, DNS, CONNECT, RESPONSE_WAIT, DOWNLOAD])
                 })
 
                 it.each([

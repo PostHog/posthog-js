@@ -1412,11 +1412,11 @@ export interface BrowserMetricsConfig extends MetricsConfig {
      * of the SDK to the same URL can own.
      *
      * When that entry carries detailed timing in order, the attempt also splits network
-     * time into five histograms that add up to it: `posthog.flags.request.blocked_duration`
+     * time into five histograms that add up to it: `posthog.flags.request.queue_duration`
      * (time before the request is sent that is not DNS or connect, such as queueing,
      * redirects, or waiting for a connection that started before this request),
      * `posthog.flags.request.dns_duration`, `posthog.flags.request.connect_duration`
-     * (TCP and TLS), `posthog.flags.request.first_byte_duration` (from sending the
+     * (TCP and TLS), `posthog.flags.request.response_wait_duration` (from sending the
      * request to the first response byte) and `posthog.flags.request.download_duration`
      * (to the last byte). `posthog.flags.request.tls_duration` records the TLS part of
      * connect time. These histograms add two attributes. `posthog.connection.reused` is
