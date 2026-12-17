@@ -1,8 +1,10 @@
 import type { Mock as VitestMock, SpyInstance as VitestSpyInstance } from 'vitest'
-import { startNetworkMetrics } from '../../extensions/network-metrics'
+import { type RequestTiming, startNetworkMetrics } from '../../extensions/network-metrics'
 import { PostHog } from '../../posthog-core'
 import { isPostHogXHR } from '../../request'
 import type { NetworkMetricsConfig } from '../../types'
+import { watchResourceTiming } from '../../utils/resource-timing'
+import { FakePerformanceObserver, resourceEntry } from '../helpers/fake-performance-observer'
 
 vi.mock('../../request', () => ({ isPostHogXHR: vi.fn(() => false) }))
 
@@ -508,6 +510,252 @@ describe('network metrics', () => {
             xhr.respond(200)
 
             expect(recorded()).toEqual([])
+        })
+
+        it.each([
+            ['timeout', 'TimeoutError'],
+            ['abort', 'AbortError'],
+        ])('names an XHR %s like the matching fetch rejection', (event, errorType) => {
+            start()
+            const xhr = new window.XMLHttpRequest() as unknown as FakeXHR
+
+            xhr.open('GET', 'https://api.example.com/things')
+            xhr.send()
+            xhr.dispatchEvent(new Event(event))
+            xhr.respond(0)
+
+            expect(recorded()[0][2].attributes['error.type']).toBe(errorType)
+        })
+    })
+
+    describe("the SDK's own requests", () => {
+        let recordPostHogRequest: (request: RequestTiming) => void
+
+        const startWithPostHogRequests = (network: NetworkMetricsConfig | boolean = true): void => {
+            mockPostHog.config.metrics = { network }
+            stop = startNetworkMetrics(mockPostHog, isPostHogXHR, (record) => {
+                recordPostHogRequest = record
+            })
+        }
+
+        const flagsRequest = (timing: Partial<RequestTiming> = {}): RequestTiming => ({
+            method: 'POST',
+            url: 'https://us.i.posthog.com/flags/?v=2&ver=1.2.3',
+            start: 100,
+            end: 160,
+            status: 200,
+            ...timing,
+        })
+
+        const FLAGS_ATTRIBUTES = {
+            'http.request.method': 'POST',
+            'server.address': 'us.i.posthog.com',
+            'server.port': 443,
+            'url.scheme': 'https',
+            'url.template': '/flags/',
+        }
+
+        it("records a request the SDK's transport hands over like a page request", () => {
+            startWithPostHogRequests()
+
+            recordPostHogRequest(flagsRequest())
+
+            expect(recorded()).toEqual([
+                [
+                    'http.client.request.duration',
+                    60,
+                    { unit: 'ms', attributes: { ...FLAGS_ATTRIBUTES, 'http.response.status_code': 200 } },
+                ],
+            ])
+        })
+
+        it.each([
+            ['a timeout', { status: 0, failure: { name: 'TimeoutError' } }, { 'error.type': 'TimeoutError' }],
+            [
+                'a network failure',
+                { status: 0, failure: new TypeError('Failed to fetch') },
+                { 'error.type': 'TypeError' },
+            ],
+            ['a hidden page', { hidden: true }, { 'http.response.status_code': 200, 'posthog.page.hidden': true }],
+        ])('labels %s', (_, timing, outcome) => {
+            startWithPostHogRequests()
+
+            recordPostHogRequest(flagsRequest(timing))
+
+            expect(recorded()[0][2].attributes).toEqual({ ...FLAGS_ATTRIBUTES, ...outcome })
+        })
+
+        it('passes the request to the name function, so it can time only PostHog requests', () => {
+            startWithPostHogRequests({
+                name: ({ url }) =>
+                    url.startsWith('https://us.i.posthog.com/') ? 'http.client.request.duration' : null,
+            })
+
+            recordPostHogRequest(flagsRequest())
+            sendXHR('GET', 'https://api.example.com/things', 200)
+
+            expect(recorded()).toHaveLength(1)
+            expect(recorded()[0][2].attributes['server.address']).toBe('us.i.posthog.com')
+        })
+
+        it('records nothing after stop', () => {
+            startWithPostHogRequests()
+            stop?.()
+            stop = undefined
+
+            recordPostHogRequest(flagsRequest())
+
+            expect(recorded()).toEqual([])
+        })
+    })
+
+    describe('hidden pages', () => {
+        const hidden = (): unknown[] => recorded().map((call) => call[2].attributes['posthog.page.hidden'])
+
+        afterEach(() => {
+            delete (document as { visibilityState?: unknown }).visibilityState
+        })
+
+        it('labels a request during which the page changed visibility, and not the next one', async () => {
+            let clock = 100
+            vi.spyOn(performance, 'now').mockImplementation(() => (clock += 10))
+            let respond: (response: unknown) => void = () => {}
+            fetchMock.mockImplementationOnce(() => new Promise((resolve) => (respond = resolve)))
+            start()
+
+            const first = window.fetch('https://api.example.com/things')
+            document.dispatchEvent(new Event('visibilitychange'))
+            respond({ status: 200 })
+            await first
+            await window.fetch('https://api.example.com/things')
+
+            expect(hidden()).toEqual([true, undefined])
+        })
+
+        it('labels a request that ends while the page is hidden', () => {
+            start()
+            Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+
+            sendXHR('GET', 'https://api.example.com/things', 200)
+
+            expect(hidden()).toEqual([true])
+        })
+
+        it('labels a request during which the device slept', () => {
+            start()
+            vi.spyOn(Date, 'now').mockReturnValueOnce(1_000).mockReturnValue(61_000)
+
+            sendXHR('GET', 'https://api.example.com/things', 200)
+
+            expect(hidden()).toEqual([true])
+        })
+
+        it('stops listening for visibility changes when stopped', () => {
+            const add = vi.spyOn(document, 'addEventListener')
+            const remove = vi.spyOn(document, 'removeEventListener')
+            start()
+            stop?.()
+            stop = undefined
+
+            const listener = add.mock.calls.find(([type]) => type === 'visibilitychange')?.[1]
+            expect(listener).toBeDefined()
+            expect(remove).toHaveBeenCalledWith('visibilitychange', listener)
+        })
+    })
+
+    describe('phases', () => {
+        const URL = 'https://api.example.com/things'
+        let clock: number
+
+        const phases = (): Record<string, number> =>
+            Object.fromEntries(
+                recorded()
+                    .filter(([name]) => name === 'posthog.http.client.phase.duration')
+                    .map(([, value, options]) => [options.attributes['posthog.phase'], value])
+            )
+
+        const fetchAt = async (url: string, startAt: number, endAt: number): Promise<void> => {
+            clock = startAt
+            const request = window.fetch(url)
+            clock = endAt
+            await request
+        }
+
+        beforeEach(() => {
+            FakePerformanceObserver.reset()
+            vi.stubGlobal('PerformanceObserver', FakePerformanceObserver)
+            vi.spyOn(performance, 'now').mockImplementation(() => clock)
+        })
+
+        afterEach(() => {
+            vi.unstubAllGlobals()
+        })
+
+        it('records queue and network for a request whose entry has no connection details', async () => {
+            start({ phases: true })
+
+            await fetchAt(URL, 100, 300)
+            FakePerformanceObserver.latest.deliver(resourceEntry(URL, 110, 290))
+
+            expect(phases()).toEqual({ queue: 10, network: 180 })
+            expect(recorded()[1][2]).toEqual({
+                unit: 'ms',
+                attributes: { ...recorded()[0][2].attributes, 'posthog.phase': 'queue' },
+            })
+        })
+
+        it('adds the connection steps an entry has, leaving out those that took no time', async () => {
+            start({ phases: true })
+
+            await fetchAt(URL, 100, 300)
+            FakePerformanceObserver.latest.deliver({
+                ...resourceEntry(URL, 110, 290),
+                domainLookupStart: 110,
+                domainLookupEnd: 110,
+                connectStart: 110,
+                connectEnd: 150,
+                secureConnectionStart: 120,
+                requestStart: 150,
+                responseStart: 250,
+            })
+
+            expect(phases()).toEqual({ queue: 10, network: 180, connect: 40, tls: 30, ttfb: 100 })
+        })
+
+        it('asks a phases function about each request and watches only the ones it picks', async () => {
+            start({ phases: ({ url }) => url.endsWith('/flags/') })
+
+            await fetchAt(URL, 100, 300)
+            expect(FakePerformanceObserver.instances).toHaveLength(0)
+
+            await fetchAt('https://us.i.posthog.com/flags/', 400, 500)
+            expect(FakePerformanceObserver.instances).toHaveLength(1)
+        })
+
+        it('records no phases for a request without a response, and stops watching', async () => {
+            fetchMock.mockImplementationOnce(() => Promise.reject(new TypeError('Failed to fetch')))
+            start({ phases: true })
+
+            await expect(fetchAt(URL, 100, 300)).rejects.toThrow('Failed to fetch')
+
+            expect(FakePerformanceObserver.latest.disconnected).toBe(true)
+            expect(phases()).toEqual({})
+        })
+
+        it("records the phases of a request the SDK's transport hands over", () => {
+            let recordPostHogRequest: (request: RequestTiming) => void = () => {}
+            mockPostHog.config.metrics = { network: { phases: true } }
+            stop = startNetworkMetrics(mockPostHog, isPostHogXHR, (record) => {
+                recordPostHogRequest = record
+            })
+            const flags = 'https://us.i.posthog.com/flags/?v=2'
+            clock = 100
+            const watch = watchResourceTiming(flags)
+
+            recordPostHogRequest({ method: 'POST', url: flags, start: 100, end: 300, status: 200, watch })
+            FakePerformanceObserver.latest.deliver(resourceEntry(flags, 120, 280))
+
+            expect(phases()).toEqual({ queue: 20, network: 160 })
         })
     })
 

@@ -1,6 +1,6 @@
 import { PostHog } from './posthog-core'
 import Config from './config'
-import type { CaptureMetricOptions, HistogramOptions, MetricSample } from './types'
+import type { CaptureMetricOptions, HistogramOptions, MetricSample, RequestResponse } from './types'
 import { isArray } from '@posthog/core'
 import { createLogger } from '@posthog/browser-common/utils/logger'
 import { document } from '@posthog/browser-common/utils/globals'
@@ -9,8 +9,14 @@ import { Extension } from './extensions/types'
 import { isPostHogXHR } from './request'
 import { assignableWindow, LazyLoadedMetricsInterface } from './utils/globals'
 import { getExtensionLoader } from './utils/extension-loader'
+import { now, pageWasHidden } from './utils/now'
+import { watchPhases } from './utils/resource-timing'
+import type { RequestTiming } from './extensions/network-metrics'
 
 const MAX_PENDING_SAMPLES = 1000
+
+// The SDK's own telemetry exports. Timing them would add a sample to every flush, so flushing would never stop.
+const TELEMETRY_EXPORT = /\/i\/v1\/(logs|metrics|traces)\b/
 
 const METRIC_TYPES: MetricType[] = ['count', 'gauge', 'histogram']
 type MetricType = MetricSample['type']
@@ -50,6 +56,10 @@ export class PostHogMetrics implements Extension {
     private _warnedUnloadable = false
     private _stopNetworkMetrics: (() => void) | undefined
     private _networkMetricsLoad: 'loading' | 'failed' | undefined
+    // The SDK's own requests that finished while network-metrics.js loaded, and its recorder once it runs.
+    private _requests: RequestTiming[] = []
+    private _recordRequest: ((request: RequestTiming) => void) | undefined
+    private _visibilityChangedAt = -Infinity
     private _disposed = false
     private _visibilityListening = false
 
@@ -92,6 +102,7 @@ export class PostHogMetrics implements Extension {
     // next attempt, and the request carries `request_headers`, which
     // `sendBeacon` cannot.
     private _onVisibilityChange = (): void => {
+        this._visibilityChangedAt = now()
         if (document?.visibilityState === 'hidden') {
             void this.flush()
         }
@@ -107,15 +118,23 @@ export class PostHogMetrics implements Extension {
         } else if (!enabled && this._stopNetworkMetrics) {
             this._stopNetworkMetrics()
             this._stopNetworkMetrics = undefined
+            this._recordRequest = undefined
         }
     }
 
-    // Requests made before network-metrics.js loads are not recorded.
+    // The page's requests made before network-metrics.js loads are not recorded. The SDK's own are queued.
     private _startNetworkMetrics(): void {
         const start = assignableWindow.__PosthogExtensions__?.networkMetrics?.start
         if (start) {
             try {
-                this._stopNetworkMetrics = start(this._instance, isPostHogXHR)
+                this._stopNetworkMetrics = start(this._instance, isPostHogXHR, (record) => {
+                    this._recordRequest = record
+                    const requests = this._requests
+                    this._requests = []
+                    for (const request of requests) {
+                        record(request)
+                    }
+                })
             } catch (e) {
                 this._logger.error('Failed to start network metrics', e)
             }
@@ -137,12 +156,58 @@ export class PostHogMetrics implements Extension {
         loadExternalDependency(this._instance, 'network-metrics', (error) => {
             if (!assignableWindow.__PosthogExtensions__?.networkMetrics?.start) {
                 this._networkMetricsLoad = 'failed'
+                this._dropRequests()
                 this._logger.warn('could not load network-metrics.js, so network requests are not recorded', error)
                 return
             }
             this._networkMetricsLoad = undefined
             this.onConfigChange()
+            // Recorded by now, unless metrics.network was turned off or the network metrics code is too old.
+            this._dropRequests()
         })
+    }
+
+    private _dropRequests(): void {
+        for (const request of this._requests) {
+            request.watch?.stop()
+        }
+        this._requests = []
+    }
+
+    /**
+     * Times one of the SDK's own requests for `metrics.network`, whose wrappers never see them: the SDK's
+     * fetch is the one captured at load, and its XHRs are skipped. The transport calls this just before it
+     * sends, and the returned function with the response. A request that finishes while network-metrics.js
+     * loads waits in a capped queue, so the first `/flags` request is recorded too.
+     */
+    _timeRequest(method: string, url: string): ((response: RequestResponse) => void) | undefined {
+        const network = this._instance.config.metrics?.network
+        if (!network || this._disposed || TELEMETRY_EXPORT.test(url)) {
+            return undefined
+        }
+        const start = now()
+        const startWall = Date.now()
+        const watch = watchPhases(network === true ? {} : network, { method, url })
+        return (response) => {
+            const end = now()
+            const request: RequestTiming = {
+                method,
+                url,
+                start,
+                end,
+                status: response.statusCode,
+                failure: response.error,
+                hidden: pageWasHidden(this._visibilityChangedAt, start, startWall, end),
+                watch,
+            }
+            if (this._recordRequest) {
+                this._recordRequest(request)
+            } else if (this._networkMetricsLoad === 'loading' && this._requests.length < MAX_PENDING_SAMPLES) {
+                this._requests.push(request)
+            } else {
+                watch?.stop()
+            }
+        }
     }
 
     /** Add to a counter — things that only go up. Value defaults to 1. */
@@ -198,6 +263,8 @@ export class PostHogMetrics implements Extension {
         this._visibilityListening = false
         this._stopNetworkMetrics?.()
         this._stopNetworkMetrics = undefined
+        this._recordRequest = undefined
+        this._dropRequests()
         this.reset()
     }
 

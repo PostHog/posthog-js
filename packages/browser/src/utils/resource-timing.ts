@@ -2,6 +2,7 @@ import { window } from '@posthog/browser-common/utils/globals'
 import { convertToURL } from '@posthog/browser-common/utils/request-utils'
 import { isFunction } from '@posthog/core'
 
+import type { NetworkMetricsConfig, NetworkMetricsRequest } from '../types'
 import { now } from './now'
 
 // Chrome delivers a request's entry in a task after the response body resolves. Under a busy main thread
@@ -42,6 +43,19 @@ export const watchResourceTiming = (url: string): ResourceTimingWatch | undefine
     // The transport calls this just before it sends, so nothing here may throw.
     try {
         return createWatch(url)
+    } catch {
+        return undefined
+    }
+}
+
+/** Watches `request` when `metrics.network.phases` asks for its phases. A `phases` function that throws means no. */
+export const watchPhases = (
+    config: NetworkMetricsConfig,
+    request: NetworkMetricsRequest
+): ResourceTimingWatch | undefined => {
+    try {
+        const { phases } = config
+        return (isFunction(phases) ? phases(request) : phases) ? watchResourceTiming(request.url) : undefined
     } catch {
         return undefined
     }

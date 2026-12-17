@@ -298,13 +298,14 @@ exports[`config > snapshot > for PostHogConfig 1`] = `
           \\"attributes\\": [
             \\"undefined\\",
             \\"(request: NetworkMetricsRequest, response: NetworkMetricsResponse) => MetricAttributes | undefined\\"
+          ],
+          \\"phases\\": [
+            \\"undefined\\",
+            \\"false\\",
+            \\"true\\",
+            \\"(request: NetworkMetricsRequest) => boolean\\"
           ]
         }
-      ],
-      \\"flags\\": [
-        \\"undefined\\",
-        \\"false\\",
-        \\"true\\"
       ],
       \\"serviceName\\": [
         \\"undefined\\",

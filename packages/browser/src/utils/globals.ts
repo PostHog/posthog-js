@@ -8,6 +8,7 @@ import type { PosthogJsLogger } from '@posthog/browser-common/utils/logger'
 import type { PostHog } from '../posthog-core'
 import type { BufferedConsoleEntry } from '../logs-types'
 import type { SessionIdManager } from '../sessionid'
+import type { RequestTiming } from '../extensions/network-metrics'
 import type {
     CaptureMetricOptions,
     DeadClicksAutoCaptureConfig,
@@ -380,9 +381,14 @@ interface PostHogExtensions {
     metrics?: {
         createClient?: (instance: PostHog, options?: MetricsClientOptions) => LazyLoadedMetricsInterface
     }
-    // Cores load whichever network-metrics.js the CDN serves, so keep this signature compatible.
+    // Cores load whichever network-metrics.js the CDN serves, so keep this signature compatible:
+    // older cores pass no `onPostHogRequest`, and older network-metrics.js ignores it.
     networkMetrics?: {
-        start?: (instance: PostHog, isPostHogXHR: (xhr: XMLHttpRequest) => boolean) => () => void
+        start?: (
+            instance: PostHog,
+            isPostHogXHR: (xhr: XMLHttpRequest) => boolean,
+            onPostHogRequest?: (record: (request: RequestTiming) => void) => void
+        ) => () => void
     }
     initConversations?: (config: ConversationsRemoteConfig, posthog: PostHog) => LazyLoadedConversationsInterface
 }

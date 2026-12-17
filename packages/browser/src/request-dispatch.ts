@@ -1,7 +1,7 @@
 import { isUndefined } from '@posthog/core'
 import { userAgent } from '@posthog/browser-common/utils/globals'
 import type { PostHog } from './posthog-core'
-import type { QueuedRequestWithOptions } from './types'
+import type { QueuedRequestWithOptions, RequestResponse } from './types'
 import { request, SUPPORTS_REQUEST } from './request'
 import type { TransportCallback } from './request'
 
@@ -73,7 +73,14 @@ export function sendRequest(
     options.fetchOptions = options.fetchOptions || instance.config.fetch_options
 
     options.onDispatch?.()
-    request(options, (response, retryAfterMs) => {
+    // The SDK's own requests bypass the network metrics wrappers, so the transport times them.
+    let timed: ((response: RequestResponse) => void) | undefined
+    const onSend = (url: string): void => {
+        timed = instance.metrics?._timeRequest?.(options.method || 'GET', url)
+        options.onSend?.(url)
+    }
+    request({ ...options, onSend }, (response, retryAfterMs) => {
+        timed?.(response)
         instance.rateLimiter.checkForLimiting(response)
 
         // statusCode 0 means no HTTP response arrived at all (ad blocker, network failure, CORS, timeout)

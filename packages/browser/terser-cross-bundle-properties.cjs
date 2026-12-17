@@ -11,6 +11,8 @@ const crossBundlePrivateProperties = [
     '_onIdentityCleared',
     '_originatedFromCaptureException',
     '_shouldDisableFlags',
+    // The core's transport times the SDK's own requests through the metrics extension.
+    '_timeRequest',
 ].sort()
 
 // These names occur independently in both artifacts but are not exchanged across
