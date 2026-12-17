@@ -106,6 +106,29 @@ describe('truncateEvent - properties over the size bound', () => {
     expect(Object.keys(properties).length).toBeLessThan(102)
   })
 
+  it('keeps small entries whatever their keys, and drops the entry with the long key', () => {
+    const event = {
+      properties: { ['k'.repeat(150_000)]: 1, $mcp_input_keys: ['city'], plan: 'pro' },
+    } as unknown as Event
+
+    const { properties } = truncateEvent(event) as { properties: Record<string, unknown> }
+
+    expect(properties).toEqual({ $mcp_input_keys: ['city'], plan: 'pro' })
+  })
+
+  it('drops entries from tens of thousands of keys without measuring the event for each', () => {
+    const event = {
+      properties: Object.fromEntries(Array.from({ length: 20_000 }, (_, i) => [`key_${i}`, 'x'.repeat(20)])),
+    } as unknown as Event
+    const started = performance.now()
+
+    const { properties } = truncateEvent(event) as { properties: Record<string, unknown> }
+
+    expect(bytes({ properties })).toBeLessThanOrEqual(MAX_EVENT_BYTES)
+    expect(Object.keys(properties).length).toBeGreaterThan(1_000)
+    expect(performance.now() - started).toBeLessThan(2_000)
+  })
+
   it('drops client capabilities rather than host properties when that alone makes the event fit', () => {
     const clientCapabilities = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`c${i}`, 'x'.repeat(128)]))
     const event = {

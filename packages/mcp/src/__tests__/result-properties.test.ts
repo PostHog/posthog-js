@@ -660,6 +660,13 @@ describe.each(['eventProperties', 'resultProperties'] as const)('%s host propert
     expect(toolCall.properties).not.toHaveProperty('k100')
   })
 
+  it('does not keep a key named like the cut marker', async () => {
+    const { toolCall } = await captureWith({ '...': 'mine', plan: 'pro' })
+
+    expect(Object.keys(toolCall.properties)).not.toContain('...')
+    expect(toolCall.properties.plan).toBe('pro')
+  })
+
   it('names the SDK-owned keys it ignores to the logger, and not their values', async () => {
     const messages: string[] = []
     await captureWith({ $set: { secret: 'hunter2' }, $session_id: 'x', plan: 'pro' }, (m) => messages.push(m))
