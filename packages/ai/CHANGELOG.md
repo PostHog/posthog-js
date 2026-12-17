@@ -1,5 +1,14 @@
 # posthog-ai
 
+## 8.25.1
+
+### Patch Changes
+
+- [#6251](https://github.com/PostHog/posthog-js/pull/6251) [`01bded6`](https://github.com/PostHog/posthog-js/commit/01bded6941fab1c29b813e4ec9810f23e02a7ca0) Thanks [@carlos-marchal-ph](https://github.com/carlos-marchal-ph)! - OpenTelemetry requests stay under PostHog's size limit when span names, error messages or links need escaping, and queued spans are counted at their full size.
+  (2026-12-17)
+- Updated dependencies [[`01bded6`](https://github.com/PostHog/posthog-js/commit/01bded6941fab1c29b813e4ec9810f23e02a7ca0)]:
+  - posthog-node@6.10.2
+
 ## 8.25.0
 
 ### Minor Changes
