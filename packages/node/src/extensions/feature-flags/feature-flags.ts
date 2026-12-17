@@ -1270,7 +1270,13 @@ class FeatureFlagsPoller {
       this.logMsgIfDebug(() => console.debug('[FEATURE FLAGS] Skipping fetch, in backoff period'))
       return
     }
-    if (!forceReload && this.failedFirstLoadRetryAllowedAt && Date.now() < this.failedFirstLoadRetryAllowedAt) {
+    // Reads still join an in-flight load (e.g. a manual refresh) during this backoff.
+    if (
+      !forceReload &&
+      !this.loadingPromise &&
+      this.failedFirstLoadRetryAllowedAt &&
+      Date.now() < this.failedFirstLoadRetryAllowedAt
+    ) {
       this.logMsgIfDebug(() => console.debug('[FEATURE FLAGS] Skipping fetch, in failed first load backoff period'))
       return
     }

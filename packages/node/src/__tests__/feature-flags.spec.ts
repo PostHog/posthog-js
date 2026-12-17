@@ -7947,6 +7947,32 @@ describe('local evaluation poll scheduling', () => {
       expect(await readFlag()).toBe(true)
       expect(mockFetch).toHaveBeenCalledTimes(3)
     })
+
+    it('lets a read during the backoff join an in-flight manual refresh', async () => {
+      let resolveRetry!: (response: any) => void
+      const mockFetch = vi
+        .fn()
+        .mockImplementationOnce(async () => ({ status: 503, headers: { get: () => null } }))
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveRetry = resolve
+            })
+        )
+      createClient(mockFetch)
+      await posthog.reloadFeatureFlags()
+      expect(mockFetch).toHaveBeenCalledTimes(1)
+
+      const refresh = posthog.reloadFeatureFlags()
+      const read = readFlag()
+      await vi.advanceTimersByTimeAsync(0)
+      resolveRetry(definitions)
+      await refresh
+
+      expect(await read).toBe(true)
+      // The startup load plus the single manual retry that the read joined.
+      expect(mockFetch).toHaveBeenCalledTimes(2)
+    })
   })
 
   it('schedules the next poll after a slow fetch completes', async () => {
