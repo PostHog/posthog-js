@@ -1,5 +1,12 @@
 # posthog-js
 
+## 1.466.1
+
+### Patch Changes
+
+- [#6201](https://github.com/PostHog/posthog-js/pull/6201) [`8fc0ac7`](https://github.com/PostHog/posthog-js/commit/8fc0ac79e9013f2b2e65e3009b0986e4c5075d5d) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Reduce browser SDK bundle size by ~2.3 KB by tree-shaking default persistence key policy entries.
+  (2026-12-17)
+
 ## 1.466.0
 
 ### Minor Changes

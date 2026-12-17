@@ -1,6 +1,6 @@
 {
     "name": "@posthog/rollup-plugin",
-    "version": "1.8.1",
+    "version": "2.0.0",
     "bugs": {
         "url": "https://github.com/PostHog/posthog-js/issues"
     },
