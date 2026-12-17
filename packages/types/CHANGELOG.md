@@ -1,5 +1,19 @@
 # @posthog/types
 
+## 1.430.0
+
+### Minor Changes
+
+- [#6100](https://github.com/PostHog/posthog-js/pull/6100) [`1bbc80e`](https://github.com/PostHog/posthog-js/commit/1bbc80ea3101edfc99490a164acd7a7a37a3561d) Thanks [@ksvat](https://github.com/ksvat)! - Add `posthog.markUserActivity()` so apps without DOM input, such as voice apps, keep sessions and recordings active
+  (2026-12-17)
+
+## 1.429.3
+
+### Patch Changes
+
+- [#5981](https://github.com/PostHog/posthog-js/pull/5981) [`8a04a7b`](https://github.com/PostHog/posthog-js/commit/8a04a7bd41807b9bdeecdcd72f91db85ff9a8bbc) Thanks [@adboio](https://github.com/adboio)! - Remove product tours. `posthog.productTours`, its types, the `disable_product_tours` option and the `posthog-js/dist/product-tours`, `posthog-js/dist/product-tours-preview` and `posthog-js/dist/element-inference` imports remain as deprecated no-ops so existing code keeps working.
+  (2026-12-16)
+
 ## 1.429.2
 
 ### Patch Changes

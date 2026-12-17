@@ -158,7 +158,7 @@ function _getSearchInfoFromReferrer(referrer: string): Record<string, any> {
     if (!isNull(search)) {
         ret['$search_engine'] = search
 
-        const keyword = document ? getQueryParam(document.referrer, param) : ''
+        const keyword = getQueryParam(referrer, param)
         if (keyword.length) {
             ret['ph_keyword'] = keyword
         }

@@ -1,221 +1,136 @@
 import { PostHog } from './posthog-core'
 import { ProductTour, ProductTourCallback } from './posthog-product-tours-types'
-import { PRODUCT_TOURS, PRODUCT_TOURS_ENABLED_SERVER_SIDE } from './constants'
-import { RemoteConfigResult } from './types'
-import { createLogger } from '@posthog/browser-common/utils/logger'
-import { isArray, isNullish } from '@posthog/core'
-import { assignableWindow } from './utils/globals'
+import {
+    PRODUCT_TOURS,
+    PRODUCT_TOURS_ACTIVATED,
+    PRODUCT_TOURS_ACTIVATED_SESSION,
+    PRODUCT_TOURS_ENABLED_SERVER_SIDE,
+} from './constants'
 import { Extension } from './extensions/types'
-import { getExtensionLoader } from './utils/extension-loader'
+import { createLogger } from '@posthog/browser-common/utils/logger'
+import { window } from './utils/globals'
 
 const logger = /* @__PURE__ */ createLogger('[Product Tours]')
 
-interface ProductTourManagerInterface {
-    start: () => void
-    stop: () => void
-    showTourById: (tourId: string) => void
-    previewTour: (tour: ProductTour) => void
-    dismissTour: (reason: string) => void
-    nextStep: () => void
-    previousStep: () => void
-    getActiveProductTours: (callback: ProductTourCallback) => void
-    resetTour: (tourId: string) => void
-    resetAllTours: () => void
-    cancelPendingTour: (tourId: string) => void
-}
+const LEGACY_PERSISTED_KEYS = [
+    PRODUCT_TOURS,
+    PRODUCT_TOURS_ACTIVATED,
+    PRODUCT_TOURS_ACTIVATED_SESSION,
+    PRODUCT_TOURS_ENABLED_SERVER_SIDE,
+] as const
 
-const isProductToursEnabled = (instance: PostHog): boolean => {
-    if (instance.config.disable_product_tours) {
-        return false
-    }
-    return !!instance.persistence?.get_property(PRODUCT_TOURS_ENABLED_SERVER_SIDE)
-}
+const LEGACY_LOCAL_STORAGE_PREFIXES = [
+    'ph_product_tour_shown_',
+    'ph_product_tour_completed_',
+    'ph_product_tour_dismissed_',
+    'ph_last_seen_tour_date_',
+]
+const LEGACY_SESSION_STORAGE_KEY = 'ph_active_product_tour'
 
+/**
+ * @deprecated Product tours has been removed. Every method is a no-op.
+ */
 export class PostHogProductTours implements Extension {
     private _instance: PostHog
-    private _productTourManager: ProductTourManagerInterface | null = null
-    private _cachedTours: ProductTour[] | null = null
-
-    private get _persistence() {
-        return this._instance.persistence
-    }
+    private _loggedDeprecation = false
 
     constructor(instance: PostHog) {
         this._instance = instance
     }
 
-    initialize() {
-        this.loadIfEnabled()
-    }
-
-    onRemoteConfig(result: RemoteConfigResult): void {
-        if (!result.ok) {
-            // Failure behaves like a response without a productTours key.
+    initialize(): void {
+        const persistence = this._instance.persistence
+        // Only visitors who ran an earlier tour-capable SDK pay for the storage scan.
+        if (
+            !persistence ||
+            persistence.isDisabled?.() ||
+            !LEGACY_PERSISTED_KEYS.some((key) => key in persistence.props)
+        ) {
             return
         }
-
-        const response = result.config
-        if (!('productTours' in response)) {
-            return
-        }
-
-        if (this._persistence) {
-            this._persistence.register({
-                [PRODUCT_TOURS_ENABLED_SERVER_SIDE]: !!response.productTours,
-            })
-        }
-        if (!isProductToursEnabled(this._instance)) {
-            if (this._productTourManager || !isNullish(this._persistence?.props[PRODUCT_TOURS])) {
-                logger.info('product tours disabled; stopping and clearing cached tours')
-            }
-            // a manager started from the previously-persisted enabled flag keeps
-            // serving tours until told to stop
-            this._productTourManager?.stop()
-            this._productTourManager = null
-            // tours cached while enabled would otherwise ride along in the main
-            // persistence blob (and every cross-tab storage broadcast) forever
-            this.clearCache()
-            return
-        }
-        this.loadIfEnabled()
-    }
-
-    loadIfEnabled(): void {
-        if (this._productTourManager || !isProductToursEnabled(this._instance)) {
-            return
-        }
-        this._loadScript(() => this._startProductTours())
-    }
-
-    private _loadScript(cb: () => void): void {
-        if (assignableWindow.__PosthogExtensions__?.generateProductTours) {
-            cb()
-            return
-        }
-        getExtensionLoader(this._instance)?.(this._instance, 'product-tours', (err) => {
-            if (err) {
-                logger.error('Could not load product tours script', err)
-                return
-            }
-            cb()
-        })
-    }
-
-    private _startProductTours(): void {
-        if (this._productTourManager || !assignableWindow.__PosthogExtensions__?.generateProductTours) {
-            return
-        }
-        this._productTourManager = assignableWindow.__PosthogExtensions__.generateProductTours(this._instance, true)
-    }
-
-    getProductTours(callback: ProductTourCallback, forceReload: boolean = false): void {
-        if (isArray(this._cachedTours) && !forceReload) {
-            callback(this._cachedTours, { isLoaded: true })
-            return
-        }
-
-        const persistence = this._persistence
-        if (persistence) {
-            const storedTours = persistence.props[PRODUCT_TOURS]
-            if (isArray(storedTours) && !forceReload) {
-                this._cachedTours = storedTours
-                callback(storedTours, { isLoaded: true })
-                return
-            }
-        }
-
-        this._instance._send_request({
-            url: this._instance.requestRouter.endpointFor(
-                'api',
-                `/api/product_tours/?token=${this._instance.config.token}`
-            ),
-            method: 'GET',
-            timestampMode: 'query',
-            callback: (response) => {
-                if (!isProductToursEnabled(this._instance)) {
-                    // a disable can land while this request is in flight; honouring
-                    // the response would re-create the cache the disable just cleared
-                    callback([], { isLoaded: true })
-                    return
-                }
-                const statusCode = response.statusCode
-                if (statusCode !== 200 || !response.json) {
-                    const error = `Product Tours API could not be loaded, status: ${statusCode}`
-                    if (statusCode === 0) {
-                        if (!response.error) {
-                            logger.warn(error)
-                        }
-                    } else {
-                        logger.error(error)
+        persistence.unregister(LEGACY_PERSISTED_KEYS)
+        try {
+            const localStorage = window?.localStorage
+            if (localStorage) {
+                const keys: string[] = []
+                for (let i = 0; i < localStorage.length; i++) {
+                    const key = localStorage.key(i)
+                    if (key && LEGACY_LOCAL_STORAGE_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+                        keys.push(key)
                     }
-                    callback([], { isLoaded: false, error })
-                    return
                 }
-
-                const tours: ProductTour[] = isArray(response.json.product_tours) ? response.json.product_tours : []
-                this._cachedTours = tours
-
-                if (persistence) {
-                    persistence.register({ [PRODUCT_TOURS]: tours })
-                }
-
-                callback(tours, { isLoaded: true })
-            },
-        })
+                keys.forEach((key) => localStorage.removeItem(key))
+            }
+            window?.sessionStorage?.removeItem(LEGACY_SESSION_STORAGE_KEY)
+        } catch {
+            // Storage access can throw when blocked; the leftover keys are never read.
+        }
     }
 
+    private _warnDeprecated(): void {
+        if (!this._loggedDeprecation) {
+            this._loggedDeprecation = true
+            logger.warn('posthog.productTours is deprecated and does nothing. Product tours has been removed.')
+        }
+    }
+
+    /** @deprecated Product tours has been removed. This method does nothing. */
+    loadIfEnabled(): void {}
+
+    /** @deprecated Product tours has been removed. The callback always receives an empty list. */
+    getProductTours(callback: ProductTourCallback, _forceReload: boolean = false): void {
+        this._warnDeprecated()
+        callback([], { isLoaded: true })
+    }
+
+    /** @deprecated Product tours has been removed. The callback always receives an empty list. */
     getActiveProductTours(callback: ProductTourCallback): void {
-        if (isNullish(this._productTourManager)) {
-            callback([], { isLoaded: false, error: 'Product tours not loaded' })
-            return
-        }
-        this._productTourManager.getActiveProductTours(callback)
+        this._warnDeprecated()
+        callback([], { isLoaded: true })
     }
 
-    showProductTour(tourId: string): void {
-        this._productTourManager?.showTourById(tourId)
+    /** @deprecated Product tours has been removed. This method does nothing. */
+    showProductTour(_tourId: string): void {
+        this._warnDeprecated()
     }
 
-    // force load product tours extension and render a tour,
-    // ignoring all display conditions.
-    previewTour(tour: ProductTour): void {
-        if (this._productTourManager) {
-            this._productTourManager.previewTour(tour)
-            return
-        }
-
-        this._loadScript(() => {
-            this._startProductTours()
-            this._productTourManager?.previewTour(tour)
-        })
+    /** @deprecated Product tours has been removed. This method does nothing. */
+    previewTour(_tour: ProductTour): void {
+        this._warnDeprecated()
     }
 
+    /** @deprecated Product tours has been removed. This method does nothing. */
     dismissProductTour(): void {
-        this._productTourManager?.dismissTour('user_clicked_skip')
+        this._warnDeprecated()
     }
 
+    /** @deprecated Product tours has been removed. This method does nothing. */
     nextStep(): void {
-        this._productTourManager?.nextStep()
+        this._warnDeprecated()
     }
 
+    /** @deprecated Product tours has been removed. This method does nothing. */
     previousStep(): void {
-        this._productTourManager?.previousStep()
+        this._warnDeprecated()
     }
 
+    /** @deprecated Product tours has been removed. This method does nothing. */
     clearCache(): void {
-        this._cachedTours = null
-        this._persistence?.unregister(PRODUCT_TOURS)
+        this._warnDeprecated()
     }
 
-    resetTour(tourId: string): void {
-        this._productTourManager?.resetTour(tourId)
+    /** @deprecated Product tours has been removed. This method does nothing. */
+    resetTour(_tourId: string): void {
+        this._warnDeprecated()
     }
 
+    /** @deprecated Product tours has been removed. This method does nothing. */
     resetAllTours(): void {
-        this._productTourManager?.resetAllTours()
+        this._warnDeprecated()
     }
 
-    cancelPendingTour(tourId: string): void {
-        this._productTourManager?.cancelPendingTour(tourId)
+    /** @deprecated Product tours has been removed. This method does nothing. */
+    cancelPendingTour(_tourId: string): void {
+        this._warnDeprecated()
     }
 }

@@ -5,6 +5,7 @@ export const FeatureFlagsExtensions = bundles.FeatureFlagsExtensions as typeof B
 export const SessionReplayExtensions = bundles.SessionReplayExtensions as typeof BundleTypes.SessionReplayExtensions
 export const AnalyticsExtensions = bundles.AnalyticsExtensions as typeof BundleTypes.AnalyticsExtensions
 export const ErrorTrackingExtensions = bundles.ErrorTrackingExtensions as typeof BundleTypes.ErrorTrackingExtensions
+/** @deprecated Product tours has been removed. */
 export const ProductToursExtensions = bundles.ProductToursExtensions as typeof BundleTypes.ProductToursExtensions
 export const SiteAppsExtensions = bundles.SiteAppsExtensions as typeof BundleTypes.SiteAppsExtensions
 export const SurveysExtensions = bundles.SurveysExtensions as typeof BundleTypes.SurveysExtensions

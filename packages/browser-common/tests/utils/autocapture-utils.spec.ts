@@ -113,10 +113,14 @@ describe('autocapture utils', () => {
         it.each([
             ['one run', '%FF'.repeat(33000)],
             ['many runs', '%FFa'.repeat(24000)],
-        ])('checks a long value of malformed escapes in %s quickly', (_shape, value) => {
-            const start = Date.now()
-            expect(shouldCaptureValue(value)).toBe(true)
-            expect(Date.now() - start).toBeLessThan(100)
+        ])('does not call decodeURIComponent for malformed escapes in %s', (_shape, value) => {
+            const decode = vi.spyOn(globalThis, 'decodeURIComponent')
+            try {
+                expect(shouldCaptureValue(value)).toBe(true)
+                expect(decode).not.toHaveBeenCalled()
+            } finally {
+                decode.mockRestore()
+            }
         })
 
         it('drops a value too long to check, and still checks one just under the limit', () => {

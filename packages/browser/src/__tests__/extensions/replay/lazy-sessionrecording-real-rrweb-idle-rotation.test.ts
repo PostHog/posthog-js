@@ -171,6 +171,18 @@ async function createHarness({
         config.disable_session_recording = true
         sessionRecording.startIfEnabledOrStop()
     }
+    // the real PostHog.markUserActivity, bound to this harness's session manager and replay
+    const { PostHog: PostHogClass } = await import('../../../posthog-core')
+    const markUserActivityHost = {
+        __loaded: true,
+        sessionManager,
+        sessionRecording,
+        is_capturing: () => true,
+        _inCookielessMode: () => false,
+        _lastMarkedUserActivity: 0,
+    }
+    const markUserActivity = (reason: string) =>
+        PostHogClass.prototype.markUserActivity.call(markUserActivityHost as unknown as PostHog, reason)
 
     let counter = 0
     const settle = async () => {
@@ -209,6 +221,7 @@ async function createHarness({
         recorders,
         startSessionRecording,
         stopSessionRecording,
+        markUserActivity,
         stopStray: () => stray?.(),
         isRecording: () => realRecord.isRecording(),
         setOnEmit: (fn?: (e: eventWithTime) => void) => {
@@ -363,6 +376,70 @@ describe('replay recorder with the real rrweb recorder', () => {
             })
         }
     )
+
+    it('ships a two hour voice session as one recording when the app marks activity instead of input', async () => {
+        const h = await createHarness()
+        const startedAt = Date.now()
+        const session = h.lazy()._sessionId as string
+
+        // each spoken turn renders an answer while the user never touches the page,
+        // and turns are further apart than the idle threshold
+        for (let turn = 0; turn < 18; turn++) {
+            vi.advanceTimersByTime(7 * MINUTE)
+            h.markUserActivity('voice_turn')
+            await h.settle()
+            await h.mutate()
+        }
+        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+        await h.finishGzip()
+
+        const lastTurnAt = startedAt + 18 * 7 * MINUTE
+        const shipped = h.shipped(session, startedAt)
+        expect({
+            sameSession: h.lazy()._sessionId === session,
+            markers: shipped.filter((e) => e.type === EventType.Custom && (e.data as any).tag === '$user_activity')
+                .length,
+            lastAnswerShipped: shipped.some(
+                (e) =>
+                    e.type === EventType.IncrementalSnapshot &&
+                    (e.data as any).source === IncrementalSource.Mutation &&
+                    e.timestamp >= lastTurnAt
+            ),
+        }).toEqual({ sameSession: true, markers: 18, lastAnswerShipped: true })
+    })
+
+    it('ships the first spoken turn after a silence long enough for the idle reset to stop replay', async () => {
+        const h = await createHarness()
+        h.markUserActivity('voice_turn')
+        await h.settle()
+        await h.mutate()
+        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+        await h.finishGzip()
+        const firstSession = h.lazy()._sessionId as string
+
+        vi.advanceTimersByTime(40 * MINUTE)
+        await h.settle()
+        expect(h.lazy().isStarted).toBe(false)
+
+        const returnedAt = Date.now()
+        h.markUserActivity('voice_turn')
+        await h.settle()
+        await h.mutate()
+        vi.advanceTimersByTime(RECORDING_BUFFER_TIMEOUT)
+        await h.finishGzip()
+
+        const secondSession = h.lazy()._sessionId as string
+        expect({
+            changedSession: secondSession !== firstSession,
+            answerShipped: h
+                .shipped(secondSession, returnedAt)
+                .some(
+                    (e) =>
+                        e.type === EventType.IncrementalSnapshot &&
+                        (e.data as any).source === IncrementalSource.Mutation
+                ),
+        }).toEqual({ changedSession: true, answerShipped: true })
+    })
 
     it('restarts rrweb and ships a full snapshot within one interval after another recorder stops it', async () => {
         const h = await createHarness({ strayRecorder: true })
