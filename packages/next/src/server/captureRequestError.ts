@@ -127,19 +127,21 @@ export async function sendNextRequestError(
         (effectiveServerOptions?.disableCaptureUrlHashes ?? effectiveServerOptions?.disable_capture_url_hashes) === true
     let properties = buildExceptionProperties(error, request, context, identity.properties, shouldStripUrlHash)
 
-    let beforeCaptureResult: Awaited<ReturnType<NonNullable<OnRequestErrorOptions['beforeCapture']>>> | undefined
-    try {
-        beforeCaptureResult = await options.beforeCapture?.({ error, request, context, distinctId, properties })
-    } catch (captureError) {
-        // oxlint-disable-next-line no-console
-        console.warn('[PostHog Next.js] Failed to run beforeCapture for server-side exception:', captureError)
-        return
-    }
-    if (beforeCaptureResult === false) {
-        return
-    }
-    if (beforeCaptureResult && typeof beforeCaptureResult === 'object') {
-        properties = { ...properties, ...beforeCaptureResult }
+    if (options.beforeCapture) {
+        let beforeCaptureResult: Awaited<ReturnType<NonNullable<OnRequestErrorOptions['beforeCapture']>>> | undefined
+        try {
+            beforeCaptureResult = await options.beforeCapture({ error, request, context, distinctId, properties })
+        } catch (captureError) {
+            // oxlint-disable-next-line no-console
+            console.warn('[PostHog Next.js] Failed to run beforeCapture for server-side exception:', captureError)
+            return
+        }
+        if (beforeCaptureResult === false) {
+            return
+        }
+        if (beforeCaptureResult && typeof beforeCaptureResult === 'object') {
+            properties = { ...properties, ...beforeCaptureResult }
+        }
     }
 
     let client: PostHogExceptionCaptureClient

@@ -161,6 +161,12 @@ function snapshotDefinedOptions(options?: object): Record<string, unknown> {
     return snapshot
 }
 
+const SHADOWED_OPTION_ALIASES: Readonly<Record<string, string>> = {
+    before_send: 'beforeSend',
+    personalApiKey: 'secretKey',
+    disable_capture_url_hashes: 'disableCaptureUrlHashes',
+}
+
 function reportIgnoredOptions(meta: CacheMeta, key: string, options?: object, cacheOptions?: ClientCacheOptions): void {
     if (!options) {
         return
@@ -172,9 +178,14 @@ function reportIgnoredOptions(meta: CacheMeta, key: string, options?: object, ca
     const extraIgnoredKeys = cacheOptions?.ignoredMismatchKeys?.length
         ? new Set(cacheOptions.ignoredMismatchKeys)
         : undefined
+    const optionsRecord = options as Record<string, unknown>
     const ignoredKeys: string[] = []
     for (const [optionKey, optionValue] of Object.entries(options)) {
         if (isUndefined(optionValue) || extraIgnoredKeys?.has(optionKey)) {
+            continue
+        }
+        const canonicalKey = SHADOWED_OPTION_ALIASES[optionKey]
+        if (canonicalKey && !isUndefined(optionsRecord[canonicalKey])) {
             continue
         }
         if (!isOptionValueMatchingInitial(optionKey, optionValue, initial)) {
@@ -344,6 +355,12 @@ export async function getOrCreatePostHogClient<TClient, TOptions extends Cacheab
     entryRef.pending = initPromise
 
     cache.set(key, initPromise)
+    meta.initialOptions.set(key, snapshotDefinedOptions({ ...effectiveOptions, host: resolvedHost }))
+    if (initializerName) {
+        meta.initializerNames.set(key, initializerName)
+    } else {
+        meta.initializerNames.delete(key)
+    }
 
     try {
         const client = await initPromise

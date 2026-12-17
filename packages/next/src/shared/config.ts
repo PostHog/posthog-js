@@ -88,7 +88,11 @@ export function resolveHostOrDefault(host?: unknown): string {
  * Resolves `ui_host` for browser initialization when `api_host` is a relative
  * reverse-proxy path (such as `/ingest`). Explicit `ui_host` always wins.
  */
-export function resolveUiHost(apiHost: string, explicitUiHost?: string | null): string | undefined {
+export function resolveUiHost(
+    apiHost: string,
+    explicitUiHost?: string | null,
+    upstreamHost?: string
+): string | undefined {
     if (isNull(explicitUiHost)) {
         return undefined
     }
@@ -101,14 +105,17 @@ export function resolveUiHost(apiHost: string, explicitUiHost?: string | null): 
         return undefined
     }
 
-    const envHost = normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_HOST)
-    if (!envHost || envHost.startsWith('/')) {
+    const normalizedUpstream = normalizeConfigValue(upstreamHost)
+    const candidateHost =
+        (normalizedUpstream && !normalizedUpstream.startsWith('/') ? normalizedUpstream : undefined) ??
+        normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_HOST)
+    if (!candidateHost || candidateHost.startsWith('/')) {
         return undefined
     }
 
     try {
         // oxlint-disable-next-line compat/compat
-        const parsed = new URL(envHost)
+        const parsed = new URL(candidateHost)
         if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
             return undefined
         }
