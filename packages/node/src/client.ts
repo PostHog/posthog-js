@@ -143,7 +143,7 @@ function resolveFeatureFlagsPollingInterval(
   if (interval === null || interval === 0) {
     return null
   }
-  if (typeof interval !== 'number' || Number.isNaN(interval) || interval === Infinity) {
+  if (typeof interval !== 'number' || Number.isNaN(interval)) {
     return THIRTY_SECONDS
   }
   if (interval < MINIMUM_POLLING_INTERVAL) {

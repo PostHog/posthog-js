@@ -1661,32 +1661,34 @@ describe('PostHog Node.js', () => {
       }
     )
 
-    it('caps featureFlagsPollingInterval above the setTimeout limit with a warning', async () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
-      posthog = new PostHog('TEST_API_KEY', {
-        host: 'http://example.com',
-        fetchRetryCount: 0,
-        personalApiKey: 'TEST_PERSONAL_API_KEY',
-        featureFlagsPollingInterval: 365 * 24 * 60 * 60 * 1000,
-        disableCompression: true,
-      })
+    it.each([365 * 24 * 60 * 60 * 1000, Infinity])(
+      'caps featureFlagsPollingInterval %s above the setTimeout limit with a warning',
+      async (featureFlagsPollingInterval) => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        posthog = new PostHog('TEST_API_KEY', {
+          host: 'http://example.com',
+          fetchRetryCount: 0,
+          personalApiKey: 'TEST_PERSONAL_API_KEY',
+          featureFlagsPollingInterval,
+          disableCompression: true,
+        })
 
-      expect(posthog.options.featureFlagsPollingInterval).toEqual(2147483647)
-      const intervalWarnings = warnSpy.mock.calls.filter(([line]) =>
-        String(line).includes('featureFlagsPollingInterval')
-      )
-      expect(intervalWarnings).toEqual([
-        [
-          '[PostHog] featureFlagsPollingInterval 31536000000ms is above the maximum timer delay, so it was lowered to 2147483647ms. Set it to 0 or null to disable automatic polling.',
-        ],
-      ])
-      warnSpy.mockRestore()
-    })
+        expect(posthog.options.featureFlagsPollingInterval).toEqual(2147483647)
+        const intervalWarnings = warnSpy.mock.calls.filter(([line]) =>
+          String(line).includes('featureFlagsPollingInterval')
+        )
+        expect(intervalWarnings).toEqual([
+          [
+            `[PostHog] featureFlagsPollingInterval ${featureFlagsPollingInterval}ms is above the maximum timer delay, so it was lowered to 2147483647ms. Set it to 0 or null to disable automatic polling.`,
+          ],
+        ])
+        warnSpy.mockRestore()
+      }
+    )
 
     it.each([
       [undefined, 30000],
       [NaN, 30000],
-      [Infinity, 30000],
       [5000, 5000],
     ])('resolves featureFlagsPollingInterval %s to %s without a warning', async (input, expected) => {
       const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
