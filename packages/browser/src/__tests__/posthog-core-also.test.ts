@@ -94,6 +94,16 @@ describe('posthog core', () => {
                 { disable_beacon: false, __preview_disable_beacon: true },
                 { disable_beacon: false },
             ],
+            [
+                'maps deprecated __extensionClasses option to extensionClasses',
+                { __extensionClasses: {} },
+                { extensionClasses: {} },
+            ],
+            [
+                'prioritizes extensionClasses over deprecated __extensionClasses',
+                { extensionClasses: {}, __extensionClasses: { autocapture: class {} as any } },
+                { extensionClasses: {} },
+            ],
         ] as [string, Partial<PostHogConfig>, Partial<PostHogConfig>][])('%s', (_description, input, expected) => {
             expect(configRenames(input)).toMatchObject(expected)
         })

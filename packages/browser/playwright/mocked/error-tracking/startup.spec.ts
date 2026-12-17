@@ -53,7 +53,7 @@ for (const entrypoint of ['module', 'module.slim']) {
                             capture_pageview: false,
                             opt_out_useragent_filter: true,
                             request_batching: false,
-                            __extensionClasses: extensionClasses,
+                            extensionClasses: extensionClasses,
                             before_send: (event) => {
                                 win.recordStartupEvent(event)
                                 return event

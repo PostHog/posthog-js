@@ -471,8 +471,10 @@ const extensionClasses = {
     ...SessionReplayExtensions,
     ...AnalyticsExtensions,
     ...ErrorTrackingExtensions,
-} satisfies NonNullable<PostHogConfig['__extensionClasses']>
+} satisfies NonNullable<PostHogConfig['extensionClasses']>
+const deprecatedExtensionClasses: NonNullable<PostHogConfig['__extensionClasses']> = extensionClasses
 void extensionClasses
+void deprecatedExtensionClasses
 `
         )
 
