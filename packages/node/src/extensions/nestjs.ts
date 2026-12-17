@@ -9,7 +9,7 @@ import {
   getPostHogCookieReadOptions,
   readPostHogTracingHeaders,
 } from './tracing-headers'
-import { normalizeRequestCurrentUrl, normalizeRequestPath } from './url-utils'
+import { normalizeRequestPath } from './url-utils'
 import { notifyContextListeners } from './context/listeners'
 import { getContextLifetimeSignal } from './context/lifetime'
 import { PostHogBackendClient } from '../client'
@@ -85,7 +85,7 @@ function getExceptionStatus(exception: unknown): number | undefined {
 /**
  * NestJS interceptor from `posthog-node/nestjs` that isolates per-request PostHog context with `AsyncLocalStorage` and optionally captures controller exceptions.
  *
- * Resolves `distinctId` in order: `getDistinctId(request)`, then `x-posthog-distinct-id` (or cookie when `readPostHogCookie` is enabled), then any outer `withContext()`. Attaches `$current_url`, `$request_method`, `$request_path`, `$user_agent`, and `$ip`.
+ * Resolves `distinctId` in order: `getDistinctId(request)`, then `x-posthog-distinct-id` (or cookie when `readPostHogCookie` is enabled), then any outer `withContext()`. Attaches `$current_url` (without the query string), `$request_method`, `$request_path`, `$user_agent`, and `$ip`.
  *
  * Tracing headers are untrusted client data, never authentication. Set `captureExceptions: true` (or `{ minStatusToCapture }`, default `500`) to capture errors with `$response_status_code`.
  *
@@ -147,7 +147,8 @@ export class PostHogInterceptor implements NestInterceptor {
 
     const properties: Record<string, any> = {}
     const disableCaptureUrlHashes = this.posthog.options.disableCaptureUrlHashes === true
-    addProperty(properties, '$current_url', normalizeRequestCurrentUrl(request?.url, disableCaptureUrlHashes))
+    // Query strings can carry secrets, so `$current_url` leaves them out like `$request_path` does.
+    addProperty(properties, '$current_url', normalizeRequestPath(request?.url, disableCaptureUrlHashes))
     addProperty(properties, '$request_method', request?.method)
     addProperty(
       properties,
