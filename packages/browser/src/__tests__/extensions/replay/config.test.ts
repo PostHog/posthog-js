@@ -454,6 +454,25 @@ describe('config', () => {
             })
         })
 
+        it.each([
+            ['{"Password":"hunter2"}', 'password'],
+            ['{"accessToken":"abc"}', 'token'],
+            ['{"apiKey":"abc"}', 'apikey'],
+            ['{"clientSecret":"abc"}', 'secret'],
+            ['{"PRIVATE_KEY":"abc"}', 'private_key'],
+        ])('should redact %s whatever the case of the key', (body, term) => {
+            const networkOptions = buildNetworkRequestOptions(defaultConfig(), {})
+            const cleaned = networkOptions.maskRequestFn!({
+                name: 'something',
+                requestBody: body,
+                responseBody: body,
+            } as Partial<CapturedNetworkRequest> as CapturedNetworkRequest)
+            expect(cleaned).toMatchObject({
+                requestBody: `[SessionRecording] Request body redacted as might contain: ${term}`,
+                responseBody: `[SessionRecording] Response body redacted as might contain: ${term}`,
+            })
+        })
+
         it('mask request fn replaces scrubPayload functionality', () => {
             const posthogConfig = defaultConfig()
             posthogConfig.session_recording.maskCapturedNetworkRequestFn = (data) => {
