@@ -196,7 +196,6 @@ export type PostHogExtensionKind =
     | 'surveys'
     | 'logs'
     | 'conversations'
-    | 'product-tours'
     | 'dead-clicks-autocapture'
     | 'remote-config'
     | 'web-experiments'
@@ -269,6 +268,7 @@ export interface LazyLoadedMetricsInterface {
 export interface LazyLoadedDeadClicksAutocaptureInterface {
     start: (observerTarget: Node) => void
     stop: () => void
+    discardPending?: () => void
 }
 
 export interface LazyLoadedConversationsInterface {

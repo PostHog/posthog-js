@@ -1,5 +1,12 @@
 # @posthog/react-native-plugin
 
+## 3.0.2
+
+### Patch Changes
+
+- [#6161](https://github.com/PostHog/posthog-js/pull/6161) [`a9b2a6a`](https://github.com/PostHog/posthog-js/commit/a9b2a6a07c642dc01203b28811740c71613d5745) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Keep native identity, consent, session replay and push following JS after a JS reload or when PostHog was set up natively first. A native instance from another project keeps its own identity and data, and only an opt-out from JS reaches it
+  (2026-12-16)
+
 ## 3.0.1
 
 ### Patch Changes

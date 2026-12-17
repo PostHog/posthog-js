@@ -136,6 +136,25 @@ describe('open choice accessibility', () => {
     expect(document.activeElement).toBe(getByRole('textbox', { name: 'Sonstiges' }))
   })
 
+  it('shows the open choice label as written, without adding a colon', () => {
+    const { getByText, queryByText, rerender } = render(
+      <MultipleChoiceQuestion question={question} appearance={defaultSurveyAppearance} onSubmit={vi.fn()} />
+    )
+    expect(getByText('Other')).toBeTruthy()
+    expect(queryByText('Other:')).toBeNull()
+
+    // A colon the survey author typed is kept, and not doubled
+    rerender(
+      <MultipleChoiceQuestion
+        question={{ ...question, choices: ['Speed', 'Something else:'] }}
+        appearance={defaultSurveyAppearance}
+        onSubmit={vi.fn()}
+      />
+    )
+    expect(getByText('Something else:')).toBeTruthy()
+    expect(queryByText('Something else::')).toBeNull()
+  })
+
   it('selects the open choice when typing directly and preserves other multiple-choice answers', () => {
     const onSubmit = vi.fn()
     const { getByRole } = render(

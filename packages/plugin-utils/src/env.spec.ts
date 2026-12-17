@@ -19,38 +19,33 @@ describe('buildHogEnv', () => {
         vi.restoreAllMocks()
     })
 
-    it.each([
-        { host: undefined, inherited: undefined, expected: 'https://us.posthog.com' },
-        { host: 'https://eu.i.posthog.com', inherited: undefined, expected: 'https://eu.posthog.com' },
-        { host: 'https://us.posthog.com', inherited: undefined, expected: 'https://us.posthog.com' },
-        { host: SELF_HOSTED_HOST, inherited: undefined, expected: SELF_HOSTED_HOST },
-        // A single-label self-hosted name must not match an inherited object property.
-        { host: 'https://constructor', inherited: undefined, expected: 'https://constructor' },
-        // Without a configured host, an inherited one wins, so a login for another region stays there.
-        { host: undefined, inherited: 'https://eu.posthog.com', expected: 'https://eu.posthog.com' },
-        { host: SELF_HOSTED_HOST, inherited: 'https://eu.posthog.com', expected: SELF_HOSTED_HOST },
-    ])('sends a keyless build to the app host for $host with HOG_HOST=$inherited', ({ host, inherited, expected }) => {
-        // Logins and CI OIDC tokens are for the app host, so the ingestion host the plugins
-        // default to would leave a keyless build without credentials.
-        const config = testConfig({ host, personalApiKey: '' })
+    it.each(
+        [
+            { host: undefined, inherited: undefined, expected: 'https://us.posthog.com' },
+            { host: 'https://eu.i.posthog.com', inherited: undefined, expected: 'https://eu.posthog.com' },
+            { host: 'https://us.posthog.com', inherited: undefined, expected: 'https://us.posthog.com' },
+            { host: SELF_HOSTED_HOST, inherited: undefined, expected: SELF_HOSTED_HOST },
+            // A single-label self-hosted name must not match an inherited object property.
+            { host: 'https://constructor', inherited: undefined, expected: 'https://constructor' },
+            // Without a configured host, an inherited one wins, so a login for another region stays there.
+            { host: undefined, inherited: 'https://eu.posthog.com', expected: 'https://eu.posthog.com' },
+            { host: SELF_HOSTED_HOST, inherited: 'https://eu.posthog.com', expected: SELF_HOSTED_HOST },
+        ].flatMap((testCase) => [
+            { ...testCase, personalApiKey: '' },
+            { ...testCase, personalApiKey: PERSONAL_API_KEY },
+        ])
+    )(
+        'sends a build to the app host for $host with HOG_HOST=$inherited and key "$personalApiKey"',
+        ({ host, inherited, personalApiKey, expected }) => {
+            // Logins and CI OIDC tokens are for the app host, so the ingestion host the plugins
+            // default to would leave a keyless build without credentials.
+            const config = testConfig({ host, personalApiKey })
 
-        const env = buildHogEnv(config, inherited ? { HOG_HOST: inherited } : {})
+            const env = buildHogEnv(config, inherited ? { HOG_HOST: inherited } : {})
 
-        expect(env.HOG_HOST).toBe(expected)
-    })
-
-    it.each([
-        { host: undefined, inherited: undefined, expected: 'https://us.i.posthog.com' },
-        { host: 'https://eu.i.posthog.com', inherited: undefined, expected: 'https://eu.i.posthog.com' },
-        { host: undefined, inherited: 'https://eu.posthog.com', expected: 'https://eu.posthog.com' },
-    ])('keeps the host of a build with a key for $host with HOG_HOST=$inherited', ({ host, inherited, expected }) => {
-        // A build that uploaded through posthog-cli talks to the same host, so its egress allowlist still holds.
-        const config = testConfig({ host })
-
-        const env = buildHogEnv(config, inherited ? { HOG_HOST: inherited } : {})
-
-        expect(env.HOG_HOST).toBe(expected)
-    })
+            expect(env.HOG_HOST).toBe(expected)
+        }
+    )
 
     it('passes the configured key and project to hog', () => {
         const env = buildHogEnv(testConfig(), {})
@@ -68,28 +63,18 @@ describe('buildHogEnv', () => {
         expect(env.HOG_PROJECT_ID).toBe(PROJECT_ID)
     })
 
-    it('carries posthog-cli settings over to hog without overriding hog ones, and warns once to rename them', () => {
-        const warn = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-        const legacyRateLimit = '60'
-        const hogConcurrency = '4'
-        const inherited = {
-            POSTHOG_CLIENT_RATE_LIMIT: legacyRateLimit,
-            POSTHOG_CLI_SOURCEMAP_UPLOAD_CONCURRENCY: '20',
-            HOG_UPLOAD_CONCURRENCY: hogConcurrency,
-            POSTHOG_CLI_API_KEY: 'phx_legacy',
-        }
+    it("stops a build that sets only posthog-cli's dry run, so it can't upload", () => {
+        expect(() => buildHogEnv(testConfig(), { POSTHOG_CLI_DRY_RUN: '1' })).toThrow('Rename it to HOG_DRY_RUN')
+    })
 
-        const env = buildHogEnv({ host: SELF_HOSTED_HOST, projectId: PROJECT_ID }, inherited)
-        buildHogEnv({ host: SELF_HOSTED_HOST, projectId: PROJECT_ID }, inherited)
+    it.each(['0', 'false', 'OFF'])("runs a build that turns posthog-cli's dry run off with %s", (value) => {
+        expect(() => buildHogEnv(testConfig(), { POSTHOG_CLI_DRY_RUN: value })).not.toThrow()
+    })
 
-        expect(env.HOG_RATE_LIMIT).toBe(legacyRateLimit)
-        expect(env.HOG_UPLOAD_CONCURRENCY).toBe(hogConcurrency)
-        expect(env).not.toHaveProperty('HOG_PERSONAL_API_KEY')
-        // One build runs hog several times, so a warning per run would repeat in the build log.
-        expect(warn.mock.calls.map(([message]) => message)).toEqual([
-            expect.stringContaining('POSTHOG_CLIENT_RATE_LIMIT is a posthog-cli variable'),
-            expect.stringContaining('Rename it to HOG_UPLOAD_CONCURRENCY'),
-        ])
+    it("runs a build that sets hog's dry run next to posthog-cli's", () => {
+        const env = buildHogEnv(testConfig(), { POSTHOG_CLI_DRY_RUN: '1', HOG_DRY_RUN: '1' })
+
+        expect(env.HOG_DRY_RUN).toBe('1')
     })
 
     it('pins text output, so `release` prints only the id the plugins read', () => {

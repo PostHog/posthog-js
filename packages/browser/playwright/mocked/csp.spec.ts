@@ -29,17 +29,6 @@ const survey = {
     questions: [{ type: 'open', question: 'CSP question?', id: 'csp-question' }],
 }
 
-const tour = {
-    id: 'csp-tour',
-    name: 'CSP tour',
-    tour_type: 'tour',
-    auto_launch: true,
-    start_date: '2021-01-01T00:00:00Z',
-    end_date: null,
-    display_frequency: 'until_interacted',
-    steps: [{ id: 'step-1', type: 'modal', progressionTrigger: 'button', content: null, contentHtml: '<p>CSP</p>' }],
-}
-
 interface ExtensionCase {
     name: string
     options: Omit<CspPageOptions, 'scenario'>
@@ -174,18 +163,6 @@ const extensionCases: ExtensionCase[] = [
             await expect(
                 state.page.locator('#ph-conversations-widget-container button[aria-label^="Open chat"]')
             ).toBeVisible()
-        },
-    },
-    {
-        name: 'product tours',
-        options: {
-            remoteConfig: { productTours: true },
-            apiResponses: { '/api/product_tours/': { product_tours: [tour] } },
-        },
-        exercise: async (state) => {
-            await expect(state.page.locator('.ph-product-tour-container-csp-tour .ph-tour-content')).toContainText(
-                'CSP'
-            )
         },
     },
 ]
@@ -421,7 +398,7 @@ test.describe('strict CSP: blocked remote config', () => {
     }
 })
 
-const uiExtensionScripts = ['surveys.js', 'product-tours.js', 'conversations.js']
+const uiExtensionScripts = ['surveys.js', 'conversations.js']
 
 // Informational: records how UI extensions behave under a strict style-src. It only hard-fails when the
 // SDK throws or a UI stops rendering, so product styling changes do not block CI. Findings are attached as
@@ -435,12 +412,10 @@ test.describe('strict CSP: strict style-src', { tag: '@informational' }, () => {
                 scenario: scenarios.strictStyle(),
                 remoteConfig: {
                     surveys: true,
-                    productTours: true,
                     conversations: { enabled: true, token: 'csp-token', widgetEnabled: true, color: '#1d4ed8' },
                 },
                 apiResponses: {
                     '/api/surveys/': { surveys: [survey] },
-                    '/api/product_tours/': { product_tours: [tour] },
                 },
                 configSource: nonceHook
                     ? `{ prepare_external_dependency_stylesheet: function (style) { style.nonce = '${CSP_NONCE}'; return style } }`
@@ -448,7 +423,6 @@ test.describe('strict CSP: strict style-src', { tag: '@informational' }, () => {
             })
             await state.waitForLoaded()
             await expect(page.locator('.PostHogSurvey-csp-survey').locator('.survey-form')).toBeAttached()
-            await expect(page.locator('.ph-product-tour-container-csp-tour')).toBeAttached()
             await expect(page.locator('#ph-conversations-widget-container button').first()).toBeAttached()
 
             const styleViolations = await violationsFor(state, 'style-src')

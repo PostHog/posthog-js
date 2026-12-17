@@ -1,5 +1,14 @@
 # @posthog/browser
 
+## 0.8.4
+
+### Patch Changes
+
+- [#6237](https://github.com/PostHog/posthog-js/pull/6237) [`73cbf77`](https://github.com/PostHog/posthog-js/commit/73cbf77e857320495ea959402e27fdffa29aa722) Thanks [@marandaneto](https://github.com/marandaneto)! - docs: explain that setPersonProperties before identify creates a billed person profile under identified_only
+  (2026-12-17)
+- Updated dependencies [[`73cbf77`](https://github.com/PostHog/posthog-js/commit/73cbf77e857320495ea959402e27fdffa29aa722)]:
+  - @posthog/types@1.430.1
+
 ## 0.8.3
 
 ### Patch Changes

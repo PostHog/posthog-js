@@ -1,4 +1,4 @@
-import { isTurbopackEnabled } from './utils'
+import { isTurbopackEnabled, outputFileTracingExcludesLocation } from './utils'
 
 const nextPackage = vi.hoisted(() => ({ version: '16.3.8' }))
 vi.mock('next/package.json', () => ({ default: nextPackage }))
@@ -78,5 +78,21 @@ describe('isTurbopackEnabled', () => {
   it('preserves the existing WEBPACK=1 override', () => {
     vi.stubEnv('WEBPACK', '1')
     expect(isTurbopackEnabled()).toBe(false)
+  })
+})
+
+describe('outputFileTracingExcludesLocation', () => {
+  it.each([
+    { version: '12.3.4', expected: undefined },
+    { version: '13.1.6', expected: undefined },
+    { version: '13.2.0', expected: 'experimental' },
+    { version: '14.2.35', expected: 'experimental' },
+    { version: '15.0.0-rc.1', expected: 'top-level' },
+    { version: '15.0.0', expected: 'top-level' },
+    { version: '16.3.8', expected: 'top-level' },
+  ])('reads it from $expected on Next $version', ({ version, expected }) => {
+    nextPackage.version = version
+
+    expect(outputFileTracingExcludesLocation()).toBe(expected)
   })
 })

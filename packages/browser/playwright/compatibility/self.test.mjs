@@ -297,6 +297,24 @@ test('loader options use supported historical configuration and current fallback
     }
 })
 
+test('slim options use extensionClasses for current cores and deprecated __extensionClasses for historical cores', () => {
+    const sandbox = { window: {}, location: { origin: 'http://fixture.test' }, addEventListener() {}, Error, Date }
+    vm.runInNewContext(readFileSync(new URL('./harness.js', import.meta.url), 'utf8'), sandbox)
+    const lab = sandbox.window.__compat
+    const extensions = { autocapture: function MockAutocapture() {} }
+    lab.mode = 'slim'
+    lab.scenario = 'core'
+    lab.extensions = extensions
+
+    lab.comparison = 'current'
+    assert.equal(lab.options().extensionClasses, extensions)
+    assert.equal('__extensionClasses' in lab.options(), false)
+
+    lab.comparison = 'historical'
+    assert.equal(lab.options().__extensionClasses, extensions)
+    assert.equal('extensionClasses' in lab.options(), false)
+})
+
 test('navigation scenarios enable capture batching across cores and entrypoints', () => {
     const sandbox = { window: {}, location: { origin: 'http://fixture.test' }, addEventListener() {}, Error, Date }
     vm.runInNewContext(readFileSync(new URL('./harness.js', import.meta.url), 'utf8'), sandbox)

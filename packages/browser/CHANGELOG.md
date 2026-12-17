@@ -1,5 +1,113 @@
 # posthog-js
 
+## 1.466.1
+
+### Patch Changes
+
+- [#6201](https://github.com/PostHog/posthog-js/pull/6201) [`8fc0ac7`](https://github.com/PostHog/posthog-js/commit/8fc0ac79e9013f2b2e65e3009b0986e4c5075d5d) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Reduce browser SDK bundle size by ~2.3 KB by tree-shaking default persistence key policy entries.
+  (2026-12-17)
+
+## 1.466.0
+
+### Minor Changes
+
+- [#6198](https://github.com/PostHog/posthog-js/pull/6198) [`f126d80`](https://github.com/PostHog/posthog-js/commit/f126d80fae6841da9e57ce3decddad05c99b4eb1) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Promote `extensionClasses` to a supported config option and deprecate `__extensionClasses`.
+  (2026-12-17)
+
+### Patch Changes
+
+- [#6178](https://github.com/PostHog/posthog-js/pull/6178) [`9bc952b`](https://github.com/PostHog/posthog-js/commit/9bc952b5e9d069b3be36da762ed5358258c67111) Thanks [@itsvedantkumar](https://github.com/itsvedantkumar)! - Show a survey's open choice label as written, so existing open choices lose the colon that was always added ("Other:" now shows as "Other"); to keep it, add the colon to the choice text.
+  (2026-12-17)
+- Updated dependencies [[`9bc952b`](https://github.com/PostHog/posthog-js/commit/9bc952b5e9d069b3be36da762ed5358258c67111)]:
+  - @posthog/browser-common@0.16.12
+
+## 1.465.2
+
+### Patch Changes
+
+- [#6237](https://github.com/PostHog/posthog-js/pull/6237) [`73cbf77`](https://github.com/PostHog/posthog-js/commit/73cbf77e857320495ea959402e27fdffa29aa722) Thanks [@marandaneto](https://github.com/marandaneto)! - docs: explain that setPersonProperties before identify creates a billed person profile under identified_only
+  (2026-12-17)
+- Updated dependencies [[`73cbf77`](https://github.com/PostHog/posthog-js/commit/73cbf77e857320495ea959402e27fdffa29aa722)]:
+  - @posthog/core@1.73.7
+  - @posthog/types@1.430.1
+
+## 1.465.1
+
+### Patch Changes
+
+- [#6231](https://github.com/PostHog/posthog-js/pull/6231) [`bd02d41`](https://github.com/PostHog/posthog-js/commit/bd02d41415350a33d140caa938cab246995c4bba) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Read `$initial_ph_keyword` from the stored initial referrer instead of the current page referrer.
+  (2026-12-17)
+- Updated dependencies [[`bd02d41`](https://github.com/PostHog/posthog-js/commit/bd02d41415350a33d140caa938cab246995c4bba)]:
+  - @posthog/browser-common@0.16.11
+
+## 1.465.0
+
+### Minor Changes
+
+- [#6100](https://github.com/PostHog/posthog-js/pull/6100) [`1bbc80e`](https://github.com/PostHog/posthog-js/commit/1bbc80ea3101edfc99490a164acd7a7a37a3561d) Thanks [@ksvat](https://github.com/ksvat)! - Add `posthog.markUserActivity()` so apps without DOM input, such as voice apps, keep sessions and recordings active
+  (2026-12-17)
+
+### Patch Changes
+
+- [#5848](https://github.com/PostHog/posthog-js/pull/5848) [`b38619c`](https://github.com/PostHog/posthog-js/commit/b38619c66e8721ccac3a1851eb4feaf088552543) Thanks [@heavykenny](https://github.com/heavykenny)! - Recover a failed session replay upload when a supported browser reloads the same tab.
+  (2026-12-17)
+- Updated dependencies [[`1bbc80e`](https://github.com/PostHog/posthog-js/commit/1bbc80ea3101edfc99490a164acd7a7a37a3561d), [`b38619c`](https://github.com/PostHog/posthog-js/commit/b38619c66e8721ccac3a1851eb4feaf088552543)]:
+  - @posthog/types@1.430.0
+  - @posthog/browser-common@0.16.10
+
+## 1.464.2
+
+### Patch Changes
+
+- [#5892](https://github.com/PostHog/posthog-js/pull/5892) [`006079f`](https://github.com/PostHog/posthog-js/commit/006079fb2b09258b700d63ab93c7d9581dfb9c1f) Thanks [@jakesciotto](https://github.com/jakesciotto)! - Stop `$dead_click` and `$dead_swipe` from reporting a click or swipe made before a consent change, such as an opt-out followed by an opt-in, a switch into or out of cookieless mode, a consent change in another tab, or a `reset()`.
+  (2026-12-16)
+
+## 1.464.1
+
+### Patch Changes
+
+- [#6239](https://github.com/PostHog/posthog-js/pull/6239) [`83375cd`](https://github.com/PostHog/posthog-js/commit/83375cd8bf469c464ca66fc87b7d231a4745a702) Thanks [@adboio](https://github.com/adboio)! - Remove leftover product tours handling from survey event matching. `SurveyEventProperties.PRODUCT_TOUR_ID` and `RemoteConfig.productTours` are now deprecated.
+  (2026-12-16)
+- Updated dependencies [[`83375cd`](https://github.com/PostHog/posthog-js/commit/83375cd8bf469c464ca66fc87b7d231a4745a702)]:
+  - @posthog/browser-common@0.16.9
+
+## 1.464.0
+
+### Minor Changes
+
+- [#5981](https://github.com/PostHog/posthog-js/pull/5981) [`8a04a7b`](https://github.com/PostHog/posthog-js/commit/8a04a7bd41807b9bdeecdcd72f91db85ff9a8bbc) Thanks [@adboio](https://github.com/adboio)! - Remove product tours. `posthog.productTours`, its types, the `disable_product_tours` option and the `posthog-js/dist/product-tours`, `posthog-js/dist/product-tours-preview` and `posthog-js/dist/element-inference` imports remain as deprecated no-ops so existing code keeps working.
+  (2026-12-16)
+
+### Patch Changes
+
+- Updated dependencies [[`8a04a7b`](https://github.com/PostHog/posthog-js/commit/8a04a7bd41807b9bdeecdcd72f91db85ff9a8bbc)]:
+  - @posthog/types@1.429.3
+
+## 1.463.0
+
+### Minor Changes
+
+- [#6209](https://github.com/PostHog/posthog-js/pull/6209) [`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Load the `posthog.metrics` aggregator on demand from `metrics.js`, making `array.js`, `module.js` and `main.js` about 3 KB gzipped smaller; samples recorded before it loads are queued (up to 1000), and `array.no-external.js`, `posthog-js/no-external` and the full bundles keep it bundled, while `module.slim.no-external` and lazy builds with `disable_external_dependency_loading: true` no longer send `posthog.metrics` samples unless you `import 'posthog-js/dist/metrics'` (snippet users switch to `array.no-external.js` or `array.full.js`).
+  (2026-12-16)
+
+### Patch Changes
+
+- [#6210](https://github.com/PostHog/posthog-js/pull/6210) [`2e380e6`](https://github.com/PostHog/posthog-js/commit/2e380e69ea7a9c40bb0f7c2a54a4899be653243c) Thanks [@kccrcodes](https://github.com/kccrcodes)! - Send queued analytics events before replay batches on page unload, including when ingestion URLs are rewritten.
+  (2026-12-16)
+
+- [#6145](https://github.com/PostHog/posthog-js/pull/6145) [`a4368b2`](https://github.com/PostHog/posthog-js/commit/a4368b2cce62761765a4e60a333cca571daced6b) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Stop capturing web vitals when `set_config` disables `capture_performance`, and start them when it enables it.
+  (2026-12-16)
+
+- [#6143](https://github.com/PostHog/posthog-js/pull/6143) [`fc78e4d`](https://github.com/PostHog/posthog-js/commit/fc78e4da23e4d7f11ed11458520dc5b21a129776) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - fix: a listener that throws on an emitted event such as `eventCaptured` no longer stops `capture()`, so the event is still sent
+  (2026-12-16)
+
+- [#6213](https://github.com/PostHog/posthog-js/pull/6213) [`58c3e1e`](https://github.com/PostHog/posthog-js/commit/58c3e1e02c481739fcd27d6c0588ac2489917ab2) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Warn (with `debug` on) when an option such as `autocapture`, `capture_heatmaps`, `capture_exceptions` or `capture_webmcp` is set but its extension is missing from a slim bundle's `__extensionClasses`
+  (2026-12-16)
+- Updated dependencies [[`a4368b2`](https://github.com/PostHog/posthog-js/commit/a4368b2cce62761765a4e60a333cca571daced6b), [`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb), [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858), [`fc78e4d`](https://github.com/PostHog/posthog-js/commit/fc78e4da23e4d7f11ed11458520dc5b21a129776), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3)]:
+  - @posthog/browser-common@0.16.8
+  - @posthog/types@1.429.2
+  - @posthog/core@1.73.5
+
 ## 1.462.0
 
 ### Minor Changes

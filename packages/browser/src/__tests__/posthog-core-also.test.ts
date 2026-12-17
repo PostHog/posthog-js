@@ -94,6 +94,16 @@ describe('posthog core', () => {
                 { disable_beacon: false, __preview_disable_beacon: true },
                 { disable_beacon: false },
             ],
+            [
+                'maps deprecated __extensionClasses option to extensionClasses',
+                { __extensionClasses: {} },
+                { extensionClasses: {} },
+            ],
+            [
+                'prioritizes extensionClasses over deprecated __extensionClasses',
+                { extensionClasses: {}, __extensionClasses: { autocapture: class {} as any } },
+                { extensionClasses: {} },
+            ],
         ] as [string, Partial<PostHogConfig>, Partial<PostHogConfig>][])('%s', (_description, input, expected) => {
             expect(configRenames(input)).toMatchObject(expected)
         })
@@ -780,7 +790,7 @@ describe('posthog core', () => {
         it('reaches every registered extension and no failure branch throws', async () => {
             const posthog = await createPosthogInstance()
             const handlers = (posthog as any)._extensions.filter((ext: any) => ext.onRemoteConfig)
-            expect(handlers.length).toBeGreaterThanOrEqual(8)
+            expect(handlers.length).toBeGreaterThanOrEqual(7)
             const spies = handlers.map((ext: any) => vi.spyOn(ext, 'onRemoteConfig'))
 
             expect(() => posthog._onRemoteConfig({ ok: false })).not.toThrow()

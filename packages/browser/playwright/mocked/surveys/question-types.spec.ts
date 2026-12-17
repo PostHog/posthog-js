@@ -254,6 +254,9 @@ test.describe('surveys - core display logic', () => {
         await surveysAPICall
 
         await expect(page.locator('.PostHogSurvey-12345').locator('.survey-form')).toBeVisible()
+        await expect(
+            page.locator('.PostHogSurvey-12345').locator('.choice-option-open .response-choice span')
+        ).toHaveText('Other')
         await page.locator('.PostHogSurvey-12345').locator('#surveyQuestion0Choice3').click()
         await page.locator('.PostHogSurvey-12345').locator('#surveyQuestion0Choice0').click()
         await page.locator('.PostHogSurvey-12345').locator('input[type=text]').type('Newsletters')

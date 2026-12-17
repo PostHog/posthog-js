@@ -5,7 +5,7 @@
 import { PostHog } from './posthog-core'
 import { Compression, type RemoteConfigResult as BrowserCommonRemoteConfigResult } from '@posthog/browser-common'
 
-// Extension class types for __extensionClasses (type-only, no bundle impact)
+// Extension class types for extensionClasses (type-only, no bundle impact)
 import type { ExtensionConstructor } from './extensions/types'
 import type { Autocapture } from './autocapture'
 import type { DeadClicksAutocapture } from './extensions/dead-clicks-autocapture'
@@ -206,32 +206,41 @@ export type PostHogConfig = Omit<BasePostHogConfig, 'loaded'> & {
     disableDeviceModel?: boolean
 
     /**
-     * Internal: Extension class overrides for tree-shaking support.
-     * When provided, these classes are used instead of the default imports.
-     * This enables entrypoints to control which extensions are bundled.
-     * @internal
+     * Extension classes to enroll with the slim bundle (`posthog-js/dist/module.slim`),
+     * or to override the default extension classes.
+     *
+     * Pass extension bundles imported from `posthog-js/dist/extension-bundles`,
+     * such as `SessionReplayExtensions` or `AnalyticsExtensions`.
      */
-    __extensionClasses?: {
-        exceptions?: ExtensionConstructor<PostHogExceptions>
-        historyAutocapture?: ExtensionConstructor<HistoryAutocapture>
-        tracingHeaders?: ExtensionConstructor<TracingHeaders>
-        siteApps?: ExtensionConstructor<SiteApps>
-        sessionRecording?: ExtensionConstructor<SessionRecording>
-        autocapture?: ExtensionConstructor<Autocapture>
-        productTours?: ExtensionConstructor<PostHogProductTours>
-        heatmaps?: ExtensionConstructor<Heatmaps>
-        webVitalsAutocapture?: ExtensionConstructor<WebVitalsAutocapture>
-        exceptionObserver?: ExtensionConstructor<ExceptionObserver>
-        deadClicksAutocapture?: ExtensionConstructor<DeadClicksAutocapture>
-        surveys?: ExtensionConstructor<BrowserSurveys>
-        toolbar?: ExtensionConstructor<Toolbar>
-        experiments?: ExtensionConstructor<WebExperiments>
-        conversations?: ExtensionConstructor<PostHogConversations>
-        featureFlags?: ExtensionConstructor<PostHogFeatureFlags>
-        logs?: ExtensionConstructor<PostHogLogs>
-        metrics?: ExtensionConstructor<PostHogMetrics>
-        webMCP?: ExtensionConstructor<WebMCP>
-    }
+    extensionClasses?: ExtensionClasses
+
+    /**
+     * @deprecated Use `extensionClasses` instead.
+     */
+    __extensionClasses?: ExtensionClasses
+}
+
+type ExtensionClasses = {
+    exceptions?: ExtensionConstructor<PostHogExceptions>
+    historyAutocapture?: ExtensionConstructor<HistoryAutocapture>
+    tracingHeaders?: ExtensionConstructor<TracingHeaders>
+    siteApps?: ExtensionConstructor<SiteApps>
+    sessionRecording?: ExtensionConstructor<SessionRecording>
+    autocapture?: ExtensionConstructor<Autocapture>
+    /** @deprecated Product tours has been removed. */
+    productTours?: ExtensionConstructor<PostHogProductTours>
+    heatmaps?: ExtensionConstructor<Heatmaps>
+    webVitalsAutocapture?: ExtensionConstructor<WebVitalsAutocapture>
+    exceptionObserver?: ExtensionConstructor<ExceptionObserver>
+    deadClicksAutocapture?: ExtensionConstructor<DeadClicksAutocapture>
+    surveys?: ExtensionConstructor<BrowserSurveys>
+    toolbar?: ExtensionConstructor<Toolbar>
+    experiments?: ExtensionConstructor<WebExperiments>
+    conversations?: ExtensionConstructor<PostHogConversations>
+    featureFlags?: ExtensionConstructor<PostHogFeatureFlags>
+    logs?: ExtensionConstructor<PostHogLogs>
+    metrics?: ExtensionConstructor<PostHogMetrics>
+    webMCP?: ExtensionConstructor<WebMCP>
 }
 
 // See https://nextjs.org/docs/app/api-reference/functions/fetch#fetchurl-options

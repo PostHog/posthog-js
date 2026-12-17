@@ -101,7 +101,9 @@ export function hogMissingCredentials(
     config: HogEnvOptions,
     env: NodeJS.ProcessEnv = process.env
 ): boolean {
-    return missingCredentials((error as { exitCode?: unknown } | undefined)?.exitCode, buildHogEnv(config, env))
+    // Not buildHogEnv: plugins call this from their catch blocks, where a throw would escape the plugin's own handling.
+    const hogEnv = config.personalApiKey ? { ...env, HOG_PERSONAL_API_KEY: config.personalApiKey } : env
+    return missingCredentials((error as { exitCode?: unknown } | undefined)?.exitCode, hogEnv)
 }
 
 /**

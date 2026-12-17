@@ -47,6 +47,14 @@ describe('withMcpSessionHeader', () => {
     ['a request declaring a body over the size cap', () => post(INITIALIZE, { 'content-length': '70000' })],
     ['a 2026-era request', () => post({ ...INITIALIZE, method: 'tools/list' }, { 'mcp-method': 'tools/list' })],
     ['a request that is not initialize', () => post({ ...INITIALIZE, method: 'tools/list' })],
+    [
+      'an initialize asking for 2026-07-28 with an mcp-method header',
+      () =>
+        post(
+          { ...INITIALIZE, params: { ...INITIALIZE.params, protocolVersion: '2026-07-28' } },
+          { 'mcp-method': 'initialize' }
+        ),
+    ],
     ['a body that is not JSON', () => post('not json')],
     ...['2026-07-28', 'draft'].map(
       (protocolVersion) =>
@@ -68,12 +76,24 @@ describe('withMcpSessionHeader', () => {
     expect(response.headers.get(MCP_SESSION_HEADER)).toBeNull()
   })
 
-  it('mints a token for an initialize that already declares its protocol version', async () => {
-    const response = await withMcpSessionHeader(echoHandler())(
-      post(INITIALIZE, { 'mcp-protocol-version': '2025-11-25' })
-    )
+  it.each([
+    ['already declares its protocol version', { 'mcp-protocol-version': '2025-11-25' }],
+    // Newer client libraries, such as the one inside mcp-remote, send it on every request.
+    ['carries an mcp-method header', { 'mcp-method': 'initialize' }],
+  ])('mints a token for an initialize that %s', async (_case, headers) => {
+    const response = await withMcpSessionHeader(echoHandler())(post(INITIALIZE, headers))
 
     expect(decodeSessionId(response.headers.get(MCP_SESSION_HEADER))?.clientName).toBe('Claude')
+  })
+
+  it.each(['tools/list', 'tools/call'])('skips reading the body when mcp-method declares %s', async (method) => {
+    const request = post({ ...INITIALIZE, method }, { 'mcp-method': method })
+    const clone = vi.spyOn(request, 'clone')
+
+    const response = await withMcpSessionHeader(echoHandler())(request)
+
+    expect(clone).not.toHaveBeenCalled()
+    expect(response.headers.get(MCP_SESSION_HEADER)).toBeNull()
   })
 
   it('keeps a session id the handler issued itself', async () => {

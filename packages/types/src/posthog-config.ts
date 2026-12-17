@@ -1688,7 +1688,7 @@ export interface PostHogConfig {
      * - An object: Capture the initial pageview and pageviews when any selected URL component changes
      *
      * With the slim bundle, history-based pageviews require `AnalyticsExtensions.historyAutocapture`
-     * from `posthog-js/extensions` in `__extensionClasses`. Without it, only the initial pageview is captured.
+     * from `posthog-js/extensions` in `extensionClasses`. Without it, only the initial pageview is captured.
      *
      * @default true (or `'history_change'` when `defaults` is `'2025-05-24'` or later)
      */
@@ -1804,7 +1804,7 @@ export interface PostHogConfig {
     disable_surveys_automatic_display: boolean
 
     /**
-     * Determines whether PostHog should disable all product tours functionality.
+     * @deprecated Product tours has been removed. This option has no effect.
      *
      * @default false
      */
@@ -2483,7 +2483,7 @@ export interface PostHogConfig {
 
     /**
      * Overrides the URL used for client-side URL targeting: session replay URL triggers, the
-     * session replay URL blocklist, survey URL display conditions, product tour URL conditions,
+     * session replay URL blocklist, survey URL display conditions,
      * web experiment URL conditions, and autocapture URL allow/ignore lists.
      *
      * These features match against `window.location.href` directly, which does not reflect
@@ -2634,7 +2634,12 @@ export interface PostHogConfig {
      * There are three options:
      * - `person_profiles: 'always'` - we will process persons data for all events
      * - `person_profiles: 'never'` - we won't process persons for any event. This means that anonymous users will not be merged once they sign up or login, so you lose the ability to create funnels that track users from anonymous to identified. All events (including `$identify`) will be sent with `$process_person_profile: False`.
-     * - `person_profiles: 'identified_only'` _(default)_ - we will only process persons when you call `posthog.identify`, `posthog.alias`, `posthog.setPersonProperties`, `posthog.unsetPersonProperties`, `posthog.group`, `posthog.setPersonPropertiesForFlags` or `posthog.setGroupPropertiesForFlags` Anonymous users won't get person profiles.
+     * - `person_profiles: 'identified_only'` _(default)_ - we will only process persons once you call `posthog.identify`, `posthog.alias`, `posthog.group`, `posthog.setPersonProperties`, `posthog.unsetPersonProperties`, `posthog.createPersonProfile` or `posthog.setGroupPropertiesForFlags`. Anonymous users who never trigger one of these calls won't get person profiles.
+     *
+     * Any of these calls also enables person processing for an anonymous user. This is stored and stays on until `posthog.reset()`, so the call and every later event from that user are processed and billed as identified events, even if they never sign in.
+     * This is intentional, so person properties are never lost.
+     * To keep anonymous visitors personless, pass person properties to `posthog.identify` instead of calling `posthog.setPersonProperties` before it.
+     * To target feature flags without creating a profile, use `posthog.setPersonPropertiesForFlags`.
      *
      * @default 'identified_only'
      */
@@ -2740,12 +2745,9 @@ export interface PostHogConfig {
     internal_or_test_user_hostname?: string | RegExp | null
 
     /**
-     * Display language override for Product Tours.
+     * Display language override for surveys.
      *
      * Must be a valid BCP 47 language code.
-     *
-     * In the future this will be used for Surveys and other products that
-     * deliver in-app experiences to end-users.
      */
     override_display_language?: string | null
 

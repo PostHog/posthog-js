@@ -1,11 +1,22 @@
 import type { SpanProcessor, ReadableSpan, Span } from '@opentelemetry/sdk-trace-base'
 import type { Context } from '@opentelemetry/api'
 import { PostHogSpanProcessor } from '../src/otel'
+import { MAX_PENDING_EXPORT_BYTES } from '../src/otel/constants'
+import { spanBytes } from '../src/otel/size'
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http'
 
 vi.mock('@opentelemetry/exporter-trace-otlp-http', () => ({
   OTLPTraceExporter: vi.fn(),
 }))
+
+const OTEL_IMAGE_BASE64 = 'A'.repeat(2000)
+const OTEL_IMAGE_MESSAGES = JSON.stringify([
+  { role: 'user', parts: [{ type: 'blob', modality: 'image', mime_type: 'image/png', content: OTEL_IMAGE_BASE64 }] },
+])
+
+function blobContent(span: ReadableSpan): unknown {
+  return JSON.parse(span.attributes['gen_ai.input.messages'] as string)[0].parts[0].content
+}
 
 type ExportCallback = (result: { code: number; error?: Error }) => void
 
@@ -37,6 +48,26 @@ function makeSpan(name: string, attributes: Record<string, unknown> = {}): Reada
     spanContext: () => ({ traceFlags: 1 }),
     resource: { asyncAttributesPending: false },
   } as unknown as ReadableSpan
+}
+
+function unsampled(span: ReadableSpan): ReadableSpan {
+  return { ...span, spanContext: () => ({ traceFlags: 0 }) } as unknown as ReadableSpan
+}
+
+async function flushWhileAnsweringExports(
+  processor: PostHogSpanProcessor,
+  pending: ExportCallback[]
+): Promise<unknown> {
+  let error: unknown
+  const flush = processor.forceFlush().catch((e) => {
+    error = e
+  })
+  while (pending.length) {
+    pending.shift()!({ code: 0 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  await flush
+  return error
 }
 
 describe('PostHogSpanProcessor', () => {
@@ -278,22 +309,6 @@ describe('PostHogSpanProcessor batching', () => {
     vi.unstubAllEnvs()
   })
 
-  async function flushWhileAnsweringExports(
-    processor: PostHogSpanProcessor,
-    pending: ExportCallback[]
-  ): Promise<unknown> {
-    let error: unknown
-    const flush = processor.forceFlush().catch((e) => {
-      error = e
-    })
-    while (pending.length) {
-      pending.shift()!({ code: 0 })
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    }
-    await flush
-    return error
-  }
-
   it('sends a full default-size flush while a batch is already in flight', async () => {
     const exporter = mockExporter()
     const pending: ExportCallback[] = []
@@ -466,5 +481,156 @@ describe('PostHogSpanProcessor AI span filtering', () => {
 
     const forwarded = inner.onEnd.mock.calls[0][0] as ReadableSpan
     expect(forwarded.attributes['gen_ai.prompt']).toBe('[base64 image/png redacted]')
+  })
+})
+
+describe('PostHogSpanProcessor media', () => {
+  it.each([
+    ['without a client', undefined, '[base64 image/png redacted]'],
+    ['with full AI capture off', { enableFullAiCapture: false }, '[base64 image/png redacted]'],
+    ['with full AI capture on for this project', { enableFullAiCapture: true, apiKey: 'phc_test' }, OTEL_IMAGE_BASE64],
+    [
+      'with full AI capture on for another project',
+      { enableFullAiCapture: true, apiKey: 'phc_other' },
+      '[base64 image/png redacted]',
+    ],
+    ['with full AI capture on and no project token', { enableFullAiCapture: true }, '[base64 image/png redacted]'],
+  ])('forwards media as expected %s', (_case, client, expected) => {
+    const inner = mockProcessor()
+    const processor = new PostHogSpanProcessor({
+      projectToken: 'phc_test',
+      _spanProcessor: inner,
+      client: client as any,
+    })
+
+    processor.onEnd(makeSpan('gen_ai.chat', { 'gen_ai.input.messages': OTEL_IMAGE_MESSAGES }))
+
+    expect(blobContent(inner.onEnd.mock.calls[0][0] as ReadableSpan)).toBe(expected)
+  })
+
+  it('removes the content of a span too large for one request', () => {
+    const inner = mockProcessor()
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test', _spanProcessor: inner })
+
+    processor.onEnd(makeSpan('gen_ai.chat', { 'gen_ai.input.messages': 'lorem ipsum '.repeat(350_000) }))
+
+    const forwarded = inner.onEnd.mock.calls[0][0] as ReadableSpan
+    expect(forwarded.attributes['$ai_content_removal_reason']).toBe('event_too_large')
+  })
+
+  it('drops a span still too large without its content', () => {
+    const inner = mockProcessor()
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test', _spanProcessor: inner })
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    processor.onEnd(makeSpan('gen_ai.chat', { 'custom.attribute': 'lorem ipsum '.repeat(450_000) }))
+
+    expect(inner.onEnd).not.toHaveBeenCalled()
+    warnSpy.mockRestore()
+  })
+})
+
+describe('PostHogSpanProcessor pending export bytes', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  const largeSpan = (i: number): ReadableSpan =>
+    makeSpan(`gen_ai.chat.${i}`, { 'gen_ai.input.messages': 'lorem ipsum '.repeat(300_000) })
+
+  it.each([false, true])(
+    'drops spans past the pending byte limit, counted as they ended, and warns once (privacy mode %s)',
+    async (privacyMode) => {
+      const exporter = mockExporter()
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const processor = new PostHogSpanProcessor({ projectToken: 'phc_test', privacyMode })
+
+      for (let i = 0; i < 40; i++) {
+        processor.onEnd(largeSpan(i))
+      }
+      await processor.forceFlush()
+
+      const exported = exporter.export.mock.calls.flatMap((call) => call[0])
+      expect(exported).toHaveLength(Math.floor(MAX_PENDING_EXPORT_BYTES / spanBytes(largeSpan(0))))
+      expect(warnSpy).toHaveBeenCalledTimes(1)
+      warnSpy.mockRestore()
+    }
+  )
+
+  it('counts the properties added from the request context', async () => {
+    const exporter = mockExporter()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const client = { getContext: () => ({ properties: { transcript: 'lorem ipsum '.repeat(250_000) } }) }
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test', client: client as any })
+
+    for (let i = 0; i < 40; i++) {
+      const span = makeSpan(`gen_ai.chat.${i}`)
+      processor.onStart(span as any, {} as any)
+      processor.onEnd(span)
+    }
+    await processor.forceFlush()
+
+    expect(exporter.export.mock.calls.flatMap((call) => call[0]).length).toBeLessThan(40)
+    warnSpy.mockRestore()
+  })
+
+  it('does not count unsampled spans, which are never exported', async () => {
+    const exporter = mockExporter()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+
+    for (let i = 0; i < 40; i++) {
+      processor.onEnd(unsampled(largeSpan(i)))
+    }
+    processor.onEnd(largeSpan(40))
+    await processor.forceFlush()
+
+    expect(exporter.export.mock.calls.flatMap((call) => call[0]).map((span) => span.name)).toEqual(['gen_ai.chat.40'])
+    warnSpy.mockRestore()
+  })
+
+  it('does not count spans past the batch queue, which the batch processor drops', async () => {
+    vi.stubEnv('OTEL_BSP_MAX_QUEUE_SIZE', '2')
+    vi.stubEnv('OTEL_BSP_MAX_EXPORT_BATCH_SIZE', '2')
+    const exporter = mockExporter()
+    const pending: ExportCallback[] = []
+    exporter.export.mockImplementation((_spans: ReadableSpan[], callback: ExportCallback) => pending.push(callback))
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+    for (let i = 0; i < 4; i++) {
+      processor.onEnd(makeSpan(`gen_ai.chat.small.${i}`))
+    }
+    for (let i = 0; i < 30; i++) {
+      processor.onEnd(largeSpan(i))
+    }
+    await flushWhileAnsweringExports(processor, pending)
+    exporter.export.mockImplementation((_spans: ReadableSpan[], callback: ExportCallback) => callback({ code: 0 }))
+
+    processor.onEnd(largeSpan(30))
+    await processor.forceFlush()
+
+    expect(exporter.export.mock.calls.at(-1)?.[0].map((span: ReadableSpan) => span.name)).toEqual(['gen_ai.chat.30'])
+    warnSpy.mockRestore()
+  })
+
+  it('admits spans again once their export settles', async () => {
+    const exporter = mockExporter()
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const processor = new PostHogSpanProcessor({ projectToken: 'phc_test' })
+    for (let i = 0; i < 40; i++) {
+      processor.onEnd(largeSpan(i))
+    }
+    await processor.forceFlush()
+    const before = exporter.export.mock.calls.flatMap((call) => call[0]).length
+
+    processor.onEnd(largeSpan(40))
+    await processor.forceFlush()
+
+    expect(exporter.export.mock.calls.flatMap((call) => call[0])).toHaveLength(before + 1)
+    warnSpy.mockRestore()
   })
 })
