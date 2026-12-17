@@ -24,6 +24,7 @@ const MAX_CONTENT_TEXT_LENGTH = 32_768
 // --- Truncation markers ---
 export const TRUNCATION_SUFFIX = '...'
 const REDACTED_VALUE = '[redacted]'
+const UNSERIALIZABLE = '[Unserializable]'
 
 type MutableEvent = Partial<Event | McpEvent> & Record<string, unknown>
 type MutableRecord = Record<string, unknown>
@@ -122,13 +123,6 @@ function visit(
     return Number.isNaN(value.getTime()) ? '[Invalid Date]' : value.toISOString()
   }
 
-  // What serializing the object sends, as JSON.stringify calls it once per value with its key: a
-  // model's toJSON can leave out fields, such as an email, that its own properties still hold.
-  if (!jsonResolved && typeof value === 'object' && typeof (value as { toJSON?: unknown }).toJSON === 'function') {
-    const json = (value as { toJSON: (key: string) => unknown }).toJSON(key)
-    return visit(json, remainingDepth, maxBreadth, maxStringLength, walk, key, true)
-  }
-
   // Objects and arrays from here — need depth/breadth/circular checks
   if (typeof value === 'object') {
     // Circular reference detection
@@ -142,20 +136,68 @@ function visit(
     }
 
     walk.memo.add(value)
-
-    let result: unknown
-    if (Array.isArray(value)) {
-      result = visitArray(value, remainingDepth - 1, maxBreadth, maxStringLength, walk)
-    } else {
-      result = visitObject(value as Record<string, unknown>, remainingDepth - 1, maxBreadth, maxStringLength, walk)
-    }
-
+    const result = visitSerialized(value, remainingDepth, maxBreadth, maxStringLength, walk, key, jsonResolved)
     walk.memo.delete(value)
     return result
   }
 
   // Fallback: coerce to string
   return String(value)
+}
+
+/**
+ * What serializing the object sends. A model's toJSON can leave out fields, such as an email, that
+ * its own properties still hold. The object stays on the path while its result is read, so a result
+ * that points back at it is circular. Undefined when toJSON omits the value, as JSON.stringify does.
+ */
+function visitSerialized(
+  value: object,
+  remainingDepth: number,
+  maxBreadth: number,
+  maxStringLength: number,
+  walk: Walk,
+  key: string,
+  jsonResolved: boolean
+): unknown {
+  let json: unknown = value
+  if (!jsonResolved) {
+    try {
+      json = resolveToJSON(value, key)
+    } catch {
+      return UNSERIALIZABLE
+    }
+  }
+  if (json === undefined) {
+    return undefined
+  }
+  if (json !== value) {
+    return visit(json, remainingDepth, maxBreadth, maxStringLength, walk, key, true)
+  }
+  return Array.isArray(value)
+    ? visitArray(value, remainingDepth - 1, maxBreadth, maxStringLength, walk)
+    : visitObject(value as Record<string, unknown>, remainingDepth - 1, maxBreadth, maxStringLength, walk)
+}
+
+/**
+ * What JSON.stringify sends for the value: its toJSON called with the key, or the value itself.
+ * Throws for a toJSON that returns a promise, whose rejection it observes so that it cannot end
+ * the process.
+ */
+export function resolveToJSON(value: object, key: string): unknown {
+  const { toJSON } = value as { toJSON?: unknown }
+  if (typeof toJSON !== 'function') {
+    return value
+  }
+  const json: unknown = toJSON.call(value, key)
+  if (isThenable(json)) {
+    json.then(undefined, () => {})
+    throw new TypeError('toJSON returned a promise; it must return synchronously')
+  }
+  return json
+}
+
+export function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return typeof (value as PromiseLike<unknown> | null)?.then === 'function'
 }
 
 function visitArray(
@@ -171,7 +213,7 @@ function visitArray(
       result.push('[MaxProperties ~]')
       break
     }
-    result.push(visit(arr[i], remainingDepth, maxBreadth, maxStringLength, walk, String(i)))
+    result.push(visit(arr[i], remainingDepth, maxBreadth, maxStringLength, walk, String(i)) ?? null)
   }
   return result
 }
@@ -205,7 +247,11 @@ function visitObject(
     if (key === '__proto__') {
       continue
     }
-    result[key] = visit(obj[key], remainingDepth, maxBreadth, maxStringLength, walk, key)
+    const visited = visit(obj[key], remainingDepth, maxBreadth, maxStringLength, walk, key)
+    if (visited === undefined) {
+      continue
+    }
+    result[key] = visited
     count++
   }
 
@@ -443,6 +489,9 @@ function setNestedValue(obj: unknown, path: string[], value: unknown): void {
   }
 }
 
+/** Host properties, then the client's capabilities. */
+const OPTIONAL_FIELDS = ['properties', 'clientCapabilities'] as const
+
 // Not `inputResponses`: it is two levels of short strings, and collapsing it loses the user's choices.
 const REDUCIBLE_FIELDS = ['parameters', 'response', 'identifyActorData', 'error', 'inputRequests'] as const
 /** Deep enough to keep each request's method, however little room is left. */
@@ -482,11 +531,13 @@ function truncateToSize(event: MutableEvent): MutableEvent {
     jsonByteSize(truncated) <= MAX_EVENT_BYTES
       ? truncated
       : truncateLargestFields(shortenRoundNames(smallest), MAX_EVENT_BYTES)
-  // An optional property that is dropped whole, never shortened: a cut token
-  // would name a capability the client never declared. Dropped only when that
-  // makes the event fit, since an absent property says the request declared none.
-  if (fitted.clientCapabilities !== undefined && jsonByteSize(fitted) > MAX_EVENT_BYTES) {
-    const without = truncateToSize({ ...event, clientCapabilities: undefined })
+  // An optional property that is dropped whole once its long strings are cut: a cut token would
+  // name a capability the client never declared, and host properties of many short values have
+  // no string to cut. Dropped only when that makes the event fit, since an absent
+  // property says the request declared none.
+  const optional = OPTIONAL_FIELDS.find((field) => fitted[field] !== undefined)
+  if (optional && jsonByteSize(fitted) > MAX_EVENT_BYTES) {
+    const without = truncateToSize({ ...event, [optional]: undefined })
     return jsonByteSize(without) <= MAX_EVENT_BYTES ? without : fitted
   }
   return fitted

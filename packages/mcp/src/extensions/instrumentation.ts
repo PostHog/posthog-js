@@ -87,6 +87,7 @@ import { getFeedbackToolDescriptor, resolveCollectFeedbackOptions, SEND_FEEDBACK
 import { getReportMissingToolDescriptor, resolveMissingCapabilityToolName } from './tools'
 import { applyResolvedMetadata, isToolResultError } from './tracing-helpers'
 import { getToolInputProperties } from './tool-input'
+import { isThenable } from './truncation'
 
 /**
  * Single instrumentation core shared by the low-level (`Server`) and high-level
@@ -419,10 +420,6 @@ function applyResultProperties(
   } catch (e) {
     data.logger(`resultProperties callback error: ${e}`)
   }
-}
-
-function isThenable(value: unknown): value is PromiseLike<unknown> {
-  return typeof (value as PromiseLike<unknown> | null)?.then === 'function'
 }
 
 const NO_CONVERSATION: ConversationIdResolution = { minted: false, conversationId: undefined }
