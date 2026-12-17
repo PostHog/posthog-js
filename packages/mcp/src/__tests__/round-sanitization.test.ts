@@ -11,6 +11,7 @@ describe('sanitizeBounded', () => {
       return text
     })
 
+    expect(read).not.toHaveLength(0)
     expect(Math.max(...read)).toBeLessThanOrEqual(limit + SCAN_MARGIN)
   })
 })

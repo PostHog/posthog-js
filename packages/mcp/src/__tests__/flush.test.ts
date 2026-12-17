@@ -319,16 +319,18 @@ describe('PostHogMCP', () => {
 
   it('keeps the shutdown deadline when the pipeline is slower than it', async () => {
     vi.useFakeTimers()
-    const pipelineMs = 1000
-    const { posthog, sent, restore } = slowPipelineClient(pipelineMs)
+    const deadlineMs = 50
+    const { posthog, sent, restore } = slowPipelineClient(1000)
 
     try {
       posthog.captureToolCall({ toolName: 'search_docs', isError: false, distinctId: 'user_123' })
       let stopped = false
-      void posthog.shutdown(50).then(() => {
+      void posthog.shutdown(deadlineMs).then(() => {
         stopped = true
       })
-      await vi.advanceTimersByTimeAsync(pipelineMs - 1)
+      // posthog-node's own shutdown gets the 0 ms left, and fake timers run a
+      // 0 ms timeout that is set during a tick 1 ms later.
+      await vi.advanceTimersByTimeAsync(deadlineMs + 1)
 
       expect({ stopped, sent: sent() }).toEqual({ stopped: true, sent: [] })
     } finally {
