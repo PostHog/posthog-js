@@ -65,7 +65,7 @@ import {
     CaptureLogOptions,
     CaptureOptions,
     CaptureResult,
-    Compression,
+    type Compression,
     ConfigDefaults,
     EarlyAccessFeatureCallback,
     EarlyAccessFeatureStage,
@@ -115,6 +115,7 @@ import {
     setSurveySeenOnLocalStorage,
 } from '@posthog/browser-common/utils/survey-utils'
 import {
+    Compression as CoreCompression,
     isEmptyString,
     isFunction,
     isKnownUnsafeEditableEvent,
@@ -1134,7 +1135,7 @@ export class PostHog implements PostHogInterface {
             logger.error('on_xhr_error is deprecated. Use on_request_error instead')
         }
 
-        this.compression = config.disable_compression ? undefined : Compression.GZipJS
+        this.compression = config.disable_compression ? undefined : CoreCompression.GZipJS
 
         const persistenceDisabled = this._is_persistence_disabled()
         const allowDisabledRead = !this._inCookielessMode()
@@ -1645,10 +1646,10 @@ export class PostHog implements PostHogInterface {
         if (result.ok) {
             const config = result.config
             if (config.supportedCompression && !this.config.disable_compression) {
-                this.compression = includes(config['supportedCompression'], Compression.GZipJS)
-                    ? Compression.GZipJS
-                    : includes(config['supportedCompression'], Compression.Base64)
-                      ? Compression.Base64
+                this.compression = includes(config['supportedCompression'], CoreCompression.GZipJS)
+                    ? CoreCompression.GZipJS
+                    : includes(config['supportedCompression'], CoreCompression.Base64)
+                      ? CoreCompression.Base64
                       : undefined
             }
 
