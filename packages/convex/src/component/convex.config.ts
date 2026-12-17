@@ -18,9 +18,12 @@ export default defineComponent('posthog', {
     POSTHOG_PERSONAL_API_KEY: v.optional(v.string()),
     /**
      * Polling interval for the local-evaluation refresh, in whole seconds. Optional (defaults
-     * to 60). Convex component env vars are string-typed on the wire and only forwarded at
-     * runtime, so it's read by the self-rescheduling refresh loop in `lib.ts` rather than at
-     * cron-registration time — invalid values log a warning and fall back to the default.
+     * to 30). The minimum is 5; a lower value, including a negative one, is raised to 5 with a
+     * warning. Set to `"0"` to disable automatic polling: the refresh loop stops, a warning says
+     * so, and definitions refresh only when you call `reloadFeatureFlags()`. Convex component env
+     * vars are string-typed on the wire and only forwarded at runtime, so it's read by the
+     * self-rescheduling refresh loop in `lib.ts` rather than at cron-registration time — invalid
+     * values log a warning and fall back to the default.
      */
     POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS: v.optional(v.string()),
     /**
