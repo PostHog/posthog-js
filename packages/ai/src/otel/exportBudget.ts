@@ -1,7 +1,6 @@
 import type { ReadableSpan } from './types'
 
 import { MAX_PENDING_EXPORT_BYTES } from './constants'
-import { spanBytes } from './size'
 
 /**
  * Admits spans into the export pipeline while the bytes waiting to be exported stay under
@@ -18,9 +17,10 @@ export class PendingExportBudget {
   // reaches the exporter, so it would never be released here.
   constructor(private readonly maxQueuedSpans: number) {}
 
-  admit(span: ReadableSpan): boolean {
-    const bytes = spanBytes(span)
-    if (this.queuedSpans >= this.maxQueuedSpans || this.pendingBytes + bytes > MAX_PENDING_EXPORT_BYTES) {
+  admit(span: ReadableSpan, bytes: number): boolean {
+    // A span over the limit on its own still goes out when nothing else waits, stripped by fitSpan.
+    const overBytes = this.pendingBytes > 0 && this.pendingBytes + bytes > MAX_PENDING_EXPORT_BYTES
+    if (this.queuedSpans >= this.maxQueuedSpans || overBytes) {
       if (!this.warned) {
         this.warned = true
         console.warn(

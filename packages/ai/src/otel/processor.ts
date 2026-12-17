@@ -12,6 +12,7 @@ import { warnIfPostHogAiGatewayOtelAttributes } from '../gatewayWarning'
 import { MAX_SPANS_PER_REQUEST } from './constants'
 import { SerialSpanExporter } from './serialExporter'
 import { PendingExportBudget } from './exportBudget'
+import { spanBytes } from './size'
 
 const DEFAULT_OTEL_HOST = 'https://us.i.posthog.com'
 const DEFAULT_MAX_QUEUE_SIZE = 2048
@@ -206,11 +207,12 @@ export class PostHogSpanProcessor implements SpanProcessor {
   }
 
   // BatchSpanProcessor queues only sampled spans, so only those are counted against the budget.
-  private admit(span: ReadableSpan): boolean {
-    if (!this.budget || (span.spanContext().traceFlags & TraceFlags.SAMPLED) === 0) {
+  // The prepared copy keeps the ended span alive through its prototype, so the ended span's size is charged.
+  private admit(prepared: ReadableSpan, ended: ReadableSpan): boolean {
+    if (!this.budget || (prepared.spanContext().traceFlags & TraceFlags.SAMPLED) === 0) {
       return true
     }
-    return this.budget.admit(span)
+    return this.budget.admit(prepared, spanBytes(ended))
   }
 
   onStart(span: Span, parentContext: Context): void {
@@ -234,7 +236,7 @@ export class PostHogSpanProcessor implements SpanProcessor {
         privacyMode: isPrivacyModeEnabled(this.client, this.privacyMode),
         fullAiCapture: this.fullAiCaptureEnabled(),
       })
-      if (prepared && this.admit(prepared)) {
+      if (prepared && this.admit(prepared, span)) {
         this.inner.onEnd(prepared)
       }
     }
