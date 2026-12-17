@@ -133,7 +133,9 @@ function _getCampaignParamsFromCookie(): Record<string, string> {
 // Match on the referrer's host only, so a path or query that mentions a search engine
 // (e.g. https://github.com/google/zx) is not read as a search referral.
 const SEARCH_ENGINES: [string, RegExp][] = [
-    ['google', /^https?:\/\/([^/?#]*\.)?google\.[^/?#]+([/?#]|$)/i],
+    // A Google host ends in google.<tld>, google.co.<cc> or google.com.<cc>, so hosts such as
+    // google.com.evil.io or google.github.io are not read as Google.
+    ['google', /^https?:\/\/([^/?#]*\.)?google\.([a-z]{2,3}|co\.[a-z]{2}|com\.[a-z]{2})([/?#:]|$)/i],
     ['bing', /^https?:\/\/([^/?#]*\.)?bing\.com([/?#:]|$)/i],
     ['yahoo', /^https?:\/\/([^/?#]*\.)?yahoo\.com([/?#:]|$)/i],
     ['duckduckgo', /^https?:\/\/([^/?#]*\.)?duckduckgo\.com([/?#:]|$)/i],
