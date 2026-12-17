@@ -404,7 +404,8 @@ describe('Next.js registerPostHog integration with shared node client cache', ()
             expect(rendered.props.options.api_host).toBe(host)
             expect(JSON.stringify(rendered.props.options)).not.toContain('phx_server_only_secret')
 
-            // Explicit clientOptions.api_host still takes precedence over registered server host.
+            // Explicit clientOptions.api_host still takes precedence over registered server host,
+            // and ui_host derives from the registered server host when api_host is a relative proxy path.
             const proxied = (await PostHogProvider({
                 children: 'child',
                 clientOptions: { api_host: '/ingest' },
@@ -413,6 +414,7 @@ describe('Next.js registerPostHog integration with shared node client cache', ()
             }
             expect(proxied.props.projectToken).toBe(projectToken)
             expect(proxied.props.options.api_host).toBe('/ingest')
+            expect(proxied.props.options.ui_host).toBe(host)
 
             expect(nodeCache?.size).toBe(1)
             expect(errorSpy).not.toHaveBeenCalled()
@@ -420,6 +422,110 @@ describe('Next.js registerPostHog integration with shared node client cache', ()
         } finally {
             errorSpy.mockRestore()
             warnSpy.mockRestore()
+        }
+    })
+
+    it('prefers registered project host over absolute NEXT_PUBLIC_POSTHOG_HOST in PostHogProvider and derives EU ui_host for reverse proxy', async () => {
+        const { fetch } = createRecordingFetch()
+        process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://us.i.posthog.com'
+
+        await registerPostHog({
+            projectToken: 'phc_eu_override',
+            host: 'https://eu.i.posthog.com',
+            serverOptions: { fetch, enableExceptionAutocapture: false },
+        })
+
+        // Absolute NEXT_PUBLIC_POSTHOG_HOST does not override the project's registered EU host.
+        const direct = (await PostHogProvider({
+            projectToken: 'phc_eu_override',
+            children: 'child',
+        })) as unknown as { props: { options: Record<string, unknown> } }
+        expect(direct.props.options.api_host).toBe('https://eu.i.posthog.com')
+
+        // Reverse-proxy api_host derives EU ui_host from the registered host (not the US env host).
+        const proxied = (await PostHogProvider({
+            projectToken: 'phc_eu_override',
+            clientOptions: { api_host: '/ingest' },
+            children: 'child',
+        })) as unknown as { props: { options: Record<string, unknown> } }
+        expect(proxied.props.options.api_host).toBe('/ingest')
+        expect(proxied.props.options.ui_host).toBe('https://eu.posthog.com')
+
+        // Relative NEXT_PUBLIC_POSTHOG_HOST ('/ingest') keeps the proxy path and derives EU ui_host.
+        process.env.NEXT_PUBLIC_POSTHOG_HOST = '/ingest'
+        const envProxied = (await PostHogProvider({
+            projectToken: 'phc_eu_override',
+            children: 'child',
+        })) as unknown as { props: { options: Record<string, unknown> } }
+        expect(envProxied.props.options.api_host).toBe('/ingest')
+        expect(envProxied.props.options.ui_host).toBe('https://eu.posthog.com')
+    })
+
+    it('strips URL hashes in bare onRequestError even when a lazy client with disableCaptureUrlHashes is still initializing', async () => {
+        process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = 'phc_cold_start_hash_race'
+        const { fetch, calls } = createRecordingFetch()
+
+        const configuredHandler = createOnRequestError({
+            serverOptions: {
+                host: 'https://race.posthog.test',
+                fetch,
+                disableCompression: true,
+                flushAt: 1,
+                disableCaptureUrlHashes: true,
+            },
+        })
+
+        await Promise.all([
+            configuredHandler(
+                new Error('err 1'),
+                { method: 'GET', path: '/first?a=1#token1', headers: { host: 'app.example.com' } },
+                { routeType: 'route' }
+            ),
+            onRequestError(
+                new Error('err 2'),
+                { method: 'GET', path: '/second?b=2#access_token=secret', headers: { host: 'app.example.com' } },
+                { routeType: 'route' }
+            ),
+        ])
+
+        const exceptionEvents = calls
+            .filter((c) => c.body)
+            .flatMap(
+                (c) =>
+                    (
+                        JSON.parse(c.body as string) as {
+                            batch?: Array<{ event?: string; properties?: Record<string, unknown> }>
+                        }
+                    ).batch ?? []
+            )
+            .filter((e) => e.event === '$exception')
+
+        expect(exceptionEvents).toHaveLength(2)
+        for (const event of exceptionEvents) {
+            expect(String(event.properties?.$pathname ?? '')).not.toContain('#')
+            expect(String(event.properties?.$current_url ?? '')).not.toContain('#')
+        }
+    })
+
+    it('does not log a self-conflict error on initial registerPostHog when canonical and deprecated aliases both appear', async () => {
+        const { fetch } = createRecordingFetch()
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+        try {
+            await registerPostHog({
+                projectToken: 'phc_alias_self_check',
+                host: 'https://alias.posthog.test',
+                serverOptions: {
+                    fetch,
+                    enableExceptionAutocapture: false,
+                    disableCaptureUrlHashes: false,
+                    disable_capture_url_hashes: true,
+                },
+            })
+
+            expect(errorSpy).not.toHaveBeenCalled()
+        } finally {
+            errorSpy.mockRestore()
         }
     })
 

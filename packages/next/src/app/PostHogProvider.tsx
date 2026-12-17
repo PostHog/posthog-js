@@ -10,7 +10,6 @@ import {
     getProjectTokenOption,
     isUsableClientProjectToken,
     normalizeConfigValue,
-    resolveHost,
     resolveUiHost,
     type ProjectTokenOptions,
 } from '../shared/config.js'
@@ -89,8 +88,16 @@ export async function PostHogProvider({
         return <>{children}</>
     }
 
-    const host = resolveHost(clientOptions?.api_host) ?? getRegisteredNodeHost(projectToken) ?? DEFAULT_API_HOST
-    const uiHost = resolveUiHost(host, clientOptions?.ui_host)
+    const envHost = normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_HOST)
+    const isRelativeEnvHost = Boolean(envHost?.startsWith('/') && !envHost.startsWith('//'))
+    const registeredHost = getRegisteredNodeHost(projectToken)
+    const host =
+        normalizeConfigValue(clientOptions?.api_host) ??
+        (isRelativeEnvHost ? envHost : undefined) ??
+        registeredHost ??
+        envHost ??
+        DEFAULT_API_HOST
+    const uiHost = resolveUiHost(host, clientOptions?.ui_host, registeredHost)
     const resolvedOptions: Partial<PostHogConfig> = {
         ...NEXTJS_CLIENT_DEFAULTS,
         ...clientOptions,
