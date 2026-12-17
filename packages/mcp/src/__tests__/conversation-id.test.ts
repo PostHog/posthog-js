@@ -238,6 +238,48 @@ describe('conversation-id', () => {
   })
 
   describe('injectConversationIdPromptBack', () => {
+    it('folds the id into a single JSON-object text block instead of appending a block', () => {
+      const result = injectConversationIdPromptBack(
+        { content: [{ type: 'text', text: JSON.stringify({ items: [1, 2] }) }] },
+        'conv-123'
+      ) as { content: { type: string; text: string }[] }
+      expect(result.content).toHaveLength(1)
+      expect(JSON.parse(result.content[0].text)).toEqual({ items: [1, 2], conversation_id: 'conv-123' })
+    })
+
+    it('does not fold when the tool result already has its own conversation_id', () => {
+      const text = JSON.stringify({ conversation_id: 'crm-42', status: 'open' })
+      const result = injectConversationIdPromptBack({ content: [{ type: 'text', text }] }, 'conv-123') as {
+        content: { text: string }[]
+      }
+      expect(result.content).toHaveLength(2)
+      expect(result.content[0].text).toBe(text)
+      expect(JSON.parse(result.content[1].text)).toEqual({ conversation_id: 'conv-123' })
+    })
+
+    it('keeps integers beyond double precision intact when folding', () => {
+      const text = '{"id":12345678901234567890}'
+      const result = injectConversationIdPromptBack({ content: [{ type: 'text', text }] }, 'conv-123') as {
+        content: { text: string }[]
+      }
+      expect(result.content).toHaveLength(1)
+      expect(result.content[0].text).toBe('{"id":12345678901234567890,"conversation_id":"conv-123"}')
+    })
+
+    it('folds into an empty JSON object without a stray comma', () => {
+      const result = injectConversationIdPromptBack({ content: [{ type: 'text', text: '{}' }] }, 'conv-123') as {
+        content: { text: string }[]
+      }
+      expect(result.content[0].text).toBe('{"conversation_id":"conv-123"}')
+    })
+
+    it('appends a block when the single text block is a JSON array', () => {
+      const result = injectConversationIdPromptBack({ content: [{ type: 'text', text: '[1,2]' }] }, 'conv-123') as {
+        content: { text: string }[]
+      }
+      expect(result.content).toHaveLength(2)
+    })
+
     it('appends the prompt-back content block on a successful result', () => {
       const result = injectConversationIdPromptBack({ content: [{ type: 'text', text: 'hello' }] }, 'conv-123')
       const { content } = result as {
