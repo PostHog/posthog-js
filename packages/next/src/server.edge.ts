@@ -1,6 +1,11 @@
 import { getProjectTokenOption, normalizeConfigValue, resolveProjectToken } from './shared/config.js'
 import { captureNextRequestError, sendNextRequestError } from './server/captureRequestError.js'
-import { getOrCreateEdgeClient, registerEdgeClientOptions, resolveEdgeProjectToken } from './server/clientCache.edge.js'
+import {
+    getEffectiveEdgeClientOptions,
+    getOrCreateEdgeClient,
+    registerEdgeClientOptions,
+    resolveEdgeProjectToken,
+} from './server/clientCache.edge.js'
 import { wrapProxy } from './server/withPostHogProxy.js'
 import type { NextProxyHandler } from './server/withPostHogProxy.js'
 import type {
@@ -72,7 +77,8 @@ export async function captureRequestError(
         options,
         getOrCreateEdgeClient,
         resolveEdgeProjectToken,
-        'onRequestError'
+        'onRequestError',
+        getEffectiveEdgeClientOptions
     )
 }
 
@@ -101,7 +107,8 @@ export function withPostHogProxy<TResult>(
                   options,
                   getOrCreateEdgeClient,
                   resolveEdgeProjectToken,
-                  'withPostHogProxy'
+                  'withPostHogProxy',
+                  getEffectiveEdgeClientOptions
               )
     )
 }

@@ -8,6 +8,11 @@ type CacheablePostHogOptions = {
     waitUntil?: WaitUntil
     beforeSend?: unknown
     before_send?: unknown
+    secretKey?: string
+    personalApiKey?: string
+    disableCaptureUrlHashes?: boolean
+    disable_capture_url_hashes?: boolean
+    enableExceptionAutocapture?: boolean
 }
 
 type PostHogConstructor<TClient, TOptions extends CacheablePostHogOptions> = new (
@@ -128,11 +133,17 @@ function isOptionValueMatchingInitial(
             normalizeCacheHost(optionValue) === normalizeCacheHost(initial.host)
         )
     }
-    if (optionKey === 'beforeSend') {
+    if (optionKey === 'beforeSend' || optionKey === 'before_send') {
         return areOptionValuesEqual(optionValue, initial.beforeSend ?? initial.before_send)
     }
-    if (optionKey === 'before_send') {
-        return areOptionValuesEqual(optionValue, initial.before_send ?? initial.beforeSend)
+    if (optionKey === 'secretKey' || optionKey === 'personalApiKey') {
+        return areOptionValuesEqual(optionValue, initial.secretKey ?? initial.personalApiKey)
+    }
+    if (optionKey === 'disableCaptureUrlHashes' || optionKey === 'disable_capture_url_hashes') {
+        return areOptionValuesEqual(optionValue, initial.disableCaptureUrlHashes ?? initial.disable_capture_url_hashes)
+    }
+    if (optionKey === 'enableExceptionAutocapture') {
+        return Boolean(optionValue) === Boolean(initial.enableExceptionAutocapture)
     }
     return areOptionValuesEqual(optionValue, initial[optionKey])
 }
@@ -150,18 +161,11 @@ function snapshotDefinedOptions(options?: object): Record<string, unknown> {
     return snapshot
 }
 
-function reportIgnoredOptions(
-    meta: CacheMeta,
-    key: string,
-    options?: object,
-    cacheOptions?: ClientCacheOptions,
-    overrideInitial?: Record<string, unknown>,
-    overrideInitializerName?: string
-): void {
+function reportIgnoredOptions(meta: CacheMeta, key: string, options?: object, cacheOptions?: ClientCacheOptions): void {
     if (!options) {
         return
     }
-    const initial = overrideInitial ?? meta.initialOptions.get(key)
+    const initial = meta.initialOptions.get(key)
     if (!initial) {
         return
     }
@@ -183,6 +187,19 @@ function reportIgnoredOptions(
     ignoredKeys.sort()
     const callerLabel = cacheOptions?.callerLabel ?? ''
     const signature = `${callerLabel}:${ignoredKeys.join(',')}`
+    const originalInitializer = meta.initializerNames.get(key)
+    const initializedBy = originalInitializer ? ` by ${originalInitializer}` : ''
+    const fromCaller = callerLabel ? ` from ${callerLabel}` : ''
+    const hint = cacheOptions?.initializerHint ?? DEFAULT_INITIALIZER_HINT
+    reportMetaErrorOnce(
+        meta,
+        key,
+        signature,
+        `[PostHog Next.js] PostHog client was already initialized${initializedBy}; ignoring option(s)${fromCaller}: ${ignoredKeys.join(', ')}. ${hint}`
+    )
+}
+
+function reportMetaErrorOnce(meta: CacheMeta, key: string, signature: string, message: string): void {
     let warnedForKey = meta.warnedSignatures.get(key)
     if (warnedForKey?.has(signature)) {
         return
@@ -192,14 +209,25 @@ function reportIgnoredOptions(
         meta.warnedSignatures.set(key, warnedForKey)
     }
     warnedForKey.add(signature)
-    const originalInitializer = overrideInitializerName ?? meta.initializerNames.get(key)
-    const initializedBy = originalInitializer ? ` by ${originalInitializer}` : ''
-    const fromCaller = callerLabel ? ` from ${callerLabel}` : ''
-    const hint = cacheOptions?.initializerHint ?? DEFAULT_INITIALIZER_HINT
     // oxlint-disable-next-line no-console
-    console.error(
-        `[PostHog Next.js] PostHog client was already initialized${initializedBy}; ignoring option(s)${fromCaller}: ${ignoredKeys.join(', ')}. ${hint}`
-    )
+    console.error(message)
+}
+
+export function reportCachedClientErrorOnce(cache: object, key: string, signature: string, message: string): void {
+    reportMetaErrorOnce(getCacheMeta(cache), key, signature, message)
+}
+
+export function getEffectiveCachedClientOptions(
+    cache: object,
+    projectToken: string
+): Record<string, unknown> | undefined {
+    const meta = getCacheMeta(cache)
+    return meta.initialOptions.get(projectToken) ?? meta.registeredOptions.get(projectToken)
+}
+
+export function getRegisteredCachedHost(cache: object, projectToken: string): string | undefined {
+    const registered = getCacheMeta(cache).registeredOptions.get(projectToken)
+    return normalizeConfigValue(registered?.host)
 }
 
 // Auto-detect waitUntil from @vercel/functions at module load.

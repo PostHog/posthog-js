@@ -4,17 +4,18 @@ import { isUndefined } from '@posthog/core'
 import { ClientPostHogProvider } from '../client/ClientPostHogProvider.js'
 import { cookies } from 'next/headers.js'
 import type { PostHogOptions } from 'posthog-node'
-import { getOrCreateNodeClient, resolveNodeProjectToken } from '../server/clientCache.node.js'
+import { getOrCreateNodeClient, getRegisteredNodeHost, resolveNodeProjectToken } from '../server/clientCache.node.js'
 import { awaitRequestIO } from '../server/requestIO.js'
 import {
     NEXTJS_CLIENT_DEFAULTS,
     getProjectTokenOption,
     isUsableClientProjectToken,
     normalizeConfigValue,
-    resolveHostOrDefault,
+    resolveHost,
     resolveUiHost,
     type ProjectTokenOptions,
 } from '../shared/config.js'
+import { DEFAULT_API_HOST } from '../shared/constants.js'
 import { readPostHogCookie, isOptedOut } from '../shared/cookie.js'
 
 type AllFlagsOptions = {
@@ -89,7 +90,7 @@ export async function PostHogProvider({
         return <>{children}</>
     }
 
-    const host = resolveHostOrDefault(clientOptions?.api_host)
+    const host = resolveHost(clientOptions?.api_host) ?? getRegisteredNodeHost(projectToken) ?? DEFAULT_API_HOST
     const uiHost = resolveUiHost(host, clientOptions?.ui_host)
     const resolvedOptions: Partial<PostHogConfig> = {
         ...NEXTJS_CLIENT_DEFAULTS,

@@ -33,7 +33,10 @@ export interface OnRequestErrorBeforeCaptureContext {
 }
 
 export interface OnRequestErrorOptions extends ProjectTokenOptions {
-    /** PostHog host. Defaults to NEXT_PUBLIC_POSTHOG_HOST, then https://us.i.posthog.com. */
+    /**
+     * PostHog host. When omitted, inherits the registered client's host from `registerPostHog()`,
+     * or falls back to `NEXT_PUBLIC_POSTHOG_HOST` then `https://us.i.posthog.com`.
+     */
     host?: string
     /**
      * Additional posthog-node options for the server-side client.

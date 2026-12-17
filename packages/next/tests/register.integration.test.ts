@@ -396,12 +396,23 @@ describe('Next.js registerPostHog integration with shared node client cache', ()
             await onRequestError(new Error('sole request error'), { method: 'GET', path: '/sole', headers: {} }, {})
             expect(calls.some((c) => (c.body ?? '').includes('sole request error'))).toBe(true)
 
-            // PostHogProvider resolves the sole registered phc_ token without forwarding serverOptions.
+            // PostHogProvider resolves the sole registered phc_ token and host without forwarding serverOptions.
             const rendered = (await PostHogProvider({ children: 'child' })) as unknown as {
                 props: { projectToken: string; options: Record<string, unknown> }
             }
             expect(rendered.props.projectToken).toBe(projectToken)
+            expect(rendered.props.options.api_host).toBe(host)
             expect(JSON.stringify(rendered.props.options)).not.toContain('phx_server_only_secret')
+
+            // Explicit clientOptions.api_host still takes precedence over registered server host.
+            const proxied = (await PostHogProvider({
+                children: 'child',
+                clientOptions: { api_host: '/ingest' },
+            })) as unknown as {
+                props: { projectToken: string; options: Record<string, unknown> }
+            }
+            expect(proxied.props.projectToken).toBe(projectToken)
+            expect(proxied.props.options.api_host).toBe('/ingest')
 
             expect(nodeCache?.size).toBe(1)
             expect(errorSpy).not.toHaveBeenCalled()
@@ -409,6 +420,98 @@ describe('Next.js registerPostHog integration with shared node client cache', ()
         } finally {
             errorSpy.mockRestore()
             warnSpy.mockRestore()
+        }
+    })
+
+    it('honors disableCaptureUrlHashes configured via registerPostHog in bare onRequestError and ignores conflicting downstream values', async () => {
+        const projectToken = 'phc_hash_strip_registered'
+        const host = 'https://hash-strip.posthog.test'
+        const { fetch, calls } = createRecordingFetch()
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+        try {
+            await registerPostHog({
+                projectToken,
+                host,
+                serverOptions: {
+                    fetch,
+                    disableCompression: true,
+                    flushAt: 1,
+                    enableExceptionAutocapture: false,
+                    disableCaptureUrlHashes: true,
+                },
+            })
+
+            await onRequestError(
+                new Error('auth callback failed'),
+                {
+                    method: 'GET',
+                    path: '/callback?code=1#access_token=secret123',
+                    headers: { host: 'app.example.com' },
+                },
+                { routeType: 'route', routePath: '/callback' }
+            )
+
+            // Conflicting downstream disableCaptureUrlHashes: false is ignored and logged.
+            const legacyHandler = createOnRequestError({
+                projectToken,
+                serverOptions: { disableCaptureUrlHashes: false },
+            })
+            await legacyHandler(
+                new Error('second callback failed'),
+                { method: 'GET', path: '/second?code=2#secret_fragment', headers: { host: 'app.example.com' } },
+                { routeType: 'route', routePath: '/second' }
+            )
+
+            const exceptionEvents = calls
+                .filter((c) => c.body)
+                .flatMap(
+                    (c) =>
+                        (
+                            JSON.parse(c.body as string) as {
+                                batch?: Array<{ event?: string; properties?: Record<string, unknown> }>
+                            }
+                        ).batch ?? []
+                )
+                .filter((e) => e.event === '$exception')
+
+            expect(exceptionEvents).toHaveLength(2)
+            expect(exceptionEvents[0]?.properties?.$pathname).toBe('/callback')
+            expect(exceptionEvents[0]?.properties?.$request_path).toBe('/callback')
+            expect(exceptionEvents[0]?.properties?.$current_url).toBe('https://app.example.com/callback')
+            expect(exceptionEvents[1]?.properties?.$pathname).toBe('/second')
+            expect(exceptionEvents[1]?.properties?.$current_url).toBe('https://app.example.com/second')
+
+            expect(errorSpy).toHaveBeenCalledTimes(1)
+            expect(String(errorSpy.mock.calls[0]?.[0] ?? '')).toContain('disableCaptureUrlHashes')
+        } finally {
+            errorSpy.mockRestore()
+        }
+    })
+
+    it('deduplicates the missing-enableExceptionAutocapture error on repeated late registerPostHog calls and does not error when late registerPostHog sets false', async () => {
+        const { fetch } = createRecordingFetch()
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+        try {
+            // Case A: lazy client followed by late registerPostHog with enableExceptionAutocapture: false -> no error
+            await getOrCreateNodeClient('phc_late_false', { fetch }, { callerLabel: 'createPostHog' })
+            await registerPostHog({
+                projectToken: 'phc_late_false',
+                serverOptions: { fetch, enableExceptionAutocapture: false },
+            })
+            expect(errorSpy).not.toHaveBeenCalled()
+
+            // Case B: lazy client followed by repeated late registerPostHog with default true -> logged once
+            await getOrCreateNodeClient('phc_late_true', { fetch }, { callerLabel: 'createPostHog' })
+            await registerPostHog({ projectToken: 'phc_late_true', serverOptions: { fetch } })
+            await registerPostHog({ projectToken: 'phc_late_true', serverOptions: { fetch } })
+            expect(errorSpy).toHaveBeenCalledTimes(1)
+            expect(String(errorSpy.mock.calls[0]?.[0] ?? '')).toContain(
+                'already initialized without enableExceptionAutocapture'
+            )
+        } finally {
+            errorSpy.mockRestore()
         }
     })
 
