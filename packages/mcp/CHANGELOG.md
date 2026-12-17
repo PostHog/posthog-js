@@ -1,5 +1,12 @@
 # @posthog/mcp
 
+## 1.16.2
+
+### Patch Changes
+
+- [#6248](https://github.com/PostHog/posthog-js/pull/6248) [`4e06f55`](https://github.com/PostHog/posthog-js/commit/4e06f55d76354ab67bd4dd38eee63bde31e6afa2) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - fix: return the conversation_id inside a single JSON-object tool result instead of as a second content block, which some clients (Gemini) drop
+  (2026-12-17)
+
 ## 1.16.1
 
 ### Patch Changes
