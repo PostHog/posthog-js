@@ -1,5 +1,12 @@
 # @posthog/browser-common
 
+## 0.16.12
+
+### Patch Changes
+
+- [#6178](https://github.com/PostHog/posthog-js/pull/6178) [`9bc952b`](https://github.com/PostHog/posthog-js/commit/9bc952b5e9d069b3be36da762ed5358258c67111) Thanks [@itsvedantkumar](https://github.com/itsvedantkumar)! - Show a survey's open choice label as written, so existing open choices lose the colon that was always added ("Other:" now shows as "Other"); to keep it, add the colon to the choice text.
+  (2026-12-17)
+
 ## 0.16.11
 
 ### Patch Changes

@@ -1,5 +1,19 @@
 # posthog-js
 
+## 1.466.0
+
+### Minor Changes
+
+- [#6198](https://github.com/PostHog/posthog-js/pull/6198) [`f126d80`](https://github.com/PostHog/posthog-js/commit/f126d80fae6841da9e57ce3decddad05c99b4eb1) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Promote `extensionClasses` to a supported config option and deprecate `__extensionClasses`.
+  (2026-12-17)
+
+### Patch Changes
+
+- [#6178](https://github.com/PostHog/posthog-js/pull/6178) [`9bc952b`](https://github.com/PostHog/posthog-js/commit/9bc952b5e9d069b3be36da762ed5358258c67111) Thanks [@itsvedantkumar](https://github.com/itsvedantkumar)! - Show a survey's open choice label as written, so existing open choices lose the colon that was always added ("Other:" now shows as "Other"); to keep it, add the colon to the choice text.
+  (2026-12-17)
+- Updated dependencies [[`9bc952b`](https://github.com/PostHog/posthog-js/commit/9bc952b5e9d069b3be36da762ed5358258c67111)]:
+  - @posthog/browser-common@0.16.12
+
 ## 1.465.2
 
 ### Patch Changes
