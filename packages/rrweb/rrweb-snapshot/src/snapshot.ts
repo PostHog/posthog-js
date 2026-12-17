@@ -1152,7 +1152,12 @@ function serializeElementNode(
   // when a canvas mask provider is configured, canvas pixels only ever reach
   // the payload through the masked frame stream — serializing them here would
   // bypass the masking
-  if (tagName === 'canvas' && recordCanvas && !canvasMaskingConfigured?.()) {
+  if (
+    tagName === 'canvas' &&
+    recordCanvas &&
+    !needBlock &&
+    !canvasMaskingConfigured?.()
+  ) {
     // `toDataURL` throws a SecurityError on a canvas the page tainted with a
     // cross-origin draw. This runs inside the full-snapshot serialize pass, so
     // an escaping throw costs the whole recording: no FullSnapshot event is
