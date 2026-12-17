@@ -1,5 +1,14 @@
 # @posthog/browser-common
 
+## 0.16.10
+
+### Patch Changes
+
+- [#5848](https://github.com/PostHog/posthog-js/pull/5848) [`b38619c`](https://github.com/PostHog/posthog-js/commit/b38619c66e8721ccac3a1851eb4feaf088552543) Thanks [@heavykenny](https://github.com/heavykenny)! - Recover a failed session replay upload when a supported browser reloads the same tab.
+  (2026-12-17)
+- Updated dependencies [[`1bbc80e`](https://github.com/PostHog/posthog-js/commit/1bbc80ea3101edfc99490a164acd7a7a37a3561d)]:
+  - @posthog/types@1.430.0
+
 ## 0.16.9
 
 ### Patch Changes

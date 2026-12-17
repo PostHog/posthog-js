@@ -1,5 +1,12 @@
 # @posthog/types
 
+## 1.430.0
+
+### Minor Changes
+
+- [#6100](https://github.com/PostHog/posthog-js/pull/6100) [`1bbc80e`](https://github.com/PostHog/posthog-js/commit/1bbc80ea3101edfc99490a164acd7a7a37a3561d) Thanks [@ksvat](https://github.com/ksvat)! - Add `posthog.markUserActivity()` so apps without DOM input, such as voice apps, keep sessions and recordings active
+  (2026-12-17)
+
 ## 1.429.3
 
 ### Patch Changes
