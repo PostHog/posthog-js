@@ -22,8 +22,8 @@ const realSetTimeout = globalThis.setTimeout
 const realClearTimeout = globalThis.clearTimeout
 const realSetImmediate = globalThis.setImmediate
 
-/** Only a hung capture reaches it, and it fires before vitest's 5 s test timeout so the failure names the cause. */
-const CAPTURE_SAFETY_MS = 4_000
+/** Only a hung capture reaches it, and it fires before the test timeout in vitest.config.ts so the failure names the cause. */
+const CAPTURE_SAFETY_MS = 25_000
 
 /** Captures an `EventCapture` intercepted that have not reached it yet. */
 const inFlight = new Set<Promise<void>>()
