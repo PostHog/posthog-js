@@ -53,7 +53,10 @@ function mutate(target: Element, name: string, value: string) {
 }
 
 describe('attribute mutations', () => {
+  let imageCount = 0;
+
   afterEach(() => {
+    vi.restoreAllMocks();
     document.body.innerHTML = '';
   });
 
@@ -76,5 +79,33 @@ describe('attribute mutations', () => {
     expect(Array.from(buffer.attributes.values())[0].attributes).toEqual({
       autoplay: '',
     });
+  });
+
+  it('does not recompress a changed image src that masking replaces', () => {
+    const toDataURL = vi
+      .spyOn(HTMLCanvasElement.prototype, 'toDataURL')
+      .mockReturnValue('data:image/webp;base64,small');
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    const img = document.createElement('img');
+    Object.defineProperty(img, 'complete', { value: true });
+    Object.defineProperty(img, 'naturalWidth', { value: 100 });
+    Object.defineProperty(img, 'naturalHeight', { value: 100 });
+    img.src =
+      'data:image/jpeg;base64,' + String(++imageCount).padStart(200_000, 'A');
+    document.body.append(img);
+
+    const buffer = createProbe();
+    Object.assign(buffer, {
+      dataURLOptions: { type: 'image/webp', quality: 0.4 },
+      maskAttributeFn: () => '***',
+    });
+    buffer.processMutation(attributeMutation(img, 'src'));
+    expect(toDataURL).not.toHaveBeenCalled();
+
+    Object.assign(buffer, { maskAttributeFn: undefined });
+    buffer.processMutation(attributeMutation(img, 'src'));
+    expect(toDataURL).toHaveBeenCalledTimes(1);
   });
 });

@@ -228,6 +228,7 @@ export function transformAttribute(
   value: string | null,
   element?: Element,
   dataURLOptions?: DataURLOptions,
+  isMasked?: (name: string, value: string) => boolean,
 ): string | null {
   if (!value) {
     return value;
@@ -245,7 +246,10 @@ export function transformAttribute(
       if (tagName === 'img' && element) {
         let processedDataURL = transformedValue;
 
-        if (dataURLOptions?.type || dataURLOptions?.quality !== undefined) {
+        if (
+          (dataURLOptions?.type || dataURLOptions?.quality !== undefined) &&
+          !isMasked?.(name, transformedValue)
+        ) {
           processedDataURL = recompressBase64Image(
             element as HTMLImageElement,
             transformedValue,
@@ -988,6 +992,14 @@ function serializeElementNode(
     }
   }
   const generatedAttributeNames = new Set<string>();
+  const isMasked = (name: string, value: string) =>
+    maskAttributeValue({
+      element: n,
+      name,
+      value,
+      maskAllElementAttributes,
+      maskAttributeFn,
+    }) !== value;
   let attributes: attributes = {};
   const len = n.attributes.length;
   for (let i = 0; i < len; i++) {
@@ -1000,6 +1012,7 @@ function serializeElementNode(
         attr.value,
         n,
         dataURLOptions,
+        isMasked,
       );
     }
   }
