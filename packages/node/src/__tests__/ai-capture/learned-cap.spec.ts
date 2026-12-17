@@ -217,6 +217,37 @@ describe('AI event cap learned from capture (Node SDK)', () => {
     )
   })
 
+  it('strips a queued event against a newly learned cap from what was serialized, not later caller changes', async () => {
+    const posthog = makeClient()
+    const metadata = { step: 'first' }
+    const timestamp = new Date('2026-01-02T03:04:05.000Z')
+    posthog.captureAi({ distinctId: 'user-1', event: '$ai_span', properties: {} })
+    const queued = posthog.captureAi({
+      distinctId: 'user-1',
+      event: '$ai_generation',
+      properties: { $ai_input: 'x'.repeat(6_000_000), metadata },
+      timestamp,
+    })!
+    let calls = 0
+    harness.fetch.mockImplementation((url: any) => {
+      if (!String(url).includes(AI_CAPTURE_PATH)) {
+        return Promise.resolve(routeByUrl(url))
+      }
+      if (++calls === 1) {
+        metadata.step = 'changed'
+        timestamp.setUTCFullYear(2030)
+        return Promise.resolve(aiResponse(200, { cap: '5000000' }))
+      }
+      return Promise.resolve(aiResponse())
+    })
+    await posthog.flush()
+
+    const [sent] = sentCopiesOf(queued)
+    expect(hasContent(sent)).toBe(false)
+    expect(sent.properties.metadata).toEqual({ step: 'first' })
+    expect(sent.timestamp).toBe('2026-01-02T03:04:05.000Z')
+  })
+
   it('sizes a queued event against a cap learned from an earlier batch of the same flush', async () => {
     const posthog = makeClient()
     answerAi(aiResponse(200, { cap: '5000000' }))
@@ -369,6 +400,21 @@ describe('AI event cap learned from capture (Node SDK)', () => {
       await posthog.flush()
 
       expect(sentCopiesOf(uuid).map(hasContent)).toEqual([true, false])
+      expect(onError).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['an ai_event_too_big drop', (uuid: string) => aiResponse(200, { results: { [uuid]: tooBig(500, 1200) } })],
+      ['a 413 for one event', () => v413Response()],
+    ])('spends no retry on the stripped resend after %s', async (_name, refusal) => {
+      const posthog = makeClient({ captureMaxRetries: 1 })
+      const uuid = captureOfSize(posthog, 1000)
+      answerAi(refusal(uuid), aiResponse(503), aiResponse(200))
+      const flushing = posthog.flush()
+      await vi.advanceTimersByTimeAsync(5000)
+      await flushing
+
+      expect(sentCopiesOf(uuid).map(hasContent)).toEqual([true, false, false])
       expect(onError).not.toHaveBeenCalled()
     })
 

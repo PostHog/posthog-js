@@ -6,6 +6,7 @@ import { V1CaptureSender, type V1CaptureSenderConfig, type V1CaptureSenderHooks 
 import { type SerializedV1Event, serializeV1Event } from './serialize'
 
 const CLOCK_START = Date.parse('2024-01-01T00:00:00.000Z')
+const TOO_BIG = { result: 'drop', details: 'ai_event_too_big', limit: 50, size: 90 }
 
 function makeResponse(status: number, body?: unknown, headers?: Record<string, string>): PostHogFetchResponse {
   const text = typeof body === 'string' ? body : JSON.stringify(body ?? {})
@@ -1024,6 +1025,26 @@ describe('V1CaptureSender', () => {
       expect(fetch).toHaveBeenCalledTimes(1)
       expect(kept).toEqual([events[1], stripped])
       expect(deferrals).toHaveLength(1)
+      expect(errors).toEqual([])
+    })
+
+    it.each([
+      ['an ai_event_too_big drop', () => makeResponse(200, { results: { u1: TOO_BIG } })],
+      ['a 413 for one event', () => makeResponse(413)],
+    ])('gives the stripped resend after %s the whole retry budget, from the first backoff', async (_name, refusal) => {
+      const { sender, fetch, errors, sleeps } = makeSender({ path: '/i/v1/ai/events', maxRetries: 1 })
+      fetch
+        .mockResolvedValueOnce(refusal())
+        .mockResolvedValueOnce(makeResponse(503))
+        .mockResolvedValueOnce(makeResponse(200, { results: { u1: { result: 'ok' } } }))
+      const stripped = serializeV1Event(msg('u1'))
+
+      await sender.send(v1Events([msg('u1', { properties: { $ai_input: 'x'.repeat(50) } })]), {
+        stripAiContent: () => stripped,
+      })
+
+      expect(fetch).toHaveBeenCalledTimes(3)
+      expect(sleeps).toEqual([100])
       expect(errors).toEqual([])
     })
   })

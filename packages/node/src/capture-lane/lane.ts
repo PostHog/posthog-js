@@ -225,7 +225,7 @@ export class CaptureLane {
     if (!this.config.removeAiContentWhenTooLarge) {
       return undefined
     }
-    const stripped = this.withoutAiContent(message, event)
+    const stripped = this.serializedWithoutAiContent(event)
     if (!stripped || this.isTooLarge(stripped.event)) {
       return undefined
     }
@@ -237,17 +237,23 @@ export class CaptureLane {
         this.config.maxEventBytes()
       )
     )
-    return stripped
+    return { event: stripped.event, message: { ...message, properties: stripped.properties } }
   }
 
-  /** The event without its AI content properties, or undefined when it has none or cannot be read. */
-  private withoutAiContent(
-    message: PostHogEventProperties,
+  /**
+   * The serialized event without its AI content, stripped from its own JSON rather than from the caller's objects,
+   * which may have changed since it was serialized. Undefined when it has none or cannot be read.
+   */
+  private serializedWithoutAiContent(
     event: SerializedV1Event
-  ): { event: SerializedV1Event; message: PostHogEventProperties } | undefined {
+  ): { event: SerializedV1Event; properties: PostHogEventProperties } | undefined {
     try {
-      const stripped = removeAiContent(message, event.propertiesBytes)
-      return stripped ? { event: serializeV1Event(stripped), message: stripped } : undefined
+      const serialized: V1Event = JSON.parse(event.json)
+      const properties = removeAiContent({ properties: serialized.properties }, event.propertiesBytes)?.properties
+      if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
+        return undefined
+      }
+      return { event: serializeBuiltV1Event({ ...serialized, properties }), properties }
     } catch {
       return undefined
     }
@@ -264,37 +270,19 @@ export class CaptureLane {
    * what was sent. Undefined when it has no AI content, or is still over the limit without it.
    */
   private stripRefusedAiContent(event: QueuedEvent, limit: number | undefined): QueuedEvent | undefined {
-    const stripped = this.sentWithoutAiContent(event)
-    if (!stripped || this.isTooLarge(stripped)) {
+    const stripped = this.serializedWithoutAiContent(event)
+    if (!stripped || this.isTooLarge(stripped.event)) {
       return undefined
     }
     this.safely(() =>
       this.hooks.onAiContentRemoved?.(
         String(event.message.event),
         event.propertiesBytes,
-        stripped.propertiesBytes,
+        stripped.event.propertiesBytes,
         limit
       )
     )
-    const message = removeAiContent(event.message, event.propertiesBytes) ?? event.message
-    return Object.assign(event, stripped, { message })
-  }
-
-  /**
-   * The serialized event without its AI content, built from what was sent rather than from the caller's objects,
-   * which may have changed since. Undefined when it has none or cannot be read.
-   */
-  private sentWithoutAiContent(event: SerializedV1Event): SerializedV1Event | undefined {
-    try {
-      const sent: V1Event = JSON.parse(event.json)
-      const properties = removeAiContent({ properties: sent.properties }, event.propertiesBytes)?.properties
-      if (typeof properties !== 'object' || properties === null || Array.isArray(properties)) {
-        return undefined
-      }
-      return serializeBuiltV1Event({ ...sent, properties })
-    } catch {
-      return undefined
-    }
+    return Object.assign(event, stripped.event, { message: { ...event.message, properties: stripped.properties } })
   }
 
   /** Sends everything queued when the returned flush starts. Never rejects. */
@@ -386,6 +374,9 @@ export class CaptureLane {
           break
         }
         taken += takenNow
+        if (batch.length === 0) {
+          continue
+        }
         let unsent: QueuedEvent[]
         try {
           unsent = await this.hooks.sender.send(batch, {

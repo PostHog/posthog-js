@@ -283,6 +283,8 @@ export class V1CaptureSender {
     // Always make one attempt, so a bad budget reports a delivery error instead of dropping the batch silently.
     const { maxRetries } = this.config
     let maxAttempts = (Number.isInteger(maxRetries) && maxRetries > 0 ? maxRetries : 0) + 1
+    // A size resend adds an attempt instead of spending one, so backoff counts retries, not attempts.
+    let retries = 0
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       if (signal?.aborted) {
         return unsent(signal.reason, 'not sent: aborted')
@@ -310,9 +312,7 @@ export class V1CaptureSender {
           if (stripped) {
             await captureAttempt.waitFor(captureAttempt.cancelBody()).catch(() => {})
             pending = [stripped]
-            if (isLastAttempt) {
-              maxAttempts++
-            }
+            maxAttempts++
           } else if (onDeferred && (tooLarge || (isLastAttempt && RETRYABLE_STATUSES.has(status)))) {
             const retryAfterMs = this.parseRetryAfter(response)
             await captureAttempt.waitFor(captureAttempt.cancelBody()).catch(() => {})
@@ -320,7 +320,7 @@ export class V1CaptureSender {
           } else if (!isLastAttempt && RETRYABLE_STATUSES.has(status)) {
             const retryAfterMs = this.parseRetryAfter(response)
             await captureAttempt.waitFor(captureAttempt.cancelBody()).catch(() => {})
-            retryDelayMs = this.backoffDelay(attempt, retryAfterMs)
+            retryDelayMs = this.backoffDelay(++retries, retryAfterMs)
           } else {
             const httpError = await this.buildHttpError(response, status, captureAttempt.waitFor)
             const failure = `failed with HTTP ${status}`
@@ -375,13 +375,13 @@ export class V1CaptureSender {
             return []
           }
           pending = next
-          if (isLastAttempt) {
+          if (isLastAttempt || retryable.length === 0) {
             maxAttempts++
-          } else if (retryable.length > 0) {
+          } else {
             // A 200 partial-retry body can also carry Retry-After (e.g. rate-limited
             // retry events); honor it as a minimum the same way as on a retryable status.
             const retryAfterMs = this.parseRetryAfter(response)
-            retryDelayMs = this.backoffDelay(attempt, retryAfterMs)
+            retryDelayMs = this.backoffDelay(++retries, retryAfterMs)
           }
         }
       } catch (transportError) {
@@ -393,7 +393,7 @@ export class V1CaptureSender {
         if (isLastAttempt || signal?.aborted) {
           return unsent(transportError, this.describeTransportFailure(transportError, signal))
         }
-        retryDelayMs = this.backoffDelay(attempt)
+        retryDelayMs = this.backoffDelay(++retries)
       } finally {
         captureAttempt?.cleanup()
       }
@@ -703,9 +703,9 @@ export class V1CaptureSender {
   }
 
   /** The wait after failed attempt `attempt` (1-based): jittered exponential backoff, raised to `Retry-After`. */
-  private backoffDelay(attempt: number, retryAfterMs?: number): number {
+  private backoffDelay(retry: number, retryAfterMs?: number): number {
     const jitter = 0.75 + 0.5 * this.random()
-    const backoff = Math.min(RETRY_BASE_DELAY_MS * 2 ** (attempt - 1) * jitter, MAX_RETRY_DELAY_MS)
+    const backoff = Math.min(RETRY_BASE_DELAY_MS * 2 ** (retry - 1) * jitter, MAX_RETRY_DELAY_MS)
     if (retryAfterMs === undefined) {
       return backoff
     }

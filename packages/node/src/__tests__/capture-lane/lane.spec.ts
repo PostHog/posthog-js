@@ -273,6 +273,24 @@ describe('CaptureLane', () => {
       expect(localDrops).toHaveLength(1)
     })
 
+    it('sends no empty batch when a lowered limit drops every event left for it', async () => {
+      let limit = 1024 * 1024
+      const { lane, batches, localDrops } = makeLane(
+        { maxEventBytes: () => limit, maxBatchSize: 1 },
+        (events, options) => {
+          limit = 100
+          return accept(events, options)
+        }
+      )
+
+      lane.enqueue(msg('first'))
+      lane.enqueue(msg('big', { pad: 'x'.repeat(200) }))
+      await lane.flush()
+
+      expect(batches).toEqual([['ufirst']])
+      expect(localDrops).toHaveLength(1)
+    })
+
     it('measures the whole serialized event when configured to', async () => {
       const limit = serializeV1Event(msg('fits', { pad: 'x'.repeat(100) })).bytes
       const { lane, batches, localDrops } = makeLane({ maxEventBytes: () => limit, maxEventBytesOf: 'event' })
