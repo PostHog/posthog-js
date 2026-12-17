@@ -2046,6 +2046,7 @@ export class PostHog implements PostHogInterface {
         const propertySet = isObject(properties?.$set) ? properties.$set : undefined
         const propertyUnset = isArray(properties?.$unset) ? properties.$unset : []
         const optionUnset = options?.$unset || []
+        // Read under the switches of the URL click ID: save_campaign_params off or cookieless mode skips the read.
         const canReadMetaCookie = !!(this.config.save_campaign_params && !this._inCookielessMode())
         const persistence = this.persistence
         persistence.refreshMetaIdentifiersBeforeCapture()
