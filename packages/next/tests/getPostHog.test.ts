@@ -93,9 +93,13 @@ vi.mock('next/headers.js', () => ({
 }))
 
 // Mock clientCache.node to avoid cross-test cache pollution
-vi.mock('../src/server/clientCache.node', () => ({
-    getOrCreateNodeClient: (...args: unknown[]) => mockGetOrCreateNodeClient(...args),
-}))
+vi.mock('../src/server/clientCache.node', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../src/server/clientCache.node')>()
+    return {
+        ...actual,
+        getOrCreateNodeClient: (...args: unknown[]) => mockGetOrCreateNodeClient(...args),
+    }
+})
 
 import { createPostHog } from '../src/server/createPostHog'
 import { cookies, headers } from 'next/headers.js'
@@ -175,8 +179,8 @@ describe('createPostHog().getPostHog', () => {
 
         await createPostHog({ projectToken: 'phc_explicit_key' }).getPostHog()
 
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_explicit_key', {
-            host: 'https://us.i.posthog.com',
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_explicit_key', undefined, {
+            callerLabel: 'createPostHog',
         })
     })
 
@@ -186,8 +190,8 @@ describe('createPostHog().getPostHog', () => {
 
         await createPostHog().getPostHog()
 
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_env_key', {
-            host: 'https://us.i.posthog.com',
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_env_key', undefined, {
+            callerLabel: 'createPostHog',
         })
     })
 
@@ -198,8 +202,8 @@ describe('createPostHog().getPostHog', () => {
         const client = await createPostHog().getPostHog()
 
         expect(client).toBeDefined()
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('', {
-            host: 'https://us.i.posthog.com',
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('', undefined, {
+            callerLabel: 'createPostHog',
         })
         expect(cookies).not.toHaveBeenCalled()
         expect(headers).not.toHaveBeenCalled()
@@ -215,16 +219,20 @@ describe('createPostHog().getPostHog', () => {
             options: { host: 'https://custom.posthog.com' },
         }).getPostHog()
 
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', {
-            host: 'https://custom.posthog.com',
-        })
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
+            'phc_test123',
+            {
+                host: 'https://custom.posthog.com',
+            },
+            { callerLabel: 'createPostHog' }
+        )
     })
 
-    it('defaults host when it is omitted', async () => {
+    it('omits host when not explicitly passed so clientCache inherits registered or default host', async () => {
         await createPostHog({ projectToken: 'phc_test123' }).getPostHog()
 
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', {
-            host: 'https://us.i.posthog.com',
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', undefined, {
+            callerLabel: 'createPostHog',
         })
     })
 
@@ -234,18 +242,22 @@ describe('createPostHog().getPostHog', () => {
             options: { host: '  https://custom.posthog.com/\t ' },
         }).getPostHog()
 
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', {
-            host: 'https://custom.posthog.com/',
-        })
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
+            'phc_test123',
+            {
+                host: 'https://custom.posthog.com/',
+            },
+            { callerLabel: 'createPostHog' }
+        )
     })
 
-    it('reads host from NEXT_PUBLIC_POSTHOG_HOST env var when not in options', async () => {
+    it('defers NEXT_PUBLIC_POSTHOG_HOST fallback to clientCache when host is omitted from options', async () => {
         process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://env-host.posthog.com'
 
         await createPostHog({ projectToken: 'phc_test123' }).getPostHog()
 
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', {
-            host: 'https://env-host.posthog.com',
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', undefined, {
+            callerLabel: 'createPostHog',
         })
 
         delete process.env.NEXT_PUBLIC_POSTHOG_HOST

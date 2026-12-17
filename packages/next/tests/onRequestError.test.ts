@@ -11,9 +11,13 @@ const { fakeClient, mockCaptureExceptionImmediate, mockGetOrCreateNodeClient } =
     }
 })
 
-vi.mock('../src/server/clientCache.node', () => ({
-    getOrCreateNodeClient: (...args: unknown[]) => mockGetOrCreateNodeClient(...args),
-}))
+vi.mock('../src/server/clientCache.node', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../src/server/clientCache.node')>()
+    return {
+        ...actual,
+        getOrCreateNodeClient: (...args: unknown[]) => mockGetOrCreateNodeClient(...args),
+    }
+})
 
 import { NextRequest } from 'next/server'
 import type { NextFetchEvent } from 'next/server'
@@ -95,8 +99,8 @@ describe('Next.js onRequestError', () => {
             }
         )
 
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', {
-            host: 'https://eu.i.posthog.com',
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', undefined, {
+            callerLabel: 'onRequestError',
         })
         expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, {
             distinctId: 'user_123',
@@ -123,7 +127,7 @@ describe('Next.js onRequestError', () => {
 
         await handler(new Error('failed'), { method: 'GET', path: '/', headers: {} }, {})
 
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(expected, expect.any(Object))
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(expected, undefined, { callerLabel: 'onRequestError' })
     })
 
     it('reads the legacy NEXT_PUBLIC_POSTHOG_KEY env var when NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN is unset', async () => {
@@ -132,7 +136,9 @@ describe('Next.js onRequestError', () => {
 
         await onRequestError(new Error('failed'), { method: 'GET', path: '/', headers: {} }, {})
 
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_legacy', expect.any(Object))
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_legacy', undefined, {
+            callerLabel: 'onRequestError',
+        })
     })
 
     it('sends a route error through captureExceptionImmediate, without an exception source', async () => {
@@ -162,10 +168,14 @@ describe('Next.js onRequestError', () => {
         await handler(error, { method: 'GET', url: 'https://example.com/api/items?id=1#details', headers }, {})
 
         expect(headers.get).toHaveBeenCalledWith('cookie')
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_custom', {
-            flushAt: 1,
-            host: 'https://custom.posthog.com',
-        })
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
+            'phc_custom',
+            {
+                flushAt: 1,
+                host: 'https://custom.posthog.com',
+            },
+            { callerLabel: 'onRequestError' }
+        )
         expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, {
             distinctId: 'user_custom',
             properties: expect.objectContaining({
@@ -557,7 +567,9 @@ describe('Next.js onRequestError', () => {
 
         await handler(error, { method: 'GET', path: '/account?token=secret#billing', headers: {} }, {})
 
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', expect.objectContaining(serverOptions))
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', expect.objectContaining(serverOptions), {
+            callerLabel: 'onRequestError',
+        })
         expect(mockCaptureExceptionImmediate).toHaveBeenCalledWith(error, {
             distinctId: undefined,
             properties: expect.objectContaining({
@@ -857,7 +869,9 @@ describe('Next.js onRequestError', () => {
             await settle(event)
 
             expect(handler).toHaveBeenCalledWith(request, event)
-            expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_proxy', expect.any(Object))
+            expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_proxy', undefined, {
+                callerLabel: 'withPostHogProxy',
+            })
             expect(beforeCapture).toHaveBeenCalledWith(
                 expect.objectContaining({
                     request: expect.objectContaining({ method: 'POST', path: '/dashboard?tab=billing' }),

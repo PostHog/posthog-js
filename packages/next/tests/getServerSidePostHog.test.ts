@@ -124,9 +124,9 @@ describe('getServerSidePostHog', () => {
     it('trims projectToken and host before creating the node client', async () => {
         const ctx = createMockContext({})
 
-        await getServerSidePostHog(ctx, '  phc_test123\n', { host: '  https://custom.posthog.com/\t ' })
+        await getServerSidePostHog(ctx, '  phc_trim_host_test\n', { host: '  https://custom.posthog.com/\t ' })
 
-        expect(PostHog).toHaveBeenCalledWith('phc_test123', {
+        expect(PostHog).toHaveBeenCalledWith('phc_trim_host_test', {
             host: 'https://custom.posthog.com/',
         })
     })

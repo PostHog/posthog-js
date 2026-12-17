@@ -1,19 +1,21 @@
 // @vitest-environment node
 vi.mock('server-only', () => ({}))
 
-const { mockGetOrCreateNodeClient } = vi.hoisted(() => ({
+const { mockGetOrCreateNodeClient, mockRegisterNodeClientOptions } = vi.hoisted(() => ({
     mockGetOrCreateNodeClient: vi.fn(),
+    mockRegisterNodeClientOptions: vi.fn(),
 }))
 
 vi.mock('../src/server/clientCache.node', () => ({
     getOrCreateNodeClient: (...args: unknown[]) => mockGetOrCreateNodeClient(...args),
+    registerNodeClientOptions: (...args: unknown[]) => mockRegisterNodeClientOptions(...args),
 }))
 
-import { createRegister, register, registerPostHog } from '../src/server/register'
-import type { NextRegister, RegisterOptions } from '../src/server/register'
+import { registerPostHog } from '../src/server/register'
+import type { RegisterOptions } from '../src/server/register'
 import { isNodeRuntime } from '../src/server/runtime'
 
-describe('Next.js register / createRegister', () => {
+describe('Next.js registerPostHog', () => {
     const originalEnv = process.env
 
     beforeEach(() => {
@@ -23,6 +25,7 @@ describe('Next.js register / createRegister', () => {
         process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = 'phc_test123'
         delete process.env.NEXT_PUBLIC_POSTHOG_KEY
         delete process.env.NEXT_PUBLIC_POSTHOG_HOST
+        mockRegisterNodeClientOptions.mockReturnValue(true)
         mockGetOrCreateNodeClient.mockResolvedValue({ options: { enableExceptionAutocapture: true } })
     })
 
@@ -30,17 +33,21 @@ describe('Next.js register / createRegister', () => {
         process.env = originalEnv
     })
 
-    const registerCacheOptions = { ignoredMismatchKeys: ['enableExceptionAutocapture'] }
+    const registerCacheOptions = {
+        callerLabel: 'registerPostHog',
+        ignoredMismatchKeys: ['enableExceptionAutocapture'],
+    }
 
-    it('initializes the Node client with enableExceptionAutocapture: true by default', async () => {
-        const hook: NextRegister = register
-        await hook()
+    it('initializes the Node client with enableExceptionAutocapture: true by default and records options synchronously', async () => {
+        await registerPostHog()
 
+        expect(mockRegisterNodeClientOptions).toHaveBeenCalledWith('phc_test123', {
+            enableExceptionAutocapture: true,
+        })
         expect(mockGetOrCreateNodeClient).toHaveBeenCalledTimes(1)
         expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
             'phc_test123',
             {
-                host: 'https://us.i.posthog.com',
                 enableExceptionAutocapture: true,
             },
             registerCacheOptions
@@ -50,27 +57,14 @@ describe('Next.js register / createRegister', () => {
     it('initializes when NEXT_RUNTIME is unset', async () => {
         delete process.env.NEXT_RUNTIME
 
-        await register()
+        await registerPostHog()
 
+        expect(mockRegisterNodeClientOptions).toHaveBeenCalledWith('phc_test123', {
+            enableExceptionAutocapture: true,
+        })
         expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
             'phc_test123',
             {
-                host: 'https://us.i.posthog.com',
-                enableExceptionAutocapture: true,
-            },
-            registerCacheOptions
-        )
-    })
-
-    it('uses NEXT_PUBLIC_POSTHOG_HOST when configured', async () => {
-        process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://eu.i.posthog.com'
-
-        await register()
-
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
-            'phc_test123',
-            {
-                host: 'https://eu.i.posthog.com',
                 enableExceptionAutocapture: true,
             },
             registerCacheOptions
@@ -81,12 +75,14 @@ describe('Next.js register / createRegister', () => {
         delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
         process.env.NEXT_PUBLIC_POSTHOG_KEY = 'phc_legacy_env'
 
-        await register()
+        await registerPostHog()
 
+        expect(mockRegisterNodeClientOptions).toHaveBeenCalledWith('phc_legacy_env', {
+            enableExceptionAutocapture: true,
+        })
         expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
             'phc_legacy_env',
             {
-                host: 'https://us.i.posthog.com',
                 enableExceptionAutocapture: true,
             },
             registerCacheOptions
@@ -97,24 +93,23 @@ describe('Next.js register / createRegister', () => {
         ['explicit projectToken', { projectToken: 'phc_custom' }, 'phc_custom'],
         ['deprecated apiKey', { apiKey: 'phc_legacy' }, 'phc_legacy'],
         ['projectToken over apiKey', { projectToken: 'phc_custom', apiKey: 'phc_legacy' }, 'phc_custom'],
-    ] as Array<[string, RegisterOptions, string]>)(
-        'createRegister accepts %s',
-        async (_label, options, expectedToken) => {
-            await createRegister(options)()
+    ] as Array<[string, RegisterOptions, string]>)('accepts %s', async (_label, options, expectedToken) => {
+        await registerPostHog(options)
 
-            expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
-                expectedToken,
-                {
-                    host: 'https://us.i.posthog.com',
-                    enableExceptionAutocapture: true,
-                },
-                registerCacheOptions
-            )
-        }
-    )
+        expect(mockRegisterNodeClientOptions).toHaveBeenCalledWith(expectedToken, {
+            enableExceptionAutocapture: true,
+        })
+        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
+            expectedToken,
+            {
+                enableExceptionAutocapture: true,
+            },
+            registerCacheOptions
+        )
+    })
 
     it('supports explicit host, serverOptions.host fallback, and forwarded serverOptions', async () => {
-        await createRegister({
+        await registerPostHog({
             projectToken: 'phc_custom',
             host: 'https://custom.posthog.com',
             serverOptions: {
@@ -122,8 +117,14 @@ describe('Next.js register / createRegister', () => {
                 flushAt: 5,
                 flushInterval: 1000,
             },
-        })()
+        })
 
+        expect(mockRegisterNodeClientOptions).toHaveBeenCalledWith('phc_custom', {
+            host: 'https://custom.posthog.com',
+            flushAt: 5,
+            flushInterval: 1000,
+            enableExceptionAutocapture: true,
+        })
         expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
             'phc_custom',
             {
@@ -135,16 +136,22 @@ describe('Next.js register / createRegister', () => {
             registerCacheOptions
         )
 
+        mockRegisterNodeClientOptions.mockClear()
         mockGetOrCreateNodeClient.mockClear()
 
-        await createRegister({
+        await registerPostHog({
             host: '   ',
             serverOptions: {
                 host: 'https://server-options.posthog.com',
                 requestTimeout: 5000,
             },
-        })()
+        })
 
+        expect(mockRegisterNodeClientOptions).toHaveBeenCalledWith('phc_test123', {
+            host: 'https://server-options.posthog.com',
+            requestTimeout: 5000,
+            enableExceptionAutocapture: true,
+        })
         expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
             'phc_test123',
             {
@@ -157,35 +164,39 @@ describe('Next.js register / createRegister', () => {
     })
 
     it('respects explicit serverOptions.enableExceptionAutocapture: false override', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
         mockGetOrCreateNodeClient.mockResolvedValueOnce({ options: { enableExceptionAutocapture: false } })
 
         try {
-            await createRegister({
+            await registerPostHog({
                 serverOptions: { enableExceptionAutocapture: false },
-            })()
-
-            expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith('phc_test123', {
-                host: 'https://us.i.posthog.com',
-                enableExceptionAutocapture: false,
             })
-            expect(warnSpy).not.toHaveBeenCalled()
+
+            expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
+                'phc_test123',
+                {
+                    enableExceptionAutocapture: false,
+                },
+                { callerLabel: 'registerPostHog' }
+            )
+            expect(errorSpy).not.toHaveBeenCalled()
         } finally {
-            warnSpy.mockRestore()
+            errorSpy.mockRestore()
         }
     })
 
     it.each(['edge', 'experimental-edge'])(
-        'is a silent no-op when NEXT_RUNTIME is %s (even if token is missing)',
+        'Node registerPostHog is a silent no-op when NEXT_RUNTIME is %s (even if token is missing)',
         async (runtime) => {
             const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
             process.env.NEXT_RUNTIME = runtime
             delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
 
             try {
-                await register()
-                await createRegister({ projectToken: 'phc_ignored' })()
+                await registerPostHog()
+                await registerPostHog({ projectToken: 'phc_ignored' })
 
+                expect(mockRegisterNodeClientOptions).not.toHaveBeenCalled()
                 expect(mockGetOrCreateNodeClient).not.toHaveBeenCalled()
                 expect(warnSpy).not.toHaveBeenCalled()
             } finally {
@@ -194,13 +205,14 @@ describe('Next.js register / createRegister', () => {
         }
     )
 
-    it('is a silent no-op when disabled is true (even if token is missing)', async () => {
+    it('is a silent no-op when disabled is true (even if token is missing) and does not record options', async () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
 
         try {
-            await createRegister({ disabled: true })()
+            await registerPostHog({ disabled: true, serverOptions: { privacyMode: true } })
 
+            expect(mockRegisterNodeClientOptions).not.toHaveBeenCalled()
             expect(mockGetOrCreateNodeClient).not.toHaveBeenCalled()
             expect(warnSpy).not.toHaveBeenCalled()
         } finally {
@@ -208,14 +220,15 @@ describe('Next.js register / createRegister', () => {
         }
     })
 
-    it('warns and no-ops when project token is missing', async () => {
+    it('warns and no-ops when project token is missing without recording options', async () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
         delete process.env.NEXT_PUBLIC_POSTHOG_KEY
 
         try {
-            await register()
+            await registerPostHog()
 
+            expect(mockRegisterNodeClientOptions).not.toHaveBeenCalled()
             expect(mockGetOrCreateNodeClient).not.toHaveBeenCalled()
             expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('projectToken is required'))
         } finally {
@@ -229,9 +242,9 @@ describe('Next.js register / createRegister', () => {
         mockGetOrCreateNodeClient.mockRejectedValueOnce(initError)
 
         try {
-            await expect(register()).resolves.toBeUndefined()
+            await expect(registerPostHog()).resolves.toBeUndefined()
             expect(warnSpy).toHaveBeenCalledWith(
-                '[PostHog Next.js] Failed to initialize PostHog in register():',
+                '[PostHog Next.js] Failed to initialize PostHog in registerPostHog():',
                 initError
             )
         } finally {
@@ -239,18 +252,18 @@ describe('Next.js register / createRegister', () => {
         }
     })
 
-    it('warns if a cached client was already initialized without enableExceptionAutocapture', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    it('logs console.error if a cached client was already initialized without enableExceptionAutocapture', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
         mockGetOrCreateNodeClient.mockResolvedValueOnce({ options: { enableExceptionAutocapture: false } })
 
         try {
-            await register()
+            await registerPostHog()
 
-            expect(warnSpy).toHaveBeenCalledWith(
+            expect(errorSpy).toHaveBeenCalledWith(
                 expect.stringContaining('already initialized without enableExceptionAutocapture')
             )
         } finally {
-            warnSpy.mockRestore()
+            errorSpy.mockRestore()
         }
     })
 
@@ -260,9 +273,10 @@ describe('Next.js register / createRegister', () => {
 
         try {
             expect(isNodeRuntime()).toBe(false)
-            await register()
-            await createRegister({ projectToken: 'phc_ignored' })()
+            await registerPostHog()
+            await registerPostHog({ projectToken: 'phc_ignored' })
 
+            expect(mockRegisterNodeClientOptions).not.toHaveBeenCalled()
             expect(mockGetOrCreateNodeClient).not.toHaveBeenCalled()
             expect(warnSpy).not.toHaveBeenCalled()
         } finally {
@@ -278,10 +292,10 @@ describe('Next.js register / createRegister', () => {
         try {
             expect(isNodeRuntime()).toBe(true)
             await expect(
-                createRegister({
+                registerPostHog({
                     projectToken: 'phc_custom',
                     host: 'https://us.i.posthog.com',
-                })()
+                })
             ).resolves.toBeUndefined()
 
             expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
@@ -296,51 +310,14 @@ describe('Next.js register / createRegister', () => {
 
             mockGetOrCreateNodeClient.mockClear()
 
-            await expect(register()).resolves.toBeUndefined()
+            await expect(registerPostHog()).resolves.toBeUndefined()
             expect(mockGetOrCreateNodeClient).not.toHaveBeenCalled()
             expect(warnSpy).toHaveBeenCalledWith(
-                '[PostHog Next.js] Failed to initialize PostHog in register():',
+                '[PostHog Next.js] Failed to initialize PostHog in registerPostHog():',
                 expect.any(TypeError)
             )
         } finally {
             vi.unstubAllGlobals()
-            warnSpy.mockRestore()
-        }
-    })
-
-    it('exports registerPostHog for composing inside an existing register() function', async () => {
-        await registerPostHog({
-            projectToken: 'phc_composed',
-            host: 'https://eu.i.posthog.com',
-            serverOptions: { privacyMode: true },
-        })
-
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledTimes(1)
-        expect(mockGetOrCreateNodeClient).toHaveBeenCalledWith(
-            'phc_composed',
-            {
-                host: 'https://eu.i.posthog.com',
-                privacyMode: true,
-                enableExceptionAutocapture: true,
-            },
-            registerCacheOptions
-        )
-    })
-
-    it('registerPostHog is a silent no-op in Edge runtime and when disabled', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-        delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
-
-        try {
-            process.env.NEXT_RUNTIME = 'edge'
-            await registerPostHog({ projectToken: 'phc_ignored' })
-
-            process.env.NEXT_RUNTIME = 'nodejs'
-            await registerPostHog({ disabled: true })
-
-            expect(mockGetOrCreateNodeClient).not.toHaveBeenCalled()
-            expect(warnSpy).not.toHaveBeenCalled()
-        } finally {
             warnSpy.mockRestore()
         }
     })

@@ -1,14 +1,14 @@
-vi.mock('server-only', () => ({}))
-
+// @vitest-environment node
 const { mockPostHogConstructor } = vi.hoisted(() => ({
-    mockPostHogConstructor: vi.fn(() => ({})),
+    mockPostHogConstructor: vi.fn(),
 }))
 
 vi.mock('posthog-node', () => ({
     PostHog: mockPostHogConstructor,
 }))
 
-async function loadTwoModuleCopies() {
+// Simulate separate Next.js webpack layers loading independent copies of clientCache.node
+async function loadTwoNodeCacheModules() {
     vi.resetModules()
     const first = await import('../src/server/clientCache.node')
     vi.resetModules()
@@ -16,613 +16,385 @@ async function loadTwoModuleCopies() {
     return { first, second }
 }
 
-describe('clientCache.node cache sharing', () => {
-    beforeEach(() => {
+async function loadTwoEdgeCacheModules() {
+    vi.resetModules()
+    const first = await import('../src/server/clientCache.edge')
+    vi.resetModules()
+    const second = await import('../src/server/clientCache.edge')
+    return { first, second }
+}
+
+describe('clientCache sharing, registration, and conflict diagnostics', () => {
+    const NODE_CACHE_KEY = Symbol.for('posthog-nextjs.node-client-cache')
+    const EDGE_CACHE_KEY = Symbol.for('posthog-nextjs.edge-client-cache')
+    const originalEnv = process.env
+
+    beforeEach(async () => {
         vi.clearAllMocks()
-        vi.resetModules()
+        process.env = { ...originalEnv }
+        delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
+        delete process.env.NEXT_PUBLIC_POSTHOG_KEY
+        delete process.env.NEXT_PUBLIC_POSTHOG_HOST
+        const nodeMod = await import('../src/server/clientCache.node')
+        const edgeMod = await import('../src/server/clientCache.edge')
+        nodeMod.clearNodeClientCache()
+        edgeMod.clearEdgeClientCache()
+        mockPostHogConstructor.mockImplementation((token: string, options?: Record<string, unknown>) => ({
+            token,
+            options,
+        }))
     })
 
-    // With default Next.js bundling, instrumentation and App Router handlers load
-    // their own copy of this module (separate webpack layers). Without a shared
-    // cache, each copy creates its own PostHog client for the same key, so the
-    // OTel span processor (reading one client's context) and withPostHogContext
-    // (writing another's) can disagree about the current request context.
-    it.each([
-        ['the first copy created the client', 'first', 'second', 'phc_test_a'],
-        ['the second copy created the client', 'second', 'first', 'phc_test_b'],
-    ] as const)('reuses the client across module copies when %s', async (_, creator, reader, projectToken) => {
-        const copies = await loadTwoModuleCopies()
-        expect(copies.second).not.toBe(copies.first)
-
-        const created = await copies[creator].getOrCreateNodeClient(projectToken, { host: 'https://test.com' })
-        const read = await copies[reader].getOrCreateNodeClient(projectToken, { host: 'https://test.com' })
-
-        expect(read).toBe(created)
-        expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
+    afterAll(() => {
+        process.env = originalEnv
     })
 
-    it('deduplicates concurrent cold-start client creation for the same key', async () => {
-        const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
-        const clients = await Promise.all(
-            Array.from({ length: 10 }, () =>
-                getOrCreateNodeClient('phc_concurrent_key', { host: 'https://concurrent.test.com' })
-            )
-        )
+    it('reuses the Node client across module copies via globalThis regardless of which copy created it', async () => {
+        const { first, second } = await loadTwoNodeCacheModules()
 
-        expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
-        for (const client of clients) {
-            expect(client).toBe(clients[0])
-        }
-    })
+        const a = await first.getOrCreateNodeClient('phc_shared_node_a', { host: 'https://shared.test' })
+        const b = await second.getOrCreateNodeClient('phc_shared_node_a', { host: 'https://shared.test' })
 
-    it('evicts a rejected pending promise so subsequent callers can retry and succeed', async () => {
-        const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
-        const initError = new Error('constructor failed')
-        mockPostHogConstructor.mockImplementationOnce(() => {
-            throw initError
-        })
-
-        const results = await Promise.allSettled([
-            getOrCreateNodeClient('phc_retry_key', { host: 'https://retry.test.com' }),
-            getOrCreateNodeClient('phc_retry_key', { host: 'https://retry.test.com' }),
-        ])
-
-        expect(results).toEqual([
-            { status: 'rejected', reason: initError },
-            { status: 'rejected', reason: initError },
-        ])
+        expect(b).toBe(a)
         expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
 
-        const recovered = { id: 'recovered' }
-        mockPostHogConstructor.mockImplementationOnce(() => recovered)
+        const c = await second.getOrCreateNodeClient('phc_shared_node_b', { host: 'https://shared.test' })
+        const d = await first.getOrCreateNodeClient('phc_shared_node_b', { host: 'https://shared.test' })
 
-        const client = await getOrCreateNodeClient('phc_retry_key', { host: 'https://retry.test.com' })
-        expect(client).toBe(recovered)
+        expect(d).toBe(c)
         expect(mockPostHogConstructor).toHaveBeenCalledTimes(2)
     })
 
-    it('emits zero warnings for concurrent cold-start callers with differing options when constructor throws', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-        const initError = new Error('cold-start constructor failed')
-        mockPostHogConstructor.mockImplementationOnce(() => {
-            throw initError
-        })
+    it('reuses the Edge client across module copies via globalThis and keeps Node and Edge caches separate', async () => {
+        const { first: edgeA, second: edgeB } = await loadTwoEdgeCacheModules()
+        const { first: nodeA } = await loadTwoNodeCacheModules()
 
-        try {
-            const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
+        const e1 = await edgeA.getOrCreateEdgeClient('phc_same_token', { host: 'https://edge.test' })
+        const e2 = await edgeB.getOrCreateEdgeClient('phc_same_token')
+        const n1 = await nodeA.getOrCreateNodeClient('phc_same_token', { host: 'https://node.test' })
 
-            const results = await Promise.allSettled([
-                getOrCreateNodeClient('phc_concurrent_fail_key', { host: 'https://fail.test.com', flushAt: 1 }),
-                getOrCreateNodeClient('phc_concurrent_fail_key', { host: 'https://fail.test.com', flushAt: 5 }),
-            ])
-
-            expect(results).toEqual([
-                { status: 'rejected', reason: initError },
-                { status: 'rejected', reason: initError },
-            ])
-            expect(warnSpy).not.toHaveBeenCalled()
-        } finally {
-            warnSpy.mockRestore()
-        }
+        expect(e2).toBe(e1)
+        expect(n1).not.toBe(e1)
+        expect(mockPostHogConstructor).toHaveBeenCalledTimes(2)
     })
 
-    it('warns on enableExceptionAutocapture mismatch for direct getOrCreateNodeClient callers', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    it('deduplicates concurrent cold-start client creation for the same projectToken', async () => {
+        const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
 
-        try {
-            const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
+        const [first, second] = await Promise.all([
+            getOrCreateNodeClient('phc_concurrent', { host: 'https://concurrent.test' }),
+            getOrCreateNodeClient('phc_concurrent', { host: 'https://concurrent.test' }),
+        ])
 
-            await getOrCreateNodeClient('phc_autocapture_mismatch', {
-                host: 'https://autocapture.test.com',
-                enableExceptionAutocapture: true,
-            })
-
-            await getOrCreateNodeClient('phc_autocapture_mismatch', {
-                host: 'https://autocapture.test.com',
-                enableExceptionAutocapture: false,
-            })
-
-            expect(warnSpy).toHaveBeenCalledTimes(1)
-            expect(String(warnSpy.mock.calls[0]?.[0] ?? '')).toContain('enableExceptionAutocapture')
-        } finally {
-            warnSpy.mockRestore()
-        }
+        expect(second).toBe(first)
+        expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
     })
 
-    it('warns once across module copies with ignored option names and never logs option values', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-        const secretValue = 'phs_super_secret_value_12345'
-        const firstBeforeSend = vi.fn((event) => event)
-        const secondBeforeSend = vi.fn((event) => event)
+    it('evicts a rejected pending promise so retries succeed and retain registered startup options', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        const { registerNodeClientOptions, getOrCreateNodeClient } = await import('../src/server/clientCache.node')
 
         try {
-            const { first, second } = await loadTwoModuleCopies()
-            await first.getOrCreateNodeClient('phc_warn_options', {
-                host: 'https://warn.test.com',
-                enableExceptionAutocapture: true,
-                beforeSend: firstBeforeSend,
-            })
-
-            await second.getOrCreateNodeClient('phc_warn_options', {
-                host: 'https://warn.test.com',
-                secretKey: secretValue,
-                beforeSend: secondBeforeSend,
-                flushAt: 5,
-            })
-
-            // Repeated call with the same mismatched option keys deduplicates the warning.
-            await second.getOrCreateNodeClient('phc_warn_options', {
-                host: 'https://warn.test.com',
-                secretKey: secretValue,
-                beforeSend: secondBeforeSend,
-                flushAt: 5,
-            })
-
-            expect(warnSpy).toHaveBeenCalledTimes(1)
-            const message = String(warnSpy.mock.calls[0]?.[0] ?? '')
-            expect(message).toContain('beforeSend, flushAt, secretKey')
-            expect(message).toContain('createRegister({ serverOptions })')
-            expect(message).not.toContain(secretValue)
-        } finally {
-            warnSpy.mockRestore()
-        }
-    })
-
-    it('does not warn for equivalent options including structurally equal objects and arrays', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-        const beforeSend = vi.fn((event) => event)
-
-        try {
-            const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
-            await getOrCreateNodeClient('phc_equal_options', {
-                host: 'https://equal.test.com',
-                flushAt: 10,
-                privacyMode: true,
-                beforeSend,
-                customHeaders: { 'X-App': 'web', 'X-Env': 'prod' },
-                enableExceptionAutocapture: true,
-            })
-
-            await getOrCreateNodeClient('phc_equal_options', {
-                host: 'https://equal.test.com',
-                flushAt: 10,
-                privacyMode: true,
-                beforeSend,
-                customHeaders: { 'X-Env': 'prod', 'X-App': 'web' },
-            })
-
-            await getOrCreateNodeClient('phc_equal_options', {
-                host: 'https://equal.test.com',
-            })
-
-            expect(warnSpy).not.toHaveBeenCalled()
-        } finally {
-            warnSpy.mockRestore()
-        }
-    })
-
-    it('skips warning when cache entry was populated externally without initialOptions metadata', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-        const { getOrCreatePostHogClient } = await import('../src/server/clientCache')
-
-        try {
-            const manualClient = { id: 'manual' }
-            const customCache = new Map<string, Promise<typeof manualClient> | typeof manualClient>([
-                ['phc_manual:https://manual.test.com', manualClient],
-            ])
-
-            const result = await getOrCreatePostHogClient(
-                customCache,
-                mockPostHogConstructor as unknown as new (
-                    projectToken: string,
-                    options?: { host?: string; flushAt?: number }
-                ) => typeof manualClient,
-                'phc_manual',
-                { host: 'https://manual.test.com', flushAt: 5 }
-            )
-
-            expect(result).toBe(manualClient)
-            expect(warnSpy).not.toHaveBeenCalled()
-        } finally {
-            warnSpy.mockRestore()
-        }
-    })
-
-    it('warns again if a cache key is evicted and re-created', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-        const { getOrCreatePostHogClient } = await import('../src/server/clientCache')
-
-        try {
-            type FakeClient = { id: string }
-            const customCache = new Map<string, Promise<FakeClient> | FakeClient>()
-            const FakeCtor = vi.fn(() => ({ id: 'client' })) as unknown as new (
-                projectToken: string,
-                options?: { host?: string; flushAt?: number }
-            ) => FakeClient
-
-            await getOrCreatePostHogClient(customCache, FakeCtor, 'phc_evict', { host: 'https://evict.test.com' })
-            await getOrCreatePostHogClient(customCache, FakeCtor, 'phc_evict', {
-                host: 'https://evict.test.com',
-                flushAt: 5,
-            })
-            expect(warnSpy).toHaveBeenCalledTimes(1)
-
-            customCache.delete('phc_evict:https://evict.test.com')
-            await getOrCreatePostHogClient(customCache, FakeCtor, 'phc_evict', { host: 'https://evict.test.com' })
-            await getOrCreatePostHogClient(customCache, FakeCtor, 'phc_evict', {
-                host: 'https://evict.test.com',
-                flushAt: 5,
-            })
-            expect(warnSpy).toHaveBeenCalledTimes(2)
-        } finally {
-            warnSpy.mockRestore()
-        }
-    })
-
-    describe('one-way privacy-aware client cache lookup', () => {
-        it('(a) Sentry style: boot config with beforeSend + privacyMode is reused by bare callers without warning', async () => {
-            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
             const beforeSend = vi.fn((event) => event)
-
-            try {
-                const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
-                const bootClient = await getOrCreateNodeClient('phc_privacy_sentry', {
-                    host: 'https://privacy-sentry.test.com',
-                    beforeSend,
-                    privacyMode: true,
-                })
-
-                const bareClient = await getOrCreateNodeClient('phc_privacy_sentry', {
-                    host: 'https://privacy-sentry.test.com',
-                })
-                const subsetClient = await getOrCreateNodeClient('phc_privacy_sentry', {
-                    host: 'https://privacy-sentry.test.com',
-                    privacyMode: true,
-                })
-
-                expect(bareClient).toBe(bootClient)
-                expect(subsetClient).toBe(bootClient)
-                expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
-                expect(warnSpy).not.toHaveBeenCalled()
-
-                // Attempting to downgrade privacyMode still reuses the stricter client and warns once.
-                const downgradeAttempt = await getOrCreateNodeClient('phc_privacy_sentry', {
-                    host: 'https://privacy-sentry.test.com',
-                    privacyMode: false,
-                })
-                expect(downgradeAttempt).toBe(bootClient)
-                expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
-                expect(warnSpy).toHaveBeenCalledTimes(1)
-                expect(String(warnSpy.mock.calls[0]?.[0] ?? '')).toContain('privacyMode')
-            } finally {
-                warnSpy.mockRestore()
-            }
-        })
-
-        it('(b) Shared config: differing beforeSend function references share one client via presence flag', async () => {
-            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-            const fn1 = vi.fn((event) => event)
-            const fn2 = vi.fn((event) => event)
-
-            try {
-                const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
-                const firstClient = await getOrCreateNodeClient('phc_privacy_shared_bs', {
-                    host: 'https://privacy-shared-bs.test.com',
-                    beforeSend: fn1,
-                })
-                const secondClient = await getOrCreateNodeClient('phc_privacy_shared_bs', {
-                    host: 'https://privacy-shared-bs.test.com',
-                    beforeSend: fn2,
-                })
-                const arrayClient = await getOrCreateNodeClient('phc_privacy_shared_bs', {
-                    host: 'https://privacy-shared-bs.test.com',
-                    beforeSend: [fn2],
-                })
-
-                expect(secondClient).toBe(firstClient)
-                expect(arrayClient).toBe(firstClient)
-                expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
-                expect(warnSpy).toHaveBeenCalledTimes(1)
-                expect(String(warnSpy.mock.calls[0]?.[0] ?? '')).toContain('beforeSend')
-            } finally {
-                warnSpy.mockRestore()
-            }
-        })
-
-        it('(c) Zero config: bare initializers share one client without warning', async () => {
-            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-
-            try {
-                const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
-                const firstClient = await getOrCreateNodeClient('phc_privacy_zero', {
-                    host: 'https://privacy-zero.test.com',
-                })
-                const secondClient = await getOrCreateNodeClient('phc_privacy_zero', {
-                    host: 'https://privacy-zero.test.com',
-                })
-                // Empty beforeSend array does not require the 'b' flag.
-                const emptyArrayClient = await getOrCreateNodeClient('phc_privacy_zero', {
-                    host: 'https://privacy-zero.test.com',
-                    beforeSend: [],
-                })
-
-                expect(secondClient).toBe(firstClient)
-                expect(emptyArrayClient).toBe(firstClient)
-                expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
-                expect(warnSpy).toHaveBeenCalledTimes(1)
-                expect(String(warnSpy.mock.calls[0]?.[0] ?? '')).toContain('beforeSend')
-            } finally {
-                warnSpy.mockRestore()
-            }
-        })
-
-        it('(d) Accidental mismatch (fail-closed): stricter privacy options never reuse a bare client', async () => {
-            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-            const beforeSend = vi.fn((event) => event)
-
-            try {
-                const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
-                const bareClient = await getOrCreateNodeClient('phc_privacy_fail_closed', {
-                    host: 'https://privacy-fail-closed.test.com',
-                })
-
-                const beforeSendClient = await getOrCreateNodeClient('phc_privacy_fail_closed', {
-                    host: 'https://privacy-fail-closed.test.com',
-                    beforeSend,
-                })
-                const privacyModeClient = await getOrCreateNodeClient('phc_privacy_fail_closed', {
-                    host: 'https://privacy-fail-closed.test.com',
-                    privacyMode: true,
-                })
-                const disabledClient = await getOrCreateNodeClient('phc_privacy_fail_closed', {
-                    host: 'https://privacy-fail-closed.test.com',
-                    disabled: true,
-                })
-                const allStrictClient = await getOrCreateNodeClient('phc_privacy_fail_closed', {
-                    host: 'https://privacy-fail-closed.test.com',
-                    beforeSend: [beforeSend],
-                    privacyMode: true,
-                    disabled: true,
-                })
-
-                expect(beforeSendClient).not.toBe(bareClient)
-                expect(privacyModeClient).not.toBe(bareClient)
-                expect(disabledClient).not.toBe(bareClient)
-                expect(allStrictClient).not.toBe(bareClient)
-                expect(allStrictClient).not.toBe(beforeSendClient)
-                expect(mockPostHogConstructor).toHaveBeenCalledTimes(5)
-                expect(warnSpy).not.toHaveBeenCalled()
-
-                // A later caller with { beforeSend, privacyMode } reuses the allStrictClient superset.
-                const reusedSuperset = await getOrCreateNodeClient('phc_privacy_fail_closed', {
-                    host: 'https://privacy-fail-closed.test.com',
-                    beforeSend: [beforeSend],
-                    privacyMode: true,
-                })
-                expect(reusedSuperset).toBe(allStrictClient)
-                expect(mockPostHogConstructor).toHaveBeenCalledTimes(5)
-
-                // Deprecated before_send alias also fails closed and shares the 'b' flag with beforeSend.
-                const aliasClient = await getOrCreateNodeClient('phc_privacy_fail_closed', {
-                    host: 'https://privacy-fail-closed.test.com',
-                    before_send: beforeSend,
-                })
-                expect(aliasClient).toBe(beforeSendClient)
-                expect(mockPostHogConstructor).toHaveBeenCalledTimes(5)
-
-                const freshBare = await getOrCreateNodeClient('phc_privacy_alias', {
-                    host: 'https://privacy-alias.test.com',
-                })
-                const aliasFailClosed = await getOrCreateNodeClient('phc_privacy_alias', {
-                    host: 'https://privacy-alias.test.com',
-                    before_send: beforeSend,
-                })
-                expect(aliasFailClosed).not.toBe(freshBare)
-                expect(mockPostHogConstructor).toHaveBeenCalledTimes(7)
-            } finally {
-                warnSpy.mockRestore()
-            }
-        })
-
-        it('(e) carries startup protections into a client created for another privacy profile', async () => {
-            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-            const scrub = vi.fn((event) => event)
-            const downstreamScrub = vi.fn((event) => event)
-
-            try {
-                const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
-                const bootClient = await getOrCreateNodeClient('phc_privacy_inherit', {
-                    host: 'https://privacy-inherit.test.com',
-                    beforeSend: scrub,
-                })
-                const privacyModeClient = await getOrCreateNodeClient('phc_privacy_inherit', {
-                    host: 'https://privacy-inherit.test.com',
-                    privacyMode: true,
-                })
-
-                expect(privacyModeClient).not.toBe(bootClient)
-                expect(mockPostHogConstructor).toHaveBeenCalledTimes(2)
-                expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
-                    'phc_privacy_inherit',
-                    expect.objectContaining({ beforeSend: [scrub], privacyMode: true })
-                )
-
-                const disabledBoot = await getOrCreateNodeClient('phc_privacy_inherit_disabled', {
-                    host: 'https://privacy-inherit-disabled.test.com',
-                    disabled: true,
-                })
-                const beforeSendClient = await getOrCreateNodeClient('phc_privacy_inherit_disabled', {
-                    host: 'https://privacy-inherit-disabled.test.com',
-                    before_send: downstreamScrub,
-                })
-
-                expect(beforeSendClient).not.toBe(disabledBoot)
-                expect(mockPostHogConstructor).toHaveBeenCalledTimes(4)
-                expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
-                    'phc_privacy_inherit_disabled',
-                    expect.not.objectContaining({ before_send: expect.anything() })
-                )
-                expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
-                    'phc_privacy_inherit_disabled',
-                    expect.objectContaining({ beforeSend: [downstreamScrub], disabled: true })
-                )
-
-                // Later callers with the same requested profile reuse the derived client.
-                const reused = await getOrCreateNodeClient('phc_privacy_inherit', {
-                    host: 'https://privacy-inherit.test.com',
-                    privacyMode: true,
-                })
-                expect(reused).toBe(privacyModeClient)
-                expect(mockPostHogConstructor).toHaveBeenCalledTimes(4)
-
-                // Startup defaultOptIn: false is reused by bare/downgrade callers, carried into derived clients
-                // (even when downstream passes defaultOptIn: true), and fails closed when requested later.
-                const optOutBoot = await getOrCreateNodeClient('phc_privacy_inherit_opt_out', {
-                    host: 'https://privacy-inherit-opt-out.test.com',
-                    defaultOptIn: false,
-                })
-                const bareReusedOptOut = await getOrCreateNodeClient('phc_privacy_inherit_opt_out', {
-                    host: 'https://privacy-inherit-opt-out.test.com',
-                })
-                expect(bareReusedOptOut).toBe(optOutBoot)
-                expect(warnSpy).not.toHaveBeenCalled()
-
-                const downgradeReusedOptOut = await getOrCreateNodeClient('phc_privacy_inherit_opt_out', {
-                    host: 'https://privacy-inherit-opt-out.test.com',
-                    defaultOptIn: true,
-                })
-                expect(downgradeReusedOptOut).toBe(optOutBoot)
-                expect(warnSpy).toHaveBeenCalledTimes(1)
-                expect(String(warnSpy.mock.calls[0]?.[0] ?? '')).toContain('defaultOptIn')
-
-                const optOutPlusPrivacy = await getOrCreateNodeClient('phc_privacy_inherit_opt_out', {
-                    host: 'https://privacy-inherit-opt-out.test.com',
-                    privacyMode: true,
-                    defaultOptIn: true,
-                })
-                expect(optOutPlusPrivacy).not.toBe(optOutBoot)
-                expect(mockPostHogConstructor).toHaveBeenCalledTimes(6)
-                expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
-                    'phc_privacy_inherit_opt_out',
-                    expect.objectContaining({ privacyMode: true, defaultOptIn: false })
-                )
-
-                const bareThenOptOutFirst = await getOrCreateNodeClient('phc_privacy_opt_out_fail_closed', {
-                    host: 'https://privacy-opt-out-fail-closed.test.com',
-                })
-                const bareThenOptOutSecond = await getOrCreateNodeClient('phc_privacy_opt_out_fail_closed', {
-                    host: 'https://privacy-opt-out-fail-closed.test.com',
-                    defaultOptIn: false,
-                })
-                expect(bareThenOptOutSecond).not.toBe(bareThenOptOutFirst)
-                expect(mockPostHogConstructor).toHaveBeenCalledTimes(8)
-                expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
-                    'phc_privacy_opt_out_fail_closed',
-                    expect.objectContaining({ defaultOptIn: false })
-                )
-            } finally {
-                warnSpy.mockRestore()
-            }
-        })
-
-        it('keeps warning deduplication isolated between baseKey and flagged keys upon eviction', async () => {
-            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-            const { getOrCreatePostHogClient } = await import('../src/server/clientCache')
-
-            try {
-                type FakeClient = { id: number }
-                let id = 0
-                const customCache = new Map<string, Promise<FakeClient> | FakeClient>()
-                const FakeCtor = vi.fn(() => ({ id: ++id })) as unknown as new (
-                    projectToken: string,
-                    options?: { host?: string; flushAt?: number; privacyMode?: boolean }
-                ) => FakeClient
-
-                await getOrCreatePostHogClient(customCache, FakeCtor, 'phc_iso', { host: 'https://iso.test.com' })
-                await getOrCreatePostHogClient(customCache, FakeCtor, 'phc_iso', {
-                    host: 'https://iso.test.com',
-                    privacyMode: true,
-                })
-                await getOrCreatePostHogClient(customCache, FakeCtor, 'phc_iso', {
-                    host: 'https://iso.test.com',
-                    privacyMode: true,
-                    flushAt: 5,
-                })
-                expect(warnSpy).toHaveBeenCalledTimes(1)
-
-                // Evicting and recreating bare baseKey must not reset warnings on `${baseKey}\0p`.
-                customCache.delete('phc_iso:https://iso.test.com')
-                await getOrCreatePostHogClient(customCache, FakeCtor, 'phc_iso', { host: 'https://iso.test.com' })
-                await getOrCreatePostHogClient(customCache, FakeCtor, 'phc_iso', {
-                    host: 'https://iso.test.com',
-                    privacyMode: true,
-                    flushAt: 5,
-                })
-                expect(warnSpy).toHaveBeenCalledTimes(1)
-            } finally {
-                warnSpy.mockRestore()
-            }
-        })
-
-        it('normalizes equivalent host spellings while keeping distinct path prefixes separate', async () => {
-            const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
-            const redactor = vi.fn((event) => event)
-
-            const startup = await getOrCreateNodeClient('phc_host_norm', {
-                host: 'https://HOST-NORM.TEST.COM:443/',
-                beforeSend: redactor,
-                defaultOptIn: false,
-            })
-            const bareNoSlash = await getOrCreateNodeClient('phc_host_norm', {
-                host: 'https://host-norm.test.com',
-            })
-            expect(bareNoSlash).toBe(startup)
-            expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
-
-            // Trailing slash on a path prefix matches the same path without a trailing slash,
-            // while a different path prefix stays isolated.
-            const proxyAWithSlash = await getOrCreateNodeClient('phc_host_norm_path', {
-                host: 'https://proxy.test.com/ingest/',
-                privacyMode: true,
-            })
-            const proxyANoSlash = await getOrCreateNodeClient('phc_host_norm_path', {
-                host: 'https://proxy.test.com/ingest',
-            })
-            const proxyB = await getOrCreateNodeClient('phc_host_norm_path', {
-                host: 'https://proxy.test.com/other',
+            registerNodeClientOptions('phc_retry', {
+                host: 'https://eu.i.posthog.com',
+                beforeSend,
+                flushAt: 1,
             })
 
-            expect(proxyANoSlash).toBe(proxyAWithSlash)
-            expect(proxyB).not.toBe(proxyAWithSlash)
-            expect(mockPostHogConstructor).toHaveBeenCalledTimes(3)
-        })
-
-        it('carries baseline enableLocalEvaluation: false and custom fetch into derived privacy clients', async () => {
-            const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
-            const customFetch = vi.fn()
-
-            const startup = await getOrCreateNodeClient('phc_egress_policy', {
-                host: 'https://egress.test.com',
-                enableLocalEvaluation: false,
-                fetch: customFetch,
-            })
-            const derived = await getOrCreateNodeClient('phc_egress_policy', {
-                host: 'https://egress.test.com',
-                secretKey: 'phx_secret',
-                privacyMode: true,
+            mockPostHogConstructor.mockImplementationOnce(() => {
+                throw new Error('transient init failure')
             })
 
-            expect(derived).not.toBe(startup)
+            await expect(getOrCreateNodeClient('phc_retry')).rejects.toThrow('transient init failure')
+
+            // Subsequent bare retry reconstructs using retained registeredOptions.
+            const recovered = await getOrCreateNodeClient('phc_retry')
+            expect(recovered).toBeDefined()
             expect(mockPostHogConstructor).toHaveBeenCalledTimes(2)
             expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
-                'phc_egress_policy',
+                'phc_retry',
                 expect.objectContaining({
-                    secretKey: 'phx_secret',
-                    privacyMode: true,
-                    enableLocalEvaluation: false,
-                    fetch: customFetch,
+                    host: 'https://eu.i.posthog.com',
+                    beforeSend,
+                    flushAt: 1,
                 })
             )
-        })
+            expect(errorSpy).not.toHaveBeenCalled()
+        } finally {
+            errorSpy.mockRestore()
+        }
+    })
+
+    it('emits zero diagnostics for concurrent cold-start callers with differing options when constructor throws', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+        try {
+            const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
+            mockPostHogConstructor.mockImplementationOnce(() => {
+                throw new Error('cold start boom')
+            })
+
+            const results = await Promise.allSettled([
+                getOrCreateNodeClient('phc_concurrent_fail', { flushAt: 1 }, { callerLabel: 'registerPostHog' }),
+                getOrCreateNodeClient('phc_concurrent_fail', { flushAt: 5 }, { callerLabel: 'createPostHog' }),
+            ])
+
+            expect(results[0].status).toBe('rejected')
+            expect(results[1].status).toBe('rejected')
+            expect(errorSpy).not.toHaveBeenCalled()
+        } finally {
+            errorSpy.mockRestore()
+        }
+    })
+
+    it('keys strictly on projectToken: inherits registered host when omitted, normalizes equivalent host spellings, and errors on explicit host mismatch', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        process.env.NEXT_PUBLIC_POSTHOG_HOST = 'https://us.i.posthog.com'
+
+        try {
+            const { registerNodeClientOptions, getOrCreateNodeClient } = await import('../src/server/clientCache.node')
+
+            registerNodeClientOptions('phc_host_policy', { host: 'https://eu.i.posthog.com/' })
+            const first = await getOrCreateNodeClient(
+                'phc_host_policy',
+                { host: 'https://eu.i.posthog.com/' },
+                { callerLabel: 'registerPostHog' }
+            )
+
+            // Omitting host inherits EU cleanly even when NEXT_PUBLIC_POSTHOG_HOST is US.
+            const omitted = await getOrCreateNodeClient('phc_host_policy', undefined, { callerLabel: 'createPostHog' })
+            expect(omitted).toBe(first)
+            expect(errorSpy).not.toHaveBeenCalled()
+
+            // Equivalent host spelling (no trailing slash) matches without error.
+            const equivalent = await getOrCreateNodeClient(
+                'phc_host_policy',
+                { host: 'https://eu.i.posthog.com' },
+                { callerLabel: 'createPostHog' }
+            )
+            expect(equivalent).toBe(first)
+            expect(errorSpy).not.toHaveBeenCalled()
+
+            // Explicit different host reuses the live client and logs a deduplicated console.error.
+            const mismatched = await getOrCreateNodeClient(
+                'phc_host_policy',
+                { host: 'https://us.i.posthog.com' },
+                { callerLabel: 'createPostHog' }
+            )
+            expect(mismatched).toBe(first)
+            expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
+            expect(errorSpy).toHaveBeenCalledTimes(1)
+            const msg = String(errorSpy.mock.calls[0]?.[0] ?? '')
+            expect(msg).toContain('initialized by registerPostHog')
+            expect(msg).toContain('from createPostHog')
+            expect(msg).toContain('host')
+            expect(msg).not.toContain('https://us.i.posthog.com')
+        } finally {
+            errorSpy.mockRestore()
+        }
+    })
+
+    it('logs console.error once across module copies naming both callers and ignored keys without leaking option values', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        const { first, second } = await loadTwoNodeCacheModules()
+
+        try {
+            await first.getOrCreateNodeClient(
+                'phc_warn_once',
+                { host: 'https://warn.test', flushAt: 10 },
+                { callerLabel: 'registerPostHog' }
+            )
+            await second.getOrCreateNodeClient(
+                'phc_warn_once',
+                { flushAt: 1, personalApiKey: 'phx_super_secret_value' },
+                { callerLabel: 'createPostHog' }
+            )
+            // Repeat from same caller with same conflicting key set is deduplicated.
+            await first.getOrCreateNodeClient(
+                'phc_warn_once',
+                { flushAt: 2, personalApiKey: 'phx_another_secret' },
+                { callerLabel: 'createPostHog' }
+            )
+
+            expect(errorSpy).toHaveBeenCalledTimes(1)
+            const message = String(errorSpy.mock.calls[0]?.[0] ?? '')
+            expect(message).toContain('initialized by registerPostHog')
+            expect(message).toContain('from createPostHog')
+            expect(message).toContain('flushAt, personalApiKey')
+            expect(message).not.toContain('phx_super_secret_value')
+            expect(message).not.toContain('phx_another_secret')
+
+            // Different caller label reports once for that caller too.
+            await second.getOrCreateNodeClient('phc_warn_once', { flushAt: 3 }, { callerLabel: 'onRequestError' })
+            expect(errorSpy).toHaveBeenCalledTimes(2)
+            expect(String(errorSpy.mock.calls[1]?.[0] ?? '')).toContain('from onRequestError')
+        } finally {
+            errorSpy.mockRestore()
+        }
+    })
+
+    it('does not log an error for equivalent options including structurally equal objects, arrays, and beforeSend/before_send alias', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+        try {
+            const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
+            const beforeSend = vi.fn((event) => event)
+
+            await getOrCreateNodeClient('phc_equal_opts', {
+                host: 'https://equal.test/',
+                flushAt: 5,
+                beforeSend,
+                evaluationEnvironments: ['prod', 'staging'],
+                traces: { enabled: true },
+            })
+            await getOrCreateNodeClient('phc_equal_opts', {
+                host: 'https://equal.test',
+                flushAt: 5,
+                before_send: beforeSend,
+                evaluationEnvironments: ['prod', 'staging'],
+                traces: { enabled: true },
+            })
+
+            expect(errorSpy).not.toHaveBeenCalled()
+
+            // A different before_send function triggers console.error.
+            await getOrCreateNodeClient(
+                'phc_equal_opts',
+                { before_send: vi.fn((event) => event) },
+                { callerLabel: 'createPostHog' }
+            )
+            expect(errorSpy).toHaveBeenCalledTimes(1)
+            expect(String(errorSpy.mock.calls[0]?.[0] ?? '')).toContain('before_send')
+        } finally {
+            errorSpy.mockRestore()
+        }
+    })
+
+    it('keeps first explicit registration on conflicting repeats and preserves live client + registeredOptions', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        const { registerNodeClientOptions, getOrCreateNodeClient } = await import('../src/server/clientCache.node')
+
+        try {
+            expect(registerNodeClientOptions('phc_repeat', { flushAt: 1, host: 'https://eu.i.posthog.com' })).toBe(true)
+            const first = await getOrCreateNodeClient(
+                'phc_repeat',
+                { flushAt: 1, host: 'https://eu.i.posthog.com' },
+                { callerLabel: 'registerPostHog' }
+            )
+
+            // Equivalent repeat is a silent no-op.
+            expect(registerNodeClientOptions('phc_repeat', { flushAt: 1, host: 'https://eu.i.posthog.com/' })).toBe(
+                false
+            )
+            const same = await getOrCreateNodeClient(
+                'phc_repeat',
+                { flushAt: 1, host: 'https://eu.i.posthog.com/' },
+                { callerLabel: 'registerPostHog' }
+            )
+            expect(same).toBe(first)
+            expect(errorSpy).not.toHaveBeenCalled()
+
+            // Conflicting repeat logs error and leaves both live client and registeredOptions untouched.
+            expect(registerNodeClientOptions('phc_repeat', { flushAt: 99, host: 'https://us.i.posthog.com' })).toBe(
+                false
+            )
+            const stillFirst = await getOrCreateNodeClient(
+                'phc_repeat',
+                { flushAt: 99, host: 'https://us.i.posthog.com' },
+                { callerLabel: 'registerPostHog' }
+            )
+            expect(stillFirst).toBe(first)
+            expect(errorSpy).toHaveBeenCalledTimes(1)
+            expect(String(errorSpy.mock.calls[0]?.[0] ?? '')).toContain('flushAt, host')
+
+            // Evicting the live client and recreating still uses the FIRST explicit registration.
+            const nodeCache = (globalThis as Record<symbol, Map<string, unknown>>)[NODE_CACHE_KEY]
+            nodeCache.delete('phc_repeat')
+            await getOrCreateNodeClient('phc_repeat')
+            expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
+                'phc_repeat',
+                expect.objectContaining({ flushAt: 1, host: 'https://eu.i.posthog.com' })
+            )
+        } finally {
+            errorSpy.mockRestore()
+        }
+    })
+
+    it('handles late registration after lazy init: keeps live client, logs error, and retains registeredOptions for recreation', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        const { registerNodeClientOptions, getOrCreateNodeClient } = await import('../src/server/clientCache.node')
+
+        try {
+            const lazyClient = await getOrCreateNodeClient('phc_late', undefined, { callerLabel: 'createPostHog' })
+            const beforeSend = vi.fn((event) => event)
+
+            expect(registerNodeClientOptions('phc_late', { beforeSend, flushAt: 1 })).toBe(true)
+            const afterLate = await getOrCreateNodeClient(
+                'phc_late',
+                { beforeSend, flushAt: 1 },
+                { callerLabel: 'registerPostHog' }
+            )
+
+            expect(afterLate).toBe(lazyClient)
+            expect(mockPostHogConstructor).toHaveBeenCalledTimes(1)
+            expect(errorSpy).toHaveBeenCalledTimes(1)
+            const msg = String(errorSpy.mock.calls[0]?.[0] ?? '')
+            expect(msg).toContain('initialized by createPostHog')
+            expect(msg).toContain('from registerPostHog')
+            expect(msg).toContain('beforeSend, flushAt')
+
+            // Once the live client is evicted, recreation uses the retained registeredOptions.
+            const nodeCache = (globalThis as Record<symbol, Map<string, unknown>>)[NODE_CACHE_KEY]
+            nodeCache.delete('phc_late')
+            await getOrCreateNodeClient('phc_late')
+            expect(mockPostHogConstructor).toHaveBeenCalledTimes(2)
+            expect(mockPostHogConstructor).toHaveBeenLastCalledWith(
+                'phc_late',
+                expect.objectContaining({ beforeSend, flushAt: 1 })
+            )
+        } finally {
+            errorSpy.mockRestore()
+        }
+    })
+
+    it('resolves project token using explicit > env > sole registered project, and warns on ambiguous multiple projects', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const { registerNodeClientOptions, resolveNodeProjectToken } = await import('../src/server/clientCache.node')
+
+        try {
+            // No env, no registrations -> standard missing-token warning
+            expect(resolveNodeProjectToken()).toBeUndefined()
+            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('projectToken is required'))
+            warnSpy.mockClear()
+
+            // Sole registered project -> returned without warning
+            registerNodeClientOptions('phc_sole', { host: 'https://eu.i.posthog.com' })
+            expect(resolveNodeProjectToken()).toBe('phc_sole')
+            expect(warnSpy).not.toHaveBeenCalled()
+
+            // Explicit overrides sole registered
+            expect(resolveNodeProjectToken('phc_explicit')).toBe('phc_explicit')
+
+            // Env var overrides sole registered
+            process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = 'phc_env'
+            expect(resolveNodeProjectToken()).toBe('phc_env')
+            delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
+
+            // Multiple registered projects without env or explicit -> ambiguous warning
+            registerNodeClientOptions('phc_second', { host: 'https://us.i.posthog.com' })
+            expect(resolveNodeProjectToken()).toBeUndefined()
+            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Multiple PostHog projects are registered'))
+
+            // Explicit still selects either project cleanly
+            expect(resolveNodeProjectToken('phc_sole')).toBe('phc_sole')
+            expect(resolveNodeProjectToken('phc_second')).toBe('phc_second')
+
+            // Edge cache stays isolated from Node registrations
+            const edgeCache = (globalThis as Record<symbol, Map<string, unknown>>)[EDGE_CACHE_KEY]
+            expect(edgeCache.size).toBe(0)
+        } finally {
+            warnSpy.mockRestore()
+        }
     })
 })

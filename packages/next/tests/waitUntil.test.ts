@@ -42,8 +42,8 @@ describe('clientCache.node waitUntil auto-detection', () => {
         )
     })
 
-    it('does not warn when a second caller passes the same auto-detected waitUntil, and warns when it differs', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    it('does not log an error when a second caller passes the same auto-detected waitUntil, and logs an error when it differs', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
         try {
             const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
@@ -54,7 +54,7 @@ describe('clientCache.node waitUntil auto-detection', () => {
                 waitUntil: mockVercelWaitUntil,
             })
 
-            expect(warnSpy).not.toHaveBeenCalled()
+            expect(errorSpy).not.toHaveBeenCalled()
 
             const customWaitUntil = vi.fn()
             await getOrCreateNodeClient('phc_test_waituntil_match', {
@@ -62,15 +62,15 @@ describe('clientCache.node waitUntil auto-detection', () => {
                 waitUntil: customWaitUntil,
             })
 
-            expect(warnSpy).toHaveBeenCalledTimes(1)
-            expect(String(warnSpy.mock.calls[0]?.[0] ?? '')).toContain('waitUntil')
+            expect(errorSpy).toHaveBeenCalledTimes(1)
+            expect(String(errorSpy.mock.calls[0]?.[0] ?? '')).toContain('waitUntil')
         } finally {
-            warnSpy.mockRestore()
+            errorSpy.mockRestore()
         }
     })
 
     it('compares concurrent cold-start callers against the merged auto-detected waitUntil', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
         try {
             const { getOrCreateNodeClient } = await import('../src/server/clientCache.node')
@@ -83,9 +83,9 @@ describe('clientCache.node waitUntil auto-detection', () => {
                 }),
             ])
 
-            expect(warnSpy).not.toHaveBeenCalled()
+            expect(errorSpy).not.toHaveBeenCalled()
         } finally {
-            warnSpy.mockRestore()
+            errorSpy.mockRestore()
         }
     })
 })
