@@ -248,6 +248,65 @@ describe('posthog-metrics', () => {
         expect(resourceAttrs).toContainEqual({ key: 'service.name', value: { stringValue: 'renamed-service' } })
     })
 
+    describe('client.timezone resource attribute', () => {
+        const timezoneAttributes = async (): Promise<unknown[]> => {
+            metrics.count('orders_created')
+            await metrics.flush()
+            return sentRequests()[0]
+                .data.resourceMetrics[0].resource.attributes.filter(
+                    ({ key }: { key: string }) => key === 'client.timezone'
+                )
+                .map(({ value }: { value: unknown }) => value)
+        }
+
+        beforeEach(() => {
+            vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+                timeZone: 'Europe/Berlin',
+            } as Intl.ResolvedDateTimeFormatOptions)
+        })
+
+        afterEach(() => {
+            vi.restoreAllMocks()
+        })
+
+        it("adds the browser's timezone to every metric", async () => {
+            expect(await timezoneAttributes()).toEqual([{ stringValue: 'Europe/Berlin' }])
+        })
+
+        it('lets resourceAttributes replace it', async () => {
+            ;(mockPostHog.config as any).metrics = { resourceAttributes: { 'client.timezone': 'UTC' } }
+
+            expect(await timezoneAttributes()).toEqual([{ stringValue: 'UTC' }])
+        })
+
+        it('leaves it out when timezone is false', async () => {
+            ;(mockPostHog.config as any).metrics = { timezone: false }
+
+            expect(await timezoneAttributes()).toEqual([])
+        })
+
+        it.each([
+            [
+                'Intl throws',
+                () =>
+                    vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(() => {
+                        throw new Error('no Intl')
+                    }),
+            ],
+            [
+                'Intl reports no timezone',
+                () =>
+                    vi
+                        .spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+                        .mockReturnValue({} as Intl.ResolvedDateTimeFormatOptions),
+            ],
+        ])('leaves it out when %s', async (_name, breakIntl) => {
+            breakIntl()
+
+            expect(await timezoneAttributes()).toEqual([])
+        })
+    })
+
     it.each([
         ['count', (m: PostHogMetrics) => m.count('orders_created')],
         ['gauge', (m: PostHogMetrics) => m.gauge('queue_depth', 3)],

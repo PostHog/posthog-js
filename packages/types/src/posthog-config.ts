@@ -1432,6 +1432,16 @@ export interface BrowserMetricsConfig extends MetricsConfig {
      * @default undefined
      */
     network?: boolean | NetworkMetricsConfig
+    /**
+     * Adds the browser's IANA timezone, such as `Europe/Berlin`, to every metric as the
+     * `client.timezone` resource attribute: `network` and your own `posthog.metrics`
+     * calls. A tab has one timezone, so this adds series but no data points. A
+     * `client.timezone` key in `resourceAttributes` replaces the value. Set `false` to
+     * leave it out. Nothing is added when the browser cannot report its timezone.
+     *
+     * @default true
+     */
+    timezone?: boolean
 }
 
 /**
