@@ -25,6 +25,7 @@ const MAX_CONTENT_TEXT_LENGTH = 32_768
 export const TRUNCATION_SUFFIX = '...'
 const REDACTED_VALUE = '[redacted]'
 const UNSERIALIZABLE = '[Unserializable]'
+export const MAX_PROPERTIES_MARKER = '[MaxProperties ~]'
 
 type MutableEvent = Partial<Event | McpEvent> & Record<string, unknown>
 type MutableRecord = Record<string, unknown>
@@ -210,7 +211,7 @@ function visitArray(
   const result: unknown[] = []
   for (let i = 0; i < arr.length; i++) {
     if (i >= maxBreadth) {
-      result.push('[MaxProperties ~]')
+      result.push(MAX_PROPERTIES_MARKER)
       break
     }
     result.push(visit(arr[i], remainingDepth, maxBreadth, maxStringLength, walk, String(i)) ?? null)
@@ -231,7 +232,7 @@ function visitObject(
 
   for (const key of keys) {
     if (count >= maxBreadth) {
-      result['...'] = '[MaxProperties ~]'
+      result['...'] = MAX_PROPERTIES_MARKER
       break
     }
     if (walk.redactsKey(key)) {
@@ -489,9 +490,6 @@ function setNestedValue(obj: unknown, path: string[], value: unknown): void {
   }
 }
 
-/** Host properties, then the client's capabilities. */
-const OPTIONAL_FIELDS = ['properties', 'clientCapabilities'] as const
-
 // Not `inputResponses`: it is two levels of short strings, and collapsing it loses the user's choices.
 const REDUCIBLE_FIELDS = ['parameters', 'response', 'identifyActorData', 'error', 'inputRequests'] as const
 /** Deep enough to keep each request's method, however little room is left. */
@@ -531,16 +529,38 @@ function truncateToSize(event: MutableEvent): MutableEvent {
     jsonByteSize(truncated) <= MAX_EVENT_BYTES
       ? truncated
       : truncateLargestFields(shortenRoundNames(smallest), MAX_EVENT_BYTES)
-  // An optional property that is dropped whole once its long strings are cut: a cut token would
-  // name a capability the client never declared, and host properties of many short values have
-  // no string to cut. Dropped only when that makes the event fit, since an absent
-  // property says the request declared none.
-  const optional = OPTIONAL_FIELDS.find((field) => fitted[field] !== undefined)
-  if (optional && jsonByteSize(fitted) > MAX_EVENT_BYTES) {
-    const without = truncateToSize({ ...event, [optional]: undefined })
+  // Host properties of many short values have no string to cut, so their largest entries go
+  // instead. Whole entries, and only when that makes the event fit.
+  const withoutLargest = dropLargestProperties(fitted)
+  if (jsonByteSize(withoutLargest) <= MAX_EVENT_BYTES) {
+    return withoutLargest
+  }
+  // An optional property that is dropped whole, never shortened: a cut token
+  // would name a capability the client never declared. Dropped only when that
+  // makes the event fit, since an absent property says the request declared none.
+  if (fitted.clientCapabilities !== undefined && jsonByteSize(fitted) > MAX_EVENT_BYTES) {
+    const without = truncateToSize({ ...event, clientCapabilities: undefined })
     return jsonByteSize(without) <= MAX_EVENT_BYTES ? without : fitted
   }
   return fitted
+}
+
+/** The event without its largest `properties` entries, as few as bring it within the bound; the event itself when none do. */
+function dropLargestProperties(event: MutableEvent): MutableEvent {
+  const { properties } = event
+  if (!isRecord(properties) || jsonByteSize(event) <= MAX_EVENT_BYTES) {
+    return event
+  }
+  const kept = { ...properties }
+  const bySize = Object.keys(properties).sort((a, b) => jsonByteSize(properties[b]) - jsonByteSize(properties[a]))
+  for (const key of bySize) {
+    delete kept[key]
+    const candidate = { ...event, properties: kept }
+    if (jsonByteSize(candidate) <= MAX_EVENT_BYTES) {
+      return candidate
+    }
+  }
+  return event
 }
 
 function shortenRoundNames(event: MutableEvent): MutableEvent {

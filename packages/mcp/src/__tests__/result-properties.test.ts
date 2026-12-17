@@ -400,7 +400,9 @@ describe('resultProperties', () => {
       expect(resultProperties).toHaveBeenCalledWith({
         toolName: 'add_todo',
         result: expect.objectContaining({ content: expect.any(Array) }),
-        request: expect.objectContaining({ params: expect.objectContaining({ arguments: { text: 'Count me' } }) }),
+        request: expect.objectContaining({
+          params: expect.objectContaining({ arguments: { text: 'Count me' } }),
+        }),
       })
       expect(toolCallProperties()).toMatchObject({ derived_from: 'add_todo' })
     } finally {
@@ -636,11 +638,18 @@ describe.each(['eventProperties', 'resultProperties'] as const)('%s host propert
     expect(Object.keys(toolCall.properties)).toEqual(expect.arrayContaining(Object.keys(longValues)))
   })
 
-  it('drops the host properties whole when short nested values still exceed the bound', async () => {
+  it('drops host entries, not the SDK properties, when short nested values still exceed the bound', async () => {
     const { toolCall } = await captureWith(nestedShortStrings)
 
-    expect(toolCall.properties).not.toHaveProperty('key_0')
+    expect(Object.keys(toolCall.properties).filter((key) => key.startsWith('key_')).length).toBeLessThan(100)
     expect(toolCall.properties.$mcp_tool_name).toBe('search')
+  })
+
+  it('counts only the keys it sends against the 100 it keeps', async () => {
+    const undefinedFirst = Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`k${i}`, i < 100 ? undefined : i]))
+    const { toolCall } = await captureWith(undefinedFirst)
+
+    expect(Object.keys(toolCall.properties).filter((key) => key.startsWith('k'))).toHaveLength(50)
   })
 
   it('marks no cut with a property when it returns more than 100 keys', async () => {

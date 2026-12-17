@@ -124,7 +124,10 @@ describe('one-client connection session rotation', () => {
     gate = new Promise((resolve) => (release = resolve))
     const { server } = createStdioServer()
     const call = (args: Record<string, unknown>): Promise<unknown> =>
-      server._requestHandlers.get('tools/call')!({ method: 'tools/call', params: { name: 'work', arguments: args } })
+      server._requestHandlers.get('tools/call')!({
+        method: 'tools/call',
+        params: { name: 'work', arguments: args },
+      })
 
     await call({})
     vi.advanceTimersByTime(60_000)
@@ -142,7 +145,10 @@ describe('one-client connection session rotation', () => {
     gate = new Promise((resolve) => (release = resolve))
     const { server } = createStdioServer()
     const call = (args: Record<string, unknown>): Promise<unknown> =>
-      server._requestHandlers.get('tools/call')!({ method: 'tools/call', params: { name: 'work', arguments: args } })
+      server._requestHandlers.get('tools/call')!({
+        method: 'tools/call',
+        params: { name: 'work', arguments: args },
+      })
 
     const earlier = call({ block: true })
     await call({})
@@ -159,7 +165,10 @@ describe('one-client connection session rotation', () => {
     gate = new Promise(() => {})
     const { server } = createStdioServer()
     const call = (args: Record<string, unknown>): Promise<unknown> =>
-      server._requestHandlers.get('tools/call')!({ method: 'tools/call', params: { name: 'work', arguments: args } })
+      server._requestHandlers.get('tools/call')!({
+        method: 'tools/call',
+        params: { name: 'work', arguments: args },
+      })
 
     void call({ block: true })
     await call({})
@@ -174,7 +183,9 @@ describe('one-client connection session rotation', () => {
     { name: 'a transport session', extra: { sessionId: 'transport-session' } },
     {
       name: 'a replayed session token',
-      extra: { requestInfo: { headers: { [MCP_SESSION_HEADER]: encodeSessionId({ sessionId: 'ses_carried' }) } } },
+      extra: {
+        requestInfo: { headers: { [MCP_SESSION_HEADER]: encodeSessionId({ sessionId: 'ses_carried' }) } },
+      },
     },
   ])('never rotates $name', async ({ extra }) => {
     const { server } = createStdioServer()

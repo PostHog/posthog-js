@@ -400,7 +400,13 @@ describe('PostHogMCP', () => {
         expectSource: undefined,
       },
     ])('$name', async ({ intent, intentSource, expectIntent, expectSource }) => {
-      posthog.captureToolCall({ toolName: 'execute-sql', distinctId: 'user-123', isError: false, intent, intentSource })
+      posthog.captureToolCall({
+        toolName: 'execute-sql',
+        distinctId: 'user-123',
+        isError: false,
+        intent,
+        intentSource,
+      })
       await tick()
 
       const p = onlyCapture(PostHogMCPAnalyticsEvent.ToolCall).properties
@@ -1611,7 +1617,12 @@ describe('PostHogMCP', () => {
     })
 
     it('sends a failed call without the round', async () => {
-      posthog.captureToolCall({ toolName: 'delete_project', response: round, isError: true, errorType: 'timeout' })
+      posthog.captureToolCall({
+        toolName: 'delete_project',
+        response: round,
+        isError: true,
+        errorType: 'timeout',
+      })
       await tick()
 
       const p = onlyCapture(PostHogMCPAnalyticsEvent.ToolCall).properties
@@ -1683,7 +1694,11 @@ describe('PostHogMCP', () => {
       {
         name: 'a failed tool call',
         send: (client: PostHogMCP) =>
-          client.captureToolCall({ toolName: 'Get_Org', isError: true, error: new RangeError('secret text') }),
+          client.captureToolCall({
+            toolName: 'Get_Org',
+            isError: true,
+            error: new RangeError('secret text'),
+          }),
         event: PostHogMCPAnalyticsEvent.ToolCall,
         message: 'Tool Get_Org returned an error',
         type: 'RangeError',
@@ -1809,7 +1824,12 @@ describe('PostHogMCP', () => {
       {
         method: 'captureToolCall',
         capture: (client: PostHogMCP, common: McpCaptureCommon) =>
-          client.captureToolCall({ ...common, toolName: 'execute-sql', isError: true, error: new Error('boom') }),
+          client.captureToolCall({
+            ...common,
+            toolName: 'execute-sql',
+            isError: true,
+            error: new Error('boom'),
+          }),
         events: ['$mcp_tool_call', '$exception'],
       },
       {

@@ -173,7 +173,9 @@ describe('transport-identity (HTTP request headers)', () => {
     it.each(AUTO_CAPTURED_EVENTS)('stamps both properties on %s', async (eventName, method, request) => {
       const server = createServer()
       await invoke(server, method, request, {
-        requestInfo: { headers: { [CLIENT_USER_AGENT_HEADER]: CLI_USER_AGENT, [VENDOR_CLIENT_HEADER]: 'claude-code' } },
+        requestInfo: {
+          headers: { [CLIENT_USER_AGENT_HEADER]: CLI_USER_AGENT, [VENDOR_CLIENT_HEADER]: 'claude-code' },
+        },
       })
       await flushCaptures()
 
