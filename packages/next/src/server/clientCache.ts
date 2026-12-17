@@ -1,4 +1,5 @@
-import { isArray, isFunction, isNull, isObject, isString, isUndefined } from '@posthog/core'
+import { isArray, isNull, isObject, isString, isUndefined } from '@posthog/core'
+import { normalizeConfigValue, resolveHostOrDefault, resolveProjectToken } from '../shared/config.js'
 
 type WaitUntil = (promise: Promise<unknown>) => void
 
@@ -7,11 +8,6 @@ type CacheablePostHogOptions = {
     waitUntil?: WaitUntil
     beforeSend?: unknown
     before_send?: unknown
-    privacyMode?: boolean
-    disabled?: boolean
-    defaultOptIn?: boolean
-    enableLocalEvaluation?: boolean
-    fetch?: unknown
 }
 
 type PostHogConstructor<TClient, TOptions extends CacheablePostHogOptions> = new (
@@ -19,75 +15,44 @@ type PostHogConstructor<TClient, TOptions extends CacheablePostHogOptions> = new
     options?: Partial<TOptions>
 ) => TClient
 
-type PrivacyProfile = {
-    beforeSend: unknown[]
-    privacyMode: boolean
-    disabled: boolean
-    defaultOptOut: boolean
-    disableLocalEvaluation: boolean
-    fetch?: unknown
-}
-
 type CacheMeta = {
     initialOptions: Map<string, Record<string, unknown>>
+    initializerNames: Map<string, string>
     warnedSignatures: Map<string, Set<string>>
-    privacyProfiles: Map<string, PrivacyProfile>
-    baselineKeys: Map<string, string>
+    registeredOptions: Map<string, Record<string, unknown>>
 }
 
 export type ClientCacheOptions = {
+    callerLabel?: string
     initializerHint?: string
     ignoredMismatchKeys?: readonly string[]
 }
 
 // Share per-cache metadata through globalThis so separate Next.js webpack layers
-// (e.g. instrumentation vs App Router) inspect the same initial options and
-// deduplicate warnings while remaining isolated per cache Map instance.
+// (e.g. instrumentation vs App Router) inspect the same initial options,
+// registered startup options, and deduplicate diagnostics while remaining
+// isolated per cache Map instance.
 const CACHE_META_KEY = Symbol.for('posthog-nextjs.client-cache-meta')
 const metaHolder = globalThis as typeof globalThis & {
     [CACHE_META_KEY]?: WeakMap<object, CacheMeta>
 }
 const cacheMetaMap = (metaHolder[CACHE_META_KEY] ??= new WeakMap<object, CacheMeta>())
 
-// `host` is part of the cache key.
-const IGNORED_OPTION_MISMATCH_KEYS = new Set(['host'])
-
-const DEFAULT_INITIALIZER_HINT = 'Pass matching posthog-node options to each initializer.'
+const DEFAULT_INITIALIZER_HINT =
+    'Configure shared posthog-node options once in registerPostHog({ serverOptions }) and omit them from downstream callers.'
 
 function getCacheMeta(cache: object): CacheMeta {
     let meta = cacheMetaMap.get(cache)
     if (!meta) {
         meta = {
             initialOptions: new Map<string, Record<string, unknown>>(),
+            initializerNames: new Map<string, string>(),
             warnedSignatures: new Map<string, Set<string>>(),
-            privacyProfiles: new Map<string, PrivacyProfile>(),
-            baselineKeys: new Map<string, string>(),
+            registeredOptions: new Map<string, Record<string, unknown>>(),
         }
         cacheMetaMap.set(cache, meta)
     }
     return meta
-}
-
-function hasBeforeSend(value: unknown): boolean {
-    return isFunction(value) || (isArray(value) && value.length > 0)
-}
-
-function computePrivacyFlags(options?: CacheablePostHogOptions): string {
-    let flags = ''
-    const beforeSend = options?.beforeSend ?? options?.before_send
-    if (hasBeforeSend(beforeSend)) {
-        flags += 'b'
-    }
-    if (options?.privacyMode === true) {
-        flags += 'p'
-    }
-    if (options?.disabled === true) {
-        flags += 'd'
-    }
-    if (options?.defaultOptIn === false) {
-        flags += 'o'
-    }
-    return flags
 }
 
 function stripTrailingSlashes(value: string): string {
@@ -114,110 +79,6 @@ function normalizeCacheHost(host?: string): string {
         // Fall back to trimming trailing slashes for non-URL host strings.
     }
     return stripTrailingSlashes(trimmed)
-}
-
-function toPrivacyProfile(options?: CacheablePostHogOptions): PrivacyProfile {
-    const beforeSend = options?.beforeSend ?? options?.before_send
-    return {
-        beforeSend: hasBeforeSend(beforeSend) ? (isArray(beforeSend) ? [...beforeSend] : [beforeSend]) : [],
-        privacyMode: options?.privacyMode === true,
-        disabled: options?.disabled === true,
-        defaultOptOut: options?.defaultOptIn === false,
-        disableLocalEvaluation: options?.enableLocalEvaluation === false,
-        fetch: isFunction(options?.fetch) ? options.fetch : undefined,
-    }
-}
-
-/**
- * Builds options for a client created for a privacy profile that is not cached yet, carrying
- * over the protections of the first client created for the same project token and host
- * (normally the startup client from `register()`), so a new profile never drops them.
- */
-function inheritBaselineProtections<TOptions extends CacheablePostHogOptions>(
-    cache: Map<string, unknown>,
-    meta: CacheMeta,
-    baseKey: string,
-    options?: Partial<TOptions>
-): Partial<TOptions> | undefined {
-    const baselineKey = meta.baselineKeys.get(baseKey)
-    const baseline = baselineKey && cache.has(baselineKey) ? meta.privacyProfiles.get(baselineKey) : undefined
-    if (!baseline) {
-        return options
-    }
-    const requested = toPrivacyProfile(options)
-    const inheritedBeforeSend = baseline.beforeSend.filter((hook) => !requested.beforeSend.includes(hook))
-    const inheritPrivacyMode = baseline.privacyMode && !requested.privacyMode
-    const inheritDisabled = baseline.disabled && !requested.disabled
-    const inheritDefaultOptOut = baseline.defaultOptOut && !requested.defaultOptOut
-    const inheritDisableLocalEval = baseline.disableLocalEvaluation && !requested.disableLocalEvaluation
-    const inheritFetch = !isUndefined(baseline.fetch) && isUndefined(requested.fetch)
-    if (
-        inheritedBeforeSend.length === 0 &&
-        !inheritPrivacyMode &&
-        !inheritDisabled &&
-        !inheritDefaultOptOut &&
-        !inheritDisableLocalEval &&
-        !inheritFetch
-    ) {
-        return options
-    }
-    const { before_send: _beforeSendAlias, ...rest } = options ?? {}
-    const beforeSend = [...inheritedBeforeSend, ...requested.beforeSend]
-    // oxlint-disable-next-line typescript/consistent-type-assertions
-    return {
-        ...rest,
-        ...(beforeSend.length > 0 ? { beforeSend } : {}),
-        ...(inheritPrivacyMode || requested.privacyMode ? { privacyMode: true } : {}),
-        ...(inheritDisabled || requested.disabled ? { disabled: true } : {}),
-        ...(inheritDefaultOptOut || requested.defaultOptOut ? { defaultOptIn: false } : {}),
-        ...(inheritDisableLocalEval ? { enableLocalEvaluation: false } : {}),
-        ...(inheritFetch ? { fetch: baseline.fetch } : {}),
-    } as Partial<TOptions>
-}
-
-function hasAllFlags(candidateFlags: string, requiredFlags: string): boolean {
-    for (let i = 0; i < requiredFlags.length; i++) {
-        if (!candidateFlags.includes(requiredFlags[i])) {
-            return false
-        }
-    }
-    return true
-}
-
-function buildCacheKey(baseKey: string, flags: string): string {
-    return flags ? `${baseKey}\0${flags}` : baseKey
-}
-
-function parseCacheKey(cacheKey: string): { baseKey: string; flags: string } {
-    const separatorIndex = cacheKey.indexOf('\0')
-    if (separatorIndex === -1) {
-        return { baseKey: cacheKey, flags: '' }
-    }
-    return {
-        baseKey: cacheKey.slice(0, separatorIndex),
-        flags: cacheKey.slice(separatorIndex + 1),
-    }
-}
-
-function findCachedClient<TClient>(
-    cache: Map<string, Promise<TClient> | TClient>,
-    baseKey: string,
-    requiredFlags: string
-): { key: string; entry: Promise<TClient> | TClient } | undefined {
-    const exactKey = buildCacheKey(baseKey, requiredFlags)
-    const exactEntry = cache.get(exactKey)
-    if (exactEntry) {
-        return { key: exactKey, entry: exactEntry }
-    }
-
-    for (const [entryKey, entryValue] of cache.entries()) {
-        const parsed = parseCacheKey(entryKey)
-        if (parsed.baseKey === baseKey && hasAllFlags(parsed.flags, requiredFlags)) {
-            return { key: entryKey, entry: entryValue }
-        }
-    }
-
-    return undefined
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -255,6 +116,27 @@ function areOptionValuesEqual(a: unknown, b: unknown, depth = 0): boolean {
     return false
 }
 
+function isOptionValueMatchingInitial(
+    optionKey: string,
+    optionValue: unknown,
+    initial: Record<string, unknown>
+): boolean {
+    if (optionKey === 'host') {
+        return (
+            isString(optionValue) &&
+            isString(initial.host) &&
+            normalizeCacheHost(optionValue) === normalizeCacheHost(initial.host)
+        )
+    }
+    if (optionKey === 'beforeSend') {
+        return areOptionValuesEqual(optionValue, initial.beforeSend ?? initial.before_send)
+    }
+    if (optionKey === 'before_send') {
+        return areOptionValuesEqual(optionValue, initial.before_send ?? initial.beforeSend)
+    }
+    return areOptionValuesEqual(optionValue, initial[optionKey])
+}
+
 function snapshotDefinedOptions(options?: object): Record<string, unknown> {
     const snapshot: Record<string, unknown> = {}
     if (!options) {
@@ -268,11 +150,18 @@ function snapshotDefinedOptions(options?: object): Record<string, unknown> {
     return snapshot
 }
 
-function warnOnIgnoredOptions(meta: CacheMeta, key: string, options?: object, cacheOptions?: ClientCacheOptions): void {
+function reportIgnoredOptions(
+    meta: CacheMeta,
+    key: string,
+    options?: object,
+    cacheOptions?: ClientCacheOptions,
+    overrideInitial?: Record<string, unknown>,
+    overrideInitializerName?: string
+): void {
     if (!options) {
         return
     }
-    const initial = meta.initialOptions.get(key)
+    const initial = overrideInitial ?? meta.initialOptions.get(key)
     if (!initial) {
         return
     }
@@ -281,14 +170,10 @@ function warnOnIgnoredOptions(meta: CacheMeta, key: string, options?: object, ca
         : undefined
     const ignoredKeys: string[] = []
     for (const [optionKey, optionValue] of Object.entries(options)) {
-        if (
-            isUndefined(optionValue) ||
-            IGNORED_OPTION_MISMATCH_KEYS.has(optionKey) ||
-            extraIgnoredKeys?.has(optionKey)
-        ) {
+        if (isUndefined(optionValue) || extraIgnoredKeys?.has(optionKey)) {
             continue
         }
-        if (!areOptionValuesEqual(optionValue, initial[optionKey])) {
+        if (!isOptionValueMatchingInitial(optionKey, optionValue, initial)) {
             ignoredKeys.push(optionKey)
         }
     }
@@ -296,7 +181,8 @@ function warnOnIgnoredOptions(meta: CacheMeta, key: string, options?: object, ca
         return
     }
     ignoredKeys.sort()
-    const signature = ignoredKeys.join(',')
+    const callerLabel = cacheOptions?.callerLabel ?? ''
+    const signature = `${callerLabel}:${ignoredKeys.join(',')}`
     let warnedForKey = meta.warnedSignatures.get(key)
     if (warnedForKey?.has(signature)) {
         return
@@ -306,10 +192,13 @@ function warnOnIgnoredOptions(meta: CacheMeta, key: string, options?: object, ca
         meta.warnedSignatures.set(key, warnedForKey)
     }
     warnedForKey.add(signature)
+    const originalInitializer = overrideInitializerName ?? meta.initializerNames.get(key)
+    const initializedBy = originalInitializer ? ` by ${originalInitializer}` : ''
+    const fromCaller = callerLabel ? ` from ${callerLabel}` : ''
     const hint = cacheOptions?.initializerHint ?? DEFAULT_INITIALIZER_HINT
     // oxlint-disable-next-line no-console
-    console.warn(
-        `[PostHog Next.js] PostHog client was already initialized for this project token and host; ignoring option(s): ${ignoredKeys.join(', ')}. ${hint}`
+    console.error(
+        `[PostHog Next.js] PostHog client was already initialized${initializedBy}; ignoring option(s)${fromCaller}: ${ignoredKeys.join(', ')}. ${hint}`
     )
 }
 
@@ -320,22 +209,58 @@ const autoDetectedWaitUntil: Promise<WaitUntil | undefined> = import(/* webpackI
     .catch(() => undefined)
 
 /**
- * Returns a cached PostHog client, creating one if needed.
+ * Synchronously records the authoritative startup configuration for a project
+ * token. The first valid explicit registration wins; subsequent conflicting
+ * calls leave the stored configuration untouched.
+ */
+export function registerPostHogClientOptions<TOptions extends CacheablePostHogOptions>(
+    cache: object,
+    projectToken: string,
+    options?: Partial<TOptions>
+): boolean {
+    const meta = getCacheMeta(cache)
+    if (meta.registeredOptions.has(projectToken)) {
+        return false
+    }
+    const resolvedHost = normalizeConfigValue(options?.host) ?? resolveHostOrDefault()
+    meta.registeredOptions.set(projectToken, snapshotDefinedOptions({ ...options, host: resolvedHost }))
+    return true
+}
+
+/**
+ * Resolves the server project token using explicit selection, environment
+ * configuration, or the sole registered project in the given runtime cache.
+ */
+export function resolveCachedProjectToken(cache: object, explicitProjectToken?: unknown): string | undefined {
+    const explicit = normalizeConfigValue(explicitProjectToken)
+    if (explicit) {
+        return explicit
+    }
+    const envToken =
+        normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN) ??
+        normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_KEY)
+    if (envToken) {
+        return envToken
+    }
+    const registeredTokens = Array.from(getCacheMeta(cache).registeredOptions.keys())
+    if (registeredTokens.length === 1) {
+        return registeredTokens[0]
+    }
+    if (registeredTokens.length > 1) {
+        // oxlint-disable-next-line no-console
+        console.warn('[PostHog Next.js] Multiple PostHog projects are registered; pass projectToken to select one.')
+        return undefined
+    }
+    return resolveProjectToken(undefined)
+}
+
+/**
+ * Returns a cached PostHog client for `projectToken`, creating one if needed.
  *
- * Clients are cached by project key + host with one-way privacy-aware lookup over
- * `beforeSend`, `privacyMode`, `disabled`, and `defaultOptIn: false`:
- * - Exact privacy-profile hits reuse the cached client.
- * - Callers with a subset of privacy flags reuse an already-cached stricter client
- *   for the same project key + host so startup configuration (e.g. `createRegister`
- *   with `beforeSend`, `privacyMode`, or `defaultOptIn: false`) is shared and inherited everywhere.
- * - Callers requiring privacy flags not present on any cached client fail closed
- *   and receive a new client with those protections enforced, plus the `beforeSend`,
- *   `privacyMode`, `disabled`, `defaultOptIn: false`, `enableLocalEvaluation: false`,
- *   and custom `fetch` protections of the first client for that key.
- *
- * When an existing client is reused, subsequent calls with different non-key options
- * (e.g. `flushAt`, `flushInterval`, `secretKey`, or a different `beforeSend` function)
- * warn once per ignored option set.
+ * Clients are cached strictly by `projectToken` within each runtime. Conflicting
+ * options across callers are unsupported: subsequent calls with different options
+ * reuse the live client and emit a deduplicated `console.error` naming both
+ * callers and the ignored option keys without logging values.
  *
  * On first call, awaits auto-detection of @vercel/functions waitUntil
  * and merges it into options. Explicit options.waitUntil takes priority.
@@ -347,60 +272,76 @@ export async function getOrCreatePostHogClient<TClient, TOptions extends Cacheab
     options?: Partial<TOptions>,
     cacheOptions?: ClientCacheOptions
 ): Promise<TClient> {
-    const baseKey = `${projectToken}:${normalizeCacheHost(options?.host)}`
-    const requiredFlags = computePrivacyFlags(options)
+    const key = projectToken
     const meta = getCacheMeta(cache)
-    const matched = findCachedClient(cache, baseKey, requiredFlags)
-    if (matched) {
-        const client = await matched.entry
-        if (cache.get(matched.key) === matched.entry) {
-            warnOnIgnoredOptions(meta, matched.key, options, cacheOptions)
+    const cached = cache.get(key)
+    if (cached) {
+        const client = await cached
+        if (cache.get(key) === cached) {
+            reportIgnoredOptions(meta, key, options, cacheOptions)
         }
         return client
     }
 
-    const clientOptions = inheritBaselineProtections(cache, meta, baseKey, options)
-    const clientKey = buildCacheKey(baseKey, computePrivacyFlags(clientOptions))
-    let initialSnapshot: Record<string, unknown> | undefined
-    const pending = (async () => {
-        const waitUntil = options?.waitUntil ?? (await autoDetectedWaitUntil)
+    const registered = meta.registeredOptions.get(key)
+    const effectiveOptions = (registered ?? options) as Partial<TOptions> | undefined
+    const resolvedHost = normalizeConfigValue(effectiveOptions?.host) ?? resolveHostOrDefault()
+    const initializerName = registered ? 'registerPostHog' : cacheOptions?.callerLabel
+
+    const entryRef: { pending?: Promise<TClient> } = {}
+    const initPromise: Promise<TClient> = (async () => {
+        const detectedWaitUntil = await autoDetectedWaitUntil
+        const waitUntil = effectiveOptions?.waitUntil ?? detectedWaitUntil
         const waitUntilOptions = waitUntil ? { waitUntil } : {}
         // TOptions may declare `waitUntil` narrower than the cacheable base type, so the
         // compiler cannot prove the injected base-typed waitUntil assignable to Partial<TOptions>
         // oxlint-disable-next-line typescript/consistent-type-assertions
         const mergedOptions = {
             ...waitUntilOptions,
-            ...clientOptions,
+            ...effectiveOptions,
+            host: resolvedHost,
         } as Partial<TOptions>
         const client = new PostHogClient(projectToken, mergedOptions)
-        // Compare later callers against what this caller asked for, not the inherited protections.
-        initialSnapshot = snapshotDefinedOptions({ ...waitUntilOptions, ...options })
+        if (cache.get(key) === entryRef.pending) {
+            meta.initialOptions.set(key, snapshotDefinedOptions(mergedOptions))
+            if (initializerName) {
+                meta.initializerNames.set(key, initializerName)
+            } else {
+                meta.initializerNames.delete(key)
+            }
+            meta.warnedSignatures.delete(key)
+        }
         return client
     })()
+    entryRef.pending = initPromise
 
-    cache.set(clientKey, pending)
-    meta.privacyProfiles.set(clientKey, toPrivacyProfile(clientOptions))
-    const baselineKey = meta.baselineKeys.get(baseKey)
-    if (!baselineKey || !cache.has(baselineKey)) {
-        meta.baselineKeys.set(baseKey, clientKey)
-    }
+    cache.set(key, initPromise)
 
     try {
-        const client = await pending
-        if (cache.get(clientKey) === pending && initialSnapshot) {
-            meta.initialOptions.set(clientKey, initialSnapshot)
-            meta.warnedSignatures.delete(clientKey)
+        const client = await initPromise
+        if (cache.get(key) === initPromise && registered && options) {
+            reportIgnoredOptions(meta, key, options, cacheOptions)
         }
         return client
     } catch (error) {
-        if (cache.get(clientKey) === pending) {
-            cache.delete(clientKey)
-            meta.initialOptions.delete(clientKey)
-            meta.privacyProfiles.delete(clientKey)
-            if (meta.baselineKeys.get(baseKey) === clientKey) {
-                meta.baselineKeys.delete(baseKey)
-            }
+        if (cache.get(key) === initPromise) {
+            cache.delete(key)
+            meta.initialOptions.delete(key)
+            meta.initializerNames.delete(key)
         }
         throw error
     }
+}
+
+/**
+ * Internal test helper: clears cached clients and all cache metadata
+ * (including registered startup options) so subsequent tests start fresh.
+ */
+export function clearCachedPostHogClients(cache: Map<string, unknown>): void {
+    cache.clear()
+    const meta = getCacheMeta(cache)
+    meta.initialOptions.clear()
+    meta.initializerNames.clear()
+    meta.warnedSignatures.clear()
+    meta.registeredOptions.clear()
 }

@@ -13,12 +13,11 @@ vi.mock('posthog-node', () => ({
 
 import { NextRequest } from 'next/server'
 import type { NextFetchEvent } from 'next/server'
+import { clearEdgeClientCache } from '../src/server/clientCache.edge'
 import {
     captureRequestError,
     createOnRequestError,
-    createRegister,
     onRequestError,
-    register,
     registerPostHog,
     withPostHogProxy,
 } from '../src/server.edge'
@@ -28,6 +27,7 @@ describe('Next.js onRequestError edge runtime', () => {
 
     beforeEach(() => {
         vi.clearAllMocks()
+        clearEdgeClientCache()
         process.env = { ...originalEnv }
         process.env.NEXT_RUNTIME = 'edge'
         process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = 'phc_edge_test'
@@ -200,15 +200,51 @@ describe('Next.js onRequestError edge runtime', () => {
         })
     })
 
-    it('exports edge-safe no-op register, createRegister, and registerPostHog without creating a PostHog client', async () => {
+    it('registers and initializes the Edge client via registerPostHog without Node exception autocapture', async () => {
         const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
         delete process.env.NEXT_PUBLIC_POSTHOG_KEY
 
         try {
-            await expect(register()).resolves.toBeUndefined()
-            await expect(createRegister({ projectToken: 'phc_edge_custom' })()).resolves.toBeUndefined()
-            await expect(registerPostHog({ projectToken: 'phc_edge_custom' })).resolves.toBeUndefined()
+            await expect(
+                registerPostHog({
+                    projectToken: 'phc_edge_registered',
+                    host: 'https://eu.i.posthog.com',
+                    serverOptions: {
+                        flushAt: 1,
+                        enableExceptionAutocapture: true,
+                    },
+                })
+            ).resolves.toBeUndefined()
+
+            expect(mockPostHog).toHaveBeenCalledTimes(1)
+            expect(mockPostHog).toHaveBeenCalledWith(
+                'phc_edge_registered',
+                expect.objectContaining({
+                    host: 'https://eu.i.posthog.com',
+                    flushAt: 1,
+                })
+            )
+            expect(mockPostHog.mock.calls[0]?.[1]).not.toHaveProperty('enableExceptionAutocapture')
+
+            // Downstream onRequestError with no token falls back to the sole registered Edge project
+            // and reuses the registered client without creating a second one.
+            await onRequestError(new Error('edge registered error'), { headers: {} }, {})
+            expect(mockPostHog).toHaveBeenCalledTimes(1)
+            expect(mockCaptureExceptionImmediate).toHaveBeenCalledTimes(1)
+            expect(warnSpy).not.toHaveBeenCalled()
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('registerPostHog on Edge is a silent no-op when disabled', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
+        delete process.env.NEXT_PUBLIC_POSTHOG_KEY
+
+        try {
+            await expect(registerPostHog({ disabled: true })).resolves.toBeUndefined()
             expect(mockPostHog).not.toHaveBeenCalled()
             expect(warnSpy).not.toHaveBeenCalled()
         } finally {
@@ -216,8 +252,8 @@ describe('Next.js onRequestError edge runtime', () => {
         }
     })
 
-    it('warns with an Edge-accurate hint when createOnRequestError is called with differing serverOptions', async () => {
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    it('logs a console.error naming both callers when createOnRequestError passes differing serverOptions on Edge', async () => {
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
         try {
             const firstHandler = createOnRequestError({
@@ -234,14 +270,14 @@ describe('Next.js onRequestError edge runtime', () => {
             await firstHandler(new Error('first edge error'), { headers: {} }, {})
             await secondHandler(new Error('second edge error'), { headers: {} }, {})
 
-            expect(warnSpy).toHaveBeenCalledTimes(1)
-            const message = String(warnSpy.mock.calls[0]?.[0] ?? '')
+            expect(errorSpy).toHaveBeenCalledTimes(1)
+            const message = String(errorSpy.mock.calls[0]?.[0] ?? '')
+            expect(message).toContain('initialized by onRequestError')
+            expect(message).toContain('from onRequestError')
             expect(message).toContain('flushAt')
-            expect(message).toContain('createOnRequestError')
-            expect(message).toContain('createRegister is a no-op in Edge')
-            expect(message).not.toContain('createRegister({ serverOptions }) in instrumentation.ts')
+            expect(message).toContain('registerPostHog({ serverOptions })')
         } finally {
-            warnSpy.mockRestore()
+            errorSpy.mockRestore()
         }
     })
 })

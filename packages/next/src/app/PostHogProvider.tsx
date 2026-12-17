@@ -4,14 +4,14 @@ import { isUndefined } from '@posthog/core'
 import { ClientPostHogProvider } from '../client/ClientPostHogProvider.js'
 import { cookies } from 'next/headers.js'
 import type { PostHogOptions } from 'posthog-node'
-import { getOrCreateNodeClient } from '../server/clientCache.node.js'
+import { getOrCreateNodeClient, resolveNodeProjectToken } from '../server/clientCache.node.js'
 import { awaitRequestIO } from '../server/requestIO.js'
 import {
     NEXTJS_CLIENT_DEFAULTS,
     getProjectTokenOption,
     isUsableClientProjectToken,
+    normalizeConfigValue,
     resolveHostOrDefault,
-    resolveProjectToken,
     resolveUiHost,
     type ProjectTokenOptions,
 } from '../shared/config.js'
@@ -40,7 +40,13 @@ export interface BootstrapFlagsConfig {
 export interface PostHogProviderProps extends ProjectTokenOptions {
     /** Optional posthog-js configuration overrides. */
     clientOptions?: Partial<PostHogConfig>
-    /** Options passed to the posthog-node client used for server-side flag evaluation. */
+    /**
+     * Options passed to the posthog-node client used for server-side flag evaluation.
+     *
+     * @deprecated Configure shared `posthog-node` options once via `registerPostHog({ serverOptions })`
+     * in `instrumentation.ts` (supported out of the box in Next.js 15+, and in Next.js 13.2–14 with
+     * `experimental: { instrumentationHook: true }`) and omit `serverOptions` here.
+     */
     serverOptions?: Partial<PostHogOptions>
     /**
      * Enable server-side feature flag evaluation for bootstrap.
@@ -78,7 +84,7 @@ export async function PostHogProvider({
     children,
     ...tokenOptions
 }: PostHogProviderProps) {
-    const projectToken = resolveProjectToken(getProjectTokenOption(tokenOptions))
+    const projectToken = resolveNodeProjectToken(getProjectTokenOption(tokenOptions))
     if (!projectToken || !isUsableClientProjectToken(projectToken)) {
         return <>{children}</>
     }
@@ -181,9 +187,16 @@ async function evaluateFlags(
         return undefined
     }
 
-    const host = resolveHostOrDefault(serverOptions?.host)
-    const nodeOptions: Partial<PostHogOptions> = { ...serverOptions, ...(host ? { host } : {}) }
-    const client = await getOrCreateNodeClient(projectToken, nodeOptions)
+    const explicitHost = normalizeConfigValue(serverOptions?.host)
+    const { host: _ignoredHost, ...restServerOptions } = serverOptions ?? {}
+    const nodeOptions: Partial<PostHogOptions> | undefined =
+        serverOptions || explicitHost
+            ? {
+                  ...restServerOptions,
+                  ...(explicitHost ? { host: explicitHost } : {}),
+              }
+            : undefined
+    const client = await getOrCreateNodeClient(projectToken, nodeOptions, { callerLabel: 'PostHogProvider' })
 
     const { flags: flagKeys, ...flagOptions } = typeof bootstrapFlags === 'object' ? bootstrapFlags : {}
     const allFlagsOptions: AllFlagsOptions = { ...flagOptions, ...(flagKeys ? { flagKeys } : {}) }

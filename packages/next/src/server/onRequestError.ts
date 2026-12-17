@@ -1,5 +1,5 @@
 import { captureNextRequestError, sendNextRequestError } from './captureRequestError.js'
-import { getOrCreateNodeClient } from './clientCache.node.js'
+import { getOrCreateNodeClient, resolveNodeProjectToken } from './clientCache.node.js'
 import { isNodeRuntime } from './runtime.js'
 import { wrapProxy } from './withPostHogProxy.js'
 import type { NextProxyHandler } from './withPostHogProxy.js'
@@ -46,7 +46,15 @@ export async function captureRequestError(
         return
     }
 
-    await captureNextRequestError(error, request, context, options, getOrCreateNodeClient)
+    await captureNextRequestError(
+        error,
+        request,
+        context,
+        options,
+        getOrCreateNodeClient,
+        resolveNodeProjectToken,
+        'onRequestError'
+    )
 }
 
 /**
@@ -81,7 +89,15 @@ export function withPostHogProxy<TResult>(
 ): NextProxyHandler<Promise<Awaited<TResult>>> {
     return wrapProxy(proxy, (error, request, context) =>
         !options.disabled && isNodeRuntime()
-            ? sendNextRequestError(error, request, context, options, getOrCreateNodeClient)
+            ? sendNextRequestError(
+                  error,
+                  request,
+                  context,
+                  options,
+                  getOrCreateNodeClient,
+                  resolveNodeProjectToken,
+                  'withPostHogProxy'
+              )
             : undefined
     )
 }

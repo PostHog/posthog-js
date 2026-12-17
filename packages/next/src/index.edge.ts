@@ -4,9 +4,7 @@ export { postHogMiddleware } from './middleware/postHogMiddleware.js'
 export {
     captureRequestError,
     createOnRequestError,
-    createRegister,
     onRequestError,
-    register,
     registerPostHog,
     withPostHogProxy,
 } from './server.edge.js'
@@ -21,7 +19,6 @@ export type { ConsentConfig } from './shared/cookie.js'
 export type { PostHogMiddlewareOptions, PostHogProxyOptions } from './middleware/postHogMiddleware.js'
 export type {
     NextOnRequestError,
-    NextRegister,
     NextRequestError,
     NextRequestErrorContext,
     NextRequestErrorRequest,

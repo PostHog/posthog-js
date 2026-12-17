@@ -22,9 +22,11 @@ export function createPostHogSpanContext(config: CreatePostHogConfig = {}): Post
 
     return {
         createContextSpanProcessor() {
-            pendingProcessor ??= getConfiguredPostHogClient(getProjectTokenOption(config), config.options).then(
-                ({ client }) => new PostHogContextSpanProcessor(client)
-            )
+            pendingProcessor ??= getConfiguredPostHogClient(
+                getProjectTokenOption(config),
+                config.options,
+                'createPostHogSpanContext'
+            ).then(({ client }) => new PostHogContextSpanProcessor(client))
             return pendingProcessor
         },
         async withPostHogContext(work) {
@@ -32,7 +34,8 @@ export function createPostHogSpanContext(config: CreatePostHogConfig = {}): Post
                 getProjectTokenOption(config),
                 config.options,
                 config.getDistinctId,
-                config.consent
+                config.consent,
+                'createPostHogSpanContext'
             )
             return client.withContext(
                 contextData ?? {},

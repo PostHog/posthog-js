@@ -2,16 +2,12 @@ import assert from 'node:assert/strict'
 import {
     captureRequestError,
     createOnRequestError,
-    createRegister,
     onRequestError,
-    register,
     registerPostHog,
     withPostHogProxy,
 } from '@posthog/next/instrumentation'
 
 for (const [name, value] of Object.entries({
-    register,
-    createRegister,
     registerPostHog,
     onRequestError,
     createOnRequestError,
@@ -23,4 +19,3 @@ for (const [name, value] of Object.entries({
 
 // Execute safely in plain Node (without react-server) to verify no server-only error is thrown.
 await registerPostHog({ disabled: true })
-await createRegister({ disabled: true })()

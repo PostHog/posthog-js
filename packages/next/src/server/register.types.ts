@@ -5,14 +5,14 @@ export interface RegisterOptions extends ProjectTokenOptions {
     /** PostHog host. Defaults to NEXT_PUBLIC_POSTHOG_HOST, then https://us.i.posthog.com. */
     host?: string
     /**
-     * Additional `posthog-node` options for the shared server-side client.
-     * `enableExceptionAutocapture` defaults to `true` unless explicitly overridden here.
+     * Shared `posthog-node` options for the server-side client.
+     * On Node.js, `enableExceptionAutocapture` defaults to `true` per registered
+     * project unless explicitly set to `false` here. On Edge, Node process
+     * exception listeners are skipped.
      *
-     * @see registerPostHog for how these options are shared with downstream initializers.
+     * @see registerPostHog for startup ordering, multi-project registration, and Edge behavior.
      */
     serverOptions?: Partial<PostHogOptions>
-    /** Set to true to disable PostHog initialization in this instrumentation hook. */
+    /** Set to true to disable PostHog initialization in this registration call. */
     disabled?: boolean
 }
-
-export type NextRegister = () => void | Promise<void>

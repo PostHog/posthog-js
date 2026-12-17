@@ -4,13 +4,27 @@ vi.mock('next/headers.js', () => ({
     cookies: vi.fn(async () => ({ get: () => undefined })),
     headers: vi.fn(async () => new Headers()),
 }))
+vi.mock('../src/client/ClientPostHogProvider.js', () => ({
+    ClientPostHogProvider: ({
+        projectToken,
+        options,
+        children,
+    }: {
+        projectToken: string
+        options: Record<string, unknown>
+        children: unknown
+    }) => ({ type: 'ClientPostHogProvider', props: { projectToken, options, children } }),
+}))
 
 import { isFunction } from '@posthog/core'
+import { cookies } from 'next/headers.js'
 import type { PostHog, PostHogOptions } from 'posthog-node'
-import { getOrCreateNodeClient } from '../src/server/clientCache.node'
+import { PostHogProvider } from '../src/app/PostHogProvider'
+import { clearNodeClientCache, getOrCreateNodeClient } from '../src/server/clientCache.node'
 import { createPostHog } from '../src/server/createPostHog'
-import { createOnRequestError } from '../src/server/onRequestError'
-import { createRegister, register, registerPostHog } from '../src/server/register'
+import { createOnRequestError, onRequestError } from '../src/server/onRequestError'
+import { registerPostHog } from '../src/server/register'
+import { getServerSidePostHog } from '../src/pages/getServerSidePostHog'
 
 const CACHE_KEY = Symbol.for('posthog-nextjs.node-client-cache')
 const AUTOCAPTURE_STATE_KEY = Symbol.for('posthog-node.exception-autocapture.v1')
@@ -37,37 +51,43 @@ function resetExceptionAutocaptureState(): void {
     delete holder[AUTOCAPTURE_STATE_KEY]
 }
 
-function createMockFetch(): NonNullable<PostHogOptions['fetch']> {
-    return async () => ({
-        status: 200,
-        text: async () => '{"results":{}}',
-        json: async () => ({ results: {} }),
-    })
+function createRecordingFetch(): {
+    fetch: NonNullable<PostHogOptions['fetch']>
+    calls: Array<{ url: string; body?: string }>
+} {
+    const calls: Array<{ url: string; body?: string }> = []
+    const fetch: NonNullable<PostHogOptions['fetch']> = async (url, options) => {
+        calls.push({ url: String(url), body: typeof options?.body === 'string' ? options.body : undefined })
+        return {
+            status: 200,
+            text: async () => '{"results":{}}',
+            json: async () => ({ results: {} }),
+        }
+    }
+    return { fetch, calls }
 }
 
-async function cleanupCachedClient(projectToken: string, host: string): Promise<void> {
-    const baseKey = `${projectToken}:${host}`
+async function shutdownAndClearNodeCache(): Promise<void> {
     if (nodeCache) {
-        const matchingKeys = Array.from(nodeCache.keys()).filter(
-            (key) => key === baseKey || key.startsWith(`${baseKey}\0`)
-        )
-        for (const key of matchingKeys) {
-            const cached = nodeCache.get(key)
-            nodeCache.delete(key)
-            if (cached) {
-                const client = await Promise.resolve(cached).catch(() => undefined)
-                await client?.shutdown()
-            }
+        const entries = Array.from(nodeCache.values())
+        clearNodeClientCache()
+        for (const entry of entries) {
+            const client = await Promise.resolve(entry).catch(() => undefined)
+            await client?.shutdown()
         }
+    } else {
+        clearNodeClientCache()
     }
     resetExceptionAutocaptureState()
 }
 
-describe('Next.js register integration with shared node client cache', () => {
+describe('Next.js registerPostHog integration with shared node client cache', () => {
     const originalEnv = process.env
 
-    beforeEach(() => {
+    beforeEach(async () => {
         vi.clearAllMocks()
+        await shutdownAndClearNodeCache()
+        ;(cookies as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({ get: () => undefined })
         process.env = { ...originalEnv }
         process.env.NEXT_RUNTIME = 'nodejs'
         delete process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN
@@ -75,73 +95,71 @@ describe('Next.js register integration with shared node client cache', () => {
         delete process.env.NEXT_PUBLIC_POSTHOG_HOST
     })
 
-    afterEach(() => {
-        resetExceptionAutocaptureState()
+    afterEach(async () => {
+        await shutdownAndClearNodeCache()
     })
 
     afterAll(() => {
         process.env = originalEnv
     })
 
-    it('shares the cached client initialized by register() with onRequestError and createPostHog', async () => {
+    it('shares the cached client initialized by registerPostHog with onRequestError and createPostHog', async () => {
         const projectToken = 'phc_register_shared_test'
         const host = 'https://register-shared.posthog.test'
-        const fetch = createMockFetch()
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const { fetch } = createRecordingFetch()
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
         try {
-            const registerHook = createRegister({
+            await registerPostHog({
                 projectToken,
                 host,
                 serverOptions: { fetch, disableCompression: true },
             })
-            await registerHook()
 
             expect(process.listeners('uncaughtException').some(isPostHogErrorListener)).toBe(true)
 
-            const cachedClient = await getOrCreateNodeClient(projectToken, { host })
+            const cachedClient = await getOrCreateNodeClient(projectToken)
             expect(cachedClient.options.enableExceptionAutocapture).toBe(true)
-            expect(warnSpy).not.toHaveBeenCalled()
+            expect(errorSpy).not.toHaveBeenCalled()
 
-            // Repeated register() reuses the same client without warning.
-            await registerHook()
-            expect(warnSpy).not.toHaveBeenCalled()
+            // Repeated equivalent registerPostHog reuses the same client without error.
+            await registerPostHog({
+                projectToken,
+                host: `${host}/`,
+                serverOptions: { fetch, disableCompression: true },
+            })
+            expect(errorSpy).not.toHaveBeenCalled()
 
-            // onRequestError reuses the same cached client without warning.
+            // onRequestError reuses the same cached client without error.
             const captureExceptionSpy = vi.spyOn(cachedClient, 'captureExceptionImmediate').mockResolvedValue(undefined)
-            const onRequestError = createOnRequestError({ projectToken, host })
-            const error = new Error('request failed')
-            await onRequestError(error, { method: 'GET', path: '/test', headers: {} }, { routeType: 'route' })
+            const errorHandler = createOnRequestError({ projectToken })
+            await errorHandler(
+                new Error('request failed'),
+                { method: 'GET', path: '/test', headers: {} },
+                { routeType: 'route' }
+            )
             expect(captureExceptionSpy).toHaveBeenCalledTimes(1)
-            expect(warnSpy).not.toHaveBeenCalled()
+            expect(errorSpy).not.toHaveBeenCalled()
 
-            // createPostHog().getPostHog() reuses the same cached client without warning.
+            // createPostHog().getPostHog() reuses the same cached client without error.
             const captureSpy = vi.spyOn(cachedClient, 'capture').mockImplementation(() => undefined)
-            const { getPostHog } = createPostHog({ projectToken, options: { host } })
+            const { getPostHog } = createPostHog({ projectToken })
             const scoped = await getPostHog()
             scoped.capture({ event: 'server_event', distinctId: 'user_1' })
             expect(captureSpy).toHaveBeenCalledTimes(1)
-            expect(warnSpy).not.toHaveBeenCalled()
+            expect(errorSpy).not.toHaveBeenCalled()
         } finally {
-            warnSpy.mockRestore()
-            await cleanupCachedClient(projectToken, host)
+            errorSpy.mockRestore()
         }
 
+        await shutdownAndClearNodeCache()
         expect(process.listeners('uncaughtException').some(isPostHogErrorListener)).toBe(false)
     })
 
     it('installs _posthogErrorHandler listeners and captures unhandledRejection via mock fetch', async () => {
         const projectToken = 'phc_register_listener_test'
         const host = 'https://register-listener.posthog.test'
-        const fetchCalls: Array<{ url: string; body?: string }> = []
-        const fetch: NonNullable<PostHogOptions['fetch']> = async (url, options) => {
-            fetchCalls.push({ url: String(url), body: typeof options?.body === 'string' ? options.body : undefined })
-            return {
-                status: 200,
-                text: async () => '{"results":{}}',
-                json: async () => ({ results: {} }),
-            }
-        }
+        const { fetch, calls: fetchCalls } = createRecordingFetch()
 
         const existingHostListeners = process
             .listeners('unhandledRejection')
@@ -154,21 +172,18 @@ describe('Next.js register integration with shared node client cache', () => {
                 process.removeListener('unhandledRejection', listener)
             }
 
-            const registerHook = createRegister({
+            await registerPostHog({
                 projectToken,
                 host,
                 serverOptions: { fetch, disableCompression: true, flushAt: 1 },
             })
-            await registerHook()
 
-            expect(process.listeners('uncaughtException').some(isPostHogErrorListener)).toBe(true)
-            expect(process.listeners('unhandledRejection').some(isPostHogErrorListener)).toBe(true)
+            const listeners = process.listeners('unhandledRejection').filter(isPostHogErrorListener)
+            expect(listeners.length).toBeGreaterThanOrEqual(1)
 
-            const unhandledError = new Error('unhandled rejection from register integration test')
+            const unhandledError = new Error('unhandled background failure')
             process.emit('unhandledRejection', unhandledError, Promise.resolve())
 
-            // posthog-node defers non-fatal unhandledRejection capture to the end of the turn
-            // and builds stack frames asynchronously before flushing to /batch/.
             await vi.waitFor(() => {
                 const batchBodies = fetchCalls
                     .filter(
@@ -180,339 +195,286 @@ describe('Next.js register integration with shared node client cache', () => {
                     (payload.batch ?? []).filter((event) => event.event === '$exception')
                 )
                 expect(exceptionEvents).toHaveLength(1)
-                expect(JSON.stringify(exceptionEvents[0])).toContain(
-                    'unhandled rejection from register integration test'
-                )
+                expect(JSON.stringify(exceptionEvents[0])).toContain('unhandled background failure')
             })
         } finally {
             process.removeListener('unhandledRejection', tempHostListener)
             for (const listener of existingHostListeners) {
                 process.on('unhandledRejection', listener)
             }
-            await cleanupCachedClient(projectToken, host)
-        }
-
-        expect(process.listeners('uncaughtException').some(isPostHogErrorListener)).toBe(false)
-    })
-
-    it('warns once when register() initializes the client and createPostHog passes unapplied options without leaking secrets', async () => {
-        const projectToken = 'phc_register_ignored_opts_test'
-        const host = 'https://register-ignored-opts.posthog.test'
-        const fetch = createMockFetch()
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-        const secretKey = 'phs_test_secret_do_not_log'
-        const firstBeforeSend: NonNullable<PostHogOptions['beforeSend']> = (event) => event
-        const secondBeforeSend: NonNullable<PostHogOptions['beforeSend']> = (event) => event
-
-        try {
-            await createRegister({
-                projectToken,
-                host,
-                serverOptions: { fetch, disableCompression: true, beforeSend: firstBeforeSend },
-            })()
-
-            const { getPostHog } = createPostHog({
-                projectToken,
-                options: {
-                    host,
-                    secretKey,
-                    beforeSend: secondBeforeSend,
-                    flushAt: 5,
-                },
-            })
-
-            await getPostHog()
-            await getPostHog()
-
-            expect(warnSpy).toHaveBeenCalledTimes(1)
-            const message = String(warnSpy.mock.calls[0]?.[0] ?? '')
-            expect(message).toContain('beforeSend, flushAt, secretKey')
-            expect(message).not.toContain(secretKey)
-        } finally {
-            warnSpy.mockRestore()
-            await cleanupCachedClient(projectToken, host)
         }
     })
 
-    it('does not warn when createRegister({ serverOptions }) and createPostHog({ options }) share equivalent options', async () => {
-        const projectToken = 'phc_register_shared_opts_test'
-        const host = 'https://register-shared-opts.posthog.test'
-        const fetch = createMockFetch()
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-        const beforeSend: NonNullable<PostHogOptions['beforeSend']> = (event) => event
+    it('runs a registered beforeSend hook on real outbound payloads across createPostHog and onRequestError', async () => {
+        const projectToken = 'phc_real_redaction'
+        const host = 'https://redaction.posthog.test'
+        const { fetch, calls } = createRecordingFetch()
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+        const redactSecret = (event: { properties?: Record<string, unknown> } | null) => {
+            if (!event) {
+                return null
+            }
+            const nextProperties = { ...event.properties }
+            delete nextProperties.secret
+            return { ...event, properties: { ...nextProperties, redacted: true } }
+        }
 
         try {
-            await createRegister({
+            await registerPostHog({
                 projectToken,
                 host,
                 serverOptions: {
                     fetch,
                     disableCompression: true,
-                    privacyMode: true,
-                    flushAt: 5,
-                    beforeSend,
-                    customHeaders: { 'X-App': 'web' },
+                    flushAt: 1,
+                    beforeSend: redactSecret,
+                    enableExceptionAutocapture: false,
                 },
-            })()
-
-            const makeScoped = () =>
-                createPostHog({
-                    projectToken,
-                    options: {
-                        host,
-                        fetch,
-                        disableCompression: true,
-                        privacyMode: true,
-                        flushAt: 5,
-                        beforeSend,
-                        customHeaders: { 'X-App': 'web' },
-                    },
-                })
-
-            await makeScoped().getPostHog()
-            await makeScoped().getPostHog()
-
-            expect(warnSpy).not.toHaveBeenCalled()
-        } finally {
-            warnSpy.mockRestore()
-            await cleanupCachedClient(projectToken, host)
-        }
-    })
-
-    it('warns when a cached client was already created without enableExceptionAutocapture', async () => {
-        const projectToken = 'phc_register_preexisting_test'
-        const host = 'https://register-preexisting.posthog.test'
-        const fetch = createMockFetch()
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-
-        try {
-            const existingClient = await getOrCreateNodeClient(projectToken, {
-                host,
-                fetch,
-                disableCompression: true,
-            })
-            expect(existingClient.options.enableExceptionAutocapture).toBeUndefined()
-
-            await createRegister({ projectToken, host })()
-
-            expect(warnSpy).toHaveBeenCalledTimes(1)
-            expect(warnSpy).toHaveBeenCalledWith(
-                expect.stringContaining('already initialized without enableExceptionAutocapture')
-            )
-            // Cache still points to the existing client rather than replacing it.
-            expect(await getOrCreateNodeClient(projectToken, { host })).toBe(existingClient)
-        } finally {
-            warnSpy.mockRestore()
-            await cleanupCachedClient(projectToken, host)
-        }
-    })
-
-    it('does not throw if PostHog constructor fails and evicts the failed cache entry', async () => {
-        const projectToken = 'phc_register_invalid_secret_test'
-        const host = 'https://register-invalid-secret.posthog.test'
-        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-
-        try {
-            await expect(
-                createRegister({
-                    projectToken,
-                    host,
-                    serverOptions: { secretKey: 'phc_not_a_secret_key' },
-                })()
-            ).resolves.toBeUndefined()
-
-            expect(warnSpy).toHaveBeenCalledWith(
-                '[PostHog Next.js] Failed to initialize PostHog in register():',
-                expect.any(Error)
-            )
-            expect(nodeCache?.has(`${projectToken}:${host}`)).toBe(false)
-        } finally {
-            warnSpy.mockRestore()
-            await cleanupCachedClient(projectToken, host)
-        }
-    })
-
-    describe('one-way privacy-aware client cache integration', () => {
-        it('(a) Sentry style: createRegister({ serverOptions: { beforeSend, privacyMode } }) shares 1 client with bare createPostHog() and enforces protections', async () => {
-            const projectToken = 'phc_privacy_int_sentry'
-            const host = 'https://privacy-int-sentry.posthog.test'
-            const fetch = createMockFetch()
-            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-            const beforeSend = vi.fn((event) => {
-                if (event && event.properties) {
-                    event.properties.redacted = true
-                }
-                return event
             })
 
-            try {
-                await createRegister({
-                    projectToken,
-                    host,
-                    serverOptions: {
-                        fetch,
-                        disableCompression: true,
-                        beforeSend,
-                        privacyMode: true,
-                    },
-                })()
+            // App Router getter emits redacted payload through the single shared client.
+            const { getPostHog } = createPostHog({ projectToken })
+            const scoped = await getPostHog()
+            await scoped.captureImmediate({
+                event: 'checkout_completed',
+                distinctId: 'user_redact',
+                properties: { secret: 'top-secret-password', plan: 'pro' },
+            })
 
-                const bootClient = await getOrCreateNodeClient(projectToken, { host })
-                const { getPostHog } = createPostHog({ projectToken, options: { host } })
-                const scoped = await getPostHog()
-                await scoped.captureImmediate({ event: 'sentry_style_event', distinctId: 'user_1' })
+            // Request error handler also runs the registered beforeSend on exception payloads.
+            const errorHandler = createOnRequestError({ projectToken })
+            await errorHandler(
+                new Error('boom'),
+                { method: 'POST', path: '/checkout', headers: {} },
+                { routeType: 'route' }
+            )
 
-                expect(bootClient.options.privacyMode).toBe(true)
-                expect(beforeSend).toHaveBeenCalledTimes(1)
-                expect(
-                    Array.from(nodeCache?.keys() ?? []).filter(
-                        (k) => k === `${projectToken}:${host}` || k.startsWith(`${projectToken}:${host}\0`)
-                    )
-                ).toHaveLength(1)
-                expect(warnSpy).not.toHaveBeenCalled()
-            } finally {
-                warnSpy.mockRestore()
-                await cleanupCachedClient(projectToken, host)
-            }
-        })
+            expect(nodeCache?.size).toBe(1)
+            expect(errorSpy).not.toHaveBeenCalled()
 
-        it('(b) Shared config: createRegister({ beforeSend: fn1 }) and createPostHog({ beforeSend: fn2 }) share 1 client', async () => {
-            const projectToken = 'phc_privacy_int_shared'
-            const host = 'https://privacy-int-shared.posthog.test'
-            const fetch = createMockFetch()
-            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
-            const fn1 = vi.fn((event) => event)
-            const fn2 = vi.fn((event) => event)
+            const events = calls
+                .filter((call) => call.body)
+                .flatMap(
+                    (call) =>
+                        (
+                            JSON.parse(call.body as string) as {
+                                batch?: Array<{ event?: string; properties?: Record<string, unknown> }>
+                            }
+                        ).batch ?? []
+                )
+            const checkoutEvent = events.find((e) => e.event === 'checkout_completed')
+            const exceptionEvent = events.find((e) => e.event === '$exception')
 
-            try {
-                await createRegister({
-                    projectToken,
-                    host,
-                    serverOptions: { fetch, disableCompression: true, beforeSend: fn1 },
-                })()
+            expect(checkoutEvent).toBeDefined()
+            expect(checkoutEvent?.properties?.redacted).toBe(true)
+            expect(checkoutEvent?.properties?.plan).toBe('pro')
+            expect(checkoutEvent?.properties).not.toHaveProperty('secret')
 
-                const { getPostHog } = createPostHog({
-                    projectToken,
-                    options: { host, beforeSend: fn2 },
-                })
-                const scoped = await getPostHog()
-                await scoped.captureImmediate({ event: 'shared_config_event', distinctId: 'user_1' })
+            expect(exceptionEvent).toBeDefined()
+            expect(exceptionEvent?.properties?.redacted).toBe(true)
+        } finally {
+            errorSpy.mockRestore()
+        }
+    })
 
-                expect(fn1).toHaveBeenCalledTimes(1)
-                expect(fn2).not.toHaveBeenCalled()
-                expect(
-                    Array.from(nodeCache?.keys() ?? []).filter(
-                        (k) => k === `${projectToken}:${host}` || k.startsWith(`${projectToken}:${host}\0`)
-                    )
-                ).toHaveLength(1)
-                expect(warnSpy).toHaveBeenCalledTimes(1)
-            } finally {
-                warnSpy.mockRestore()
-                await cleanupCachedClient(projectToken, host)
-            }
-        })
+    it('routes all callers to the first client host regardless of trailing slash, omitted host, or conflicting explicit host', async () => {
+        const projectToken = 'phc_host_routing'
+        const euHost = 'https://eu.routing.posthog.test'
+        const usHost = 'https://us.routing.posthog.test'
+        const { fetch, calls } = createRecordingFetch()
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
 
-        it('(c) Zero config: bare register() / registerPostHog() and bare createPostHog() share 1 client', async () => {
-            const projectToken = 'phc_privacy_int_zero'
-            const host = 'https://privacy-int-zero.posthog.test'
+        try {
+            await registerPostHog({
+                projectToken,
+                host: `${euHost}/`,
+                serverOptions: { fetch, disableCompression: true, flushAt: 1, enableExceptionAutocapture: false },
+            })
+
+            // Bare caller (omits host) routes to EU without error.
+            const bare = await createPostHog({ projectToken }).getPostHog()
+            await bare.captureImmediate({ event: 'bare_event', distinctId: 'u1' })
+            expect(errorSpy).not.toHaveBeenCalled()
+
+            // Equivalent host spelling routes to EU without error.
+            const equiv = await createPostHog({ projectToken, options: { host: euHost } }).getPostHog()
+            await equiv.captureImmediate({ event: 'equiv_event', distinctId: 'u1' })
+            expect(errorSpy).not.toHaveBeenCalled()
+
+            // Conflicting explicit host reuses EU client and logs console.error.
+            const conflict = await createPostHog({ projectToken, options: { host: usHost } }).getPostHog()
+            await conflict.captureImmediate({ event: 'conflict_event', distinctId: 'u1' })
+
+            expect(nodeCache?.size).toBe(1)
+            expect(errorSpy).toHaveBeenCalledTimes(1)
+            const msg = String(errorSpy.mock.calls[0]?.[0] ?? '')
+            expect(msg).toContain('initialized by registerPostHog')
+            expect(msg).toContain('from createPostHog')
+            expect(msg).toContain('host')
+            expect(calls.every((call) => call.url.startsWith(`${euHost}/`))).toBe(true)
+            expect(calls.some((call) => call.url.startsWith(`${usHost}/`))).toBe(false)
+        } finally {
+            errorSpy.mockRestore()
+        }
+    })
+
+    it('emits console.error naming both callers in the migration scenario (bare registerPostHog + downstream beforeSend)', async () => {
+        const projectToken = 'phc_migration_diag'
+        const host = 'https://migration.posthog.test'
+        const { fetch, calls } = createRecordingFetch()
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+
+        try {
             process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = projectToken
             process.env.NEXT_PUBLIC_POSTHOG_HOST = host
-            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 
-            try {
-                await register()
-                await registerPostHog()
+            await registerPostHog({
+                serverOptions: { fetch, disableCompression: true, flushAt: 1, enableExceptionAutocapture: false },
+            })
 
-                const { getPostHog } = createPostHog()
-                const scoped = await getPostHog()
-                const cachedClient = await getOrCreateNodeClient(projectToken, { host })
-                const captureSpy = vi.spyOn(cachedClient, 'capture').mockImplementation(() => undefined)
-                scoped.capture({ event: 'zero_config_event', distinctId: 'user_1' })
+            const scrubCredentials = (event: { properties?: Record<string, unknown> } | null) => event
+            const { getPostHog } = createPostHog({
+                options: { beforeSend: scrubCredentials, personalApiKey: 'phx_must_not_log' },
+            })
+            const client = await getPostHog()
+            await client.captureImmediate({ event: 'login_failed', distinctId: 'user_1' })
 
-                expect(captureSpy).toHaveBeenCalledTimes(1)
-                expect(
-                    Array.from(nodeCache?.keys() ?? []).filter(
-                        (k) => k === `${projectToken}:${host}` || k.startsWith(`${projectToken}:${host}\0`)
-                    )
-                ).toHaveLength(1)
-                expect(warnSpy).not.toHaveBeenCalled()
-            } finally {
-                warnSpy.mockRestore()
-                await cleanupCachedClient(projectToken, host)
+            expect(nodeCache?.size).toBe(1)
+            expect(errorSpy).toHaveBeenCalledTimes(1)
+            const msg = String(errorSpy.mock.calls[0]?.[0] ?? '')
+            expect(msg).toContain('initialized by registerPostHog')
+            expect(msg).toContain('from createPostHog')
+            expect(msg).toContain('beforeSend, personalApiKey')
+            expect(msg).not.toContain('phx_must_not_log')
+            expect(calls.some((call) => (call.body ?? '').includes('login_failed'))).toBe(true)
+        } finally {
+            errorSpy.mockRestore()
+        }
+    })
+
+    it('falls back to the sole registered project across createPostHog (with cookies), getServerSidePostHog, onRequestError, and PostHogProvider', async () => {
+        const projectToken = 'phc_sole_registered_e2e'
+        const host = 'https://sole.posthog.test'
+        const { fetch, calls } = createRecordingFetch()
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+        try {
+            // No env vars set; only registerPostHog supplies token and host.
+            await registerPostHog({
+                projectToken,
+                host,
+                serverOptions: {
+                    fetch,
+                    disableCompression: true,
+                    flushAt: 1,
+                    personalApiKey: 'phx_server_only_secret',
+                    enableExceptionAutocapture: false,
+                },
+            })
+
+            // Cookie lookup uses the sole registered project token.
+            const cookieName = `ph_${projectToken}_posthog`
+            const cookiePayload = JSON.stringify({ distinct_id: 'cookie_user_42' })
+            ;(cookies as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
+                get: (name: string) => (name === cookieName ? { value: cookiePayload } : undefined),
+            })
+
+            const appClient = await createPostHog().getPostHog()
+            await appClient.captureImmediate({ event: 'sole_app_event' })
+            expect(calls.some((c) => (c.body ?? '').includes('cookie_user_42'))).toBe(true)
+
+            // Pages Router getter resolves the same sole registered client and cookie.
+            const pagesClient = await getServerSidePostHog({
+                req: { headers: { cookie: `${cookieName}=${encodeURIComponent(cookiePayload)}` } },
+            } as never)
+            await pagesClient.captureImmediate({ event: 'sole_pages_event' })
+            expect(calls.some((c) => (c.body ?? '').includes('sole_pages_event'))).toBe(true)
+
+            // Bare onRequestError resolves the sole registered client.
+            await onRequestError(new Error('sole request error'), { method: 'GET', path: '/sole', headers: {} }, {})
+            expect(calls.some((c) => (c.body ?? '').includes('sole request error'))).toBe(true)
+
+            // PostHogProvider resolves the sole registered phc_ token without forwarding serverOptions.
+            const rendered = (await PostHogProvider({ children: 'child' })) as unknown as {
+                props: { projectToken: string; options: Record<string, unknown> }
             }
-        })
+            expect(rendered.props.projectToken).toBe(projectToken)
+            expect(JSON.stringify(rendered.props.options)).not.toContain('phx_server_only_secret')
 
-        it('(d) Accidental mismatch (fail-closed): bare register() followed by createPostHog({ beforeSend, privacyMode, disabled }) never silently drops protections', async () => {
-            const projectToken = 'phc_privacy_int_fail_closed'
-            const host = 'https://privacy-int-fail-closed.posthog.test'
-            const fetchCalls: string[] = []
-            const fetch: NonNullable<PostHogOptions['fetch']> = async (url) => {
-                fetchCalls.push(String(url))
-                return {
-                    status: 200,
-                    text: async () => '{"results":{}}',
-                    json: async () => ({ results: {} }),
-                }
+            expect(nodeCache?.size).toBe(1)
+            expect(errorSpy).not.toHaveBeenCalled()
+            expect(warnSpy).not.toHaveBeenCalled()
+        } finally {
+            errorSpy.mockRestore()
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('blocks a secret key registered on the server from being passed to the browser by PostHogProvider', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const { fetch } = createRecordingFetch()
+
+        try {
+            await registerPostHog({
+                projectToken: 'phx_secret_not_for_browser',
+                host: 'https://secret-guard.posthog.test',
+                serverOptions: { fetch, enableExceptionAutocapture: false },
+            })
+
+            const rendered = (await PostHogProvider({ children: 'safe-children' })) as unknown as {
+                props: { children: string }
             }
-            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+            expect(rendered.props.children).toBe('safe-children')
+            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('which is a secret key'))
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
 
-            try {
-                await registerPostHog({
-                    projectToken,
-                    host,
-                    serverOptions: { fetch, disableCompression: true },
-                })
+    it('keeps distinct registered projects isolated and warns on bare lookup when multiple projects are registered', async () => {
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const { fetch: fetchA, calls: callsA } = createRecordingFetch()
+        const { fetch: fetchB, calls: callsB } = createRecordingFetch()
 
-                // 1. beforeSend + privacyMode fail closed and actively run
-                const beforeSend = vi.fn(() => null)
-                const { getPostHog: getScrubbedPostHog } = createPostHog({
-                    projectToken,
-                    options: {
-                        host,
-                        fetch,
-                        disableCompression: true,
-                        flushAt: 1,
-                        beforeSend,
-                        privacyMode: true,
-                    },
-                })
-                const scrubbedClient = await getScrubbedPostHog()
-                await scrubbedClient.captureImmediate({
-                    event: 'should_be_dropped_by_before_send',
-                    distinctId: 'user_1',
-                })
-                expect(beforeSend).toHaveBeenCalledTimes(1)
+        try {
+            await registerPostHog({
+                projectToken: 'phc_project_a',
+                host: 'https://a.posthog.test',
+                serverOptions: {
+                    fetch: fetchA,
+                    disableCompression: true,
+                    flushAt: 1,
+                    enableExceptionAutocapture: false,
+                },
+            })
+            await registerPostHog({
+                projectToken: 'phc_project_b',
+                host: 'https://b.posthog.test',
+                serverOptions: {
+                    fetch: fetchB,
+                    disableCompression: true,
+                    flushAt: 1,
+                    enableExceptionAutocapture: false,
+                },
+            })
 
-                const strictCached = await getOrCreateNodeClient(projectToken, {
-                    host,
-                    beforeSend,
-                    privacyMode: true,
-                })
-                expect(strictCached.options.privacyMode).toBe(true)
+            const clientA = await createPostHog({ projectToken: 'phc_project_a' }).getPostHog()
+            const clientB = await createPostHog({ projectToken: 'phc_project_b' }).getPostHog()
+            await clientA.captureImmediate({ event: 'event_a', distinctId: 'user_a' })
+            await clientB.captureImmediate({ event: 'event_b', distinctId: 'user_b' })
 
-                // 2. disabled: true fails closed and drops all captures
-                const { getPostHog: getDisabledPostHog } = createPostHog({
-                    projectToken,
-                    options: {
-                        host,
-                        fetch,
-                        disableCompression: true,
-                        flushAt: 1,
-                        disabled: true,
-                    },
-                })
-                const disabledClient = await getDisabledPostHog()
-                disabledClient.capture({ event: 'should_be_dropped_by_disabled', distinctId: 'user_2' })
-                await disabledClient.flush()
+            expect(callsA.some((c) => (c.body ?? '').includes('event_a'))).toBe(true)
+            expect(callsA.some((c) => (c.body ?? '').includes('event_b'))).toBe(false)
+            expect(callsB.some((c) => (c.body ?? '').includes('event_b'))).toBe(true)
+            expect(callsB.some((c) => (c.body ?? '').includes('event_a'))).toBe(false)
 
-                const disabledCached = await getOrCreateNodeClient(projectToken, { host, disabled: true })
-                expect(disabledCached.options.disabled).toBe(true)
-                expect(fetchCalls).toHaveLength(0)
-                expect(warnSpy).not.toHaveBeenCalled()
-            } finally {
-                warnSpy.mockRestore()
-                await cleanupCachedClient(projectToken, host)
-            }
-        })
+            // Bare lookup with multiple projects warns instead of picking arbitrarily.
+            await onRequestError(new Error('ambiguous'), { headers: {} }, {})
+            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Multiple PostHog projects are registered'))
+        } finally {
+            warnSpy.mockRestore()
+        }
     })
 })
