@@ -1,5 +1,5 @@
 export * from './spawn-local'
-export { resolveBinaryPath, resolveCliBinaryPath, installedHogPath, buildLocalBinaryPaths } from './utils'
+export { resolveCliBinaryPath, installedHogPath } from './utils'
 export * from './config'
 export * from './cli'
 export { buildHogEnv, type HogEnvOptions } from './env'

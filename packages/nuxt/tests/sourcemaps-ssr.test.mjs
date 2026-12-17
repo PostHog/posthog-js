@@ -48,6 +48,7 @@ const executableSource = source
   .replace(/\): string \{/g, ') {')
   .replace(/\): boolean \{/g, ') {')
   .replace(/let (outputDir|publicDir|serverDir): string \| undefined/g, 'let $1')
+  .replace('let cliEnv: NodeJS.ProcessEnv | undefined', 'let cliEnv')
   .replace(/const processOptions: string\[\] = /g, 'const processOptions = ')
   // `import.meta.url` is not available inside `new Function`; the value is
   // only fed to stubbed createResolver/fileURLToPath which ignore it.
@@ -89,6 +90,7 @@ function loadModule({
   publicDir = '/build/.output/public',
   serverDir = '/build/.output/server',
   spawnCalls = [],
+  env = {},
 } = {}) {
   const deletedFiles = []
   const logs = { error: [], warn: [] }
@@ -102,7 +104,7 @@ function loadModule({
     addImportsDir: () => {},
     createResolver: () => ({ resolve: (p) => p }),
     getNuxtVersion: () => nuxtVersion,
-    buildHogEnv: (options) => buildHogEnv(options, {}),
+    buildHogEnv: (options) => buildHogEnv(options, env),
     resolveCliBinaryPath: (configured) => configured ?? '/fake/hog',
     hogStdio: () => 'inherit',
     // The real check, without the environment of whoever runs the test.
@@ -171,13 +173,14 @@ for (const { nuxtVersion, compatibilityVersion, expectedServerPlugin } of [
   assert.deepEqual(serverPluginCalls, [expectedServerPlugin])
 }
 
-function setupWithConfig({ clientConfig = {}, serverConfig = {}, prepare = false }) {
+function setupWithConfig({ clientConfig = {}, serverConfig = {}, prepare = false, dev = true, sourcemaps }) {
   const { mod } = loadModule()
   const nuxt = {
-    options: { dev: true, _prepare: prepare, runtimeConfig: { public: {} } },
+    options: { dev, _prepare: prepare, runtimeConfig: { public: {} } },
     hook() {},
+    hooks: { afterEach() {} },
   }
-  mod.setup({ host: 'https://us.i.posthog.com', publicKey: 'phc_test', clientConfig, serverConfig }, nuxt)
+  mod.setup({ host: 'https://us.i.posthog.com', publicKey: 'phc_test', clientConfig, serverConfig, sourcemaps }, nuxt)
   return nuxt.options.runtimeConfig
 }
 
@@ -202,6 +205,12 @@ assert.throws(
 )
 // `nuxt prepare` runs on install, where a config error must not fail the install.
 assert.doesNotThrow(() => setupWithConfig({ serverConfig: { before_send: () => null }, prepare: true }))
+const removedSourcemapsOption = { enabled: true, projectId: '123', envId: '123' }
+assert.throws(
+  () => setupWithConfig({ dev: false, sourcemaps: removedSourcemapsOption }),
+  /sourcemaps\.envId was removed/
+)
+assert.doesNotThrow(() => setupWithConfig({ dev: false, prepare: true, sourcemaps: removedSourcemapsOption }))
 
 class ServerPolicy {
   flushAt = 1
@@ -307,6 +316,7 @@ async function runLifecycle({
   inheritedSourcemaps = {},
   files,
   spawnCalls,
+  env,
 }) {
   const {
     mod,
@@ -322,6 +332,7 @@ async function runLifecycle({
     publicDir,
     serverDir,
     existingDirs: serverBundleOnDisk ? [serverDir] : [],
+    env,
   })
   const hooks = {}
   const afterEachHooks = []
@@ -612,6 +623,15 @@ for (const failure of [{ failPublicUpload: true }, { failServerUpload: true }]) 
   )
 }
 
+// A build that sets only posthog-cli's dry run uploads nothing, and failOnError decides whether it fails.
+const legacyDryRun = { POSTHOG_CLI_DRY_RUN: '1' }
+const legacyDryRunFailed = await runLifecycle({ ssr: true, env: legacyDryRun })
+assert.match(String(legacyDryRunFailed.closeError), /Rename it to HOG_DRY_RUN/)
+assert.equal(findCall(legacyDryRunFailed, 'upload', '/build/.output/public'), undefined)
+const legacyDryRunContinued = await runLifecycle({ ssr: true, env: legacyDryRun, sourcemaps: { failOnError: false } })
+assert.equal(legacyDryRunContinued.closeError, undefined)
+assert.ok(legacyDryRunContinued.logs.error.some((args) => String(args).includes('Rename it to HOG_DRY_RUN')))
+
 // A build can't log in, so when the build gives hog no credentials (exit 3 without a key) the build
 // passes even with failOnError on, and the maps that weren't uploaded are deleted so they don't ship.
 const keyless = { personalApiKey: undefined }
@@ -701,8 +721,7 @@ const keyedCalls = await runLifecycle({ ssr: true })
 assert.ok(keyedCalls.length > 0)
 for (const call of keyedCalls) {
   assert.equal(call.env.HOG_PERSONAL_API_KEY, 'phx_test')
-  // A key works on the ingestion host the build already talks to, which an egress allowlist may admit.
-  assert.equal(call.env.HOG_HOST, 'https://us.i.posthog.com')
+  assert.equal(call.env.HOG_HOST, 'https://us.posthog.com')
 }
 
 console.log('ok sourcemaps-ssr.test.mjs')

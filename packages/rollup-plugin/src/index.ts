@@ -17,8 +17,7 @@ import fs from 'node:fs/promises'
 import MagicString from 'magic-string'
 import { createChunkFingerprint } from './chunk-fingerprint.js'
 
-// Re-export for backward compatibility
-export type PostHogRollupPluginOptions = PluginConfig
+export type { PluginConfig } from '@posthog/plugin-utils'
 
 // The `config` hook is Vite-specific: Vite runs it before the build to force sourcemap
 // generation, while Rollup ignores unknown hooks.
@@ -88,7 +87,7 @@ function joinAddons(...addons: (string | undefined)[]): string {
     return addons.filter(Boolean).join('\n')
 }
 
-export default function posthogRollupPlugin(userOptions: PostHogRollupPluginOptions): Plugin {
+export default function posthogRollupPlugin(userOptions: PluginConfig): Plugin {
     const posthogOptions = resolveConfig(userOptions)
     const eventReleaseMode = posthogOptions.sourcemaps.releaseMode === 'event'
 
