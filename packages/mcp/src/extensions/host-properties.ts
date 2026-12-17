@@ -1,7 +1,7 @@
 import type { JsonRecord } from '../types'
 import type { LoggerFn } from './logger'
 import { sanitizeHostValue } from './mcp-payloads'
-import { limitEntries, normalize } from './truncation'
+import { limitEntries, MAX_BREADTH, normalize, resolveToJSON } from './truncation'
 
 const SDK_OWNED_PREFIXES = ['$mcp_', '$exception_']
 const SDK_OWNED_KEYS = new Set([
@@ -27,7 +27,7 @@ function isSdkOwnedKey(key: string): boolean {
  */
 export function captureHostProperties(callbackName: string, returned: unknown, logger: LoggerFn): JsonRecord | null {
   try {
-    const value = resolveToJSON(returned)
+    const value = typeof returned === 'object' && returned !== null ? resolveToJSON(returned, '') : returned
     if (value == null) {
       return null
     }
@@ -36,16 +36,28 @@ export function captureHostProperties(callbackName: string, returned: unknown, l
       return null
     }
     const hostOwned: JsonRecord = {}
+    const ignored: string[] = []
     for (const key of Object.keys(value)) {
       // Assigning `__proto__` would set the copy's prototype, whose toJSON `normalize` would run
       // after this filter, and so would a toJSON hook left on the resolved value.
-      if (key === '__proto__' || isSdkOwnedKey(key)) {
+      if (key === '__proto__') {
         continue
+      }
+      if (isSdkOwnedKey(key)) {
+        ignored.push(key)
+        continue
+      }
+      // `limitEntries` would mark the cut with a `...` property, which is not the host's.
+      if (Object.keys(hostOwned).length >= MAX_BREADTH) {
+        break
       }
       const property = (value as JsonRecord)[key]
       if (key !== 'toJSON' || typeof property !== 'function') {
         hostOwned[key] = property
       }
+    }
+    if (ignored.length > 0) {
+      logger(`${callbackName} keys the SDK owns are ignored: ${ignored.join(', ')}`)
     }
     // The string limit comes last, so the credential passes see each value whole.
     return normalize(sanitizeHostValue(limitEntries(hostOwned))) as JsonRecord
@@ -53,10 +65,4 @@ export function captureHostProperties(callbackName: string, returned: unknown, l
     logger(`${callbackName} callback error: ${e}`)
     return null
   }
-}
-
-/** What serializing the return sends at its top level: JSON.stringify calls its toJSON with the key `''`. */
-function resolveToJSON(returned: unknown): unknown {
-  const toJSON = (returned as { toJSON?: unknown } | null | undefined)?.toJSON
-  return typeof returned === 'object' && typeof toJSON === 'function' ? toJSON.call(returned, '') : returned
 }

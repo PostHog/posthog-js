@@ -171,6 +171,7 @@ async function probe(major) {
       major,
       'a failing result properties callback drops only its properties',
       {
+        eventProperties: () => ({ tenant: 'acme' }),
         resultProperties: () => {
           throw new Error('host callback failed')
         },
@@ -180,6 +181,7 @@ async function probe(major) {
     )
     check(`${major} · 4 · the client receives "ok"`, response.status === 200 && response.text.includes('"ok"'))
     check(`${major} · 4 · exactly one $mcp_tool_call`, toolCalls.length === 1, `${toolCalls.length}`)
+    check(`${major} · 4 · the event properties survive`, toolCalls[0]?.properties?.tenant === 'acme')
   }
   {
     const { toolCalls } = await scenario(

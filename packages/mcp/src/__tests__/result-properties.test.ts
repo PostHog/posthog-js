@@ -367,7 +367,11 @@ describe('resultProperties', () => {
   ])('captures the event unchanged when the callback %s', async (behaviour, resultProperties) => {
     const messages: string[] = []
     const server = createServer(
-      { resultProperties, logger: (message: string) => messages.push(message) },
+      {
+        eventProperties: () => ({ tenant: 'acme' }),
+        resultProperties,
+        logger: (message: string) => messages.push(message),
+      },
       async () => searchResult
     )
 
@@ -376,6 +380,7 @@ describe('resultProperties', () => {
 
     expect(result).toEqual(searchResult)
     expect(toolCallProperties()).not.toHaveProperty('search_status')
+    expect(toolCallProperties().tenant).toBe('acme')
     const logged = messages.some((message) => message.includes('resultProperties'))
     expect(logged).toBe(!['returns null', 'returns undefined'].includes(behaviour))
   })
@@ -607,13 +612,96 @@ describe.each(['eventProperties', 'resultProperties'] as const)('%s host propert
     }
   })
 
+  const nestedShortStrings = Object.fromEntries(
+    Array.from({ length: 100 }, (_, i) => [`key_${i}`, Array.from({ length: 100 }, () => 'x'.repeat(99))])
+  )
+  const longValues = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`key_${i}`, 'word '.repeat(7_000)]))
+
   it.each([
     ['many short values', Object.fromEntries(Array.from({ length: 2_000 }, (_, i) => [`key_${i}`, 'x'.repeat(60)]))],
     ['one huge value', { blob: 'word '.repeat(400_000) }],
+    ['long values under many keys', longValues],
+    ['nested short strings', nestedShortStrings],
   ])('keeps the event within the size bound with %s', async (_shape, returned) => {
     const { toolCall } = await captureWith(returned)
 
+    expect(new TextEncoder().encode(JSON.stringify(toolCall)).length).toBeLessThanOrEqual(102_400 + 2_000)
     expect(new TextEncoder().encode(JSON.stringify(toolCall.properties)).length).toBeLessThanOrEqual(102_400)
     expect(toolCall.properties.$mcp_is_error).toBe(true)
+  })
+
+  it('keeps every key when the long values are cut to fit', async () => {
+    const { toolCall } = await captureWith(longValues)
+
+    expect(Object.keys(toolCall.properties)).toEqual(expect.arrayContaining(Object.keys(longValues)))
+  })
+
+  it('drops the host properties whole when short nested values still exceed the bound', async () => {
+    const { toolCall } = await captureWith(nestedShortStrings)
+
+    expect(toolCall.properties).not.toHaveProperty('key_0')
+    expect(toolCall.properties.$mcp_tool_name).toBe('search')
+  })
+
+  it('marks no cut with a property when it returns more than 100 keys', async () => {
+    const { toolCall } = await captureWith(Object.fromEntries(Array.from({ length: 150 }, (_, i) => [`k${i}`, i])))
+
+    expect(Object.keys(toolCall.properties)).not.toContain('...')
+    expect(toolCall.properties).toHaveProperty('k99')
+    expect(toolCall.properties).not.toHaveProperty('k100')
+  })
+
+  it('names the SDK-owned keys it ignores to the logger, and not their values', async () => {
+    const messages: string[] = []
+    await captureWith({ $set: { secret: 'hunter2' }, $session_id: 'x', plan: 'pro' }, (m) => messages.push(m))
+
+    const logged = messages.find((message) => message.includes(callbackName) && message.includes('$session_id'))
+    expect(logged).toContain('$set')
+    expect(logged).not.toContain('hunter2')
+  })
+
+  const cyclic = {
+    calls: 0,
+    toJSON() {
+      this.calls++
+      return { left: this, right: this, id: 'a' }
+    },
+  }
+
+  it.each([
+    [
+      'throws',
+      {
+        toJSON: () => {
+          throw new Error('boom')
+        },
+      },
+      '[Unserializable]',
+    ],
+    ['returns a promise that rejects', { toJSON: () => Promise.reject(new Error('boom')) }, '[Unserializable]'],
+    ['returns undefined', { toJSON: () => undefined }, undefined],
+  ])('keeps its other values when a nested toJSON %s', async (_shape, nested, expected) => {
+    const { toolCall, exception } = await captureWith({ nested, plan: 'pro' })
+
+    for (const payload of [toolCall, exception]) {
+      expect(payload.properties.plan).toBe('pro')
+      expect(payload.properties.nested).toBe(expected)
+      expect('nested' in payload.properties).toBe(expected !== undefined)
+    }
+  })
+
+  it('calls a nested toJSON that returns its owner once, and marks the cycle', async () => {
+    const { toolCall } = await captureWith({ cyclic })
+
+    expect(toolCall.properties.cyclic).toEqual({ left: '[Circular ~]', right: '[Circular ~]', id: 'a' })
+    expect(cyclic.calls).toBeLessThanOrEqual(2)
+  })
+
+  it('logs a top-level toJSON that returns a promise, and adds nothing', async () => {
+    const messages: string[] = []
+    const { toolCall } = await captureWith({ toJSON: () => Promise.reject(new Error('boom')) }, (m) => messages.push(m))
+
+    expect(toolCall.properties).not.toHaveProperty('boom')
+    expect(messages.some((message) => message.includes(callbackName))).toBe(true)
   })
 })
