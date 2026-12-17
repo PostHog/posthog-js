@@ -25,7 +25,6 @@ const MAX_CONTENT_TEXT_LENGTH = 32_768
 export const TRUNCATION_SUFFIX = '...'
 const REDACTED_VALUE = '[redacted]'
 const UNSERIALIZABLE = '[Unserializable]'
-export const MAX_PROPERTIES_MARKER = '[MaxProperties ~]'
 
 type MutableEvent = Partial<Event | McpEvent> & Record<string, unknown>
 type MutableRecord = Record<string, unknown>
@@ -211,7 +210,7 @@ function visitArray(
   const result: unknown[] = []
   for (let i = 0; i < arr.length; i++) {
     if (i >= maxBreadth) {
-      result.push(MAX_PROPERTIES_MARKER)
+      result.push('[MaxProperties ~]')
       break
     }
     result.push(visit(arr[i], remainingDepth, maxBreadth, maxStringLength, walk, String(i)) ?? null)
@@ -232,7 +231,7 @@ function visitObject(
 
   for (const key of keys) {
     if (count >= maxBreadth) {
-      result['...'] = MAX_PROPERTIES_MARKER
+      result['...'] = '[MaxProperties ~]'
       break
     }
     if (walk.redactsKey(key)) {
@@ -548,15 +547,22 @@ function truncateToSize(event: MutableEvent): MutableEvent {
 /** The event without its largest `properties` entries, as few as bring it within the bound; the event itself when none do. */
 function dropLargestProperties(event: MutableEvent): MutableEvent {
   const { properties } = event
-  if (!isRecord(properties) || jsonByteSize(event) <= MAX_EVENT_BYTES) {
+  const excess = jsonByteSize(event) - MAX_EVENT_BYTES
+  if (!isRecord(properties) || excess <= 0) {
     return event
   }
+  // An entry's bytes, key included, as a pair: `"key":value` is the pair without its brackets, plus a comma.
+  const entries = Object.keys(properties)
+    .map((key) => ({ key, bytes: jsonByteSize([key, properties[key]]) - 1 }))
+    .sort((a, b) => b.bytes - a.bytes)
   const kept = { ...properties }
-  const bySize = Object.keys(properties).sort((a, b) => jsonByteSize(properties[b]) - jsonByteSize(properties[a]))
-  for (const key of bySize) {
+  let freed = 0
+  for (const { key, bytes } of entries) {
     delete kept[key]
-    const candidate = { ...event, properties: kept }
-    if (jsonByteSize(candidate) <= MAX_EVENT_BYTES) {
+    freed += bytes
+    // The sizes are a byte or two off for the last entry, so the event itself is measured once they add up.
+    const candidate = freed >= excess ? { ...event, properties: kept } : undefined
+    if (candidate && jsonByteSize(candidate) <= MAX_EVENT_BYTES) {
       return candidate
     }
   }

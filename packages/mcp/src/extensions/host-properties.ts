@@ -1,7 +1,7 @@
 import type { JsonRecord } from '../types'
 import type { LoggerFn } from './logger'
 import { sanitizeHostValue } from './mcp-payloads'
-import { limitEntries, MAX_PROPERTIES_MARKER, normalize, resolveToJSON } from './truncation'
+import { limitEntries, normalize, resolveToJSON } from './truncation'
 
 const SDK_OWNED_PREFIXES = ['$mcp_', '$exception_']
 const SDK_OWNED_KEYS = new Set([
@@ -40,7 +40,8 @@ export function captureHostProperties(callbackName: string, returned: unknown, l
     for (const key of Object.keys(value)) {
       // Assigning `__proto__` would set the copy's prototype, whose toJSON `normalize` would run
       // after this filter, and so would a toJSON hook left on the resolved value.
-      if (key === '__proto__') {
+      // `...` is where `limitEntries` marks the entries it cut, which is not one of the host's.
+      if (key === '__proto__' || key === '...') {
         continue
       }
       if (isSdkOwnedKey(key)) {
@@ -57,10 +58,7 @@ export function captureHostProperties(callbackName: string, returned: unknown, l
     }
     // The string limit comes last, so the credential passes see each value whole.
     const limited = limitEntries(hostOwned) as JsonRecord
-    // The marker for entries cut at the limit is not one of the host's properties.
-    if (limited['...'] === MAX_PROPERTIES_MARKER) {
-      delete limited['...']
-    }
+    delete limited['...']
     return normalize(sanitizeHostValue(limited)) as JsonRecord
   } catch (e) {
     logger(`${callbackName} callback error: ${e}`)
