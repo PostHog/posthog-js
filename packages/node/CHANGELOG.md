@@ -1,5 +1,12 @@
 # posthog-node
 
+## 6.10.2
+
+### Patch Changes
+
+- [#6251](https://github.com/PostHog/posthog-js/pull/6251) [`01bded6`](https://github.com/PostHog/posthog-js/commit/01bded6941fab1c29b813e4ec9810f23e02a7ca0) Thanks [@carlos-marchal-ph](https://github.com/carlos-marchal-ph)! - Document that `enableFullAiCapture` also keeps media in spans from `@posthog/ai`'s OpenTelemetry span processor.
+  (2026-12-17)
+
 ## 6.10.1
 
 ### Patch Changes

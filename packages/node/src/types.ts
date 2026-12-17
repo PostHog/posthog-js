@@ -799,6 +799,8 @@ export type PostHogOptions = Omit<
    * Capture full AI content: PostHog AI wrapper events route through the
    * dedicated AI capture endpoint, skip string truncation, and pass media
    * (base64 / data URIs) through unredacted. Privacy mode always wins.
+   * When this client is passed as `client` to `@posthog/ai`'s `PostHogSpanProcessor` for the same
+   * project, it also keeps base64 media in the OpenTelemetry spans that processor exports.
    * Defaults to false.
    */
   enableFullAiCapture?: boolean

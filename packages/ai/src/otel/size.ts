@@ -1,4 +1,5 @@
 import type { Attributes } from '@opentelemetry/api'
+import { utf8Length } from '@posthog/core/capture-v1'
 import type { ReadableSpan } from './types'
 
 import { MAX_SPANS_PER_REQUEST, OTEL_REQUEST_BUDGET_BYTES, SPAN_ENVELOPE_BYTES } from './constants'
@@ -12,33 +13,25 @@ const EVENT_TOO_LARGE = 'event_too_large'
 // OTLP JSON wraps each attribute as {"key":…,"value":{"stringValue":…}} and each array element as {"stringValue":…}.
 const ATTRIBUTE_OVERHEAD_BYTES = 40
 const ARRAY_ELEMENT_OVERHEAD_BYTES = 20
-// Each event adds its name, timestamp and the wrapper around its attributes.
+// Each event adds its timestamp and the wrapper around its name and attributes.
 const EVENT_OVERHEAD_BYTES = 100
+// Each link adds its trace and span IDs and the wrapper around its trace state and attributes.
+const LINK_OVERHEAD_BYTES = 150
 
-function utf8Bytes(value: string): number {
-  let bytes = 0
-  for (let i = 0; i < value.length; i++) {
-    const code = value.charCodeAt(i)
-    if (code < 0x80) {
-      bytes += 1
-    } else if (code < 0x800) {
-      bytes += 2
-    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < value.length) {
-      bytes += 4
-      i++
-    } else {
-      bytes += 3
-    }
-  }
-  return bytes
+// Spans are measured as they end and again when packed into requests; ended spans and their copies don't change.
+const spanSizes = new WeakMap<ReadableSpan, number>()
+const resourceSizes = new WeakMap<object, number>()
+
+// Measured as OTLP JSON encodes them, so the escaping of quotes, backslashes and control characters counts.
+function jsonBytes(value: unknown): number {
+  return utf8Length(JSON.stringify(value) ?? '')
 }
 
-// Measured as OTLP JSON encodes them, so the escaping of JSON-in-string attributes counts.
 function attributeBytes(attributes: Attributes | undefined): number {
   let bytes = 0
   for (const [key, value] of Object.entries(attributes ?? {})) {
     if (value !== undefined) {
-      bytes += ATTRIBUTE_OVERHEAD_BYTES + utf8Bytes(JSON.stringify(key)) + utf8Bytes(JSON.stringify(value))
+      bytes += ATTRIBUTE_OVERHEAD_BYTES + jsonBytes(key) + jsonBytes(value)
       if (Array.isArray(value)) {
         bytes += value.length * ARRAY_ELEMENT_OVERHEAD_BYTES
       }
@@ -47,17 +40,43 @@ function attributeBytes(attributes: Attributes | undefined): number {
   return bytes
 }
 
-export function spanBytes(span: ReadableSpan): number {
-  let bytes = SPAN_ENVELOPE_BYTES + attributeBytes(span.attributes) + utf8Bytes(span.status?.message ?? '')
+function measureSpan(span: ReadableSpan): number {
+  let bytes =
+    SPAN_ENVELOPE_BYTES + jsonBytes(span.name) + attributeBytes(span.attributes) + jsonBytes(span.status?.message)
   for (const event of span.events ?? []) {
-    bytes += EVENT_OVERHEAD_BYTES + utf8Bytes(event.name ?? '') + attributeBytes(event.attributes)
+    bytes += EVENT_OVERHEAD_BYTES + jsonBytes(event.name) + attributeBytes(event.attributes)
+  }
+  for (const link of span.links ?? []) {
+    bytes += LINK_OVERHEAD_BYTES + jsonBytes(link.context?.traceState?.serialize()) + attributeBytes(link.attributes)
   }
   return bytes
 }
 
-// The exporter sends each resource once per request, alongside its spans.
-function resourceBytes(span: ReadableSpan): number {
-  return attributeBytes(span.resource?.attributes)
+export function spanBytes(span: ReadableSpan): number {
+  let bytes = spanSizes.get(span)
+  if (bytes === undefined) {
+    bytes = measureSpan(span)
+    spanSizes.set(span, bytes)
+  }
+  return bytes
+}
+
+/**
+ * The exporter sends each resource once per request, alongside its spans. A resource whose async
+ * attributes are pending counts as empty: reading them logs an error, and the batch processor waits
+ * for them to settle before exporting, so requests are still packed with their real size.
+ */
+export function resourceBytes(span: ReadableSpan): number {
+  const resource = span.resource
+  if (!resource || resource.asyncAttributesPending) {
+    return 0
+  }
+  let bytes = resourceSizes.get(resource)
+  if (bytes === undefined) {
+    bytes = attributeBytes(resource.attributes)
+    resourceSizes.set(resource, bytes)
+  }
+  return bytes
 }
 
 function withoutToolDefinitions(span: ReadableSpan): ReadableSpan {

@@ -29,8 +29,8 @@ By default, PostHog assigns each user a randomly generated `distinct_id`. Use th
 replace that ID with your own unique identifier (like a user ID from your database).
 
 Under `person_profiles: 'identified_only'` (the default), calling `identify`, `alias`, `group`,
-`setPersonProperties`, or `createPersonProfile` creates a person profile for the user.
-Calling `setPersonPropertiesForFlags` or `setGroupPropertiesForFlags` does not create a person profile.
+`setPersonProperties`, `unsetPersonProperties`, `createPersonProfile` or `setGroupPropertiesForFlags`
+creates a person profile for the user. Calling `setPersonPropertiesForFlags` does not create a person profile.
 
 #### Examples
 
@@ -132,7 +132,17 @@ Learn more about [identifying users](https://posthog.com/docs/product-analytics/
 #### Remarks
 
 Updates user properties that are stored with the person profile in PostHog.
-If `person_profiles` is set to `identified_only` and no profile exists, this will create one.
+
+If `person_profiles` is `identified_only` (the default) and the user is still anonymous, this creates a
+person profile and enables person processing for that user. This is stored and stays on until `reset()`,
+so this call and every later event from that user are processed and billed as identified events, even
+if they never call `identify`. This is intentional, so the properties are never lost.
+
+To keep anonymous visitors personless, wait until you know who the user is and pass the properties to
+`identify(distinctId, userPropertiesToSet, userPropertiesToSetOnce)`, or call this method after `identify`.
+To target feature flags without creating a profile, use `setPersonPropertiesForFlags`.
+
+If `person_profiles` is set to `never`, this call is ignored.
 
 #### Examples
 
@@ -172,6 +182,8 @@ Learn more about [identifying users](https://posthog.com/docs/product-analytics/
 Deletes the given person properties from the person profile in PostHog. This is the
 counterpart to setPersonProperties — instead of hand-passing `$unset` inside a
 `capture()` call, you can remove properties with a dedicated method.
+Like setPersonProperties, under `person_profiles: 'identified_only'` this creates a person profile
+for an anonymous user and keeps person processing on for their later events until `reset()`.
 If `person_profiles` is set to `never`, this call is ignored.
 
 `$fbc` and `$fbp` read by the SDK are unset for this call only. `save_campaign_params: false` stops the reads.

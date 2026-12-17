@@ -721,8 +721,8 @@ By default, PostHog assigns each user a randomly generated `distinct_id`. Use th
 replace that ID with your own unique identifier (like a user ID from your database).
 
 Under `person_profiles: 'identified_only'` (the default), calling `identify`, `alias`, `group`,
-`setPersonProperties`, or `createPersonProfile` creates a person profile for the user.
-Calling `setPersonPropertiesForFlags` or `setGroupPropertiesForFlags` does not create a person profile.
+`setPersonProperties`, `unsetPersonProperties`, `createPersonProfile` or `setGroupPropertiesForFlags`
+creates a person profile for the user. Calling `setPersonPropertiesForFlags` does not create a person profile.
 
 #### Examples
 
@@ -826,7 +826,17 @@ Learn more about [identifying users](/docs/product-analytics/identify)
 #### Remarks
 
 Updates user properties that are stored with the person profile in PostHog.
-If `person_profiles` is set to `identified_only` and no profile exists, this will create one.
+
+If `person_profiles` is `identified_only` (the default) and the user is still anonymous, this creates a
+person profile and enables person processing for that user. This is stored and stays on until `reset()`,
+so this call and every later event from that user are processed and billed as identified events, even
+if they never call `identify`. This is intentional, so the properties are never lost.
+
+To keep anonymous visitors personless, wait until you know who the user is and pass the properties to
+`identify(distinctId, userPropertiesToSet, userPropertiesToSetOnce)`, or call this method after `identify`.
+To target feature flags without creating a profile, use `setPersonPropertiesForFlags`.
+
+If `person_profiles` is set to `never`, this call is ignored.
 
 #### Examples
 
@@ -866,6 +876,8 @@ Learn more about [identifying users](/docs/product-analytics/identify)
 Deletes the given person properties from the person profile in PostHog. This is the
 counterpart to setPersonProperties — instead of hand-passing `$unset` inside a
 `capture()` call, you can remove properties with a dedicated method.
+Like setPersonProperties, under `person_profiles: 'identified_only'` this creates a person profile
+for an anonymous user and keeps person processing on for their later events until `reset()`.
 If `person_profiles` is set to `never`, this call is ignored.
 
 `$fbc` and `$fbp` read by the SDK are unset for this call only. `save_campaign_params: false` stops the reads.
@@ -1389,6 +1401,12 @@ Takes in an object, the key of which is the group type.
 | ------ | ------ | ------ | ------ |
 | `properties` | \{ \[`type`: `string`\]: `Properties`; \} | `undefined` | The properties to override, the key of which is the group type. |
 | `reloadFeatureFlags?` | `boolean` | `true` | Whether to reload feature flags. |
+
+#### Remarks
+
+Unlike setPersonPropertiesForFlags, under `person_profiles: 'identified_only'` this creates a person
+profile for an anonymous user and keeps person processing on for their later events until `reset()`.
+If `person_profiles` is set to `never`, this call is ignored.
 
 #### Examples
 
@@ -2543,7 +2561,7 @@ https://posthog.com/docs/libraries/js/config
 | <a id="property-persistence"></a> `persistence` | \| `"localStorage"` \| `"cookie"` \| `"memory"` \| `"localStorage+cookie"` \| `"sessionStorage"` | Determines how PostHog stores information about the user. See [persistence](https://posthog.com/docs/libraries/js/persistence) for details. PostHog stores the distinct ID, session ID, device ID, feature flags, super properties, and some config in the browser. - `'localStorage+cookie'` stores essential state, such as the distinct ID, device ID and session ID, in a cookie, and other data in `localStorage`. `cookie_persisted_properties` adds custom properties to the cookie. - `'cookie'` stores everything in a cookie. Cookies hold about 4KB, so many feature flags can cause `431 Request Header Fields Too Large` errors. - `'localStorage'` stores everything in `localStorage`. - `'sessionStorage'` stores everything in `sessionStorage`. - `'memory'` stores everything in page memory, so it lasts for one pageview. Call `set_config` to change the mode after `init`, for example when a user accepts cookies. **Default** `'localStorage+cookie'` |
 | <a id="property-persistence_name"></a> `persistence_name` | `string` | The name for the super properties persistent store **Default** `''` |
 | <a id="property-persistence_save_debounce_ms"></a> `persistence_save_debounce_ms?` | `number` | Coalesce rapid `Persistence.save()` calls into a single write. Set to a positive number (milliseconds) to debounce writes to localStorage / cookie by that window. The in-memory `props` object is always updated synchronously so within-tab reads see the latest values immediately. Cross-tab `storage` events (which carry the full persistence value as a payload) are reduced proportionally to the debounce window. Pending writes are flushed on `beforeunload` and `pagehide` so no state is lost on tab close. The cross-tab visibility delay is bounded by the configured window. Defaults to `0` (no debouncing, write synchronously) for backwards compatibility. On pages that capture many events per second, `250` is a reasonable starting point to reduce localStorage write pressure and cross-tab IPC traffic. The `2026-05-30` config default opts into `250` automatically. **Default** `0` |
-| <a id="property-person_profiles"></a> `person_profiles?` | `"always"` \| `"never"` \| `"identified_only"` | You can control whether events from PostHog-js have person processing enabled with the `person_profiles` config setting. There are three options: - `person_profiles: 'always'` - we will process persons data for all events - `person_profiles: 'never'` - we won't process persons for any event. This means that anonymous users will not be merged once they sign up or login, so you lose the ability to create funnels that track users from anonymous to identified. All events (including `$identify`) will be sent with `$process_person_profile: False`. - `person_profiles: 'identified_only'` _(default)_ - we will only process persons when you call `posthog.identify`, `posthog.alias`, `posthog.setPersonProperties`, `posthog.unsetPersonProperties`, `posthog.group`, `posthog.setPersonPropertiesForFlags` or `posthog.setGroupPropertiesForFlags` Anonymous users won't get person profiles. **Default** `'identified_only'` |
+| <a id="property-person_profiles"></a> `person_profiles?` | `"always"` \| `"never"` \| `"identified_only"` | You can control whether events from PostHog-js have person processing enabled with the `person_profiles` config setting. There are three options: - `person_profiles: 'always'` - we will process persons data for all events - `person_profiles: 'never'` - we won't process persons for any event. This means that anonymous users will not be merged once they sign up or login, so you lose the ability to create funnels that track users from anonymous to identified. All events (including `$identify`) will be sent with `$process_person_profile: False`. - `person_profiles: 'identified_only'` _(default)_ - we will only process persons once you call `posthog.identify`, `posthog.alias`, `posthog.group`, `posthog.setPersonProperties`, `posthog.unsetPersonProperties`, `posthog.createPersonProfile` or `posthog.setGroupPropertiesForFlags`. Anonymous users who never trigger one of these calls won't get person profiles. Any of these calls also enables person processing for an anonymous user. This is stored and stays on until `posthog.reset()`, so the call and every later event from that user are processed and billed as identified events, even if they never sign in. This is intentional, so person properties are never lost. To keep anonymous visitors personless, pass person properties to `posthog.identify` instead of calling `posthog.setPersonProperties` before it. To target feature flags without creating a profile, use `posthog.setPersonPropertiesForFlags`. **Default** `'identified_only'` |
 | <a id="property-prepare_external_dependency_script"></a> `prepare_external_dependency_script?` | (`script`: `HTMLScriptElement`) => `HTMLScriptElement` \| `null` | A function to be called when a script is being loaded. This can be used to modify the script before it is loaded. This is useful for adding a nonce to the script, for example. |
 | <a id="property-prepare_external_dependency_stylesheet"></a> `prepare_external_dependency_stylesheet?` | (`stylesheet`: `HTMLStyleElement`) => `HTMLStyleElement` \| `null` | A function to be called when a stylesheet is being loaded. This can be used to modify the stylesheet before it is loaded. This is useful for adding a nonce to the stylesheet, for example. |
 | <a id="property-process_person"></a> ~~`process_person?`~~ | `"always"` \| `"never"` \| `"identified_only"` | **Deprecated** - use `person_profiles` instead |

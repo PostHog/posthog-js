@@ -4222,7 +4222,17 @@ export class PostHog extends PostHogCoreBase {
    *
    * @remarks
    * Updates user properties that are stored with the person profile in PostHog.
-   * If `personProfiles` is set to `identified_only` and no profile exists, this will create one.
+   *
+   * If `personProfiles` is `identified_only` (the default) and the user is still anonymous, this creates a
+   * person profile and enables person processing for that user. This is stored and stays on until `reset()`,
+   * so this call and every later event from that user are processed and billed as identified events, even
+   * if they never call `identify`. This is intentional, so the properties are never lost.
+   *
+   * To keep anonymous users personless, wait until you know who the user is and pass the properties to
+   * `identify(distinctId, { $set, $set_once })`, or call this method after `identify`.
+   * To target feature flags without creating a profile, use `setPersonPropertiesForFlags`.
+   *
+   * If `personProfiles` is set to `never`, this call is ignored.
    *
    * @example
    * ```js
@@ -4271,6 +4281,11 @@ export class PostHog extends PostHogCoreBase {
    * Learn more about [identifying users](https://posthog.com/docs/product-analytics/identify)
    *
    * {@label Identification}
+   *
+   * @remarks
+   * Like {@link setPersonProperties}, under `personProfiles: 'identified_only'` this creates a person profile
+   * for an anonymous user and keeps person processing on for their later events until `reset()`.
+   * If `personProfiles` is set to `never`, this call is ignored.
    *
    * @public
    *
