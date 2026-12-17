@@ -2309,4 +2309,110 @@ describe('Vercel AI SDK - Dual Version Support', () => {
       expect(captureCall[0].properties['$ai_base_url']).toBe('https://gateway.posthog.com/v1')
     })
   })
+
+  describe('doStream raw usage preservation', () => {
+    it('preserves raw chunk.usage in $ai_usage during doStream', async () => {
+      const rawUsage = {
+        inputTokens: { total: 100, noCache: 60, cacheRead: 30, cacheWrite: 10 },
+        outputTokens: { total: 50, text: 40, reasoning: 10 },
+        raw: { prompt_tokens: 100, completion_tokens: 50 },
+      }
+      const providerMetadata = { openai: { reasoningTokens: 10 } }
+      const streamParts: LanguageModelV3StreamPart[] = [
+        { type: 'text-delta', id: 'text-1', delta: 'hello' },
+        {
+          type: 'finish',
+          usage: rawUsage as any,
+          finishReason: { unified: 'stop' as const, raw: undefined },
+          providerMetadata,
+        },
+      ]
+      const baseModel = createMockStreamingModel('v3', streamParts)
+      const model = withTracing(baseModel, mockPostHogClient, { posthogDistinctId: 'test-user' })
+
+      const result = await model.doStream({
+        prompt: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'hi' }] }],
+      })
+      const reader = result.stream.getReader()
+      while (!(await reader.read()).done) {
+        // drain
+      }
+      await flushPromises()
+
+      const [captureCall] = (mockPostHogClient.capture as vi.Mock).mock.calls
+      expect(captureCall[0].properties['$ai_usage']).toEqual({
+        usage: rawUsage,
+        providerMetadata,
+      })
+    })
+
+    it('preserves raw chunk.usage without providerMetadata in privacy mode during doStream', async () => {
+      const rawUsage = {
+        inputTokens: { total: 20, noCache: 20, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 10, text: 10, reasoning: 0 },
+      }
+      const streamParts: LanguageModelV3StreamPart[] = [
+        { type: 'text-delta', id: 'text-1', delta: 'secret' },
+        {
+          type: 'finish',
+          usage: rawUsage as any,
+          finishReason: { unified: 'stop' as const, raw: undefined },
+          providerMetadata: { google: { groundingMetadata: { webSearchQueries: ['secret query'] } } },
+        },
+      ]
+      const baseModel = createMockStreamingModel('v3', streamParts)
+      const model = withTracing(baseModel, mockPostHogClient, {
+        posthogDistinctId: 'test-user',
+        posthogPrivacyMode: true,
+      })
+
+      const result = await model.doStream({
+        prompt: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'hi' }] }],
+      })
+      const reader = result.stream.getReader()
+      while (!(await reader.read()).done) {
+        // drain
+      }
+      await flushPromises()
+
+      const [captureCall] = (mockPostHogClient.capture as vi.Mock).mock.calls
+      expect(captureCall[0].properties['$ai_usage']).toEqual({
+        usage: rawUsage,
+      })
+    })
+
+    it('extracts web search count from raw chunk.usage.search_context_size during doStream', async () => {
+      const rawUsage = {
+        inputTokens: 10,
+        outputTokens: 5,
+        search_context_size: 'medium',
+      }
+      const streamParts: LanguageModelV3StreamPart[] = [
+        { type: 'text-delta', id: 'text-1', delta: 'search result' },
+        {
+          type: 'finish',
+          usage: rawUsage as any,
+          finishReason: { unified: 'stop' as const, raw: undefined },
+        },
+      ]
+      const baseModel = createMockStreamingModel('v3', streamParts)
+      const model = withTracing(baseModel, mockPostHogClient, { posthogDistinctId: 'test-user' })
+
+      const result = await model.doStream({
+        prompt: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'hi' }] }],
+      })
+      const reader = result.stream.getReader()
+      while (!(await reader.read()).done) {
+        // drain
+      }
+      await flushPromises()
+
+      const [captureCall] = (mockPostHogClient.capture as vi.Mock).mock.calls
+      expect(captureCall[0].properties['$ai_web_search_count']).toBe(1)
+      expect(captureCall[0].properties['$ai_usage']).toEqual({
+        usage: rawUsage,
+        providerMetadata: undefined,
+      })
+    })
+  })
 })
