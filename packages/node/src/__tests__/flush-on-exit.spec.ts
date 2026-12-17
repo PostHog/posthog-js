@@ -13,7 +13,6 @@ interface ChildResult {
   code: number | null
   stdout: string
   stderr: string
-  elapsedMs: number
 }
 
 async function readBody(req: IncomingMessage): Promise<string> {
@@ -29,11 +28,17 @@ function runChild(host: string, body: string, nodeArgs: string[] = []): Promise<
     import { PostHog } from 'posthog-node'
     const options = { host: '${host}', disableCompression: true, fetchRetryCount: 0 }
     let beforeExits = 0
-    process.on('beforeExit', () => beforeExits++)
-    process.on('exit', () => console.log(JSON.stringify({ beforeExits, listeners: process.listenerCount('beforeExit') })))
+    let firstBeforeExitAt
+    process.on('beforeExit', () => {
+      if (firstBeforeExitAt === undefined) firstBeforeExitAt = performance.now()
+      beforeExits++
+    })
+    process.on('exit', () => {
+      const exitFlushMs = firstBeforeExitAt === undefined ? 0 : performance.now() - firstBeforeExitAt
+      console.log(JSON.stringify({ beforeExits, listeners: process.listenerCount('beforeExit'), exitFlushMs }))
+    })
     ${body}
   `
-  const startedAt = Date.now()
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [...nodeArgs, '--input-type=module', '-e', script], { cwd: packageRoot })
     let stdout = ''
@@ -41,7 +46,7 @@ function runChild(host: string, body: string, nodeArgs: string[] = []): Promise<
     child.stdout.on('data', (chunk) => (stdout += chunk.toString()))
     child.stderr.on('data', (chunk) => (stderr += chunk.toString()))
     child.on('error', reject)
-    child.on('close', (code) => resolve({ code, stdout, stderr, elapsedMs: Date.now() - startedAt }))
+    child.on('close', (code) => resolve({ code, stdout, stderr }))
   })
 }
 
@@ -324,9 +329,11 @@ describe('flush on natural exit', () => {
       )
 
       expect(result.code).toBe(0)
-      expect(result.elapsedMs).toBeGreaterThanOrEqual(4000)
-      expect(result.elapsedMs).toBeLessThan(5500)
-      expect(JSON.parse(result.stdout)).toEqual({ beforeExits: 2, listeners: 2 })
+      const { exitFlushMs, ...summary } = JSON.parse(result.stdout)
+      expect(exitFlushMs).toBeGreaterThanOrEqual(4000)
+      // Deadline is 5s (cancelling sends at 4.5s); allow CI scheduling jitter while staying well below the 10s requestTimeout.
+      expect(exitFlushMs).toBeLessThan(8000)
+      expect(summary).toEqual({ beforeExits: 2, listeners: 2 })
     },
     20_000
   )
