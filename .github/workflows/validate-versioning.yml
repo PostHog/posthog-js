@@ -44,10 +44,19 @@ jobs:
           fi
 
           # Get only added changeset files in this PR (comparing the PR's base and head
-          # commits so stacked PRs and concurrent trunk commits don't leak into the diff)
-          changesets=$(git -c core.quotePath=false diff --name-only --diff-filter=A "${base_ref}...${head_ref}" -- '.changeset/*.md' ':!.changeset/README.md')
+          # commits so stacked PRs and concurrent trunk commits don't leak into the diff),
+          # excluding files already present identically in base_ref (e.g. after a stacked
+          # parent is squash-merged or force-pushed).
+          raw_changesets=$(git -c core.quotePath=false diff --name-only --diff-filter=A "${base_ref}...${head_ref}" -- '.changeset/*.md' ':!.changeset/README.md')
+          changesets=()
+          while IFS= read -r changeset; do
+            [ -n "$changeset" ] || continue
+            if ! git --literal-pathspecs diff --quiet "${base_ref}" "${head_ref}" -- "${changeset}"; then
+              changesets+=("$changeset")
+            fi
+          done <<< "$raw_changesets"
 
-          if [ -z "$changesets" ]; then
+          if [ "${#changesets[@]}" -eq 0 ]; then
             echo "No new changesets found in this PR"
             echo "no_changesets=true" >> $GITHUB_OUTPUT
             echo "major_bump_found=false" >> $GITHUB_OUTPUT
@@ -57,7 +66,7 @@ jobs:
           fi
           
           echo "Found new changesets in this PR:"
-          echo "$changesets"
+          printf '%s\n' "${changesets[@]}"
           echo "no_changesets=false" >> $GITHUB_OUTPUT
           
           # Check each new changeset for major version bumps to posthog-js
@@ -67,8 +76,7 @@ jobs:
           title_mismatch_files=""
           pr_type=$(printf '%s' "$PR_TITLE" | sed -nE 's/^([a-zA-Z]+)(\([^)]+\))?(!)?:.*/\1/p' | tr '[:upper:]' '[:lower:]')
           
-          while IFS= read -r changeset; do
-            [ -n "$changeset" ] || continue
+          for changeset in "${changesets[@]}"; do
             echo "Checking $changeset"
             changeset_content=$(git show "${head_ref}:${changeset}")
             
@@ -87,7 +95,7 @@ jobs:
               title_mismatch_found=true
               title_mismatch_files="${title_mismatch_files}${changeset}"$'\n'
             fi
-          done <<< "$changesets"
+          done
           
           if [ "$major_found" = "true" ]; then
             echo "major_bump_found=true" >> $GITHUB_OUTPUT
