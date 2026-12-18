@@ -1407,6 +1407,27 @@ doesn't exist, so a conclusive "off" can be told apart from "no value yet".
 
 `boolean`
 
+### `PostHog.isOptOut`
+
+> **isOptOut**(): `boolean`
+
+Returns whether the user is currently opted out of capture.
+
+This is the callable counterpart to the `optedOut` property: it reads the same persisted consent
+state, performs no network I/O and does not change any SDK state.
+
+#### Returns
+
+`boolean`
+
+#### Example
+
+```ts
+if (!posthog.isOptOut()) {
+  posthog.capture('event')
+}
+```
+
 ## Is session replay active
 
 ### `PostHog.isSessionReplayActive`
