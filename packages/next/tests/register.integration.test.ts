@@ -474,6 +474,47 @@ describe('Next.js registerPostHog integration with shared node client cache', ()
         expect(fallback.props.options.api_host).toBe('https://eu.i.posthog.com')
     })
 
+    it('rejects credential-bearing registered server hosts from PostHogProvider browser props without logging credentials', async () => {
+        const { fetch } = createRecordingFetch()
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const secretHost = 'https://svc_user:s3cr3t_pass@analytics.example.com'
+
+        try {
+            await registerPostHog({
+                projectToken: 'phc_cred_host',
+                host: secretHost,
+                serverOptions: { fetch, enableExceptionAutocapture: false },
+            })
+
+            const rendered = (await PostHogProvider({
+                projectToken: 'phc_cred_host',
+                children: 'child',
+            })) as unknown as { props: { options: Record<string, unknown> } }
+
+            expect(rendered.props.options.api_host).toBe('https://us.i.posthog.com')
+            expect(JSON.stringify(rendered.props.options)).not.toContain('svc_user')
+            expect(JSON.stringify(rendered.props.options)).not.toContain('s3cr3t_pass')
+            expect(warnSpy).toHaveBeenCalledTimes(1)
+            expect(String(warnSpy.mock.calls[0][0])).not.toContain('svc_user')
+            expect(String(warnSpy.mock.calls[0][0])).not.toContain('s3cr3t_pass')
+
+            // When an explicit browser host or reverse proxy is set, no warning is logged and credentials stay out of ui_host.
+            warnSpy.mockClear()
+            const proxied = (await PostHogProvider({
+                projectToken: 'phc_cred_host',
+                clientOptions: { api_host: '/ingest' },
+                children: 'child',
+            })) as unknown as { props: { options: Record<string, unknown> } }
+
+            expect(proxied.props.options.api_host).toBe('/ingest')
+            expect(proxied.props.options.ui_host).toBeUndefined()
+            expect(JSON.stringify(proxied.props.options)).not.toContain('s3cr3t_pass')
+            expect(warnSpy).not.toHaveBeenCalled()
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
     it('strips URL hashes in bare onRequestError even when a lazy client with disableCaptureUrlHashes is still initializing', async () => {
         process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN = 'phc_cold_start_hash_race'
         const { fetch, calls } = createRecordingFetch()

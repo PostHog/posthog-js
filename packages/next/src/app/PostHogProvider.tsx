@@ -13,6 +13,7 @@ import {
     normalizeConfigValue,
     resolveHost,
     resolveUiHost,
+    sanitizePublicRegisteredHost,
     type ProjectTokenOptions,
 } from '../shared/config.js'
 import { DEFAULT_API_HOST } from '../shared/constants.js'
@@ -90,8 +91,16 @@ export async function PostHogProvider({
         return <>{children}</>
     }
 
-    const registeredHost = getRegisteredNodeHost(projectToken)
-    const host = resolveHost(clientOptions?.api_host) ?? registeredHost ?? DEFAULT_API_HOST
+    const explicitOrEnvHost = resolveHost(clientOptions?.api_host)
+    const rawRegisteredHost = getRegisteredNodeHost(projectToken)
+    const registeredHost = sanitizePublicRegisteredHost(rawRegisteredHost)
+    if (!explicitOrEnvHost && rawRegisteredHost && !registeredHost) {
+        // oxlint-disable-next-line no-console
+        console.warn(
+            '[PostHog Next.js] Registered server host is not safe to forward to the browser (e.g., contains URL credentials or uses a non-http(s) scheme) — set NEXT_PUBLIC_POSTHOG_HOST or clientOptions.api_host.'
+        )
+    }
+    const host = explicitOrEnvHost ?? registeredHost ?? DEFAULT_API_HOST
     const uiHost = resolveUiHost(host, clientOptions?.ui_host, registeredHost)
     const resolvedOptions: Partial<PostHogConfig> = {
         ...NEXTJS_CLIENT_DEFAULTS,

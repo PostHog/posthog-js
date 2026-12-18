@@ -9,6 +9,7 @@ import {
     resolveHostOrDefault,
     resolveProjectToken,
     resolveUiHost,
+    sanitizePublicRegisteredHost,
 } from '../src/shared/config'
 
 describe('shared config', () => {
@@ -92,6 +93,23 @@ describe('shared config', () => {
         process.env.NEXT_PUBLIC_POSTHOG_HOST = ''
 
         expect(resolveHostOrDefault({ value: 'https://custom.posthog.com' })).toBe(DEFAULT_API_HOST)
+    })
+
+    it.each([
+        ['valid https host', 'https://eu.i.posthog.com', 'https://eu.i.posthog.com'],
+        ['valid http host with path @', 'http://localhost:8000/ingest/@org', 'http://localhost:8000/ingest/@org'],
+        ['trimmed valid host', '  https://analytics.example.com/  ', 'https://analytics.example.com/'],
+        ['username and password', 'https://user:secret@analytics.example.com', undefined],
+        ['username only', 'https://token@analytics.example.com', undefined],
+        ['password only', 'https://:secret@analytics.example.com', undefined],
+        ['protocol-relative with credentials', '//user:secret@analytics.example.com', undefined],
+        ['relative path', '/ingest', undefined],
+        ['non-http scheme', 'ftp://analytics.example.com', undefined],
+        ['invalid URL', 'not-a-url', undefined],
+        ['empty string', '   ', undefined],
+        ['undefined', undefined, undefined],
+    ])('sanitizes registered host for browser forwarding (%s)', (_label, input, expected) => {
+        expect(sanitizePublicRegisteredHost(input)).toBe(expected)
     })
 
     it('disables automatic capture_pageview in NEXTJS_CLIENT_DEFAULTS so PostHogPageView owns pageviews', () => {
