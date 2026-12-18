@@ -1028,6 +1028,38 @@ describe('V1CaptureSender', () => {
       expect(errors).toEqual([])
     })
 
+    it('reports the cap from the response header and from each too-big entry', async () => {
+      const caps: unknown[] = []
+      const { sender, fetch } = makeSender(
+        { path: '/i/v1/ai/events', maxRetries: 0 },
+        { onMaxEventBytes: (value) => caps.push(value) }
+      )
+      fetch.mockResolvedValueOnce(
+        makeResponse(
+          200,
+          { results: { u1: { ...TOO_BIG, limit: 4_000_000 } } },
+          { 'PostHog-Max-Event-Bytes': '5000000' }
+        )
+      )
+
+      await sender.send(v1Events([msg('u1')]))
+
+      expect(caps).toEqual(['5000000', 4_000_000])
+    })
+
+    it('reports the cap from the header of an error response', async () => {
+      const caps: unknown[] = []
+      const { sender, fetch } = makeSender(
+        { path: '/i/v1/ai/events', maxRetries: 0 },
+        { onMaxEventBytes: (value) => caps.push(value) }
+      )
+      fetch.mockResolvedValueOnce(makeResponse(413, {}, { 'PostHog-Max-Event-Bytes': '5000000' }))
+
+      await sender.send(v1Events([msg('u1'), msg('u2')]))
+
+      expect(caps).toEqual(['5000000'])
+    })
+
     it.each([
       ['an ai_event_too_big drop', () => makeResponse(200, { results: { u1: TOO_BIG } })],
       ['a 413 for one event', () => makeResponse(413)],
