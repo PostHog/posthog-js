@@ -190,6 +190,10 @@ app.get('/health', (req, res) => {
             'feature_flags_local_evaluation_v2',
             'feature_flags_known_absent_v1',
             'feature_flag_payloads',
+            // /init honors feature_flags_polling_interval_ms and feature_flags_polling_default.
+            'feature_flags_definition_polling_v1',
+            // featureFlagsPollingInterval accepts a negative value, which the SDK raises to 5000 ms.
+            'feature_flags_definition_polling_negative_interval_v1',
         ],
     })
 })
@@ -207,6 +211,8 @@ app.post('/init', async (req, res) => {
         super_properties,
         before_send,
         personal_api_key,
+        feature_flags_polling_interval_ms,
+        feature_flags_polling_default,
     } = req.body
 
     await discardClient()
@@ -263,10 +269,17 @@ app.post('/init', async (req, res) => {
             return response
         },
     }
-    // Local evaluation tests reload definitions on demand, so automatic polling is off.
+    // Local evaluation tests reload definitions on demand, so automatic polling is off unless the
+    // definition polling suite asks for the SDK's own schedule.
+    const pollingOptions =
+        feature_flags_polling_interval_ms !== undefined
+            ? { featureFlagsPollingInterval: feature_flags_polling_interval_ms }
+            : feature_flags_polling_default
+              ? {}
+              : { featureFlagsPollingInterval: null }
     state.client = new PostHog(
         api_key,
-        personal_api_key ? { ...options, secretKey: personal_api_key, featureFlagsPollingInterval: null } : options
+        personal_api_key ? { ...options, secretKey: personal_api_key, ...pollingOptions } : options
     )
     state.remoteClient = personal_api_key ? new PostHog(api_key, options) : null
     for (const client of [state.client, state.remoteClient].filter(Boolean)) {

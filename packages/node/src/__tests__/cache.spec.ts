@@ -125,10 +125,10 @@ describe('FlagDefinitionCacheProvider Integration', () => {
           return decision === 'hang' ? new Promise<boolean>(() => {}) : true
         })
         mockCacheProvider.getFlagDefinitions.mockReturnValue(cachedDefinitions)
-        createConsumer({ featureFlagsPollingInterval: 1000 })
+        createConsumer({ featureFlagsPollingInterval: 5000 })
 
         expect(await posthog.waitForLocalEvaluationReady()).toBe(true)
-        await vi.advanceTimersByTimeAsync(1000)
+        await vi.advanceTimersByTimeAsync(5000)
         await posthog.reloadFeatureFlags()
 
         expect((await posthog.evaluateFlags('user')).getFlag('test-flag')).toBe(true)
@@ -181,7 +181,7 @@ describe('FlagDefinitionCacheProvider Integration', () => {
         host: 'http://example.com',
         secretKey: 'TEST_SECRET_KEY',
         flagDefinitionCacheProvider: mockCacheProvider,
-        featureFlagsPollingInterval: 1000,
+        featureFlagsPollingInterval: 5000,
         fetchRetryCount: 0,
         beforeSend: () => null,
       })
@@ -197,7 +197,7 @@ describe('FlagDefinitionCacheProvider Integration', () => {
             localFlags: { ...cachedDefinitions, flags: [{ ...cachedDefinitions.flags[0], active: false }] },
           })
         )
-        await vi.advanceTimersByTimeAsync(1000)
+        await vi.advanceTimersByTimeAsync(5000)
         expect(mockCacheProvider.shouldFetchFlagDefinitions).toHaveBeenCalledTimes(2)
         expect(mockCacheProvider.onFlagDefinitionsReceived).toHaveBeenCalledTimes(2)
         expect(mockedFetch).toHaveBeenCalledTimes(2)
@@ -240,14 +240,14 @@ describe('FlagDefinitionCacheProvider Integration', () => {
     it('polls the provider and stops refreshing on shutdown', async () => {
       mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(false)
       mockCacheProvider.getFlagDefinitions.mockReturnValue(cachedDefinitions)
-      createConsumer({ featureFlagsPollingInterval: 1000 })
+      createConsumer({ featureFlagsPollingInterval: 5000 })
       expect(await posthog.waitForLocalEvaluationReady()).toBe(true)
 
       mockCacheProvider.getFlagDefinitions.mockReturnValue({
         ...cachedDefinitions,
         flags: [{ ...cachedDefinitions.flags[0], active: false }],
       })
-      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(5000)
 
       const flags = await posthog.evaluateFlags('user')
       expect(flags.getFlag('test-flag')).toBe(false)
@@ -499,7 +499,7 @@ describe('FlagDefinitionCacheProvider Integration', () => {
         host: 'http://example.com',
         personalApiKey: 'TEST_PERSONAL_API_KEY',
         flagDefinitionCacheProvider: mockCacheProvider,
-        featureFlagsPollingInterval: 1000,
+        featureFlagsPollingInterval: 5000,
         fetchRetryCount: 0,
       })
 
@@ -508,13 +508,13 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       mockedFetch.mockClear()
       mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(false)
 
-      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(5000)
       expect(mockCacheProvider.shouldFetchFlagDefinitions).toHaveBeenCalledTimes(1)
       expect(mockCacheProvider.getFlagDefinitions).toHaveBeenCalledTimes(1)
       expect(mockedFetch).not.toHaveBeenCalled()
 
       mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(true)
-      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(5000)
       expect(mockCacheProvider.shouldFetchFlagDefinitions).toHaveBeenCalledTimes(2)
       expect(mockCacheProvider.getFlagDefinitions).toHaveBeenCalledTimes(1)
       expect(mockedFetch).toHaveBeenCalledTimes(1)
@@ -557,7 +557,7 @@ describe('FlagDefinitionCacheProvider Integration', () => {
         personalApiKey: 'TEST_PERSONAL_API_KEY',
         flagDefinitionCacheProvider: mockCacheProvider,
         fetchRetryCount: 0,
-        featureFlagsPollingInterval: 1000,
+        featureFlagsPollingInterval: 5000,
       })
 
       await posthog.waitForLocalEvaluationReady()
@@ -573,7 +573,7 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       mockCacheProvider.getFlagDefinitions.mockClear()
       mockedFetch.mockClear()
 
-      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(5000)
 
       expect(mockCacheProvider.shouldFetchFlagDefinitions).toHaveBeenCalledTimes(1)
       expect(mockCacheProvider.getFlagDefinitions).toHaveBeenCalledTimes(1)
@@ -826,7 +826,9 @@ describe('FlagDefinitionCacheProvider Integration', () => {
     it('keeps polling after a provider call never settles', async () => {
       mockCacheProvider.shouldFetchFlagDefinitions.mockResolvedValue(false)
       mockCacheProvider.getFlagDefinitions.mockReturnValue(testFlagData)
-      createClient({ featureFlagsPollingInterval: 1000 })
+      // The shortest polling interval the SDK allows.
+      const POLLING_INTERVAL_MS = 5000
+      createClient({ featureFlagsPollingInterval: POLLING_INTERVAL_MS })
       expect(await posthog.waitForLocalEvaluationReady()).toBe(true)
 
       mockCacheProvider.shouldFetchFlagDefinitions.mockImplementationOnce(() => hang())
@@ -834,14 +836,14 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       mockCacheProvider.getFlagDefinitions.mockClear()
       mockedFetch.mockImplementation(apiImplementation({ localFlags: testFlagDataApiResponse }))
 
-      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(POLLING_INTERVAL_MS)
       expect(mockCacheProvider.shouldFetchFlagDefinitions).toHaveBeenCalledTimes(1)
 
       await vi.advanceTimersByTimeAsync(PROVIDER_CALL_TIMEOUT_MS)
       expect(mockedFetch).toHaveBeenCalledTimes(1)
 
       releaseHungCalls.forEach((release) => release())
-      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(POLLING_INTERVAL_MS)
       expect(mockCacheProvider.shouldFetchFlagDefinitions).toHaveBeenCalledTimes(2)
       expect(mockCacheProvider.getFlagDefinitions).toHaveBeenCalledTimes(1)
     })

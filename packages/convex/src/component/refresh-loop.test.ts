@@ -56,7 +56,7 @@ describe('self-rescheduling flag refresh loop', () => {
     delete process.env.POSTHOG_DISABLE_LOCAL_EVALUATION
   })
 
-  test('queues the next tick at the configured interval, not the 60s default', async () => {
+  test('queues the next tick at the configured interval, not the 30s default', async () => {
     process.env.POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS = '3600'
     const t = convexTest(schema, modules)
 
@@ -75,7 +75,7 @@ describe('self-rescheduling flag refresh loop', () => {
     expect(delayMs).toBeLessThanOrEqual(3600 * 1000)
   })
 
-  test('queues the next tick at the 60s default when the interval is unset', async () => {
+  test('queues the next tick at the 30s default when the interval is unset', async () => {
     const t = convexTest(schema, modules)
 
     await t.mutation(internal.lib.refreshLoop, {})
@@ -83,8 +83,62 @@ describe('self-rescheduling flag refresh loop', () => {
     const next = byName(await scheduledJobs(t), 'refreshLoop')
     expect(next).toHaveLength(1)
     const delayMs = next[0].scheduledTime - Date.now()
-    expect(delayMs).toBeGreaterThan(60 * 1000 - 1000)
-    expect(delayMs).toBeLessThanOrEqual(60 * 1000)
+    expect(delayMs).toBeGreaterThan(30 * 1000 - 1000)
+    expect(delayMs).toBeLessThanOrEqual(30 * 1000)
+  })
+
+  test('queues the next tick at the 5s minimum when the interval is below it', async () => {
+    process.env.POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS = '1'
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const t = convexTest(schema, modules)
+
+    await t.mutation(internal.lib.refreshLoop, {})
+
+    const next = byName(await scheduledJobs(t), 'refreshLoop')
+    expect(next).toHaveLength(1)
+    const delayMs = next[0].scheduledTime - Date.now()
+    expect(delayMs).toBeGreaterThan(5 * 1000 - 1000)
+    expect(delayMs).toBeLessThanOrEqual(5 * 1000)
+    warnSpy.mockRestore()
+  })
+
+  describe('POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS=0 disables polling', () => {
+    beforeEach(() => {
+      process.env.POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS = '0'
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    test('supervisor does not start the chain', async () => {
+      const t = convexTest(schema, modules)
+
+      await t.mutation(internal.lib.ensureRefreshLoop, {})
+
+      expect(byName(await scheduledJobs(t), 'refreshLoop')).toHaveLength(0)
+    })
+
+    test('a tick queues no successor and no fetch, so a live chain stops', async () => {
+      const t = convexTest(schema, modules)
+
+      await t.mutation(internal.lib.refreshLoop, {})
+
+      const jobs = await scheduledJobs(t)
+      expect(byName(jobs, 'refreshLoop')).toHaveLength(0)
+      expect(byName(jobs, 'refreshFlagDefinitions')).toHaveLength(0)
+    })
+
+    test('an explicit refresh still fetches definitions', async () => {
+      const t = convexTest(schema, modules)
+
+      await t.action(api.lib.refreshFlagDefinitions, {})
+
+      expect(flagsFetches).toBe(1)
+      const row = await t.run(async (ctx) => ctx.db.query('flagDefinitions').first())
+      expect(row).not.toBeNull()
+    })
   })
 
   test('records the queued tick id so the supervisor can detect a live chain', async () => {

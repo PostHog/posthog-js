@@ -1,6 +1,11 @@
 import { describe, expect, test, beforeEach, afterEach, vi, type MockInstance } from 'vitest'
 import type { Crons } from 'convex/server'
-import { DEFAULT_INTERVAL_SECONDS, envFlagIsTrue, readPollingIntervalSeconds } from './lib.js'
+import {
+  DEFAULT_INTERVAL_SECONDS,
+  envFlagIsTrue,
+  readPollingIntervalSeconds,
+  resetPollingIntervalWarnings,
+} from './lib.js'
 
 describe('cron registration', () => {
   let originalPak: string | undefined
@@ -46,6 +51,7 @@ describe('readPollingIntervalSeconds', () => {
   afterEach(() => {
     warnSpy.mockRestore()
     delete process.env.POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS
+    resetPollingIntervalWarnings()
   })
 
   test('returns the default when the env var is unset', () => {
@@ -77,16 +83,41 @@ describe('readPollingIntervalSeconds', () => {
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('"abc"'))
   })
 
-  test('warns and falls back for zero', () => {
-    process.env.POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS = '0'
-    expect(readPollingIntervalSeconds()).toBe(DEFAULT_INTERVAL_SECONDS)
-    expect(warnSpy).toHaveBeenCalled()
+  test('defaults to 30 seconds', () => {
+    expect(DEFAULT_INTERVAL_SECONDS).toBe(30)
   })
 
-  test('warns and falls back for negative values', () => {
-    process.env.POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS = '-30'
-    expect(readPollingIntervalSeconds()).toBe(DEFAULT_INTERVAL_SECONDS)
-    expect(warnSpy).toHaveBeenCalled()
+  test('returns null and warns that polling is disabled for zero', () => {
+    process.env.POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS = '0'
+    expect(readPollingIntervalSeconds()).toBeNull()
+    expect(warnSpy.mock.calls).toEqual([
+      [
+        '[PostHog] POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS is 0, so automatic flag definition polling is disabled. Definitions refresh only when you call reloadFeatureFlags().',
+      ],
+    ])
+  })
+
+  test.each(['1', '4', '-30'])('raises %s to the 5 second minimum with a warning', (raw) => {
+    process.env.POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS = raw
+    expect(readPollingIntervalSeconds()).toBe(5)
+    expect(warnSpy.mock.calls).toEqual([
+      [
+        `[PostHog] POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS ${raw}s is below the minimum, so it was raised to 5s. Set it to 0 to disable automatic polling.`,
+      ],
+    ])
+  })
+
+  test('logs each warning once, not on every read', () => {
+    process.env.POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS = '0'
+    readPollingIntervalSeconds()
+    readPollingIntervalSeconds()
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+  })
+
+  test('uses the 5 second minimum as given', () => {
+    process.env.POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS = '5'
+    expect(readPollingIntervalSeconds()).toBe(5)
+    expect(warnSpy).not.toHaveBeenCalled()
   })
 
   test('warns and falls back for fractional values', () => {
