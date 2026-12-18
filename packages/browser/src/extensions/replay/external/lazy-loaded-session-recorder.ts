@@ -1272,11 +1272,15 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 !this._discardHeldBufferOnStop &&
                 !this._flushHold.overflowed
             ) {
-                // an override may have released the hold, but this drain must not flush mid-restart
-                const priorHold = this._flushHold
-                this._flushHold = { status: 'suppressing' }
+                // an override may have released the hold, but this drain must not flush mid-restart;
+                // stay in draining_held (with releasedWhileDraining: false) so _captureSnapshotBuffered
+                // still records overflowed=true if the drain hits the cap.
+                const priorReleased = this._flushHold.releasedWhileDraining
+                this._flushHold = { ...this._flushHold, releasedWhileDraining: false }
                 this._drainCompressionQueueSync()
-                this._flushHold = priorHold
+                if (this._flushHold.status === 'draining_held') {
+                    this._flushHold = { ...this._flushHold, releasedWhileDraining: priorReleased }
+                }
             }
             this._clearOrCarryHeldBuffer()
             this._invalidateCompressionQueue()
