@@ -247,6 +247,23 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
 
     private static var _bridgesIdentity = true
 
+    private static var _mirrorsOptIn = true
+
+    /// Whether an opt-in is stored for early setup on the next launch. `false` when JS keeps consent
+    /// in memory and starts opted out, so a session-only opt-in doesn't outlive the session.
+    private static var mirrorsOptIn: Bool {
+        get {
+            configLock.lock()
+            defer { configLock.unlock() }
+            return _mirrorsOptIn
+        }
+        set {
+            configLock.lock()
+            defer { configLock.unlock() }
+            _mirrorsOptIn = newValue
+        }
+    }
+
     /// Serializes setting the shared instance up: early setup runs on the main thread while JS's
     /// setup() and isNativeSetUp() run on the module's queue.
     private static let setupLock = NSLock()
@@ -463,8 +480,9 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             }
         }
         // Stored for early setup on the next launch. Only this project's opt-in: another project's
-        // would start this one opted in.
-        UserDefaults.standard.set(jsOptedOut, forKey: optOutMirrorKey)
+        // would start this one opted in. Default true: an older JS layer doesn't send it.
+        PosthogReactNativePlugin.mirrorsOptIn = sdkOptions["persistOptIn"] as? Bool ?? true
+        UserDefaults.standard.set(jsOptedOut || !PosthogReactNativePlugin.mirrorsOptIn, forKey: optOutMirrorKey)
 
         // React Native rethrows fatal JS errors natively (RCTFatalException / ExceptionsManager).
         // Drop that report only when the JS layer saw the crash. Fatals that bypass the JS handler,
@@ -864,7 +882,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     }
 
     private static func applyOptOut(_ optOut: Bool) {
-        UserDefaults.standard.set(optOut, forKey: optOutMirrorKey)
+        UserDefaults.standard.set(optOut || !mirrorsOptIn, forKey: optOutMirrorKey)
         if optOut {
             PostHogSDK.shared.optOut()
         } else {

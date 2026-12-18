@@ -154,8 +154,9 @@ class PosthogReactNativePluginModule(
             }
           }
           // Stored for early setup on the next launch. Only this project's opt-in: another
-          // project's would start this one opted in.
-          writeOptOutMirror(context, theOptOut)
+          // project's would start this one opted in. Default true: an older JS layer doesn't send it.
+          PosthogReactNativePlugin.mirrorsOptIn = getBoolean(sdkOptions, "persistOptIn", true)
+          writeOptOutMirror(context, theOptOut || !PosthogReactNativePlugin.mirrorsOptIn)
 
           PostHogSessionManager.setSessionId(uuid)
           // Set before setup so the cold-start push open captured below carries it. The shared
@@ -440,7 +441,7 @@ class PosthogReactNativePluginModule(
       // Withdrawing consent always reaches native, even an instance from another project.
       if (!PosthogReactNativePlugin.bridgesIdentity && !optOut) return
       // Also stored for early setup on the next launch, even before native is set up.
-      writeOptOutMirror(reactApplicationContext, optOut)
+      writeOptOutMirror(reactApplicationContext, optOut || !PosthogReactNativePlugin.mirrorsOptIn)
       if (optOut) {
         PostHog.optOut()
       } else {

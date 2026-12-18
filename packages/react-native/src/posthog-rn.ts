@@ -544,6 +544,7 @@ const CAPTURE_V1_BATCH_BYTE_TARGET = 5 * 1024 * 1024
 
 export class PostHog extends PostHogCoreBase {
   private _persistence: PostHogOptions['persistence']
+  private _defaultOptIn: boolean
   private _nativeSetUpBeforeJs = false
   // Settles once JS knows whether native was set up before it, and has adopted it if so.
   private _earlyNativeDetect: Promise<void> = Promise.resolve()
@@ -752,6 +753,7 @@ export class PostHog extends PostHogCoreBase {
     // Replay has no macOS backend, so opt-in has nothing to restart there.
     this._sessionReplayWanted = options?.enableSessionReplay === true && !isMacOS()
     this._persistence = options?.persistence ?? 'file'
+    this._defaultOptIn = options?.defaultOptIn ?? true
     this._disableSurveys = options?.disableSurveys ?? false
     this._errorTracking = new ErrorTracking(this, options?.errorTracking, this._logger, {
       captureFatalException: (error, hint, eventUuid, timestamp, prepareNativeCapture) =>
@@ -4963,6 +4965,9 @@ export class PostHog extends PostHogCoreBase {
       // Consent is persisted JS-side; without this the native SDK defaults to opted-in and
       // would keep registering a device token after optOut().
       optOut: this.optedOut,
+      // Native stores consent for early setup on the next launch. A memory-only opt-in must not
+      // outlive the session when the next launch's client starts opted out.
+      persistOptIn: !(this._persistence === 'memory' && this._defaultOptIn === false),
       preloadFeatureFlags: !pushOnlyInit,
       // Native-sent requests (session replay, crash uploads) bypass the JS request path,
       // so the configured headers are passed through to the native plugin as well.

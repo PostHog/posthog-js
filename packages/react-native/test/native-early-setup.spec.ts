@@ -94,6 +94,17 @@ describe('native set up before JS', () => {
     expect(native.setOptOut).toHaveBeenCalledWith(true)
   })
 
+  it.each([
+    [{}, true],
+    [{ persistence: 'memory', defaultOptIn: false } as PostHogOptions, false],
+    [{ persistence: 'memory' } as PostHogOptions, true],
+  ])('tells native whether to keep an opt-in for the next launch (%o)', async (options, persistOptIn) => {
+    await newClient(options)
+
+    await waitForExpect(200, () => expect(native.setup).toHaveBeenCalledTimes(1))
+    expect(native.setup.mock.calls[0][1]).toMatchObject({ persistOptIn })
+  })
+
   it('sets native up with sync storage', async () => {
     await newClient({ customStorage: syncStorage })
 
