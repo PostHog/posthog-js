@@ -100,6 +100,13 @@ describe('PostHogWeb', () => {
   describe('page teardown', () => {
     let hidePage: () => void
     let showPage: () => void
+    let setVisibility: (state: DocumentVisibilityState) => void
+    let visibilityState: ReturnType<typeof vi.spyOn> | undefined
+
+    afterEach(() => {
+      visibilityState?.mockRestore()
+      visibilityState = undefined
+    })
 
     // Keeps each client's lifecycle handlers to itself, so clients from other tests don't send.
     const newClient = (options: PostHogOptions = { persistence: 'memory' }): PostHog => {
@@ -107,10 +114,19 @@ describe('PostHogWeb', () => {
       const posthog = new PostHog('TEST_API_KEY', { flushAt: 20, preloadFeatureFlags: false, ...options })
       const handler = (type: string): EventListener =>
         addEventListener.mock.calls.find(([t]) => t === type)?.[1] as EventListener
-      const [onPageHide, onPageShow] = [handler('pagehide'), handler('pageshow')]
+      const [onPageHide, onPageShow, onVisibilityChange] = [
+        handler('pagehide'),
+        handler('pageshow'),
+        handler('visibilitychange'),
+      ]
       addEventListener.mockRestore()
       hidePage = () => onPageHide(new Event('pagehide'))
       showPage = () => onPageShow(new Event('pageshow'))
+      setVisibility = (state) => {
+        visibilityState ??= vi.spyOn(document, 'visibilityState', 'get')
+        visibilityState.mockReturnValue(state)
+        onVisibilityChange?.(new Event('visibilitychange'))
+      }
       return posthog
     }
     const queuedEvents = (posthog: PostHog): string[] =>
@@ -309,13 +325,97 @@ describe('PostHogWeb', () => {
       expect(JSON.parse(localStorage.getItem('ph_unload-tabs')!)[PostHogPersistedProperty.OptedOut]).toBe(true)
     })
 
+    it('sends queued events uncompressed with keepalive when the page goes hidden', () => {
+      const posthog = newClient()
+      posthog.capture('tab_switch')
+
+      setVisibility('hidden')
+
+      expect(batchRequests()).toEqual([
+        {
+          init: expect.objectContaining({ keepalive: true, headers: { 'Content-Type': 'application/json' } }),
+          events: ['tab_switch'],
+        },
+      ])
+      expect(queuedEvents(posthog)).toEqual([])
+    })
+
+    it('sends nothing when the page becomes visible', () => {
+      const posthog = newClient()
+      posthog.capture('tab_return')
+
+      setVisibility('visible')
+
+      expect(batchRequests()).toEqual([])
+      expect(queuedEvents(posthog)).toEqual(['tab_return'])
+    })
+
+    it('puts events back when the request sent on hide fails, and sends them with the next flush', async () => {
+      const posthog = newClient({ persistence: 'memory', disableCompression: true })
+      fetch.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      posthog.capture('tab_switch')
+
+      setVisibility('hidden')
+      await waitForPromises()
+
+      expect(queuedEvents(posthog)).toEqual(['tab_switch'])
+
+      setVisibility('visible')
+      await posthog.flush()
+
+      expect(batchRequests().map((r) => r.events)).toEqual([['tab_switch'], ['tab_switch']])
+      expect(batchRequests()[1].init.keepalive).toBeUndefined()
+      expect(queuedEvents(posthog)).toEqual([])
+    })
+
+    it('sends events flushed while the page is hidden the same way, until it is visible again', async () => {
+      const posthog = newClient({ persistence: 'memory', disableCompression: true })
+      setVisibility('hidden')
+      posthog.capture('captured_while_hidden')
+
+      void posthog.flush()
+
+      expect(batchRequests()).toEqual([
+        { init: expect.objectContaining({ keepalive: true }), events: ['captured_while_hidden'] },
+      ])
+
+      setVisibility('visible')
+      posthog.capture('after_return')
+      await posthog.flush()
+
+      expect(batchRequests()[1].events).toEqual(['after_return'])
+      expect(batchRequests()[1].init.keepalive).toBeUndefined()
+    })
+
+    it('keeps flushing on the interval after an interval flush while the page was hidden', async () => {
+      const posthog = newClient({ persistence: 'memory', disableCompression: true, flushInterval: 10 })
+      setVisibility('hidden')
+      posthog.capture('while_hidden')
+      await vi.waitFor(() => expect(batchRequests().map((r) => r.events)).toEqual([['while_hidden']]))
+
+      setVisibility('visible')
+      posthog.capture('after_return')
+
+      await vi.waitFor(() => expect(batchRequests().map((r) => r.events)).toEqual([['while_hidden'], ['after_return']]))
+    })
+
+    it('sends the queue once when the page goes hidden and then unloads', () => {
+      const posthog = newClient()
+      posthog.capture('page_close')
+
+      setVisibility('hidden')
+      hidePage()
+
+      expect(batchRequests().map((r) => r.events)).toEqual([['page_close']])
+    })
+
     it('stops listening for page lifecycle events after shutdown', async () => {
       const posthog = newClient()
       const removeEventListener = vi.spyOn(window, 'removeEventListener')
 
       await posthog.shutdown()
 
-      expect(removeEventListener.mock.calls.map(([type]) => type)).toEqual(['pagehide', 'pageshow'])
+      expect(removeEventListener.mock.calls.map(([type]) => type)).toEqual(['pagehide', 'pageshow', 'visibilitychange'])
       removeEventListener.mockRestore()
     })
 
