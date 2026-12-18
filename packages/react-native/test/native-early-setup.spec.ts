@@ -287,6 +287,15 @@ describe('native set up before JS', () => {
     })
   })
 
+  it('calls native setup once with default push options', async () => {
+    const client = new PostHog('test-token', { customStorage: storage, flushInterval: 0 })
+    clients.push(client)
+    await client.ready()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(native.setup).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves native alone when it is not set up', async () => {
     native.isNativeSetUp.mockResolvedValue(false)
 

@@ -4789,7 +4789,8 @@ export class PostHog extends PostHogCoreBase {
       (!enableNativeErrorTracking || this._nativeErrorTrackingInitialized) &&
       (!enablePush || this._pushNativeInitialized) &&
       (!enableFatalJsCapture || this._fatalJsCaptureNativeInitialized) &&
-      (!enableAdopt || this._earlyNativeAdoptedInitialized)
+      // Any earlier setup() from this client already adopted the running instance.
+      (!enableAdopt || this._isNativePluginInitialized())
     ) {
       return true
     }
