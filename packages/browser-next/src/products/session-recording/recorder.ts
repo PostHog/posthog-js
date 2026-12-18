@@ -836,8 +836,8 @@ export class SessionRecorder {
 
     private _releaseHoldAndFlush(): void {
         if (!this.isStarted) this._suppressNextFreshStartHold = true
-        if (this._flushHold.status === 'open') return
-        const wasOverflowed = this._flushHold.status === 'held' && this._flushHold.overflowed
+        if (this._flushHold.status !== 'held') return
+        const wasOverflowed = this._flushHold.overflowed
         this._flushHold = { status: 'open' }
         if (wasOverflowed) {
             this._takeFullSnapshot()
