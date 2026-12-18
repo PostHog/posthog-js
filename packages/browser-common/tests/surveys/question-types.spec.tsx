@@ -649,4 +649,42 @@ describe('LinkQuestion', () => {
 
         expect(onSubmitMock).toHaveBeenCalledWith('link clicked')
     })
+
+    it.each([
+        ['a web destination', 'https://example.com/review'],
+        ['an email destination', 'mailto:feedback@example.com'],
+    ])('renders %s as a link that opens in an isolated tab and submits once', (_label, destination) => {
+        const onSubmitMock = vi.fn()
+        render(
+            <LinkQuestion
+                {...baseProps}
+                onSubmit={onSubmitMock}
+                question={{ ...announcement, buttonText: 'Leave a review', link: destination }}
+            />
+        )
+
+        const link = screen.getByRole('link', { name: 'Leave a review' })
+        expect(link).toHaveAttribute('href', destination)
+        expect(link).toHaveAttribute('target', '_blank')
+        expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+        expect(link).toHaveClass('form-submit')
+        expect(screen.queryByRole('button', { name: 'Leave a review' })).not.toBeInTheDocument()
+
+        fireEvent.click(link)
+
+        expect(onSubmitMock).toHaveBeenCalledTimes(1)
+        expect(onSubmitMock).toHaveBeenCalledWith('link clicked')
+    })
+
+    it('renders no link when the question hides its button', () => {
+        render(
+            <LinkQuestion
+                {...baseProps}
+                hideButton
+                question={{ ...announcement, buttonText: 'Leave a review', link: 'https://example.com/review' }}
+            />
+        )
+
+        expect(screen.queryByRole('link', { name: 'Leave a review' })).not.toBeInTheDocument()
+    })
 })
