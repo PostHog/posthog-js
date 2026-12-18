@@ -1,6 +1,8 @@
 import { Logger, createLogger } from '@posthog/core'
-import { PluginConfig, resolveConfig, ResolvedPluginConfig } from './config'
 import {
+    PluginConfig,
+    resolveConfig,
+    ResolvedPluginConfig,
     runSourcemapCli,
     resolveReleaseId,
     createChunkId,
@@ -10,6 +12,8 @@ import {
     determineChunkIdFromSource,
     hogMissingCredentials,
     MISSING_CREDENTIALS_WARNING,
+    sourcemapFailureMessage,
+    undeletedSourcemapsMessage,
 } from '@posthog/plugin-utils'
 import webpack from 'webpack'
 import path from 'path'
@@ -17,7 +21,7 @@ import fs from 'fs/promises'
 
 class SourceMapCleanupError extends Error {}
 
-export * from './config'
+export { type PluginConfig, type ResolvedPluginConfig, resolveConfig } from '@posthog/plugin-utils'
 
 // webpack validates SourceMapDevToolPlugin options against its schema, so passing `debugIds` to a
 // webpack that predates the option fails the build outright. 5.97.0 added it; 5.104.0 fixed its
@@ -274,13 +278,7 @@ export class PosthogWebpackPlugin {
                 // Maps that were neither uploaded nor deleted would ship, so this fails even with
                 // failOnError: false. Watch builds are local and must keep rebuilding.
                 if (error instanceof SourceMapCleanupError && !compiler.watchMode) return callback(error)
-                if (failOnError) {
-                    return callback(
-                        new Error(
-                            `PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): ${errorMessage}`
-                        )
-                    )
-                }
+                if (failOnError) return callback(new Error(sourcemapFailureMessage(error)))
             }
             return callback()
         }
@@ -423,9 +421,7 @@ export class PosthogWebpackPlugin {
             }
         })
         if (undeleted.length > 0) {
-            throw new SourceMapCleanupError(
-                `PostHog sourcemaps were not uploaded and could not be deleted, so the build was stopped to avoid publishing them: ${undeleted.join(', ')}`
-            )
+            throw new SourceMapCleanupError(undeletedSourcemapsMessage(undeleted))
         }
     }
 

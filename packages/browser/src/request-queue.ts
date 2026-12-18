@@ -41,17 +41,23 @@ export class RequestQueue {
 
     unload(): void {
         this._clearFlushTimeout()
-        const requests = this._queue.length > 0 ? this._formatQueue() : {}
-        const requestValues = Object.values(requests)
-
-        // Always force events to be sent before recordings, as events are more important, and recordings are bigger and thus less likely to arrive
-        const sortedRequests = [
-            ...requestValues.filter((r) => r.url.indexOf('/e') === 0),
-            ...requestValues.filter((r) => r.url.indexOf('/e') !== 0),
-        ]
-        sortedRequests.map((req) => {
+        this._takeEventsFirst().forEach((req) => {
             // A split beacon's fallback can acknowledge only part of the batch. Keep identifiers pending on unload.
             this._sendRequestSafely({ ...req, callback: undefined }, 'sendBeacon')
+        })
+    }
+
+    /** Sends the queue now instead of at the next interval, with the same retries and callbacks. */
+    flush(): void {
+        if (this._isPaused) {
+            return
+        }
+        this._clearFlushTimeout()
+        this._takeEventsFirst().forEach((req) => {
+            // Async gzip may not finish before a hidden page is frozen. Recordings are too large to gzip synchronously.
+            this._sendRequestSafely(
+                req.timestampMode === 'capture-body' ? { ...req, preferSyncCompression: true } : req
+            )
         })
     }
 
@@ -77,6 +83,17 @@ export class RequestQueue {
                 this._sendRequestSafely(requests[key])
             }
         }
+    }
+
+    // Events matter more than recordings, which are larger and less likely to fit the shared
+    // beacon and keepalive budget. Check timestampMode rather than the URL, which may be
+    // absolute or rewritten.
+    private _takeEventsFirst(): QueuedRequestWithOptions[] {
+        const requests = Object.values(this._formatQueue())
+        return [
+            ...requests.filter((r) => r.timestampMode === 'capture-body'),
+            ...requests.filter((r) => r.timestampMode !== 'capture-body'),
+        ]
     }
 
     private _sendRequestSafely(

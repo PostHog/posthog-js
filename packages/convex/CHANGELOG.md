@@ -1,5 +1,21 @@
 # @posthog/convex
 
+## 3.1.0
+
+### Minor Changes
+
+- [#6233](https://github.com/PostHog/posthog-js/pull/6233) [`aab077a`](https://github.com/PostHog/posthog-js/commit/aab077ac4fb17349b33547b37ea7f76c36f705af) Thanks [@marandaneto](https://github.com/marandaneto)! - `POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS` now defaults to 30 seconds and has a 5 second minimum: a lower or negative value is raised to 5, with a warning. Set it to `0` to turn off the automatic flag definition refresh loop, which logs a warning saying so. `reloadFeatureFlags()` still refreshes definitions on demand. A value that isn't an integer still logs a warning and falls back to the default.
+
+  **Breaking changes:**
+  - The default interval changed from 60 seconds to 30 seconds. Set `POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS` to `60` to keep the old cadence.
+  - `0` used to fall back to the 60 second default. It now turns automatic polling off.
+  - A value from 1 to 4 used to poll at that interval, and a negative value fell back to the 60 second default. Both now poll every 5 seconds and log a warning. (2026-12-18)
+
+### Patch Changes
+
+- Updated dependencies [[`aab077a`](https://github.com/PostHog/posthog-js/commit/aab077ac4fb17349b33547b37ea7f76c36f705af)]:
+  - posthog-node@6.12.0
+
 ## 3.0.0
 
 ### Major Changes

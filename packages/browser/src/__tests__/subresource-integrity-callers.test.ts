@@ -101,7 +101,6 @@ describe('require_subresource_integrity callers', () => {
                 capture_performance: { web_vitals: true },
                 tracing_headers: ['example.com'],
                 logs: { captureConsoleLogs: true },
-                disable_product_tours: false,
                 disable_conversations: false,
                 integrations: { intercom: true, crispChat: true },
                 disable_web_experiments: false,
@@ -111,12 +110,12 @@ describe('require_subresource_integrity callers', () => {
             {
                 sessionRecording: { endpoint: '/s/' },
                 surveys: true,
-                productTours: true,
                 conversations: { enabled: true, token: 'conversations-token' } as any,
                 capturePerformance: { web_vitals: true },
                 logs: { captureConsoleLogs: true } as any,
             }
         )
+        posthog.metrics.count('lazy')
 
         const kinds = loadedKinds()
         for (const kind of [
@@ -126,12 +125,12 @@ describe('require_subresource_integrity callers', () => {
             'web-vitals-with-attribution',
             'logs',
             'conversations',
-            'product-tours',
             'tracing-headers',
             'intercom-integration',
             'crisp-chat-integration',
             'web-experiments',
             'webmcp',
+            'metrics',
             'network-metrics',
         ]) {
             expect(kinds).toContain(kind)

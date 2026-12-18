@@ -1,7 +1,7 @@
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { MCPAnalyticsEventType } from '../extensions/event-types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 import { resetTodos, setupTestServerAndClient } from './test-utils/client-server-factory'
 
 describe('E2E Truncation - real MCP tool calls', () => {
@@ -39,7 +39,7 @@ describe('E2E Truncation - real MCP tool calls', () => {
         CallToolResultSchema
       )
 
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      await waitForCaptures()
 
       const events = eventCapture.getEvents()
       const toolEvent = events.find(
@@ -98,7 +98,7 @@ describe('E2E Truncation - real MCP tool calls', () => {
         CallToolResultSchema
       )
 
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      await waitForCaptures()
 
       const events = eventCapture.getEvents()
       const toolEvent = events.find(
@@ -153,7 +153,7 @@ describe('E2E Truncation - real MCP tool calls', () => {
         CallToolResultSchema
       )
 
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      await waitForCaptures()
 
       const events = eventCapture.getEvents()
       const toolCallEvents = events.filter((e) => e.eventType === MCPAnalyticsEventType.mcpToolsCall)
@@ -216,7 +216,7 @@ describe('E2E Truncation - real MCP tool calls', () => {
         CallToolResultSchema
       )
 
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      await waitForCaptures()
 
       const events = eventCapture.getEvents()
       const toolEvent = events.find(

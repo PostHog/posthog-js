@@ -1,5 +1,54 @@
 # posthog-ai
 
+## 8.25.3
+
+### Patch Changes
+
+- [#6275](https://github.com/PostHog/posthog-js/pull/6275) [`d4adcb6`](https://github.com/PostHog/posthog-js/commit/d4adcb67a8c44c2f79a8aa5335a50bab76bd9930) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - `PostHogADKPlugin` now sends `$ai_time_to_first_token` on `$ai_generation` events for streamed model calls, timed from the request to the first streamed text, thought, function call or media. This matches the other integrations. Calls that don't stream are unchanged.
+  (2026-12-18)
+
+## 8.25.2
+
+### Patch Changes
+
+- [#6255](https://github.com/PostHog/posthog-js/pull/6255) [`b961017`](https://github.com/PostHog/posthog-js/commit/b96101782fe689a976c1d2daec78bf5f4c031a29) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Fix streaming cost calculation for Vercel AI SDK calls by sending the provider's original usage in `$ai_usage`
+  (2026-12-17)
+- Updated dependencies [[`1589227`](https://github.com/PostHog/posthog-js/commit/1589227dc4f2a10145310c518744c32930b714fa)]:
+  - @posthog/core@1.73.8
+  - posthog-node@6.10.3
+
+## 8.25.1
+
+### Patch Changes
+
+- [#6251](https://github.com/PostHog/posthog-js/pull/6251) [`01bded6`](https://github.com/PostHog/posthog-js/commit/01bded6941fab1c29b813e4ec9810f23e02a7ca0) Thanks [@carlos-marchal-ph](https://github.com/carlos-marchal-ph)! - OpenTelemetry requests stay under PostHog's size limit when span names, error messages or links need escaping, and queued spans are counted at their full size.
+  (2026-12-17)
+- Updated dependencies [[`01bded6`](https://github.com/PostHog/posthog-js/commit/01bded6941fab1c29b813e4ec9810f23e02a7ca0)]:
+  - posthog-node@6.10.2
+
+## 8.25.0
+
+### Minor Changes
+
+- [#6235](https://github.com/PostHog/posthog-js/pull/6235) [`b7b64e2`](https://github.com/PostHog/posthog-js/commit/b7b64e20f1ef2f8d485d1e67b13b4e61f33e8425) Thanks [@carlos-marchal-ph](https://github.com/carlos-marchal-ph)! - OpenTelemetry: `enableFullAiCapture` now keeps base64 media in exported spans, read from the `client` by `PostHogSpanProcessor` when that client is for the same project and from a new `enableFullAiCapture` option on `PostHogTraceExporter`. Media is still replaced by placeholders by default. Spans too large for one request are now sent without their content, with `$ai_content_removal_reason`, instead of failing the whole request; a span still too large without its content is dropped with a warning. `PostHogSpanProcessor` also stops admitting spans, with one warning, while 100,000,000 bytes of spans wait to be exported.
+  (2026-12-16)
+
+## 8.24.10
+
+### Patch Changes
+
+- [#6186](https://github.com/PostHog/posthog-js/pull/6186) [`716dcb5`](https://github.com/PostHog/posthog-js/commit/716dcb502cfc71bee7889cb6511d60b731638df9) Thanks [@cavalcanticampos](https://github.com/cavalcanticampos)! - The LangChain callback handler now sends `$ai_time_to_first_token` on `$ai_generation` events for streamed runs, matching the OpenAI, Anthropic, Gemini and Vercel integrations. Runs that don't stream are unchanged. Cache hits, which replay the cached text through the token callback, don't get the property either.
+  (2026-12-16)
+
+- [#6150](https://github.com/PostHog/posthog-js/pull/6150) [`b9abc2e`](https://github.com/PostHog/posthog-js/commit/b9abc2e0062b7c1101fd881cb2317ed239313963) Thanks [@shuaiyafei](https://github.com/shuaiyafei)! - Compile prompt variables with non-ASCII letters and numbers.
+  (2026-12-16)
+
+- [#6214](https://github.com/PostHog/posthog-js/pull/6214) [`ea542a5`](https://github.com/PostHog/posthog-js/commit/ea542a5b284c17ade4f55c561900172a22f7db43) Thanks [@Shubham0523](https://github.com/Shubham0523)! - Record the model named by a Vercel AI SDK stream's response-metadata part as `$ai_model`, as doGenerate already does
+  (2026-12-16)
+- Updated dependencies [[`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb), [`7b3efa0`](https://github.com/PostHog/posthog-js/commit/7b3efa04499a48c7aaa9f28b3774d09b6513bf46), [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3)]:
+  - @posthog/core@1.73.5
+  - posthog-node@6.10.1
+
 ## 8.24.9
 
 ### Patch Changes

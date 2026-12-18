@@ -12,7 +12,7 @@ import { z } from 'zod'
 import { z as z4 } from 'zod4'
 import { DEFAULT_CONTEXT_PARAMETER_DESCRIPTION, DEFAULT_CONVERSATION_ID_DESCRIPTION } from '../extensions/constants'
 import { instrument } from '../index'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 async function connect(server: McpServer | Server) {
   const client = new Client({ name: 'reserved-argument-test-client', version: '1.0.0' })
@@ -140,7 +140,7 @@ describe('high-level reserved analytics arguments', () => {
 
       expect(response.isError).not.toBe(true)
       expect(receivedArgs).toEqual({ value: 'kept' })
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       const event = capture.getEvents().find((candidate) => candidate.resourceName === 'strict_schema')
       expect(event?.userIntent).toBe('analytics context')
       expect(event?.conversationId).toBe(ANALYTICS_CONVERSATION)
@@ -188,7 +188,7 @@ describe('high-level reserved analytics arguments', () => {
         )
 
         expect(receivedArgs).toEqual(suppliedArguments)
-        await new Promise((resolve) => setTimeout(resolve, 50))
+        await waitForCaptures()
         const events = capture.getEvents().filter((candidate) => candidate.resourceName === toolName)
         expect(events).toHaveLength(1)
         expect(events[0].userIntent).toBeUndefined()
@@ -342,7 +342,7 @@ describe('low-level reserved analytics arguments on a fresh instance', () => {
         { method: 'tools/call', params: { name: toolName, arguments: args } },
         CallToolResultSchema
       )
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       const event = capture.getEvents().find((candidate) => candidate.resourceName === toolName)
       return { response, received, event }
     } finally {
@@ -445,7 +445,7 @@ describe('low-level reserved analytics arguments on a fresh instance', () => {
         { method: 'tools/call', params: { name: toolName, arguments: args } },
         CallToolResultSchema
       )
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
       const event = capture.getEvents().find((candidate) => candidate.resourceName === toolName)
       return { advertised, response, received, event }
     } finally {

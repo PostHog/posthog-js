@@ -91,11 +91,11 @@ describe('AI capture lane wiring (Node SDK)', () => {
     expect(harness.fetch).toHaveBeenCalledTimes(1)
   })
 
-  it('drops events whose properties pass 8MiB with one aggregate error, delivering the rest', async () => {
+  it('drops events whose properties pass 12000000 bytes with one aggregate error, delivering the rest', async () => {
     const posthog = harness.makeClient()
     const onError = vi.fn()
     posthog.on('error', onError)
-    const pad = 'x'.repeat(9 * 1024 * 1024)
+    const pad = 'x'.repeat(13_000_000)
     const dropped = [1, 2].map(() =>
       posthog.captureAi({ distinctId: 'u', event: '$ai_generation', properties: { pad } })
     )
@@ -109,7 +109,7 @@ describe('AI capture lane wiring (Node SDK)', () => {
     expect(error.endpoint).toBe(AI_CAPTURE_PATH)
     expect(error.drops).toEqual(dropped.map((uuid) => ({ uuid, details: 'event too large' })))
     expect(error.message).toBe(
-      `Dropped 2 event(s) for ${AI_CAPTURE_PATH} before sending: 2 with properties larger than 8388608 bytes`
+      `Dropped 2 event(s) for ${AI_CAPTURE_PATH} before sending: 2 with properties larger than 12000000 bytes`
     )
     // With a listener, the listener owns reporting.
     expect(console.warn).not.toHaveBeenCalled()
@@ -131,7 +131,7 @@ describe('AI capture lane wiring (Node SDK)', () => {
     expect(console.warn).toHaveBeenCalledTimes(1)
     const warning = String((console.warn as any).mock.calls[0][0])
     expect(warning).toMatch(
-      /^\[PostHog\] Event \$ai_generation has (\d+) bytes .* the 8388608 byte limit .* \((\d+) bytes\)$/
+      /^\[PostHog\] Event \$ai_generation has (\d+) bytes .* the 12000000 byte limit .* \((\d+) bytes\)$/
     )
     const [, warnedBefore, warnedAfter] = warning.match(/has (\d+) bytes .*\((\d+) bytes\)/)!
     expect(Number(warnedBefore)).toBe(before)
@@ -146,7 +146,7 @@ describe('AI capture lane wiring (Node SDK)', () => {
     await posthog.captureAiImmediate({
       distinctId: 'u',
       event: '$ai_generation',
-      properties: { $ai_model: 'm', $ai_input: 'x'.repeat(9 * 1024 * 1024) },
+      properties: { $ai_model: 'm', $ai_input: 'x'.repeat(13_000_000) },
     })
     const calls = harness.callsTo(AI_CAPTURE_PATH)
     expect(calls).toHaveLength(1)
@@ -160,7 +160,7 @@ describe('AI capture lane wiring (Node SDK)', () => {
     const posthog = harness.makeClient()
     const onFlush = vi.fn()
     posthog.on('flush', onFlush)
-    const properties = { $ai_model: 'm', $ai_input: 'x'.repeat(9 * 1024 * 1024) }
+    const properties = { $ai_model: 'm', $ai_input: 'x'.repeat(13_000_000) }
     posthog.captureAi({ distinctId: 'u', event: '$ai_generation', properties })
     await posthog.flush()
     expect(properties).toHaveProperty('$ai_input')
@@ -171,14 +171,14 @@ describe('AI capture lane wiring (Node SDK)', () => {
 
   it('warns once on the console for local drops when nothing listens for errors', async () => {
     const posthog = harness.makeClient()
-    const pad = 'x'.repeat(9 * 1024 * 1024)
+    const pad = 'x'.repeat(13_000_000)
     posthog.captureAi({ distinctId: 'u', event: '$ai_generation', properties: { pad } })
     posthog.captureAi({ distinctId: 'u', event: '$ai_generation', properties: { pad } })
     await posthog.flush()
 
     expect(console.warn).toHaveBeenCalledTimes(1)
     expect(console.warn).toHaveBeenCalledWith(
-      `[PostHog] 2 event(s) were not delivered to ${AI_CAPTURE_PATH}: 2 dropped because their properties were larger than 8388608 bytes`
+      `[PostHog] 2 event(s) were not delivered to ${AI_CAPTURE_PATH}: 2 dropped because their properties were larger than 12000000 bytes`
     )
   })
 
@@ -190,7 +190,7 @@ describe('AI capture lane wiring (Node SDK)', () => {
     const uuid = await posthog.captureAiImmediate({
       distinctId: 'u',
       event: '$ai_generation',
-      properties: { pad: 'x'.repeat(9 * 1024 * 1024) },
+      properties: { pad: 'x'.repeat(13_000_000) },
     })
 
     expect(harness.callsTo(AI_CAPTURE_PATH)).toHaveLength(0)

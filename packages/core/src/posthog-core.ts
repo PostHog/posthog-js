@@ -837,6 +837,17 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
     })
   }
 
+  private removeGroupPropertiesForFlags(groupType: string): void {
+    const properties = this.getPersistedProperty<Record<string, JsonType>>(PostHogPersistedProperty.GroupProperties)
+    if (!properties || !(groupType in properties)) {
+      return
+    }
+
+    const remaining = { ...properties }
+    delete remaining[groupType]
+    this.setPersistedProperty(PostHogPersistedProperty.GroupProperties, remaining)
+  }
+
   group(
     groupType: string,
     groupKey: string | number,
@@ -846,6 +857,13 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
     this.wrap(() => {
       const existingGroups = (this.props.$groups as PostHogGroupProperties) || {}
       const isNewGroup = existingGroups[groupType] !== groupKey
+
+      // Flag properties describe the previous key, so drop them before groups() reloads flags. This lives here and
+      // not in groups(), which `$groups` on a single event also goes through. 42 and '42' are the same group.
+      const previousKey = existingGroups[groupType]
+      if (previousKey !== undefined && String(previousKey) !== String(groupKey) && this._personProfiles !== 'never') {
+        this.removeGroupPropertiesForFlags(groupType)
+      }
 
       this.groups({
         [groupType]: groupKey,
@@ -1144,6 +1162,9 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
             this.maybeNotifyRemoteConfig(!willLoadFlags, response)
 
             remoteConfig = response
+          } else if (this.preloadFeatureFlags !== false && !this.disableRemoteFeatureFlags) {
+            // A failed config fetch must not skip the startup flags load. The flags request also asks for the config.
+            this.flagsAsync({ sendAnonDistinctId: true, fetchConfig: true, triggerOnRemoteConfig: true })
           }
 
           return remoteConfig
@@ -1946,7 +1967,17 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
    *
    * @remarks
    * Updates user properties that are stored with the person profile in PostHog.
-   * If `personProfiles` is set to `identified_only` and no profile exists, this will create one.
+   *
+   * If `personProfiles` is `identified_only` (the default) and the user is still anonymous, this creates a
+   * person profile and enables person processing for that user. This is stored and stays on until `reset()`,
+   * so this call and every later event from that user are processed and billed as identified events, even
+   * if they never call `identify`. This is intentional, so the properties are never lost.
+   *
+   * To keep anonymous users personless, wait until you know who the user is and pass the properties to
+   * `identify(distinctId, { $set, $set_once })`, or call this method after `identify`.
+   * To target feature flags without creating a profile, use `setPersonPropertiesForFlags`.
+   *
+   * If `personProfiles` is set to `never`, this call is ignored.
    *
    * @example
    * ```js
@@ -2071,6 +2102,8 @@ export abstract class PostHogCoreBase extends PostHogCoreStateless {
    * Deletes the given person properties from the person profile in PostHog. This is the
    * counterpart to {@link setPersonProperties} — instead of hand-passing `$unset` inside a
    * `capture()` call, you can remove properties with a dedicated method.
+   * Like {@link setPersonProperties}, under `personProfiles: 'identified_only'` this creates a person profile
+   * for an anonymous user and keeps person processing on for their later events until `reset()`.
    * If `personProfiles` is set to `never`, this call is ignored.
    *
    * @example

@@ -1,6 +1,6 @@
 import type { Properties } from '@posthog/types'
 
-import type { PropertyFilters, PropertyOperator } from '../types'
+import type { ActionStepType, PropertyFilters, PropertyOperator } from '../types'
 
 export const isValidRegex = (pattern: string): boolean => {
   try {
@@ -376,6 +376,32 @@ export const propertyComparisons: Record<PropertyOperator, (targets: string[], v
       const numValue = parseFloat(value)
       return !isNaN(numValue) && targets.some((target) => numValue < parseFloat(target))
     }),
+}
+
+/**
+ * Matches action-step property filters against event properties. Every filter must match, including
+ * repeated keys such as a `gt` and `lt` range on the same property.
+ */
+export function matchActionStepProperties(
+  properties: ActionStepType['properties'],
+  eventProperties: Properties | undefined
+): boolean {
+  return (properties ?? []).every(({ key, value, operator }) => {
+    const eventValue = eventProperties?.[key]
+    const isSet = eventValue !== undefined && eventValue !== null
+    if (operator === 'is_set' || operator === 'is_not_set') {
+      return isSet === (operator === 'is_set')
+    }
+    const values = Array.isArray(value) ? value.map(String) : value == null ? [] : [String(value)]
+    if (operator === 'gte' || operator === 'lte') {
+      const numValue = isSet ? parseFloat(String(eventValue)) : NaN
+      return (
+        !isNaN(numValue) &&
+        values.some((target) => (operator === 'gte' ? numValue >= parseFloat(target) : numValue <= parseFloat(target)))
+      )
+    }
+    return matchPropertyFilters({ [key]: { values, operator: operator || 'exact' } }, eventProperties)
+  })
 }
 
 /**

@@ -1,7 +1,7 @@
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js'
 import { instrument } from '../index'
 import type { PostHogCaptureEvent } from '../extensions/posthog-events'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures, nextTurn } from './test-utils'
 import { resetTodos, setupTestServerAndClient } from './test-utils/client-server-factory'
 
 const callAddTodo = (client: any, context = 'test context') =>
@@ -47,7 +47,7 @@ describe('beforeSend option', () => {
     })
 
     await callAddTodo(client)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const toolCall = seen.find((e) => e.event === '$mcp_tool_call')
     expect(toolCall).toBeDefined()
@@ -67,7 +67,7 @@ describe('beforeSend option', () => {
     })
 
     await callAddTodo(client)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const toolCall = capture.findCapturesByEvent('$mcp_tool_call')[0]
     expect(toolCall.properties.$mcp_parameters).toBe('[redacted]')
@@ -86,7 +86,7 @@ describe('beforeSend option', () => {
       },
       CallToolResultSchema
     )
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const toolCall = capture.findCapturesByEvent('$mcp_tool_call')[0]
     expect(toolCall.properties.$mcp_input_keys).toEqual(['text', 'todoText', '[redacted]'])
@@ -98,7 +98,7 @@ describe('beforeSend option', () => {
     })
 
     await callAddTodo(client)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expect(capture.getCaptures()).toHaveLength(0)
   })
@@ -109,7 +109,7 @@ describe('beforeSend option', () => {
     })
 
     await callMissingTodo(client).catch(() => undefined)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expect(capture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1)
     expect(capture.findCapturesByEvent('$exception')).toHaveLength(0)
@@ -126,7 +126,7 @@ describe('beforeSend option', () => {
     })
 
     await callMissingTodo(client).catch(() => undefined)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expect(capture.findCapturesByEvent('$mcp_tool_call')).toHaveLength(1)
     expect(capture.findCapturesByEvent('$exception')).toHaveLength(0)
@@ -135,14 +135,14 @@ describe('beforeSend option', () => {
   it('supports async beforeSend', async () => {
     instrument(server, fakePostHog(), {
       beforeSend: async (event) => {
-        await new Promise((r) => setTimeout(r, 5))
+        await nextTurn()
         event.properties.redacted = true
         return event
       },
     })
 
     await callAddTodo(client)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const toolCall = capture.findCapturesByEvent('$mcp_tool_call')[0]
     expect(toolCall.properties.redacted).toBe(true)
@@ -160,7 +160,7 @@ describe('beforeSend option', () => {
       })
 
       await callMissingTodo(client).catch(() => undefined)
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       expect(seen.map((event) => event.event)).toEqual(['$mcp_tool_call', '$exception'])
       for (const event of seen) {
@@ -177,7 +177,7 @@ describe('beforeSend option', () => {
       })
 
       await callAddTodo(client)
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       expect(capture.findCapturesByEvent('$mcp_tool_call')[0].options).toEqual({
         product_tour_id: 'tour-1',
@@ -224,7 +224,7 @@ describe('beforeSend option', () => {
       })
 
       await callAddTodo(client)
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       const toolCall = capture.findCapturesByEvent('$mcp_tool_call')[0]
       expect(toolCall.options).toEqual(expected)
@@ -241,7 +241,7 @@ describe('beforeSend option', () => {
       })
 
       await callAddTodo(client)
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       const toolCall = capture.findCapturesByEvent('$mcp_tool_call')[0]
       expect(toolCall.distinct_id).toBe('user-1')
@@ -258,7 +258,7 @@ describe('beforeSend option', () => {
       })
 
       await callAddTodo(client)
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       expect(capture.findCapturesByEvent('$mcp_tool_call')[0].options).toEqual({ process_person_profile: true })
     })

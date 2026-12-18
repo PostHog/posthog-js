@@ -165,6 +165,22 @@ describe('PostHogSurveyProvider — autoPresentSurveys gating', () => {
     expect(sendSurveyShownEvent).not.toHaveBeenCalled()
   })
 
+  it('shows an action-targeted survey only after the captured event matches its properties', async () => {
+    const steps = [{ event: 'checkout', properties: [{ key: 'status', value: 'paid' }] }]
+    mockClient = makeClient([{ ...popoverSurvey, conditions: { actions: { values: [{ id: 1, steps }] } } }])
+    const { getByTestId, queryByTestId } = renderProvider()
+    await flush()
+
+    const capture = mockClient.on.mock.calls.find(([name]: [string]) => name === 'capture')[1]
+    act(() => capture({ event: 'checkout', properties: { status: 'pending' } }))
+    expect(queryByTestId('survey-modal')).toBeNull()
+    expect(sendSurveyShownEvent).not.toHaveBeenCalled()
+
+    act(() => capture({ event: 'checkout', properties: { status: 'paid' } }))
+    expect(getByTestId('survey-modal').getAttribute('data-survey-id')).toBe(popoverSurvey.id)
+    expect(sendSurveyShownEvent).toHaveBeenCalledTimes(1)
+  })
+
   it('presents once the gate flips true, firing "survey shown" exactly once', async () => {
     const { queryByTestId, rerender } = renderProvider(false)
     await flush()
@@ -343,6 +359,51 @@ describe('PostHogSurveyProvider — seenSurveyWaitPeriodInDays', () => {
 
     expect(sendSurveyShownEvent).not.toHaveBeenCalledWith(expect.objectContaining({ id: 's-wait' }), mockClient, null)
     expect(queryByTestId('survey-modal')).toBeNull()
+  })
+})
+
+describe('PostHogSurveyProvider — flag-gated survey after reset', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+  })
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  it('waits for the new flags instead of matching against the previous user flags', async () => {
+    const survey = {
+      ...popoverSurvey,
+      id: 's-gated',
+      targeting_flag_key: 'eligible',
+      conditions: { seenSurveyWaitPeriodInDays: 7 },
+    } as unknown as Survey
+    mockClient = makeClient([survey])
+    mockClient.setPersistedProperty(PostHogPersistedProperty.SurveyLastSeenDate, new Date().toISOString())
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { eligible: true } })
+    const { queryByTestId } = renderProvider(true)
+    await flush()
+    expect(queryByTestId('survey-modal')).toBeNull()
+
+    // reset() clears persisted state and flags, but no flags load has finished yet
+    mockClient.setPersistedProperty(PostHogPersistedProperty.SurveyLastSeenDate, null)
+    mockClient.getFeatureFlagDetails.mockReturnValue(undefined)
+    await act(async () => {
+      for (const [event, callback] of mockClient.on.mock.calls) {
+        if (event === 'surveysReset') callback()
+      }
+    })
+    await flush()
+    expect(queryByTestId('survey-modal')).toBeNull()
+    expect(sendSurveyShownEvent).not.toHaveBeenCalled()
+
+    mockClient.getFeatureFlagDetails.mockReturnValue({ featureFlags: { eligible: true } })
+    await act(async () => {
+      for (const [callback] of mockClient.onFeatureFlags.mock.calls) {
+        callback({ flags: [], variants: {}, errorsLoading: false })
+      }
+    })
+    await waitFor(() => expect(queryByTestId('survey-modal')).not.toBeNull())
   })
 })
 

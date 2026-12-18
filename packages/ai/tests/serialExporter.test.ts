@@ -38,8 +38,8 @@ describe('SerialSpanExporter', () => {
     const first = vi.fn()
     const second = vi.fn()
 
-    exporter.export([], first)
-    exporter.export([], second)
+    exporter.export([{} as any], first)
+    exporter.export([{} as any], second)
     await exporter.forceFlush()
 
     expect(first).toHaveBeenCalledWith({ code: 1, error })
@@ -70,5 +70,45 @@ describe('SerialSpanExporter', () => {
     expect(first).toHaveBeenCalledWith({ code: 0 })
     expect(inner.export).toHaveBeenCalledTimes(1)
     expect(inner.shutdown).toHaveBeenCalledTimes(1)
+  })
+
+  it('splits a batch into requests that fit the byte budget and reports once', () => {
+    const inner = {
+      export: vi.fn((_spans: unknown, callback: (result: { code: number }) => void) => callback({ code: 0 })),
+      forceFlush: vi.fn().mockResolvedValue(undefined),
+      shutdown: vi.fn().mockResolvedValue(undefined),
+    }
+    const exporter = new SerialSpanExporter(inner as any, 2048)
+    const batch = [1, 2, 3].map(
+      (i) => ({ name: `s${i}`, attributes: { 'gen_ai.input.messages': 'A'.repeat(1_500_000) } }) as any
+    )
+    const callback = vi.fn()
+
+    exporter.export(batch, callback)
+
+    expect(inner.export.mock.calls.map((call) => (call[0] as unknown[]).length)).toEqual([2, 1])
+    expect(callback).toHaveBeenCalledTimes(1)
+    expect(callback).toHaveBeenCalledWith({ code: 0 })
+  })
+
+  it('fits spans again with their settled resource before sending', () => {
+    const inner = {
+      export: vi.fn((_spans: unknown, callback: (result: { code: number }) => void) => callback({ code: 0 })),
+      forceFlush: vi.fn().mockResolvedValue(undefined),
+      shutdown: vi.fn().mockResolvedValue(undefined),
+    }
+    const exporter = new SerialSpanExporter(inner as any, 2048)
+    const span = {
+      name: 'gen_ai.chat',
+      attributes: { 'gen_ai.input.messages': 'A'.repeat(3_700_000) },
+      events: [],
+      resource: { asyncAttributesPending: false, attributes: { 'service.metadata': 'B'.repeat(700_000) } },
+      spanContext: () => ({ traceId: 't', spanId: 's', traceFlags: 1 }),
+    } as any
+
+    exporter.export([span], vi.fn())
+
+    const sent = (inner.export.mock.calls[0][0] as any[])[0]
+    expect(sent.attributes['$ai_content_removal_reason']).toBe('event_too_large')
   })
 })

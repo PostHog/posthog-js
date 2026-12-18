@@ -1,5 +1,66 @@
 # posthog-node
 
+## 6.13.1
+
+### Patch Changes
+
+- [#6262](https://github.com/PostHog/posthog-js/pull/6262) [`cf12456`](https://github.com/PostHog/posthog-js/commit/cf12456ecbf1c64406f775b64c478b74f68e0c98) Thanks [@eli-r-ph](https://github.com/eli-r-ph)! - `instrumentRequest` and `posthogHonoMiddleware`: when a request copies its distinct ID or session ID from an enclosing `withContext` and that context is aborted, a streamed response body stops attributing later events to the copied identity, as the NestJS interceptor already does.
+  (2026-12-18)
+
+## 6.13.0
+
+### Minor Changes
+
+- [#6238](https://github.com/PostHog/posthog-js/pull/6238) [`699453a`](https://github.com/PostHog/posthog-js/commit/699453af3fd2498a8db8e041204994d5bcc5e684) Thanks [@carlos-marchal-ph](https://github.com/carlos-marchal-ph)! - Size `captureAi()` events against the limit PostHog names for the project, 12000000 bytes until it does, add `captureAiMaxEventBytes` to configure it, and send an AI event PostHog refuses as too large once more without its content.
+  (2026-12-18)
+
+### Patch Changes
+
+- Updated dependencies [[`699453a`](https://github.com/PostHog/posthog-js/commit/699453af3fd2498a8db8e041204994d5bcc5e684)]:
+  - @posthog/core@1.74.0
+
+## 6.12.0
+
+### Minor Changes
+
+- [#6233](https://github.com/PostHog/posthog-js/pull/6233) [`aab077a`](https://github.com/PostHog/posthog-js/commit/aab077ac4fb17349b33547b37ea7f76c36f705af) Thanks [@marandaneto](https://github.com/marandaneto)! - `featureFlagsPollingInterval` now has a 5 second minimum: a lower or negative value is raised to 5000 ms, with a warning. A value above 2147483647 ms (about 24.8 days), the longest delay `setTimeout` supports, is lowered to it with a warning, because Node would otherwise run the timer after 1 ms. Set it to `0` or `null` to turn off automatic polling. Definitions still load at startup, and `reloadFeatureFlags()` still refreshes them. With polling off, the client logs a warning saying so, and if the first load fails, flag reads retry it no more than once every 5 seconds, doubling up to 60 seconds, until a load succeeds.
+
+  **Breaking changes:**
+  - `featureFlagsPollingInterval: 0` used to poll every 100 ms. It now turns automatic polling off. To keep polling, set an interval of at least `5000`.
+  - A value from 1 to 4999 ms, or a negative value, used to poll every 100 to 4999 ms (values below 100 ms were raised to 100 ms). It now polls every 5000 ms and logs a warning. (2026-12-18)
+
+## 6.11.0
+
+### Minor Changes
+
+- [#6003](https://github.com/PostHog/posthog-js/pull/6003) [`6fafdb6`](https://github.com/PostHog/posthog-js/commit/6fafdb6462ba7246b25fb06639997de8bd08b070) Thanks [@dustinbyrne](https://github.com/dustinbyrne)! - Leave the query string out of `$current_url` in the Express and NestJS request context, as `$request_path` already does; pass any query parameters you need as event properties
+  (2026-12-18)
+
+## 6.10.3
+
+### Patch Changes
+
+- [#6253](https://github.com/PostHog/posthog-js/pull/6253) [`1589227`](https://github.com/PostHog/posthog-js/commit/1589227dc4f2a10145310c518744c32930b714fa) Thanks [@pcbeingused33](https://github.com/pcbeingused33)! - Fix a throwing `posthog.on()` listener interrupting SDK calls such as `capture()` and skipping the remaining listeners
+  (2026-12-17)
+- Updated dependencies [[`1589227`](https://github.com/PostHog/posthog-js/commit/1589227dc4f2a10145310c518744c32930b714fa)]:
+  - @posthog/core@1.73.8
+
+## 6.10.2
+
+### Patch Changes
+
+- [#6251](https://github.com/PostHog/posthog-js/pull/6251) [`01bded6`](https://github.com/PostHog/posthog-js/commit/01bded6941fab1c29b813e4ec9810f23e02a7ca0) Thanks [@carlos-marchal-ph](https://github.com/carlos-marchal-ph)! - Document that `enableFullAiCapture` also keeps media in spans from `@posthog/ai`'s OpenTelemetry span processor.
+  (2026-12-17)
+
+## 6.10.1
+
+### Patch Changes
+
+- [#6119](https://github.com/PostHog/posthog-js/pull/6119) [`7b3efa0`](https://github.com/PostHog/posthog-js/commit/7b3efa04499a48c7aaa9f28b3774d09b6513bf46) Thanks [@ayannabansal](https://github.com/ayannabansal)! - Local evaluation no longer polls more often than featureFlagsPollingInterval after a 401, 403 or 429 when that interval is above 60 seconds
+  (2026-12-16)
+- Updated dependencies [[`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb), [`cbb0476`](https://github.com/PostHog/posthog-js/commit/cbb04764a2f3d3b684f1b6096b00df3f08521858), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3), [`89ae477`](https://github.com/PostHog/posthog-js/commit/89ae47773a5a9e0ab8ae1c0f15c2bbdb5a3b38f3)]:
+  - @posthog/core@1.73.5
+
 ## 6.10.0
 
 ### Minor Changes

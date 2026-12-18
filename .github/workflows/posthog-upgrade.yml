@@ -78,24 +78,27 @@ jobs:
 
             - name: Wait for package to become available on npm
               shell: bash
-              timeout-minutes: 16
+              timeout-minutes: 35
               env:
                   PACKAGE_NAME: ${{ github.event.inputs.package_name }}
                   PACKAGE_VERSION: ${{ github.event.inputs.package_version }}
               run: |
-                  for attempt in $(seq 1 30); do
+                  # npm can list a version before its tarball is downloadable, so check both.
+                  # The exact match also rejects ranges, tags and malformed input before later steps use it.
+                  for attempt in $(seq 1 60); do
                       published_version=$(pnpm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" version 2>/dev/null || true)
-                      if [ "$published_version" = "$PACKAGE_VERSION" ]; then
+                      tarball_url=$(pnpm view "${PACKAGE_NAME}@${PACKAGE_VERSION}" dist.tarball 2>/dev/null || true)
+                      if [ "$published_version" = "$PACKAGE_VERSION" ] && [ -n "$tarball_url" ] && curl -fsI --max-time 30 -o /dev/null "$tarball_url"; then
                           echo "$PACKAGE_NAME@$PACKAGE_VERSION is available on npm."
                           exit 0
                       fi
 
-                      if [ "$attempt" -eq 30 ]; then
-                          echo "::error::$PACKAGE_NAME@$PACKAGE_VERSION did not become available on npm within 15 minutes."
+                      if [ "$attempt" -eq 60 ]; then
+                          echo "::error::$PACKAGE_NAME@$PACKAGE_VERSION did not become available on npm within 30 minutes."
                           exit 1
                       fi
 
-                      echo "$PACKAGE_NAME@$PACKAGE_VERSION is not available on npm yet (attempt $attempt/30). Retrying in 30 seconds..."
+                      echo "$PACKAGE_NAME@$PACKAGE_VERSION is not available on npm yet (attempt $attempt/60). Retrying in 30 seconds..."
                       sleep 30
                   done
 
@@ -111,24 +114,38 @@ jobs:
                   package_spec="${PACKAGE_NAME}@${PACKAGE_VERSION}"
                   root_package_spec="$package_spec"
 
+                  # npm's CDN caches a 404 for 5 minutes, so the retries have to outlast that.
+                  pnpm_with_retry() {
+                      for attempt in 1 2 3; do
+                          if pnpm "$@"; then
+                              return 0
+                          fi
+                          if [ "$attempt" -lt 3 ]; then
+                              echo "::warning::pnpm $* failed (attempt $attempt/3). Retrying in 160 seconds..."
+                              sleep 160
+                          fi
+                      done
+                      return 1
+                  }
+
                   case "$PACKAGE_NAME" in
                       posthog-js)
                           sed -i "s|    posthog-js:.*|    posthog-js: ^${PACKAGE_VERSION}|" pnpm-workspace.yaml
-                          pnpm install --no-frozen-lockfile
+                          pnpm_with_retry install --no-frozen-lockfile
                           ;;
                       @posthog/react)
                           sed -i "s|    '@posthog/react':.*|    '@posthog/react': ^${PACKAGE_VERSION}|" pnpm-workspace.yaml
-                          pnpm install --no-frozen-lockfile
+                          pnpm_with_retry install --no-frozen-lockfile
                           ;;
                       @posthog/mcp)
                           root_package_spec="@posthog/mcp-analytics@npm:@posthog/mcp@${PACKAGE_VERSION}"
-                          pnpm update --recursive "$root_package_spec"
+                          pnpm_with_retry update --recursive "$root_package_spec"
                           ;;
                       posthog-react-native|@posthog/react-native-plugin|@posthog/rollup-plugin)
                           # These packages are used only by the standalone Desktop workspace.
                           ;;
                       *)
-                          pnpm update --recursive "$root_package_spec"
+                          pnpm_with_retry update --recursive "$root_package_spec"
                           ;;
                   esac
 
@@ -169,14 +186,10 @@ jobs:
                   )
 
                   if [ "$desktop_manifests_updated" -gt 0 ]; then
-                      # Desktop is a standalone workspace with its own lockfile. semver@6.3.1 is
-                      # already locked there, but its npm metadata triggers pnpm's trust downgrade
-                      # check whenever the lockfile is regenerated. Keep the check for every other
-                      # dependency while allowing this existing version. The release-age
-                      # cooldown exclusions for PostHog packages live in the desktop
-                      # workspace's own pnpm-workspace.yaml.
-                      pnpm --dir products/desktop install --no-frozen-lockfile \
-                          --trust-policy-exclude='semver@6.3.1'
+                      # Desktop is a standalone workspace with its own lockfile. Its
+                      # pnpm-workspace.yaml owns the trust-policy and release-age exclusions;
+                      # passing --trust-policy-exclude here would replace that list, not extend it.
+                      pnpm_with_retry --dir products/desktop install --no-frozen-lockfile
                   fi
 
             - name: Regenerate replay schema

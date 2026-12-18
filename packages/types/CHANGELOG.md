@@ -1,5 +1,40 @@
 # @posthog/types
 
+## 1.430.2
+
+### Patch Changes
+
+- [#6247](https://github.com/PostHog/posthog-js/pull/6247) [`30371e1`](https://github.com/PostHog/posthog-js/commit/30371e102a247a6caed723ce1a064fe8edda6b1e) Thanks [@haacked](https://github.com/haacked)! - When the experimental `metrics.flags` option is on, the browser SDK splits the network time of each `/flags` attempt into phases from the request's Resource Timing entry. `posthog.flags.request.queue_duration`, `dns_duration`, `connect_duration`, `response_wait_duration` and `download_duration` add up to `posthog.flags.request.network_duration`. `posthog.flags.request.tls_duration` records the TLS part of connect time. These histograms carry the attributes of `posthog.flags.request.duration` plus `posthog.connection.reused`, which is true when the request used a connection that started before it, and `posthog.connection.protocol`. The SDK records the phases only when every time in the entry is set and in order, and not for requests that a service worker handles. Browsers expose these times for a cross-origin request only when the response has a `Timing-Allow-Origin` header that allows the page's origin, so without that header the SDK records no phases. An attempt that gets no response, such as one the SDK aborts on timeout, records no phases. The existing histograms are unchanged. The option, the metric names, and their attributes may change or be removed in any release.
+  (2026-12-18)
+
+## 1.430.1
+
+### Patch Changes
+
+- [#6237](https://github.com/PostHog/posthog-js/pull/6237) [`73cbf77`](https://github.com/PostHog/posthog-js/commit/73cbf77e857320495ea959402e27fdffa29aa722) Thanks [@marandaneto](https://github.com/marandaneto)! - docs: explain that setPersonProperties before identify creates a billed person profile under identified_only
+  (2026-12-17)
+
+## 1.430.0
+
+### Minor Changes
+
+- [#6100](https://github.com/PostHog/posthog-js/pull/6100) [`1bbc80e`](https://github.com/PostHog/posthog-js/commit/1bbc80ea3101edfc99490a164acd7a7a37a3561d) Thanks [@ksvat](https://github.com/ksvat)! - Add `posthog.markUserActivity()` so apps without DOM input, such as voice apps, keep sessions and recordings active
+  (2026-12-17)
+
+## 1.429.3
+
+### Patch Changes
+
+- [#5981](https://github.com/PostHog/posthog-js/pull/5981) [`8a04a7b`](https://github.com/PostHog/posthog-js/commit/8a04a7bd41807b9bdeecdcd72f91db85ff9a8bbc) Thanks [@adboio](https://github.com/adboio)! - Remove product tours. `posthog.productTours`, its types, the `disable_product_tours` option and the `posthog-js/dist/product-tours`, `posthog-js/dist/product-tours-preview` and `posthog-js/dist/element-inference` imports remain as deprecated no-ops so existing code keeps working.
+  (2026-12-16)
+
+## 1.429.2
+
+### Patch Changes
+
+- [#6209](https://github.com/PostHog/posthog-js/pull/6209) [`5b2e345`](https://github.com/PostHog/posthog-js/commit/5b2e34598b8d2b09d9fddfdc47226beff0dc3ddb) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - Load the `posthog.metrics` aggregator on demand from `metrics.js`, making `array.js`, `module.js` and `main.js` about 3 KB gzipped smaller; samples recorded before it loads are queued (up to 1000), and `array.no-external.js`, `posthog-js/no-external` and the full bundles keep it bundled, while `module.slim.no-external` and lazy builds with `disable_external_dependency_loading: true` no longer send `posthog.metrics` samples unless you `import 'posthog-js/dist/metrics'` (snippet users switch to `array.no-external.js` or `array.full.js`).
+  (2026-12-16)
+
 ## 1.429.1
 
 ### Patch Changes

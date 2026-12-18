@@ -1,5 +1,6 @@
 import type { PostHogBackendClient } from '../client'
 import type { ContextData } from './context/types'
+import { getContextLifetimeSignal } from './context/lifetime'
 import { notifyContextListeners } from './context/listeners'
 import { addProperty, getPostHogCookieReadOptions, readPostHogTracingHeaders } from './tracing-headers'
 import { normalizeRequestPath } from './url-utils'
@@ -220,11 +221,16 @@ async function instrument(
             // without reading it), so it is complete once returned.
             if (response?.body && method !== 'HEAD') {
               streaming = true
+              // Identity copied from an enclosing context ends with it, as in NestJS, because body reads run outside it.
+              const copiesIdentity =
+                existing !== undefined && (existing.sessionId !== undefined || existing.distinctId !== undefined)
+              const enclosingSignal = copiesIdentity ? getContextLifetimeSignal(existing) : undefined
+              const signal = enclosingSignal ? AbortSignal.any([lifetime.signal, enclosingSignal]) : lifetime.signal
               return holdUntilBodySettles(
                 response,
                 // The server reads the body outside this scope, so each read re-enters the request
                 // context: the handler's stream producer runs with the request's IDs.
-                (fn) => posthog.withContext(contextData, fn, { signal: lifetime.signal }),
+                (fn) => posthog.withContext(contextData, fn, { signal }),
                 () => lifetime.abort()
               )
             }

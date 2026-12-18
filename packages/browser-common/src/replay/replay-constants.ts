@@ -45,3 +45,5 @@ export const LAZY_LOADING = 'lazy_loading'
 export const AWAITING_CONFIG = 'awaiting_config'
 export const MISSING_CONFIG = 'missing_config'
 export const RRWEB_ERROR = 'rrweb_error'
+
+export const FULL_SNAPSHOT_EVENT_TYPE = 2

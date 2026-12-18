@@ -5,7 +5,7 @@ import { getServerTrackingData } from '../extensions/internal'
 import { deriveSessionIdFromMCPSession, resolveSession, isModernEraRequest } from '../extensions/session'
 import { MCP_SESSION_HEADER, encodeSessionId } from '../extensions/session-token'
 import type { CompatibleRequestHandlerExtra, HighLevelMCPServerLike, MCPRequestLike, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures, Gates } from './test-utils'
 import { resetTodos, setupTestServerAndClient } from './test-utils/client-server-factory'
 
 const SESSION_ID_PATTERN = /^ses_/
@@ -370,7 +370,7 @@ describe('a request that carries no session', () => {
 
     await handler(request, extra())
     await handler(request, extra())
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const events = capture.findCapturesByEvent(eventName).map((e) => e.properties)
     expect(events.map((p) => p.$mcp_session_source)).toEqual(['generated', 'generated'])
@@ -441,7 +441,7 @@ describe('a stateless HTTP request with a fresh session', () => {
       await call(headers('alice', encodeSessionId({ sessionId: 'ses_alice' })))
     }
     await call(headers('bob'))
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expectCustomEventOf('bob')
   })
@@ -451,21 +451,18 @@ describe('a stateless HTTP request with a fresh session', () => {
     ['the first caller has no token', undefined, undefined],
     ['the host puts both in one session', undefined, () => 'host-shared'],
   ])('keeps a custom event with its caller while another call runs: %s', async (_case, token, sessionId) => {
-    const gates = new Map<string, () => void>()
-    const { call } = createServer((caller) => new Promise<void>((resolve) => gates.set(caller, resolve)), sessionId)
-    const until = async (caller: string): Promise<void> => {
-      while (!gates.has(caller)) await new Promise((r) => setTimeout(r, 5))
-    }
+    const gates = new Gates()
+    const { call } = createServer(gates.park, sessionId)
 
     const alice = call(headers('alice', token))
-    await until('alice')
+    await gates.reached('alice')
     const bob = call(headers('bob'))
-    await until('bob')
-    gates.get('alice')!()
+    await gates.reached('bob')
+    gates.release('alice')
     await alice
-    gates.get('bob')!()
+    gates.release('bob')
     await bob
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expectCustomEventOf('alice')
     expectCustomEventOf('bob')
@@ -475,7 +472,7 @@ describe('a stateless HTTP request with a fresh session', () => {
     const { lowLevel, call } = createServer()
     await lowLevel._requestHandlers.get('tools/list')!({ method: 'tools/list', params: {} }, headers('bob'))
     await call(headers('bob'))
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expect(capture.findCapturesByEvent('$mcp_tool_call')[0]?.properties.$mcp_input_keys).toEqual(['query'])
   })

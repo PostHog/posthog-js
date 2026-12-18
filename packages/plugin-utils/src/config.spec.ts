@@ -1,8 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { resolveConfig } from './config'
-import { installedHogPath } from './utils'
+import { PluginConfig, resolveConfig } from './config'
 
 describe('resolveConfig', () => {
     it.each([
@@ -41,38 +40,11 @@ describe('resolveConfig', () => {
         })
 
         it.each([
-            { name: 'defaults to event', option: undefined, hogEnv: '', legacyEnv: '', expected: 'event' },
-            {
-                name: 'reads HOG_RELEASE_MODE',
-                option: undefined,
-                hogEnv: 'symbol-set',
-                legacyEnv: '',
-                expected: 'symbol-set',
-            },
-            {
-                name: "falls back to posthog-cli's POSTHOG_RELEASE_MODE",
-                option: undefined,
-                hogEnv: '',
-                legacyEnv: 'symbol-set',
-                expected: 'symbol-set',
-            },
-            {
-                name: 'prefers HOG_RELEASE_MODE over POSTHOG_RELEASE_MODE',
-                option: undefined,
-                hogEnv: 'event',
-                legacyEnv: 'symbol-set',
-                expected: 'event',
-            },
-            {
-                name: 'prefers the explicit option',
-                option: 'symbol-set',
-                hogEnv: 'event',
-                legacyEnv: '',
-                expected: 'symbol-set',
-            },
-        ])('$name', ({ option, hogEnv, legacyEnv, expected }) => {
+            { name: 'defaults to event', option: undefined, hogEnv: '', expected: 'event' },
+            { name: 'reads HOG_RELEASE_MODE', option: undefined, hogEnv: 'symbol-set', expected: 'symbol-set' },
+            { name: 'prefers the explicit option', option: 'symbol-set', hogEnv: 'event', expected: 'symbol-set' },
+        ])('$name', ({ option, hogEnv, expected }) => {
             vi.stubEnv('HOG_RELEASE_MODE', hogEnv)
-            vi.stubEnv('POSTHOG_RELEASE_MODE', legacyEnv)
 
             const config = resolveConfig({
                 personalApiKey: 'phx_personal_key',
@@ -84,18 +56,12 @@ describe('resolveConfig', () => {
             expect(config.sourcemaps.releaseMode).toBe(expected)
         })
 
-        it("doesn't warn about posthog-cli's POSTHOG_RELEASE_MODE when sourcemaps are off", async () => {
-            // Another tool in the repository, such as a React Native build, may still run posthog-cli.
-            vi.stubEnv('POSTHOG_RELEASE_MODE', 'symbol-set')
-            const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
-            // A fresh module, because the cases above already used up the once-per-process warning.
-            vi.resetModules()
-            const { resolveConfig: freshResolveConfig } = await import('./config')
+        it("doesn't read HOG_RELEASE_MODE when sourcemaps are off", () => {
+            vi.stubEnv('HOG_RELEASE_MODE', 'events')
 
-            freshResolveConfig({ cliBinaryPath: '/tmp/hog', sourcemaps: { enabled: false } })
+            const config = resolveConfig({ cliBinaryPath: '/tmp/hog', sourcemaps: { enabled: false } })
 
-            expect(stderr).not.toHaveBeenCalled()
-            stderr.mockRestore()
+            expect(config.sourcemaps.releaseMode).toBe('event')
         })
 
         it('rejects an unknown release mode instead of silently binding to a release', () => {
@@ -125,6 +91,22 @@ describe('resolveConfig', () => {
         expect(config.personalApiKey).toBe('')
     })
 
+    it.each([
+        { name: 'envId', options: { envId: 'project-id' }, message: 'envId was removed. Rename it to projectId.' },
+        {
+            name: 'sourcemaps.project',
+            options: { projectId: 'project-id', sourcemaps: { project: 'web' } },
+            message: 'sourcemaps.project was removed. Rename it to sourcemaps.releaseName.',
+        },
+        {
+            name: 'sourcemaps.version',
+            options: { projectId: 'project-id', sourcemaps: { version: '1.0.0' } },
+            message: 'sourcemaps.version was removed. Rename it to sourcemaps.releaseVersion.',
+        },
+    ])('rejects the removed $name option from a JavaScript config', ({ options, message }) => {
+        expect(() => resolveConfig({ cliBinaryPath: '/tmp/hog', ...options } as PluginConfig)).toThrow(message)
+    })
+
     describe('cliBinaryPath', () => {
         let directory: string
 
@@ -145,15 +127,12 @@ describe('resolveConfig', () => {
             vi.restoreAllMocks()
         })
 
-        it('runs the installed hog with a warning when it points at posthog-cli', () => {
-            // posthog-cli rejects every command the plugins pass, so keeping it would fail a build that used
-            // to upload. A plugin from before hog passes its own posthog-cli the same way.
-            const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+        it('fails the build when it points at posthog-cli', () => {
+            const configured = fakeCli('posthog-cli 0.20.2')
 
-            const config = resolveConfig({ projectId: 'project-id', cliBinaryPath: fakeCli('posthog-cli 0.20.2') })
-
-            expect(config.cliBinaryPath).toBe(installedHogPath())
-            expect(stderr).toHaveBeenCalledWith(expect.stringContaining('cliBinaryPath points at posthog-cli'))
+            expect(() => resolveConfig({ projectId: 'project-id', cliBinaryPath: configured })).toThrow(
+                `cliBinaryPath points at posthog-cli (${configured})`
+            )
         })
 
         it('keeps a path to hog', () => {

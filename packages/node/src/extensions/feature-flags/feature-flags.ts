@@ -76,6 +76,7 @@ function definitionsFingerprint(flagData: FlagDefinitionCacheInput): string {
 }
 
 const SIXTY_SECONDS = 60 * 1000
+const FAILED_FIRST_LOAD_RETRY_BACKOFF = 5 * 1000
 
 // A definition with no runtime, or one from a server that does not know the field, reports the
 // default PostHog applies rather than a third "unknown" state callers would have to handle.
@@ -244,6 +245,9 @@ class FeatureFlagsPoller {
   // with what it installs. A string, so a provider that changes cache data in place cannot change it.
   private flagsEtagDefinitions?: string
   private nextFetchAllowedAt?: number
+  // With polling disabled, flag reads retry a failed first load no sooner than this.
+  private failedFirstLoadRetryAllowedAt?: number
+  private failedFirstLoadCount: number = 0
   private strictLocalEvaluation: boolean
   private flagDefinitionsLoadedAt?: number
   private onMinimalFlagCalledEvents?: (enabled: boolean) => void
@@ -1266,12 +1270,28 @@ class FeatureFlagsPoller {
       this.logMsgIfDebug(() => console.debug('[FEATURE FLAGS] Skipping fetch, in backoff period'))
       return
     }
+    // Reads still join an in-flight load (e.g. a manual refresh) during this backoff.
+    if (
+      !forceReload &&
+      !this.loadingPromise &&
+      this.failedFirstLoadRetryAllowedAt &&
+      Date.now() < this.failedFirstLoadRetryAllowedAt
+    ) {
+      this.logMsgIfDebug(() => console.debug('[FEATURE FLAGS] Skipping fetch, in failed first load backoff period'))
+      return
+    }
 
     if (!this.loadingPromise) {
       this.loadingPromise = this._loadFeatureFlags()
         .catch((err) => this.logMsgIfDebug(() => console.debug(`[FEATURE FLAGS] Failed to load feature flags: ${err}`)))
         .finally(() => {
           this.loadingPromise = undefined
+          // Cache-only readers send no definitions request, so they keep retrying the provider on every read.
+          if (this.pollingInterval === null && !this.loadedSuccessfullyOnce && this.personalApiKey) {
+            this.failedFirstLoadRetryAllowedAt =
+              Date.now() + Math.min(SIXTY_SECONDS, FAILED_FIRST_LOAD_RETRY_BACKOFF * 2 ** this.failedFirstLoadCount)
+            this.failedFirstLoadCount += 1
+          }
         })
     }
 
@@ -1298,7 +1318,8 @@ class FeatureFlagsPoller {
 
   /**
    * If a client is misconfigured with an invalid or improper API key, the polling interval is doubled each time
-   * until a successful request is made, up to a maximum of 60 seconds.
+   * until a successful request is made, up to a maximum of 60 seconds. A configured interval above 60 seconds
+   * is kept as it is, so that backing off never polls more often than normal.
    *
    * @returns The polling interval to use for the next request.
    */
@@ -1309,7 +1330,7 @@ class FeatureFlagsPoller {
       return interval
     }
 
-    return Math.min(SIXTY_SECONDS, interval * 2 ** this.backOffCount)
+    return Math.max(interval, Math.min(SIXTY_SECONDS, interval * 2 ** this.backOffCount))
   }
 
   /**

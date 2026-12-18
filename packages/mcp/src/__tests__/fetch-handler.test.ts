@@ -11,7 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { instrument, instrumentFetchHandler, withMcpSessionHeader } from '../index'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures, nextTurn } from './test-utils'
 
 /**
  * `instrumentFetchHandler()` against `instrument()`: the same MCP server, the same
@@ -256,11 +256,6 @@ const TRAFFIC: Array<{ message: JsonRpc; statefulSseOnly?: boolean }> = [
   },
 ]
 
-async function settle(): Promise<void> {
-  // Captures reach the sink a few microtasks after the reply, and SSE replies after the stream ends.
-  await new Promise((resolve) => setTimeout(resolve, 20))
-}
-
 async function run(mode: Mode, through: Through): Promise<{ replies: unknown; events: unknown }> {
   const capture = new EventCapture()
   await capture.start()
@@ -274,7 +269,7 @@ async function run(mode: Mode, through: Through): Promise<{ replies: unknown; ev
         continue
       }
       replies.push(await mcp.request(message))
-      await settle()
+      await waitForCaptures()
     }
     const normalize = normalizer()
     // One normalizer for both, so a session id in a reply and in an event get the same label.
@@ -389,7 +384,7 @@ describe('instrumentFetchHandler', () => {
         const body = new ReadableStream<Uint8Array>({
           async start(controller) {
             for (const chunk of chunks.filter(Boolean)) {
-              await new Promise((resolve) => setTimeout(resolve, 5))
+              await nextTurn()
               controller.enqueue(new TextEncoder().encode(chunk))
             }
             controller.close()
@@ -407,7 +402,7 @@ describe('instrumentFetchHandler', () => {
       expect(Object.keys(listing.result.tools[0].inputSchema.properties)).toEqual(
         expect.arrayContaining(['a', 'b', 'context'])
       )
-      await settle()
+      await waitForCaptures()
       expect(capture.findCapturesByEvent('$mcp_tools_list')).toHaveLength(1)
     })
 
@@ -433,7 +428,7 @@ describe('instrumentFetchHandler', () => {
       await expect(
         fetch(call({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'add', arguments: {} } }))
       ).rejects.toBe(failure)
-      await settle()
+      await waitForCaptures()
       expect(capture.findCapturesByEvent('$mcp_tool_call')).toEqual([
         expect.objectContaining({
           properties: expect.objectContaining({ $mcp_is_error: true, $mcp_error_message: 'connection reset' }),
@@ -459,7 +454,7 @@ describe('instrumentFetchHandler', () => {
       }
 
       expect(seen).toEqual(requests)
-      await settle()
+      await waitForCaptures()
       expect(capture.getCaptures()).toEqual([])
     })
 
@@ -477,7 +472,7 @@ describe('instrumentFetchHandler', () => {
       const request = new Request('http://localhost/upload', { method: 'POST', body, duplex: 'half' } as RequestInit)
 
       void fetch(request)
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
 
       expect(called).toBe(true)
     })
@@ -513,7 +508,7 @@ describe('instrumentFetchHandler', () => {
       await fetch(request)
 
       expect(seen).toEqual([{ request, length: big.length }])
-      await settle()
+      await waitForCaptures()
       expect(capture.getCaptures()).toEqual([])
     })
   })

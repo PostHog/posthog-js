@@ -12,7 +12,7 @@ import { runInNewContext } from 'node:vm'
 import { CallToolResultSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { instrument } from '../index'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 import { resetTodos, setupTestServerAndClient } from './test-utils/client-server-factory'
 
 let capture: EventCapture
@@ -48,7 +48,7 @@ describe('error capture on the tool-call path', () => {
     )
 
     expect(result.isError).toBe(true)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const event = capture.findEventsByResourceName('complete_todo').find((e) => e.isError)
     const exception = event?.error?.$exception_list?.[0]
@@ -78,7 +78,7 @@ describe('error capture on the tool-call path', () => {
 
     // Sanitization applies only to analytics and must not alter the MCP result.
     expect(result.content[0].text).toContain(projectToken)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const toolCall = capture
       .findCapturesByEvent('$mcp_tool_call')
@@ -135,7 +135,7 @@ describe('error capture on the tool-call path', () => {
       { method: 'tools/call', params: { name: 'fetch_invoice', arguments: {} } },
       CallToolResultSchema
     )
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const toolCall = capture
       .findCapturesByEvent('$mcp_tool_call')
@@ -158,7 +158,7 @@ describe('error capture on the tool-call path', () => {
     await client
       .request({ method: 'tools/call', params: { name: 'odd_failure', arguments: {} } }, CallToolResultSchema)
       .catch(() => undefined)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const [toolCall] = capture
       .findCapturesByEvent('$mcp_tool_call')
@@ -183,7 +183,7 @@ describe('error capture on the tool-call path', () => {
       { method: 'tools/call', params: { name: 'fetch_invoice', arguments: {} } },
       CallToolResultSchema
     )
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const toolCall = capture
       .findCapturesByEvent('$mcp_tool_call')
@@ -207,7 +207,7 @@ describe('error capture on the tool-call path', () => {
         { method: 'tools/call', params: { name: 'fetch_invoice', arguments: {} } },
         CallToolResultSchema
       )
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       const toolCall = capture
         .findCapturesByEvent('$mcp_tool_call')
@@ -240,7 +240,7 @@ describe('error capture on the tool-call path', () => {
       { method: 'tools/call', params: { name: 'add_todo', arguments: { text: 'ok', context: 'test' } } },
       CallToolResultSchema
     )
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const events = capture.findEventsByResourceName('add_todo')
     expect(events).toHaveLength(1)
@@ -310,7 +310,7 @@ describe('error capture on the tool-call path', () => {
     await client
       .request({ method: 'tools/call', params: { name: toolName, arguments: args } }, CallToolResultSchema)
       .catch(() => undefined)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const ofTool = (event: string) =>
       capture.findCapturesByEvent(event).filter((e) => e.properties.$mcp_tool_name === toolName)

@@ -369,7 +369,8 @@ export const _getCurrentEtag = internalQuery({
 // A self-rescheduling chain rather than a fixed-interval cron, so the runtime-only
 // `POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS` governs the cadence (see `crons.ts` for why a cron can't).
 
-export const DEFAULT_INTERVAL_SECONDS = 60
+export const DEFAULT_INTERVAL_SECONDS = 30
+const MINIMUM_INTERVAL_SECONDS = 5
 
 export function envFlagIsTrue(raw: string | undefined): boolean {
   const value = (raw ?? '').trim().toLowerCase()
@@ -383,18 +384,48 @@ function localEvaluationEnabled(): boolean {
   return !envFlagIsTrue(env.POSTHOG_DISABLE_LOCAL_EVALUATION)
 }
 
+// Every tick and supervisor run re-reads the interval, so each warning is logged once per isolate
+// rather than on every poll.
+const emittedPollingIntervalWarnings = new Set<string>()
+
+function warnPollingIntervalOnce(message: string): void {
+  if (emittedPollingIntervalWarnings.has(message)) return
+  emittedPollingIntervalWarnings.add(message)
+  console.warn(message)
+}
+
+// Exported for tests.
+export function resetPollingIntervalWarnings(): void {
+  emittedPollingIntervalWarnings.clear()
+}
+
 // Read at runtime, where the forwarded value is visible. String-typed on the wire, so an invalid
-// value warns and falls back rather than failing. Exported for tests.
-export function readPollingIntervalSeconds(): number {
+// value warns and falls back rather than failing. Returns null when `0` disables automatic polling.
+// Exported for tests.
+export function readPollingIntervalSeconds(): number | null {
   const raw = (env.POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS ?? '').trim()
   if (!raw) return DEFAULT_INTERVAL_SECONDS
   const parsed = Number(raw)
-  if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
-    console.warn(
-      `[PostHog] POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS="${raw}" is not a positive integer; ` +
+  if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+    warnPollingIntervalOnce(
+      `[PostHog] POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS="${raw}" is not an integer; ` +
         `falling back to ${DEFAULT_INTERVAL_SECONDS}s.`
     )
     return DEFAULT_INTERVAL_SECONDS
+  }
+  if (parsed === 0) {
+    warnPollingIntervalOnce(
+      '[PostHog] POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS is 0, so automatic flag definition polling is disabled. ' +
+        'Definitions refresh only when you call reloadFeatureFlags().'
+    )
+    return null
+  }
+  if (parsed < MINIMUM_INTERVAL_SECONDS) {
+    warnPollingIntervalOnce(
+      `[PostHog] POSTHOG_FLAGS_POLLING_INTERVAL_SECONDS ${parsed}s is below the minimum, so it was raised to ` +
+        `${MINIMUM_INTERVAL_SECONDS}s. Set it to 0 to disable automatic polling.`
+    )
+    return MINIMUM_INTERVAL_SECONDS
   }
   return parsed
 }
@@ -424,8 +455,10 @@ export const refreshLoop = internalMutation({
   args: {},
   handler: async (ctx) => {
     if (!localEvaluationEnabled()) return
+    const intervalSeconds = readPollingIntervalSeconds()
+    if (intervalSeconds === null) return
     await ctx.scheduler.runAfter(0, api.lib.refreshFlagDefinitions, {})
-    const nextId = await ctx.scheduler.runAfter(readPollingIntervalSeconds() * 1000, internal.lib.refreshLoop, {})
+    const nextId = await ctx.scheduler.runAfter(intervalSeconds * 1000, internal.lib.refreshLoop, {})
     await recordLoopJob(ctx, nextId)
   },
 })
@@ -439,6 +472,7 @@ export const ensureRefreshLoop = internalMutation({
   args: {},
   handler: async (ctx) => {
     if (!localEvaluationEnabled()) return
+    if (readPollingIntervalSeconds() === null) return
     const state = await ctx.db.query('refreshLoopState').first()
     if (state) {
       const job = await ctx.db.system.get(state.loopJobId)

@@ -9,7 +9,9 @@ import {
   hogStdio,
   MISSING_CREDENTIALS_WARNING,
   resolveCliBinaryPath,
+  sourcemapFailureMessage,
   spawnLocal,
+  undeletedSourcemapsMessage,
 } from '@posthog/plugin-utils'
 import { sep } from 'node:path'
 import { existsSync } from 'node:fs'
@@ -62,6 +64,12 @@ export interface ModuleOptions {
   publicKey: string
   debug?: boolean
   cliBinaryPath?: string
+  /**
+   * When the browser SDK loads. `'eager'` (default) bundles posthog-js into the entry chunk and initializes it before
+   * hydration. `'lazy'` loads posthog-js in a separate chunk once the app is ready, so `usePostHog()` returns
+   * `undefined` until then and autocapture and session recording start when it loads.
+   */
+  clientLoading?: 'eager' | 'lazy'
   clientConfig?: PostHogClientConfig
   serverConfig?: PostHogServerConfig
   sourcemaps: SourcemapsConfig | undefined
@@ -128,7 +136,9 @@ export default defineNuxtModule<ModuleOptions>({
       }
       throw new Error(problems.join(' '))
     }
-    addPlugin({ src: resolver.resolve('./runtime/vue-plugin'), mode: 'client' })
+    // Pick the plugin at build time: a runtime branch would keep the static posthog-js import in the entry chunk.
+    const clientPlugin = options.clientLoading === 'lazy' ? './runtime/vue-plugin-lazy' : './runtime/vue-plugin'
+    addPlugin({ src: resolver.resolve(clientPlugin), mode: 'client' })
     const nitroPlugin = Number.parseInt(getNuxtVersion(nuxt), 10) >= 5 ? 'nitro-plugin-v3' : 'nitro-plugin-v2'
     addServerPlugin(resolver.resolve(`./runtime/${nitroPlugin}`))
     addImportsDir(resolver.resolve('./runtime/composables'))
@@ -146,7 +156,9 @@ export default defineNuxtModule<ModuleOptions>({
       posthogServerConfig: options.serverConfig,
     })
 
-    if (!options.sourcemaps?.enabled || nuxt.options.dev) {
+    // `nuxt prepare` builds nothing, so a sourcemaps config error, such as a cliBinaryPath that points
+    // at posthog-cli, fails the build instead of the install.
+    if (!options.sourcemaps?.enabled || nuxt.options.dev || nuxt.options._prepare) {
       return
     }
 
@@ -194,8 +206,10 @@ export default defineNuxtModule<ModuleOptions>({
 
     const hogRunner = () => {
       const cliBinaryPath = resolveCliBinaryPath(options.cliBinaryPath || undefined)
-      const cliEnv = buildHogEnv(hogEnvOptions)
+      // Built on the first run, inside the hooks, so an error from it follows failOnError as an upload error does.
+      let cliEnv: NodeJS.ProcessEnv | undefined
       return async (args: string[]) => {
+        cliEnv ??= buildHogEnv(hogEnvOptions)
         await spawnLocal(cliBinaryPath, args, {
           env: cliEnv,
           cwd: process.cwd(),
@@ -295,13 +309,7 @@ export default defineNuxtModule<ModuleOptions>({
       // Maps that were neither uploaded nor deleted would ship, so this fails even with failOnError: false.
       if (undeleted) throw undeleted
       if (!failOnError || failure === undefined) return
-      const message = failure instanceof Error ? failure.message : String(failure)
-      throw new Error(
-        `PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): ${message}`,
-        {
-          cause: failure,
-        }
-      )
+      throw new Error(sourcemapFailureMessage(failure), { cause: failure })
     })
   },
 })
@@ -353,9 +361,7 @@ async function deleteSourcemaps(directory: string) {
       `Deleted ${results.length - undeleted.length} sourcemaps in ${directory} because they were not uploaded and deleteAfterUpload is enabled.`
     )
     if (undeleted.length > 0) {
-      return new Error(
-        `PostHog sourcemaps were not uploaded and could not be deleted, so the build was stopped to avoid publishing them: ${undeleted.join(', ')}`
-      )
+      return new Error(undeletedSourcemapsMessage(undeleted))
     }
   } catch (error) {
     console.error(`Failed to delete sourcemaps (${directory}):`, error)

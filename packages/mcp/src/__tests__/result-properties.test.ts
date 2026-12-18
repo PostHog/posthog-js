@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { instrument } from '../index'
 import type { MCPAnalyticsOptions, MCPRequestLike, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 import { setupTestServerAndClient } from './test-utils/client-server-factory'
 
 /**
@@ -45,8 +45,6 @@ async function callHighLevelTool(
     return error
   }
 }
-
-const flushCaptures = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20))
 
 const searchResult = {
   content: [{ type: 'text', text: 'No slots' }],
@@ -89,7 +87,7 @@ describe('resultProperties', () => {
       },
     }
     const result = await server._requestHandlers.get('tools/call')!(request, undefined)
-    await flushCaptures()
+    await waitForCaptures()
 
     expect(result).toEqual(searchResult)
     expect(resultProperties).toHaveBeenCalledTimes(1)
@@ -112,7 +110,7 @@ describe('resultProperties', () => {
       }
 
       await callTool(createServer({ resultProperties }, tool))
-      await flushCaptures()
+      await waitForCaptures()
     } finally {
       vi.useRealTimers()
     }
@@ -135,7 +133,7 @@ describe('resultProperties', () => {
     )
 
     await callTool(server)
-    await flushCaptures()
+    await waitForCaptures()
 
     expect(seen.find((properties) => '$mcp_tool_name' in properties)).toMatchObject({ search_status: 'no_results' })
     expect(toolCallProperties()).toMatchObject({ search_status: 'no_results' })
@@ -150,7 +148,7 @@ describe('resultProperties', () => {
     }))
 
     await callTool(server)
-    await flushCaptures()
+    await waitForCaptures()
 
     expect(resultProperties).toHaveBeenCalledTimes(1)
     expect(toolCallProperties()).toMatchObject({ search_status: 'upstream_down', $mcp_is_error: true })
@@ -163,7 +161,7 @@ describe('resultProperties', () => {
     })
 
     await expect(callTool(server)).rejects.toThrow('boom')
-    await flushCaptures()
+    await waitForCaptures()
 
     expect(resultProperties).not.toHaveBeenCalled()
     expect(toolCallProperties()).not.toHaveProperty('search_status')
@@ -189,7 +187,7 @@ describe('resultProperties', () => {
       if (!early) register()
 
       const result = await callHighLevelTool(server, 'search')
-      await flushCaptures()
+      await waitForCaptures()
 
       expect(result).toMatchObject({ isError: true })
       expect(resultProperties).toHaveBeenCalledTimes(1)
@@ -219,7 +217,7 @@ describe('resultProperties', () => {
     instrument(server, fakePostHog(), { resultProperties })
 
     await callHighLevelTool(server, 'search')
-    await flushCaptures()
+    await waitForCaptures()
 
     expect(resultProperties).toHaveBeenCalledTimes(1)
     expect(toolCallProperties()).toMatchObject({ search_status: 'upstream_down', $mcp_is_error: true })
@@ -243,7 +241,7 @@ describe('resultProperties', () => {
     await server._requestHandlers.get('tools/list')!({ method: 'tools/list', params: {} }, undefined)
 
     const result = await callTool(server)
-    await flushCaptures()
+    await waitForCaptures()
 
     expect(result).not.toEqual(searchResult)
     expect(seen).toEqual([searchResult])
@@ -260,7 +258,7 @@ describe('resultProperties', () => {
     instrument(server, fakePostHog(), { reportMissing: true, collectFeedback: true, resultProperties })
 
     await callHighLevelTool(server, name, args)
-    await flushCaptures()
+    await waitForCaptures()
 
     expect(resultProperties).not.toHaveBeenCalled()
     expect(capture.findCapturesByEvent('$mcp_tool_call')).toEqual([])
@@ -281,7 +279,7 @@ describe('resultProperties', () => {
     )
 
     await callTool(server, 'not_a_tool').catch(() => undefined)
-    await flushCaptures()
+    await waitForCaptures()
 
     expect(resultProperties).not.toHaveBeenCalled()
     expect(capture.findCapturesByEvent('$mcp_unknown_tool')).toHaveLength(1)
@@ -306,7 +304,7 @@ describe('resultProperties', () => {
       )
 
       expect(await callTool(server)).toEqual(searchResult)
-      await flushCaptures()
+      await waitForCaptures()
 
       expect(unhandled).toEqual([])
       expect(messages.some((message) => message.includes('resultProperties returned a promise'))).toBe(true)
@@ -328,7 +326,7 @@ describe('resultProperties', () => {
     })
     const failure = { content: [{ type: 'text', text: 'Unavailable' }], isError: true }
     const result = await callTool(createServer({ resultProperties }, async () => failure))
-    await flushCaptures()
+    await waitForCaptures()
 
     expect(result).toEqual(failure)
     const properties = toolCallProperties()
@@ -349,7 +347,7 @@ describe('resultProperties', () => {
     )
 
     await callTool(server, 'search', { query: 'tomorrow' })
-    await flushCaptures()
+    await waitForCaptures()
 
     expect(toolCallProperties()).toMatchObject({ search_status: 'from result', tenant: 'acme' })
     expect(toolCallProperties().$mcp_input_keys).toHaveLength(1)
@@ -372,7 +370,7 @@ describe('resultProperties', () => {
     )
 
     const result = await callTool(server)
-    await flushCaptures()
+    await waitForCaptures()
 
     expect(result).toEqual(searchResult)
     expect(toolCallProperties()).not.toHaveProperty('search_status')
@@ -390,7 +388,7 @@ describe('resultProperties', () => {
         { method: 'tools/call', params: { name: 'add_todo', arguments: { text: 'Count me' } } },
         CallToolResultSchema
       )
-      await flushCaptures()
+      await waitForCaptures()
 
       expect(resultProperties).toHaveBeenCalledWith({
         toolName: 'add_todo',

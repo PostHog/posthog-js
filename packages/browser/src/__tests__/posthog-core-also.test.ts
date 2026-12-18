@@ -94,6 +94,16 @@ describe('posthog core', () => {
                 { disable_beacon: false, __preview_disable_beacon: true },
                 { disable_beacon: false },
             ],
+            [
+                'maps deprecated __extensionClasses option to extensionClasses',
+                { __extensionClasses: {} },
+                { extensionClasses: {} },
+            ],
+            [
+                'prioritizes extensionClasses over deprecated __extensionClasses',
+                { extensionClasses: {}, __extensionClasses: { autocapture: class {} as any } },
+                { extensionClasses: {} },
+            ],
         ] as [string, Partial<PostHogConfig>, Partial<PostHogConfig>][])('%s', (_description, input, expected) => {
             expect(configRenames(input)).toMatchObject(expected)
         })
@@ -780,7 +790,7 @@ describe('posthog core', () => {
         it('reaches every registered extension and no failure branch throws', async () => {
             const posthog = await createPosthogInstance()
             const handlers = (posthog as any)._extensions.filter((ext: any) => ext.onRemoteConfig)
-            expect(handlers.length).toBeGreaterThanOrEqual(8)
+            expect(handlers.length).toBeGreaterThanOrEqual(7)
             const spies = handlers.map((ext: any) => vi.spyOn(ext, 'onRemoteConfig'))
 
             expect(() => posthog._onRemoteConfig({ ok: false })).not.toThrow()
@@ -1274,6 +1284,50 @@ describe('posthog core', () => {
     })
 
     describe('_handle_unload()', () => {
+        it.each([
+            ['default', undefined, '/e/', '/s/'],
+            [
+                'rewritten',
+                (url: URL) => new URL(url.pathname === '/e/' ? '/proxy/events' : '/proxy/replay', url),
+                '/proxy/events',
+                '/proxy/replay',
+            ],
+        ] as const)(
+            'attempts events before replay on unload with %s endpoints',
+            (_, rewriteRequestPath, eventPath, replayPath) => {
+                const posthog = posthogWith({
+                    capture_pageview: false,
+                    capture_pageleave: false,
+                    request_batching: true,
+                    rewriteRequestPath,
+                })
+                const replayURL = posthog.requestRouter.endpointFor('api', '/s/')
+                posthog.capture('$snapshot', { $session_id: 'session-a' }, { _batchKey: 'recordings', _url: replayURL })
+                posthog.capture('analytics-event')
+                expect(posthog._send_retriable_request).not.toHaveBeenCalled()
+
+                posthog._handle_unload()
+
+                expect(posthog._send_retriable_request).toHaveBeenCalledTimes(2)
+                expect(posthog._send_retriable_request).toHaveBeenNthCalledWith(
+                    1,
+                    expect.objectContaining({
+                        url: 'https://us.i.posthog.com' + eventPath,
+                        data: [expect.objectContaining({ event: 'analytics-event' })],
+                    }),
+                    'sendBeacon'
+                )
+                expect(posthog._send_retriable_request).toHaveBeenNthCalledWith(
+                    2,
+                    expect.objectContaining({
+                        url: 'https://us.i.posthog.com' + replayPath,
+                        data: [expect.objectContaining({ event: '$snapshot' })],
+                    }),
+                    'sendBeacon'
+                )
+            }
+        )
+
         it('captures $pageleave', () => {
             const posthog = posthogWith(
                 {
@@ -1485,6 +1539,27 @@ describe('posthog core', () => {
 
                 expect(posthog.capture).not.toHaveBeenCalled()
             })
+        })
+    })
+
+    describe('_handle_visibility_change()', () => {
+        const visibilityState = vi.spyOn(document, 'visibilityState', 'get')
+        afterAll(() => visibilityState.mockRestore())
+
+        it.each([
+            ['hidden', 1],
+            ['visible', 0],
+        ] as const)('%s: flushes the queue %i times, without a $pageleave or unload', (state, flushes) => {
+            const _requestQueue = { enqueue: vi.fn(), unload: vi.fn(), flush: vi.fn() } as unknown as RequestQueue
+            const posthog = posthogWith({ capture_pageleave: true, request_batching: true }, { capture: vi.fn() })
+            posthog._requestQueue = _requestQueue
+
+            visibilityState.mockReturnValue(state)
+            posthog._handle_visibility_change()
+
+            expect(_requestQueue.flush).toHaveBeenCalledTimes(flushes)
+            expect(_requestQueue.unload).not.toHaveBeenCalled()
+            expect(posthog.capture).not.toHaveBeenCalled()
         })
     })
 

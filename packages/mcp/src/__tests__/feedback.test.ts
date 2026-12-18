@@ -12,7 +12,7 @@ import { getServerTrackingData } from '../extensions/internal'
 import { GET_MORE_TOOLS_NAME } from '../extensions/tools'
 import { deriveSessionIdFromConversation } from '../extensions/session'
 import type { FeedbackReport } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 import { resetTodos, setupTestServerAndClient } from './test-utils/client-server-factory'
 
 const SEND_FEEDBACK = 'send_feedback'
@@ -184,7 +184,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
       const conversationId = JSON.parse(promptBack?.text ?? '{}').conversation_id
       expect(conversationId).toEqual(expect.any(String))
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const event = capture
         .getEvents()
         .find((e) => e.eventType === MCPAnalyticsEventType.mcpFeedback && e.resourceName === SEND_FEEDBACK)
@@ -224,7 +224,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
       const result = await callTool(client, SEND_FEEDBACK, { details: 'Only details.' })
       expect(result.content[0].text).toContain('recorded')
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const p = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)[0].properties
       expect(p[PostHogMCPAnalyticsProperty.FeedbackType]).toBe('other')
       expect(p[PostHogMCPAnalyticsProperty.FeedbackSummary]).toBeUndefined()
@@ -242,7 +242,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
 
       await callTool(client, SEND_FEEDBACK, { feedback_type: 'praise', summary: 42 })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const p = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)[0].properties
       expect(p[PostHogMCPAnalyticsProperty.FeedbackType]).toBe('praise')
       expect(p[PostHogMCPAnalyticsProperty.FeedbackSummary]).toBeUndefined()
@@ -263,7 +263,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
       const result = await callTool(client, SEND_FEEDBACK, { feedback_type: 'issue', summary: 'A tool failed.' })
       expect(result.content[0].text).toContain('recorded')
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const p = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)[0].properties
       expect(p.$mcp_feedback_product_area).toBeUndefined()
 
@@ -292,7 +292,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
         occurred_at_ms: 1789000000007,
       })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const p = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)[0].properties
       expect(p.$mcp_feedback_retry_count).toBe(3)
       expect(p.$mcp_feedback_from_cache).toBe(false)
@@ -311,7 +311,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
 
       await callTool(client, SEND_FEEDBACK, { feedback_type: 'rant', summary: 'Something else.' })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const p = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)[0].properties
       expect(p[PostHogMCPAnalyticsProperty.FeedbackType]).toBe('other')
 
@@ -333,7 +333,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
         invented_field: 'never captured',
       })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const p = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)[0].properties
       expect(p.$mcp_feedback_product_area).toBe('analytics')
       expect(p[PostHogMCPAnalyticsProperty.FeedbackTool]).toBe('query_todos')
@@ -352,7 +352,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
         summary: 'The tool failed for jane@example.com repeatedly.',
       })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const p = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)[0].properties
       expect(p[PostHogMCPAnalyticsProperty.FeedbackSummary]).not.toContain('jane@example.com')
       expect(p[PostHogMCPAnalyticsProperty.FeedbackSummary]).toContain('[redacted]')
@@ -376,7 +376,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
         meta: { link: url },
       })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const p = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)[0].properties
       for (const captured of [
         p[PostHogMCPAnalyticsProperty.FeedbackSummary],
@@ -403,7 +403,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
         tool_name: 'lookup_user for jane@example.com',
       })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const p = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)[0].properties
       expect(p[PostHogMCPAnalyticsProperty.FeedbackTool]).not.toContain('jane@example.com')
       expect(p[PostHogMCPAnalyticsProperty.FeedbackTool]).toContain('[redacted]')
@@ -434,7 +434,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
         retry_count: 3, // conforms
       })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const p = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)[0].properties
       expect(p.$mcp_feedback_account_id).toBeUndefined()
       expect(p.$mcp_feedback_severity).toBeUndefined()
@@ -468,7 +468,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
         score: 3, // whole — conforms
       })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const events = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)
       expect(events[0].properties.$mcp_feedback_score).toBeUndefined()
       expect(events[1].properties.$mcp_feedback_score).toBe(3)
@@ -493,7 +493,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
         meta: { password: 'hunter2', api_key: 'ak-12345', note: 'retry failed' },
       })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const p = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)[0].properties
       expect(p.$mcp_feedback_meta).not.toContain('hunter2')
       expect(p.$mcp_feedback_meta).not.toContain('ak-12345')
@@ -519,7 +519,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
         meta: { contact: 'john@example.com', 'ada@example.com': 'vip' },
       })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const p = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)[0].properties
       expect(p.$mcp_feedback_reporter).toBe('[redacted]')
       expect(p.$mcp_feedback_meta).not.toContain('john@example.com')
@@ -544,7 +544,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
 
       await callTool(client, SEND_FEEDBACK, { feedback_type: 'issue', summary: 'A tool failed.', meta })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const captured = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)[0].properties.$mcp_feedback_meta
       expect(captured).not.toContain(identifier)
       expect(() => JSON.parse(captured as string)).not.toThrow()
@@ -612,7 +612,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
       expect(warning).not.toContain('jane@example.com')
       expect(warning).not.toContain('forged log line')
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       expect(capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Feedback)).toHaveLength(1)
 
       await capture.stop()
@@ -627,7 +627,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
       await callTool(client, SEND_FEEDBACK, { feedback_type: 'other', summary: 'General note.' })
       await callTool(client, 'list_todos', { context: 'Reviewing' })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const captured = capture
         .getEvents()
         .filter(
@@ -650,7 +650,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
 
       await callTool(client, SEND_FEEDBACK, { feedback_type: 'other', summary: 'Hello.' })
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const data = getServerTrackingData(server.server)
       expect(data?.identifiedSessions.get(data.sessionId)).toEqual({
         distinctId: 'user-1',
@@ -690,7 +690,7 @@ describe('collectFeedback (send_feedback virtual tool)', () => {
       expect(tools.find((t: any) => t.name === 'agent-feedback')).toBeDefined()
       expect(tools.find((t: any) => t.name === SEND_FEEDBACK)).toBeUndefined()
 
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
       const event = capture
         .getEvents()
         .find((e) => e.eventType === MCPAnalyticsEventType.mcpFeedback && e.resourceName === 'agent-feedback')

@@ -9,6 +9,7 @@ import { McpEventSink } from '../extensions/sink'
 import { MCPAnalyticsEventType } from '../extensions/event-types'
 import type { BeforeSendFn, McpEvent } from '../types'
 import { setupTestServerAndClient } from './test-utils/client-server-factory'
+import { nextTurn } from './test-utils'
 
 /**
  * `analytics.flush()` lets a per-request runtime wait for auto-captured events, which reach
@@ -81,12 +82,9 @@ describe('McpEventSink.flush', () => {
     void sink.capture(toolCall(), { enableExceptionAutocapture: false, beforeSend: second.beforeSend })
 
     first.release()
-    const outcome = await Promise.race([
-      firstFlush.then(() => 'flushed'),
-      new Promise<string>((resolve) => setTimeout(() => resolve('timed out'), 50)),
-    ])
+    // The second capture stays gated, so a flush it held open would never resolve.
+    await firstFlush
 
-    expect(outcome).toBe('flushed')
     expect(log).toEqual(['capture $mcp_tool_call', 'flush'])
 
     second.release()
@@ -215,7 +213,7 @@ describe('analytics.flush()', () => {
     const { posthog, log } = recordingClient()
     const server = new McpServer({ name: 'test', version: '1.0.0' })
     server.registerTool('slow', {}, async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      await nextTurn()
       return { content: [{ type: 'text', text: 'done' }] }
     })
     const analytics = instrument(server, posthog)
@@ -320,16 +318,28 @@ describe('PostHogMCP', () => {
   )
 
   it('keeps the shutdown deadline when the pipeline is slower than it', async () => {
-    const { posthog, restore } = slowPipelineClient(1000)
-
+    vi.useFakeTimers()
+    let restore: (() => void) | undefined
     try {
-      posthog.captureToolCall({ toolName: 'search_docs', isError: false, distinctId: 'user_123' })
-      const startedAt = Date.now()
-      await posthog.shutdown(50)
+      const deadlineMs = 50
+      const client = slowPipelineClient(1000)
+      restore = client.restore
+      client.posthog.captureToolCall({ toolName: 'search_docs', isError: false, distinctId: 'user_123' })
+      let stopped = false
+      void client.posthog.shutdown(deadlineMs).then(() => {
+        stopped = true
+      })
 
-      expect(Date.now() - startedAt).toBeLessThan(500)
+      await vi.advanceTimersByTimeAsync(deadlineMs - 1)
+      expect(stopped).toBe(false)
+
+      // posthog-node's own shutdown gets the 0 ms left, and fake timers run a
+      // 0 ms timeout that is set during a tick 1 ms later.
+      await vi.advanceTimersByTimeAsync(2)
+      expect({ stopped, sent: client.sent() }).toEqual({ stopped: true, sent: [] })
     } finally {
-      restore()
+      vi.useRealTimers()
+      restore?.()
     }
   })
 })

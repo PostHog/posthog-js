@@ -10,7 +10,7 @@ import {
   type TransportIdentity,
 } from '../extensions/transport-identity'
 import type { CompatibleRequestHandlerExtra, McpEvent, MCPRequestLike, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 // The surface disambiguation this feature exists for: `clientInfo.name` is
 // `claude-code` for every Anthropic surface, and only the parenthetical differs.
@@ -21,10 +21,6 @@ type HeaderBag = Record<string, string | string[] | undefined>
 
 function extraWith(headers: HeaderBag): CompatibleRequestHandlerExtra {
   return { requestInfo: { headers } }
-}
-
-function flushCaptures(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 50))
 }
 
 describe('transport-identity (HTTP request headers)', () => {
@@ -175,7 +171,7 @@ describe('transport-identity (HTTP request headers)', () => {
       await invoke(server, method, request, {
         requestInfo: { headers: { [CLIENT_USER_AGENT_HEADER]: CLI_USER_AGENT, [VENDOR_CLIENT_HEADER]: 'claude-code' } },
       })
-      await flushCaptures()
+      await waitForCaptures()
 
       const payload = capture.findCapturesByEvent(eventName)[0]
       expect(payload?.properties).toMatchObject({
@@ -189,7 +185,7 @@ describe('transport-identity (HTTP request headers)', () => {
       async (eventName, method, request) => {
         const server = createServer()
         await invoke(server, method, request)
-        await flushCaptures()
+        await waitForCaptures()
 
         const payload = capture.findCapturesByEvent(eventName)[0]
         expect(payload).toBeDefined()
@@ -206,7 +202,7 @@ describe('transport-identity (HTTP request headers)', () => {
         { method: 'tools/call', params: { name: 'echo', arguments: {} } },
         extraWith({ [CLIENT_USER_AGENT_HEADER]: 'x'.repeat(10_000) })
       )
-      await flushCaptures()
+      await waitForCaptures()
 
       const userAgent = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.ToolCall)[0]?.properties[
         PostHogMCPAnalyticsProperty.ClientUserAgent
@@ -224,7 +220,7 @@ describe('transport-identity (HTTP request headers)', () => {
           extraWith({ [CLIENT_USER_AGENT_HEADER]: CLI_USER_AGENT, [VENDOR_CLIENT_HEADER]: 'claude-code' })
         )
       ).rejects.toThrow('tool failed')
-      await flushCaptures()
+      await waitForCaptures()
 
       expect(capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.Exception)[0]?.properties).toMatchObject({
         [PostHogMCPAnalyticsProperty.ClientUserAgent]: CLI_USER_AGENT,
@@ -248,7 +244,7 @@ describe('transport-identity (HTTP request headers)', () => {
           extraWith({ [CLIENT_USER_AGENT_HEADER]: VSCODE_USER_AGENT })
         ),
       ])
-      await flushCaptures()
+      await waitForCaptures()
 
       const toolCalls = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.ToolCall)
       const userAgentOf = (toolName: string) =>
@@ -311,7 +307,7 @@ describe('transport-identity (HTTP request headers)', () => {
       ],
     ])('stamps what the host passes on %s', async (eventName, emit) => {
       emit()
-      await flushCaptures()
+      await waitForCaptures()
 
       expect(capture.findCapturesByEvent(eventName)[0]?.properties).toMatchObject({
         [PostHogMCPAnalyticsProperty.ClientUserAgent]: CLI_USER_AGENT,
@@ -321,7 +317,7 @@ describe('transport-identity (HTTP request headers)', () => {
 
     it('omits both properties when the host passes neither', async () => {
       posthog.captureToolCall({ toolName: 'execute-sql' })
-      await flushCaptures()
+      await waitForCaptures()
 
       const properties = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.ToolCall)[0]?.properties
       expect(properties).not.toHaveProperty(PostHogMCPAnalyticsProperty.ClientUserAgent)
@@ -344,7 +340,7 @@ describe('transport-identity (HTTP request headers)', () => {
         clientUserAgent: supplied as string | undefined,
         vendorClient: supplied as string | undefined,
       })
-      await flushCaptures()
+      await waitForCaptures()
 
       const properties = capture.findCapturesByEvent(PostHogMCPAnalyticsEvent.ToolCall)[0]?.properties
       if (expected === undefined) {
