@@ -810,12 +810,13 @@ export class SessionRecorder {
         } finally {
             this._restarting = false
         }
+        const overflowedDuringStart = this._flushHold.status === 'held' && this._flushHold.overflowed
         this._flushHold = holdNextEpoch
             ? {
                   status: 'held',
                   reason: 'no_interaction_since_session_rotated',
                   shipsOnUnload: false,
-                  overflowed: false,
+                  overflowed: overflowedDuringStart,
               }
             : { status: 'open' }
     }
