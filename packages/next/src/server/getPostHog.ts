@@ -3,6 +3,7 @@ import { inertSpan, isFunction, isNull, type Span, type StartSpanOptions } from 
 import { FeatureFlagEvaluations, type PostHog, type PostHogOptions, type IPostHog } from 'posthog-node'
 import { cookies, headers } from 'next/headers.js'
 import { getOrCreateNodeClient } from './clientCache.node.js'
+import { awaitRequestIO } from './requestIO.js'
 import { readPostHogCookie, isOptedOut, type ConsentConfig } from '../shared/cookie.js'
 import { resolveProjectToken, resolveHostOrDefault } from '../shared/config.js'
 import { readTracingHeaders, buildContextData } from '../shared/tracing-headers.js'
@@ -421,6 +422,7 @@ export async function resolvePostHogRequest(
     }
 
     const cookieStore = await cookies()
+    await awaitRequestIO()
 
     if (isOptedOut(cookieStore, resolvedProjectToken, consent)) {
         return { client, optedOut: true }
