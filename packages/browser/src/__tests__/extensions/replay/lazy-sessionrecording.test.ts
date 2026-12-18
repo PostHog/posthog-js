@@ -5544,7 +5544,10 @@ describe('Lazy SessionRecording', () => {
                 it('restarts recording if the session is rotated because session has been inactive for 30 minutes', () => {
                     const startingSessionId = sessionManager['_getSessionId']()[1]
 
-                    sessionRecording['_lazyLoadedSessionRecording'].stop = vi.fn()
+                    const endEpochSpy = vi.spyOn(
+                        sessionRecording['_lazyLoadedSessionRecording'] as any,
+                        '_endEpochForRotation'
+                    )
                     sessionRecording['_lazyLoadedSessionRecording'].start = vi.fn()
 
                     emitAtDateTime(startingDate)
@@ -5568,14 +5571,17 @@ describe('Lazy SessionRecording', () => {
                     emitAtDateTime(inactivityThresholdLater)
 
                     expect(sessionManager['_getSessionId']()[1]).not.toEqual(startingSessionId)
-                    expect(sessionRecording['_lazyLoadedSessionRecording'].stop).toHaveBeenCalled()
+                    expect(endEpochSpy).toHaveBeenCalled()
                     expect(sessionRecording['_lazyLoadedSessionRecording'].start).toHaveBeenCalled()
                 })
 
                 it('restarts recording if the session is rotated because max time has passed', () => {
                     const startingSessionId = sessionManager['_getSessionId']()[1]
 
-                    sessionRecording['_lazyLoadedSessionRecording'].stop = vi.fn()
+                    const endEpochSpy = vi.spyOn(
+                        sessionRecording['_lazyLoadedSessionRecording'] as any,
+                        '_endEpochForRotation'
+                    )
                     sessionRecording['_lazyLoadedSessionRecording'].start = vi.fn()
 
                     emitAtDateTime(startingDate)
@@ -5613,7 +5619,7 @@ describe('Lazy SessionRecording', () => {
 
                     expect(sessionManager['_getSessionId']()[1]).not.toEqual(startingSessionId)
 
-                    expect(sessionRecording['_lazyLoadedSessionRecording'].stop).toHaveBeenCalled()
+                    expect(endEpochSpy).toHaveBeenCalled()
                     expect(sessionRecording['_lazyLoadedSessionRecording'].start).toHaveBeenCalled()
                 })
             })
@@ -6411,6 +6417,39 @@ describe('Lazy SessionRecording', () => {
                 expect(documentRemoveEventListener).toHaveBeenCalledWith(type, callback)
             }
             expect(documentRemoveEventListener).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+        })
+
+        it('keeps instance-scoped listeners attached across session rotation while re-ordering pagehide', () => {
+            sessionRecording.onRemoteConfig(
+                makeFlagsResponse({
+                    sessionRecording: {
+                        endpoint: '/s/',
+                    },
+                })
+            )
+            const lazy = sessionRecording['_lazyLoadedSessionRecording']!
+            const initialSessionListener = lazy['_onSessionIdListener']
+            const initialForcedIdleListener = lazy['_onSessionIdleResetForcedListener']
+            const initialPageViewHook = lazy['_removePageViewCaptureHook']
+
+            const windowRemoveEventListener = vi.spyOn(window, 'removeEventListener')
+            const documentRemoveEventListener = vi.spyOn(document, 'removeEventListener')
+
+            sessionManager['_sessionIdChangedHandlers'].forEach((handler) => {
+                handler('rotated-session-id', 'rotated-window-id', {
+                    noSessionId: false,
+                    activityTimeout: true,
+                    sessionPastMaximumLength: false,
+                })
+            })
+
+            // pagehide is removed so start() re-registers it after rrweb's own pagehide listener,
+            // while instance-scoped DOM and PostHog/SessionManager listeners stay attached
+            expect(windowRemoveEventListener.mock.calls.map(([type]) => type)).toEqual(['pagehide'])
+            expect(documentRemoveEventListener).not.toHaveBeenCalled()
+            expect(lazy['_onSessionIdListener']).toBe(initialSessionListener)
+            expect(lazy['_onSessionIdleResetForcedListener']).toBe(initialForcedIdleListener)
+            expect(lazy['_removePageViewCaptureHook']).toBe(initialPageViewHook)
         })
 
         it('retains visibility history while the lazy recorder is stopped', () => {

@@ -1262,7 +1262,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // any epoch that starts without confirmed user activity is held until there's
         // evidence someone cares (interaction, event trigger, or explicit override) —
         // a tab nobody touches (prefetch, background load) must not ship a billable
-        // recording. Rotation-born epochs re-set this in _restartForSessionIdChange
+        // recording. Rotation-born epochs re-set this in _rotateEpoch
         // after this returns. Guarded on isStarted so a re-entrant start() on a live
         // held recorder (e.g. a remote-config refresh) cannot release a hold that only
         // interaction evidence should release.
@@ -1566,7 +1566,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             // deterministic restart regardless of idle state, blocked URLs, or stopped state,
             // while preserving the exact event sequence:
             // old:$session_ending -> new:Meta -> new:FullSnapshot -> new:config -> new:$session_id_change -> new:$session_starting.
-            this._restartForSessionIdChange(oldSessionId !== sessionId)
+            this._rotateEpoch(oldSessionId !== sessionId)
 
             if (!this.isStarted) {
                 this._sessionId = sessionId
@@ -1597,7 +1597,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
     }
 
-    private _teardown(preserveStyleRuleSourceHandoff = false) {
+    private _teardown() {
         window?.removeEventListener('beforeunload', this._onBeforeUnload)
         window?.removeEventListener('pagehide', this._onPageHide)
         window?.removeEventListener('offline', this._onOffline)
@@ -1619,7 +1619,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
         this._strategy?.stop()
 
-        this._stopRecordingProducers(preserveStyleRuleSourceHandoff)
+        this._stopRecordingProducers(false)
 
         this._invalidateCompressionQueue()
     }
@@ -1850,7 +1850,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         return true
     }
 
-    stop(preserveStyleRuleSourceHandoff = false) {
+    stop() {
         this._stopGeneration += 1
         // the rotation restart keeps the next-session listener: when that restart is refused, the
         // next session checks again
@@ -1862,12 +1862,9 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         // stylesheet mutations through the emit path, and they must reach the
         // buffer (or the compression queue, checked next) before the final
         // flush below, or they are cleared unshipped.
-        this._stopRecordingProducers(preserveStyleRuleSourceHandoff)
+        this._stopRecordingProducers(false)
 
-        // a rotation's synchronous start() would invalidate a deferred drain, destroying the old session's tail
-        if (this._isRestartingForSessionIdChange) {
-            this._drainCompressionQueueSync()
-        } else if (this._stopAfterCompressionQueueDrains()) {
+        if (this._stopAfterCompressionQueueDrains()) {
             return
         }
 
@@ -1876,7 +1873,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._flushBuffer()
         this._clearOrCarryHeldBuffer()
         this._releaseHoldAfterStop()
-        this._teardown(preserveStyleRuleSourceHandoff)
+        this._teardown()
         logger.info('stopped')
     }
 
@@ -1887,24 +1884,19 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     // discarded recorder keeps reporting a stale $sdk_debug_replay_flush_hold_reason on later
     // captured events, because the sdkDebugProperties getter still runs after stop() (the recorder
     // is torn down, not dropped).
-    // During a rotation restart, preserveLogDedup keeps _lastLoggedFlushHold: start() sets a
-    // transient fresh-start hold that _restartForSessionIdChange immediately overwrites with the
-    // real rotation reason. Explicit stops clear the key so a later held epoch logs again.
     private _releaseHoldAfterStop() {
-        this._setFlushHold(undefined, { preserveLogDedup: this._isRestartingForSessionIdChange })
+        this._setFlushHold(undefined)
         this._heldEpochShipsOnUnload = false
     }
 
     // Runs after the final flush, so a non-empty buffer under a hold is data that never shipped.
-    // Rotations still discard it, because the next epoch belongs to another session. An opt-out
-    // keeps it: it was recorded with consent, and it ships only if a later epoch adopts it and is released.
+    // An opt-out keeps it: it was recorded with consent, and it ships only if a later epoch adopts
+    // it and is released. Rotations discard their held buffer directly in _endEpochForRotation().
     private _clearOrCarryHeldBuffer() {
         // a core older than this recorder never reports a later opt-out or user switch, so its
         // held data is discarded as it was before held data could be saved
         const mustDiscard =
-            this._isRestartingForSessionIdChange ||
-            this._discardHeldBufferOnStop ||
-            !isFunction(this._instance.sessionRecording?.discardHeldDataOnStop)
+            this._discardHeldBufferOnStop || !isFunction(this._instance.sessionRecording?.discardHeldDataOnStop)
         const pending = this._pendingHeldStop
         this._pendingHeldStop = undefined
         if (mustDiscard) {
@@ -2014,12 +2006,49 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._flushBuffer()
     }
 
-    // ordering matters: the hold is set after stop() (so the stop discards or ships the
-    // old epoch per its own flag) and after start() (whose fresh-start reset would
+    // End the outgoing session's epoch during rotation without tearing down instance-scoped
+    // listeners (beforeunload, offline/online, visibilitychange, storage, $pageview hook, and
+    // session manager listeners). Only session-scoped state, producers, strategy, and pagehide
+    // (which must re-register after rrweb's own pagehide listener) are torn down here.
+    private _endEpochForRotation() {
+        this._stopGeneration += 1
+        this._checkOptOut()
+        // Stop rrweb first so any deferred stylesheet mutations flush synchronously into the
+        // old session's buffer / compression queue before we drain and flush below.
+        this._stopRecordingProducers(true)
+
+        // Synchronous drain: the upcoming start() invalidates the compression queue, so a
+        // deferred async drain would destroy the old session's tail.
+        this._drainCompressionQueueSync()
+        this._flushBuffer()
+
+        // Rotations never carry a held buffer into the next session.
+        this._pendingHeldStop = undefined
+        this._heldBufferCarriedAcrossStop = undefined
+        this._clearBuffer()
+
+        // Preserve _lastLoggedFlushHold across the transient fresh-start hold in start().
+        this._setFlushHold(undefined, { preserveLogDedup: true })
+        this._heldEpochShipsOnUnload = false
+
+        clearInterval(this._fullSnapshotTimer)
+        this._clearFlushBufferTimer()
+        // Remove pagehide so start() re-registers it after rrweb's own pagehide listener.
+        window?.removeEventListener('pagehide', this._onPageHide)
+
+        this._removeEventTriggerCaptureHook?.()
+        this._removeEventTriggerCaptureHook = undefined
+        this._strategy?.stop()
+
+        this._invalidateCompressionQueue()
+    }
+
+    // ordering matters: the hold is set after _endEpochForRotation() (so the old epoch flushes
+    // or discards per its own flag) and after start() (whose fresh-start reset would
     // otherwise clobber it); no flush can run synchronously in between
     private _isRestartingForSessionIdChange = false
 
-    private _restartForSessionIdChange(sessionIdChanged: boolean) {
+    private _rotateEpoch(sessionIdChanged: boolean) {
         // a rotation born without interaction holds its epoch and starts it in the 'unknown'
         // state; an epoch never restarts confirmed idle (the emit path can adopt a rotation
         // with _isIdle === true, since confirmed-idle emits still run the 24-hour cap check)
@@ -2043,11 +2072,11 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             },
         }
         this._styleRuleSourceHandoff = cancellation
-        const restart = () => {
-            this.stop(true)
+        const rotate = () => {
+            this._endEpochForRotation()
             // Clear conditional persistence (sampling/trigger overrides) AFTER the old epoch's
-            // final flush in stop(true) so a forced-in session does not lose its override before
-            // its buffered tail ships.
+            // final flush in _endEpochForRotation() so a forced-in session does not lose its
+            // override before its buffered tail ships.
             this._clearConditionalRecordingPersistence()
             if (
                 cancellation.cancelled ||
@@ -2055,6 +2084,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 this._instance.has_opted_out_capturing()
             ) {
                 cancellation.cancel()
+                this._teardown()
+                logger.info('stopped')
                 return
             }
             // cost metrics are per-session; reset them only after the old recorder has
@@ -2082,6 +2113,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             ) {
                 cancellation.cancel()
                 this.discard({ discardProducerEvents: true })
+            } else if (!this.isStarted && !this._rrwebStartInProgress && !rrwebOwnedByOther(this)) {
+                // start() bailed out (e.g. missing remote config or rrweb failed); finish full
+                // teardown so the instance listeners preserved by _endEpochForRotation() do not leak.
+                this._teardown()
             }
         }
         try {
@@ -2089,17 +2124,17 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             if (handoff && this._stopRrweb) {
                 handoff(this._stopRrweb, (cancel) => {
                     cancelSources = cancel
-                    restart()
+                    rotate()
                 })
             } else {
-                restart()
+                rotate()
             }
         } finally {
             this._styleRuleSourceHandoff = previousHandoff
             this._isRestartingForSessionIdChange = wasRestarting
         }
-        // a refused restart has no epoch to hold
-        if (cancellation.cancelled || (!this.isStarted && rrwebOwnedByOther(this))) {
+        // a cancelled or refused rotation has no epoch to hold
+        if (cancellation.cancelled || !this.isStarted) {
             return
         }
         this._setFlushHold(holdNextEpoch ? 'no_interaction_since_session_rotated' : undefined)
@@ -2122,7 +2157,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
         // Inside a rotation restart, start() sets a transient fresh-start hold that
-        // _restartForSessionIdChange overwrites with the real rotation reason on its next line
+        // _rotateEpoch overwrites with the real rotation reason on its next line
         // (with this flag already cleared). Defer the log and dedup bookkeeping to that
         // authoritative call, so a held rotation logs once, under the reason that actually sticks,
         // instead of also emitting a mislabelled fresh-start line for the same epoch.
@@ -3386,7 +3421,7 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._sessionId = sessionId
 
         if (sessionIdChanged || windowIdChanged) {
-            this._restartForSessionIdChange(sessionIdChanged)
+            this._rotateEpoch(sessionIdChanged)
         } else {
             if (isUserInteraction) {
                 // first interaction within a held session ships the buffer, playable from t=0
