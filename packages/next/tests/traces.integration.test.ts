@@ -194,11 +194,9 @@ describe('Next.js built-in spans without OpenTelemetry', () => {
         expect(outer).toBeDefined()
         expect(inner).toBeDefined()
 
-        // Inner span nested under outer across await and separate getPostHog() calls
         expect(inner.traceId).toBe(outer.traceId)
         expect(inner.parentSpanId).toBe(outer.spanId)
 
-        // Both spans carry trusted distinctId and sessionId
         for (const span of [outer, inner]) {
             expect(getAttr(span, 'posthogDistinctId')).toBe('auth-user-42')
             expect(getAttr(span, 'sessionId')).toBe('sess-app-123')
