@@ -1,3 +1,5 @@
+import 'server-only'
+
 export { PostHogProvider } from './app/PostHogProvider.js'
 export { createPostHog } from './server/createPostHog.js'
 export { captureRequestError, createOnRequestError, onRequestError, withPostHogProxy } from './server/onRequestError.js'

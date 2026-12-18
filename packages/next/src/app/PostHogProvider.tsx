@@ -4,16 +4,18 @@ import { isUndefined } from '@posthog/core'
 import { ClientPostHogProvider } from '../client/ClientPostHogProvider.js'
 import { cookies } from 'next/headers.js'
 import type { PostHogOptions } from 'posthog-node'
-import { getOrCreateNodeClient } from '../server/clientCache.node.js'
+import { getOrCreateNodeClient, getRegisteredNodeHost, resolveNodeProjectToken } from '../server/clientCache.node.js'
 import {
     NEXTJS_CLIENT_DEFAULTS,
     getProjectTokenOption,
     isUsableClientProjectToken,
-    resolveHostOrDefault,
-    resolveProjectToken,
+    normalizeConfigValue,
+    resolveHost,
     resolveUiHost,
+    sanitizePublicRegisteredHost,
     type ProjectTokenOptions,
 } from '../shared/config.js'
+import { DEFAULT_API_HOST } from '../shared/constants.js'
 import { readPostHogCookie, isOptedOut } from '../shared/cookie.js'
 
 type AllFlagsOptions = {
@@ -39,7 +41,13 @@ export interface BootstrapFlagsConfig {
 export interface PostHogProviderProps extends ProjectTokenOptions {
     /** Optional posthog-js configuration overrides. */
     clientOptions?: Partial<PostHogConfig>
-    /** Options passed to the posthog-node client used for server-side flag evaluation. */
+    /**
+     * Options passed to the posthog-node client used for server-side flag evaluation.
+     *
+     * @deprecated Configure shared `posthog-node` options once via `registerPostHog({ serverOptions })`
+     * in `instrumentation.ts` (supported out of the box in Next.js 15+, and in Next.js 13.2–14 with
+     * `experimental: { instrumentationHook: true }`) and omit `serverOptions` here.
+     */
     serverOptions?: Partial<PostHogOptions>
     /**
      * Enable server-side feature flag evaluation for bootstrap.
@@ -77,13 +85,22 @@ export async function PostHogProvider({
     children,
     ...tokenOptions
 }: PostHogProviderProps) {
-    const projectToken = resolveProjectToken(getProjectTokenOption(tokenOptions))
+    const projectToken = resolveNodeProjectToken(getProjectTokenOption(tokenOptions))
     if (!projectToken || !isUsableClientProjectToken(projectToken)) {
         return <>{children}</>
     }
 
-    const host = resolveHostOrDefault(clientOptions?.api_host)
-    const uiHost = resolveUiHost(host, clientOptions?.ui_host)
+    const explicitOrEnvHost = resolveHost(clientOptions?.api_host)
+    const rawRegisteredHost = getRegisteredNodeHost(projectToken)
+    const registeredHost = sanitizePublicRegisteredHost(rawRegisteredHost)
+    if (!explicitOrEnvHost && rawRegisteredHost && !registeredHost) {
+        // oxlint-disable-next-line no-console
+        console.warn(
+            '[PostHog Next.js] Registered server host is not safe to forward to the browser (e.g., contains URL credentials or uses a non-http(s) scheme) — set NEXT_PUBLIC_POSTHOG_HOST or clientOptions.api_host.'
+        )
+    }
+    const host = explicitOrEnvHost ?? registeredHost ?? DEFAULT_API_HOST
+    const uiHost = resolveUiHost(host, clientOptions?.ui_host, registeredHost)
     const resolvedOptions: Partial<PostHogConfig> = {
         ...NEXTJS_CLIENT_DEFAULTS,
         ...clientOptions,
@@ -179,9 +196,16 @@ async function evaluateFlags(
         return undefined
     }
 
-    const host = resolveHostOrDefault(serverOptions?.host)
-    const nodeOptions: Partial<PostHogOptions> = { ...serverOptions, ...(host ? { host } : {}) }
-    const client = await getOrCreateNodeClient(projectToken, nodeOptions)
+    const explicitHost = normalizeConfigValue(serverOptions?.host)
+    const { host: _ignoredHost, ...restServerOptions } = serverOptions ?? {}
+    const nodeOptions: Partial<PostHogOptions> | undefined =
+        serverOptions || explicitHost
+            ? {
+                  ...restServerOptions,
+                  ...(explicitHost ? { host: explicitHost } : {}),
+              }
+            : undefined
+    const client = await getOrCreateNodeClient(projectToken, nodeOptions, { callerLabel: 'PostHogProvider' })
 
     const { flags: flagKeys, ...flagOptions } = typeof bootstrapFlags === 'object' ? bootstrapFlags : {}
     const allFlagsOptions: AllFlagsOptions = { ...flagOptions, ...(flagKeys ? { flagKeys } : {}) }

@@ -85,10 +85,36 @@ export function resolveHostOrDefault(host?: unknown): string {
 }
 
 /**
+ * Returns a registered server host only when it is safe to forward to the
+ * browser: a valid `http:` or `https:` URL without embedded userinfo credentials.
+ */
+export function sanitizePublicRegisteredHost(host?: string): string | undefined {
+    const normalized = normalizeConfigValue(host)
+    if (!normalized) {
+        return undefined
+    }
+
+    try {
+        // oxlint-disable-next-line compat/compat
+        const parsed = new URL(normalized)
+        if ((parsed.protocol !== 'https:' && parsed.protocol !== 'http:') || parsed.username || parsed.password) {
+            return undefined
+        }
+        return normalized
+    } catch {
+        return undefined
+    }
+}
+
+/**
  * Resolves `ui_host` for browser initialization when `api_host` is a relative
  * reverse-proxy path (such as `/ingest`). Explicit `ui_host` always wins.
  */
-export function resolveUiHost(apiHost: string, explicitUiHost?: string | null): string | undefined {
+export function resolveUiHost(
+    apiHost: string,
+    explicitUiHost?: string | null,
+    upstreamHost?: string
+): string | undefined {
     if (isNull(explicitUiHost)) {
         return undefined
     }
@@ -102,13 +128,17 @@ export function resolveUiHost(apiHost: string, explicitUiHost?: string | null): 
     }
 
     const envHost = normalizeConfigValue(process.env.NEXT_PUBLIC_POSTHOG_HOST)
-    if (!envHost || envHost.startsWith('/')) {
+    const normalizedUpstream = normalizeConfigValue(upstreamHost)
+    const candidateHost =
+        (envHost && !envHost.startsWith('/') ? envHost : undefined) ??
+        (normalizedUpstream && !normalizedUpstream.startsWith('/') ? normalizedUpstream : undefined)
+    if (!candidateHost) {
         return undefined
     }
 
     try {
         // oxlint-disable-next-line compat/compat
-        const parsed = new URL(envHost)
+        const parsed = new URL(candidateHost)
         if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
             return undefined
         }
