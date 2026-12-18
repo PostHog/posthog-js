@@ -626,12 +626,47 @@ export function isAutocapturePrivacyBlocked(el: Element): boolean {
         }
         seen.add(curEl)
 
-        const classes = getClassNames(curEl)
-        if (includes(classes, 'ph-sensitive') || includes(classes, 'ph-no-capture')) {
+        if (hasPrivacyBlockingClass(curEl)) {
             return true
         }
         const parent: ParentNode | null = curEl.assignedSlot || curEl.parentNode
         curEl = isShadowRoot(parent) ? parent.host : parent && isElementNode(parent) ? parent : null
+    }
+    return false
+}
+
+function hasPrivacyBlockingClass(el: Element): boolean {
+    const classes = getClassNames(el)
+    return includes(classes, 'ph-sensitive') || includes(classes, 'ph-no-capture')
+}
+
+/*
+ * Check whether a selection touches text that autocapture must not send.
+ * A selection can start outside a ph-no-capture or ph-sensitive element and run into it,
+ * so every element the selection's ranges intersect is checked, not only the event target.
+ * @param {Selection} selection - the selection to check
+ * @returns {boolean} whether the selection is inside, or intersects, a privacy-blocked element
+ */
+export function isSelectionPrivacyBlocked(selection: Selection): boolean {
+    for (let i = 0; i < (selection.rangeCount || 0); i++) {
+        const range = selection.getRangeAt(i)
+        const root = range.commonAncestorContainer
+        const rootElement = isElementNode(root) ? root : root.parentElement
+        if (rootElement && isAutocapturePrivacyBlocked(rootElement)) {
+            return true
+        }
+        const ownerDocument = root.ownerDocument || (root as Document)
+        // Rejecting a node that is outside the range skips its subtree, so only the selected part is walked.
+        const walker = ownerDocument.createTreeWalker(root, 1 /* NodeFilter.SHOW_ELEMENT */, {
+            acceptNode: (node) => (range.intersectsNode(node) ? 1 /* FILTER_ACCEPT */ : 2 /* FILTER_REJECT */),
+        })
+        let node = walker.nextNode()
+        while (node) {
+            if (hasPrivacyBlockingClass(node as Element)) {
+                return true
+            }
+            node = walker.nextNode()
+        }
     }
     return false
 }

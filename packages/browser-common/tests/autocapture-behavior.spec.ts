@@ -1335,6 +1335,48 @@ describe('Autocapture behavior', () => {
 
                 expect(() => autocapture['_captureEvent'](fakeEvent)).not.toThrow()
             })
+
+            describe.each(['ph-no-capture', 'ph-sensitive'])('selection touching a %s element', (maskClass) => {
+                let text: Record<'public' | 'masked' | 'trailing', Text>
+                let target: HTMLParagraphElement
+
+                beforeEach(() => {
+                    document.body.innerHTML = `<p id="public">public text</p><div class="${maskClass}"><span id="masked">secret value</span></div><p id="trailing">more public</p>`
+                    target = document.getElementById('public') as HTMLParagraphElement
+                    const textOf = (id: string) => document.getElementById(id)!.firstChild as Text
+                    text = { public: textOf('public'), masked: textOf('masked'), trailing: textOf('trailing') }
+                })
+
+                function copySelection(start: Text, end: Text): void {
+                    const range = document.createRange()
+                    range.setStart(start, 0)
+                    range.setEnd(end, end.length)
+                    const selection = window.getSelection()!
+                    selection.removeAllRanges()
+                    selection.addRange(range)
+                    autocapture['_captureEvent'](makeCopyEvent({ target }), '$copy_autocapture')
+                }
+
+                it.each([
+                    ['starts outside and ends inside it', 'public', 'masked'],
+                    ['is fully inside it', 'masked', 'masked'],
+                    ['contains it', 'public', 'trailing'],
+                ] as const)('drops the event when it %s', (_, start, end) => {
+                    copySelection(text[start], text[end])
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('captures a selection outside it', () => {
+                    copySelection(text.public, text.public)
+
+                    expect(client.capturedEvents).toHaveLength(1)
+                    expect(client.capturedEvents[0].properties).toMatchObject({
+                        $selected_content: 'public text',
+                        $clipboard_text_length: 11,
+                    })
+                })
+            })
         })
 
         it('should capture augment properties', () => {
