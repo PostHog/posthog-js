@@ -1,3 +1,4 @@
+import { gunzipSync } from 'node:zlib'
 import { BrowserContext, Page } from '@playwright/test'
 import { expect, test, WindowWithPostHog } from '../utils/posthog-playwright-test-base'
 import { start, waitForSessionRecordingToStart } from '../utils/setup'
@@ -74,7 +75,10 @@ async function expireSessionByIdleInStorage(page: Page, ageMs = (TEST_TIMEOUT_SE
     }, ageMs)
 }
 
-function extractSnapshotEvents(events: any[], sessionId: string): { type: number; tag: string | null; data: any }[] {
+function extractSnapshotEvents(
+    events: any[],
+    sessionId: string
+): { type: number; tag: string | null; data: any; cv?: string }[] {
     return events
         .filter((e) => e.event === '$snapshot' && e.properties.$session_id === sessionId)
         .flatMap((e) => e.properties.$snapshot_data || [])
@@ -82,7 +86,24 @@ function extractSnapshotEvents(events: any[], sessionId: string): { type: number
             type: ev.type,
             tag: ev.data?.tag || null,
             data: ev.data,
+            cv: ev.cv,
         }))
+}
+
+function decodeMutationEventText(ev: { type: number; data: any; cv?: string }): string {
+    if (ev.type !== 3 || ev.data?.source !== 0) {
+        return ''
+    }
+    const parts: string[] = []
+    for (const field of ['adds', 'texts', 'attributes', 'removes'] as const) {
+        const value = ev.data?.[field]
+        if (typeof value === 'string' && ev.cv) {
+            parts.push(gunzipSync(Buffer.from(value, 'latin1')).toString('utf8'))
+        } else if (value !== undefined) {
+            parts.push(JSON.stringify(value))
+        }
+    }
+    return parts.join('\n')
 }
 
 test.describe('Session rotation edge cases (replay & cross-tab)', () => {
@@ -381,7 +402,7 @@ test.describe('Session rotation edge cases (replay & cross-tab)', () => {
         const initial = await getSessionAndWindowId(page)
         await page.resetCapturedEvents()
 
-        // Start rapid DOM churn to keep async gzip compression busy during the rotation
+        // Start rapid DOM churn with a pre-rotation marker to keep async gzip compression busy
         await page.evaluate(() => {
             const container = document.createElement('div')
             container.id = 'churn-root'
@@ -389,7 +410,7 @@ test.describe('Session rotation edge cases (replay & cross-tab)', () => {
             let i = 0
             ;(window as any).__churnInterval = window.setInterval(() => {
                 const el = document.createElement('p')
-                el.textContent = `churn-${i++}-${Math.random().toString(36).repeat(80)}`
+                el.textContent = `PRE_ROT_CHURN_${i++}_${Math.random().toString(36).repeat(80)}`
                 container.appendChild(el)
                 if (container.children.length > 25) {
                     container.firstChild?.remove()
@@ -398,6 +419,10 @@ test.describe('Session rotation edge cases (replay & cross-tab)', () => {
         })
 
         await page.waitForTimeout(200)
+        // Stop generating new pre-rotation mutations right before rotation while compression is still in flight
+        await page.evaluate(() => {
+            clearInterval((window as any).__churnInterval)
+        })
         await expireSessionByIdleInStorage(page)
 
         await page.waitingForNetworkCausedBy({
@@ -407,8 +432,14 @@ test.describe('Session rotation edge cases (replay & cross-tab)', () => {
             },
         })
 
+        // Emit distinct post-rotation DOM mutations so we can assert ownership on both sides of the boundary
         await page.evaluate(() => {
-            clearInterval((window as any).__churnInterval)
+            const container = document.getElementById('churn-root')!
+            for (let i = 0; i < 5; i++) {
+                const el = document.createElement('p')
+                el.textContent = `POST_ROT_CHURN_${i}_${Math.random().toString(36).repeat(80)}`
+                container.appendChild(el)
+            }
         })
 
         const rotated = await getSessionAndWindowId(page)
@@ -427,6 +458,14 @@ test.describe('Session rotation edge cases (replay & cross-tab)', () => {
         expect(fullIdx).toBeGreaterThan(metaIdx)
         expect(newEvents.some((e) => e.tag === '$session_id_change')).toBe(true)
         expect(newEvents.some((e) => e.tag === '$session_starting')).toBe(true)
+
+        // Decode compressed incremental mutations and verify strict session ownership across the rotation boundary
+        const oldMutationText = oldEvents.map(decodeMutationEventText).join('\n')
+        const newMutationText = newEvents.map(decodeMutationEventText).join('\n')
+        expect(oldMutationText).toContain('PRE_ROT_CHURN_')
+        expect(oldMutationText).not.toContain('POST_ROT_CHURN_')
+        expect(newMutationText).toContain('POST_ROT_CHURN_')
+        expect(newMutationText).not.toContain('PRE_ROT_CHURN_')
     })
 
     test('URL triggers reset on session rotation and re-evaluate for the new session', async ({ page, context }) => {

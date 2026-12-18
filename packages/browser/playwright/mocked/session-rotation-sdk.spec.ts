@@ -426,7 +426,13 @@ test.describe('SDK-wide session rotation', () => {
             const observedHeaders: Record<string, string>[] = []
 
             page.on('request', (request: Request) => {
-                if (request.url().includes(domain)) {
+                let hostname: string | undefined
+                try {
+                    hostname = new URL(request.url()).hostname
+                } catch {
+                    // ignore non-URL requests
+                }
+                if (hostname === domain) {
                     observedHeaders.push(request.headers())
                 }
             })
