@@ -648,6 +648,7 @@ function hasPrivacyBlockingClass(el: Element): boolean {
  * @returns {boolean} whether the selection is inside, or intersects, a privacy-blocked element
  */
 export function isSelectionPrivacyBlocked(selection: Selection): boolean {
+    const scanned = new Set<Node>()
     for (let i = 0; i < (selection.rangeCount || 0); i++) {
         const range = selection.getRangeAt(i)
         // Ancestors of the start boundary contain part of the range but come before it in document order.
@@ -662,7 +663,7 @@ export function isSelectionPrivacyBlocked(selection: Selection): boolean {
             const holder = isCharacterDataLike(startContainer)
                 ? startContainer
                 : startContainer.childNodes[startOffset] || startContainer
-            if (isNodePrivacyBlocked(holder)) {
+            if (isNodePrivacyBlocked(holder, scanned)) {
                 return true
             }
             continue
@@ -675,7 +676,7 @@ export function isSelectionPrivacyBlocked(selection: Selection): boolean {
             node && node !== end;
             node = node.firstChild || nodeAfterSubtree(node)
         ) {
-            if (isNodePrivacyBlocked(node)) {
+            if (isNodePrivacyBlocked(node, scanned)) {
                 return true
             }
         }
@@ -686,7 +687,7 @@ export function isSelectionPrivacyBlocked(selection: Selection): boolean {
 // Masking follows the composed tree, like isAutocapturePrivacyBlocked: a slotted node is masked by its slot's
 // ancestors, and a host's open shadow tree can hold masked text that Selection.toString() still returns.
 // The whole shadow tree is checked because ranges can't say which part of it is selected, so this fails closed.
-function isNodePrivacyBlocked(node: Node): boolean {
+function isNodePrivacyBlocked(node: Node, scanned: Set<Node>): boolean {
     const slot = (node as Element | Text).assignedSlot
     if (slot && isAutocapturePrivacyBlocked(slot)) {
         return true
@@ -697,31 +698,39 @@ function isNodePrivacyBlocked(node: Node): boolean {
     if (hasPrivacyBlockingClass(node)) {
         return true
     }
-    if (node.shadowRoot && isSubtreePrivacyBlocked(node.shadowRoot)) {
+    if (node.shadowRoot && isSubtreePrivacyBlocked(node.shadowRoot, scanned)) {
         return true
     }
     // Light DOM nodes projected into a slot are rendered, and selected, as part of the shadow tree.
     const assigned = (isTag(node, 'slot') && (node as HTMLSlotElement).assignedNodes?.()) || []
     for (let i = 0; i < assigned.length; i++) {
         const assignedNode = assigned[i]
-        if (assignedNode && isSubtreePrivacyBlocked(assignedNode)) {
+        if (assignedNode && isSubtreePrivacyBlocked(assignedNode, scanned)) {
             return true
         }
     }
     return false
 }
 
-function isSubtreePrivacyBlocked(root: Node): boolean {
-    for (let node: Node | null = root; node; node = nextNodeInSubtree(node, root)) {
-        if (isNodePrivacyBlocked(node)) {
+// Nested hosts slot each other's light DOM, so a subtree can be reached from more than one shadow tree.
+// Each one is walked once per selection, which keeps the scan linear however deeply hosts nest.
+function isSubtreePrivacyBlocked(root: Node, scanned: Set<Node>): boolean {
+    if (scanned.has(root)) {
+        return false
+    }
+    for (let node: Node | null = root; node;) {
+        const skipChildren = scanned.has(node)
+        if (!skipChildren && isNodePrivacyBlocked(node, scanned)) {
             return true
         }
+        node = nextNodeInSubtree(node, root, skipChildren || scanned.has(node))
     }
+    scanned.add(root)
     return false
 }
 
-function nextNodeInSubtree(node: Node, root: Node): Node | null {
-    if (node.firstChild) {
+function nextNodeInSubtree(node: Node, root: Node, skipChildren: boolean): Node | null {
+    if (node.firstChild && !skipChildren) {
         return node.firstChild
     }
     for (let current: Node | null = node; current && current !== root; current = current.parentNode) {

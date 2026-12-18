@@ -1491,6 +1491,25 @@ describe('Autocapture behavior', () => {
                         expect(client.capturedEvents).toHaveLength(0)
                     })
 
+                    it('scans each slotted subtree once across nested shadow hosts', () => {
+                        const leaf = document.createElement('span')
+                        leaf.textContent = 'nested text'
+                        let host: HTMLElement = leaf
+                        for (let depth = 0; depth < 14; depth++) {
+                            const outer = document.createElement('div')
+                            outer.appendChild(host)
+                            outer.attachShadow({ mode: 'open' }).innerHTML = '<slot></slot>'
+                            host = outer
+                        }
+                        document.body.appendChild(host)
+                        const assignedNodes = vi.spyOn(HTMLSlotElement.prototype, 'assignedNodes')
+
+                        copyCollapsedBefore(host, 'nested text')
+
+                        expect(client.capturedEvents).toHaveLength(1)
+                        expect(assignedNodes).toHaveBeenCalledTimes(14)
+                    })
+
                     it('captures an unmasked input next to a masked sibling', () => {
                         const input = document.createElement('input')
                         document.getElementById('masked')!.parentElement!.after(input)
