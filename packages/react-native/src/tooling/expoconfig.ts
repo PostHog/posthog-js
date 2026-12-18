@@ -1174,10 +1174,20 @@ export type PostHogEarlyNativeSetupProps = {
 
 const EARLY_SETUP_KEY_PREFIX = 'com.posthog.posthog.'
 
+const EARLY_SETUP_HOST_KEY = `${EARLY_SETUP_KEY_PREFIX}POSTHOG_HOST`
+
 function earlyNativeSetupEntries(props: PostHogEarlyNativeSetupProps): [string, string][] {
-  const entries: [string, string][] = [[`${EARLY_SETUP_KEY_PREFIX}PROJECT_TOKEN`, props.projectToken.trim()]]
+  const projectToken = props.projectToken.trim()
+  // The token ships inside the app, so a personal API key must never get there. Not echoed, since
+  // build logs are often shared.
+  if (projectToken.startsWith('phx_')) {
+    throw new Error(
+      '[posthog-react-native] earlyNativeSetup.projectToken is a personal API key ("phx_..."). Use the project token ("phc_...").'
+    )
+  }
+  const entries: [string, string][] = [[`${EARLY_SETUP_KEY_PREFIX}PROJECT_TOKEN`, projectToken]]
   if (props.host?.trim()) {
-    entries.push([`${EARLY_SETUP_KEY_PREFIX}POSTHOG_HOST`, props.host.trim()])
+    entries.push([EARLY_SETUP_HOST_KEY, props.host.trim()])
   }
   return entries
 }
@@ -1187,7 +1197,10 @@ export function applyEarlyNativeSetupInfoPlist(
   infoPlist: Record<string, unknown>,
   props: PostHogEarlyNativeSetupProps
 ) {
-  for (const [key, value] of earlyNativeSetupEntries(props)) {
+  const entries = earlyNativeSetupEntries(props)
+  // A host an earlier prebuild wrote would otherwise outlive its removal from the config.
+  delete infoPlist[EARLY_SETUP_HOST_KEY]
+  for (const [key, value] of entries) {
     infoPlist[key] = value
   }
   return infoPlist
@@ -1195,8 +1208,11 @@ export function applyEarlyNativeSetupInfoPlist(
 
 /** Writes the AndroidManifest `<meta-data>` `@posthog/react-native-plugin` reads to set PostHog up at launch. */
 export function applyEarlyNativeSetupAndroidManifest(manifest: any, props: PostHogEarlyNativeSetupProps) {
+  const entries = earlyNativeSetupEntries(props)
   const application = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest)
-  for (const [key, value] of earlyNativeSetupEntries(props)) {
+  // A host an earlier prebuild wrote would otherwise outlive its removal from the config.
+  AndroidConfig.Manifest.removeMetaDataItemFromMainApplication(application, EARLY_SETUP_HOST_KEY)
+  for (const [key, value] of entries) {
     AndroidConfig.Manifest.addMetaDataItemToMainApplication(application, key, value)
   }
   return manifest
@@ -1224,6 +1240,9 @@ type PostHogPluginProps = {
    * AndroidManifest.xml.
    *
    * Default: not set, so native is set up when JS starts.
+   *
+   * Removing this option leaves the keys in native folders an earlier prebuild generated, so run
+   * `npx expo prebuild --clean` afterwards.
    *
    * ```json
    * ["posthog-react-native/expo", { "earlyNativeSetup": { "projectToken": "phc_..." } }]

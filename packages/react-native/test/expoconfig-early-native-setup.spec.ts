@@ -48,4 +48,24 @@ describe('earlyNativeSetup', () => {
       'com.posthog.posthog.PROJECT_TOKEN': 'phc_new',
     })
   })
+  it('removes a host an earlier prebuild wrote once it is unset', () => {
+    const props = { projectToken: 'phc_test', host: 'https://eu.i.posthog.com' }
+    const infoPlist = applyEarlyNativeSetupInfoPlist({}, props)
+    const manifest = applyEarlyNativeSetupAndroidManifest(emptyManifest(), props)
+
+    expect(applyEarlyNativeSetupInfoPlist(infoPlist, { projectToken: 'phc_test' })).toEqual({
+      'com.posthog.posthog.PROJECT_TOKEN': 'phc_test',
+    })
+    expect(metaData(applyEarlyNativeSetupAndroidManifest(manifest, { projectToken: 'phc_test' }))).toEqual({
+      'com.posthog.posthog.PROJECT_TOKEN': 'phc_test',
+    })
+  })
+
+  it('rejects a personal API key without printing it', () => {
+    const props = { projectToken: ' phx_secret ' }
+
+    expect(() => applyEarlyNativeSetupInfoPlist({}, props)).toThrow(/personal API key/)
+    expect(() => applyEarlyNativeSetupInfoPlist({}, props)).not.toThrow(/phx_secret/)
+    expect(() => applyEarlyNativeSetupAndroidManifest(emptyManifest(), props)).toThrow(/personal API key/)
+  })
 })
