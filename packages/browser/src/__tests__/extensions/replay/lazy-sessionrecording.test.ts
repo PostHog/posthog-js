@@ -2489,6 +2489,45 @@ describe('Lazy SessionRecording', () => {
                     )
                 })
 
+                it('preserves overflow state when a rotation restart hits the held buffer cap during start()', () => {
+                    vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
+                    const lazy = sessionRecording['_lazyLoadedSessionRecording']!
+                    const rrwebRecord = assignableWindow.__PosthogExtensions__!.rrweb!.record as Mock
+                    const takeFullSnapshot = assignableWindow.__PosthogExtensions__!.rrweb!.record
+                        .takeFullSnapshot as Mock
+                    posthog.config.session_recording.compress_events = false
+
+                    const hugeNodePayload = 'x'.repeat(RECORDING_MAX_EVENT_SIZE + 1024)
+                    rrwebRecord.mockImplementationOnce(({ emit }) => {
+                        _emit = emit
+                        emit({
+                            type: EventType.Meta,
+                            timestamp: Date.now(),
+                            data: { href: 'https://example.com', width: 1024, height: 768 },
+                        })
+                        emit(
+                            createFullSnapshot({
+                                timestamp: Date.now(),
+                                data: { node: { big: hugeNodePayload } } as any,
+                            })
+                        )
+                        return () => {}
+                    })
+
+                    const rotateAt = startingTimestamp + sessionManager['_sessionTimeoutMs'] + 1000
+                    vi.setSystemTime(new Date(rotateAt))
+                    sessionIdGeneratorMock.mockImplementation(() => 'rotated-overflow-session')
+                    sessionManager.checkAndGetSessionAndWindowId(false, rotateAt)
+
+                    const bufferLenAfterRotation = lazy['_buffer'].data.length
+                    emitInactiveEvent(rotateAt + 100, 'unknown')
+                    expect(lazy['_buffer'].data.length).toEqual(bufferLenAfterRotation)
+
+                    takeFullSnapshot.mockClear()
+                    emitActiveEvent(rotateAt + 200)
+                    expect(takeFullSnapshot).toHaveBeenCalledTimes(1)
+                })
+
                 it('ships a fresh interaction-less epoch on clean unload (passive visits are captured)', () => {
                     vi.useFakeTimers().setSystemTime(new Date(startingTimestamp + 100))
                     const snapshot = emitInactiveEvent(startingTimestamp + 100, 'unknown')
@@ -6478,8 +6517,8 @@ describe('Lazy SessionRecording', () => {
             expect(documentRemoveEventListener).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
             expect(lazy['_onSessionIdListener']).toBeUndefined()
             expect(lazy.sdkDebugProperties.$sdk_debug_replay_flush_hold_reason).toBeUndefined()
-            expect(lazy['_holdFlushUntilInteraction']).toBe(false)
-            expect(lazy['_heldEpochShipsOnUnload']).toBe(false)
+            expect(lazy['_isFlushHeld']).toBe(false)
+            expect(lazy['_flushHold']).toEqual({ status: 'open' })
         })
 
         it('tears down instance-scoped listeners if rotation start bails early at _canAskForRrweb', () => {
@@ -6613,7 +6652,11 @@ describe('Lazy SessionRecording', () => {
             expect(lazy.sdkDebugProperties.$sdk_debug_replay_flush_hold_reason).toBe(
                 'no_interaction_since_session_rotated'
             )
-            expect(lazy['_heldEpochShipsOnUnload']).toBe(false)
+            expect(lazy['_flushHold']).toMatchObject({
+                status: 'held',
+                reason: 'no_interaction_since_session_rotated',
+                shipsOnUnload: false,
+            })
         })
 
         it('retains visibility history while the lazy recorder is stopped', () => {
