@@ -60,11 +60,17 @@ const { mockURL, mockReferrer, mockHostName } = mockedGlobals as any
 
 describe('posthog core', () => {
     beforeEach(() => {
+        vi.useFakeTimers()
         mockReferrer.mockReturnValue('https://referrer.com')
         mockURL.mockReturnValue('https://example.com')
         mockHostName.mockReturnValue('example.com')
         // otherwise surveys code logs an error and fails the test
         console.error = vi.fn()
+    })
+
+    afterEach(() => {
+        vi.clearAllTimers()
+        vi.useRealTimers()
     })
 
     it('exposes the version', () => {
@@ -1641,9 +1647,9 @@ describe('posthog core', () => {
         let addCustomEvent: Mock
 
         beforeEach(async () => {
-            posthog = await createPosthogInstance(uuidv7(), { persistence: 'memory' })
+            posthog = await createPosthogInstance(uuidv7(), { persistence: 'memory', capture_pageview: false })
             ;(mockedGlobals as any).document.visibilityState = 'visible'
-            vi.useFakeTimers({ toFake: ['Date'] }).setSystemTime(new Date('2026-01-01T00:00:00Z'))
+            vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
             addCustomEvent = vi.fn().mockReturnValue(true)
             posthog.sessionRecording = {
                 started: true,
@@ -1657,8 +1663,7 @@ describe('posthog core', () => {
         })
 
         afterEach(() => {
-            vi.useRealTimers()
-            ;(mockedGlobals as any).document.visibilityState = 'visible'
+            delete (mockedGlobals as any).document.visibilityState
         })
 
         // the next captured event runs this non-read-only check, which is what rotates a timed-out session
