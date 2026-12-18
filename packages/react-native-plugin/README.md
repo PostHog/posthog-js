@@ -42,7 +42,7 @@ Use the same project token and host you pass to `posthog-react-native`. Other ke
 
 - `com.posthog.posthog.AUTO_INIT`: `false` turns early setup off while keeping the keys.
 - `com.posthog.posthog.DEBUG`: `true` turns on native debug logs.
-- `com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_OPENED` and `com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_SUBSCRIPTIONS`: `false` turns off native push capture.
+- `com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_OPENED` and `com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_SUBSCRIPTIONS`: `false` turns off native push capture. Both default to `true`, as in the native SDKs. Under early setup they are the only push opt-out: setting `capturePushNotificationOpened` or `capturePushNotificationSubscriptions` to `false` in JS doesn't turn them off.
 
 Early setup waits until JS has run once, so it follows the consent JS reports, including on later launches. Until then, JS sets native up when it starts. Once JS starts, native follows JS identity, consent and session.
 
