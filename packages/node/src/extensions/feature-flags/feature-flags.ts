@@ -68,8 +68,9 @@ function malformedCacheDataReason(flagData: unknown): string | undefined {
   if (!hasFlagsWithKeys(flagData.flags)) {
     return '`flags` is not an array of flags with a string `key`'
   }
+  // A serializer can write an absent list as null, so a value that isn't a list counts as omitted.
   const configV2Flags = flagData[CONFIG_V2_FLAGS_CACHE_FIELD]
-  if (configV2Flags != null && !hasFlagsWithKeys(configV2Flags)) {
+  if (Array.isArray(configV2Flags) && !hasFlagsWithKeys(configV2Flags)) {
     return `\`${CONFIG_V2_FLAGS_CACHE_FIELD}\` is not an array of flags with a string \`key\``
   }
   for (const field of ['group_type_mapping', 'groupTypeMapping', 'cohorts']) {

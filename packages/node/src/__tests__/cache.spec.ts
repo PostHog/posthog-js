@@ -1196,12 +1196,29 @@ describe('FlagDefinitionCacheProvider Integration', () => {
       ['flags that are not an array', { ...cachedDefinitions, flags: { 'test-flag': {} } }],
       ['a flag that is not an object', { ...cachedDefinitions, flags: ['test-flag'] }],
       ['a flag without a string key', { ...cachedDefinitions, flags: [{ ...cachedDefinitions.flags[0], key: 1 }] }],
-      ['config version 2 flags that are not an array', { ...cachedDefinitions, flags_v2: {} }],
       ['a config version 2 flag without a key', { ...cachedDefinitions, flags_v2: [{ id: 2 }] }],
       ['cohorts that are not an object', { ...cachedDefinitions, cohorts: [] }],
       ['a group type mapping that is not an object', { ...cachedDefinitions, group_type_mapping: 'company' }],
       ['a legacy group type mapping that is not an object', { ...cachedDefinitions, groupTypeMapping: ['company'] }],
     ]
+
+    it.each([
+      ['null', null],
+      ['an object', {}],
+      ['a string', 'x'],
+    ])('treats config version 2 flags that are %s as omitted', async (_name, flagsV2) => {
+      mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValue(false)
+      mockCacheProvider.getFlagDefinitions.mockReturnValue({
+        ...cachedDefinitions,
+        flags_v2: flagsV2,
+      } as unknown as FlagDefinitionCacheData)
+      createClient()
+
+      await posthog.reloadFeatureFlags()
+
+      expect(posthog.isLocalEvaluationReady()).toBe(true)
+      expect(onErrorMock).not.toHaveBeenCalled()
+    })
 
     it.each(malformedCases)('reports %s and keeps the loaded definitions', async (_name, malformed) => {
       mockCacheProvider.shouldFetchFlagDefinitions.mockReturnValue(false)
