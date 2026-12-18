@@ -1,5 +1,12 @@
 # posthog-ai
 
+## 8.25.3
+
+### Patch Changes
+
+- [#6275](https://github.com/PostHog/posthog-js/pull/6275) [`d4adcb6`](https://github.com/PostHog/posthog-js/commit/d4adcb67a8c44c2f79a8aa5335a50bab76bd9930) Thanks [@turnipdabeets](https://github.com/turnipdabeets)! - `PostHogADKPlugin` now sends `$ai_time_to_first_token` on `$ai_generation` events for streamed model calls, timed from the request to the first streamed text, thought, function call or media. This matches the other integrations. Calls that don't stream are unchanged.
+  (2026-12-18)
+
 ## 8.25.2
 
 ### Patch Changes
