@@ -1074,6 +1074,9 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     func setOptOut(
         optOut: Bool, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
+        // applyOptOut reads the state setupEarlyFromInfoPlist writes on the main thread.
+        Self.setupLock.lock()
+        defer { Self.setupLock.unlock() }
         // Withdrawing consent always reaches native, even an instance from another project.
         guard PosthogReactNativePlugin.bridgesIdentity || optOut else {
             resolve(nil)
