@@ -151,7 +151,7 @@ async function setupLazyLoadedSessionRecording({ gzipSupported, gzipCompress, co
     } as any
     lazyLoadedSessionRecording.start()
     // these tests exercise compression, not hold semantics — drop the fresh-start interaction hold
-    lazyLoadedSessionRecording['_holdFlushUntilInteraction'] = false
+    lazyLoadedSessionRecording['_setFlushHold'](undefined)
 
     context.emit = emit
     context.posthog = posthog
@@ -404,8 +404,7 @@ describe('LazyLoadedSessionRecording compression paths', () => {
             gzipSupported: true,
             gzipCompress,
         })
-        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_session_rotated')
-        lazyLoadedSessionRecording['_heldEpochShipsOnUnload'] = false
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_session_rotated', { shipsOnUnload: false })
 
         emit(createFullSnapshot({ content: 'rotation held' }))
         lazyLoadedSessionRecording.stop()
@@ -419,7 +418,12 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         expect(lazyLoadedSessionRecording.sdkDebugProperties.$sdk_debug_replay_flush_hold_reason).toEqual(
             'no_interaction_since_session_rotated'
         )
-        expect(lazyLoadedSessionRecording['_heldEpochShipsOnUnload']).toBe(false)
+        expect(lazyLoadedSessionRecording['_flushHold']).toEqual({
+            status: 'held',
+            reason: 'no_interaction_since_session_rotated',
+            shipsOnUnload: false,
+            overflowed: false,
+        })
     })
 
     it.each([
@@ -432,7 +436,7 @@ describe('LazyLoadedSessionRecording compression paths', () => {
         [
             'the held buffer already overflowed',
             (recorder: any) => {
-                recorder['_heldBufferOverflowed'] = true
+                recorder['_flushHold'] = { ...recorder['_flushHold'], overflowed: true }
             },
         ],
     ])(
@@ -461,9 +465,10 @@ describe('LazyLoadedSessionRecording compression paths', () => {
             gzipSupported: true,
             gzipCompress,
         })
-        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started')
-        lazyLoadedSessionRecording['_heldEpochShipsOnUnload'] = false
-        lazyLoadedSessionRecording['_heldBufferOverflowed'] = true
+        lazyLoadedSessionRecording['_setFlushHold']('no_interaction_since_recording_started', {
+            shipsOnUnload: false,
+            overflowed: true,
+        })
         emit(createFullSnapshot({ content: 'dropped at the cap' }))
 
         let attempts = 0
