@@ -5,7 +5,9 @@ import {
     getEffectiveCachedClientOptions,
     getOrCreatePostHogClient,
     registerPostHogClientOptions,
+    resetCachedPostHogClients,
     resolveCachedProjectToken,
+    shutdownCachedPostHogClients,
 } from './clientCache.js'
 import type { ClientCacheOptions } from './clientCache.js'
 
@@ -40,6 +42,14 @@ export async function getOrCreateEdgeClient(
         initializerHint: EDGE_INITIALIZER_HINT,
         ignoredMismatchKeys: cacheOptions?.ignoredMismatchKeys,
     })
+}
+
+export async function shutdownEdgeClients(shutdownTimeoutMs?: number): Promise<void> {
+    await shutdownCachedPostHogClients(cache, shutdownTimeoutMs)
+}
+
+export async function resetEdgeClientCache(shutdownTimeoutMs?: number): Promise<void> {
+    await resetCachedPostHogClients(cache, shutdownTimeoutMs)
 }
 
 export function clearEdgeClientCache(): void {

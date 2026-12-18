@@ -66,6 +66,18 @@ describe('package.json#exports routing', () => {
         expect(instrumentation.default).toBe('./dist/instrumentation.js')
     })
 
+    it('./server routes each runtime to the correct barrel', () => {
+        const server = pkg.exports['./server']
+        expect(server.types).toBe('./dist/server-entry.d.ts')
+        expect(server['edge-light']).toBe('./dist/server-entry.edge.js')
+        expect(server.edge).toBe('./dist/server-entry.edge.js')
+        expect(server.worker).toBe('./dist/server-entry.edge.js')
+        expect(server.browser).toBe('./dist/server-entry.browser.js')
+        expect(server['react-server']).toBe('./dist/server-entry.js')
+        expect(server.node).toBe('./dist/server-entry.js')
+        expect(server.default).toBe('./dist/server-entry.js')
+    })
+
     it('. (root entry) keeps the existing per-runtime split intact', () => {
         const root = pkg.exports['.']
         expect(root.browser).toBe('./dist/index.client.js')
@@ -80,7 +92,7 @@ describe('package.json#exports routing', () => {
     // and picks the first matching condition. If `default` is reordered
     // above `browser`/`edge`/`react-server`, those more specific conditions
     // become unreachable and the per-runtime split silently breaks.
-    it.each([['./pages'], ['./instrumentation'], ['.']])(
+    it.each([['./pages'], ['./instrumentation'], ['./server'], ['.']])(
         '%s lists `default` last so specific conditions win',
         (subpath) => {
             const keys = Object.keys(pkg.exports[subpath])
@@ -109,6 +121,12 @@ describeIfBuilt('Built dist artifacts (skipped when dist/ missing)', () => {
         'instrumentation.d.ts',
         'instrumentation.edge.js',
         'instrumentation.edge.d.ts',
+        'server-entry.js',
+        'server-entry.d.ts',
+        'server-entry.edge.js',
+        'server-entry.edge.d.ts',
+        'server-entry.browser.js',
+        'server-entry.browser.d.ts',
     ]
     it.each(expectedArtifacts)('emits dist/%s', async (artifact) => {
         const stat = await fs.stat(path.join(DIST_DIR, artifact))
@@ -149,6 +167,7 @@ describeIfBuilt('Transitive import closure of each built barrel', () => {
     it.each([
         ['pages.client.js', 'browser → ./pages'],
         ['index.client.js', 'browser/default → .'],
+        ['server-entry.browser.js', 'browser → ./server'],
     ])('client barrel %s (%s) never reaches server-only or posthog-node', (file) => {
         const imports = bareImportsReachableFrom(path.join(DIST_DIR, file))
         expect(imports.has('server-only')).toBe(false)
@@ -169,10 +188,35 @@ describeIfBuilt('Transitive import closure of each built barrel', () => {
         ['server.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
         ['instrumentation.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
         ['instrumentation.edge.js', { 'server-only': false, 'posthog-node': true, 'posthog-node/edge': false }],
+        [
+            'server-entry.js',
+            {
+                'server-only': false,
+                'posthog-node': true,
+                'posthog-node/edge': false,
+                'next/headers.js': false,
+                'node:async_hooks': false,
+            },
+        ],
+        [
+            'server-entry.edge.js',
+            {
+                'server-only': false,
+                'posthog-node': true,
+                'posthog-node/edge': false,
+                'next/headers.js': false,
+                'node:async_hooks': false,
+            },
+        ],
     ])('server/edge barrel %s keeps the expected bare imports', (file, expected) => {
         const imports = bareImportsReachableFrom(path.join(DIST_DIR, file))
         for (const [specifier, shouldBeReachable] of Object.entries(expected)) {
             expect(imports.has(specifier)).toBe(shouldBeReachable)
         }
+    })
+
+    it('server-entry.edge.js never reaches node:* built-in modules', () => {
+        const imports = bareImportsReachableFrom(path.join(DIST_DIR, 'server-entry.edge.js'))
+        expect([...imports].filter((specifier) => specifier.startsWith('node:'))).toEqual([])
     })
 })
