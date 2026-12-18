@@ -965,6 +965,7 @@
         "_setupIdentifyListener",
         "_setupListeners",
         "_setupPopstateListener",
+        "_setupSessionRotationHandler",
         "_setupSiteApps",
         "_setupStarted",
         "_setupTriggerGroups",

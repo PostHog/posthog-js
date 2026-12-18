@@ -1184,7 +1184,7 @@ export class PostHog implements PostHogInterface {
 
         if (!startInCookielessMode) {
             this.sessionManager = new SessionIdManager(this)
-            this.pageViewManager.setupSessionRotationHandler()
+            this.pageViewManager._setupSessionRotationHandler()
             this.sessionPropsManager = new SessionPropsManager(this, this.sessionManager, this.persistence)
             // Clear user-registered session properties when the current PostHog session is replaced.
             // Browser sessionStorage can outlive multiple PostHog sessions in the same tab.
@@ -2471,7 +2471,7 @@ export class PostHog implements PostHogInterface {
 
         let pageviewProperties: Record<string, any>
         if (eventName === EVENT_PAGEVIEW && !readOnly) {
-            pageviewProperties = this.pageViewManager.doPageView(timestamp, uuid)
+            pageviewProperties = this.pageViewManager.doPageView(timestamp, uuid, properties['$session_id'])
         } else if (eventName === EVENT_PAGELEAVE && !readOnly) {
             pageviewProperties = this.pageViewManager.doPageLeave(timestamp)
         } else {

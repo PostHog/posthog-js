@@ -408,7 +408,7 @@ describe('PageView ID manager', () => {
                     return unsubscribe1
                 }),
             }
-            pageViewManager.setupSessionRotationHandler()
+            pageViewManager._setupSessionRotationHandler()
             expect(registeredCallback).toBeDefined()
 
             // Session rotation now clears pageview state
@@ -423,11 +423,29 @@ describe('PageView ID manager', () => {
             ;(instance as any).sessionManager = {
                 onSessionId: vi.fn(() => unsubscribe2),
             }
-            pageViewManager.setupSessionRotationHandler()
+            pageViewManager._setupSessionRotationHandler()
             expect(unsubscribe1).toHaveBeenCalledTimes(1)
 
             pageViewManager.destroy()
             expect(unsubscribe2).toHaveBeenCalledTimes(1)
+        })
+
+        it('should clear state on post-reload reset when initial session was resumed via doPageView without firing onSessionId', () => {
+            // Simulates a same-tab reload / MPA navigation resuming an existing session:
+            // onSessionId did not fire, so _lastSessionId is populated from doPageView(..., sessionId).
+            pageViewManager.doPageView(new Date('2024-01-01T10:00:00'), 'pv-reloaded', 'resumed-session-1')
+            expect(pageViewManager._currentPageview).toBeDefined()
+
+            vi.mocked(instance.scrollManager.resetContext).mockClear()
+            sessionIdCallback('post-reset-session-2', 'new-window-id', {
+                noSessionId: true,
+                activityTimeout: false,
+                sessionPastMaximumLength: false,
+            })
+
+            expect(pageViewManager._currentPageview).toBeUndefined()
+            expect(instance.scrollManager.resetContext).toHaveBeenCalledTimes(1)
+            expect(pageViewManager.doEvent().$pageview_id).toBeUndefined()
         })
     })
 })

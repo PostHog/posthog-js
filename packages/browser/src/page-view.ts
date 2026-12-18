@@ -37,10 +37,11 @@ export class PageViewManager {
 
     constructor(instance: PostHog) {
         this._instance = instance
-        this.setupSessionRotationHandler()
+        this._setupSessionRotationHandler()
     }
 
-    setupSessionRotationHandler(): void {
+    /** @internal */
+    _setupSessionRotationHandler(): void {
         this._unsubscribeSessionId?.()
         this._unsubscribeSessionId = this._instance.sessionManager?.onSessionId(this._onSessionIdChange)
     }
@@ -55,9 +56,9 @@ export class PageViewManager {
         }
 
         // Clear state when session changes for any of these reasons:
-        // - noSessionId (when a prior session existed): after posthog.reset() or forced idle reset.
-        //   Initial session creation on a fresh load also fires noSessionId: true during the first
-        //   $pageview (after doPageView() has already set _currentPageview) and must not clear it.
+        // - noSessionId (when a prior session existed): after posthog.reset(), forcedIdleReset,
+        //   or a cookie-synced sibling reset. Initial session creation also fires noSessionId: true
+        //   when no prior session existed and must not clear pageview state captured beforehand.
         // - activityTimeout: 30 min idle (default, configurable up to 10 hours)
         // - sessionPastMaximumLength: 24 hour max session
         // - crossTabAdoption: this tab adopted a rotation another tab already wrote
@@ -83,8 +84,14 @@ export class PageViewManager {
         this._unsubscribeSessionId = undefined
     }
 
-    doPageView(timestamp: Date, pageViewId?: string): PageViewEventProperties {
+    doPageView(timestamp: Date, pageViewId?: string, sessionId?: string): PageViewEventProperties {
         const response = this._previousPageViewProperties(timestamp, pageViewId)
+
+        // Record the active session ID so same-tab reloads / MPA navigations that resume a
+        // session without firing onSessionId still clear pageview state on a later reset() or forcedIdleReset.
+        if (sessionId) {
+            this._lastSessionId = sessionId
+        }
 
         // On a pageview we reset the contexts
         this._currentPageview = { pathname: window?.location.pathname ?? '', pageViewId, timestamp }
