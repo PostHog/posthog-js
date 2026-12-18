@@ -4,6 +4,9 @@ import { useContext } from 'preact/hooks'
 import { SurveyContext } from '../surveys-extension-utils'
 import { PostHogLogo } from './PostHogLogo'
 
+// Inline, because hosted and inline surveys render without the survey stylesheet.
+const LINK_AS_BUTTON_STYLE = { display: 'inline-block', textAlign: 'center', textDecoration: 'none' }
+
 export function BottomSection({
     text,
     submitDisabled,
@@ -31,22 +34,20 @@ export function BottomSection({
 }) {
     const { isPreviewMode } = useContext(SurveyContext)
     const showBackButton = !!canGoBack && !!onBack
-    const submitButton = !skipSubmitButton && (
-        <button
+    const submit = () => (isPreviewMode ? onPreviewSubmit?.() : onSubmit())
+    const submitButton = skipSubmitButton ? null : link ? (
+        <a
             className="form-submit"
-            disabled={submitDisabled}
-            type="button"
-            onClick={() => {
-                if (link) {
-                    window?.open(link)
-                }
-                if (isPreviewMode) {
-                    onPreviewSubmit?.()
-                } else {
-                    onSubmit()
-                }
-            }}
+            href={link}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={LINK_AS_BUTTON_STYLE}
+            onClick={submit}
         >
+            {text}
+        </a>
+    ) : (
+        <button className="form-submit" disabled={submitDisabled} type="button" onClick={submit}>
             {text}
         </button>
     )

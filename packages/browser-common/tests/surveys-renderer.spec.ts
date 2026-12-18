@@ -2962,6 +2962,46 @@ describe('preview renders', () => {
         expect(surveyDiv.getElementsByClassName('survey-question').length).toBe(1)
     })
 
+    test('renderSurveysPreview opens a link question destination in an isolated tab and advances the preview', () => {
+        const onPreviewSubmit = vi.fn()
+        const surveyDiv = document.createElement('div')
+        renderSurveysPreview({
+            survey: {
+                id: 'testSurveyLink',
+                name: 'Test link survey',
+                type: SurveyType.Popover,
+                appearance: {},
+                start_date: '2021-01-01T00:00:00.000Z',
+                description: '',
+                linked_flag_key: null,
+                questions: [
+                    {
+                        question: 'Tell others about us',
+                        type: SurveyQuestionType.Link,
+                        buttonText: 'Leave a review',
+                        link: 'https://example.com/review',
+                    },
+                ],
+                conditions: { events: null, actions: null, cancelEvents: null },
+                end_date: null,
+                targeting_flag_key: null,
+            } as unknown as Survey,
+            parentElement: surveyDiv,
+            previewPageIndex: 0,
+            onPreviewSubmit,
+        })
+
+        const link = surveyDiv.querySelector<HTMLAnchorElement>('a.form-submit')!
+        expect(link).toHaveAttribute('href', 'https://example.com/review')
+        expect(link).toHaveAttribute('target', '_blank')
+        expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+
+        link.click()
+
+        expect(onPreviewSubmit).toHaveBeenCalledTimes(1)
+        expect(onPreviewSubmit).toHaveBeenCalledWith('link clicked')
+    })
+
     test('renderSurveysPreview renders the intro screen for the intro sentinel page index (-1)', () => {
         const mockSurvey = {
             id: 'testSurveyIntro',
