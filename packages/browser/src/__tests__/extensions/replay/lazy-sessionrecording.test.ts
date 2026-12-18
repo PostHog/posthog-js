@@ -6289,15 +6289,15 @@ describe('Lazy SessionRecording', () => {
                 })
             )
 
-            // Set up a force idle listener
+            // Set up a next-session listener (shared by forcedIdleReset and multi-instance handover)
             const mockListener = vi.fn()
-            sessionRecording['_lazyLoadedSessionRecording']['_forceIdleSessionIdListener'] = mockListener
-            expect(sessionRecording['_lazyLoadedSessionRecording']['_forceIdleSessionIdListener']).toBeDefined()
+            sessionRecording['_lazyLoadedSessionRecording']['_nextSessionIdListener'] = mockListener
+            expect(sessionRecording['_lazyLoadedSessionRecording']['_nextSessionIdListener']).toBeDefined()
 
             sessionRecording.stopRecording()
 
             expect(mockListener).toHaveBeenCalled()
-            expect(sessionRecording['_lazyLoadedSessionRecording']['_forceIdleSessionIdListener']).toBeUndefined()
+            expect(sessionRecording['_lazyLoadedSessionRecording']['_nextSessionIdListener']).toBeUndefined()
         })
 
         it('clears persist flags session listener on stop', () => {
@@ -8763,13 +8763,14 @@ describe('Lazy SessionRecording', () => {
                 lastActivityTimestamp: expect.any(Number),
             })
 
-            expect(tryAddCustomEvent).toHaveBeenCalledTimes(3)
+            const lifecycleTags = tryAddCustomEvent.mock.calls
+                .map(([tag]) => tag)
+                .filter((tag) => ['$session_ending', '$session_id_change', '$session_starting'].includes(tag))
+            expect(lifecycleTags).toEqual(['$session_ending', '$session_id_change', '$session_starting'])
         })
 
         it('emits session linking events on session past maximum length', () => {
             const tryAddCustomEvent = _addCustomEvent
-            // confirm user activity so the rotation callback defers the restart to
-            // _updateWindowAndSessionIds and only the linking events are captured below
             _emit(createIncrementalSnapshot({ data: { source: 1 }, timestamp: Date.now() }))
             tryAddCustomEvent.mockClear()
 
@@ -8811,7 +8812,10 @@ describe('Lazy SessionRecording', () => {
                 lastActivityTimestamp: expect.any(Number),
             })
 
-            expect(tryAddCustomEvent).toHaveBeenCalledTimes(3)
+            const lifecycleTags = tryAddCustomEvent.mock.calls
+                .map(([tag]) => tag)
+                .filter((tag) => ['$session_ending', '$session_id_change', '$session_starting'].includes(tag))
+            expect(lifecycleTags).toEqual(['$session_ending', '$session_id_change', '$session_starting'])
         })
 
         it('includes flushed_size with actual data size in session ending event', () => {
@@ -8866,8 +8870,6 @@ describe('Lazy SessionRecording', () => {
 
         it('does NOT emit linking events when only noSessionId is true (like after reset)', () => {
             const tryAddCustomEvent = _addCustomEvent
-            // confirm user activity so the rotation callback defers the restart to
-            // _updateWindowAndSessionIds and only the linking events are captured below
             _emit(createIncrementalSnapshot({ data: { source: 1 }, timestamp: Date.now() }))
             tryAddCustomEvent.mockClear()
 
@@ -8895,7 +8897,10 @@ describe('Lazy SessionRecording', () => {
                 },
             })
 
-            expect(tryAddCustomEvent).toHaveBeenCalledTimes(1)
+            const lifecycleTags = tryAddCustomEvent.mock.calls
+                .map(([tag]) => tag)
+                .filter((tag) => ['$session_ending', '$session_id_change', '$session_starting'].includes(tag))
+            expect(lifecycleTags).toEqual(['$session_id_change'])
         })
 
         it('always emits $session_id_change event regardless of change reason', () => {

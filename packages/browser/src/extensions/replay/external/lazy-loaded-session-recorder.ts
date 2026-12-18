@@ -587,7 +587,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
 
     private _onSessionIdListener: (() => void) | undefined = undefined
     private _onSessionIdleResetForcedListener: (() => void) | undefined = undefined
-    private _forceIdleSessionIdListener: (() => void) | undefined = undefined
 
     constructor(
         private readonly _instance: PostHog,
@@ -1445,15 +1444,8 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
                 this._clearConditionalRecordingPersistence()
                 this._isIdle = 'unknown'
                 this.stop()
-                // then we want a session id listener to restart the recording when a new session starts
-                this._forceIdleSessionIdListener = this._sessionManager.onSessionId(
-                    (sessionId, windowId, changeReason) => {
-                        // this should first unregister itself
-                        this._forceIdleSessionIdListener?.()
-                        this._forceIdleSessionIdListener = undefined
-                        this._onSessionIdCallback(sessionId, windowId, changeReason)
-                    }
-                )
+                // wait for the next session to start so recording resumes automatically
+                this._listenForNextSession()
             })
         } else if (!isFunction(this._sessionManager.on)) {
             logger.warn(
@@ -1490,6 +1482,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         }
     }
 
+    // True while _onSessionIdCallback is orchestrating a rotation (emitting old-session tail
+    // markers, restarting rrweb, and emitting new-session start markers). Prevents any
+    // synchronous rrweb emit during that window (e.g. _pageViewFallBack or stop-time mutations)
+    // from re-entering _updateWindowAndSessionIds and triggering a duplicate restart.
+    private _isHandlingSessionIdChange = false
+
     private _onSessionIdCallback: SessionIdChangedCallback = (sessionId, windowId, changeReason) => {
         if (!changeReason) return
 
@@ -1498,74 +1496,97 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             return
         }
 
-        const wasLikelyReset = changeReason.noSessionId
-        const shouldLinkSessions =
-            !wasLikelyReset && (changeReason.activityTimeout || changeReason.sessionPastMaximumLength)
+        const wasHandlingSessionIdChange = this._isHandlingSessionIdChange
+        this._isHandlingSessionIdChange = true
+        try {
+            const wasLikelyReset = changeReason.noSessionId
+            const shouldLinkSessions =
+                !wasLikelyReset && (changeReason.activityTimeout || changeReason.sessionPastMaximumLength)
 
-        // Capture old IDs before start() updates them
-        const oldSessionId = this._sessionId
-        const oldWindowId = this._windowId
+            // Capture old IDs before start() updates them
+            const oldSessionId = this._sessionId
+            const oldWindowId = this._windowId
 
-        if (shouldLinkSessions) {
-            this._tryAddCustomEvent('$session_ending', {
-                currentSessionId: oldSessionId,
-                currentWindowId: oldWindowId,
-                nextSessionId: sessionId,
-                nextWindowId: windowId,
-                changeReason,
-                // we'll need to correct the time of this if it's captured when idle
-                // so we don't extend reported session time with a debug event
-                lastActivityTimestamp: this._lastActivityTimestamp,
-                flushed_size: this._flushedSizeTracker?.currentTrackedSize(oldSessionId),
-            })
-        }
+            if (shouldLinkSessions) {
+                this._tryAddCustomEvent('$session_ending', {
+                    currentSessionId: oldSessionId,
+                    currentWindowId: oldWindowId,
+                    nextSessionId: sessionId,
+                    nextWindowId: windowId,
+                    changeReason,
+                    // we'll need to correct the time of this if it's captured when idle
+                    // so we don't extend reported session time with a debug event
+                    lastActivityTimestamp: this._lastActivityTimestamp,
+                    flushed_size: this._flushedSizeTracker?.currentTrackedSize(oldSessionId),
+                })
+            }
 
-        // Reset first full snapshot timestamp for the new session
-        this._instance.persistence?.unregister(SESSION_RECORDING_FIRST_FULL_SNAPSHOT_TIMESTAMP)
+            // If the session rotated after exceeding the recording idle threshold without any
+            // intervening non-interactive rrweb event (e.g. a suspended tab waking to an external
+            // capture or session check), mark idle now so the pinned sessionIdle marker lands on
+            // the old session after $session_ending (preserving chronological order and non-strict
+            // minimum duration) and the rotation-born epoch starts held.
+            const now = Date.now()
+            if (this._isIdle !== true && now - this._lastActivityTimestamp > this._sessionIdleThresholdMilliseconds) {
+                this._isIdle = true
+                clearInterval(this._fullSnapshotTimer)
+                this._tryAddCustomEvent('sessionIdle', {
+                    eventTimestamp: now,
+                    lastActivityTimestamp: this._lastActivityTimestamp,
+                    threshold: this._sessionIdleThresholdMilliseconds,
+                    bufferLength: this._buffer.data.length,
+                    bufferSize: this._buffer.size,
+                    sessionId: oldSessionId,
+                    windowId: oldWindowId,
+                })
+                this._flushBuffer()
+            }
 
-        if (!rrwebOwnedByOther(this)) {
-            getRRWeb()?.resetMaxDepthState?.()
-        }
+            // Reset first full snapshot timestamp for the new session
+            this._instance.persistence?.unregister(SESSION_RECORDING_FIRST_FULL_SNAPSHOT_TIMESTAMP)
 
-        this._tryAddCustomEvent('$session_id_change', { sessionId, windowId, changeReason })
+            if (!rrwebOwnedByOther(this)) {
+                getRRWeb()?.resetMaxDepthState?.()
+            }
 
-        this._clearConditionalRecordingPersistence()
+            this._clearConditionalRecordingPersistence()
 
-        // The $session_id_change emit above can synchronously re-enter
-        // _updateWindowAndSessionIds (rrweb delivers addCustomEvent through emit), which
-        // adopts the new ids and restarts the recorder itself. Restart here only when the
-        // ids are still stale — confirmed idle, stopped, or states where that emit never
-        // reached the session check (blocked URL, queued emit) — so a rotation restarts
-        // exactly once.
-        if (
-            (this._isIdle !== false || !this.isStarted) &&
-            (this._sessionId !== sessionId || this._windowId !== windowId)
-        ) {
-            // rotation while not confirmed-active: hold the new epoch's buffer until the
-            // user actually interacts, so idle tabs don't ship one recording per rotation.
-            // gated on a real session-id change (a windowId-only restart is not rotation-born)
-            // and read before _isIdle is overwritten with 'unknown'
-            const holdNextEpoch = this._sessionId !== sessionId && this._isIdle !== false
-            this._isIdle = 'unknown'
+            // Restart explicitly here instead of relying on $session_id_change re-entering
+            // _updateWindowAndSessionIds through rrweb's emit path. This guarantees a single
+            // deterministic restart regardless of idle state, blocked URLs, or stopped state,
+            // while preserving the exact event sequence:
+            // old:$session_ending -> new:Meta -> new:FullSnapshot -> new:config -> new:$session_id_change -> new:$session_starting.
+            const holdNextEpoch = oldSessionId !== sessionId && this._isIdle !== false
+            if (holdNextEpoch) {
+                this._isIdle = 'unknown'
+            }
             this._restartForSessionIdChange(holdNextEpoch)
-        }
 
-        if (shouldLinkSessions) {
-            this._tryAddCustomEvent('$session_starting', {
-                previousSessionId: oldSessionId,
-                previousWindowId: oldWindowId,
-                nextSessionId: sessionId,
-                nextWindowId: windowId,
-                changeReason,
-                // we'll need to correct the time of this if it's captured when idle
-                // so we don't extend reported session time with a debug event
-                lastActivityTimestamp: this._lastActivityTimestamp,
-            })
-        }
+            if (!this.isStarted) {
+                return
+            }
 
-        // always re-decide for the new session — guarding on the persisted config here would skip
-        // V2 trigger groups and post-reset() sessions, leaving them undecided (= ACTIVE, unsampled)
-        this._strategy?.makeSamplingDecisions(sessionId)
+            this._tryAddCustomEvent('$session_id_change', { sessionId, windowId, changeReason })
+
+            if (shouldLinkSessions) {
+                this._tryAddCustomEvent('$session_starting', {
+                    previousSessionId: oldSessionId,
+                    previousWindowId: oldWindowId,
+                    nextSessionId: sessionId,
+                    nextWindowId: windowId,
+                    changeReason,
+                    // we'll need to correct the time of this if it's captured when idle
+                    // so we don't extend reported session time with a debug event
+                    lastActivityTimestamp: this._lastActivityTimestamp,
+                })
+            }
+
+            // always re-decide for the new session — guarding on the persisted config here would skip
+            // V2 trigger groups and post-reset() sessions, leaving them undecided (= ACTIVE, unsampled)
+            this._strategy?.makeSamplingDecisions(sessionId)
+        } finally {
+            this._isHandlingSessionIdChange = wasHandlingSessionIdChange
+        }
     }
 
     private _teardown(preserveStyleRuleSourceHandoff = false) {
@@ -1587,8 +1608,6 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._onSessionIdListener = undefined
         this._onSessionIdleResetForcedListener?.()
         this._onSessionIdleResetForcedListener = undefined
-        this._forceIdleSessionIdListener?.()
-        this._forceIdleSessionIdListener = undefined
 
         this._strategy?.stop()
 
@@ -3264,6 +3283,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
     }
 
     private _updateWindowAndSessionIds(event: eventWithTime, nonInteractive?: boolean) {
+        if (this._isHandlingSessionIdChange) {
+            return
+        }
+
         // Some recording events are triggered by non-user events (e.g. "X minutes ago" text updating on the screen).
         // We don't want to extend the session or trigger a new session in these cases. These events are designated by event
         // type -> incremental update, and source -> mutation.
