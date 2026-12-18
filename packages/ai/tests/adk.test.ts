@@ -232,6 +232,82 @@ describe('PostHogADKPlugin', () => {
     ])
   })
 
+  describe('time to first token', () => {
+    beforeEach(() => {
+      vi.useFakeTimers().setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it.each([
+      ['text', { text: 'Hi' }],
+      ['thought', { text: 'Thinking…', thought: true }],
+      ['function call', { functionCall: { name: 'get_weather', args: { city: 'SF' } } }],
+      ['inline data', { inlineData: { mimeType: 'image/png', data: 'iVBORw0KGgo=' } }],
+    ])('starts at the first partial response with a %s part', async (_kind, part) => {
+      const ctx = createContext()
+      await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest: createRequest() })
+      vi.advanceTimersByTime(100)
+      await plugin.afterModelCallback({
+        callbackContext: ctx,
+        llmResponse: createResponse({ partial: true, content: { role: 'model', parts: [{ text: '' }] } }),
+      })
+      vi.advanceTimersByTime(150)
+      await plugin.afterModelCallback({
+        callbackContext: ctx,
+        llmResponse: createResponse({ partial: true, content: { role: 'model', parts: [part] } }),
+      })
+      vi.advanceTimersByTime(500)
+      await plugin.afterModelCallback({
+        callbackContext: ctx,
+        llmResponse: createResponse({ partial: true, content: { role: 'model', parts: [{ text: ' there' }] } }),
+      })
+      vi.advanceTimersByTime(1250)
+      await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: createResponse() })
+
+      const props = capturedEvent(client).properties
+      expect(props.$ai_time_to_first_token).toBe(0.25)
+      expect(props.$ai_latency).toBe(2)
+    })
+
+    it('starts at a non-terminal streamed response', async () => {
+      const ctx = createContext()
+      await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest: createRequest() })
+      vi.advanceTimersByTime(300)
+      await plugin.afterModelCallback({
+        callbackContext: ctx,
+        llmResponse: createResponse({
+          partial: false,
+          content: { role: 'model', parts: [{ functionCall: { name: 'get_weather', args: { city: 'SF' } } }] },
+          usageMetadata: undefined,
+          finishReason: undefined,
+        }),
+      })
+      vi.advanceTimersByTime(700)
+      await plugin.afterModelCallback({
+        callbackContext: ctx,
+        llmResponse: createResponse({ content: undefined, partial: false }),
+      })
+
+      const props = capturedEvent(client).properties
+      expect(props.$ai_time_to_first_token).toBe(0.3)
+      expect(props.$ai_latency).toBe(1)
+    })
+
+    it('stays unset for a non-streamed response', async () => {
+      const ctx = createContext()
+      await plugin.beforeModelCallback({ callbackContext: ctx, llmRequest: createRequest() })
+      vi.advanceTimersByTime(800)
+      await plugin.afterModelCallback({ callbackContext: ctx, llmResponse: createResponse() })
+
+      const props = capturedEvent(client).properties
+      expect(props).not.toHaveProperty('$ai_time_to_first_token')
+      expect(props.$ai_latency).toBe(0.8)
+    })
+  })
+
   it('captures multi-part system instructions without truncating them', async () => {
     const ctx = createContext()
     await plugin.beforeModelCallback({
