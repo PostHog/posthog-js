@@ -1241,11 +1241,11 @@ describe('PostHogMCP', () => {
         2048,
         (value: string) => ({ inputRequests: { k: { method: 'elicitation/create', params: { message: value } } } }),
       ],
-    ])('reads no further into 1 MB of %s than its limit and the scan margin', async (_kind, limit, build) => {
+    ])('keeps text past the scan margin of 1 MB of %s out of the event', async (_kind, limit, build) => {
       // Each token shrinks to `[redacted]` once sanitized. A pass that reads only
       // the limit and the 1024-character scan margin never sees the marker, so it
-      // cannot reach the cut value. A pass over the whole value shrinks the tokens
-      // before the cut and pulls the marker in.
+      // cannot reach the cut value. A route that sanitizes the whole value before
+      // cutting it shrinks the tokens and pulls the marker in.
       const token = `phc_${'a'.repeat(296)}`
       const marker = 'past scan margin'
       const tokens = `${token} `.repeat(Math.ceil((limit + 1024 + 1) / (token.length + 1)))

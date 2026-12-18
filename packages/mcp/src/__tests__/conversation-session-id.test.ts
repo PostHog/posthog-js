@@ -434,7 +434,7 @@ describe('a custom event captured on a minted handle', () => {
       ).catch(() => undefined)
       markReturned()
       await late
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
     } finally {
       vi.useRealTimers()
     }
