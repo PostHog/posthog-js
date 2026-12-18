@@ -1,13 +1,13 @@
 import { Page, Request } from '@playwright/test'
-import { expect, test, WindowWithPostHog } from './utils/posthog-playwright-test-base'
-import { start } from './utils/setup'
+import { expect, test, WindowWithPostHog } from '../utils/posthog-playwright-test-base'
+import { start } from '../utils/setup'
 import {
     BASE_ROTATION_START_OPTIONS,
     captureAndReadLastEvent,
     expireSession,
     getSessionAndWindowId,
     IDLE_ADVANCE_MS,
-} from './utils/session-rotation-helpers'
+} from './helpers'
 
 const ROTATION_TRIGGERS = [
     {

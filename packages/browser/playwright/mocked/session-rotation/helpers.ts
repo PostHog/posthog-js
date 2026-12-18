@@ -1,7 +1,7 @@
 import { gunzipSync } from 'node:zlib'
 import { BrowserContext, Page } from '@playwright/test'
-import { expect, WindowWithPostHog } from './posthog-playwright-test-base'
-import { start, StartOptions, waitForSessionRecordingToStart } from './setup'
+import { expect, WindowWithPostHog } from '../utils/posthog-playwright-test-base'
+import { start, StartOptions, waitForSessionRecordingToStart } from '../utils/setup'
 
 export const TEST_TIMEOUT_SECONDS = 60 // clamped minimum in SessionIdManager
 export const IDLE_ADVANCE_MS = (TEST_TIMEOUT_SECONDS + 15) * 1000
@@ -65,6 +65,12 @@ export async function startWithRecording(
     await waitForSessionRecordingToStart(page)
 }
 
+export async function getSessionId(page: Page): Promise<string> {
+    const id = await page.evaluate(() => (window as WindowWithPostHog).posthog?.get_session_id())
+    expect(id).toBeDefined()
+    return id!
+}
+
 export async function getSessionAndWindowId(page: Page): Promise<{ sessionId: string; windowId: string }> {
     return page.evaluate(() => {
         const ph = (window as WindowWithPostHog).posthog!
@@ -73,7 +79,7 @@ export async function getSessionAndWindowId(page: Page): Promise<{ sessionId: st
     })
 }
 
-export async function expireSession(page: Page, mode: 'idle' | 'maxLength'): Promise<void> {
+export async function expireSession(page: Page, mode: 'idle' | 'maxLength', idleMs = IDLE_ADVANCE_MS): Promise<void> {
     await page.evaluate(
         ({ mode, idleMs, maxLenMs }) => {
             const ph = (window as WindowWithPostHog).posthog!
@@ -96,8 +102,23 @@ export async function expireSession(page: Page, mode: 'idle' | 'maxLength'): Pro
                 sessionManager._sessionStartTimestamp = oldStart
             }
         },
-        { mode, idleMs: IDLE_ADVANCE_MS, maxLenMs: MAX_SESSION_LENGTH_MS }
+        { mode, idleMs, maxLenMs: MAX_SESSION_LENGTH_MS }
     )
+}
+
+export async function triggerForcedIdleTimeout(page: Page, advanceMs = 35 * 60 * 1000): Promise<void> {
+    await page.clock.fastForward(advanceMs)
+}
+
+export async function openNonRecordingSiblingTab(
+    context: BrowserContext,
+    startOptions: StartOptions = BASE_ROTATION_START_OPTIONS,
+    time?: number
+): Promise<Page> {
+    const tab = await context.newPage()
+    await tab.clock.install(time !== undefined ? { time } : undefined)
+    await start(startOptions, tab, context)
+    return tab
 }
 
 export async function captureAndReadLastEvent(page: Page, eventName: string): Promise<any> {

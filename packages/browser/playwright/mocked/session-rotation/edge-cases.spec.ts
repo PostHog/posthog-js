@@ -1,107 +1,15 @@
-import { BrowserContext, Page } from '@playwright/test'
 import { expect, test, WindowWithPostHog } from '../utils/posthog-playwright-test-base'
-import { start } from '../utils/setup'
 import {
-    BASE_RECORDING_START_OPTIONS,
     decodeMutationEventText,
     expectMetaThenFullSnapshot,
     expireSession,
     extractSnapshotEvents,
     getSessionAndWindowId,
-    IDLE_ADVANCE_MS,
     startWithRecording,
     typeAndWaitForSnapshots,
-} from '../utils/session-rotation-helpers'
+} from './helpers'
 
-async function openNonRecordingSiblingTab(context: BrowserContext, time?: number): Promise<Page> {
-    const tab = await context.newPage()
-    await tab.clock.install(time !== undefined ? { time } : undefined)
-    await start(
-        {
-            ...BASE_RECORDING_START_OPTIONS,
-            options: { ...BASE_RECORDING_START_OPTIONS.options, disable_session_recording: true },
-        },
-        tab,
-        context
-    )
-    return tab
-}
-
-test.describe('Session rotation edge cases (replay & cross-tab)', () => {
-    test('cross-tab session adoption restarts active recorder cleanly without linking markers', async ({
-        page,
-        context,
-    }) => {
-        await page.clock.install()
-        await startWithRecording(page, context)
-        await page.resetCapturedEvents()
-        await typeAndWaitForSnapshots(page, 'tab a baseline', 2500)
-
-        const tabAInitial = await getSessionAndWindowId(page)
-        const baseNow = await page.evaluate(() => Date.now())
-        await page.resetCapturedEvents()
-
-        const tabB = await openNonRecordingSiblingTab(context, baseNow)
-        const tabBRotateTime = baseNow + IDLE_ADVANCE_MS
-        await tabB.clock.setSystemTime(tabBRotateTime)
-        await tabB.evaluate(() => {
-            const ph = (window as WindowWithPostHog).posthog!
-            ph.capture('tab_b_started_new_session')
-            ph.persistence?.flush?.()
-        })
-        const tabBNew = await getSessionAndWindowId(tabB)
-        expect(tabBNew.sessionId).not.toBe(tabAInitial.sessionId)
-
-        await page.clock.setSystemTime(tabBRotateTime + 10_000)
-        await typeAndWaitForSnapshots(page, 'tab a adopts', 2500)
-
-        const tabAAfter = await getSessionAndWindowId(page)
-        expect(tabAAfter.sessionId).toBe(tabBNew.sessionId)
-        expect(tabAAfter.windowId).toBe(tabAInitial.windowId)
-
-        const captured = await page.capturedEvents()
-        const newSessionEvents = extractSnapshotEvents(captured, tabBNew.sessionId)
-        expectMetaThenFullSnapshot(newSessionEvents)
-        expect(newSessionEvents.find((e) => e.tag === '$session_id_change')?.data?.payload?.changeReason).toEqual({
-            noSessionId: false,
-            activityTimeout: false,
-            sessionPastMaximumLength: false,
-            crossTabAdoption: true,
-        })
-        const allTags = captured
-            .filter((e) => e.event === '$snapshot')
-            .flatMap((e) => (e.properties.$snapshot_data || []).map((ev: any) => ev.data?.tag))
-        expect(allTags).not.toContain('$session_ending')
-        expect(allTags).not.toContain('$session_starting')
-    })
-
-    test('real forcedIdleReset timer re-arms when sibling tab stays active, then stops recording once all tabs are idle', async ({
-        page,
-        context,
-    }) => {
-        await page.clock.install()
-        await startWithRecording(page, context)
-        await typeAndWaitForSnapshots(page, 'active in tab a')
-        const initial = await getSessionAndWindowId(page)
-
-        const tabB = await openNonRecordingSiblingTab(context)
-        const baseNow = await page.evaluate(() => Date.now())
-        await tabB.evaluate((ts: number) => {
-            const ph = (window as WindowWithPostHog).posthog!
-            ph.sessionManager!.checkAndGetSessionAndWindowId(false, ts)
-            ph.persistence?.flush?.()
-        }, baseNow + 45_000)
-
-        // Past Tab A's 1.1x proactive idle timer (66s), but sibling activity is only 22s old (< 60s)
-        await page.clock.fastForward(67_000)
-        expect(await page.evaluate(() => (window as WindowWithPostHog).posthog!.sessionRecording!.started)).toBe(true)
-        expect((await getSessionAndWindowId(page)).sessionId).toBe(initial.sessionId)
-
-        // All tabs now silent past the re-armed timer
-        await page.clock.fastForward(70_000)
-        expect(await page.evaluate(() => (window as WindowWithPostHog).posthog!.sessionRecording!.started)).toBe(false)
-    })
-
+test.describe('Session rotation edge cases (replay)', () => {
     test('24-hour max-length rotation on a continuously active session with compress_events: true links sessions and emits Meta+FullSnapshot', async ({
         page,
         context,

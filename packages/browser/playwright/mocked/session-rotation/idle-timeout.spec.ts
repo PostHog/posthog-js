@@ -1,6 +1,13 @@
 import { expect, test, WindowWithPostHog } from '../utils/posthog-playwright-test-base'
-import { start, waitForSessionRecordingToStart } from '../utils/setup'
+import { start } from '../utils/setup'
 import { Page } from '@playwright/test'
+import {
+    expireSession,
+    getSessionId,
+    startWithRecording,
+    triggerForcedIdleTimeout,
+    typeAndWaitForSnapshots,
+} from './helpers'
 
 async function ensureRecordingIsStopped(page: Page) {
     // Check recording status without triggering user activity
@@ -14,22 +21,13 @@ async function ensureRecordingIsStopped(page: Page) {
 
 async function ensureActivitySendsSnapshots(page: Page) {
     await page.resetCapturedEvents()
-
-    const responsePromise = page.waitForResponse('**/ses/*')
-    await page.locator('[data-cy-input]').type('hello posthog!')
-    await responsePromise
-
+    await typeAndWaitForSnapshots(page, 'hello posthog!')
     await expect.poll(async () => (await page.capturedEvents()).some((event) => event.event === '$snapshot')).toBe(true)
 }
 
 test.beforeEach(async ({ page }) => {
     await page.clock.install()
 })
-
-async function triggerForcedIdleTimeout(page: Page) {
-    // Exercise the real idle timer; private emitter names are mangled in browser bundles.
-    await page.clock.fastForward(35 * 60 * 1000)
-}
 
 function getSnapshotTimestamp(snapshot: any, position: 'first' | 'last'): number {
     const snapshotData = snapshot['properties']['$snapshot_data']
@@ -67,13 +65,10 @@ const sampleZeroStartOptions = {
 
 test.describe('Session recording - idle timeout behavior', () => {
     test.beforeEach(async ({ page, context }) => {
-        await page.waitingForNetworkCausedBy({
-            urlPatternsToWaitFor: ['**/*recorder.js*'],
-            action: async () => {
-                await start(startOptions, page, context)
-            },
+        await startWithRecording(page, context, {
+            ...startOptions,
+            options: { session_idle_timeout_seconds: undefined, ...startOptions.options },
         })
-        await waitForSessionRecordingToStart(page)
         await page.expectCapturedEventsToBe(['$pageview'])
         await page.resetCapturedEvents()
     })
@@ -177,62 +172,13 @@ test.describe('Session recording - idle timeout behavior', () => {
 
         await page.resetCapturedEvents()
 
-        // Simulate "frozen tab" scenario:
-        // Make the session appear to have been inactive for 35+ minutes
-        // by manipulating the lastActivityTimestamp in persistence and clearing the in-memory cache
-        // This simulates what happens when a tab is frozen and the forcedIdleReset timer never fires
-        await page.evaluate(() => {
-            const ph = (window as WindowWithPostHog).posthog
-            const persistence = ph?.persistence as any
-            const sessionManager = ph?.sessionManager as any
+        // Simulate "frozen tab" scenario: 35m stale activity in persistence + cleared in-memory cache
+        await expireSession(page, 'idle', 35 * 60 * 1000)
 
-            if (!persistence) {
-                throw new Error('Persistence not available')
-            }
+        // Now trigger user activity — should detect idle timeout and rotate
+        await typeAndWaitForSnapshots(page, 'activity after simulated freeze!')
 
-            if (!sessionManager) {
-                throw new Error('SessionManager not available')
-            }
-
-            // Get current session data (stored as [lastActivityTimestamp, sessionId, sessionStartTimestamp])
-            const sessionIdKey = '$sesid'
-            const currentSessionData = persistence.props[sessionIdKey]
-
-            if (!currentSessionData) {
-                throw new Error('Session data not found')
-            }
-
-            // Set the lastActivityTimestamp to 35 minutes ago
-            // This simulates a frozen tab where no activity was recorded
-            const thirtyFiveMinutesAgo = Date.now() - 35 * 60 * 1000
-
-            // Write back the modified session data as a NEW array: register()
-            // skips reference-equal values, and the doctored timestamp must
-            // reach localStorage because the cross-tab refresh re-reads it
-            // from storage before declaring the session idle
-            persistence.register({
-                [sessionIdKey]: [thirtyFiveMinutesAgo, currentSessionData[1], currentSessionData[2]],
-            })
-            persistence.flush?.()
-
-            // Also clear the session manager's in-memory cache so it reads from persistence
-            // This simulates what happens when a tab unfreezes and state needs to be re-read
-            sessionManager._sessionActivityTimestamp = null
-        })
-
-        // Now trigger user activity
-        // This should detect that the session has been idle too long and rotate
-        await page.waitingForNetworkCausedBy({
-            urlPatternsToWaitFor: ['**/ses/*'],
-            action: async () => {
-                await page.locator('[data-cy-input]').type('activity after simulated freeze!')
-            },
-        })
-
-        const newSessionId = await page.evaluate(() => {
-            const ph = (window as WindowWithPostHog).posthog
-            return ph?.get_session_id()
-        })
+        const newSessionId = await getSessionId(page)
 
         // The session should have rotated because we exceeded the idle timeout
         expect(newSessionId).not.toEqual(initialSessionId)
@@ -294,13 +240,10 @@ test.describe('Session recording - recording idle (activity timeout) within one 
     }
 
     test.beforeEach(async ({ page, context }) => {
-        await page.waitingForNetworkCausedBy({
-            urlPatternsToWaitFor: ['**/*recorder.js*'],
-            action: async () => {
-                await start(idleStartOptions, page, context)
-            },
+        await startWithRecording(page, context, {
+            ...idleStartOptions,
+            options: { session_idle_timeout_seconds: undefined, ...idleStartOptions.options },
         })
-        await waitForSessionRecordingToStart(page)
         await page.resetCapturedEvents()
     })
 
