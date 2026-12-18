@@ -226,6 +226,27 @@ export function gzip(payload: string): Promise<string | null> {
   return PosthogReactNativePlugin.gzip(payload).catch(() => null)
 }
 
+/**
+ * Resolves `true` when the plugin set the native SDK up for `projectToken` and `host`, at launch from
+ * Info.plist or AndroidManifest keys or from JS, or would have set it up at launch if JS had run before. Resolves `false` otherwise, when the native build
+ * predates this method, and when the plugin is not linked.
+ *
+ * @internal Used by `posthog-react-native` to set native up even when no JS feature needs it, so native
+ * follows JS identity and consent. Not part of the public API.
+ */
+export async function isNativeSetUp(projectToken: string, host: string): Promise<boolean> {
+  try {
+    // An OTA-updated JS bundle can run on a native build that predates this method.
+    if (typeof PosthogReactNativePlugin.isNativeSetUp !== 'function') {
+      return false
+    }
+    return (await PosthogReactNativePlugin.isNativeSetUp(projectToken, host)) === true
+  } catch {
+    // An unlinked plugin throws on every property read.
+    return false
+  }
+}
+
 export function registerPushNotificationToken(deviceToken: string, appId: string | null): Promise<void> {
   return PosthogReactNativePlugin.registerPushNotificationToken(deviceToken, appId ?? null)
 }
@@ -330,6 +351,8 @@ export interface PostHogReactNativePluginModule {
 
   gzip: (payload: string) => Promise<string | null>
 
+  isNativeSetUp: (projectToken: string, host: string) => Promise<boolean>
+
   registerPushNotificationToken: (deviceToken: string, appId: string | null) => Promise<void>
 
   unregisterPushNotificationToken: () => Promise<void>
@@ -357,6 +380,7 @@ const PostHogReactNativePlugin: PostHogReactNativePluginModule = {
   getSessionReplayDebugProperties,
   setAppLanguage,
   gzip,
+  isNativeSetUp,
   registerPushNotificationToken,
   unregisterPushNotificationToken,
   setOptOut,

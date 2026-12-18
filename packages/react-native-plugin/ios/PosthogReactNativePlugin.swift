@@ -197,6 +197,20 @@ private final class SetupWindow {
     }
 }
 
+/// The key for a project's JS opt-out, mirrored to disk so early setup, which runs before JS,
+/// captures nothing for a user JS opted out. Scoped to the project, so one project's consent never
+/// starts another one.
+private func optOutMirrorKey(projectToken: String, host: String) -> String {
+    let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
+    let normalizedHost = (trimmedHost.isEmpty ? PostHogConfig.defaultHost : trimmedHost)
+        .lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    return "com.posthog.reactnative.optOut:\(projectToken.trimmingCharacters(in: .whitespacesAndNewlines)):\(normalizedHost)"
+}
+
+private func infoPlistValue<T>(_ key: String) -> T? {
+    Bundle.main.object(forInfoDictionaryKey: "com.posthog.posthog.\(key)") as? T
+}
+
 /// Whether the shared instance is set up: posthog-ios answers an empty id until it is.
 private var isSharedInstanceSetUp: Bool {
     !PostHogSDK.shared.getAnonymousId().isEmpty
@@ -238,6 +252,27 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     }
 
     private static var _bridgesIdentity = true
+
+    private static var _mirrorsOptIn = true
+
+    /// Whether an opt-in is stored for early setup on the next launch. `false` when JS keeps consent
+    /// in memory and starts opted out, so a session-only opt-in doesn't outlive the session.
+    private static var mirrorsOptIn: Bool {
+        get {
+            configLock.lock()
+            defer { configLock.unlock() }
+            return _mirrorsOptIn
+        }
+        set {
+            configLock.lock()
+            defer { configLock.unlock() }
+            _mirrorsOptIn = newValue
+        }
+    }
+
+    /// Serializes setting the shared instance up: early setup runs on the main thread while JS's
+    /// setup() and isNativeSetUp() run on the module's queue.
+    private static let setupLock = NSLock()
 
     /// Whether JS identity, consent, the session id and the app language are written to the shared
     /// instance. `false` once a JS reload brings another project, so its state never reaches the old one.
@@ -411,6 +446,8 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         rageClickConfig: [String: Any],
         resolve: RCTPromiseResolveBlock
     ) {
+        Self.setupLock.lock()
+        defer { Self.setupLock.unlock() }
         PosthogReactNativePlugin.bumpReplayGeneration()
         if sessionId.isEmpty {
             hedgeLog("Invalid empty sessionId provided.")
@@ -440,7 +477,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             guard PosthogReactNativePlugin.bridgesIdentity else {
                 hedgeLog("PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, so it keeps its own identity and settings until the app restarts.")
                 if jsOptedOut {
-                    PostHogSDK.shared.optOut()
+                    Self.applyOptOut(true)
                 }
                 // The JS push identity provider now belongs to another project.
                 PosthogReactNativePlugin.pushInstance = nil
@@ -448,6 +485,13 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 return
             }
         }
+        // Stored for early setup on the next launch. Only this project's opt-in: another project's
+        // would start this one opted in. Default true: an older JS layer doesn't send it.
+        PosthogReactNativePlugin.mirrorsOptIn = sdkOptions["persistOptIn"] as? Bool ?? true
+        UserDefaults.standard.set(
+            jsOptedOut || !PosthogReactNativePlugin.mirrorsOptIn,
+            forKey: optOutMirrorKey(projectToken: projectToken, host: host)
+        )
 
         // React Native rethrows fatal JS errors natively (RCTFatalException / ExceptionsManager).
         // Drop that report only when the JS layer saw the crash. Fatals that bypass the JS handler,
@@ -472,6 +516,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 distinctId: distinctId,
                 anonymousId: anonymousId,
                 optOut: sdkOptions["optOut"] as? Bool,
+                preloadFeatureFlags: sdkOptions["preloadFeatureFlags"] as? Bool ?? true,
                 sessionReplayEnabled: sessionReplayEnabled,
                 sdkReplayConfig: sdkReplayConfig,
                 nativeErrorTrackingAutocapture: nativeErrorTrackingAutocapture,
@@ -721,6 +766,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         distinctId: String,
         anonymousId: String,
         optOut: Bool?,
+        preloadFeatureFlags: Bool,
         sessionReplayEnabled: Bool,
         sdkReplayConfig: [String: Any],
         nativeErrorTrackingAutocapture: Bool,
@@ -731,7 +777,7 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         guard let config = PosthogReactNativePlugin.runningConfig() else {
             // Unlike Android, identity doesn't follow JS here: posthog-ios keeps an app-owned
             // instance's config, and so its storage, private.
-            hedgeLog("PostHog was set up by app code, not @posthog/react-native-plugin, so native events keep their own identity and replay settings.")
+            hedgeLog("PostHog was set up by app code, not @posthog/react-native-plugin, so native events keep their own identity and replay settings. Use the plugin's Info.plist keys instead.")
             if let optOut {
                 PosthogReactNativePlugin.applyOptOut(optOut)
             }
@@ -781,6 +827,11 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
             PostHogSDK.shared.getDistinctId(), nativeAnonymousId: PostHogSDK.shared.getAnonymousId(),
             distinctId: distinctId, anonymousId: anonymousId
         )
+        // Early setup skips the flag preload, but replay's linked flag needs native flags.
+        let loadFlags = preloadFeatureFlags && !config.preloadFeatureFlags
+        if loadFlags {
+            config.preloadFeatureFlags = true
+        }
         if switchedUser {
             // A logout or account switch while JS reloaded: reset() unregisters the previous user's
             // push subscription, so it must run before the new ids are written.
@@ -802,10 +853,10 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
                 }
             }
         #endif
-        if switchedUser {
-            // reset() cleared the replay flag and loaded flags for its own anonymous id, so the start
-            // above can't record yet. Load them for the user JS just set, then start again, unless a
-            // JS stop or start, another setup, or close() came first.
+        if switchedUser || loadFlags {
+            // reset() cleared the replay flag and loaded flags for its own anonymous id, and early
+            // setup loads none, so the start above can't record yet. Load them for the user JS just
+            // set, then start again, unless a JS stop or start, another setup, or close() came first.
             #if os(iOS)
                 let generation = PosthogReactNativePlugin.bumpReplayGeneration()
                 PostHogSDK.shared.reloadFeatureFlags { _ in
@@ -840,12 +891,73 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     }
 
     private static func applyOptOut(_ optOut: Bool) {
+        // Stored under the project it applies to: the plugin's running instance, or before setup the
+        // Info.plist's, which only an opt-out can safely reach. An app-owned instance's is unknown.
+        if let config = activeOwnConfig() {
+            UserDefaults.standard.set(
+                optOut || !mirrorsOptIn,
+                forKey: optOutMirrorKey(projectToken: config.projectToken, host: config.host.absoluteString)
+            )
+        } else if optOut, !isSharedInstanceSetUp, !earlySetupProjectToken.isEmpty {
+            UserDefaults.standard.set(true, forKey: optOutMirrorKey(projectToken: earlySetupProjectToken, host: earlySetupHost))
+        }
         if optOut {
             PostHogSDK.shared.optOut()
         } else {
             PostHogSDK.shared.optIn()
         }
     }
+
+    #if os(iOS)
+        /// Sets the shared instance up at launch from the app's Info.plist, before JS runs, so events
+        /// native code captures early, such as App Intents run in the background, aren't dropped.
+        ///
+        /// Runs only when the Info.plist has `com.posthog.posthog.PROJECT_TOKEN` and
+        /// `com.posthog.posthog.AUTO_INIT` isn't `false`, and once JS has run. The config is the one
+        /// the plugin builds from JS, minus what only JS knows: no feature flag preload and no crash
+        /// autocapture. It runs only for a project JS last reported opted in.
+        @objc static func setupEarlyFromInfoPlist() {
+            let projectToken = earlySetupProjectToken
+            guard !projectToken.isEmpty else { return }
+            if infoPlistValue("AUTO_INIT") as Bool? == false {
+                hedgeLog("com.posthog.posthog.AUTO_INIT is false, so PostHog is set up when JS starts.")
+                return
+            }
+            // Never waits on the main thread: when JS's setup() holds the lock, it sets PostHog up.
+            guard setupLock.try() else {
+                hedgeLog("JS is setting PostHog up, so the Info.plist keys are ignored.")
+                return
+            }
+            defer { setupLock.unlock() }
+            if isSharedInstanceSetUp {
+                hedgeLog("PostHog is already set up, so the Info.plist keys are ignored.")
+                return
+            }
+            let host = earlySetupHost
+            // Only once JS has opted this project in: until JS has run there's no consent to follow,
+            // and an opted-out setup would capture nothing yet still fetch remote config, withdraw an
+            // existing push subscription and drop a held push open. JS sets native up instead.
+            guard UserDefaults.standard.object(forKey: optOutMirrorKey(projectToken: projectToken, host: host)) as? Bool == false else {
+                hedgeLog("JS hasn't opted this project in yet, so PostHog is set up when JS starts.")
+                return
+            }
+
+            let config = PostHogConfig(projectToken: projectToken, host: host)
+            applyReactNativeDefaults(config)
+            config.debug = infoPlistValue("DEBUG") as Bool? ?? false
+            config.preloadFeatureFlags = false
+            config.capturePushNotificationOpened = plistCapturePushNotificationOpened
+            config.capturePushNotificationSubscriptions = infoPlistValue("CAPTURE_PUSH_NOTIFICATION_SUBSCRIPTIONS") as Bool? ?? true
+            setBeforeSend(config, setupWindow: nil)
+            // Before setup: posthog-ios reads it to leave session ids to JS.
+            postHogSdkName = "posthog-react-native"
+
+            PostHogSDK.shared.setup(config)
+            if config.storageManager != nil {
+                ownConfig = config
+            }
+        }
+    #endif
 
     @objc(startSession:resolve:reject:)
     func startSession(
@@ -962,6 +1074,9 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
     func setOptOut(
         optOut: Bool, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
     ) {
+        // applyOptOut reads the state setupEarlyFromInfoPlist writes on the main thread.
+        Self.setupLock.lock()
+        defer { Self.setupLock.unlock() }
         // Withdrawing consent always reaches native, even an instance from another project.
         guard PosthogReactNativePlugin.bridgesIdentity || optOut else {
             resolve(nil)
@@ -969,6 +1084,42 @@ public class PosthogReactNativePlugin: RCTEventEmitter {
         }
         PosthogReactNativePlugin.applyOptOut(optOut)
         resolve(nil)
+    }
+
+    /// Whether the plugin set the shared instance up for `projectToken` and `host`, or would have at
+    /// launch from Info.plist keys if JS had run before, so JS knows to set it up even when no JS
+    /// feature needs native. Another project's client gets false, so it leaves the instance alone.
+    @objc(isNativeSetUp:host:resolve:reject:)
+    func isNativeSetUp(
+        projectToken: String, host: String, resolve: RCTPromiseResolveBlock, reject _: RCTPromiseRejectBlock
+    ) {
+        Self.setupLock.lock()
+        defer { Self.setupLock.unlock() }
+        guard isSharedInstanceSetUp else {
+            resolve(Self.earlySetupKeysActive
+                && optOutMirrorKey(projectToken: Self.earlySetupProjectToken, host: Self.earlySetupHost)
+                == optOutMirrorKey(projectToken: projectToken, host: host))
+            return
+        }
+        // Only an instance the plugin set up: JS must not take over one the app's own code set up.
+        resolve(Self.activeOwnConfig() != nil && Self.isSameProjectAsRunning(projectToken: projectToken, host: host))
+    }
+
+    /// Whether the Info.plist asks for early setup: a project token, and `AUTO_INIT` not `false`.
+    private static var earlySetupKeysActive: Bool {
+        #if os(iOS)
+            !earlySetupProjectToken.isEmpty && infoPlistValue("AUTO_INIT") as Bool? != false
+        #else
+            false
+        #endif
+    }
+
+    private static var earlySetupProjectToken: String {
+        (infoPlistValue("PROJECT_TOKEN") as String? ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static var earlySetupHost: String {
+        (infoPlistValue("POSTHOG_HOST") as String? ?? PostHogConfig.defaultHost).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     @objc(startRecording:resolve:reject:)

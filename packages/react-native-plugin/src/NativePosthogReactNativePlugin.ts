@@ -26,6 +26,7 @@ export interface Spec extends TurboModule {
   setOptOut(optOut: boolean): Promise<void>
   capturePushNotificationOpened(properties: UnsafeObject): Promise<void>
   providePushIdentityToken(requestId: string, token: string | null): Promise<void>
+  isNativeSetUp(projectToken: string, host: string): Promise<boolean>
 
   // NativeEventEmitter forwards listener counts to these, which iOS needs to deliver events.
   addListener(eventName: string): void

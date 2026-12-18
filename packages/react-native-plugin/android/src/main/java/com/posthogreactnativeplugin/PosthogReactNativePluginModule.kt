@@ -144,12 +144,19 @@ class PosthogReactNativePluginModule(
                 "PostHog is already running natively with a different project token or host than the ones passed to posthog-react-native, " +
                   "so it keeps its own identity and settings until the app restarts.",
               )
-              if (theOptOut) PostHog.optOut()
+              if (theOptOut) {
+                PostHog.getConfig<PostHogConfig>()?.let { writeOptOutMirror(context, it.projectToken, it.host, true) }
+                PostHog.optOut()
+              }
               // The JS push identity provider now belongs to another project.
               pushModule = null
               return@Runnable
             }
           }
+          // Stored for early setup on the next launch. Only this project's opt-in: another
+          // project's would start this one opted in. Default true: an older JS layer doesn't send it.
+          PosthogReactNativePlugin.mirrorsOptIn = getBoolean(sdkOptions, "persistOptIn", true)
+          writeOptOutMirror(context, projectToken, host, theOptOut || !PosthogReactNativePlugin.mirrorsOptIn)
 
           PostHogSessionManager.setSessionId(uuid)
           // Set before setup so the cold-start push open captured below carries it. The shared
@@ -163,6 +170,7 @@ class PosthogReactNativePluginModule(
               anonymousId = anonymousId,
               optOut = if (hasKey(sdkOptions, "optOut")) theOptOut else null,
               sdkVersion = theSdkVersion,
+              preloadFeatureFlags = thePreloadFeatureFlags,
               sessionReplayEnabled = sessionReplayEnabled,
               sdkReplayConfig = sdkReplayConfig,
               decideReplayConfig = decideReplayConfig,
@@ -253,6 +261,7 @@ class PosthogReactNativePluginModule(
     anonymousId: String,
     optOut: Boolean?,
     sdkVersion: String,
+    preloadFeatureFlags: Boolean,
     sessionReplayEnabled: Boolean,
     sdkReplayConfig: ReadableMap?,
     decideReplayConfig: ReadableMap?,
@@ -264,9 +273,14 @@ class PosthogReactNativePluginModule(
     pushModule = if (pushIdentityProviderEnabled) this else null
     val ownConfig = PosthogReactNativePlugin.ownConfig
     val ownsInstance = ownConfig != null && ownConfig === config
+    // Early setup skips the flag preload, but replay's linked flag needs native flags.
+    val loadFlags = ownsInstance && preloadFeatureFlags && !config.preloadFeatureFlags
     if (ownConfig != null && ownsInstance) {
       if (sdkVersion.isNotEmpty()) {
         ownConfig.sdkVersion = sdkVersion
+      }
+      if (loadFlags) {
+        ownConfig.preloadFeatureFlags = true
       }
       ownConfig.applySessionReplayConfig(sessionReplayEnabled, sdkReplayConfig, decideReplayConfig)
       if (pushIdentityProviderEnabled) {
@@ -282,14 +296,14 @@ class PosthogReactNativePluginModule(
       Log.w(
         POSTHOG_TAG,
         "PostHog was set up natively before React Native, not by @posthog/react-native-plugin, so its settings and " +
-          "session handling are the native app's.",
+          "session handling are the native app's. Set it up through the plugin's AndroidManifest keys instead.",
       )
     }
     if (nativeErrorTrackingAutocapture != config.errorTrackingConfig.autoCapture) {
       Log.w(POSTHOG_TAG, "PostHog was set up natively before React Native, so the native crash autocapture setting from JS isn't applied.")
     }
 
-    reconcileAdoptedInstance(ownsInstance, config.cachePreferences, sessionId, distinctId, anonymousId, optOut, sessionReplayEnabled)
+    reconcileAdoptedInstance(ownsInstance, config.cachePreferences, sessionId, distinctId, anonymousId, optOut, sessionReplayEnabled, loadFlags)
     // App code may have set PostHog up after the launch Activity was created; native dedupes the tap by message id.
     (config as? PostHogAndroidConfig)?.let { captureColdStartPushOpenIfNeeded(it) }
   }
@@ -426,6 +440,15 @@ class PosthogReactNativePluginModule(
     try {
       // Withdrawing consent always reaches native, even an instance from another project.
       if (!PosthogReactNativePlugin.bridgesIdentity && !optOut) return
+      // Also stored for early setup on the next launch, under the project it applies to: the
+      // running one, or before setup the manifest's, which only an opt-out can safely reach.
+      val running = if (isSharedInstanceSetUp()) PostHog.getConfig<PostHogConfig>() else null
+      val project =
+        running?.let { it.projectToken to it.host }
+          ?: manifestProject(readManifestMetaData(reactApplicationContext))?.takeIf { optOut }
+      project?.let { (projectToken, host) ->
+        writeOptOutMirror(reactApplicationContext, projectToken, host, optOut || !PosthogReactNativePlugin.mirrorsOptIn)
+      }
       if (optOut) {
         PostHog.optOut()
       } else {
@@ -435,6 +458,38 @@ class PosthogReactNativePluginModule(
       logError("setOptOut", e)
     } finally {
       promise.resolve(null)
+    }
+  }
+
+  /**
+   * Resolves whether the plugin set the shared instance up for [projectToken] and [host], or would
+   * have at launch from AndroidManifest keys if JS had run before, so JS knows to set it up even when
+   * no JS feature needs native. Another project's client gets false, so it leaves the instance alone.
+   */
+  @ReactMethod
+  override fun isNativeSetUp(
+    projectToken: String,
+    host: String,
+    promise: Promise,
+  ) {
+    try {
+      if (!isSharedInstanceSetUp()) {
+        val metaData = readManifestMetaData(reactApplicationContext)
+        val manifest = manifestProject(metaData)
+        promise.resolve(
+          earlySetupKeysActive(metaData) &&
+            manifest != null &&
+            optOutMirrorKey(manifest.first, manifest.second) == optOutMirrorKey(projectToken, host),
+        )
+        return
+      }
+      // Only an instance the plugin set up: JS must not take over one the app's own code set up.
+      val ownConfig = PosthogReactNativePlugin.ownConfig
+      val running = PostHog.getConfig<PostHogConfig>()
+      promise.resolve(ownConfig != null && ownConfig === running && isSameProjectAsRunning(running, ownConfig, projectToken, host))
+    } catch (e: Throwable) {
+      logError("isNativeSetUp", e)
+      promise.resolve(false)
     }
   }
 
@@ -689,10 +744,10 @@ class PosthogReactNativePluginModule(
   }
 
   // posthog-android's open-capture integration registers ActivityLifecycleCallbacks during
-  // setup(), which the bridge reaches only after the launch Activity was created — so the
-  // cold-start tray tap it exists for is the one creation it can never observe here. Read
-  // the launch intent directly, then strip the marker so the integration (or a re-run)
-  // can't capture the same tap again from this intent object.
+  // setup(). When the bridge sets it up, the launch Activity was already created, so the
+  // cold-start tray tap it exists for is the one creation it never observed: capture it from
+  // the launch intent. Early setup ran before the Activity was created, so the integration did
+  // capture it: posthog-android dedupes by message id, so this doesn't count it again.
   private fun captureColdStartPushOpenIfNeeded(config: PostHogAndroidConfig) {
     if (!config.capturePushNotificationOpened) {
       return
@@ -703,23 +758,7 @@ class PosthogReactNativePluginModule(
     if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) {
       return
     }
-    try {
-      intent.getStringExtra(GOOGLE_MESSAGE_ID) ?: return
-      // Unmarshalling extras throws BadParcelableException on a Parcelable class this
-      // classloader lacks; read before stripping the marker so a failed read leaves the
-      // intent as the native integration expects it.
-      val payload =
-        intent.extras?.let { bundle ->
-          bundle.keySet().associateWith { key ->
-            @Suppress("DEPRECATION")
-            bundle.get(key)
-          }
-        }
-      intent.removeExtra(GOOGLE_MESSAGE_ID)
-      PostHog.capturePushNotificationOpened(null, null, payload, null)
-    } catch (e: Throwable) {
-      logError("capturePushNotificationOpened", e)
-    }
+    PostHogAndroid.capturePushNotificationOpened(intent)
   }
 
   @ReactMethod
@@ -760,10 +799,6 @@ class PosthogReactNativePluginModule(
   companion object {
     const val NAME = "PosthogReactNativePlugin"
     const val POSTHOG_TAG = "PostHog"
-
-    // FCM stamps this extra on the tray-tap launch intent; mirrors posthog-android's
-    // PostHogActivityLifecycleCallbackIntegration.
-    private const val GOOGLE_MESSAGE_ID = "google.message_id"
 
     // Default session replay configuration values
     const val DEFAULT_MASK_ALL_TEXT_INPUTS = true
@@ -1016,6 +1051,7 @@ internal fun reconcileAdoptedInstance(
   anonymousId: String,
   optOut: Boolean?,
   sessionReplayEnabled: Boolean,
+  loadFlags: Boolean = false,
 ) {
   // Consent comes first: posthog-android ignores replay start and stop while opted out and
   // applies the last replay intent on optIn(), and reset() re-registers push unless opted out.
@@ -1032,8 +1068,9 @@ internal fun reconcileAdoptedInstance(
     PostHog.reset()
   }
   setIdentify(cachePreferences, distinctId, anonymousId)
-  if (switchedUser) {
-    // reset() loaded flags for its own anonymous id; load them for the user JS just set.
+  if (switchedUser || loadFlags) {
+    // reset() loaded flags for its own anonymous id, and early setup loads none: load them for
+    // the user JS just set.
     PostHog.reloadFeatureFlags()
   }
   if (optOut == false) {

@@ -44,6 +44,7 @@ exports[`PostHog RN session replay request headers > snapshots the complete nati
     "flushAt": 20,
     "host": "https://us.i.posthog.com",
     "optOut": false,
+    "persistOptIn": true,
     "preloadFeatureFlags": true,
     "projectToken": "test-token",
     "requestHeaders": {

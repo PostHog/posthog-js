@@ -21,6 +21,13 @@ object PosthogReactNativePlugin {
   internal var bridgesIdentity: Boolean = true
 
   /**
+   * Whether an opt-in is stored for early setup on the next launch. `false` when JS keeps consent
+   * in memory and starts opted out, so a session-only opt-in doesn't outlive the session.
+   */
+  @Volatile
+  internal var mirrorsOptIn: Boolean = true
+
+  /**
    * Adds a native `beforeSend` hook that runs on every event the PostHog Android SDK sends,
    * including the ones the JS `before_send` never sees.
    *

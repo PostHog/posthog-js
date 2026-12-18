@@ -544,6 +544,10 @@ const CAPTURE_V1_BATCH_BYTE_TARGET = 5 * 1024 * 1024
 
 export class PostHog extends PostHogCoreBase {
   private _persistence: PostHogOptions['persistence']
+  private _defaultOptIn: boolean
+  private _nativeSetUpBeforeJs = false
+  // Settles once JS knows whether native was set up before it, and has adopted it if so.
+  private _earlyNativeDetect: Promise<void> = Promise.resolve()
   private _eventsStorage: PostHogRNStorage
   private _logsStorage: PostHogRNStorage
   private _aiEventFiles?: CaptureAiEventFiles
@@ -573,6 +577,7 @@ export class PostHog extends PostHogCoreBase {
   // Unsupported: no native plugin is installed, so push can never start — latched so the
   // enable check stops recomputing, without claiming an instance that isn't there.
   private _pushNativeInitialized: boolean = false
+  private _earlyNativeAdoptedInitialized: boolean = false
   private _fatalJsCaptureNativeInitialized: boolean = false
   private _pushNativeUnsupported: boolean = false
   private _sessionReplayMacOSWarned: boolean = false
@@ -748,6 +753,7 @@ export class PostHog extends PostHogCoreBase {
     // Replay has no macOS backend, so opt-in has nothing to restart there.
     this._sessionReplayWanted = options?.enableSessionReplay === true && !isMacOS()
     this._persistence = options?.persistence ?? 'file'
+    this._defaultOptIn = options?.defaultOptIn ?? true
     this._disableSurveys = options?.disableSurveys ?? false
     this._errorTracking = new ErrorTracking(this, options?.errorTracking, this._logger, {
       captureFatalException: (error, hint, eventUuid, timestamp, prepareNativeCapture) =>
@@ -958,6 +964,8 @@ export class PostHog extends PostHogCoreBase {
       this._isInitialized = true
 
       if (this.isDisabled) {
+        // Native set up early from Info.plist or AndroidManifest keys runs whatever JS decides.
+        this._earlyNativeDetect = this._detectEarlyNativeSetup()
         return
       }
 
@@ -983,6 +991,8 @@ export class PostHog extends PostHogCoreBase {
 
       void this.startSessionReplay(options, cachedRemoteConfig ?? undefined)
 
+      this._earlyNativeDetect = this._detectEarlyNativeSetup()
+
       // Re-evaluate session replay on every flags load/reload so the linked flag
       // gates recording without an app restart. A pending manual start can also retry here,
       // even when replay was disabled at setup.
@@ -1006,6 +1016,48 @@ export class PostHog extends PostHogCoreBase {
       this._initPromise = Promise.resolve()
       initAfterStorage()
     }
+  }
+
+  // Native set up early, from Info.plist or AndroidManifest keys, runs whether or not a JS feature
+  // needs it. Set it up from JS too, so it follows JS identity, consent and session. Early setup
+  // waits for JS to run once, so this also sets native up when the keys are there but it hasn't.
+  private async _detectEarlyNativeSetup(): Promise<void> {
+    const plugin = OptionalReactNativePlugin
+    if (isWeb() || !plugin || typeof plugin.isNativeSetUp !== 'function') {
+      return
+    }
+    // A client disabled for a missing or personal key says nothing about the native project.
+    if (this.isDisabled && (!this.projectToken || this.projectToken.startsWith('phx_'))) {
+      return
+    }
+    try {
+      if ((await plugin.isNativeSetUp(this.projectToken, this.host)) !== true) {
+        return
+      }
+    } catch (e) {
+      this._logger.warn(`Failed to check whether native PostHog is set up: ${e}.`)
+      return
+    }
+    this._nativeSetUpBeforeJs = true
+    if (this.isDisabled) {
+      // A disabled duplicate of the client that owns native mustn't opt that client out.
+      if (nativeSessionOwner && nativeSessionOwner !== this && this._isSameProjectAs(nativeSessionOwner)) {
+        return
+      }
+      // A disabled client tracks nothing, so native captures nothing either, on later launches too.
+      try {
+        await plugin.setOptOut(true)
+      } catch (e) {
+        this._logger.warn(`Failed to opt native PostHog out: ${e}.`)
+      }
+      return
+    }
+    await this._evaluateAndStartSessionReplay()
+  }
+
+  // Another project's client leaves native set up before JS alone.
+  private _adoptsEarlyNative(): boolean {
+    return this._nativeSetUpBeforeJs && (!nativeSessionOwner || this._isSameProjectAs(nativeSessionOwner))
   }
 
   /**
@@ -2584,7 +2636,14 @@ export class PostHog extends PostHogCoreBase {
     }
     // Consent is read at dispatch, so two queued writes converge on the current value however
     // they interleave — an unawaited optOut()/optIn() pair cannot strand native opted out.
-    const sent = this._enqueueNative('setOptOut', (plugin) => plugin.setOptOut(this.optedOut))
+    // An opt-out reaches native set up before JS even when this client didn't adopt it, such as
+    // when another project's client took native first or shutdown() came before adoption.
+    const sent = this._enqueueNative(
+      'setOptOut',
+      (plugin) => plugin.setOptOut(this.optedOut),
+      false,
+      () => this.optedOut && this._nativeSetUpBeforeJs
+    )
     // Nothing runs setup() while opted out, so consent granted at runtime has no native
     // instance to land on. The predicate is false when opted out, so optOut() self-excludes.
     if (this._isPushNativeEnabled(this._sessionReplayOptions)) {
@@ -4554,7 +4613,9 @@ export class PostHog extends PostHogCoreBase {
   private _enqueueNative(
     label: string,
     run: (plugin: NonNullable<typeof OptionalReactNativePlugin>) => Promise<void> | void,
-    requireInit: boolean = false
+    requireInit: boolean = false,
+    // Runs the command on native that isn't initialized from JS when this answers true at dispatch.
+    runUninitialized?: () => boolean
   ): Promise<void> {
     const next = this._nativeChain
       .catch(() => {})
@@ -4567,8 +4628,14 @@ export class PostHog extends PostHogCoreBase {
         // success that registered nothing. _initPromise first: it is what assigns the eval
         // chain, so until it settles the chain is still its initial resolved value.
         await this._initPromise.catch(() => {})
+        // Assigned by init, so read only after _initPromise. Adopting native set up before JS
+        // initializes it, so a command issued meanwhile must wait for it rather than be skipped.
+        await raceWithTimeout(
+          this._earlyNativeDetect.catch(() => {}),
+          NATIVE_CALL_TIMEOUT_MS
+        )
         await this._sessionReplayEvalChain.catch(() => {})
-        if (!this._isNativePluginInitialized()) {
+        if (!this._isNativePluginInitialized() && !runUninitialized?.()) {
           if (!requireInit) {
             return
           }
@@ -4644,6 +4711,7 @@ export class PostHog extends PostHogCoreBase {
       this._sessionReplayNativeInitialized ||
       this._nativeErrorTrackingInitialized ||
       this._pushNativeInitialized ||
+      this._earlyNativeAdoptedInitialized ||
       this._fatalJsCaptureNativeInitialized
     )
   }
@@ -4692,6 +4760,7 @@ export class PostHog extends PostHogCoreBase {
     const enableNativeErrorTracking = nativeErrorAutocapture.nativeCrashes || nativeErrorAutocapture.androidNdkCrashes
     const enablePush = this._isPushNativeEnabled(options, forcePush)
     const enableFatalJsCapture = this._isFatalJsCaptureNativeEnabled()
+    const enableAdopt = this._adoptsEarlyNative()
 
     // Session replay has no macOS backend — the native plugin no-ops its recording controls there.
     // Skip it in JS so we don't mark replay initialized or log a false "started" while nothing records.
@@ -4703,7 +4772,7 @@ export class PostHog extends PostHogCoreBase {
       enableSessionReplay = false
     }
 
-    if (!enableSessionReplay && !enableNativeErrorTracking && !enablePush && !enableFatalJsCapture) {
+    if (!enableSessionReplay && !enableNativeErrorTracking && !enablePush && !enableFatalJsCapture && !enableAdopt) {
       return true
     }
 
@@ -4741,7 +4810,9 @@ export class PostHog extends PostHogCoreBase {
       (!enableSessionReplay || this._sessionReplayNativeInitialized) &&
       (!enableNativeErrorTracking || this._nativeErrorTrackingInitialized) &&
       (!enablePush || this._pushNativeInitialized) &&
-      (!enableFatalJsCapture || this._fatalJsCaptureNativeInitialized)
+      (!enableFatalJsCapture || this._fatalJsCaptureNativeInitialized) &&
+      // Any earlier setup() from this client already adopted the running instance.
+      (!enableAdopt || this._isNativePluginInitialized())
     ) {
       return true
     }
@@ -4905,7 +4976,7 @@ export class PostHog extends PostHogCoreBase {
     // deprecated that option to a no-op. Replay the app enabled counts even when this setup leaves it
     // off (a first launch still waiting on the config): native's linked flag needs those flags.
     const pushOnlyInit =
-      (enablePush || enableFatalJsCapture) &&
+      (enablePush || enableFatalJsCapture || enableAdopt) &&
       !enableSessionReplay &&
       !this._isEnableSessionReplay() &&
       !enableNativeErrorTracking
@@ -4921,6 +4992,9 @@ export class PostHog extends PostHogCoreBase {
       // Consent is persisted JS-side; without this the native SDK defaults to opted-in and
       // would keep registering a device token after optOut().
       optOut: this.optedOut,
+      // Native stores consent for early setup on the next launch. A memory-only opt-in must not
+      // outlive the session when the next launch's client starts opted out.
+      persistOptIn: !(this._persistence === 'memory' && this._defaultOptIn === false),
       preloadFeatureFlags: !pushOnlyInit,
       // Native-sent requests (session replay, crash uploads) bypass the JS request path,
       // so the configured headers are passed through to the native plugin as well.
@@ -5017,6 +5091,9 @@ export class PostHog extends PostHogCoreBase {
         this._fatalJsCaptureNativeInitialized = true
         this._logger.info('Native durable capture for fatal JavaScript exceptions started.')
       }
+      if (enableAdopt) {
+        this._earlyNativeAdoptedInitialized = true
+      }
       return true
     } catch (e) {
       if (nativeSessionOwner === this && !this._isNativePluginInitialized()) {
@@ -5081,6 +5158,7 @@ export class PostHog extends PostHogCoreBase {
     const enableNativeErrorTracking = this._isAutocaptureNativeErrors(options)
     const enablePush = this._isPushNativeEnabled(options)
     const enableFatalJsCapture = this._isFatalJsCaptureNativeEnabled()
+    const enableAdopt = this._adoptsEarlyNative()
     // On the re-arm path (flags reloaded after identify/reset) cachedRemoteConfig
     // isn't passed in, so fall back to the persisted remote config for capture gating.
     const remoteConfig =
@@ -5157,7 +5235,7 @@ export class PostHog extends PostHogCoreBase {
           await this._syncNativeMinimumDuration(null)
         }
       }
-      if (enableNativeErrorTracking || enablePush || enableFatalJsCapture) {
+      if (enableNativeErrorTracking || enablePush || enableFatalJsCapture || enableAdopt) {
         await this.initializeNativePlugin(options, remoteConfig, false)
       }
       const request = this._manualRecordingStartRequest
@@ -5272,7 +5350,7 @@ export class PostHog extends PostHogCoreBase {
         await this._syncNativeMinimumDuration(triggerGroupsDecision)
       }
       this._sessionReplayStartFailed = false
-      if (enableNativeErrorTracking || enablePush || enableFatalJsCapture) {
+      if (enableNativeErrorTracking || enablePush || enableFatalJsCapture || enableAdopt) {
         await this.initializeNativePlugin(options, remoteConfig, false)
       }
       return
@@ -5335,7 +5413,7 @@ export class PostHog extends PostHogCoreBase {
         await this._syncNativeMinimumDuration(triggerGroupsDecision)
       }
 
-      if (enableNativeErrorTracking || enablePush || enableFatalJsCapture) {
+      if (enableNativeErrorTracking || enablePush || enableFatalJsCapture || enableAdopt) {
         await this.initializeNativePlugin(options, remoteConfig, false)
       }
     }

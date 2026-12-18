@@ -1,10 +1,9 @@
 package com.posthogreactnativeplugin
 
 import android.content.ContextWrapper
+import android.content.SharedPreferences
 import com.facebook.react.bridge.BridgeReactContext
 import com.facebook.react.bridge.JavaOnlyMap
-import com.facebook.react.bridge.Promise
-import com.facebook.react.bridge.WritableMap
 import com.posthog.PostHog
 import com.posthog.PostHogConfig
 import com.posthog.internal.PostHogMemoryPreferences
@@ -18,71 +17,15 @@ import org.junit.Test
 
 /** A JS reload that brings another project leaves the running instance alone, except for an opt-out. */
 class ProjectMismatchTest {
-  private class FakePromise : Promise {
-    var resolved = false
-    var rejectedCode: String? = null
-
-    override fun resolve(value: Any?) {
-      resolved = true
-    }
-
-    private fun rejected(code: String?) {
-      rejectedCode = code ?: ""
-    }
-
-    override fun reject(
-      code: String,
-      message: String?,
-    ) = rejected(code)
-
-    override fun reject(
-      code: String,
-      throwable: Throwable?,
-    ) = rejected(code)
-
-    override fun reject(
-      code: String,
-      message: String?,
-      throwable: Throwable?,
-    ) = rejected(code)
-
-    override fun reject(throwable: Throwable) = rejected(null)
-
-    override fun reject(
-      throwable: Throwable,
-      userInfo: WritableMap,
-    ) = rejected(null)
-
-    override fun reject(
-      code: String,
-      userInfo: WritableMap,
-    ) = rejected(code)
-
-    override fun reject(
-      code: String,
-      throwable: Throwable?,
-      userInfo: WritableMap,
-    ) = rejected(code)
-
-    override fun reject(
-      code: String,
-      message: String?,
-      userInfo: WritableMap,
-    ) = rejected(code)
-
-    override fun reject(
-      code: String?,
-      message: String?,
-      throwable: Throwable?,
-      userInfo: WritableMap?,
-    ) = rejected(code)
-
-    override fun reject(message: String) = rejected(null)
-  }
-
   // A context with a live JS runtime that records whether the bridge reached for it.
   private class LiveContext : BridgeReactContext(ContextWrapper(null)) {
     var probed = false
+    val preferences = FakeSharedPreferences()
+
+    override fun getSharedPreferences(
+      name: String?,
+      mode: Int,
+    ): SharedPreferences = preferences
 
     override fun hasActiveReactInstance(): Boolean {
       probed = true
@@ -128,6 +71,14 @@ class ProjectMismatchTest {
 
     module.setOptOut(false, FakePromise())
     assertTrue(PostHog.isOptOut())
+  }
+
+  @Test
+  fun `stores the other project's opt-out for early setup but not its opt-in`() {
+    module.setOptOut(true, FakePromise())
+    module.setOptOut(false, FakePromise())
+
+    assertEquals(true, context.preferences.values[optOutMirrorKey("phc_running", "http://localhost:1")])
   }
 
   @Test

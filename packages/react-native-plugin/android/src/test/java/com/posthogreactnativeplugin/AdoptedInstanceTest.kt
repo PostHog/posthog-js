@@ -13,7 +13,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import okhttp3.OkHttpClient
+import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class AdoptedInstanceTest {
   // Records the replay intent posthog-android reports: it calls these only while opted in.
@@ -186,6 +190,37 @@ class AdoptedInstanceTest {
     setUp(optOut = false, sessionReplay = false)
     adopt(optOut = null, sessionReplayEnabled = false)
     assertFalse(PostHog.isOptOut())
+  }
+
+  @Test
+  fun `loadFlags requests flags for the same user`() {
+    val flagsRequested = CountDownLatch(1)
+    val config =
+      PostHogConfig("phc_test", "http://localhost:1").apply {
+        preloadFeatureFlags = false
+        cachePreferences = preferences
+        httpClient =
+          OkHttpClient
+            .Builder()
+            .addInterceptor { chain ->
+              if (chain.request().url.encodedPath.contains("flags")) flagsRequested.countDown()
+              throw IOException("offline")
+            }.build()
+      }
+    PostHog.setup(config)
+
+    reconcileAdoptedInstance(
+      ownsInstance = true,
+      cachePreferences = preferences,
+      sessionId = UUID.randomUUID(),
+      distinctId = PostHog.distinctId(),
+      anonymousId = PostHog.getAnonymousId(),
+      optOut = null,
+      sessionReplayEnabled = false,
+      loadFlags = true,
+    )
+
+    assertTrue(flagsRequested.await(5, TimeUnit.SECONDS))
   }
 
   @Test

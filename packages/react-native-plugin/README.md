@@ -14,6 +14,54 @@ cd ios && pod install
 
 In Expo, run `npx expo prebuild` or use a development build. Expo Go and react-native-web don't load native modules, so `posthog-react-native` works there without the plugin.
 
+## Early native setup
+
+Native code can capture events before JS starts, or without JS running at all, such as iOS App Intents run in the background and Android App Functions. To capture these, the plugin can set PostHog up at app launch, before JS runs. It does so only when the app has a project token key:
+
+```xml
+<!-- ios/<App>/Info.plist -->
+<key>com.posthog.posthog.PROJECT_TOKEN</key>
+<string>phc_...</string>
+<key>com.posthog.posthog.POSTHOG_HOST</key>
+<string>https://us.i.posthog.com</string>
+```
+
+```xml
+<!-- android/app/src/main/AndroidManifest.xml, inside <application> -->
+<meta-data android:name="com.posthog.posthog.PROJECT_TOKEN" android:value="phc_..." />
+<meta-data android:name="com.posthog.posthog.POSTHOG_HOST" android:value="https://us.i.posthog.com" />
+```
+
+In Expo, set them with the `posthog-react-native/expo` config plugin:
+
+```json
+["posthog-react-native/expo", { "earlyNativeSetup": { "projectToken": "phc_...", "host": "https://us.i.posthog.com" } }]
+```
+
+Use the same project token and host you pass to `posthog-react-native`. Other keys:
+
+- `com.posthog.posthog.AUTO_INIT`: `false` turns early setup off while keeping the keys.
+- `com.posthog.posthog.DEBUG`: `true` turns on native debug logs.
+- `com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_OPENED` and `com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_SUBSCRIPTIONS`: `false` turns off native push capture. Both default to `true`, as in the native SDKs. Under early setup they are the only push opt-out: setting `capturePushNotificationOpened` or `capturePushNotificationSubscriptions` to `false` in JS doesn't turn them off.
+
+Early setup waits until JS has run once, so it follows the consent JS reports, including on later launches. Until then, JS sets native up when it starts. Once JS starts, native follows JS identity, consent and session.
+
+Native reads some settings only when it's set up. `debug` and the push flags come from the keys above, not from JS. The others, `requestHeaders`, native crash autocapture, rage clicks and `flushAt`, have no keys, so they keep the native SDK's defaults and JS can't change them. Early setup doesn't suit apps that set them from JS, such as `requestHeaders` for an authenticated proxy, or native crash autocapture. It runs on iOS and Android, not macOS.
+
+If you pass `pushIdentityProvider` and your project requires identity verification, early setup subscribes to push before JS can provide a token, so that request is rejected. Set `com.posthog.posthog.CAPTURE_PUSH_NOTIFICATION_SUBSCRIPTIONS` to `false`, or don't use early setup.
+
+On Android, early setup runs from `androidx.startup`. To turn it off, remove the plugin's initializer in your app's manifest:
+
+Add `xmlns:tools="http://schemas.android.com/tools"` to the `<manifest>` tag, and inside `<application>`:
+
+```xml
+<provider android:name="androidx.startup.InitializationProvider" android:authorities="${applicationId}.androidx-startup" tools:node="merge">
+  <meta-data android:name="com.posthogreactnativeplugin.PostHogEarlySetupInitializer" tools:node="remove" />
+</provider>
+```
+
+iOS App Intents extensions and widget extensions run in their own process, without the plugin, so early setup doesn't cover them.
+
 Please see the main [PostHog docs](https://posthog.com/docs).
 
 SDK usage examples and code snippets live in the official documentation so they stay up to date.

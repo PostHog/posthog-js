@@ -10,7 +10,9 @@ const {
   withAppBuildGradle,
   withBaseMod,
   withDangerousMod,
+  withAndroidManifest,
   withGradleProperties,
+  withInfoPlist,
   withXcodeProject,
 } = require('@expo/config-plugins')
 
@@ -1162,7 +1164,92 @@ const withPostHogGradleProperties = (config: any, dotenvFile?: string, releaseMo
   })
 }
 
+/** Settings for {@link PostHogPluginProps.earlyNativeSetup}. */
+export type PostHogEarlyNativeSetupProps = {
+  /** Your PostHog project token, which starts with `phc_`. Use the one you pass to `posthog-react-native`. */
+  projectToken: string
+  /** Your PostHog host. Default: `https://us.i.posthog.com`. */
+  host?: string
+}
+
+const EARLY_SETUP_KEY_PREFIX = 'com.posthog.posthog.'
+
+const EARLY_SETUP_HOST_KEY = `${EARLY_SETUP_KEY_PREFIX}POSTHOG_HOST`
+
+function earlyNativeSetupEntries(props: PostHogEarlyNativeSetupProps): [string, string][] {
+  const projectToken = props.projectToken.trim()
+  // The token ships inside the app, so a personal API key must never get there. Not echoed, since
+  // build logs are often shared.
+  if (projectToken.startsWith('phx_')) {
+    throw new Error(
+      '[posthog-react-native] earlyNativeSetup.projectToken is a personal API key ("phx_..."). Use the project token ("phc_...").'
+    )
+  }
+  const entries: [string, string][] = [[`${EARLY_SETUP_KEY_PREFIX}PROJECT_TOKEN`, projectToken]]
+  if (props.host?.trim()) {
+    entries.push([EARLY_SETUP_HOST_KEY, props.host.trim()])
+  }
+  return entries
+}
+
+/** Writes the Info.plist keys `@posthog/react-native-plugin` reads to set PostHog up at launch. */
+export function applyEarlyNativeSetupInfoPlist(
+  infoPlist: Record<string, unknown>,
+  props: PostHogEarlyNativeSetupProps
+) {
+  const entries = earlyNativeSetupEntries(props)
+  // A host an earlier prebuild wrote would otherwise outlive its removal from the config.
+  delete infoPlist[EARLY_SETUP_HOST_KEY]
+  for (const [key, value] of entries) {
+    infoPlist[key] = value
+  }
+  return infoPlist
+}
+
+/** Writes the AndroidManifest `<meta-data>` `@posthog/react-native-plugin` reads to set PostHog up at launch. */
+export function applyEarlyNativeSetupAndroidManifest(manifest: any, props: PostHogEarlyNativeSetupProps) {
+  const entries = earlyNativeSetupEntries(props)
+  const application = AndroidConfig.Manifest.getMainApplicationOrThrow(manifest)
+  // A host an earlier prebuild wrote would otherwise outlive its removal from the config.
+  AndroidConfig.Manifest.removeMetaDataItemFromMainApplication(application, EARLY_SETUP_HOST_KEY)
+  for (const [key, value] of entries) {
+    AndroidConfig.Manifest.addMetaDataItemToMainApplication(application, key, value)
+  }
+  return manifest
+}
+
+const withEarlyNativeSetup = (config: any, props?: PostHogEarlyNativeSetupProps) => {
+  if (!props?.projectToken?.trim()) {
+    return config
+  }
+  config = withInfoPlist(config, (config: any) => {
+    applyEarlyNativeSetupInfoPlist(config.modResults, props)
+    return config
+  })
+  return withAndroidManifest(config, (config: any) => {
+    applyEarlyNativeSetupAndroidManifest(config.modResults, props)
+    return config
+  })
+}
+
 type PostHogPluginProps = {
+  /**
+   * Sets up the native PostHog SDK at app launch, before JS runs, so events native code captures
+   * early, such as iOS App Intents and Android App Functions, aren't dropped. Needs
+   * `@posthog/react-native-plugin`. Writes `com.posthog.posthog.*` keys into Info.plist and
+   * AndroidManifest.xml.
+   *
+   * Default: not set, so native is set up when JS starts.
+   *
+   * Removing this option leaves the keys in native folders an earlier prebuild generated, so run
+   * `npx expo prebuild --clean` afterwards.
+   *
+   * ```json
+   * ["posthog-react-native/expo", { "earlyNativeSetup": { "projectToken": "phc_..." } }]
+   * ```
+   */
+  earlyNativeSetup?: PostHogEarlyNativeSetupProps
+
   /**
    * Whether to disable Xcode's user script sandboxing (ENABLE_USER_SCRIPT_SANDBOXING=NO).
    *
@@ -1431,6 +1518,7 @@ const withPostHogPlugin = (config: any, rawProps: PostHogPluginProps = {}) => {
   // Runs unconditionally so removing the prop also removes the managed entry.
   config = withPostHogGradleProperties(config, props.dotenvFile, props.releaseMode)
   config = withMainActivityNewIntent(config, props.patchMainActivityNewIntent !== false)
+  config = withEarlyNativeSetup(config, props.earlyNativeSetup)
   return withIosPlugin(config, props)
 }
 
@@ -1463,3 +1551,5 @@ module.exports.POSTHOG_RELEASE_MODES = POSTHOG_RELEASE_MODES
 module.exports.resolveReleaseModeProp = resolveReleaseModeProp
 module.exports.updateHermesReleaseModeGradleProperties = updateHermesReleaseModeGradleProperties
 module.exports.updateMainActivityNewIntentOverride = updateMainActivityNewIntentOverride
+module.exports.applyEarlyNativeSetupInfoPlist = applyEarlyNativeSetupInfoPlist
+module.exports.applyEarlyNativeSetupAndroidManifest = applyEarlyNativeSetupAndroidManifest
