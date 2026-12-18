@@ -1101,6 +1101,28 @@ describe('Session ID manager', () => {
             expect(mockHandler2).toHaveBeenCalledTimes(1)
             expect(mockHandler3).toHaveBeenCalledTimes(1)
         })
+
+        it('preserves the full 1.1x idle deadline after subsequent activity before resetting', () => {
+            vi.setSystemTime(new Date(timestamp))
+            const sessionIdManager = sessionIdMgr(persistence)
+            const forcedResetHandler = vi.fn()
+            sessionIdManager.on('forcedIdleReset', forcedResetHandler)
+
+            // Initial activity at t = 0 arms timer for 33m (1.1x of 30m)
+            sessionIdManager.checkAndGetSessionAndWindowId(false, Date.now())
+
+            // Subsequent activity at t = 2m (reuses existing timer)
+            vi.advanceTimersByTime(2 * 60 * 1000)
+            sessionIdManager.checkAndGetSessionAndWindowId(false, Date.now())
+
+            // At t = 33m (31m since last activity, < 33m full deadline): must NOT reset yet
+            vi.advanceTimersByTime(31 * 60 * 1000)
+            expect(forcedResetHandler).not.toHaveBeenCalled()
+
+            // At t = 35m (33m since last activity, >= 33m full deadline): resets now
+            vi.advanceTimersByTime(2 * 60 * 1000)
+            expect(forcedResetHandler).toHaveBeenCalledTimes(1)
+        })
     })
 
     describe('idle detection uses freshest known activity', () => {

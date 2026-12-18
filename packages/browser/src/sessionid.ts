@@ -610,7 +610,7 @@ export class SessionIdManager {
     // Arm a single self-rescheduling timer instead of clearing and recreating a setTimeout on
     // every interactive event. When it fires, it re-checks freshest activity (including sibling
     // tabs) and either resets the session or re-arms for the remaining idle window.
-    private _ensureIdleTimer(delayMs = this.sessionTimeoutMs * 1.1) {
+    private _ensureIdleTimer(delayMs = Math.round(this.sessionTimeoutMs * 1.1)) {
         if (this._destroyed || this._enforceIdleTimeout) {
             // Either torn down (never re-arm onto a dead manager) or already armed.
             return
@@ -621,18 +621,20 @@ export class SessionIdManager {
                 return
             }
             const now = new Date().getTime()
-            if (this._isSessionIdleAfterCrossTabRefresh(now)) {
+            const idleDeadlineMs = Math.round(this.sessionTimeoutMs * 1.1)
+            const isIdlePastTimeout = this._isSessionIdleAfterCrossTabRefresh(now)
+            const freshest = this._freshestActivityTimestamp()
+            const elapsed = freshest > 0 ? Math.max(0, now - freshest) : idleDeadlineMs
+            if (isIdlePastTimeout && elapsed >= idleDeadlineMs) {
                 const idleSessionId = this._sessionId
                 this.resetSessionId()
                 this._eventEmitter.emit('forcedIdleReset', { idleSessionId })
             } else {
-                // Local or sibling-tab activity kept the session alive — re-arm for the
-                // remaining time until 1.1x timeout past the freshest activity.
+                // Local or sibling-tab activity kept the session alive (or within the full 1.1x
+                // idle deadline) — re-arm for the remaining time past the freshest activity.
                 // We deliberately do NOT adopt a sibling's rotated id here; adoption is scoped
                 // to the event path (checkAndGetSessionAndWindowId).
-                const freshest = this._freshestActivityTimestamp()
-                const elapsed = freshest > 0 ? Math.max(0, now - freshest) : 0
-                const nextDelay = Math.max(1_000, this.sessionTimeoutMs * 1.1 - elapsed)
+                const nextDelay = Math.max(1_000, idleDeadlineMs - elapsed)
                 this._ensureIdleTimer(nextDelay)
             }
         }, delayMs)
