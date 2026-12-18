@@ -197,6 +197,7 @@ export class SessionRecorder {
     private _fullSnapshotTimer: ReturnType<typeof setInterval> | undefined
     private _subscriptions: Disposable[] = []
     private _pagehideSubscription: Disposable | undefined
+    private _sessionSubscription: Disposable | undefined
     private _removeEventTriggerListener: (() => void) | undefined
     private _lastTouchTimestamp = 0
     private _restarting = false
@@ -647,6 +648,14 @@ export class SessionRecorder {
             window?.addEventListener('pagehide', onUnload)
             this._pagehideSubscription = { dispose: () => window?.removeEventListener('pagehide', onUnload) }
         }
+        // Re-register onNewSession after each rotation so application onNewSession listeners
+        // (e.g. calling stopSessionRecording() for a protected account) run before replay restarts.
+        if (!this._sessionSubscription) {
+            this._sessionSubscription = this._client.onNewSession((session) => {
+                if (session.sessionId === this._sessionId) return
+                this._onSessionRotated(session)
+            })
+        }
         if (this._subscriptions.length) return
         const onVisibility = () => {
             const state = globalThis.document?.visibilityState
@@ -660,10 +669,6 @@ export class SessionRecorder {
                     globalThis.document?.removeEventListener('visibilitychange', onVisibility)
                 },
             },
-            this._client.onNewSession((session) => {
-                if (session.sessionId === this._sessionId) return
-                this._onSessionRotated(session)
-            }),
             this._client.onEvent(({ event, properties }) => {
                 if (event !== '$pageview') return
                 this._recordPageview(properties)
@@ -688,6 +693,8 @@ export class SessionRecorder {
         this._strategy?.stop()
         this._pagehideSubscription?.dispose()
         this._pagehideSubscription = undefined
+        this._sessionSubscription?.dispose()
+        this._sessionSubscription = undefined
         for (const subscription of this._subscriptions.splice(0)) subscription.dispose()
     }
 
@@ -788,6 +795,8 @@ export class SessionRecorder {
         this._strategy?.stop()
         this._pagehideSubscription?.dispose()
         this._pagehideSubscription = undefined
+        this._sessionSubscription?.dispose()
+        this._sessionSubscription = undefined
     }
 
     private _rotateEpoch(holdNextEpoch: boolean): void {
