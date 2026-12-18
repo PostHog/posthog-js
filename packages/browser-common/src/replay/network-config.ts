@@ -248,11 +248,11 @@ function scrubPayload(payload: string | null | undefined, label: 'Request' | 'Re
     if (!shouldCaptureValue(scrubbed, false)) {
         scrubbed = LOGGER_PREFIX + ' ' + label + ' body ' + REDACTED
     }
-    each(PAYLOAD_CONTENT_DENY_LIST, (text) => {
-        if (scrubbed?.length && scrubbed?.indexOf(text) !== -1) {
-            scrubbed = LOGGER_PREFIX + ' ' + label + ' body ' + REDACTED + ' as might contain: ' + text
-        }
-    })
+    const lower = scrubbed.toLowerCase()
+    const match = PAYLOAD_CONTENT_DENY_LIST.find((text) => lower.includes(text))
+    if (match) {
+        scrubbed = LOGGER_PREFIX + ' ' + label + ' body ' + REDACTED + ' as might contain: ' + match
+    }
 
     return scrubbed
 }
