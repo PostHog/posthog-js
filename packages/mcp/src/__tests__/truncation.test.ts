@@ -129,6 +129,19 @@ describe('truncateEvent - properties over the size bound', () => {
     expect(performance.now() - started).toBeLessThan(2_000)
   })
 
+  it('does not count entries holding undefined, which serialization omits, as freed bytes', () => {
+    const omittedEntries = Array.from({ length: 9_000 }, (_, i) => [`omitted_${'k'.repeat(100)}_${i}`, undefined])
+    const keptEntries = Array.from({ length: 5_000 }, (_, i) => [`key_${i}`, 'x'.repeat(20)])
+    const event = { properties: Object.fromEntries([...omittedEntries, ...keptEntries]) } as unknown as Event
+    const started = performance.now()
+
+    const { properties } = truncateEvent(event) as { properties: Record<string, unknown> }
+
+    expect(bytes({ properties })).toBeLessThanOrEqual(MAX_EVENT_BYTES)
+    expect(Object.keys(properties).length).toBeGreaterThan(1_000)
+    expect(performance.now() - started).toBeLessThan(1_000)
+  })
+
   it('drops client capabilities rather than host properties when that alone makes the event fit', () => {
     const clientCapabilities = Object.fromEntries(Array.from({ length: 32 }, (_, i) => [`c${i}`, 'x'.repeat(128)]))
     const event = {

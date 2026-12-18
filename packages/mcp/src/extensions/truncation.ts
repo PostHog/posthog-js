@@ -552,7 +552,9 @@ function dropLargestProperties(event: MutableEvent): MutableEvent {
     return event
   }
   // An entry's bytes, key included, as a pair: `"key":value` is the pair without its brackets, plus a comma.
+  // An entry holding undefined is not serialized, so dropping it frees nothing.
   const entries = Object.keys(properties)
+    .filter((key) => properties[key] !== undefined)
     .map((key) => ({ key, bytes: jsonByteSize([key, properties[key]]) - 1 }))
     .sort((a, b) => b.bytes - a.bytes)
   const kept = { ...properties }
