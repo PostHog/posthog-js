@@ -168,6 +168,40 @@ describe('native set up before JS', () => {
     expect(native.setup).toHaveBeenCalledTimes(1)
   })
 
+  it('leaves native alone when isNativeSetUp rejects', async () => {
+    native.isNativeSetUp.mockRejectedValue(new Error('bridge gone'))
+
+    await newClient()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(native.setup).not.toHaveBeenCalled()
+  })
+
+  it('leaves native alone when the native build lacks isNativeSetUp', async () => {
+    const isNativeSetUp = native.isNativeSetUp
+    delete (OptionalReactNativePlugin as any).isNativeSetUp
+    try {
+      await newClient()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    } finally {
+      ;(OptionalReactNativePlugin as any).isNativeSetUp = isNativeSetUp
+    }
+
+    expect(native.setup).not.toHaveBeenCalled()
+  })
+
+  it("doesn't adopt native for another project once one owns it", async () => {
+    await newClient()
+    await waitForExpect(200, () => expect(native.setup).toHaveBeenCalledTimes(1))
+
+    const other = new PostHog('other-token', { customStorage: storage, flushInterval: 0, ...pushOff })
+    clients.push(other)
+    await other.ready()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(native.setup).toHaveBeenCalledTimes(1)
+  })
+
   it('leaves native alone when it is not set up', async () => {
     native.isNativeSetUp.mockResolvedValue(false)
 
