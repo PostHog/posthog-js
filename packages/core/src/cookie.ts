@@ -13,27 +13,60 @@ export interface CookieStore {
 }
 
 /**
- * Adapts a raw `Cookie` header string into a {@link CookieStore}.
+ * Options for {@link cookieStoreFromHeader}.
  */
-export function cookieStoreFromHeader(cookieHeader: string): CookieStore {
-  const cookies: Record<string, string> = {}
+export interface CookieStoreFromHeaderOptions {
+  /**
+   * Which value to keep when the same cookie name appears more than once in a `Cookie` header.
+   *
+   * - `'first'` matches RFC 6265 §5.4 and browser `document.cookie` ordering, where
+   *   more-specific paths appear first.
+   * - `'last'` preserves the existing last-wins default for backwards compatibility.
+   *
+   * @default 'last'
+   */
+  duplicatePrecedence?: 'first' | 'last'
+}
+
+/**
+ * Adapts a raw `Cookie` header string into a {@link CookieStore}.
+ *
+ * Pass `{ duplicatePrecedence: 'first' }` to match RFC 6265 §5.4 and browser
+ * `document.cookie` ordering (more-specific paths first). Omit `options` or pass
+ * `{ duplicatePrecedence: 'last' }` for the legacy last-wins behavior.
+ */
+export function cookieStoreFromHeader(cookieHeader: string, options?: CookieStoreFromHeaderOptions): CookieStore {
+  const cookies = new Map<string, string>()
+  // Default remains `'last'` on `@posthog/core@1.x` so older published `posthog-node` releases
+  // that reverse the `Cookie` header before calling `cookieStoreFromHeader` stay compatible.
+  const firstWins = options?.duplicatePrecedence === 'first'
   if (cookieHeader) {
     for (const pair of cookieHeader.split(';')) {
-      const [key, ...valueParts] = pair.trim().split('=')
-      if (key) {
-        const raw = valueParts.join('=').trim()
-        // `decodeURIComponent` throws `URIError` on malformed sequences (e.g. `%gg`).
-        // The Cookie header is externally controlled, so fall back to the raw value
-        // rather than crashing the request handler.
-        try {
-          cookies[key.trim()] = decodeURIComponent(raw)
-        } catch {
-          cookies[key.trim()] = raw
-        }
+      const eqIdx = pair.indexOf('=')
+      if (eqIdx === -1) {
+        continue
+      }
+      const name = pair.slice(0, eqIdx).trim()
+      if (!name || (firstWins && cookies.has(name))) {
+        continue
+      }
+      const raw = pair.slice(eqIdx + 1).trim()
+      // `decodeURIComponent` throws `URIError` on malformed sequences (e.g. `%gg`).
+      // The Cookie header is externally controlled, so fall back to the raw value
+      // rather than crashing the request handler.
+      try {
+        cookies.set(name, decodeURIComponent(raw))
+      } catch {
+        cookies.set(name, raw)
       }
     }
   }
-  return { get: (name: string) => (name in cookies ? { value: cookies[name] } : undefined) }
+  return {
+    get: (name: string) => {
+      const value = cookies.get(name)
+      return value !== undefined ? { value } : undefined
+    },
+  }
 }
 
 export interface PostHogCookieState {
