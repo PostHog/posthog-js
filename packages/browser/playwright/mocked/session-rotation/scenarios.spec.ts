@@ -321,10 +321,17 @@ test.describe('Session rotation scenarios', () => {
         expect(nonPlugin[0]?.type).toEqual(4)
         expect(nonPlugin[1]?.type).toEqual(2)
 
-        const allCustomTags = snapshotData.filter((s: any) => s.type === 5).map((s: any) => s.data?.tag)
-        expect(allCustomTags).not.toContain('$session_ending')
-        expect(allCustomTags).not.toContain('$session_starting')
-        expect(allCustomTags).toContain('$session_id_change')
+        const allPostResetEvents = snapshots.flatMap((s: any) => s.properties.$snapshot_data || [])
+        const allPostResetTags = allPostResetEvents.filter((e: any) => e.type === 5).map((e: any) => e.data?.tag)
+        expect(allPostResetTags).not.toContain('$session_ending')
+        expect(allPostResetTags).not.toContain('$session_starting')
+
+        const changeEvent = snapshotData.find((e: any) => e.data?.tag === '$session_id_change')
+        expect(changeEvent?.data?.payload?.changeReason).toMatchObject({
+            noSessionId: true,
+            activityTimeout: false,
+            sessionPastMaximumLength: false,
+        })
     })
 
     test('preserves session across page reload', async ({ page, context }) => {

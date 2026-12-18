@@ -218,7 +218,6 @@ test.describe('SDK-wide session rotation', () => {
         let log = await page.evaluate(() => (window as any).__sessionLog)
         expect(log).toHaveLength(1)
         expect(log[0].changeReason).toBeUndefined()
-        const initialWindowId = log[0].windowId
 
         for (const { name, trigger, expectedReason } of ROTATION_TRIGGERS.slice(0, 2)) {
             await trigger(page)
@@ -244,7 +243,7 @@ test.describe('SDK-wide session rotation', () => {
             sessionId: bootstrapSessionId,
             changeReason: ROTATION_TRIGGERS[2].expectedReason,
         })
-        expect(log[3].windowId).not.toBe(initialWindowId)
+        expect(log[3].windowId).not.toBe(log[2].windowId)
     })
 
     test('tracing headers stay readOnly when idle and update after a real event rotates the session', async ({
@@ -307,7 +306,7 @@ test.describe('SDK-wide session rotation', () => {
         await page.evaluate(() => window.open('/playground/cypress/index.html', '_blank'))
         const popup = await popupPromise
         await popup.waitForLoadState()
-        await start({ ...BASE_ROTATION_START_OPTIONS, type: 'reload' }, popup, context)
+        await start(BASE_ROTATION_START_OPTIONS, popup, context)
 
         const opened = await getSessionAndWindowId(popup)
         expect(opened.sessionId).toBe(opener.sessionId)

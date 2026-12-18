@@ -2,6 +2,15 @@ import { expect, test, type Page } from '@playwright/test'
 
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const MAX_SESSION_LENGTH_MS = 24 * 60 * 60 * 1000
+const STATE_KEY = 'ph_ph_browser_next_playwright_posthog_browser_v2'
+
+const storedSessionOf = (page: Page) =>
+    page.evaluate((key) => {
+        const raw = localStorage.getItem(key)
+        return raw
+            ? (JSON.parse(raw).session as { sessionId?: string; lastActivityTimestamp?: number } | undefined)
+            : undefined
+    }, STATE_KEY)
 
 interface DeliveredBatchEvent {
     event?: string
@@ -122,6 +131,9 @@ test.describe('browser-next session rotation', () => {
         // Sibling keeps shared session alive at +20m; Tab A captures at +35m without rotating
         const baseNow = await page.evaluate(() => Date.now())
         await captureAndFlush(tabB, 'tab_b_keepalive', baseNow + 20 * 60 * 1000)
+        await expect
+            .poll(async () => (await storedSessionOf(page))?.lastActivityTimestamp ?? 0)
+            .toBeGreaterThanOrEqual(baseNow + 20 * 60 * 1000)
         await captureAndFlush(page, 'tab_a_still_same_session', baseNow + 35 * 60 * 1000)
         expect(await sessionOf(page)).toMatchObject({
             sessionId: initialA.sessionId,
@@ -140,6 +152,7 @@ test.describe('browser-next session rotation', () => {
         const newB = (await sessionOf(tabB))!
         expect(newB.sessionId).not.toBe(initialA.sessionId)
 
+        await expect.poll(async () => (await storedSessionOf(page))?.sessionId).toBe(newB.sessionId)
         await captureAndFlush(page, 'tab_a_adopts', baseNow + 37 * 60 * 1000)
         expect((await sessionOf(page))?.sessionId).toBe(newB.sessionId)
         expect((await latestEvent(page))?.properties).not.toHaveProperty('tab_a_only')
