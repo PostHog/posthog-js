@@ -2,7 +2,7 @@ import type { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http'
 import type { ReadableSpan } from './types'
 
 import { EXPORT_FAILED, exportSequentially, type ExportResultCallback } from './export'
-import { packSpans } from './size'
+import { fitSpan, packSpans } from './size'
 
 // BatchSpanProcessor.forceFlush starts every queued batch at once, and the OTLP exporter drops
 // exports past 30 in flight. Sending one batch at a time keeps any queue size under that limit.
@@ -37,7 +37,9 @@ export class SerialSpanExporter {
           resolve()
           resultCallback(result)
         }
-        exportSequentially(packSpans(spans), (chunk, chunkDone) => this.inner.export(chunk, chunkDone), done)
+        // A resource's async attributes are settled by now, so spans are fitted again with its real size.
+        const fitted = spans.flatMap((span) => fitSpan(span) ?? [])
+        exportSequentially(packSpans(fitted), (chunk, chunkDone) => this.inner.export(chunk, chunkDone), done)
       })
     // Send right away when idle, so the export runs in the caller's context like a plain exporter.
     this.tail = this.inFlight++ === 0 ? send() : this.tail.then(send)

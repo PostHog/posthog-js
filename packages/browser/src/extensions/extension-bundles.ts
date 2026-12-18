@@ -2,7 +2,7 @@
  * Pre-grouped extension bundles for tree-shaking support.
  *
  * Each bundle is self-contained: a feature plus its runtime dependencies.
- * Use these with `__extensionClasses` to control which extensions are included in your bundle.
+ * Use these with `extensionClasses` to control which extensions are included in your bundle.
  * The default `posthog-js` entrypoint includes all extensions. When using `posthog-js/slim`,
  * you can import only the bundles you need:
  *
@@ -12,7 +12,7 @@
  * import { SessionReplayExtensions, AnalyticsExtensions } from 'posthog-js/extensions'
  *
  * posthog.init('ph_key', {
- *   __extensionClasses: {
+ *   extensionClasses: {
  *     ...SessionReplayExtensions,
  *     ...AnalyticsExtensions,
  *   }
@@ -43,7 +43,7 @@ import { PostHogLogs } from '../posthog-logs'
 import { PostHogMetrics } from '../posthog-metrics'
 import { WebMCP } from './webmcp'
 
-type ExtensionClasses = NonNullable<PostHogConfig['__extensionClasses']>
+type ExtensionClasses = NonNullable<PostHogConfig['extensionClasses']>
 
 // Don't spread bundles into each other: the build lowers spread to a helper call that blocks tree-shaking.
 

@@ -65,7 +65,7 @@ describe('MultipleChoiceQuestion', () => {
             )
 
             // Click on 'Other' option using the radio input id
-            const otherRadio = getByText('Other:')
+            const otherRadio = getByText('Other')
             fireEvent.click(otherRadio)
 
             // Type in the open-ended input using its specific id
@@ -84,7 +84,7 @@ describe('MultipleChoiceQuestion', () => {
                 <MultipleChoiceQuestion {...baseProps} onSubmit={onSubmit} question={singleChoiceQuestion} />
             )
 
-            fireEvent.click(getByText('Other:'))
+            fireEvent.click(getByText('Other'))
 
             const openInput = container.querySelector('#surveyQuestion1Choice3Open') as HTMLInputElement
             fireEvent.input(openInput, { target: { value: 'Purple' } })
@@ -99,7 +99,7 @@ describe('MultipleChoiceQuestion', () => {
             )
 
             // Click on 'Other' option using the radio input id
-            const otherRadio = getByText('Other:')
+            const otherRadio = getByText('Other')
             fireEvent.click(otherRadio)
 
             // Get the input element using its specific id
@@ -107,6 +107,24 @@ describe('MultipleChoiceQuestion', () => {
 
             // Focus is set on a short timeout to allow for the animation
             await waitFor(() => expect(document.activeElement).toBe(openInput))
+        })
+
+        it('shows the open-ended choice label as written, without adding a colon', () => {
+            const { getByText, queryByText, rerender } = render(
+                <MultipleChoiceQuestion {...baseProps} question={singleChoiceQuestion} />
+            )
+            expect(getByText('Other')).toBeInTheDocument()
+            expect(queryByText('Other:')).not.toBeInTheDocument()
+
+            // A colon the survey author typed is kept, and not doubled
+            rerender(
+                <MultipleChoiceQuestion
+                    {...baseProps}
+                    question={{ ...singleChoiceQuestion, choices: ['Red', 'Blue', 'Green', 'Something else:'] }}
+                />
+            )
+            expect(getByText('Something else:')).toBeInTheDocument()
+            expect(queryByText('Something else::')).not.toBeInTheDocument()
         })
     })
 
@@ -206,7 +224,7 @@ describe('MultipleChoiceQuestion', () => {
             fireEvent.click(getByLabelText('Red'))
 
             // Click on 'Other' option using the radio input id
-            const otherRadio = getByText('Other:')
+            const otherRadio = getByText('Other')
             fireEvent.click(otherRadio)
 
             // Type in the open-ended input using its specific id
@@ -225,7 +243,7 @@ describe('MultipleChoiceQuestion', () => {
             )
 
             // Click on 'Other' option using the radio input id
-            const otherRadio = getByText('Other:')
+            const otherRadio = getByText('Other')
             fireEvent.click(otherRadio)
 
             // Get the input element using its specific id

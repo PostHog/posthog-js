@@ -1,5 +1,19 @@
 # @posthog/types
 
+## 1.430.2
+
+### Patch Changes
+
+- [#6247](https://github.com/PostHog/posthog-js/pull/6247) [`30371e1`](https://github.com/PostHog/posthog-js/commit/30371e102a247a6caed723ce1a064fe8edda6b1e) Thanks [@haacked](https://github.com/haacked)! - When the experimental `metrics.flags` option is on, the browser SDK splits the network time of each `/flags` attempt into phases from the request's Resource Timing entry. `posthog.flags.request.queue_duration`, `dns_duration`, `connect_duration`, `response_wait_duration` and `download_duration` add up to `posthog.flags.request.network_duration`. `posthog.flags.request.tls_duration` records the TLS part of connect time. These histograms carry the attributes of `posthog.flags.request.duration` plus `posthog.connection.reused`, which is true when the request used a connection that started before it, and `posthog.connection.protocol`. The SDK records the phases only when every time in the entry is set and in order, and not for requests that a service worker handles. Browsers expose these times for a cross-origin request only when the response has a `Timing-Allow-Origin` header that allows the page's origin, so without that header the SDK records no phases. An attempt that gets no response, such as one the SDK aborts on timeout, records no phases. The existing histograms are unchanged. The option, the metric names, and their attributes may change or be removed in any release.
+  (2026-12-18)
+
+## 1.430.1
+
+### Patch Changes
+
+- [#6237](https://github.com/PostHog/posthog-js/pull/6237) [`73cbf77`](https://github.com/PostHog/posthog-js/commit/73cbf77e857320495ea959402e27fdffa29aa722) Thanks [@marandaneto](https://github.com/marandaneto)! - docs: explain that setPersonProperties before identify creates a billed person profile under identified_only
+  (2026-12-17)
+
 ## 1.430.0
 
 ### Minor Changes

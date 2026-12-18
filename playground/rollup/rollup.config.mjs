@@ -22,7 +22,7 @@ export default {
             personalApiKey: process.env.POSTHOG_PERSONAL_API_KEY,
             projectId: process.env.POSTHOG_PROJECT_ID,
             host: process.env.POSTHOG_API_HOST,
-            cliBinaryPath: process.env.POSTHOG_CLI_BINARY_PATH,
+            cliBinaryPath: process.env.HOG_PATH,
             logLevel: 'info',
             sourcemaps: {
                 enabled: true,

@@ -126,6 +126,16 @@ describe('when hog finds no credentials', () => {
         expect(hogMissingCredentials(await upload(config), config, env)).toBe(false)
     })
 
+    it("leaves the error for posthog-cli's dry run to the plugin, instead of throwing it again", async () => {
+        vi.stubEnv('POSTHOG_CLI_DRY_RUN', '1')
+        const config = await keyless(3)
+
+        const error = await resolveReleaseId(config).catch((caught: unknown) => caught)
+
+        expect(error).toEqual(expect.objectContaining({ message: expect.stringContaining('Rename it to HOG_DRY_RUN') }))
+        expect(hogMissingCredentials(error, config)).toBe(false)
+    })
+
     describe('with HOG_DOTENV_FILE', () => {
         async function dotenvFile(contents: string): Promise<string> {
             const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'posthog-plugin-utils-'))

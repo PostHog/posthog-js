@@ -1,5 +1,21 @@
 # @posthog/browser-common
 
+## 0.16.13
+
+### Patch Changes
+
+- [#6230](https://github.com/PostHog/posthog-js/pull/6230) [`4bfc329`](https://github.com/PostHog/posthog-js/commit/4bfc329afb8f8a84d0bddae294e552f2ef927eba) Thanks [@josunghoon53](https://github.com/josunghoon53)! - Detect `$search_engine` from the referrer host only, so a referrer whose path or query mentions a search engine (such as `https://github.com/google/zx`) is no longer counted as a search referral. Google is matched on Google's own domains only, so ad referrers such as `googleadservices.com` no longer get `$search_engine=google`.
+  (2026-12-18)
+- Updated dependencies [[`30371e1`](https://github.com/PostHog/posthog-js/commit/30371e102a247a6caed723ce1a064fe8edda6b1e)]:
+  - @posthog/types@1.430.2
+
+## 0.16.12
+
+### Patch Changes
+
+- [#6178](https://github.com/PostHog/posthog-js/pull/6178) [`9bc952b`](https://github.com/PostHog/posthog-js/commit/9bc952b5e9d069b3be36da762ed5358258c67111) Thanks [@itsvedantkumar](https://github.com/itsvedantkumar)! - Show a survey's open choice label as written, so existing open choices lose the colon that was always added ("Other:" now shows as "Other"); to keep it, add the colon to the choice text.
+  (2026-12-17)
+
 ## 0.16.11
 
 ### Patch Changes

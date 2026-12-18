@@ -1,6 +1,6 @@
 import { each, find } from '@posthog/browser-common/utils/general-utils'
 import Config from './config'
-import { Compression, RequestWithOptions, RequestResponse } from './types'
+import type { RequestWithOptions, RequestResponse } from './types'
 import { formDataToQuery, getQueryParam, jsonStringify } from '@posthog/browser-common/utils/request-utils'
 
 import { logger } from '@posthog/browser-common/utils/logger'
@@ -15,6 +15,7 @@ import { gzipSync, strToU8 } from 'fflate'
 
 import { _base64Encode } from '@posthog/browser-common/utils/encode-utils'
 import {
+    Compression,
     createNamedError,
     gzipCompress,
     isArray,

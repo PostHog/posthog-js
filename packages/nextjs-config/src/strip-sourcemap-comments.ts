@@ -1,6 +1,7 @@
 import type { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { errorMessage } from '@posthog/plugin-utils'
 
 const SOURCE_MAPPING_URL_COMMENT = /^[ \t]*\/\/# sourceMappingURL=([^\r\n]*)[ \t]*$/gm
 
@@ -45,10 +46,6 @@ export async function deleteSourceMapFiles(distDir: string): Promise<void> {
   if (listingErrors.length > 0) {
     throw new SourceMapListingError(listingErrors.map(errorMessage).join('; '))
   }
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 async function listFiles(

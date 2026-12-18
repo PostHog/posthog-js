@@ -1,5 +1,18 @@
+import { createLogger } from './utils/logger'
+import { Logger } from './types'
+
+// A listener that throws must not stop the caller (e.g. `capture()`) or the other listeners.
+const callListener = (logger: Logger, event: string, listener: (...args: any[]) => void, args: any[]): void => {
+  try {
+    listener(...args)
+  } catch (error) {
+    logger.critical(`Error in "${event}" event listener`, error)
+  }
+}
+
 export class SimpleEventEmitter {
   events: { [key: string]: ((...args: any[]) => void)[] } = {}
+  private _logger: Logger = createLogger('[PostHog]')
 
   constructor() {
     this.events = {}
@@ -18,10 +31,10 @@ export class SimpleEventEmitter {
 
   emit(event: string, payload: any): void {
     for (const listener of this.events[event] || []) {
-      listener(payload)
+      callListener(this._logger, event, listener, [payload])
     }
     for (const listener of this.events['*'] || []) {
-      listener(event, payload)
+      callListener(this._logger, event, listener, [event, payload])
     }
   }
 }

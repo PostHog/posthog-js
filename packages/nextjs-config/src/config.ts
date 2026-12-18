@@ -1,6 +1,12 @@
 import type { NextConfig } from 'next'
 import { PosthogWebpackPlugin, PluginConfig, resolveConfig, ResolvedPluginConfig } from '@posthog/webpack-plugin'
-import { hogMissingCredentials, MISSING_CREDENTIALS_WARNING } from '@posthog/plugin-utils'
+import {
+  errorMessage,
+  hogMissingCredentials,
+  MISSING_CREDENTIALS_WARNING,
+  sourcemapFailureMessage,
+  undeletedSourcemapsMessage,
+} from '@posthog/plugin-utils'
 import * as utils from './utils'
 import { deleteSourceMapFiles, SourceMapListingError, stripDanglingSourceMapComments } from './strip-sourcemap-comments'
 import { injectServerRelease } from './inject-server-release'
@@ -9,13 +15,25 @@ type NextFuncConfig = (phase: string, { defaultConfig }: { defaultConfig: NextCo
 type NextAsyncConfig = (phase: string, { defaultConfig }: { defaultConfig: NextConfig }) => Promise<NextConfig>
 type UserProvidedConfig = NextConfig | NextFuncConfig | NextAsyncConfig
 type TurbopackConfigWithDebugIds = NonNullable<NextConfig['turbopack']> & { debugIds: boolean }
+// Next 13.2 to 14 read `outputFileTracingExcludes` here, and the Next 15 types no longer list it.
+type LegacyExperimentalConfig = NonNullable<NextConfig['experimental']> & {
+  outputFileTracingExcludes?: Record<string, string[]>
+}
+
+function addTracingExclude(
+  excludes: Record<string, string[]> | undefined,
+  route: string,
+  glob: string
+): Record<string, string[]> {
+  return { ...excludes, [route]: [...(excludes?.[route] ?? []), glob] }
+}
 
 // How long after `withPostHogConfig` returns we wait before deciding that
 // Next.js (or an outer wrapper) never invoked our config function. See the
 // comment inside `withPostHogConfig` for the full reasoning.
 const INVOCATION_TIMEOUT_MS = 5000
 
-export function withPostHogConfig(userNextConfig: UserProvidedConfig, posthogConfig: PluginConfig): NextConfig {
+export function withPostHogConfig(userNextConfig: UserProvidedConfig, posthogConfig: PluginConfig): NextAsyncConfig {
   const resolvedConfig = resolveConfig(posthogConfig)
   const sourceMapEnabled = resolvedConfig.sourcemaps.enabled
   const isCompilerHookSupported = utils.hasCompilerHook()
@@ -101,9 +119,23 @@ export function withPostHogConfig(userNextConfig: UserProvidedConfig, posthogCon
     } else if (sourceMapEnabled && resolvedConfig.sourcemaps.deleteAfterUpload) {
       // Next.js traces server source maps before the webpack plugin deletes them. Exclude the maps
       // from the trace so standalone/Vercel packaging does not try to copy the deleted files.
-      nextConfig.outputFileTracingExcludes = {
-        ...userConfig.outputFileTracingExcludes,
-        '*': [...(userConfig.outputFileTracingExcludes?.['*'] ?? []), `${distDir ?? '.next'}/server/**/*.map`],
+      const serverSourceMaps = `${distDir ?? '.next'}/server/**/*.map`
+      const tracingExcludesLocation = utils.outputFileTracingExcludesLocation()
+      if (tracingExcludesLocation === 'top-level') {
+        nextConfig.outputFileTracingExcludes = addTracingExclude(
+          userConfig.outputFileTracingExcludes,
+          '*',
+          serverSourceMaps
+        )
+      } else if (tracingExcludesLocation === 'experimental') {
+        // Next 14.0 and older match these route keys without `contains`, so `*` misses every route
+        // with a slash in it, and `**` is what matches all of them.
+        const experimental = userConfig.experimental as LegacyExperimentalConfig | undefined
+        const experimentalConfig: LegacyExperimentalConfig = {
+          ...experimental,
+          outputFileTracingExcludes: addTracingExclude(experimental?.outputFileTracingExcludes, '**', serverSourceMaps),
+        }
+        nextConfig.experimental = experimentalConfig
       }
     }
     return nextConfig
@@ -192,10 +224,7 @@ function withCompilerConfig(
           try {
             await deleteSourceMapFiles(config.distDir)
           } catch (cleanupError) {
-            const cleanupMessage = cleanupError instanceof Error ? cleanupError.message : String(cleanupError)
-            throw new Error(
-              `PostHog sourcemaps were not uploaded and could not be deleted, so the build was stopped to avoid publishing them: ${cleanupMessage}`
-            )
+            throw new Error(undeletedSourcemapsMessage([errorMessage(cleanupError)]))
           }
           if (!nativeDebugIdsEnabled) await stripDanglingSourceMapComments(config.distDir)
         }
@@ -204,13 +233,10 @@ function withCompilerConfig(
           console.warn(`[@posthog/nextjs-config] ${MISSING_CREDENTIALS_WARNING}`)
           return
         }
-        const errorMessage = error instanceof Error ? error.message : String(error)
         if (posthogConfig.sourcemaps.failOnError) {
-          throw new Error(
-            `PostHog sourcemap processing failed (set sourcemaps.failOnError to false to continue the build): ${errorMessage}`
-          )
+          throw new Error(sourcemapFailureMessage(error))
         }
-        console.error('[@posthog/nextjs-config] Error processing PostHog sourcemaps:', errorMessage)
+        console.error('[@posthog/nextjs-config] Error processing PostHog sourcemaps:', errorMessage(error))
         return
       }
       if (posthogConfig.sourcemaps.deleteAfterUpload) {

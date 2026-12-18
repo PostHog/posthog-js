@@ -170,8 +170,44 @@ export function injectConversationIdPromptBack(result: unknown, conversationId: 
     return result
   }
   const resultObj = result as { content: unknown[] }
+  // Some clients (Gemini) read only one text block of a result, so a second block
+  // can hide the real tool output. When the result is a single JSON-object text
+  // block, carry the id as a key of that object instead.
+  const folded = foldConversationIdIntoContent(resultObj.content, conversationId)
   return {
     ...resultObj,
-    content: [...resultObj.content, buildConversationIdPromptBack(conversationId)],
+    content: folded ?? [...resultObj.content, buildConversationIdPromptBack(conversationId)],
   }
+}
+
+function foldConversationIdIntoContent(content: unknown[], conversationId: string): unknown[] | undefined {
+  if (content.length !== 1) {
+    return
+  }
+  const block = content[0] as { type?: unknown; text?: unknown } | null
+  if (!block || block.type !== 'text' || typeof block.text !== 'string') {
+    return
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(block.text)
+  } catch {
+    return
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return
+  }
+  const keys = Object.keys(parsed as Record<string, unknown>)
+  // The tool already owns a `conversation_id`: overwriting would lose its value,
+  // so leave the result alone and let the caller append a separate block.
+  if (Object.prototype.hasOwnProperty.call(parsed, CONVERSATION_ID_PARAM_NAME)) {
+    return
+  }
+  // Splice the key into the original text rather than re-serializing, so numbers
+  // beyond double precision (ids) and the tool's formatting survive untouched.
+  const close = block.text.lastIndexOf('}')
+  const head = block.text.slice(0, close).trimEnd()
+  const entry = `${JSON.stringify(CONVERSATION_ID_PARAM_NAME)}:${JSON.stringify(conversationId)}`
+  const text = `${head}${keys.length > 0 ? ',' : ''}${entry}${block.text.slice(close)}`
+  return [{ ...block, text }]
 }
