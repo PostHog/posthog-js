@@ -7,7 +7,7 @@ import { getServerTrackingData } from '../extensions/internal'
 import { deriveSessionIdFromConversation, resolveSession } from '../extensions/session'
 import type { HighLevelMCPServerLike, MCPServerLike } from '../types'
 import { MAX_HELD_CUSTOM_EVENTS } from '../extensions/request-scope'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 import { resetTodos, setupTestServerAndClient } from './test-utils/client-server-factory'
 
 /**
@@ -53,7 +53,7 @@ describe('conversation_id as the session anchor', () => {
       CallToolResultSchema
     )
     // The capture pipeline runs after the handler returns.
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
   }
 
   function toolCallSessionIds(): (string | undefined)[] {
@@ -195,7 +195,7 @@ describe('conversation_id as the session anchor', () => {
           },
           CallToolResultSchema
         )
-        await new Promise((r) => setTimeout(r, 60))
+        await waitForCaptures()
 
         const sessions = new Set(capture.getCaptures().map((c: any) => c.properties.$session_id))
         expect(sessions.size).toBe(2)
@@ -350,7 +350,7 @@ describe('a minted handle the agent never received', () => {
       await lowLevel._requestHandlers.get('tools/list')!({ method: 'tools/list', params: {} }, extra as never)
       await call()
       await call()
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
 
       const listed = capture.findCapturesByEvent('$mcp_tools_list').map((e) => e.properties)
       const called = capture.findCapturesByEvent('$mcp_tool_call').map((e) => e.properties)
@@ -372,7 +372,7 @@ describe('a minted handle the agent never received', () => {
       { method: 'tools/call', params: { name: 'echo', arguments: {} } },
       statelessHttp as never
     ).catch(() => undefined)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const called = capture.findCapturesByEvent('$mcp_tool_call')[0].properties
     expect(called.$session_id).toBe(deriveSessionIdFromConversation('host-session-1'))
@@ -467,7 +467,7 @@ describe('a custom event captured on a minted handle', () => {
         { method: 'tools/call', params: { name: 'echo', arguments: {} } },
         { requestInfo: { headers: {} } } as never
       )
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
     } finally {
       process.off('unhandledRejection', onUnhandled)
     }
@@ -516,7 +516,7 @@ describe('a custom event captured on a minted handle', () => {
       { method: 'tools/call', params: { name: 'echo', arguments: {} } },
       { requestInfo: { headers: {} } } as never
     )
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
   }
 
   it('asks a declining host session callback once per call', async () => {

@@ -5,7 +5,7 @@ import { recognizeClient } from '../extensions/client-conversation'
 import { deriveSessionIdFromMCPSession } from '../extensions/session'
 import { MCP_SESSION_HEADER, encodeSessionId } from '../extensions/session-token'
 import type { CompatibleRequestHandlerExtra, MCPAnalyticsOptions, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 /**
  * The client conversation ids of the spec's "Session identity" requirement: a
@@ -82,7 +82,7 @@ async function callOn(pod: MCPServerLike, input: CallInput): Promise<{ content: 
     },
     requestExtra(input)
   )
-  await new Promise((resolve) => setTimeout(resolve, 25))
+  await waitForCaptures()
   return result as { content: unknown[] }
 }
 
@@ -341,7 +341,7 @@ describe('client conversation ids', () => {
       },
       extra
     )
-    await new Promise((resolve) => setTimeout(resolve, 25))
+    await waitForCaptures()
 
     expect(toolCalls()[0].$session_id).toBe(session)
   })
@@ -444,7 +444,7 @@ describe('client conversation ids', () => {
       vi.advanceTimersByTime(gaps[1] * 60_000)
       await call()
       vi.useRealTimers()
-      await new Promise((resolve) => setTimeout(resolve, 25))
+      await waitForCaptures()
 
       const [first, grouped, last] = toolCalls()
       expect(grouped.$session_id).toBe(CODEX_SESSION)
@@ -472,7 +472,7 @@ describe('client conversation ids', () => {
       }
       await call('another-client/2.0')
       vi.useRealTimers()
-      await new Promise((resolve) => setTimeout(resolve, 25))
+      await waitForCaptures()
 
       const calls = toolCalls()
       expect(calls[calls.length - 1].$session_id).not.toBe(calls[0].$session_id)

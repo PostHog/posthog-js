@@ -1,7 +1,7 @@
 import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js'
 import { instrument } from '../index'
 import { resetTodos, setupTestServerAndClient } from './test-utils/client-server-factory'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 describe('Tracing Initialization Tests', () => {
   let eventCapture: EventCapture
@@ -40,7 +40,7 @@ describe('Tracing Initialization Tests', () => {
         CallToolResultSchema
       )
 
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      await waitForCaptures()
 
       eventCapture.clear()
 
@@ -58,7 +58,7 @@ describe('Tracing Initialization Tests', () => {
         CallToolResultSchema
       )
 
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      await waitForCaptures()
 
       expect(result).toBeDefined()
       expect(result.isError).not.toBe(true)
@@ -94,7 +94,7 @@ describe('Tracing Initialization Tests', () => {
         CallToolResultSchema
       )
 
-      await new Promise((resolve) => setTimeout(resolve, 100))
+      await waitForCaptures()
 
       expect(result).toBeDefined()
       expect(result.isError).not.toBe(true)

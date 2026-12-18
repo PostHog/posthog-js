@@ -11,7 +11,7 @@ import {
 import { instrument } from '../index'
 import { MCPAnalyticsEventType } from '../extensions/event-types'
 import type { MCPRequestLike, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 function makeMockLowLevelServer(): MCPServerLike {
   return {
@@ -149,7 +149,7 @@ describe('eventOptions', () => {
       }
       await client.request({ method: 'resources/list', params: {} }, ListResourcesResultSchema)
       await client.request({ method: 'resources/read', params: { uri: 'file:///guide.md' } }, ReadResourceResultSchema)
-      await new Promise((r) => setTimeout(r, 50))
+      await waitForCaptures()
     } finally {
       await clientTransport.close()
       await serverTransport.close()

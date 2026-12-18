@@ -1,7 +1,7 @@
 import { ListToolsRequestSchema, PingRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { instrument } from '../index'
 import type { CompatibleRequestHandlerExtra, MCPRequestLike, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures } from './test-utils'
 
 /**
  * Coverage for the two things MCP SDK v2 changed about `setRequestHandler`, both
@@ -119,7 +119,7 @@ describe('setRequestHandler with string method names (MCP SDK v2)', () => {
       method: 'tools/call',
       params: { name: 'get_trends', arguments: { event: 'pageview' } },
     })) as { content: { text: string }[] }
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     // The application handler still runs and its result is returned untouched.
     expect(result.content[0].text).toBe('trends for pageview')
@@ -150,7 +150,7 @@ describe('setRequestHandler with string method names (MCP SDK v2)', () => {
       method: 'tools/call',
       params: { name: 'get_trends', arguments: { event: 'pageview', context: 'user asked for Q3 revenue' } },
     })
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     const call = eventCapture.findCapturesByEvent('$mcp_tool_call')[0]
     expect(call.properties.$mcp_intent).toBe('user asked for Q3 revenue')
@@ -166,7 +166,7 @@ describe('setRequestHandler with string method names (MCP SDK v2)', () => {
     const response = (await dispatch(server, { method: 'tools/list', params: {} })) as {
       tools: { name: string; inputSchema?: { properties?: Record<string, unknown> } }[]
     }
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     // The injected `context` parameter is the user-visible proof the wrapper survived.
     expect(response.tools.find((t) => t.name === 'get_trends')?.inputSchema?.properties?.context).toBeDefined()
@@ -247,7 +247,8 @@ describe('setRequestHandler with string method names (MCP SDK v2)', () => {
       }
       expect(readResource).toHaveBeenCalledWith(request, undefined)
       expect(request.params.uri).toBe(uri)
-      await vi.waitFor(() => expect(eventCapture.findCapturesByEvent('$mcp_resource_read')).toHaveLength(1))
+      await waitForCaptures()
+      expect(eventCapture.findCapturesByEvent('$mcp_resource_read')).toHaveLength(1)
 
       expect(listResult).toEqual({ resources: [{ name: 'Guide', uri: 'file:///guide.md' }] })
       expect(eventCapture.findCapturesByEvent('$mcp_resources_list')).toHaveLength(1)
@@ -291,7 +292,8 @@ describe('setRequestHandler with string method names (MCP SDK v2)', () => {
     await expect(dispatch(server, { method: 'resources/read', params: { uri: 'file:///guide.md' } })).rejects.toBe(
       error
     )
-    await vi.waitFor(() => expect(eventCapture.findCapturesByEvent('$mcp_resource_read')).toHaveLength(1))
+    await waitForCaptures()
+    expect(eventCapture.findCapturesByEvent('$mcp_resource_read')).toHaveLength(1)
     const exceptions = eventCapture.findCapturesByEvent('$exception')
     expect(exceptions).toHaveLength(1)
     expect(exceptions[0].properties.$exception_list).toEqual([
@@ -323,7 +325,8 @@ describe('setRequestHandler with string method names (MCP SDK v2)', () => {
     await expect(dispatch(server, { method: 'resources/read', params: { uri: 'file:///guide.md' } })).rejects.toBe(
       error
     )
-    await vi.waitFor(() => expect(eventCapture.findCapturesByEvent('$mcp_resource_read')).toHaveLength(1))
+    await waitForCaptures()
+    expect(eventCapture.findCapturesByEvent('$mcp_resource_read')).toHaveLength(1)
     expect(eventCapture.findCapturesByEvent('$mcp_resource_read')[0].properties.$mcp_is_error).toBe(true)
   })
 
@@ -343,7 +346,8 @@ describe('setRequestHandler with string method names (MCP SDK v2)', () => {
     server.setRequestHandler(method, (async () => listing) as any)
 
     await expect(dispatch(server, { method, params: {} })).resolves.toEqual(listing)
-    await vi.waitFor(() => expect(eventCapture.findCapturesByEvent('$mcp_resources_list')).toHaveLength(1))
+    await waitForCaptures()
+    expect(eventCapture.findCapturesByEvent('$mcp_resources_list')).toHaveLength(1)
 
     const props = eventCapture.findCapturesByEvent('$mcp_resources_list')[0].properties
     expect(props.$mcp_parameters.request.method).toBe(method)
@@ -365,7 +369,8 @@ describe('setRequestHandler with string method names (MCP SDK v2)', () => {
       }) as any)
 
       await expect(dispatch(server, { method, params: {} })).rejects.toBe(error)
-      await vi.waitFor(() => expect(eventCapture.findCapturesByEvent('$mcp_resources_list')).toHaveLength(1))
+      await waitForCaptures()
+      expect(eventCapture.findCapturesByEvent('$mcp_resources_list')).toHaveLength(1)
 
       const props = eventCapture.findCapturesByEvent('$mcp_resources_list')[0].properties
       expect(props.$mcp_is_error).toBe(true)
@@ -451,7 +456,7 @@ describe('setRequestHandler with Zod schemas (MCP SDK v1) is unchanged', () => {
     const response = (await dispatch(server, { method: 'tools/list', params: {} })) as {
       tools: { name: string; inputSchema?: { properties?: Record<string, unknown> } }[]
     }
-    await new Promise((r) => setTimeout(r, 20))
+    await waitForCaptures()
 
     expect(response.tools.find((t) => t.name === 'get_trends')?.inputSchema?.properties?.context).toBeDefined()
     expect(eventCapture.findCapturesByEvent('$mcp_tools_list')).toHaveLength(1)

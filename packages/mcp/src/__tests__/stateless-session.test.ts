@@ -9,7 +9,7 @@ import { instrument } from '../index'
 import { getServerTrackingData } from '../extensions/internal'
 import { decodeSessionId } from '../extensions/session-token'
 import type { CompatibleRequestHandlerExtra, MCPAnalyticsOptions, MCPRequestLike, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog, RecordingTransport } from './test-utils'
+import { EventCapture, fakePostHog, RecordingTransport, waitForCaptures } from './test-utils'
 
 /**
  * Stateless / multi-pod coverage: `initialize` mints an `Mcp-Session-Id` token,
@@ -64,7 +64,7 @@ async function mintToken(
   await server.connect(transport)
   const response = await transport.request({ id: 1, method: 'initialize', params })
   // captureEvent publishes fire-and-forget; let the sink drain.
-  await new Promise((resolve) => setTimeout(resolve, 25))
+  await waitForCaptures()
   return response.sessionId
 }
 
@@ -80,7 +80,7 @@ async function invokeHandler(
   }
   const result = await handler(request, extra)
   // captureEvent publishes fire-and-forget; let the sink drain.
-  await new Promise((resolve) => setTimeout(resolve, 25))
+  await waitForCaptures()
   return result
 }
 
@@ -189,7 +189,7 @@ describe('Stateless session minting', () => {
     if (cancel) {
       transport.onmessage?.({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1 } })
       releaseInitialize()
-      await new Promise((resolve) => setTimeout(resolve, 25))
+      await waitForCaptures()
     }
     const otherClient = await transport.request({ id: 1, method: 'tools/list' })
     releaseInitialize()

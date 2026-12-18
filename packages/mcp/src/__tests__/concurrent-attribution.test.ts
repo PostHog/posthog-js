@@ -4,7 +4,7 @@ import { instrument } from '../index'
 import { getServerTrackingData } from '../extensions/internal'
 import { decodeSessionId, encodeSessionId } from '../extensions/session-token'
 import type { CompatibleRequestHandlerExtra, MCPAnalyticsOptions, MCPRequestLike, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog, RecordingTransport } from './test-utils'
+import { EventCapture, fakePostHog, RecordingTransport, waitForCaptures } from './test-utils'
 
 interface Deferred<T = void> {
   promise: Promise<T>
@@ -17,10 +17,6 @@ function deferred<T = void>(): Deferred<T> {
     resolve = resolvePromise
   })
   return { promise, resolve }
-}
-
-function flushCaptures(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 50))
 }
 
 function createServer(options: MCPAnalyticsOptions): MCPServerLike {
@@ -115,7 +111,7 @@ describe('concurrent request attribution', () => {
     await requestB
     releaseMetadataA.resolve()
     await requestA
-    await flushCaptures()
+    await waitForCaptures()
 
     const toolCalls = capture.findCapturesByEvent('$mcp_tool_call')
     const captureA = toolCalls.find((event) => event.properties.requestLabel === 'A')
@@ -163,7 +159,7 @@ describe('concurrent request attribution', () => {
     })
     releaseIdentifyA.resolve()
     await requestA
-    await flushCaptures()
+    await waitForCaptures()
 
     const toolCalls = capture.findCapturesByEvent('$mcp_tool_call')
     const captureA = toolCalls.find((event) => event.distinct_id === 'user-A')
@@ -212,7 +208,7 @@ describe('concurrent request attribution', () => {
 
     releaseIdentifyCall.resolve()
     await callRequest
-    await flushCaptures()
+    await waitForCaptures()
 
     const toolCalls = capture.findCapturesByEvent('$mcp_tool_call')
     expect(toolCalls).toHaveLength(1)
@@ -227,7 +223,7 @@ describe('concurrent request attribution', () => {
 
     await invokeInitialize(server, handshake('client-a', '1.0.0'), { requestInfo: { headers: {} } })
     await invokeInitialize(server, handshake('client-b', '2.0.0'), { requestInfo: { headers: {} } })
-    await flushCaptures()
+    await waitForCaptures()
 
     // `getClientVersion()` still names client-a while client-b's handshake is being
     // instrumented — the SDK only records the new client further downstream — so
@@ -241,7 +237,7 @@ describe('concurrent request attribution', () => {
     const server = createServer({ clientInfo: () => ({ name: 'host-client', version: '9.9.9' }) })
 
     await invokeInitialize(server, handshake('client-a', '1.0.0'), { requestInfo: { headers: {} } })
-    await flushCaptures()
+    await waitForCaptures()
 
     const initializes = capture.findCapturesByEvent('$mcp_initialize')
     expect(initializes).toHaveLength(1)
@@ -272,7 +268,7 @@ describe('concurrent request attribution', () => {
     await invokeInitialize(server, handshake('client-c', '3.0.0'), { requestInfo: { headers: {} } })
     releaseIdentifyB.resolve()
     await initializeB
-    await flushCaptures()
+    await waitForCaptures()
 
     const initializes = capture.findCapturesByEvent('$mcp_initialize')
     const captureB = initializes.find((event) => event.distinct_id === 'user-client-b')
@@ -321,7 +317,7 @@ describe('concurrent request attribution', () => {
     await requestA
     releaseListMetadata.resolve()
     await listRequestB
-    await flushCaptures()
+    await waitForCaptures()
 
     const listings = capture.findCapturesByEvent('$mcp_tools_list')
     expect(listings).toHaveLength(1)
@@ -368,7 +364,7 @@ describe('concurrent request attribution', () => {
 
     releaseIdentifyList.resolve()
     await listRequest
-    await flushCaptures()
+    await waitForCaptures()
 
     const listings = capture.findCapturesByEvent('$mcp_tools_list')
     expect(listings).toHaveLength(1)
@@ -413,7 +409,7 @@ describe('concurrent request attribution', () => {
     })
     releaseInitializeMetadata.resolve()
     const initialToken = decodeSessionId((await initializeA).sessionId)
-    await flushCaptures()
+    await waitForCaptures()
 
     expect(initialToken).toMatchObject({
       clientName: 'client-a',
@@ -476,7 +472,7 @@ describe('concurrent request attribution', () => {
     await requestB
     releaseMetadataA.resolve()
     await requestA
-    await flushCaptures()
+    await waitForCaptures()
 
     const toolCalls = capture.findCapturesByEvent('$mcp_tool_call')
     const captureA = toolCalls.find((event) => event.properties.requestLabel === 'A')
@@ -520,7 +516,7 @@ describe('concurrent request attribution', () => {
     })
     releaseMetadataA.resolve()
     await requestA
-    await flushCaptures()
+    await waitForCaptures()
 
     const toolCalls = capture.findCapturesByEvent('$mcp_tool_call')
     const captureA = toolCalls.find((event) => event.properties.requestLabel === 'A')
@@ -574,7 +570,7 @@ describe('concurrent request attribution', () => {
     })
     releaseToolA.resolve()
     await expect(requestA).rejects.toThrow('tool A failed')
-    await flushCaptures()
+    await waitForCaptures()
 
     const failedToolCall = capture
       .findCapturesByEvent('$mcp_tool_call')
@@ -619,7 +615,7 @@ describe('concurrent request attribution', () => {
     })
     releaseListA.resolve()
     await expect(listA).rejects.toThrow('list A failed')
-    await flushCaptures()
+    await waitForCaptures()
 
     const failedList = capture.findCapturesByEvent('$mcp_tools_list')[0]
     expect(failedList?.distinct_id).toBe('ses_a')
@@ -666,7 +662,7 @@ describe('concurrent request attribution', () => {
     await invokeTool(server, 'B', {
       requestInfo: { headers: { 'mcp-session-id': tokenB } },
     })
-    await flushCaptures()
+    await waitForCaptures()
 
     const toolCall = capture.findCapturesByEvent('$mcp_tool_call')[0]
     expect(toolCall.properties).toMatchObject({
@@ -746,7 +742,7 @@ describe('client identity on a request that carries no session', () => {
     const server = createServer({})
     await prime(server)
     await request(server)
-    await flushCaptures()
+    await waitForCaptures()
 
     const events = capture.findCapturesByEvent(eventName)
     const last = events[events.length - 1].properties
@@ -772,7 +768,7 @@ describe('client identity on a request that carries no session', () => {
       const server = createServer({})
       await invokeInitialize(server, handshake('client-b', '2.0.0'), unbound())
       await request(server, otherClientsToken())
-      await flushCaptures()
+      await waitForCaptures()
 
       const events = capture.findCapturesByEvent(eventName)
       expect(events[events.length - 1].properties).toMatchObject({
@@ -789,7 +785,7 @@ describe('client identity on a request that carries no session', () => {
     await invokeInitialize(server, handshake('client-a', '1.0.0'), bound)
     await invokeTool(server, 'B', unbound())
     await invokeTool(server, 'C', bound)
-    await flushCaptures()
+    await waitForCaptures()
 
     const calls = capture.findCapturesByEvent('$mcp_tool_call').map((e) => e.properties)
     expect(calls.map((p) => p.$mcp_client_name)).toEqual([undefined, 'client-a'])
@@ -803,7 +799,7 @@ describe('client identity on a request that carries no session', () => {
     const server = createServer({})
     await invokeInitialize(server, handshake('client-a', '1.0.0'), extra as CompatibleRequestHandlerExtra | undefined)
     await invokeTool(server, 'B', extra as CompatibleRequestHandlerExtra | undefined)
-    await flushCaptures()
+    await waitForCaptures()
 
     expect(capture.findCapturesByEvent('$mcp_tool_call')[0].properties).toMatchObject({
       $mcp_client_name: 'client-a',

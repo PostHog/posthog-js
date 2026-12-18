@@ -20,7 +20,7 @@ import {
   readInputRequests,
 } from '../extensions/input-required'
 import type { MCPAnalyticsOptions, MCPServerLike } from '../types'
-import { EventCapture, fakePostHog, RecordingTransport } from './test-utils'
+import { EventCapture, fakePostHog, RecordingTransport, waitForCaptures } from './test-utils'
 
 const P = PostHogMCPAnalyticsProperty
 const MODERN = '2026-07-28'
@@ -426,7 +426,8 @@ describe('input_required rounds', () => {
 
     it('does not blame the round when the client cancels the call', async () => {
       await legacyCall(build(askForConfirmation), 'cancel')
-      await vi.waitFor(() => expect(calls()).toHaveLength(1))
+      await waitForCaptures()
+      expect(calls()).toHaveLength(1)
 
       expect(calls()[0]).toMatchObject({ [P.IsError]: true })
       expect(calls()[0][P.ErrorType]).not.toBe('input_required')

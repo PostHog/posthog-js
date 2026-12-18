@@ -4,7 +4,7 @@ import { instrument } from '../index'
 import { MCPAnalyticsEventType } from '../extensions/event-types'
 import { getServerTrackingData } from '../extensions/internal'
 import type { HighLevelMCPServerLike, ToolCallback, UserIdentity } from '../types'
-import { EventCapture, fakePostHog } from './test-utils'
+import { EventCapture, fakePostHog, waitForCaptures, nextTurn } from './test-utils'
 import { resetTodos, setupTestServerAndClient } from './test-utils/client-server-factory'
 
 const callAddTodo = (client: any, context = 'test context') =>
@@ -52,7 +52,7 @@ describe('identify option', () => {
     instrument(server, fakePostHog(), { enableConversationId: false, identify })
 
     await callAddTodo(client)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expect(identify).toHaveBeenCalledTimes(1)
     expectIdentityStored(server, identity)
@@ -71,7 +71,7 @@ describe('identify option', () => {
     await callAddTodo(client, 'second')
     await callAddTodo(client, 'third')
 
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expect(identify).toHaveBeenCalledTimes(3)
     expect(capture.findCapturesByEvent('$identify')).toHaveLength(0)
@@ -99,7 +99,7 @@ describe('identify option', () => {
     await callAddTodo(client, 'second')
     await callAddTodo(client, 'third')
 
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expect(identify).toHaveBeenCalledTimes(3)
     const plansSet = capture.findCapturesByEvent('$mcp_tool_call').map((e) => (e.properties.$set as any)?.plan)
@@ -130,7 +130,7 @@ describe('identify option', () => {
       CallToolResultSchema
     )
 
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expect(identify).toHaveBeenCalledTimes(1)
     expectIdentityStored(server, { distinctId: 'late-user', properties: { name: 'Late' } })
@@ -144,7 +144,7 @@ describe('identify option', () => {
     instrument(server, fakePostHog(), { enableConversationId: false, identify: async () => null })
 
     await callAddTodo(client)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const data = getServerTrackingData(server.server)
     expect(data?.identifiedSessions.get(data.sessionId!)).toBeUndefined()
@@ -159,7 +159,7 @@ describe('identify option', () => {
 
     await callAddTodo(client, 'first')
     await callAddTodo(client, 'second')
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const events = capture.getEvents()
     expect(events.filter((e) => e.eventType === MCPAnalyticsEventType.mcpToolsCall)).toHaveLength(2)
@@ -198,7 +198,7 @@ describe('identify option', () => {
       { method: 'tools/call', params: { name: 'complete_todo', arguments: { id: 'missing' } } },
       CallToolResultSchema
     )
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const payloads = capture.getCaptures()
     expect(payloads.map((payload) => payload.event)).toEqual(['$mcp_tool_call', '$exception'])
@@ -220,7 +220,7 @@ describe('identify option', () => {
     })
 
     await callAddTodo(client)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const toolCall = capture.findCapturesByEvent('$mcp_tool_call')[0]
     expect(toolCall.distinct_id).toBe('session-user')
@@ -241,7 +241,7 @@ describe('identify option', () => {
     })
 
     const result = await callAddTodo(client)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expect(result.content[0].text).toContain('Added todo')
     expect(capture.findCapturesByEvent('$mcp_tool_call')[0].options).toEqual({ process_person_profile: false })
@@ -277,7 +277,7 @@ describe('identify option', () => {
     })
 
     await callAddTodo(client)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const toolCall = capture.findCapturesByEvent('$mcp_tool_call')[0]
     expect(toolCall.properties.$groups).toEqual({ organization: 'org_123', project: 'proj_9' })
@@ -297,7 +297,7 @@ describe('identify option', () => {
     })
 
     await callAddTodo(client)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     const toolCall = capture.findCapturesByEvent('$mcp_tool_call')[0]
     expect(toolCall).toBeDefined()
@@ -323,7 +323,7 @@ describe('identify option', () => {
     // No tool call first: nothing has cached an identity on this instance, which
     // is the state every request sees under per-request instance lifetime.
     await client.request({ method: 'tools/list', params: {} }, ListToolsResultSchema)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expect(identify).toHaveBeenCalledTimes(1)
     const listing = capture.findCapturesByEvent('$mcp_tools_list')[0]
@@ -341,13 +341,13 @@ describe('identify option', () => {
     instrument(server, fakePostHog(), {
       enableConversationId: false,
       identify: async () => {
-        await new Promise((r) => setTimeout(r, 50))
+        await nextTurn()
         return { distinctId: 'async-user' }
       },
     })
 
     await callAddTodo(client)
-    await new Promise((r) => setTimeout(r, 50))
+    await waitForCaptures()
 
     expect(capture.findCapturesByEvent('$mcp_tool_call')[0].distinct_id).toBe('async-user')
 

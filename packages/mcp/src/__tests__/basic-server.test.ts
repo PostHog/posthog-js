@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { CallToolResultSchema, ListToolsResultSchema } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
 import { MCPAnalyticsEventType } from '../extensions/event-types'
-import { EventCapture, fakePostHog, textOf } from './test-utils'
+import { EventCapture, fakePostHog, textOf, waitForCaptures } from './test-utils'
 import { resetTodos, setupTestServerAndClient } from './test-utils/client-server-factory'
 
 describe('Basic Server Test', () => {
@@ -305,8 +305,7 @@ describe('Basic Server Test', () => {
         )
       }
 
-      // Wait a bit for events to be processed
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
 
       // Get captured events
       const events = eventCapture.getEvents()
@@ -528,7 +527,7 @@ describe('Basic Server Test', () => {
         CallToolResultSchema
       )
 
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
 
       const toolCallEvent = eventCapture
         .getEvents()
@@ -553,7 +552,7 @@ describe('Basic Server Test', () => {
 
       await client.request({ method: 'tools/list', params: {} }, ListToolsResultSchema)
 
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await waitForCaptures()
 
       const listEvent = eventCapture.getEvents().find((event) => event.eventType === MCPAnalyticsEventType.mcpToolsList)
 
