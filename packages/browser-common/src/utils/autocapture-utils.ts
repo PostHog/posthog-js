@@ -694,19 +694,39 @@ function isNodePrivacyBlocked(node: Node): boolean {
     if (hasPrivacyBlockingClass(node)) {
         return true
     }
-    const shadowRoot = node.shadowRoot
-    if (shadowRoot) {
-        for (
-            let inner: Node | null = shadowRoot.firstChild;
-            inner;
-            inner = inner.firstChild || nodeAfterSubtree(inner)
-        ) {
-            if (isNodePrivacyBlocked(inner)) {
-                return true
-            }
+    if (node.shadowRoot && isSubtreePrivacyBlocked(node.shadowRoot)) {
+        return true
+    }
+    // Light DOM nodes projected into a slot are rendered, and selected, as part of the shadow tree.
+    const assigned = (isTag(node, 'slot') && (node as HTMLSlotElement).assignedNodes?.()) || []
+    for (let i = 0; i < assigned.length; i++) {
+        const assignedNode = assigned[i]
+        if (assignedNode && isSubtreePrivacyBlocked(assignedNode)) {
+            return true
         }
     }
     return false
+}
+
+function isSubtreePrivacyBlocked(root: Node): boolean {
+    for (let node: Node | null = root; node; node = nextNodeInSubtree(node, root)) {
+        if (isNodePrivacyBlocked(node)) {
+            return true
+        }
+    }
+    return false
+}
+
+function nextNodeInSubtree(node: Node, root: Node): Node | null {
+    if (node.firstChild) {
+        return node.firstChild
+    }
+    for (let current: Node | null = node; current && current !== root; current = current.parentNode) {
+        if (current.nextSibling) {
+            return current.nextSibling
+        }
+    }
+    return null
 }
 
 function closestComposedElement(node: Node): Element | null {

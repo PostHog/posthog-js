@@ -1480,6 +1480,17 @@ describe('Autocapture behavior', () => {
                         expect(client.capturedEvents).toHaveLength(0)
                     })
 
+                    it('drops the event for a shadow host slotting a masked light DOM descendant', () => {
+                        const host = document.createElement('div')
+                        host.innerHTML = `<div><span class="${maskClass}">slotted secret</span></div>`
+                        host.attachShadow({ mode: 'open' }).innerHTML = '<span>shadow text</span><slot></slot>'
+                        document.body.appendChild(host)
+
+                        copyCollapsedBefore(host, 'shadow text slotted secret')
+
+                        expect(client.capturedEvents).toHaveLength(0)
+                    })
+
                     it('captures an unmasked input next to a masked sibling', () => {
                         const input = document.createElement('input')
                         document.getElementById('masked')!.parentElement!.after(input)
