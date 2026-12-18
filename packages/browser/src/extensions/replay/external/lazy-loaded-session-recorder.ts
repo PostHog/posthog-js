@@ -2016,6 +2016,12 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
         this._drainCompressionQueueSync()
         this._flushBuffer()
 
+        // If a $snapshot capture hook re-entrantly started recording during _flushBuffer(),
+        // stop that producer before clearing the buffer so the outer start() initializes cleanly.
+        if (this._stopRrweb) {
+            this._stopRecordingProducers(true)
+        }
+
         // Rotations never carry a held buffer into the next session.
         this._pendingHeldStop = undefined
         this._heldBufferCarriedAcrossStop = undefined
@@ -2120,8 +2126,10 @@ export class LazyLoadedSessionRecording implements LazyLoadedSessionRecordingInt
             this._styleRuleSourceHandoff = previousHandoff
             this._isRestartingForSessionIdChange = wasRestarting
         }
-        // a cancelled or refused rotation has no epoch to hold
-        if (cancellation.cancelled || !this.isStarted) {
+        // a cancelled or refused rotation has no epoch to hold; a rotation queued inside an
+        // in-progress record() (_rrwebStartInProgress) still needs the rotation hold applied
+        // so the replacement epoch does not inherit a fresh-start unload exemption.
+        if (cancellation.cancelled || (!this.isStarted && !this._rrwebStartInProgress)) {
             return
         }
         this._setFlushHold(holdNextEpoch ? 'no_interaction_since_session_rotated' : undefined)
