@@ -624,7 +624,7 @@ export class SessionIdManager {
             const idleDeadlineMs = Math.round(this.sessionTimeoutMs * 1.1)
             const isIdlePastTimeout = this._isSessionIdleAfterCrossTabRefresh(now)
             const freshest = this._freshestActivityTimestamp()
-            const elapsed = freshest > 0 ? Math.max(0, now - freshest) : idleDeadlineMs
+            const elapsed = freshest > 0 ? Math.max(0, now - freshest) : 0
             if (isIdlePastTimeout && elapsed >= idleDeadlineMs) {
                 const idleSessionId = this._sessionId
                 this.resetSessionId()
