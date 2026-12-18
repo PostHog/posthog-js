@@ -286,6 +286,71 @@ describe('fetch request instrumentation', () => {
     expect(histogram).toHaveBeenCalledTimes(1)
   })
 
+  it.each([
+    {
+      source: 'the enclosing context (both IDs)',
+      enclosing: { distinctId: 'outer-user', sessionId: 'outer-session' },
+      headers: {},
+      ended: true,
+    },
+    {
+      source: 'the enclosing context (distinctId only, with session header)',
+      enclosing: { distinctId: 'outer-user' },
+      headers: { 'x-posthog-session-id': 'header-session' },
+      ended: true,
+    },
+    {
+      source: 'the enclosing context (sessionId only)',
+      enclosing: { sessionId: 'outer-session' },
+      headers: {},
+      ended: true,
+    },
+    {
+      source: 'the request headers',
+      enclosing: {},
+      headers: { 'x-posthog-session-id': 'header-session' },
+      ended: false,
+    },
+  ])(
+    'ends streamed identity from $source with the enclosing context: $ended',
+    async ({ enclosing, headers, ended }) => {
+      const controller = new AbortController()
+      const seen: unknown[][] = []
+      const response = await posthog.withContext(
+        enclosing,
+        () =>
+          instrumentRequest(
+            posthog,
+            new Request('http://localhost/stream', { headers }),
+            () =>
+              new Response(
+                new ReadableStream<Uint8Array>({
+                  pull(stream) {
+                    const context = posthog.getContext()
+                    seen.push([controller.signal.aborted, context?.distinctId, context?.sessionId])
+                    stream.enqueue(new TextEncoder().encode('x'))
+                  },
+                })
+              )
+          ),
+        { signal: controller.signal }
+      )
+      const reader = response.body!.getReader()
+      await reader.read()
+      controller.abort()
+      while (!seen.some(([aborted]) => aborted)) {
+        await reader.read()
+      }
+      await reader.cancel()
+
+      const before = seen.find(([aborted]) => !aborted)!.slice(1)
+      const after = seen.filter(([aborted]) => aborted).map((entry) => entry.slice(1))
+      expect(before).not.toEqual([undefined, undefined])
+      expect(after.length).toBeGreaterThan(0)
+      expect(after).toEqual(after.map(() => (ended ? [undefined, undefined] : before)))
+    }
+  )
+
   it('hands the metrics flush to waitUntil', async () => {
     const waitUntil = vi.fn()
     posthog.options.waitUntil = waitUntil
