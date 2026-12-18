@@ -532,32 +532,85 @@ describe('session recording timing', () => {
         expect(newSessionEvents.some((event) => event.data?.tag === '$session_starting')).toBe(true)
     })
 
-    it('lets an application onNewSession stop listener registered after start block recording on a second rotation', async () => {
+    it('lets an application onNewSession stop listener registered after start block recording on a second active rotation', async () => {
         const { replay, posthog, transport: network } = await setup()
         await started(replay)
 
-        // First rotation completes while recording is active
+        // Application registers an onNewSession policy AFTER replay started and BEFORE the first rotation
+        let rotations = 0
+        posthog.onNewSession(() => {
+            rotations += 1
+            if (rotations === 2) {
+                replay.stopSessionRecording()
+            }
+        })
+
+        // First active rotation completes; recorder re-registers onNewSession behind the app listener
         interact()
-        advance(25 * 60 * 60_000)
+        posthog.reset()
         posthog.capture('first_rotation')
         interact()
         await replay.flush?.()
-
-        // Application registers an onNewSession policy AFTER replay started to block the next session
-        posthog.onNewSession(() => {
-            replay.stopSessionRecording()
-        })
         network.snapshots.length = 0
 
-        // Second rotation: application listener must run before replay restarts, so 0 snapshots ship
-        advance(25 * 60 * 60_000)
+        // Second active rotation (not idle-on-wake): app listener must run before replay restarts
+        posthog.reset()
         posthog.capture('second_rotation_blocked')
         await replay.flush?.()
 
         const blockedSession = posthog.session!.sessionId
+        expect(rotations).toBe(2)
         expect(replay.sessionRecordingStarted()).toBe(false)
         expect(snapshotEvents(network).filter((event) => event.properties.$session_id === blockedSession)).toHaveLength(
             0
         )
+    })
+
+    it('reports rotated flush hold reason and takes a recovery FullSnapshot when rotation startup overflows the held buffer', async () => {
+        const { replay, posthog, transport: network } = await setup()
+        await started(replay)
+        interact()
+        await replay.flush?.()
+        network.snapshots.length = 0
+
+        // Generate incompressible text so the rotated epoch's compressed FullSnapshot exceeds MAX_SNAPSHOT_BYTES (~943KB)
+        let seed = 0x12345678
+        const chars = new Array<string>(1_200_000)
+        for (let i = 0; i < chars.length; i++) {
+            seed = (seed * 1664525 + 1013904223) >>> 0
+            chars[i] = String.fromCharCode(33 + (seed % 94))
+        }
+        const huge = document.createElement('div')
+        huge.textContent = chars.join('')
+        document.body.appendChild(huge)
+
+        advance(31 * 60_000)
+        posthog.capture('idle_rotation_overflow')
+        await replay.flush?.()
+
+        const rotatedSession = posthog.session!.sessionId
+        expect(snapshotEvents(network).filter((event) => event.properties.$session_id === rotatedSession)).toHaveLength(
+            0
+        )
+        let holdReason: unknown
+        const sub = posthog.onEvent(({ properties }) => {
+            holdReason = properties.$sdk_debug_replay_flush_hold_reason
+        })
+        posthog.capture('$pageview')
+        sub.dispose()
+        expect(holdReason).toBe('no_interaction_since_session_rotated')
+
+        // Shrink the DOM so the recovery FullSnapshot fits, then interact to release the hold
+        huge.textContent = 'recovered-after-overflow'
+        interact()
+        await replay.flush?.()
+
+        const rotatedEvents = snapshotEvents(network)
+            .filter((event) => event.properties.$session_id === rotatedSession)
+            .flatMap((event) => event.properties.$snapshot_data as Array<{ type: number }>)
+        const fullSnapshots = rotatedEvents.filter((event) => event.type === 2)
+        // Initial oversized FullSnapshot was dropped on overflow; release took a fresh small recovery FullSnapshot
+        expect(fullSnapshots).toHaveLength(1)
+        expect(JSON.stringify(fullSnapshots[0]).length).toBeLessThan(10_000)
     })
 })
