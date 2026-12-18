@@ -61,6 +61,7 @@ export interface PostHogADKPluginOptions {
 
 interface PendingModelCall {
   startTime: number
+  firstTokenTime?: number
   spanId: string
   input: FormattedMessage[]
   model?: string
@@ -294,15 +295,17 @@ export class PostHogADKPlugin extends BasePlugin {
     llmResponse: LlmResponse
   }): Promise<LlmResponse | undefined> {
     try {
+      const key = this._pendingKey(callbackContext)
+      const pending = this._peekPending(key)
       // Streaming delivers partial responses before the terminal one; the
       // terminal response carries the full content and usage, so only emit then.
       if (llmResponse.partial) {
+        this._markFirstToken(pending, llmResponse)
         return undefined
       }
 
-      const key = this._pendingKey(callbackContext)
-      const pending = this._peekPending(key)
       if (this._isNonTerminalStreamResponse(llmResponse)) {
+        this._markFirstToken(pending, llmResponse)
         if (pending) {
           pending.streamedOutput.push(...this._formatOutput(llmResponse))
         }
@@ -450,6 +453,8 @@ export class PostHogADKPlugin extends BasePlugin {
   ): Promise<void> {
     const { pending, output, model, usage, stopReason, error } = args
     const latency = pending ? (Date.now() - pending.startTime) / 1000 : undefined
+    const timeToFirstToken =
+      pending?.firstTokenTime !== undefined ? (pending.firstTokenTime - pending.startTime) / 1000 : undefined
 
     await captureAiGeneration(this._client, {
       distinctId: this._resolveDistinctId(callbackContext),
@@ -460,6 +465,7 @@ export class PostHogADKPlugin extends BasePlugin {
       input: pending?.input ?? [],
       output,
       latency,
+      timeToFirstToken,
       modelParameters: pending?.modelParameters,
       usage: mapGeminiUsage(usage),
       stopReason,
@@ -604,6 +610,20 @@ export class PostHogADKPlugin extends BasePlugin {
       this._pendingTools.delete(key)
     }
     return pending
+  }
+
+  // A streamed response starts the time to first token at its first text,
+  // thought, function call or inline data part, as the Gemini wrapper does.
+  private _markFirstToken(pending: PendingModelCall | undefined, llmResponse: LlmResponse): void {
+    if (!pending || pending.firstTokenTime !== undefined) {
+      return
+    }
+    const hasOutput = llmResponse.content?.parts?.some(
+      (part) => !!part.text || !!part.functionCall || !!part.inlineData
+    )
+    if (hasOutput) {
+      pending.firstTokenTime = Date.now()
+    }
   }
 
   private _isNonTerminalStreamResponse(llmResponse: LlmResponse): boolean {
