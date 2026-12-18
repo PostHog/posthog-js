@@ -34,13 +34,16 @@ internal class PostHogEarlySetupInitializer : Initializer<Unit> {
   override fun dependencies(): List<Class<out Initializer<*>>> = emptyList()
 }
 
-/** Stores the JS opt-out, so early setup on a later launch captures nothing for a user JS opted out. */
+/**
+ * Stores the JS opt-out, so early setup on a later launch captures nothing for a user JS opted out.
+ * Written synchronously, so a process killed right after an opt-out can't start opted in next time.
+ */
 internal fun writeOptOutMirror(
   context: Context,
   optOut: Boolean,
 ) {
   try {
-    context.getSharedPreferences(OPT_OUT_PREFERENCES, Context.MODE_PRIVATE).edit().putBoolean(OPT_OUT_KEY, optOut).apply()
+    context.getSharedPreferences(OPT_OUT_PREFERENCES, Context.MODE_PRIVATE).edit().putBoolean(OPT_OUT_KEY, optOut).commit()
   } catch (ignored: Throwable) {
     // Never let the mirror keep an opt-out from reaching the running instance.
   }
