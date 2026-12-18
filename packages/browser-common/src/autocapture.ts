@@ -800,6 +800,10 @@ export class Autocapture implements Extension {
 
                 // Don't add the contents for paste events, as usually the page emits an input change with the new value
                 if (clipType !== 'paste') {
+                    // ph-sensitive doesn't stop the event earlier, and a copy from a text control may report no range
+                    if (isAutocapturePrivacyBlocked(target)) {
+                        return false
+                    }
                     const selection = getWindow()?.getSelection()
                     if (selection && isSelectionPrivacyBlocked(selection)) {
                         return false

@@ -1347,14 +1347,31 @@ describe('Autocapture behavior', () => {
                     text = { public: textOf('public'), masked: textOf('masked'), trailing: textOf('trailing') }
                 })
 
-                function copySelection(start: Text, end: Text): void {
+                function rangeOver(start: Text, end: Text): Range {
                     const range = document.createRange()
                     range.setStart(start, 0)
                     range.setEnd(end, end.length)
+                    return range
+                }
+
+                function copySelection(start: Text, end: Text, makeEvent = makeCopyEvent): void {
                     const selection = window.getSelection()!
                     selection.removeAllRanges()
-                    selection.addRange(range)
-                    autocapture['_captureEvent'](makeCopyEvent({ target }), '$copy_autocapture')
+                    selection.addRange(rangeOver(start, end))
+                    autocapture['_captureEvent'](makeEvent({ target }), '$copy_autocapture')
+                }
+
+                function copyStubbedSelection(
+                    ranges: Range[],
+                    selectedText: string,
+                    eventTarget: Element = target
+                ): void {
+                    vi.spyOn(window, 'getSelection').mockReturnValue({
+                        rangeCount: ranges.length,
+                        getRangeAt: (i: number) => ranges[i],
+                        toString: () => selectedText,
+                    } as unknown as Selection)
+                    autocapture['_captureEvent'](makeCopyEvent({ target: eventTarget }), '$copy_autocapture')
                 }
 
                 it.each([
@@ -1364,6 +1381,31 @@ describe('Autocapture behavior', () => {
                     ['contains it', 'public', 'trailing'],
                 ] as const)('drops the event when it %s', (_, start, end) => {
                     copySelection(text[start], text[end])
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('drops a cut event too', () => {
+                    copySelection(text.public, text.masked, makeCutEvent)
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('drops the event when only a later range touches it', () => {
+                    copyStubbedSelection(
+                        [rangeOver(text.public, text.public), rangeOver(text.masked, text.masked)],
+                        'public text secret value'
+                    )
+
+                    expect(client.capturedEvents).toHaveLength(0)
+                })
+
+                it('drops the event when the target is masked and no range is reported', () => {
+                    const input = document.createElement('input')
+                    input.className = maskClass
+                    document.body.appendChild(input)
+
+                    copyStubbedSelection([], 'secret value', input)
 
                     expect(client.capturedEvents).toHaveLength(0)
                 })
@@ -1389,14 +1431,19 @@ describe('Autocapture behavior', () => {
 
                     it.each([
                         [
-                            'light DOM slotted into it',
+                            'a light DOM element slotted into it',
+                            `<div class="${maskClass}"><slot></slot></div>`,
+                            '<span>slotted secret</span>',
+                        ],
+                        [
+                            'light DOM text slotted into it',
                             `<div class="${maskClass}"><slot></slot></div>`,
                             'slotted secret',
                         ],
                         ['it inside a shadow root', `<span class="${maskClass}">shadow secret</span>`, ''],
-                    ])('drops the event when the selection covers %s', (_, shadowHtml, lightText) => {
+                    ])('drops the event when the selection covers %s', (_, shadowHtml, lightHtml) => {
                         document.getElementById('masked')!.parentElement!.className = ''
-                        addHost(shadowHtml, lightText && `<span>${lightText}</span>`)
+                        addHost(shadowHtml, lightHtml)
 
                         copySelection(text.public, text.trailing)
 
@@ -1418,12 +1465,7 @@ describe('Autocapture behavior', () => {
                         const range = document.createRange()
                         range.setStartBefore(holder)
                         range.collapse(true)
-                        vi.spyOn(window, 'getSelection').mockReturnValue({
-                            rangeCount: 1,
-                            getRangeAt: () => range,
-                            toString: () => selectedText,
-                        } as unknown as Selection)
-                        autocapture['_captureEvent'](makeCopyEvent({ target }), '$copy_autocapture')
+                        copyStubbedSelection([range], selectedText)
                     }
 
                     it('drops the event for a shadow host holding masked text', () => {
