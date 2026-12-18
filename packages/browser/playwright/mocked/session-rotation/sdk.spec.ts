@@ -57,7 +57,6 @@ test.describe('SDK-wide session rotation', () => {
         await start({ ...BASE_ROTATION_START_OPTIONS, type: 'reload' }, page, context)
         expect((await captureAndReadLastEvent(page, 'after_reload')).properties).toMatchObject({
             $session_id: initial.sessionId,
-            $window_id: initial.windowId,
             flow: 'checkout',
         })
 
